@@ -1567,8 +1567,7 @@ fn run_boxes_segment(
                     }
                     // A generated block is laid out along the block axis of
                     // a horizontal root, and of a vertical one when the box
-                    // is on its axes; a vertical root breaks its lines at the
-                    // tokens of the others.
+                    // is on its axes.
                     let (generated_blocks::Token::Start(block)
                     | generated_blocks::Token::End(block)) = edge;
                     if horizontal || block.on_root_axes {

@@ -106,6 +106,9 @@ pub(crate) struct GeneratedBlock {
     /// The sides and sizes above are on the axes of a vertical root (see
     /// [`GeneratedBlock::on_root_axes`]); the root lays the box out.
     pub(crate) on_root_axes: bool,
+    /// The box is on the axes of a vertical root whose inline axis runs from
+    /// the bottom: its left side, the inline start, is the bottom.
+    from_bottom: bool,
     /// `Some(pseudo)` when the box is the `::before` or `::after` of the
     /// paragraph's root itself, which come before and after all the other
     /// content of the paragraph; `None` for one of a descendant, which can
@@ -120,18 +123,24 @@ pub(crate) struct GeneratedBlock {
 /// `sides` on the axes of a vertical root: `top` and `bottom` become the
 /// block-start and block-end sides, `left` and `right` the inline-start and
 /// inline-end ones. The block start is at the right of the root when
-/// `block_start_right`.
-fn on_axes<T>(sides: Sides<T>, block_start_right: bool) -> Sides<T> {
+/// `block_start_right`, and the inline start at its bottom when
+/// `inline_start_bottom`.
+fn on_axes<T>(sides: Sides<T>, block_start_right: bool, inline_start_bottom: bool) -> Sides<T> {
     let (start, end) = if block_start_right {
         (sides.right, sides.left)
     } else {
         (sides.left, sides.right)
     };
+    let (inline_start, inline_end) = if inline_start_bottom {
+        (sides.bottom, sides.top)
+    } else {
+        (sides.top, sides.bottom)
+    };
     Sides {
         top: start,
-        right: sides.bottom,
+        right: inline_end,
         bottom: end,
-        left: sides.top,
+        left: inline_start,
     }
 }
 
@@ -183,6 +192,7 @@ impl GeneratedBlock {
             break_before: cv.break_before,
             break_after: cv.break_after,
             on_root_axes: false,
+            from_bottom: false,
             of_root: None,
             content_apart: false,
         }
@@ -195,11 +205,12 @@ impl GeneratedBlock {
     /// the sides of the root's content box it is set in by: its block-start
     /// and block-end sides are the top and bottom, its inline-start and
     /// inline-end sides the left and right, and its width and height are its
-    /// inline and block sizes. A root whose inline axis runs from the bottom
-    /// does not lay its blocks out: the box stays as it is.
+    /// inline and block sizes. When the root's inline axis runs from the
+    /// bottom, the inline start, the left side here, is the bottom of the
+    /// box.
     pub(crate) fn on_root_axes(self, writing_mode: WritingMode, rtl: bool) -> Self {
         let from_bottom = rtl != (writing_mode == WritingMode::SidewaysLr);
-        if writing_mode == WritingMode::HorizontalTb || from_bottom {
+        if writing_mode == WritingMode::HorizontalTb {
             return self;
         }
         let block_start_right = matches!(
@@ -207,9 +218,9 @@ impl GeneratedBlock {
             WritingMode::VerticalRl | WritingMode::SidewaysRl
         );
         Self {
-            margin: on_axes(self.margin, block_start_right),
-            padding: on_axes(self.padding, block_start_right),
-            border: on_axes(self.border, block_start_right),
+            margin: on_axes(self.margin, block_start_right, from_bottom),
+            padding: on_axes(self.padding, block_start_right, from_bottom),
+            border: on_axes(self.border, block_start_right, from_bottom),
             width: self.height,
             min_width: self.min_height,
             max_width: self.max_height,
@@ -219,6 +230,7 @@ impl GeneratedBlock {
             contained: (self.contained.1, self.contained.0),
             contain_intrinsic: (self.contain_intrinsic.1, self.contain_intrinsic.0),
             on_root_axes: true,
+            from_bottom,
             ..self
         }
     }
@@ -373,6 +385,7 @@ impl GeneratedBlock {
             consumed: 0.0,
             inline: (edges.left, flow.width - width + edges.right),
             rtl: flow.rtl,
+            from_bottom: self.from_bottom,
             own_options: self.own_line_options(content),
             continues: false,
             avoids_floats: true,
@@ -475,10 +488,30 @@ impl GeneratedBlock {
         if !flow.ctx.has_active_floats(from) {
             return None;
         }
-        let direction = if flow.rtl {
+        // The floats are placed from the top of a vertical root, so a box
+        // whose inline start is the bottom takes its slot as one in a
+        // right-to-left paragraph, with its sides swapped, and the slot is
+        // then mapped back to its own sides.
+        let mirrored = self.from_bottom;
+        let direction = if flow.rtl || mirrored {
             Direction::Rtl
         } else {
             Direction::Ltr
+        };
+        let (left_margin, right_margin, left_value, right_value) = if mirrored {
+            (
+                margins.right,
+                margins.left,
+                &self.margin.right,
+                &self.margin.left,
+            )
+        } else {
+            (
+                margins.left,
+                margins.right,
+                &self.margin.left,
+                &self.margin.right,
+            )
         };
         let sides = edges.left + edges.right;
         let definite = self.content_width(Some(flow.width), edges);
@@ -508,7 +541,7 @@ impl GeneratedBlock {
         };
         let BoxSlot { slot, width } = flow.ctx.find_box_slot(
             from,
-            [margins.left, margins.right],
+            [left_margin, right_margin],
             direction,
             self.clear,
             |probe| match probe {
@@ -520,14 +553,17 @@ impl GeneratedBlock {
         // `auto` side margins share the room the box leaves; the slot already
         // holds the margins that are not `auto`.
         let auto = |value| length_or_auto(value, Some(flow.width)).is_none();
-        let autos = u8::from(auto(&self.margin.left)) + u8::from(auto(&self.margin.right));
+        let autos = u8::from(auto(left_value)) + u8::from(auto(right_value));
         let free = (stretch - width).max(0.0);
         let mut left = slot.x - flow.content_left;
-        if auto(&self.margin.left) {
+        if auto(left_value) {
             left += free / f32::from(autos);
-        } else if flow.rtl && autos == 0 {
+        } else if (flow.rtl || mirrored) && autos == 0 {
             // A narrow box in a right-to-left paragraph sits at the end side.
             left += (slot.border_width - width).max(0.0);
+        }
+        if mirrored {
+            left = flow.width - left - width;
         }
         Some(Beside {
             left,
@@ -782,6 +818,10 @@ pub(crate) struct OpenBlock {
     pub(crate) inline: (f32, f32),
     /// The paragraph is right-to-left: the left side is the end side.
     rtl: bool,
+    /// The insets are from the bottom of a vertical root, while the line
+    /// spaces of its lines run from the top (see
+    /// [`GeneratedBlock::on_root_axes`]).
+    from_bottom: bool,
     /// The box's own line options, with its `text-indent` resolved against
     /// its content width.
     own_options: LineOptions,
@@ -858,7 +898,11 @@ impl OpenBlock {
         // than the paragraph, moves the end of the lines out past the
         // paragraph's content box, but not into the room a float takes. The
         // start of a line cannot move before the content box.
-        let (left, right) = self.inline;
+        let (left, right) = if self.from_bottom {
+            (self.inline.1, self.inline.0)
+        } else {
+            self.inline
+        };
         let space_end = space.inline_start + space.inline_size;
         let float_start = if space.inline_start > 0.0 && !self.avoids_floats {
             space.inline_start
@@ -872,7 +916,7 @@ impl OpenBlock {
         };
         let mut start = left.max(float_start);
         let mut end = (width - right).min(float_end);
-        if self.rtl {
+        if self.rtl || self.from_bottom {
             end = end.min(width);
         } else {
             start = start.max(0.0);
@@ -997,6 +1041,7 @@ pub(crate) fn open(
         consumed: 0.0,
         inline,
         rtl: flow.rtl,
+        from_bottom: block.from_bottom,
         // A percentage `text-indent` refers to the box's own width.
         own_options: block.own_line_options((flow.width - inline.0 - inline.1).max(0.0)),
         continues: false,
