@@ -109,6 +109,10 @@ pub(crate) struct GeneratedBlock {
     /// The box is on the axes of a vertical root whose inline axis runs from
     /// the bottom: its left side, the inline start, is the bottom.
     from_bottom: bool,
+    /// The box is on the axes of a vertical root whose direction is right to
+    /// left: its inline start is the line-right side, while the root places
+    /// its floats from the line-left one.
+    floats_from_end: bool,
     /// `Some(pseudo)` when the box is the `::before` or `::after` of the
     /// paragraph's root itself, which come before and after all the other
     /// content of the paragraph; `None` for one of a descendant, which can
@@ -193,6 +197,7 @@ impl GeneratedBlock {
             break_after: cv.break_after,
             on_root_axes: false,
             from_bottom: false,
+            floats_from_end: false,
             of_root: None,
             content_apart: false,
         }
@@ -231,6 +236,7 @@ impl GeneratedBlock {
             contain_intrinsic: (self.contain_intrinsic.1, self.contain_intrinsic.0),
             on_root_axes: true,
             from_bottom,
+            floats_from_end: rtl,
             ..self
         }
     }
@@ -488,11 +494,11 @@ impl GeneratedBlock {
         if !flow.ctx.has_active_floats(from) {
             return None;
         }
-        // The floats are placed from the top of a vertical root, so a box
-        // whose inline start is the bottom takes its slot as one in a
-        // right-to-left paragraph, with its sides swapped, and the slot is
+        // A vertical root places its floats from its line-left side, so a
+        // box whose inline start is the other side takes its slot as one in
+        // a right-to-left paragraph, with its sides swapped, and the slot is
         // then mapped back to its own sides.
-        let mirrored = self.from_bottom;
+        let mirrored = self.floats_from_end;
         let direction = if flow.rtl || mirrored {
             Direction::Rtl
         } else {
@@ -814,7 +820,9 @@ pub(crate) struct OpenBlock {
     /// own height, min-height and max-height still count (CSS Fragmentation
     /// 3, 4.4).
     consumed: f32,
-    /// The physical left and right insets of the box's lines.
+    /// The left and right insets of the box's lines, on the axes of
+    /// [`GeneratedBlock::on_root_axes`]: from the bottom and the top of a
+    /// vertical root whose inline axis runs from the bottom.
     pub(crate) inline: (f32, f32),
     /// The paragraph is right-to-left: the left side is the end side.
     rtl: bool,

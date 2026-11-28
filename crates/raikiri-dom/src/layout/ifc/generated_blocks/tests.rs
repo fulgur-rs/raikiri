@@ -631,8 +631,11 @@ fn the_lines_of_a_box_that_runs_from_the_bottom_start_at_its_bottom() {
 
 #[test]
 fn a_box_that_runs_from_the_bottom_goes_beside_a_float_at_its_start() {
-    // A 30px float at the top leaves the room below it; the box takes its
-    // start, the bottom, less its 5px bottom margin, as in Chromium.
+    // A 30px left float goes to the line-left side, the top of a
+    // `vertical-*` root and the bottom of a `sideways-lr` one. The box takes
+    // the inline start of the room the float leaves, the end next to the
+    // float when that is the start, as in Chromium; a bottom margin at the
+    // start moves it up.
     let float = "float: left; width: 30px; height: 20px";
     for (css, root_css, expected) in [
         (
@@ -644,6 +647,16 @@ fn a_box_that_runs_from_the_bottom_goes_beside_a_float_at_its_start() {
             "height: 20px; margin-top: 3px; margin-bottom: 5px",
             "writing-mode: vertical-lr; direction: rtl",
             rect(10.0, 35.0, 10.0, 20.0),
+        ),
+        (
+            "height: 20px",
+            "writing-mode: sideways-lr",
+            rect(10.0, 20.0, 10.0, 20.0),
+        ),
+        (
+            "height: 20px",
+            "writing-mode: sideways-lr; direction: rtl",
+            rect(10.0, 0.0, 10.0, 20.0),
         ),
     ] {
         let (pieces, _) = pieces_after_floats(
