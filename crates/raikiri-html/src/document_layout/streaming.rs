@@ -368,6 +368,7 @@ pub struct StreamingLayout<'r, 'a, S> {
     sink: S,
     input: StreamInput,
     table_prefix: Option<Vec<u8>>,
+    feed_started: bool,
     table_input: Option<crate::sink::row_store::TableInput>,
     input_bytes: u64,
     /// Input bytes fed since the last checkpoint.
@@ -1030,6 +1031,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 resumed: std::cell::Cell::new(0),
             },
             sink,
+            feed_started: false,
             table_prefix: matches!(input, StreamInput::Html(_)).then(Vec::new),
             table_input: None,
             input,
@@ -1089,7 +1091,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     }
 
     /// Parse the next piece of the document, and deliver the pages that
-    /// became final when a checkpoint is due.
+    /// became final when a checkpoint is due. Calling this method before the
+    /// first nonempty write enables table probing for HTML, even with an empty
+    /// first chunk. Later writes continue the same input stream.
     ///
     /// A character may be split across calls. After an error the layout
     /// cannot continue: later calls and [`StreamingLayout::finish`] return
@@ -1106,6 +1110,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         if !matches!(self.failure, Failure::None) {
             return Err(failed_earlier());
         }
+        self.feed_started = true;
         let result = self.feed_selecting_table(bytes);
         if result.is_err() {
             self.failure = Failure::Reported;
@@ -1535,7 +1540,7 @@ impl<S: PageSink> Write for StreamingLayout<'_, '_, S> {
         }
         // A write-only stream uses the regular parser. Once feed starts probing,
         // the probe must see every later byte, including bytes supplied by Write.
-        if !buf.is_empty() && self.table_prefix.as_ref().is_some_and(Vec::is_empty) {
+        if !buf.is_empty() && !self.feed_started {
             self.table_prefix = None;
         }
         match self.feed_selecting_table(buf) {

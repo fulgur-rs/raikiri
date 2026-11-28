@@ -336,6 +336,74 @@ fn restored_window_has_normal_fragment_geometry() {
 }
 
 #[test]
+fn glyph_recording_selects_body_cells_and_requires_the_original_text() {
+    use raikiri_dom::TableGlyphRecorder;
+
+    let html = b"<style>table{font:12px Ahem}td:nth-child(2){text-transform:uppercase}</style>\
+        <table><thead><tr><td>head<tbody><tr><td>plain<td>changed<td><td>a  b</table>";
+    let limits = Default::default();
+    let options = Default::default();
+    let mut input = TableInput::new(&limits).unwrap();
+    assert!(input.feed(html).unwrap());
+    let mut windows = input.finish_windows(&options).unwrap().0.unwrap();
+
+    let mut sources = Vec::new();
+    let shell = windows
+        .document_with_cell_sources(0..1, Some(&mut sources))
+        .unwrap();
+    let recorder = glyph_store::GlyphStore::new(4096)
+        .unwrap()
+        .window(0, sources)
+        .unwrap();
+    let dom = &shell.dom;
+    for node in dom.preorder(dom.root_index()) {
+        let in_body_row =
+            dom.parent_of(node).and_then(|parent| dom.parent_of(parent)) == Some(windows.group);
+        let is_cell = dom.get_node(node).unwrap().tag_name() == Some("td");
+        assert_eq!(
+            recorder.can_write(dom.source_node_index(node).unwrap(), 64),
+            is_cell && in_body_row
+        );
+    }
+
+    let fonts = crate::FontCollectionBuilder::new()
+        .font_bytes(
+            "Ahem",
+            include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf").as_slice(),
+        )
+        .build()
+        .unwrap();
+    let resources = crate::RenderResources::new().fonts(fonts);
+    let table = windows.table();
+    windows
+        .measure_columns(std::num::NonZeroUsize::MIN, 4096, |shell| {
+            let document = crate::document_parse::assemble_document(
+                shell,
+                &options,
+                &limits,
+                resources.configured_fonts(),
+                None,
+            )?;
+            crate::render::measure_table_columns(
+                &document,
+                Default::default(),
+                &Default::default(),
+                &resources,
+                &[],
+                table,
+            )
+        })
+        .unwrap();
+    let rows = windows.read_text_rows(0..1, &mut 0).unwrap();
+    let cells = &rows[0];
+    assert_eq!(cells.len(), 4);
+    assert!(windows.measured_cell(&cells[0]).is_some());
+    for cell in &cells[1..] {
+        assert!(windows.measured_cell(cell).is_none(), "{}", cell.text);
+    }
+}
+
+#[test]
 fn measured_windows_keep_the_column_boundary_set_by_an_absent_row() {
     let html = b"<style>table{width:360px}td{border:1px solid}</style><table><tr><td>short<td>1<tr><td>x<td>MMMMMMMMMMMMMMMM<td>third column<tr><td>end</table>";
     let options = Default::default();
@@ -943,6 +1011,7 @@ fn complex_rows_discard_prior_record_counts_and_preserve_source_for_replay() {
     for row in [
         "<tr class=keep><td>b</tr>",
         "<tr><td>a<!--note-->b</td></tr>",
+        "<tr><td><span>nested</span></td></tr>",
     ] {
         let mut input = TableInput::new(&Default::default()).unwrap();
         let prefix = "<table><tr><td>first</td></tr>";

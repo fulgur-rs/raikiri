@@ -10,6 +10,7 @@ use raikiri_dom::{MeasuredTableCell, TableGlyphRecorder};
 
 const SLOT: u64 = 8;
 const EMPTY: usize = usize::MAX;
+const MAX_FRAMED_BYTES: u64 = 1 + MeasuredTableCell::MAX_RECORD_BYTES as u64;
 const _: () = assert!(MeasuredTableCell::MAX_RECORD_BYTES <= u8::MAX as usize);
 
 pub(super) struct WindowRecorder {
@@ -22,6 +23,7 @@ pub(super) struct WindowRecorder {
 #[derive(Default)]
 struct Batch {
     offsets: Vec<usize>,
+    index_end: u64,
     data: Vec<u8>,
 }
 
@@ -39,7 +41,8 @@ impl WindowRecorder {
         let index_end = ((self.first + local) as u64 + 1) * SLOT;
         len <= MeasuredTableCell::MAX_RECORD_BYTES
             && batch.offsets.get(local) == Some(&EMPTY)
-            && self.budget - index_end >= batch.data.len() as u64 + 1 + len as u64
+            && self.budget - index_end.max(batch.index_end)
+                >= batch.data.len() as u64 + 1 + len as u64
     }
 }
 
@@ -57,6 +60,9 @@ impl TableGlyphRecorder for WindowRecorder {
             && let Ok(mut batch) = self.batch.lock()
             && self.accepts(&batch, local, bytes.len())
         {
+            batch.index_end = batch
+                .index_end
+                .max(((self.first + local) as u64 + 1) * SLOT);
             batch.offsets[local] = batch.data.len();
             batch.data.push(bytes.len() as u8);
             batch.data.extend_from_slice(bytes);
@@ -133,6 +139,26 @@ impl GlyphStore {
         !self.failed && (first as u64) < remaining.saturating_sub(1) / SLOT
     }
 
+    // Every outstanding cell might produce the maximum record. Its dense index
+    // slot is already included in the absolute end of the next window.
+    pub(super) fn fits_with_pending(
+        &self,
+        first: usize,
+        count: usize,
+        pending: &[Arc<WindowRecorder>],
+    ) -> bool {
+        let index_end = (first as u64)
+            .saturating_add(count as u64)
+            .saturating_mul(SLOT);
+        let outstanding_cells = pending.iter().fold(count as u64, |cells, window| {
+            cells.saturating_add(window.by_source.len() as u64)
+        });
+        self.budget
+            .saturating_sub(self.data_end)
+            .saturating_sub(index_end)
+            >= outstanding_cells.saturating_mul(MAX_FRAMED_BYTES)
+    }
+
     pub(super) fn window(
         &self,
         first: usize,
@@ -158,6 +184,7 @@ impl GlyphStore {
             budget,
             batch: Mutex::new(Batch {
                 offsets: vec![EMPTY; count],
+                index_end: 0,
                 data: Vec::new(),
             }),
         }))

@@ -491,6 +491,26 @@ impl TableWindows {
     ) -> Result<(), raikiri_traits::RenderError> {
         use raikiri_dom::layout::TableColumnMeasurements;
 
+        fn finish_workers(
+            handles: &mut Vec<
+                std::thread::ScopedJoinHandle<'_, Result<(), raikiri_traits::RenderError>>,
+            >,
+            recorders: &mut Vec<std::sync::Arc<glyph_store::WindowRecorder>>,
+            glyphs: &mut Option<glyph_store::GlyphStore>,
+        ) -> Result<(), raikiri_traits::RenderError> {
+            for handle in handles.drain(..) {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            }
+            if let Some(store) = glyphs {
+                for recorder in recorders.drain(..) {
+                    store.append(&recorder);
+                }
+            }
+            Ok(())
+        }
+
         let measurements = TableColumnMeasurements::default();
         let mut glyphs = glyph_store::GlyphStore::new(glyph_budget);
         let mut next_cell = 0;
@@ -515,8 +535,19 @@ impl TableWindows {
                         .map_err(raikiri_traits::ParseError::Io)?;
                     let first_cell = next_cell;
                     next_cell += sources.len();
-                    if let Some(recorder) =
-                        store.and_then(|store| store.window(first_cell, sources))
+                    // Near the cap, settle earlier workers before shaping this
+                    // chunk so unused reservations are immediately available.
+                    if !recorders.is_empty()
+                        && !sources.is_empty()
+                        && store.is_some_and(|store| {
+                            !store.fits_with_pending(first_cell, sources.len(), &recorders)
+                        })
+                    {
+                        finish_workers(&mut handles, &mut recorders, &mut glyphs)?;
+                    }
+                    if let Some(recorder) = glyphs
+                        .as_ref()
+                        .and_then(|store| store.window(first_cell, sources))
                     {
                         measurements
                             .measure_window_with_recorder(&mut document.dom, recorder.clone());
@@ -534,17 +565,7 @@ impl TableWindows {
                         );
                     }
                 }
-                for handle in handles {
-                    handle
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-                }
-                if let Some(store) = &mut glyphs {
-                    for recorder in recorders {
-                        store.append(&recorder);
-                    }
-                }
-                Ok::<_, raikiri_traits::RenderError>(())
+                finish_workers(&mut handles, &mut recorders, &mut glyphs)
             })?;
         }
         self.glyphs = glyphs;
@@ -722,6 +743,8 @@ impl TableWindows {
             let row = dom.append_element(Some(self.group), "tr", None::<&str>);
             while let Some(cell) = stored.next_cell()? {
                 ids.push(cell.source_id);
+                // Only serialized body cells enter the recorder. Header cells and
+                // other paragraph roots from the shared shell have no ordinal.
                 if let Some(sources) = &mut cell_sources {
                     sources.push(cell.source_id);
                 }

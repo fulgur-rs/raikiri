@@ -4198,8 +4198,10 @@ impl ColumnContribution {
 /// Receives opaque glyph records from the measurement of a single table window.
 /// Source identifiers are those of the original document. A recorder may skip
 /// any record, for example when its storage budget is exhausted.
+#[doc(hidden)]
 pub trait TableGlyphRecorder: std::fmt::Debug + Send + Sync {
-    /// Indicate whether shaping a candidate of this encoded length is worthwhile.
+    /// Select source cells whose records the consumer will read. Return false
+    /// for every other paragraph root, and when the record exceeds capacity.
     fn can_write(&self, source: usize, len: usize) -> bool;
     /// Retain a complete record for the source cell, if capacity still permits.
     fn write(&self, source: usize, record: &[u8]);

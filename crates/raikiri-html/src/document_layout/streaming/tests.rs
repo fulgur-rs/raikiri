@@ -2301,6 +2301,25 @@ fn starting_with_write_preserves_regular_layout_for_write_and_feed() {
 }
 
 #[test]
+fn empty_feed_before_write_keeps_table_probing_enabled() {
+    let html = sample_table_html();
+    let resources = RenderResources::new();
+    let mut sink = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut sink,
+    );
+    stream.feed(&[]).unwrap();
+    stream.write_all(html.as_bytes()).unwrap();
+    assert!(stream.table_input.is_some());
+    completed(stream.finish().unwrap());
+    assert!(sink.offered_table_pages > 0);
+    assert_eq!(sink.pages, batch_pages(&html));
+}
+
+#[test]
 fn a_sink_with_a_glyph_budget_can_decline_the_sample_after_measurement() {
     let html = sample_table_html();
     let mut sink = Record {
@@ -2326,7 +2345,12 @@ fn mixed_write_and_feed_deliver_measured_cells_within_the_sink_budget() {
     let resources = RenderResources::new()
         .fonts(fonts)
         .stylesheet("body{font-family:Ahem;font-size:12px}");
-    for glyph_budget in [0, 1, 32 * 1024 * 1024] {
+    for (glyph_budget, expected_records) in [
+        (0, 0..=0),
+        (1, 0..=0),
+        (20 * 1024, 1..=599),
+        (32 * 1024 * 1024, 600..=600),
+    ] {
         let mut sink = Record {
             inspect_sample: true,
             complete_sample_count: Some(1),
@@ -2348,7 +2372,7 @@ fn mixed_write_and_feed_deliver_measured_cells_within_the_sink_budget() {
         stream.feed(&rest[2..]).unwrap();
         completed(stream.finish().unwrap());
         assert_eq!(sink.sample_rows, 600);
-        assert_eq!(sink.measured_cells, if glyph_budget > 1 { 600 } else { 0 });
+        assert!(expected_records.contains(&sink.measured_cells));
     }
 }
 

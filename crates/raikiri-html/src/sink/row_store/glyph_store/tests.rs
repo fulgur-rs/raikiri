@@ -197,3 +197,47 @@ fn a_poisoned_window_leaves_other_workers_records_available() {
     assert!(store.read(1, &mut byte));
     assert_eq!(byte, *b"y");
 }
+
+#[test]
+fn parallel_reservations_cover_the_final_dense_slot_and_all_outstanding_records() {
+    let required = 5 * SLOT + 3 * MAX_FRAMED_BYTES;
+    for (budget, fits) in [(required - 1, false), (required, true)] {
+        let store = GlyphStore::new(budget).unwrap();
+        let first = store.window(2, vec![101]).unwrap();
+        let second = store.window(3, vec![102]).unwrap();
+        assert_eq!(store.fits_with_pending(4, 1, &[first, second]), fits);
+    }
+}
+
+#[test]
+fn settling_a_partially_used_reservation_frees_capacity_before_the_next_capture() {
+    let mut store = GlyphStore::new(34).unwrap();
+    let prior = store.window(0, vec![100, 101]).unwrap();
+    prior.write(100, b"abcdef");
+    assert!(!store.fits_with_pending(2, 1, std::slice::from_ref(&prior)));
+    store.append(&prior);
+
+    let next = store.window(2, vec![102]).unwrap();
+    assert!(!next.can_write(102, 3));
+    assert!(next.can_write(102, 2));
+    next.write(102, b"ok");
+    store.append(&next);
+    let mut bytes = [0; 2];
+    assert!(store.read(2, &mut bytes));
+    assert_eq!(&bytes, b"ok");
+}
+
+#[test]
+fn earlier_ordinals_cannot_reuse_the_index_budget_of_an_out_of_order_capture() {
+    let mut store = GlyphStore::new(30).unwrap();
+    let window = store.window(0, vec![3, 4, 5]).unwrap();
+    window.write(5, b"end");
+    assert!(!window.can_write(3, 2));
+    assert!(window.can_write(3, 1));
+    window.write(3, b"x");
+    store.append(&window);
+    let mut last = [0; 3];
+    assert!(store.read(2, &mut last));
+    assert_eq!(&last, b"end");
+    assert!(store.read(0, &mut [0]));
+}

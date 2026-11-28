@@ -347,6 +347,8 @@ pub struct PositionedGlyphRun<'a> {
     /// generated node id, and the node those letters come from; `None` for
     /// other text.
     pub(crate) letter_box: Option<(usize, usize)>,
+    /// Shaping inputs used by the original sample, when eligible for table reuse.
+    pub(crate) table_glyph_style: Option<crate::table_glyphs::TableGlyphStyle>,
 }
 
 /// One used `text-shadow` of a [`PositionedGlyphRun`].
@@ -1512,6 +1514,7 @@ pub(crate) fn standalone_runs<'a>(
                 shadows: shadows.to_vec(),
                 transform: None,
                 letter_box: None,
+                table_glyph_style: None,
             });
         }
     }
@@ -1685,6 +1688,17 @@ fn glyph_run<'a>(
         decorations: Vec::new(),
         shadows: text_shadows(positioned.style),
         transform: None,
+        table_glyph_style: if matches!(source, RunSource::Text(_))
+            && positioned.annotation.is_none()
+            && line.line.writing_mode() == shodo::geometry::WritingMode::HorizontalTb
+            && line.line.used_direction() == shodo::geometry::Direction::Ltr
+            && run.bidi_level() == 0
+        {
+            crate::table_glyphs::TableGlyphStyle::from_computed(positioned.style)
+                .and_then(|style| style.with_language(run.language()))
+        } else {
+            None
+        },
         letter_box: (positioned.style_owner != positioned.owner)
             .then_some((positioned.style_owner, positioned.owner)),
     })

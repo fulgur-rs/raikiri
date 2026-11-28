@@ -2,14 +2,74 @@
 
 use crate::{FontId, Glyph, PositionedGlyphRun};
 
-// The header holds the blob id, face index, four metrics and byte length.
+// The header holds font identity, metrics, byte length, and shaping inputs.
 // It is followed by the text itself and an id/advance pair per ASCII byte.
-const HEADER: usize = 29;
+const HEADER: usize = 46;
 const MAX_TEXT: usize = 20;
 const GLYPH_BYTES: usize = 8;
 const MAX_RECORD: usize = HEADER + MAX_TEXT * (1 + GLYPH_BYTES);
 // At this magnitude, f32 stops distinguishing every Shodo 1/64 px layout unit.
 const EXACT_POSITION_LIMIT: f32 = (1 << 18) as f32;
+
+/// Inputs that must agree when substituting measured glyphs into a sample run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TableGlyphStyle {
+    letter_spacing: f32,
+    word_spacing: f32,
+    numeric_features: u8,
+    language: [u8; 8],
+}
+
+impl TableGlyphStyle {
+    pub(crate) fn from_computed(cv: &raikiri_style::ComputedValues) -> Option<Self> {
+        use raikiri_style::property as p;
+        // The record represents numeric features explicitly. Other OpenType
+        // settings are eligible only at their initial values.
+        if cv.font_feature_settings != p::FontFeatureSettings::Normal
+            || cv.font_kerning != p::FontKerning::Auto
+            || cv.font_variant_ligatures != p::FontVariantLigatures::Normal
+            || cv.font_variant_position != p::FontVariantPosition::Normal
+            || cv.font_variant_caps != p::FontVariantCaps::Normal
+            || cv.font_variant_east_asian != p::FontVariantEastAsian::initial()
+            || cv.font_optical_sizing != p::FontOpticalSizing::Auto
+            || cv.font_language_override != p::FontLanguageOverride::Normal
+            || cv.font_variation_settings != p::FontVariationSettings::Normal
+            || cv.text_spacing_trim != p::TextSpacingTrim::Normal
+            || cv.word_space_transform != p::WordSpaceTransform::None
+        {
+            return None;
+        }
+        let n = cv.font_variant_numeric;
+        let numeric_features = u8::from(n.lining_nums)
+            | (u8::from(n.oldstyle_nums) << 1)
+            | (u8::from(n.proportional_nums) << 2)
+            | (u8::from(n.tabular_nums) << 3)
+            | (u8::from(n.diagonal_fractions) << 4)
+            | (u8::from(n.stacked_fractions) << 5)
+            | (u8::from(n.ordinal) << 6)
+            | (u8::from(n.slashed_zero) << 7);
+        let (letter_spacing, word_spacing) = crate::layout::ifc::style::used_glyph_spacing(cv);
+        Some(Self {
+            letter_spacing,
+            word_spacing,
+            numeric_features,
+            language: [0; 8],
+        })
+    }
+
+    pub(crate) fn with_language(mut self, language: Option<&str>) -> Option<Self> {
+        if let Some(tag) = language {
+            let bytes = self.language.get_mut(..tag.len())?;
+            if !tag.split('-').all(|part| {
+                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }) {
+                return None;
+            }
+            bytes.copy_from_slice(tag.as_bytes());
+        }
+        Some(self)
+    }
+}
 
 fn eligible_text(text: &str) -> bool {
     (1..=MAX_TEXT).contains(&text.len())
@@ -27,6 +87,7 @@ pub(crate) fn capture(
     text: &str,
     p: &shodo::Paragraph,
     options: &shodo::style::LineOptions,
+    shaping: TableGlyphStyle,
     cx: &mut Option<shodo::LayoutContext>,
 ) {
     // Justification can change advances when the cell gets its final width.
@@ -46,7 +107,7 @@ pub(crate) fn capture(
         &shodo::LineConstraint::new(100_000.0),
         &shodo::AtomicSizes::EMPTY,
     );
-    capture_line(store, id, text, result);
+    capture_line(store, id, text, result, shaping);
 }
 
 fn capture_line(
@@ -54,6 +115,7 @@ fn capture_line(
     id: usize,
     text: &str,
     result: shodo::LineResult,
+    shaping: TableGlyphStyle,
 ) {
     let shodo::LineResult::Line(line) = result else {
         return;
@@ -82,6 +144,9 @@ fn capture_line(
         return;
     }
     let Some(font) = run.font_data() else { return };
+    let Some(shaping) = shaping.with_language(run.language()) else {
+        return;
+    };
     let mut bytes = [0; MAX_RECORD];
     bytes[..8].copy_from_slice(&font.data.id().to_le_bytes());
     bytes[8..12].copy_from_slice(&font.index.to_le_bytes());
@@ -95,6 +160,10 @@ fn capture_line(
         slot.copy_from_slice(&value.to_le_bytes());
     }
     bytes[28] = text.len() as u8;
+    bytes[29..33].copy_from_slice(&shaping.letter_spacing.to_le_bytes());
+    bytes[33..37].copy_from_slice(&shaping.word_spacing.to_le_bytes());
+    bytes[37] = shaping.numeric_features;
+    bytes[38..46].copy_from_slice(&shaping.language);
     let glyph_start = HEADER + text.len();
     bytes[HEADER..glyph_start].copy_from_slice(text.as_bytes());
     let mut glyphs = run.glyphs();
@@ -154,6 +223,12 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
     Some(MeasuredTableCell {
         text: text.into(),
         face: FontId::from_blob_index(u64::from_le_bytes(record[..8].try_into().unwrap()), word(8)),
+        shaping: TableGlyphStyle {
+            letter_spacing: metric(29),
+            word_spacing: metric(33),
+            numeric_features: record[37],
+            language: record[38..46].try_into().unwrap(),
+        },
         size: metric(12),
         ascent: metric(16),
         descent: metric(20),
@@ -167,6 +242,7 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
 pub struct MeasuredTableCell {
     text: Box<str>,
     face: FontId,
+    shaping: TableGlyphStyle,
     size: f32,
     ascent: f32,
     descent: f32,
@@ -192,10 +268,12 @@ impl MeasuredTableCell {
         decode(record, text)
     }
 
-    /// Replace a sample's text and glyphs when the face, metrics, cell text and
-    /// available width match. The caller supplies the sample for the corresponding
-    /// column, verifies the cell geometry, and assigns the target origin, line and
-    /// source. The caller must verify equivalent paint styles and coordinate
+    /// Replace a sample's text and glyphs when the cell text, font, spacing,
+    /// language and numeric features match and the glyphs fit the available
+    /// width. Explicit OpenType feature settings are ineligible. The caller
+    /// supplies the sample for the column, verifies the cell geometry, and
+    /// assigns the target origin, line and source. The caller must verify
+    /// equivalent paint styles and coordinate
     /// systems for both cells. Color, shadows and transform belong to the
     /// sample. Stored advances include the measured cell's glyph spacing.
     /// Samples with page-positioned decoration segments are declined.
@@ -208,6 +286,7 @@ impl MeasuredTableCell {
         available_width: f32,
     ) -> bool {
         if text != self.text.as_ref()
+            || sample.table_glyph_style != Some(self.shaping)
             || sample.font.id != self.face
             || sample.font_size != self.size
             || sample.ascent != self.ascent

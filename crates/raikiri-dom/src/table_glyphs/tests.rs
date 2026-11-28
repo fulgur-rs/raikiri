@@ -75,16 +75,40 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
         .paragraph;
     let mut cx = None;
     let options = shodo::style::LineOptions::default();
-    capture(&store, body, " 123 ", paragraph, &options, &mut cx);
+    capture(
+        &store,
+        body,
+        " 123 ",
+        paragraph,
+        &options,
+        TableGlyphStyle::default(),
+        &mut cx,
+    );
     assert!(store.read(body, "123").is_none());
     let justify = shodo::style::LineOptions {
         text_align_last: shodo::style::TextAlignLast::Justify,
         ..options
     };
-    capture(&store, body, "123", paragraph, &justify, &mut cx);
+    capture(
+        &store,
+        body,
+        "123",
+        paragraph,
+        &justify,
+        TableGlyphStyle::default(),
+        &mut cx,
+    );
     assert!(store.read(body, "123").is_none());
     assert!(cx.is_none());
-    capture(&store, body, "123", paragraph, &options, &mut cx);
+    capture(
+        &store,
+        body,
+        "123",
+        paragraph,
+        &options,
+        TableGlyphStyle::default(),
+        &mut cx,
+    );
     assert!(store.read(body, "124").is_none());
     let record = store.read(body, "123").unwrap();
     let mut sample = document.page_text_runs(&cascade, 0).pop().unwrap();
@@ -198,7 +222,7 @@ fn capture_declines_paragraphs_that_need_full_line_projection() {
         &shodo::AtomicSizes::EMPTY,
     );
     assert!(matches!(result, shodo::LineResult::Done));
-    capture_line(&store, 0, empty.text(), result);
+    capture_line(&store, 0, empty.text(), result, TableGlyphStyle::default());
     assert!(store.0.lock().unwrap().is_empty());
 
     let mut rtl = builder(&ParagraphStyle {
@@ -252,6 +276,7 @@ fn capture_declines_paragraphs_that_need_full_line_projection() {
             text,
             &paragraph,
             &Default::default(),
+            TableGlyphStyle::default(),
             &mut capture_cx,
         );
         assert!(store.read(0, text).is_none(), "{name}");
@@ -302,7 +327,15 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         },
     ];
     for (id, options) in options.iter().enumerate() {
-        capture(&store, id, "123", &plain, options, &mut capture_cx);
+        capture(
+            &store,
+            id,
+            "123",
+            &plain,
+            options,
+            TableGlyphStyle::default(),
+            &mut capture_cx,
+        );
         let measured = store.read(id, "123").unwrap();
         let reference = store.read(0, "123").unwrap();
         assert_eq!(measured.glyphs, reference.glyphs);
@@ -310,7 +343,15 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
     }
 
     let spaced = paragraph(1.5, &mut cx);
-    capture(&store, 4, "123", &spaced, &options[1], &mut capture_cx);
+    capture(
+        &store,
+        4,
+        "123",
+        &spaced,
+        &options[1],
+        TableGlyphStyle::default(),
+        &mut capture_cx,
+    );
     assert!(store.read(4, "123").is_none());
 
     let large_indent = LineOptions {
@@ -320,10 +361,124 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         },
         ..Default::default()
     };
-    capture(&store, 5, "123", &plain, &large_indent, &mut capture_cx);
+    capture(
+        &store,
+        5,
+        "123",
+        &plain,
+        &large_indent,
+        TableGlyphStyle::default(),
+        &mut capture_cx,
+    );
     assert!(store.read(5, "123").is_none());
 
     let mut unavailable_cx = None;
-    capture(&store, 0, "123", &plain, &options[0], &mut unavailable_cx);
+    capture(
+        &store,
+        0,
+        "123",
+        &plain,
+        &options[0],
+        TableGlyphStyle::default(),
+        &mut unavailable_cx,
+    );
     assert!(unavailable_cx.is_none());
+}
+
+#[test]
+fn apply_compares_shaping_inputs_from_the_measured_and_projected_cells() {
+    let mut doc = crate::Document::new();
+    let body = doc.append_element(Some(0), "body", Some("display:block;font:10px Ahem"));
+    let mut add = |css| {
+        let paragraph = doc.append_element(Some(body), "p", Some(&format!("display:block;{css}")));
+        let text = doc.append_text(paragraph, "123");
+        (paragraph, text)
+    };
+    let (measured, _) = add("word-spacing:2.5px;font-variant-numeric:tabular-nums");
+    let foreign = add("word-spacing:2.5px;font-variant-numeric:tabular-nums");
+    let explicit_features =
+        add("word-spacing:2.5px;font-variant-numeric:tabular-nums;font-feature-settings:'kern' 0");
+    let long_language = add("word-spacing:2.5px;font-variant-numeric:tabular-nums");
+    let rows = [
+        (long_language, false),
+        (foreign, false),
+        (
+            add("word-spacing:25%;font-variant-numeric:tabular-nums"),
+            true,
+        ),
+        (
+            add("word-spacing:2px;font-variant-numeric:tabular-nums"),
+            false,
+        ),
+        (
+            add("word-spacing:2.5px;font-variant-numeric:proportional-nums"),
+            false,
+        ),
+        (
+            add("word-spacing:2.5px;letter-spacing:1px;font-variant-numeric:tabular-nums"),
+            false,
+        ),
+        (explicit_features, false),
+        (
+            add("word-spacing:2.5px;font-variant-numeric:tabular-nums;font-variant-ligatures:none"),
+            false,
+        ),
+    ];
+    doc.set_element_attribute(body, "lang", "ja").unwrap();
+    doc.set_element_attribute(foreign.0, "lang", "en").unwrap();
+    doc.set_element_attribute(long_language.0, "lang", "zh-Hant-TW")
+        .unwrap();
+    doc.set_font_collection(test_fonts());
+    let store = std::sync::Arc::new(TestStore::default());
+    crate::layout::TableColumnMeasurements::default()
+        .measure_window_with_recorder(&mut doc, store.clone());
+    let cascade = raikiri_style::cascade(&doc, &raikiri_style::build_rule_tree(&doc)).unwrap();
+    let page = raikiri_traits::PageBox::A4;
+    crate::layout_single_page(&mut doc, &cascade, page).unwrap();
+    doc.project_pages(
+        &cascade,
+        page,
+        &[crate::PageSlice {
+            page_index: 0,
+            content_origin_y: 0.0,
+            page_name: None,
+        }],
+        &[],
+    )
+    .unwrap();
+
+    assert!(store.read(explicit_features.0, "123").is_none());
+    assert!(store.read(long_language.0, "123").is_none());
+    let record = store.read(measured, "123").unwrap();
+    let mut runs = doc.page_text_runs(&cascade, 0);
+    for ((_, text), compatible) in rows {
+        let sample = runs
+            .iter_mut()
+            .find(|run| {
+                run.source == crate::RunSource::Text(raikiri_traits::NodeId::new(text as u64))
+            })
+            .unwrap();
+        assert_eq!(
+            Some(record.shaping) == sample.table_glyph_style,
+            compatible,
+            "measured {:?}, projected {:?}, sampled node {text}",
+            record.shaping,
+            sample.table_glyph_style
+        );
+        let original = sample.glyphs.clone();
+        assert!(record.advance < 1000.0 && sample.advance < 1000.0);
+        assert_eq!(record.apply(sample, "123", 1000.0), compatible);
+        assert_eq!(sample.glyphs, original);
+    }
+}
+
+#[test]
+fn shaping_language_preserves_bounded_tags_without_truncation() {
+    let style = TableGlyphStyle::default();
+    assert_eq!(style.with_language(None).unwrap(), style);
+    let tag = style.with_language(Some("fil-Latn")).unwrap();
+    assert_eq!(&tag.language, b"fil-Latn");
+    for unsupported in ["", "en\0US", "en--US", "en US", "zh-Hant-TW"] {
+        assert!(style.with_language(Some(unsupported)).is_none());
+    }
 }
