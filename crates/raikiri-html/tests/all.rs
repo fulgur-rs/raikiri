@@ -223,6 +223,7 @@ mod textless_atomic_lines_page_break_surface;
 mod trailing_block_after_moved_lines_surface;
 mod vertical_box_in_horizontal_multicol_surface;
 mod vertical_flex_content_keyword_height_surface;
+mod vertical_generated_block_forced_break_surface;
 mod vertical_percentage_block_size_surface;
 mod vertical_positioned_flex_inline_height_surface;
 mod vertical_row_flex_item_contribution_surface;
