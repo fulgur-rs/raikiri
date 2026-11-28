@@ -3010,14 +3010,24 @@ struct ForcedLineBreak {
 
 /// The forced page breaks that the block-level `::before` and `::after` of
 /// the paragraph `root` ask for between its lines, in line order. A
-/// `break-*: always` counts only where it breaks pages.
+/// `break-*: always` counts only where it breaks pages. A vertical paragraph
+/// breaks between its lines only in a vertical document, which is paginated
+/// along its block axis; in a horizontal one it is an orthogonal flow, which
+/// is not broken.
 fn forced_line_breaks(
-    document: &Document,
+    document: &super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
     root: usize,
 ) -> Vec<ForcedLineBreak> {
+    let transposed = document.context.pagination_on_transposed_axes;
     let lines = document
         .ifc_layout_node(root)
+        .filter(|node| {
+            transposed
+                || !node
+                    .ifc_writing_mode()
+                    .is_some_and(|mode| mode.is_vertical())
+        })
         .and_then(|node| node.ifc.as_ref())
         .and_then(|ifc| ifc.lines.as_ref());
     let mut breaks: Vec<_> = lines

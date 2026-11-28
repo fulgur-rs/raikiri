@@ -109,3 +109,18 @@ fn a_vertical_paragraph_in_a_horizontal_document_is_not_broken() {
         ["0:0,24"]
     );
 }
+
+#[test]
+fn a_vertical_body_of_a_horizontal_document_is_not_broken() {
+    // Paint containment keeps the body's writing mode from the root, so the
+    // document stays horizontal and the vertical body is an orthogonal flow
+    // printed on one page.
+    assert_eq!(
+        paragraph_pieces(
+            "<style>body{writing-mode:vertical-rl;contain:paint;height:60px}\
+             #v::before{content:'X';display:block;break-after:page}</style>\
+             <div id=v>AA</div><div>BB</div>"
+        ),
+        ["0:10,20"]
+    );
+}
