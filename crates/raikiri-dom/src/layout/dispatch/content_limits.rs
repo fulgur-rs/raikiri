@@ -606,7 +606,8 @@ fn vertical_block_bounds(
     // that leave the stated size are left unresolved here. Without a stated
     // size, as when a flex line grows or shrinks the box, the keywords stand
     // for the block size of its content.
-    let keeps = keeps_definite_size(tree, idx, false);
+    let maximum = !limits.max.width.is_auto() && !is_stretch(limits.max.width);
+    let keeps = keeps_definite_size(tree, idx, false, inputs, maximum);
     let keeps_stated = |maximum: bool| keeps[usize::from(maximum)];
     let is_measured = |size: Dimension, maximum: bool| {
         !size.is_auto() && !is_stretch(size) && !keeps_stated(maximum)
@@ -673,28 +674,42 @@ fn vertical_block_bounds(
 /// line, and so keeps the size against both keywords when one of its items
 /// does. A grid container stretches its rows with an `auto` maximum to fill
 /// the size under `align-content: normal` or `stretch`, but still grows to the
-/// size of its content, and so keeps the size against a maximum when it has
-/// such a row.
-fn keeps_definite_size(tree: &LayoutSession<'_>, idx: usize, height: bool) -> [bool; 2] {
+/// size of its content, and so keeps the size against a maximum when one of
+/// the rows the grid algorithm places its items in at the size `inputs` give
+/// it is such a row. Without a keyword `maximum` there is no need to place
+/// them.
+fn keeps_definite_size(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    height: bool,
+    inputs: &LayoutInput,
+    maximum: bool,
+) -> [bool; 2] {
     use raikiri_layout_style::values::AlignContentKeyword;
     if !has_definite_size(tree, idx, height) {
         return [false; 2];
+    }
+    if tree.nodes[idx].layout_display() != Display::Flex {
+        let aligned = matches!(
+            tree.physical_style(idx).align_content().keyword,
+            AlignContentKeyword::Normal | AlignContentKeyword::Stretch
+        );
+        let rows_stretch = maximum && aligned && {
+            let rows = crate::layout::taffy_adapter::algorithms::grid_row_counts(
+                tree,
+                NodeId::from(idx),
+                *inputs,
+            );
+            crate::layout::taffy_adapter::RowSizing::of(&tree.physical_style(idx), rows)
+                .any_stretches()
+        };
+        return [false, rows_stretch];
     }
     let style = tree.physical_style(idx);
     let items = tree
         .child_ids(NodeId::from(idx))
         .map(usize::from)
         .filter(|&child| !tree.nodes[child].is_display_none() && !is_oof_box(tree, child));
-    if tree.nodes[idx].layout_display() != Display::Flex {
-        let rows_stretch = matches!(
-            style.align_content().keyword,
-            AlignContentKeyword::Normal | AlignContentKeyword::Stretch
-        ) && crate::layout::taffy_adapter::some_row_stretches(
-            &style,
-            items.map(|item| tree.physical_style(item)),
-        );
-        return [false, rows_stretch];
-    }
     if !style.flex_direction_is_row() || style.flex_wraps() {
         return [false; 2];
     }
@@ -4205,7 +4220,8 @@ fn height_bounds(
     // A flex container whose main axis is horizontal, or a grid container
     // against a keyword maximum, keeps a stated height, as along the block
     // axis of a vertical box (see `vertical_block_bounds`).
-    let keeps = keeps_definite_size(tree, idx, true);
+    let maximum = !limits.max.height.is_auto() && !is_stretch(limits.max.height);
+    let keeps = keeps_definite_size(tree, idx, true, inputs, maximum);
     let keeps_stated = |maximum: bool| keeps[usize::from(maximum)];
     let is_measured = |size: Dimension, maximum: bool| {
         !size.is_auto() && !is_stretch(size) && !keeps_stated(maximum)

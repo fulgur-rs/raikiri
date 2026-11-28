@@ -675,11 +675,16 @@ fn a_grid_counts_the_implicit_rows_its_placed_items_bring_in() {
 
 #[test]
 fn a_grid_follows_automatic_placement_to_the_rows_it_makes() {
-    // Columns that placed items bring in hold the items placed
-    // automatically, which a sparse cursor never moves back to and dense
-    // packing fills from the start.
+    // Columns that placed items, template areas or named lines bring in
+    // hold the items placed automatically, which a sparse cursor never moves
+    // back to and dense packing fills from the start.
     #[rustfmt::skip]
     assert_bodies(&[
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template:20px / 20px;grid-template-areas:\"a b\";max-height:min-content'><div style=''>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:[r] 20px [end];grid-template-columns:20px;max-height:min-content'><div style='grid-row:r / end;grid-column:1'>xx</div><div style='grid-row:r / end;grid-column:1'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:repeat(auto-fill,20px);grid-auto-rows:20px auto;max-height:min-content'><div style=''>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template:20px / 20px;max-height:min-content'><div style='grid-row:foo'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:repeat(auto-fill,20px);grid-auto-rows:20px auto;max-height:min-content'><div style=''>xx</div><div style=''>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template:20px / 20px;max-height:min-content'><div style='grid-column:2'>xx</div><div style='grid-column:3'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template:20px / 20px;max-height:min-content'><div style='grid-column:2'>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template:20px / 20px;max-height:min-content'><div style='grid-column:2'>xx</div><div style=''>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
@@ -704,9 +709,8 @@ fn a_grid_follows_automatic_placement_to_the_rows_it_makes() {
 
 #[test]
 fn a_grid_with_columns_that_repeat_to_fill_it_counts_rows_from_its_items() {
-    // How many columns repeat depends on the width, so every item is taken
-    // to fit in the explicit rows and only the rows it is placed on, or the
-    // rows a grid without any needs, are implicit.
+    // How many columns repeat depends on the width, which decides how many
+    // rows the items fill.
     #[rustfmt::skip]
     assert_bodies(&[
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:repeat(auto-fill,20px);grid-auto-rows:10px auto;max-height:min-content'><div style='grid-row:1'>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),

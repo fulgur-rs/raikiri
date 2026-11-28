@@ -24,7 +24,7 @@ mod flex_baseline;
 mod grid_row_measure;
 pub(crate) mod wrap_reverse;
 pub(crate) use flex_baseline::{Call as FlexReplayCall, source as flex_baseline_source};
-pub(crate) use grid_row_measure::grid_item_row_rooms;
+pub(crate) use grid_row_measure::{grid_item_row_rooms, grid_row_counts};
 
 /// The inputs a flex or grid container is laid out with: a `width` of
 /// `stretch` takes the room the caller offers the border box, which has its

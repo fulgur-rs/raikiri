@@ -4,8 +4,8 @@
 //! Children are measured rather than placed; their measurement caches remain
 //! active, but no final root geometry or pagination metadata is published.
 
-use super::super::GridInfo;
 use super::super::convert::{FromTaffy, IntoTaffy};
+use super::super::{GridInfo, GridRowCounts};
 use crate::layout::context::LayoutSession;
 use crate::layout::dispatch::{flex_cross_margins, grid_baseline, table_items};
 use crate::layout::protocol::{
@@ -23,11 +23,9 @@ use taffy::{
 pub(crate) fn grid_item_row_rooms(
     tree: &mut LayoutSession<'_>,
     node: NodeId,
-    mut inputs: LayoutInput,
+    inputs: LayoutInput,
 ) -> Vec<(NodeId, f32)> {
-    inputs = super::with_stretch_width(tree, node, inputs);
-    inputs.run_mode = RunMode::PerformLayout;
-    let mut probe = RowMeasure::new(tree, node, false);
+    let probe = RowMeasure::new(tree, node, false);
     let items = TraversePartialTree::child_ids(&probe, node.into_taffy())
         .filter(|&child| {
             let style = probe.get_grid_child_style(child);
@@ -36,18 +34,24 @@ pub(crate) fn grid_item_row_rooms(
         })
         .map(NodeId::from_taffy)
         .collect::<Vec<_>>();
-    crate::layout::taffy_adapter::placing_grid(
-        &mut probe,
-        |probe| &probe.tree.context,
-        usize::from(node),
-        |probe| taffy::compute_grid_layout(probe, node.into_taffy(), inputs.into_taffy()),
-    );
-    let report = probe.report.expect("grid row measure reports its tracks");
+    let report = probe.report_of(inputs);
     items
         .into_iter()
         .enumerate()
         .filter_map(|(index, item)| report.item_area_size(index).map(|area| (item, area.height)))
         .collect()
+}
+
+/// How many rows the grid `node` has before, in and after its explicit grid
+/// once the grid algorithm places its items at the size `inputs` give it.
+pub(crate) fn grid_row_counts(
+    tree: &mut LayoutSession<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+) -> GridRowCounts {
+    RowMeasure::new(tree, node, false)
+        .report_of(inputs)
+        .row_counts()
 }
 
 /// Run a size query with native placement writes isolated. A baseline query
@@ -190,6 +194,21 @@ impl<'a, 'doc> RowMeasure<'a, 'doc> {
             layouts: HashMap::new(),
             baselines: HashMap::new(),
         }
+    }
+
+    /// The report of the grid algorithm on the owner laid out with `inputs`,
+    /// its items measured rather than placed.
+    fn report_of(mut self, mut inputs: LayoutInput) -> GridInfo {
+        let node = self.owner;
+        inputs = super::with_stretch_width(self.tree, node, inputs);
+        inputs.run_mode = RunMode::PerformLayout;
+        crate::layout::taffy_adapter::placing_grid(
+            &mut self,
+            |probe| &probe.tree.context,
+            usize::from(node),
+            |probe| taffy::compute_grid_layout(probe, node.into_taffy(), inputs.into_taffy()),
+        );
+        self.report.expect("grid row measure reports its tracks")
     }
 
     fn baseline_request(&self, child: usize, inputs: &LayoutInput) -> bool {
