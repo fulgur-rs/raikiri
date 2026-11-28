@@ -177,7 +177,7 @@ fn a_clamped_auto_width_is_placed_as_a_definite_one() {
 }
 
 #[test]
-fn a_negative_end_inset_moves_the_line_ends_out_past_the_line_space() {
+fn a_negative_inset_moves_the_line_out_past_the_line_space() {
     let narrowed = |css: &str, rtl: bool, (inline_start, inline_size)| {
         let space = super::super::flow::LineSpace {
             inline_start,
@@ -195,11 +195,11 @@ fn a_negative_end_inset_moves_the_line_ends_out_past_the_line_space() {
     let all = (0.0, 100.0);
     assert_eq!(
         narrowed("margin: 0 -20px 0 -10px", false, all),
-        (0.0, 120.0)
+        (-10.0, 130.0)
     );
     assert_eq!(
         narrowed("margin: 0 -20px 0 -10px", true, all),
-        (-10.0, 110.0)
+        (-10.0, 130.0)
     );
     assert_eq!(narrowed("margin: 0 15px 0 5px", false, all), (5.0, 80.0));
     // A float at the end or the start keeps its room.
@@ -826,6 +826,74 @@ fn line_starts(lines: &[shodo::Line]) -> Vec<f32> {
                 .expect("a glyph run")
         })
         .collect()
+}
+
+#[test]
+fn a_negative_start_margin_sets_the_lines_of_a_block_box_out_with_it() {
+    let starts = |root: &str, before: &str, text: &str| {
+        let (lines, _) = placed(
+            &format!("div::before {{ content: '{text}'; display: block; {before} }}"),
+            &format!("font: 10px/10px Ahem; {root}"),
+            "A",
+        );
+        line_starts(&lines)
+    };
+    let ltr = "width: 100px";
+    // The lines start where the box's content box does, 20px before the
+    // paragraph's, and every line of the box is 120px wide.
+    assert_eq!(starts(ltr, "margin-left: -20px", "B"), [-20.0, 0.0]);
+    assert_eq!(
+        starts(ltr, "margin-left: -20px", "BBBBB BBBBB BBBBB"),
+        [-20.0, -20.0, 0.0]
+    );
+    // The box's own indent and alignment are measured from there.
+    assert_eq!(
+        starts(
+            ltr,
+            "margin-left: -20px; text-indent: 10px",
+            "BBBBB BBBBB BBBBB"
+        ),
+        [-10.0, -20.0, 0.0]
+    );
+    assert_eq!(
+        starts(
+            ltr,
+            "margin-left: -20px; text-indent: 10px hanging",
+            "BBBBB BBBBB BBBBB"
+        ),
+        [-20.0, -10.0, 0.0]
+    );
+    assert_eq!(
+        starts(ltr, "margin-left: -20px; text-align: center", "B"),
+        [35.0, 0.0]
+    );
+    // The lines after a preserved line feed as well.
+    assert_eq!(
+        starts(ltr, "margin-left: -20px; white-space: pre", "B\\A B"),
+        [-20.0, -20.0, 0.0]
+    );
+    // The start is the right in a right-to-left paragraph and the bottom of
+    // one that runs from the bottom; line starts are along the inline axis.
+    assert_eq!(
+        starts("width: 100px; direction: rtl", "margin-right: -20px", "B"),
+        [-20.0, 0.0]
+    );
+    assert_eq!(
+        starts(
+            "height: 100px; writing-mode: vertical-rl; direction: rtl",
+            "margin-bottom: -20px",
+            "B"
+        ),
+        [-20.0, 0.0]
+    );
+    assert_eq!(
+        starts(
+            "height: 100px; writing-mode: sideways-lr",
+            "margin-bottom: -20px",
+            "B"
+        ),
+        [-20.0, 0.0]
+    );
 }
 
 #[test]

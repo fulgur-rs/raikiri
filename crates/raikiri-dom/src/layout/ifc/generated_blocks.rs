@@ -902,10 +902,9 @@ impl OpenBlock {
         space: super::flow::LineSpace,
         width: f32,
     ) -> super::flow::LineSpace {
-        // A negative end-side inset, from a negative margin or a box wider
-        // than the paragraph, moves the end of the lines out past the
-        // paragraph's content box, but not into the room a float takes. The
-        // start of a line cannot move before the content box.
+        // A negative inset, from a negative margin or a box wider than the
+        // paragraph, moves the lines out past the paragraph's content box on
+        // that side, but not into the room a float takes.
         let (left, right) = if self.from_bottom {
             (self.inline.1, self.inline.0)
         } else {
@@ -922,13 +921,8 @@ impl OpenBlock {
         } else {
             f32::INFINITY
         };
-        let mut start = left.max(float_start);
-        let mut end = (width - right).min(float_end);
-        if self.rtl || self.from_bottom {
-            end = end.min(width);
-        } else {
-            start = start.max(0.0);
-        }
+        let start = left.max(float_start);
+        let end = (width - right).min(float_end);
         super::flow::LineSpace {
             inline_start: start,
             inline_size: (end - start).max(0.0),
