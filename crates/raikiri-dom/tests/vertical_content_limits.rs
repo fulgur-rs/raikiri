@@ -644,6 +644,27 @@ fn a_grid_keeps_its_height_against_a_keyword_maximum_only_with_a_row_that_stretc
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:20px 20px;grid-auto-rows:20px auto;max-height:min-content'><div>xx</div><div>yyyy</div></div>", (8.0, 8.0, 40.0, 20.0)),
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:20px 20px;grid-auto-rows:20px auto;max-height:min-content'><div>xx</div><div>yyyy</div><div>z</div></div>", (8.0, 8.0, 40.0, 100.0)),
         ("<div id=b style='display:grid;width:40px;height:100px;grid-template-columns:repeat(auto-fill,20px);grid-auto-rows:20px auto;max-height:min-content'><div>xx</div><div>yyyy</div><div>z</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        // An `auto-fit` row that no item is placed in collapses and does not
+        // stretch; one that holds an item does.
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto));max-height:min-content'></div>", (8.0, 8.0, 40.0, 0.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div style='grid-row:3'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div style='grid-row:-2'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fill,minmax(20px,auto));max-height:min-content'></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fill,minmax(20px,auto));max-height:min-content'><div>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fill,minmax(20px,auto));max-height:min-content'><div style='grid-row:3'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fill,minmax(20px,auto));max-height:min-content'><div style='grid-row:-2'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,20px);max-height:min-content'></div>", (8.0, 8.0, 40.0, 0.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,20px);max-height:min-content'><div>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,20px);max-height:min-content'><div style='grid-row:-2'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:20px repeat(auto-fit,minmax(20px,auto));max-height:min-content'></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:20px repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:20px repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div style='grid-row:3'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:20px repeat(auto-fit,minmax(20px,auto));max-height:min-content'><div style='grid-row:-2'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto)) 20px;max-height:min-content'></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto)) 20px;max-height:min-content'><div>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto)) 20px;max-height:min-content'><div style='grid-row:3'>xx</div></div>", (8.0, 8.0, 40.0, 100.0)),
+        ("<div id=b style='display:grid;width:40px;height:100px;grid-template-rows:repeat(auto-fit,minmax(20px,auto)) 20px;max-height:min-content'><div style='grid-row:-2'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
     ]);
 }
 

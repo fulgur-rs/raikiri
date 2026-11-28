@@ -687,7 +687,8 @@ fn vertical_block_bounds(
 /// its rows with an `auto` maximum to fill the size under `align-content:
 /// normal` or `stretch`, but still grows to the size of its content, and so
 /// keeps the size against a maximum when one of the rows the grid algorithm
-/// places its items in is such a row. Without a keyword to resolve there is
+/// places its items in is such a row, leaving out the `auto-fit` rows that
+/// collapse for want of an item. Without a keyword to resolve there is
 /// no need to lay the items out.
 fn definite_size_limits(
     tree: &mut LayoutSession<'_>,
@@ -706,13 +707,20 @@ fn definite_size_limits(
             AlignContentKeyword::Normal | AlignContentKeyword::Stretch
         );
         let rows_stretch = maximum && aligned && {
-            let rows = crate::layout::taffy_adapter::algorithms::grid_row_counts(
+            let report = crate::layout::taffy_adapter::algorithms::grid_report(
                 tree,
                 NodeId::from(idx),
                 *inputs,
             );
-            crate::layout::taffy_adapter::RowSizing::of(&tree.physical_style(idx), rows)
-                .any_stretches()
+            let spanned = report
+                .items()
+                .map(|lines| usize::from(lines.row_start) - 1..usize::from(lines.row_end) - 1)
+                .collect::<Vec<_>>();
+            crate::layout::taffy_adapter::RowSizing::of(
+                &tree.physical_style(idx),
+                report.row_counts(),
+            )
+            .any_stretches(&spanned)
         };
         return (None, rows_stretch);
     }

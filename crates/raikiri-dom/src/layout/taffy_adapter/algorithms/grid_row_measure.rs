@@ -4,8 +4,8 @@
 //! Children are measured rather than placed; their measurement caches remain
 //! active, but no final root geometry or pagination metadata is published.
 
+use super::super::GridInfo;
 use super::super::convert::{FromTaffy, IntoTaffy};
-use super::super::{GridInfo, GridRowCounts};
 use crate::layout::context::LayoutSession;
 use crate::layout::dispatch::{flex_cross_margins, grid_baseline, table_items};
 use crate::layout::protocol::{
@@ -76,13 +76,14 @@ pub(crate) fn flex_item_layouts(
     probe.layouts.into_iter().collect()
 }
 
-/// How many rows the grid `node` has before, in and after its explicit grid
-/// once the grid algorithm places its items at the size `inputs` give it.
-pub(crate) fn grid_row_counts(
+/// What the grid algorithm reports about the grid `node` once it places its
+/// items at the size `inputs` give it: how many rows there are and which
+/// lines each item occupies.
+pub(crate) fn grid_report(
     tree: &mut LayoutSession<'_>,
     node: NodeId,
     inputs: LayoutInput,
-) -> GridRowCounts {
+) -> GridInfo {
     let inputs = super::with_stretch_width(tree, node, inputs);
     super::with_grid_baseline_shims(tree, node, inputs, |tree| {
         let inputs = LayoutInput {
@@ -96,10 +97,7 @@ pub(crate) fn grid_row_counts(
             usize::from(node),
             |probe| taffy::compute_grid_layout(probe, node.into_taffy(), inputs.into_taffy()),
         );
-        probe
-            .report
-            .expect("grid row measure reports its tracks")
-            .row_counts()
+        probe.report.expect("grid row measure reports its tracks")
     })
 }
 
