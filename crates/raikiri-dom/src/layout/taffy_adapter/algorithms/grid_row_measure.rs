@@ -60,6 +60,22 @@ fn measure_row_rooms(
         .collect()
 }
 
+/// The layouts the flex algorithm gives the children of the flex container
+/// `node` laid out with `inputs`, its items measured rather than placed.
+pub(crate) fn flex_item_layouts(
+    tree: &mut LayoutSession<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+) -> Vec<(usize, BoxLayout)> {
+    let inputs = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        ..super::with_stretch_width(tree, node, inputs)
+    };
+    let mut probe = RowMeasure::new(tree, node, false);
+    native_layout(&mut probe, node, inputs, false);
+    probe.layouts.into_iter().collect()
+}
+
 /// How many rows the grid `node` has before, in and after its explicit grid
 /// once the grid algorithm places its items at the size `inputs` give it.
 pub(crate) fn grid_row_counts(

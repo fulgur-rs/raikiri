@@ -723,11 +723,31 @@ fn a_grid_with_columns_that_repeat_to_fill_it_counts_rows_from_its_items() {
 }
 
 #[test]
-fn a_flex_line_keeps_its_height_against_a_keyword_minimum_only_when_every_item_stretches() {
-    // A stretched item takes the height of the line; an item with a height
-    // of its own, or one aligned to the start, still needs that height.
+fn a_flex_line_takes_the_margin_boxes_its_items_reach_for_a_keyword_minimum() {
+    // A stretched item fills the line but keeps its own minimum, padding,
+    // border and margins; an item with a height of its own, or one aligned to
+    // the start, still needs that height.
     #[rustfmt::skip]
     assert_bodies(&[
+        ("<div id=b style='writing-mode:vertical-lr;display:flex;height:40px;width:5px;min-width:min-content'><div style=''>xx</div><div style='width:20px'>xx</div></div>", (8.0, 8.0, 20.0, 40.0)),
+        ("<div id=b style='writing-mode:vertical-lr;display:flex;height:40px;width:5px;min-width:min-content'><div style=''>xx</div><div style='align-self:start'>x x x</div></div>", (8.0, 8.0, 30.0, 40.0)),
+        ("<div id=b style='writing-mode:vertical-lr;display:flex;height:40px;width:5px;min-width:min-content'><div style=''>xx</div><div style=''>xx</div></div>", (8.0, 8.0, 5.0, 40.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>x<br>x<br>x</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>x<br>x<br>x</div><div style='align-self:start'>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content;align-items:start'><div style='align-self:stretch'>x<br>x<br>x</div><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='min-height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='min-height:0'>xx</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='min-height:2px'>xx</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='margin-top:10px'>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='padding-top:10px'>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='border-top:10px solid'>xx</div></div>", (8.0, 8.0, 40.0, 10.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='min-height:min-content'>x<br>x<br>x</div></div>", (8.0, 8.0, 40.0, 30.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style='max-height:2px'>xx</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:50px;max-height:min-content'><div style='min-height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 50.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content;padding:10px;box-sizing:content-box'><div style='min-height:20px'>xx</div></div>", (8.0, 8.0, 60.0, 40.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content;padding:10px;box-sizing:border-box'><div style='min-height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 40.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content;padding:10px;box-sizing:content-box'><div style=''>xx</div></div>", (8.0, 8.0, 60.0, 25.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content;border:3px solid;box-sizing:content-box'><div style='height:20px'>xx</div></div>", (8.0, 8.0, 46.0, 26.0)),
         ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
         ("<div id=b style='display:flex;width:40px;height:5px;min-height:max-content'><div style=''>xx</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
         ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div><div style=''>x<br>x<br>x</div></div>", (8.0, 8.0, 40.0, 5.0)),

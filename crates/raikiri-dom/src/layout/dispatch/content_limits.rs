@@ -606,13 +606,16 @@ fn vertical_block_bounds(
     // that leave the stated size are left unresolved here. Without a stated
     // size, as when a flex line grows or shrinks the box, the keywords stand
     // for the block size of its content.
-    let maximum = !limits.max.width.is_auto() && !is_stretch(limits.max.width);
-    let keeps = keeps_definite_size(tree, idx, false, inputs, maximum);
-    let keeps_stated = |maximum: bool| keeps[usize::from(maximum)];
-    let is_measured = |size: Dimension, maximum: bool| {
-        !size.is_auto() && !is_stretch(size) && !keeps_stated(maximum)
-    };
-    let measured = (is_measured(limits.min.width, false) || is_measured(limits.max.width, true))
+    let keyword = |size: Dimension| !size.is_auto() && !is_stretch(size);
+    let (line, keeps_maximum) = definite_size_limits(
+        tree,
+        idx,
+        false,
+        inputs,
+        [keyword(limits.min.width), keyword(limits.max.width)],
+    );
+    let measured = (keyword(limits.min.width) && line.is_none()
+        || keyword(limits.max.width) && !keeps_maximum)
         .then(|| {
             let mut along = *inputs;
             along.run_mode = RunMode::ComputeSize;
@@ -652,10 +655,12 @@ fn vertical_block_bounds(
     let bound = |tree: &LayoutSession<'_>, size: Dimension, maximum: bool| {
         if is_stretch(size) {
             stretch_width(tree, idx, inputs)
-        } else if size.is_auto() || keeps_stated(maximum) {
+        } else if size.is_auto() || maximum && keeps_maximum {
             None
-        } else {
+        } else if maximum {
             measured
+        } else {
+            line.or(measured)
         }
     };
     Bounds {
@@ -664,31 +669,36 @@ fn vertical_block_bounds(
     }
 }
 
-/// Whether the flex or grid container `idx` keeps its definite size along its
-/// physical height (`height`) or width against a keyword minimum and a keyword
-/// maximum, in that order.
+/// What the definite size of the flex or grid container `idx` along its
+/// physical height (`height`) or width makes of a keyword minimum, when
+/// `minimum` asks for one, and whether it keeps that size against a keyword
+/// `maximum`.
 ///
 /// Browsers measure an intrinsic keyword along the block axis of such a
 /// container at that size. A flex container whose main axis is its inline axis
 /// stretches the items that align with `stretch` or `normal` to fill its single
-/// line, and so keeps the size against a maximum when one of its items does,
-/// and against a minimum when all of them do: an item that does not stretch
-/// still needs its own size across the line. A grid container stretches its rows with an `auto` maximum to fill
-/// the size under `align-content: normal` or `stretch`, but still grows to the
-/// size of its content, and so keeps the size against a maximum when one of
-/// the rows the grid algorithm places its items in at the size `inputs` give
-/// it is such a row. Without a keyword `maximum` there is no need to place
-/// them.
-fn keeps_definite_size(
+/// line, and so keeps the size against a maximum when one of its items does.
+/// Its minimum is then the extent the margin boxes of its items reach in a line
+/// of that size, as laid out at the size `inputs` give it: a stretched item
+/// fills the line but still keeps its own minimum, padding, border and
+/// margins, and the others keep their own size; across a vertical line, only
+/// one whose items all stretch keeps the size against a minimum. A grid
+/// container stretches
+/// its rows with an `auto` maximum to fill the size under `align-content:
+/// normal` or `stretch`, but still grows to the size of its content, and so
+/// keeps the size against a maximum when one of the rows the grid algorithm
+/// places its items in is such a row. Without a keyword to resolve there is
+/// no need to lay the items out.
+fn definite_size_limits(
     tree: &mut LayoutSession<'_>,
     idx: usize,
     height: bool,
     inputs: &LayoutInput,
-    maximum: bool,
-) -> [bool; 2] {
+    [minimum, maximum]: [bool; 2],
+) -> (Option<f32>, bool) {
     use raikiri_layout_style::values::AlignContentKeyword;
     if !has_definite_size(tree, idx, height) {
-        return [false; 2];
+        return (None, false);
     }
     if tree.nodes[idx].layout_display() != Display::Flex {
         let aligned = matches!(
@@ -704,32 +714,60 @@ fn keeps_definite_size(
             crate::layout::taffy_adapter::RowSizing::of(&tree.physical_style(idx), rows)
                 .any_stretches()
         };
-        return [false, rows_stretch];
+        return (None, rows_stretch);
     }
     let style = tree.physical_style(idx);
-    let items = tree
-        .child_ids(NodeId::from(idx))
-        .map(usize::from)
-        .filter(|&child| !tree.nodes[child].is_display_none() && !is_oof_box(tree, child));
     if !style.flex_direction_is_row() || style.flex_wraps() {
-        return [false; 2];
+        return (None, false);
     }
     // The main axis is the inline axis: across it lies the physical height of
     // a horizontal container and the physical width of a vertical one.
+    let items = tree
+        .child_ids(NodeId::from(idx))
+        .map(usize::from)
+        .filter(|&child| !tree.nodes[child].is_display_none() && !is_oof_box(tree, child))
+        .collect::<Vec<_>>();
     let stretches = items
-        .map(|item| {
+        .iter()
+        .map(|&item| {
             let item_style = tree.physical_style(item);
             let size = item_style.size();
             let across = if height { size.height } else { size.width };
             across.is_auto() && alignment_stretches(&style, &item_style, height)
         })
         .collect::<Vec<_>>();
-    // A stretched item takes the size of the line, so only the others can
-    // make the line need more than that.
-    [
-        stretches.iter().all(|&stretched| stretched),
-        stretches.contains(&true),
-    ]
+    if !stretches.contains(&true) {
+        return (None, false);
+    }
+    // The layout of a vertical line does not clamp its stretched items to it,
+    // so there only a line whose items all stretch is known to keep its size.
+    if !height {
+        let all = stretches.iter().all(|&stretched| stretched);
+        return ((minimum && all).then_some(0.0), true);
+    }
+    let line = minimum.then(|| {
+        let parent_width = inputs.parent_size.width.unwrap_or(0.0);
+        let style = tree.physical_style(idx);
+        let edges = (style.padding().resolve_or_zero(Some(parent_width))
+            + style.border().resolve_or_zero(Some(parent_width)))
+        .sum_axes();
+        let edges = edges.height;
+        let layouts = crate::layout::taffy_adapter::algorithms::flex_item_layouts(
+            tree,
+            NodeId::from(idx),
+            *inputs,
+        );
+        let outer = layouts
+            .iter()
+            .filter(|(child, _)| items.contains(child))
+            .map(|(_, layout)| {
+                let margins = layout.margin.sum_axes();
+                layout.size.height + margins.height
+            })
+            .fold(0.0, f32::max);
+        outer + edges
+    });
+    (line, true)
 }
 
 /// Whether the flex or grid container `idx` has a size along its physical
@@ -4227,21 +4265,26 @@ fn height_bounds(
     // A flex container whose main axis is horizontal, or a grid container
     // against a keyword maximum, keeps a stated height, as along the block
     // axis of a vertical box (see `vertical_block_bounds`).
-    let maximum = !limits.max.height.is_auto() && !is_stretch(limits.max.height);
-    let keeps = keeps_definite_size(tree, idx, true, inputs, maximum);
-    let keeps_stated = |maximum: bool| keeps[usize::from(maximum)];
-    let is_measured = |size: Dimension, maximum: bool| {
-        !size.is_auto() && !is_stretch(size) && !keeps_stated(maximum)
-    };
-    let measured = (is_measured(limits.min.height, false) || is_measured(limits.max.height, true))
+    let keyword = |size: Dimension| !size.is_auto() && !is_stretch(size);
+    let (line, keeps_maximum) = definite_size_limits(
+        tree,
+        idx,
+        true,
+        inputs,
+        [keyword(limits.min.height), keyword(limits.max.height)],
+    );
+    let measured = (keyword(limits.min.height) && line.is_none()
+        || keyword(limits.max.height) && !keeps_maximum)
         .then(|| automatic_height(tree, node_id, inputs, width));
     let bound = |size: Dimension, maximum: bool| {
         if is_stretch(size) {
             stretch
-        } else if size.is_auto() || keeps_stated(maximum) {
+        } else if size.is_auto() || maximum && keeps_maximum {
             None
-        } else {
+        } else if maximum {
             measured
+        } else {
+            line.or(measured)
         }
     };
     Bounds {
