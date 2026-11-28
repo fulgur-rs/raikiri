@@ -124,3 +124,23 @@ fn a_vertical_body_of_a_horizontal_document_is_not_broken() {
         ["0:10,20"]
     );
 }
+
+#[test]
+fn a_block_before_breaks_the_page_in_a_document_whose_lines_run_from_the_bottom() {
+    // Chromium prints X on the first page and AA at the bottom of the
+    // second, in the column the block axis starts from.
+    for (mode, expected) in [
+        ("vertical-rl;direction:rtl", ["0:0,200", "1:190,10"]),
+        ("sideways-lr", ["0:0,200", "1:0,10"]),
+    ] {
+        assert_eq!(
+            paragraph_pieces(&format!(
+                "<style>html{{writing-mode:{mode}}}\
+                 #v::before{{content:'X';display:block;break-after:page}}</style>\
+                 <div id=v>AA</div>"
+            )),
+            expected,
+            "{mode}"
+        );
+    }
+}
