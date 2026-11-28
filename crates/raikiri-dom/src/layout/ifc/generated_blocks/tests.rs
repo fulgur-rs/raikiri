@@ -535,19 +535,141 @@ fn a_vertical_paragraph_records_forced_page_breaks_like_a_horizontal_one() {
     }
 }
 
+/// The physical pieces of the generated blocks of a paragraph of `root_css`
+/// whose text `AA` follows spans styled by `floats`, and the pieces of the
+/// inline boxes on its lines, on a page of 800x600.
+fn pieces_after_floats(
+    sheet: &str,
+    root_css: &str,
+    floats: &[&str],
+) -> (
+    Vec<crate::layout::GeneratedBlockPiece>,
+    Vec<crate::layout::InlineBoxPiece>,
+) {
+    let mut fixture =
+        crate::layout::ifc::test_support::sheet_fixture(sheet, root_css, |doc, root| {
+            for float_css in floats {
+                crate::layout::ifc::test_support::span(doc, root, float_css);
+            }
+            doc.append_text(root, "AA");
+        });
+    layout_single_page(
+        with_ahem(&mut fixture.doc),
+        &fixture.cascade,
+        page_box_800x600(),
+    )
+    .expect("layout");
+    let root = &fixture.doc.nodes[fixture.root];
+    (
+        root.ifc_generated_block_pieces(),
+        root.ifc_inline_boxes().expect("lines"),
+    )
+}
+
 #[test]
-fn a_paragraph_that_runs_from_the_bottom_places_no_block_box() {
-    // The sides of such a box are not mapped to the root's axes.
-    for root_css in [
-        "writing-mode: vertical-rl; direction: rtl; height: 60px",
-        "writing-mode: sideways-lr; height: 60px",
+fn a_paragraph_that_runs_from_the_bottom_sets_a_block_before_from_the_bottom() {
+    // Chromium's border boxes: the inline start is the bottom, so the box
+    // keeps its 3px bottom margin there and gives up its top one, the end
+    // side, to its definite inline size.
+    for (root_css, expected) in [
+        (
+            "writing-mode: vertical-rl; direction: rtl",
+            rect(14.0, 37.0, 30.0, 20.0),
+        ),
+        (
+            "writing-mode: vertical-lr; direction: rtl",
+            rect(4.0, 37.0, 30.0, 20.0),
+        ),
+        ("writing-mode: sideways-lr", rect(4.0, 37.0, 30.0, 20.0)),
     ] {
-        let (_, blocks) = placed(
-            "div::before { content: 'X'; display: block; background: red }",
-            &format!("{root_css}; font: 10px/10px Ahem"),
-            "AA",
+        let (pieces, _) = pieces_after_floats(
+            "div::before { content: ''; display: block; width: 30px; height: 20px; \
+             margin: 1px 2px 3px 4px }",
+            &format!("{root_css}; height: 60px; font: 10px/10px Ahem"),
+            &[],
         );
-        assert!(blocks.is_empty(), "{root_css}");
+        let [piece] = pieces[..] else {
+            panic!("one piece for {root_css}: {pieces:?}")
+        };
+        assert_eq!(piece.border_box, expected, "{root_css}");
+    }
+}
+
+#[test]
+fn the_lines_of_a_box_that_runs_from_the_bottom_start_at_its_bottom() {
+    // The box's 5px bottom margin is its inline start and its 3px top
+    // padding its inline end: its line starts at the box's bottom.
+    for (root_css, expected) in [
+        (
+            "writing-mode: vertical-rl; direction: rtl",
+            rect(0.0, 0.0, 8.0, 55.0),
+        ),
+        ("writing-mode: sideways-lr", rect(10.0, 0.0, 8.0, 55.0)),
+    ] {
+        let (pieces, inline_boxes) = pieces_after_floats(
+            "div::after { content: 'X'; display: block; width: 8px; margin-bottom: 5px; \
+             padding-top: 3px }",
+            &format!("{root_css}; height: 60px; font: 10px/10px Ahem"),
+            &[],
+        );
+        let [piece] = pieces[..] else {
+            panic!("one piece for {root_css}: {pieces:?}")
+        };
+        assert_eq!(piece.border_box, expected, "{root_css}");
+        // Chromium sets the glyph 45px down, 10px above the box's content
+        // end at 55px.
+        let [text] = inline_boxes[..] else {
+            panic!("one inline box for {root_css}: {inline_boxes:?}")
+        };
+        assert_eq!(
+            (text.border_box.y, text.border_box.height),
+            (45.0, 10.0),
+            "{root_css}"
+        );
+    }
+}
+
+#[test]
+fn a_box_that_runs_from_the_bottom_goes_beside_a_float_at_its_start() {
+    // A 30px left float goes to the line-left side, the top of a
+    // `vertical-*` root and the bottom of a `sideways-lr` one. The box takes
+    // the inline start of the room the float leaves, the end next to the
+    // float when that is the start, as in Chromium; a bottom margin at the
+    // start moves it up.
+    let float = "float: left; width: 30px; height: 20px";
+    for (css, root_css, expected) in [
+        (
+            "height: 20px",
+            "writing-mode: vertical-rl; direction: rtl",
+            rect(10.0, 40.0, 10.0, 20.0),
+        ),
+        (
+            "height: 20px; margin-top: 3px; margin-bottom: 5px",
+            "writing-mode: vertical-lr; direction: rtl",
+            rect(10.0, 35.0, 10.0, 20.0),
+        ),
+        (
+            "height: 20px",
+            "writing-mode: sideways-lr",
+            rect(10.0, 20.0, 10.0, 20.0),
+        ),
+        (
+            "height: 20px",
+            "writing-mode: sideways-lr; direction: rtl",
+            rect(10.0, 0.0, 10.0, 20.0),
+        ),
+    ] {
+        let (pieces, _) = pieces_after_floats(
+            &format!(
+                "div::after {{ content: ''; display: block; overflow: hidden; width: 10px; {css} }}"
+            ),
+            &format!("{root_css}; height: 60px; font: 10px/10px Ahem"),
+            &[float],
+        );
+        let [piece] = pieces[..] else {
+            panic!("one piece for {root_css}: {pieces:?}")
+        };
+        assert_eq!(piece.border_box, expected, "{root_css}");
     }
 }
 
@@ -569,21 +691,24 @@ fn a_box_takes_the_sides_of_a_vertical_root() {
     let lr = base.clone().on_root_axes(WritingMode::VerticalLr, false);
     assert_eq!(lr.margin.top, base.margin.left);
     assert_eq!(lr.margin.bottom, base.margin.right);
-    // A horizontal root, and one that runs from the bottom, keep the box.
-    for kept in [
-        base.clone().on_root_axes(WritingMode::HorizontalTb, false),
+    // A horizontal root keeps the box.
+    let kept = base.clone().on_root_axes(WritingMode::HorizontalTb, false);
+    assert!(!kept.on_root_axes);
+    assert_eq!(kept.margin.top, base.margin.top);
+    assert_eq!(kept.width, base.width);
+    // A root whose inline axis runs from the bottom starts the box there.
+    for bottom_up in [
         base.clone().on_root_axes(WritingMode::VerticalRl, true),
         base.clone().on_root_axes(WritingMode::SidewaysLr, false),
     ] {
-        assert!(!kept.on_root_axes);
-        assert_eq!(kept.margin.top, base.margin.top);
-        assert_eq!(kept.width, base.width);
+        assert!(bottom_up.on_root_axes);
+        assert_eq!(bottom_up.margin.left, base.margin.bottom);
+        assert_eq!(bottom_up.margin.right, base.margin.top);
     }
     // `sideways-lr` with a right-to-left direction runs from the top.
-    assert!(
-        base.on_root_axes(WritingMode::SidewaysLr, true)
-            .on_root_axes
-    );
+    let top_down = base.clone().on_root_axes(WritingMode::SidewaysLr, true);
+    assert!(top_down.on_root_axes);
+    assert_eq!(top_down.margin.left, base.margin.top);
 }
 
 #[test]
