@@ -173,7 +173,8 @@ fn capture_line(
         .enumerate()
     {
         let Some(glyph) = glyphs.next() else { return };
-        if glyph.cluster as usize != cluster
+        if !valid_advance(glyph.advance)
+            || glyph.cluster as usize != cluster
             || glyph.inline_position.abs() >= EXACT_POSITION_LIMIT
             || f64::from(glyph.inline_position) - f64::from(origin) != f64::from(pen)
             || glyph.block_offset != 0.
@@ -187,6 +188,10 @@ fn capture_line(
     if glyphs.next().is_none() && pen == run.inline_size() {
         store.write(id, &bytes[..record_len(text)]);
     }
+}
+
+fn valid_advance(advance: f32) -> bool {
+    advance.is_finite() && advance >= 0.0
 }
 
 fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
@@ -204,7 +209,7 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
     for i in 0..text.len() {
         let offset = glyph_start + i * GLYPH_BYTES;
         let advance = metric(offset + 4);
-        if !advance.is_finite() || advance < 0. {
+        if !valid_advance(advance) {
             return None;
         }
         glyphs.push(Glyph {
@@ -286,7 +291,6 @@ impl MeasuredTableCell {
         available_width: f32,
     ) -> bool {
         if text != self.text.as_ref()
-            || sample.table_glyph_style != Some(self.shaping)
             || sample.font.id != self.face
             || sample.font_size != self.size
             || sample.ascent != self.ascent
@@ -299,6 +303,7 @@ impl MeasuredTableCell {
             || sample.synthesis != Default::default()
             || !available_width.is_finite()
             || self.advance > available_width
+            || sample.table_glyph_style() != Some(self.shaping)
         {
             return false;
         }

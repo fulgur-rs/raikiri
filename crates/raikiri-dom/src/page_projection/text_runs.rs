@@ -347,8 +347,22 @@ pub struct PositionedGlyphRun<'a> {
     /// generated node id, and the node those letters come from; `None` for
     /// other text.
     pub(crate) letter_box: Option<(usize, usize)>,
-    /// Shaping inputs used by the original sample, when eligible for table reuse.
-    pub(crate) table_glyph_style: Option<crate::table_glyphs::TableGlyphStyle>,
+    // Borrow the original inputs until a consumer requests glyph reuse.
+    table_glyph_inputs: Option<TableGlyphInputs<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct TableGlyphInputs<'a> {
+    style: &'a raikiri_style::ComputedValues,
+    language: Option<&'a str>,
+}
+
+impl fmt::Debug for TableGlyphInputs<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TableGlyphInputs")
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One used `text-shadow` of a [`PositionedGlyphRun`].
@@ -384,6 +398,12 @@ pub(crate) fn text_shadows(style: &ComputedValues) -> Vec<TextShadow> {
 }
 
 impl PositionedGlyphRun<'_> {
+    pub(crate) fn table_glyph_style(&self) -> Option<crate::table_glyphs::TableGlyphStyle> {
+        let inputs = self.table_glyph_inputs?;
+        crate::table_glyphs::TableGlyphStyle::from_computed(inputs.style)?
+            .with_language(inputs.language)
+    }
+
     /// Whether this run belongs to a list marker painted separately from
     /// the item's inline content. Such markers use a separate line identity
     /// and are painted before the item's own overflow clip, while remaining
@@ -1514,7 +1534,7 @@ pub(crate) fn standalone_runs<'a>(
                 shadows: shadows.to_vec(),
                 transform: None,
                 letter_box: None,
-                table_glyph_style: None,
+                table_glyph_inputs: None,
             });
         }
     }
@@ -1688,14 +1708,16 @@ fn glyph_run<'a>(
         decorations: Vec::new(),
         shadows: text_shadows(positioned.style),
         transform: None,
-        table_glyph_style: if matches!(source, RunSource::Text(_))
+        table_glyph_inputs: if matches!(source, RunSource::Text(_))
             && positioned.annotation.is_none()
             && line.line.writing_mode() == shodo::geometry::WritingMode::HorizontalTb
             && line.line.used_direction() == shodo::geometry::Direction::Ltr
             && run.bidi_level() == 0
         {
-            crate::table_glyphs::TableGlyphStyle::from_computed(positioned.style)
-                .and_then(|style| style.with_language(run.language()))
+            Some(TableGlyphInputs {
+                style: positioned.style,
+                language: run.language(),
+            })
         } else {
             None
         },

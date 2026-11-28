@@ -112,6 +112,9 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
     assert!(store.read(body, "124").is_none());
     let record = store.read(body, "123").unwrap();
     let mut sample = document.page_text_runs(&cascade, 0).pop().unwrap();
+    let debug = format!("{sample:?}");
+    assert!(debug.contains("TableGlyphInputs"));
+    assert!(!debug.contains("ComputedValues"));
     let reference = sample.glyphs.clone();
     let width = sample.advance;
     let color = sample.color;
@@ -354,6 +357,34 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
     );
     assert!(store.read(4, "123").is_none());
 
+    let negative = paragraph(-20.0, &mut cx);
+    let result = negative.next_line(
+        &mut cx,
+        negative.start_token(),
+        &options[0],
+        &shodo::LineConstraint::new(100_000.0),
+        &shodo::AtomicSizes::EMPTY,
+    );
+    let shodo::LineResult::Line(line) = result else {
+        panic!("expected a line")
+    };
+    assert!(
+        line.fragments()
+            .any(|fragment| matches!(fragment, shodo::Fragment::GlyphRun(run)
+        if run.glyphs().any(|glyph| glyph.advance < 0.0)))
+    );
+
+    capture(
+        &store,
+        9,
+        "123",
+        &negative,
+        &options[0],
+        TableGlyphStyle::default(),
+        &mut capture_cx,
+    );
+    assert!(!store.0.lock().unwrap().contains_key(&9));
+
     let large_indent = LineOptions {
         text_indent: TextIndent {
             length: 1_000_000.0,
@@ -459,11 +490,11 @@ fn apply_compares_shaping_inputs_from_the_measured_and_projected_cells() {
             })
             .unwrap();
         assert_eq!(
-            Some(record.shaping) == sample.table_glyph_style,
+            Some(record.shaping) == sample.table_glyph_style(),
             compatible,
             "measured {:?}, projected {:?}, sampled node {text}",
             record.shaping,
-            sample.table_glyph_style
+            sample.table_glyph_style()
         );
         let original = sample.glyphs.clone();
         assert!(record.advance < 1000.0 && sample.advance < 1000.0);
