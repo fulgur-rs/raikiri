@@ -1613,17 +1613,11 @@ fn run_boxes_segment(
                                 block_cursor += 1;
                                 if let Some(open) = open_block.take() {
                                     let placed = generated_blocks::close(block, open, flow);
-                                    // Pagination moves the lines of a paragraph
-                                    // down at a forced break; a vertical
-                                    // paragraph's lines are columns it does not
-                                    // break between.
-                                    if horizontal {
-                                        forced_breaks.extend(block.forced_breaks(
-                                            &open,
-                                            placed.as_ref(),
-                                            lines.len(),
-                                        ));
-                                    }
+                                    forced_breaks.extend(block.forced_breaks(
+                                        &open,
+                                        placed.as_ref(),
+                                        lines.len(),
+                                    ));
                                     if let Some(placed) = placed {
                                         leading_margin_open = false;
                                         ctx.commit_strut();

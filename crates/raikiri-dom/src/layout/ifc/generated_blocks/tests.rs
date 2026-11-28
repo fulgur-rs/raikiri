@@ -504,13 +504,13 @@ fn a_block_after_of_a_vertical_paragraph_follows_its_lines() {
 }
 
 #[test]
-fn a_vertical_paragraph_records_no_forced_page_break() {
+fn a_vertical_paragraph_records_forced_page_breaks_like_a_horizontal_one() {
     let sheet = "div::before { content: ''; display: block; width: 4px; break-before: page } \
                  div::after { content: ''; display: block; width: 4px; break-after: page }";
     for (root_css, expected) in [
         (
             "writing-mode: vertical-rl; height: 60px; font: 10px/10px Ahem",
-            0,
+            1,
         ),
         ("height: 60px; font: 10px/10px Ahem", 1),
     ] {
