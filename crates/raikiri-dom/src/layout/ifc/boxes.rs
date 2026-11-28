@@ -1111,7 +1111,7 @@ fn run_boxes_segment(
                 // with no other float beside it is placed where it is even
                 // when it is wider than the line.
                 let narrowed =
-                    !tentative.is_empty() || space.inline_start != 0.0 || space.inline_size < width;
+                    !tentative.is_empty() || narrowed_by_floats(space, open_block.as_ref(), width);
                 let fits = float.margin_box.width <= space.inline_size || !narrowed;
                 // A float that only fits below an earlier float may be
                 // moved into the next fragmentainer. Do not commit its
@@ -1210,7 +1210,9 @@ fn run_boxes_segment(
                 // The engine indents the first line, and with `each-line` a
                 // line after a forced break or a block; a hanging indent is on
                 // every other line instead (CSS Text 3 §8.1).
-                let indent = line_indent(&line_options, first_line, after_forced);
+                // The extent of the line's content from the start of `space`,
+                // which an overhang sets the line out to.
+                let indent = line_indent(&line_options, first_line, after_forced) + overhang;
                 let content = line.inline_size() + indent;
                 // Only an object (a float, an atomic or an out-of-flow box)
                 // right after the collapsible spaces at the break can be such
@@ -1221,7 +1223,8 @@ fn run_boxes_segment(
                         .starts_with('\u{FFFC}');
                 let (next_options, next_first) =
                     open_block.as_ref().map_or((line_options, false), |open| {
-                        open.line_options(lines.len() + 1)
+                        let (own, first) = open.line_options(lines.len() + 1);
+                        (hang_out(own, overhang, first, false), first)
                     });
                 let after_break = |tree: &mut LayoutSession<'_>, through: Option<FloatCursor>| {
                     if !object_after_break {
@@ -1375,7 +1378,7 @@ fn run_boxes_segment(
                     deferred.splice(0..0, tentative.drain(kept..));
                     continue;
                 }
-                let narrowed = space.inline_start != 0.0 || space.inline_size < width;
+                let narrowed = narrowed_by_floats(space, open_block.as_ref(), width);
                 // A line that cannot wrap overflows where it is instead: moving
                 // it below the floats would act as a soft wrap. A box that
                 // keeps clear of the floats has none beside its lines.
@@ -2106,6 +2109,25 @@ fn narrow_to_block(
     width: f32,
 ) -> LineSpace {
     open.map_or(space, |open| open.narrow(space, width))
+}
+
+/// Whether floats take room from `space`, the space of a line of the
+/// generated block `open` if one is open: it is narrower than the line would
+/// be with no float beside it.
+fn narrowed_by_floats(
+    space: LineSpace,
+    open: Option<&generated_blocks::OpenBlock>,
+    width: f32,
+) -> bool {
+    let room = narrow_to_block(
+        LineSpace {
+            inline_start: 0.0,
+            inline_size: width,
+        },
+        open,
+        width,
+    );
+    space.inline_size < room.inline_size
 }
 
 /// The most lines the lines of a generated block are measured over: more than

@@ -897,6 +897,48 @@ fn a_negative_start_margin_sets_the_lines_of_a_block_box_out_with_it() {
 }
 
 #[test]
+fn a_line_set_out_by_a_negative_start_margin_still_goes_below_a_float_it_does_not_fit_beside() {
+    let lines = |float: &str, text: &str| {
+        let (lines, _) = placed_after_floats(
+            &format!("div::after {{ content: '{text}'; display: block; margin-left: -20px }}"),
+            TEN_PX,
+            &[&format!("{float}; width: 30px; height: 30px")],
+            "A",
+        );
+        let tops = lines.iter().map(|line| line.block_offset());
+        tops.zip(line_starts(&lines)).collect::<Vec<_>>()
+    };
+    // Beside a float on the right the box's line is 90px wide: a 100px word
+    // goes below the float, a 90px one stays beside it.
+    assert_eq!(lines("float: right", "BBBBBBBBBB")[1], (30.0, -20.0));
+    assert_eq!(lines("float: right", "BBBBBBBBB")[1], (10.0, -20.0));
+    assert_eq!(lines("float: left", "BBBBBBBBBB")[1], (30.0, -20.0));
+}
+
+#[test]
+fn a_line_set_out_by_a_negative_start_margin_is_not_beside_floats() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        "div::before { content: 'B'; display: block; margin-left: -20px }",
+        TEN_PX,
+        |doc, root| {
+            doc.append_text(root, "A");
+        },
+    );
+    layout_single_page(
+        with_ahem(&mut fixture.doc),
+        &fixture.cascade,
+        page_box_800x600(),
+    )
+    .expect("layout");
+    let lines = fixture.doc.nodes[fixture.root]
+        .ifc
+        .as_ref()
+        .and_then(|root| root.lines.as_ref())
+        .expect("lines");
+    assert!(!lines.beside_floats);
+}
+
+#[test]
 fn the_lines_of_a_block_box_take_its_own_alignment_and_indent() {
     let starts = |before: &str| {
         let (lines, _) = placed(
