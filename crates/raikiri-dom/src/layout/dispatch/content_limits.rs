@@ -671,8 +671,9 @@ fn vertical_block_bounds(
 /// Browsers measure an intrinsic keyword along the block axis of such a
 /// container at that size. A flex container whose main axis is its inline axis
 /// stretches the items that align with `stretch` or `normal` to fill its single
-/// line, and so keeps the size against both keywords when one of its items
-/// does. A grid container stretches its rows with an `auto` maximum to fill
+/// line, and so keeps the size against a maximum when one of its items does,
+/// and against a minimum when all of them do: an item that does not stretch
+/// still needs its own size across the line. A grid container stretches its rows with an `auto` maximum to fill
 /// the size under `align-content: normal` or `stretch`, but still grows to the
 /// size of its content, and so keeps the size against a maximum when one of
 /// the rows the grid algorithm places its items in at the size `inputs` give
@@ -715,14 +716,20 @@ fn keeps_definite_size(
     }
     // The main axis is the inline axis: across it lies the physical height of
     // a horizontal container and the physical width of a vertical one.
-    let mut items = items;
-    let stretched = items.any(|item| {
-        let item_style = tree.physical_style(item);
-        let size = item_style.size();
-        let across = if height { size.height } else { size.width };
-        across.is_auto() && alignment_stretches(&style, &item_style, height)
-    });
-    [stretched; 2]
+    let stretches = items
+        .map(|item| {
+            let item_style = tree.physical_style(item);
+            let size = item_style.size();
+            let across = if height { size.height } else { size.width };
+            across.is_auto() && alignment_stretches(&style, &item_style, height)
+        })
+        .collect::<Vec<_>>();
+    // A stretched item takes the size of the line, so only the others can
+    // make the line need more than that.
+    [
+        stretches.iter().all(|&stretched| stretched),
+        stretches.contains(&true),
+    ]
 }
 
 /// Whether the flex or grid container `idx` has a size along its physical

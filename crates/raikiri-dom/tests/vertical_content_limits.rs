@@ -723,6 +723,22 @@ fn a_grid_with_columns_that_repeat_to_fill_it_counts_rows_from_its_items() {
 }
 
 #[test]
+fn a_flex_line_keeps_its_height_against_a_keyword_minimum_only_when_every_item_stretches() {
+    // A stretched item takes the height of the line; an item with a height
+    // of its own, or one aligned to the start, still needs that height.
+    #[rustfmt::skip]
+    assert_bodies(&[
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:max-content'><div style=''>xx</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 20.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div><div style=''>x<br>x<br>x</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>x<br>x<br>x</div></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<div id=b style='display:flex;width:40px;height:50px;max-height:min-content'><div style=''>xx</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 40.0, 50.0)),
+        ("<div id=b style='display:flex;width:40px;height:5px;min-height:min-content'><div style=''>xx</div><div style='align-self:start'>x<br>x<br>x</div></div>", (8.0, 8.0, 40.0, 30.0)),
+    ]);
+}
+
+#[test]
 fn a_grid_grows_to_its_content_for_a_keyword_block_minimum() {
     // A keyword `max-width` leaves the stated block size.
     #[rustfmt::skip]
