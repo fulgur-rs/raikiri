@@ -1274,8 +1274,8 @@ impl Node {
         if root.writing_mode.is_vertical()
             && let Some(content_size) = self.ifc_physical_content_size()
         {
-            // A box is only placed in a paragraph whose lines run from the
-            // top, which `sideways-lr` does with a right-to-left direction.
+            // The boxes are placed from the inline start of the paragraph,
+            // which is the bottom when its inline axis runs upwards.
             let direction = if root.rtl {
                 shodo::geometry::Direction::Rtl
             } else {
