@@ -447,9 +447,17 @@ impl IfcRoot {
     }
 
     /// Baseline of the last line of the last performed layout, from the
-    /// content-box top.
+    /// content-box top: of the lowest last line of the columns its lines
+    /// went in, if they did, as in Chromium.
     pub(crate) fn last_baseline(&self) -> Option<f32> {
-        self.lines.as_ref().and_then(super::flow::last_baseline)
+        let lines = self.lines.as_ref()?;
+        match self.multicol_fragments.as_deref() {
+            Some(columns) if !columns.is_empty() => {
+                crate::layout::multicol::paragraph_spanners::columns_last_baseline(lines, columns)
+                    .map(|baseline| baseline + lines.shifts.aligned())
+            }
+            _ => super::flow::last_baseline(lines),
+        }
     }
 
     /// Whether `line` cannot wrap: its text and atomic inlines all sit in

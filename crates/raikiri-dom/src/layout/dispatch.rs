@@ -2082,6 +2082,7 @@ fn compute_ifc_root(
         definite_height: None,
     };
     let mut content_baseline = None;
+    let mut content_last_baseline = None;
     let mut leading_margin = CollapsibleMarginSet::ZERO;
     let mut escaping_margin = CollapsibleMarginSet::ZERO;
     let mut nested_oof_candidates = OofCandidates::new();
@@ -2203,6 +2204,7 @@ fn compute_ifc_root(
             );
             measured_size = Some(measured.size);
             content_baseline = measured.first_baseline;
+            content_last_baseline = measured.last_baseline;
             leading_margin = measured.top_margin;
             escaping_margin = measured.bottom_margin;
             nested_oof_candidates = measured.oof_candidates;
@@ -2269,6 +2271,12 @@ fn compute_ifc_root(
         top_inset
     };
     output.baselines.first = content_baseline.map(|baseline| baseline + baseline_inset);
+    // The last baseline is that of the last line, which a box around it
+    // that takes the last baseline of its content reads: the columns of a
+    // container that a spanner of more than one line ends, for one.
+    if !vertical_axes {
+        output.baselines.last = content_last_baseline.map(|baseline| baseline + baseline_inset);
+    }
     // A vertical root with block children takes the baseline of whichever of
     // its first line and its first block child with one comes first in the
     // content, whatever margins put where. An inline-block exposes its last
@@ -2385,6 +2393,7 @@ fn align_ifc_content(
     output: &mut LayoutOutput,
 ) {
     output.baselines.first = output.baselines.first.map(|baseline| baseline + offset);
+    output.baselines.last = output.baselines.last.map(|baseline| baseline + offset);
     if run_mode != RunMode::PerformLayout {
         return;
     }
@@ -2657,6 +2666,9 @@ struct IfcMeasure {
 struct IfcMeasurement {
     size: Size<f32>,
     first_baseline: Option<f32>,
+    /// The baseline of the last line, or of the lowest last line of the
+    /// columns that hold the lines, measured like `first_baseline`.
+    last_baseline: Option<f32>,
     top_margin: CollapsibleMarginSet,
     bottom_margin: CollapsibleMarginSet,
     oof_candidates: OofCandidates,
@@ -2666,6 +2678,7 @@ impl IfcMeasurement {
     const EMPTY: Self = Self {
         size: Size::ZERO,
         first_baseline: None,
+        last_baseline: None,
         top_margin: CollapsibleMarginSet::ZERO,
         bottom_margin: CollapsibleMarginSet::ZERO,
         oof_candidates: OofCandidates::new(),
@@ -3157,18 +3170,21 @@ fn measure_ifc_root(
     let kind = dominant_baseline(tree, idx);
     let inline_block =
         tree.nodes[idx].display() == raikiri_style::property::DisplayValue::InlineBlock;
-    let baseline = match group_baselines {
+    let last_baseline = match group_baselines {
         // The lines stand apart from the spanners between them.
-        Some((first, last)) if inline_block => last.or(first),
-        Some((first, _)) => first,
+        Some((first, last)) => last.or(first),
         // In its own columns, the lowest of their last lines, as in Chromium.
-        None if inline_block => match &fragments {
+        None => match &fragments {
             Some((columns, _)) if nested_fragmentation.is_none() && !columns.is_empty() => {
                 crate::layout::multicol::paragraph_spanners::columns_last_baseline(&lines, columns)
                     .map(|baseline| baseline + lines.shifts.aligned())
             }
             _ => flow::last_baseline_of(&lines, kind),
         },
+    };
+    let baseline = match group_baselines {
+        _ if inline_block => last_baseline,
+        Some((first, _)) => first,
         // A block child ahead of the first line supplies the first baseline
         // of a horizontal root.
         None => lines
@@ -3213,6 +3229,7 @@ fn measure_ifc_root(
     IfcMeasurement {
         size,
         first_baseline: baseline,
+        last_baseline,
         top_margin: leading_margin,
         bottom_margin: escaping_margin,
         oof_candidates,

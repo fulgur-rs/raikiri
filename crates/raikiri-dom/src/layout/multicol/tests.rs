@@ -11279,3 +11279,70 @@ fn an_inline_block_of_columns_sits_on_its_last_spanner_with_a_baseline() {
         96.0
     );
 }
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_last_line_of_a_spanner_or_block_that_ends_them() {
+    // The last line of a spanner of two lines, the line inside a scroll
+    // container that spans the columns, the lowest line of a `flow-root`
+    // across the columns, and the lowest line of a lone block of lines.
+    // Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            let spanner =
+                doc.append_element(Some(columns), "div", Some("display:block;column-span:all"));
+            broken_lines(doc, spanner, 2, "s");
+        }),
+        76.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            let spanner = doc.append_element(
+                Some(columns),
+                "div",
+                Some("display:block;column-span:all;overflow:hidden;margin-bottom:10px"),
+            );
+            doc.append_text(spanner, "s");
+        }),
+        56.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 1, "x");
+            let block = doc.append_element(Some(columns), "div", Some("display:flow-root"));
+            broken_lines(doc, block, 3, "y");
+        }),
+        36.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            let block = doc.append_element(Some(columns), "div", Some("display:block"));
+            broken_lines(doc, block, 5, "y");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_around_columns_sits_on_the_lowest_baseline_of_the_columns() {
+    // Three lines balance to two in the first column and one in the second.
+    // Values match Chromium.
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+    let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
+    let columns = doc.append_element(
+        Some(wrapper),
+        "div",
+        Some("display:block;width:100px;column-count:2;column-gap:20px;orphans:1;widows:1"),
+    );
+    broken_lines(&mut doc, columns, 3, "x");
+    let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+    doc.append_text(beside, "x");
+    lay_out_in_ahem(&mut doc, 400.0, 400.0);
+    assert_eq!(
+        doc.nodes[beside].layout.location.y - doc.nodes[wrapper].layout.location.y,
+        20.0
+    );
+}

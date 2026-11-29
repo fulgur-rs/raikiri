@@ -466,6 +466,10 @@ fn units_last_baseline(
     placed: &PlacedUnits,
     blocks: &[(usize, usize, usize)],
 ) -> Option<f32> {
+    let indices: std::collections::HashMap<usize, usize> = blocks
+        .iter()
+        .map(|&(node, _, index)| (node, index))
+        .collect();
     units
         .iter()
         .zip(&placed.columns)
@@ -475,10 +479,9 @@ fn units_last_baseline(
             }),
             Unit::Inner { baseline, .. } => Some(top + baseline + dy),
             Unit::Edge { .. } => None,
-            Unit::Block(node) | Unit::Leaf(node, _) => blocks
-                .iter()
-                .find(|&&(other, _, _)| other == node)
-                .and_then(|&(_, _, index)| block_box(lines, index, node).last_baseline)
+            Unit::Block(node) | Unit::Leaf(node, _) => indices
+                .get(&node)
+                .and_then(|&index| block_box(lines, index, node).last_baseline)
                 .map(|baseline| baseline + dy),
         })
         .reduce(f32::max)
