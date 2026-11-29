@@ -642,6 +642,28 @@ pub(crate) fn compute_multicol_layout(
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        // Columns that fill in turn up to a maximum height are as tall as
+        // their content, up to that height. Content that overflows a
+        // container the stream slices counts there, though the layout of the
+        // container's own height leaves it out, so the stream bounds such
+        // columns by the maximum alone.
+        let reach_maximum = (available_height.is_none()
+            && style.column_fill == ColumnFillValue::Auto
+            && !stretched_height
+            && stack_depth == 0
+            && !multicol_has_nested_descendant(tree, index))
+        .then(|| {
+            multicol_max_fragmentainer_height(
+                tree,
+                index,
+                output.size.height,
+                false,
+                inputs.parent_size.height,
+                parent_width,
+            )
+        })
+        .flatten()
+        .map(|maximum| flexed_maximum.map_or(maximum, |flexed| maximum.min(flexed)));
         let block_size = output.size;
         // The columns are laid out from `content_origin` and end
         // `block_end_inset` above the border box end. An aligned layout moves
@@ -663,6 +685,7 @@ pub(crate) fn compute_multicol_layout(
                     minimum,
                     lineless_definite,
                     lineless_maximum,
+                    reach_maximum,
                     outer_height,
                     slice_wrappers,
                 )

@@ -1983,6 +1983,10 @@ css/css-break/change-break-after.html
 css/css-break/change-break-before.html
 css/css-break/flexbox/flex-container-fragmentation-008.html
 css/css-break/flexbox/flex-container-fragmentation-009.html
+css/css-break/flexbox/flex-item-content-overflow-001a.html
+css/css-break/flexbox/flex-item-content-overflow-001b.html
+css/css-break/flexbox/flex-item-content-overflow-002a.html
+css/css-break/flexbox/flex-item-content-overflow-002b.html
 css/css-break/flexbox/flex-item-content-overflow-003.html
 css/css-break/flexbox/increase-fragmentainer-size-flex-item-trailing-margin.html
 css/css-break/flexbox/monolithic-overflow-001.tentative.html
