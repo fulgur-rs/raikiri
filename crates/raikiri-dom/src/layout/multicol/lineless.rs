@@ -29,7 +29,10 @@ pub(super) use paged::{PagedPiece, paginate};
 /// Inline margins, generated content, forced or avoided breaks between
 /// boxes, absolutely positioned or floated boxes and replaced elements need
 /// their own handling at a break, so containers with them keep the other
-/// strategies. A scroll container that a height, a maximum height or an
+/// strategies. [`supported_with_wrappers`] also takes empty blocks that force
+/// a column break before or after themselves (see
+/// [`is_empty_block_breaking_columns`]), unless wrappers put their blocks in
+/// the stream as well. A scroll container that a height, a maximum height or an
 /// aspect ratio bounds is no such box: it is monolithic, so the stream places
 /// it whole in one column (see [`is_monolithic_scroll_box`]), and so is a
 /// column container that the

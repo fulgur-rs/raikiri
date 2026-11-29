@@ -224,6 +224,17 @@ fn a_forced_break_before_or_after_a_box_with_no_lines_starts_the_next_column() {
 #[test]
 fn forced_breaks_between_boxes_with_no_lines_also_hold_in_columns_that_balance() {
     let cases: &[Case] = &[
+        // More forced breaks than columns: the last box goes to a column of
+        // its own past the second, and the columns take its height.
+        (
+            "<div id=o style='width:100px;height:100px'><div id=mc style='columns:2;column-gap:0'><div id=a style='break-before:column;height:20px'></div><div id=b style='break-before:column;height:40px'></div><div id=c style='break-before:column;height:100px'></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 100.0, 100.0]]),
+                ("a", &[[0.0, 0.0, 50.0, 20.0]]),
+                ("b", &[[50.0, 0.0, 50.0, 40.0]]),
+                ("c", &[[100.0, 0.0, 50.0, 100.0]]),
+            ],
+        ),
         (
             "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple'><div id=f style='display:flex;width:130px;height:70px;border:10px solid black'><div id=i style='flex:1;border:10px solid teal'><div id=g style='border:10px solid orange;height:40px'></div></div></div><div id=a style='break-before:column;height:20px;background:blue'></div></div>",
             &[
