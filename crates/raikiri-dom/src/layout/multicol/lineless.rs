@@ -995,12 +995,15 @@ fn breaks_between_items(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// Whether the pages that cut the container can fill its columns again from
 /// the sliced flex containers among its children (see [`refills_on_pages`]).
 /// A container with any other sliced flex container keeps the columns the
-/// layout gave it.
+/// layout gave it. The pages cut block-start borders and padding like the
+/// rest of a box, so a container whose shape only keeps them whole refills
+/// where `pushes` moved none of its boxes.
 fn pages_refill_flex(
     tree: &LayoutSession<'_>,
     children: &[usize],
     sliced_flex: &[bool],
     shapes: &[Option<monolithic::Shape>],
+    pushes: &[Option<monolithic::Pushes>],
     flex_breaks: &[Option<FlexBreaks>],
 ) -> bool {
     children
@@ -1008,11 +1011,18 @@ fn pages_refill_flex(
         .zip(sliced_flex)
         .zip(shapes)
         .zip(flex_breaks)
-        .all(|(((&child, &flex), shape), breaks)| {
+        .enumerate()
+        .all(|(order, (((&child, &flex), shape), breaks))| {
+            let unmoved = || {
+                pushes
+                    .get(order)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|pushes| pushes.changes.is_empty() && pushes.growth == 0.0)
+            };
             !flex
                 || shape
                     .as_ref()
-                    .is_none_or(|shape| shape.moves_only_starts(tree))
+                    .is_none_or(|shape| shape.moves_only_starts(tree) && unmoved())
                     && breaks.as_ref().is_some_and(|breaks| {
                         !breaks.before && !breaks.after && breaks.parts.is_empty()
                     })
@@ -3940,8 +3950,11 @@ pub(super) fn layout(
             );
             // A container that its first box moves to the next column starts
             // there, as after a break before it.
-            let moves_container = matches!(outcome, monolithic::Outcome::MovesContainer);
-            if moves_container {
+            let moves_container = match outcome {
+                monolithic::Outcome::MovesContainer { starts } => Some(starts),
+                _ => None,
+            };
+            if moves_container.is_some() {
                 items[spans[order].start].break_before = true;
                 placements = place_items(tree, items, column_height)?;
                 outcome = shape.push(
@@ -3953,11 +3966,22 @@ pub(super) fn layout(
             }
             let mut moved = match outcome {
                 monolithic::Outcome::Moves(moved) => moved,
-                _ => monolithic::Pushes::default(),
+                _ => {
+                    pushes.push(Some(monolithic::Pushes::default()));
+                    continue;
+                }
             };
-            if moves_container
-                && let Some(short) =
-                    shape.shortage_at_column_top(tree, column_height, sizes[order].height, &moved)
+            // A container that a column end in the block-start border or
+            // padding of a box moved makes the columns grow as Chromium
+            // grows them.
+            if moves_container == Some(true)
+                && let Some(short) = shape.shortage_at_column_top(
+                    tree,
+                    placements.pieces[spans[order].start].first()?.top,
+                    column_height,
+                    sizes[order].height,
+                    &moved,
+                )
             {
                 moved.shortage = Some(moved.shortage.map_or(short, |old| old.min(short)));
             }
@@ -4170,7 +4194,14 @@ pub(super) fn layout(
         && tree.context.fragmentation_stack.len() <= 1
         && !tree.context.unpaged_plain_columns
         && absolute.iter().all(Vec::is_empty)
-        && pages_refill_flex(tree, children, &sliced_flex, &shapes, &flex_breaks)
+        && pages_refill_flex(
+            tree,
+            children,
+            &sliced_flex,
+            &shapes,
+            &pushes,
+            &flex_breaks,
+        )
         && reaches.iter().all(Option::is_none)
         // The pages place no forced break between the boxes they refill.
         && !items.iter().any(|item| item.break_before)

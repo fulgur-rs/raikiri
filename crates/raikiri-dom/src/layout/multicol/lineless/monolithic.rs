@@ -115,6 +115,15 @@ fn holds_moves(tree: &LayoutSession<'_>, id: usize, starts: bool) -> bool {
         })
 }
 
+/// Whether the margin box of the first box in flow inside `id` starts at its
+/// content edge, as laid out.
+fn starts_with_box(tree: &LayoutSession<'_>, id: usize) -> bool {
+    in_flow_elements(tree, id).first().is_some_and(|&first| {
+        let layout = &tree.nodes[first].layout;
+        layout.location.y - layout.margin.top.max(0.0) <= leading_insets(tree, id) + EPSILON
+    })
+}
+
 /// The block-start border and padding of `id` as laid out. Chromium does
 /// not break inside them: where a column ends inside them, the box moves to
 /// the next column, as a box kept whole does, and a break before the first
@@ -237,6 +246,11 @@ struct ShapeNode {
     /// The flex lines of a row flex container, in order, each holding the
     /// indices of its items and whether each one stretches to the line.
     lines: Vec<Vec<(usize, bool)>>,
+    /// Its block-start border and padding (see [`leading_insets`]).
+    leading: f32,
+    /// Whether the margin box of its first box in flow starts at its content
+    /// edge, so that a break there is one before that box.
+    starts_with_box: bool,
 }
 
 /// The boxes of a sliced flex container on the way to the monolithic boxes
@@ -282,8 +296,10 @@ pub(super) enum Outcome {
     /// They move as [`Pushes`] says.
     Moves(Pushes),
     /// The first of them does not fit and starts the container, so the
-    /// container itself moves to the next column.
-    MovesContainer,
+    /// container itself moves to the next column. `starts` says whether a
+    /// column end in the block-start border or padding of a box moved it
+    /// (see [`leading_insets`]).
+    MovesContainer { starts: bool },
     /// They do what is not modelled here: one overflows the container. The
     /// container is sliced as if they were plain boxes.
     Unmodelled,
@@ -460,6 +476,8 @@ impl Shape {
             grows,
             children: Vec::new(),
             lines: Vec::new(),
+            leading: leading_insets(tree, id),
+            starts_with_box: starts_with_box(tree, id),
         });
         if !descends {
             return Ok(index);
@@ -603,7 +621,7 @@ impl Shape {
                 let target = pick(&state, self.breaks_before(tree, index), column)
                     .unwrap_or(Target::Flow(index));
                 if matches!(target, Target::Container) {
-                    return Outcome::MovesContainer;
+                    return Outcome::MovesContainer { starts: false };
                 }
                 let top = start + state.region_top(target);
                 let short = offset + state.height(index) - column_height;
@@ -620,12 +638,12 @@ impl Shape {
                 let column = column_of(position);
                 let offset = position - column * column_height;
                 let margin = state.layout(index).margin.top.max(0.0);
-                let id = self.nodes[index].id;
-                let leading = leading_insets(tree, id);
-                let room = if in_flow_elements(tree, id).is_empty() {
-                    EPSILON
-                } else {
+                let node = &self.nodes[index];
+                let leading = node.leading;
+                let room = if node.starts_with_box {
                     -EPSILON
+                } else {
+                    EPSILON
                 };
                 if leading <= EPSILON
                     || offset <= EPSILON
@@ -637,7 +655,7 @@ impl Shape {
                 let target = pick(&state, self.breaks_before(tree, index), column)
                     .unwrap_or(Target::Flow(index));
                 if matches!(target, Target::Container) {
-                    return Outcome::MovesContainer;
+                    return Outcome::MovesContainer { starts: true };
                 }
                 let top = start + state.region_top(target);
                 let short = offset + leading - column_height;
@@ -666,7 +684,7 @@ impl Shape {
                     None
                 };
                 if matches!(earlier, Some(Target::Container)) {
-                    return Outcome::MovesContainer;
+                    return Outcome::MovesContainer { starts: false };
                 }
                 // A box that a move already put at the top of a column
                 // starts it, its block-start margin truncated there.
@@ -720,15 +738,17 @@ impl Shape {
     }
 
     /// How much taller columns would have to be to hold more of the
-    /// container where it starts a column `column_height` tall, laid out with
-    /// `pushes` and a block size of `height` before they grow it: the least
-    /// amount by which a box that the column end cuts, the container
-    /// included, reaches past it. Chromium grows balanced columns by that much
+    /// container where its border box starts `start` below the top of a
+    /// column `column_height` tall, laid out with `pushes` and a block size
+    /// of `height` before they grow it: the least amount by which a box that
+    /// the column end cuts, the container included, reaches past it. Boxes
+    /// inside a box kept whole are not cut apart from it. Chromium grows balanced columns by that much
     /// when a column end in the block-start border or padding of a box moves
     /// the whole container to the next column.
     pub(super) fn shortage_at_column_top(
         &self,
         tree: &LayoutSession<'_>,
+        start: f32,
         column_height: f32,
         height: f32,
         pushes: &Pushes,
@@ -741,11 +761,11 @@ impl Shape {
                 .map_or((0.0, 0.0), |&(_, moved, grown)| (moved, grown))
         };
         let reach =
-            |bottom: f32| (bottom > column_height + EPSILON).then(|| bottom - column_height);
-        let mut shortage = reach(height + pushes.growth);
+            |bottom: f32| (bottom > column_height + EPSILON).then_some(bottom - column_height);
+        let mut shortage = reach(start + height + pushes.growth);
         let mut pending: Vec<(usize, f32)> = in_flow_elements(tree, self.nodes[0].id)
             .into_iter()
-            .map(|child| (child, 0.0))
+            .map(|child| (child, start))
             .collect();
         while let Some((id, parent_top)) = pending.pop() {
             let (moved, grown) = change(id);
@@ -757,11 +777,13 @@ impl Shape {
             if let Some(past) = reach(top + layout.size.height + grown) {
                 shortage = Some(shortage.map_or(past, |shortage: f32| shortage.min(past)));
             }
-            pending.extend(
-                in_flow_elements(tree, id)
-                    .into_iter()
-                    .map(|child| (child, top)),
-            );
+            if !is_kept_whole(tree, id) {
+                pending.extend(
+                    in_flow_elements(tree, id)
+                        .into_iter()
+                        .map(|child| (child, top)),
+                );
+            }
         }
         shortage
     }
@@ -964,7 +986,7 @@ impl State<'_, '_> {
     /// nothing grows, and what moves overflows the items that stretch.
     fn relayout_line(&mut self, parent: usize, item: usize, old_end: f32) {
         let node = &self.shape.nodes[parent];
-        if !node.grows && node.lines.len() == 1 {
+        if !node.grows && !style_of(self.tree, node.id).flex_wraps() {
             return;
         }
         let line = self.line_of(parent, item);

@@ -704,3 +704,101 @@ fn nested_boxes_with_block_start_edges_match_chromium() {
     ];
     check(cases);
 }
+
+/// The line of a container that wraps its items grows with a box that moves
+/// in one of them, even with a length for the block size of the container,
+/// and a box whose first box in flow starts below its content edge by a
+/// margin may break at that edge.
+#[test]
+fn a_wrapping_line_grows_and_a_margin_below_the_content_edge_allows_a_break() {
+    let cases: &[Case] = &[
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:65px'><div id=a style='height:20px'></div><div id=f style='display:flex;flex-wrap:wrap;align-content:flex-start;width:130px;height:70px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=x style='height:3px'></div><div id=o style='border:10px solid orange;height:20px'></div></div><div id=u style='flex:1;border:5px solid blue'></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 65.0]]),
+                (
+                    "f",
+                    &[[10.0, 30.0, 130.0, 25.0], [150.0, 10.0, 130.0, 45.0]],
+                ),
+                ("t", &[[20.0, 40.0, 60.0, 15.0], [160.0, 10.0, 60.0, 30.0]]),
+                ("x", &[[30.0, 50.0, 40.0, 3.0]]),
+                ("o", &[[170.0, 10.0, 40.0, 20.0]]),
+                ("u", &[[80.0, 40.0, 50.0, 15.0], [220.0, 10.0, 50.0, 30.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:70px'><div id=a style='height:20px'></div><div id=f style='display:flex;flex-wrap:wrap;align-content:flex-start;width:130px;height:70px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=x style='height:3px'></div><div id=o style='border:10px solid orange;height:20px'></div></div><div id=u style='flex:1;border:5px solid blue'></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 70.0]]),
+                (
+                    "f",
+                    &[[10.0, 30.0, 130.0, 30.0], [150.0, 10.0, 130.0, 40.0]],
+                ),
+                ("t", &[[20.0, 40.0, 60.0, 20.0], [160.0, 10.0, 60.0, 30.0]]),
+                ("x", &[[30.0, 50.0, 40.0, 3.0]]),
+                ("o", &[[170.0, 10.0, 40.0, 20.0]]),
+                ("u", &[[80.0, 40.0, 50.0, 20.0], [220.0, 10.0, 50.0, 30.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:65px'><div id=a style='height:20px'></div><div id=f style='display:flex;width:130px;height:70px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=x style='height:3px'></div><div id=o style='border:10px solid orange;height:20px'></div></div><div id=u style='flex:1;border:5px solid blue'></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 65.0]]),
+                (
+                    "f",
+                    &[[10.0, 30.0, 130.0, 25.0], [150.0, 10.0, 130.0, 45.0]],
+                ),
+                ("t", &[[20.0, 40.0, 60.0, 15.0], [160.0, 10.0, 60.0, 35.0]]),
+                ("x", &[[30.0, 50.0, 40.0, 3.0]]),
+                ("o", &[[170.0, 10.0, 40.0, 20.0]]),
+                ("u", &[[80.0, 40.0, 50.0, 15.0], [220.0, 10.0, 50.0, 35.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:60px;'><div id=a style='height:20px'></div><div id=f style='display:flex;width:130px;height:60px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=o style='margin-top:6px;border:5px solid orange;height:20px'></div></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 60.0]]),
+                (
+                    "f",
+                    &[[150.0, 10.0, 130.0, 40.0], [290.0, 10.0, 130.0, 20.0]],
+                ),
+                (
+                    "t",
+                    &[[160.0, 20.0, 110.0, 30.0], [300.0, 10.0, 110.0, 10.0]],
+                ),
+                ("o", &[[170.0, 36.0, 90.0, 14.0], [310.0, 10.0, 90.0, 6.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:60px;'><div id=a style='height:20px'></div><div id=f style='display:flex;width:130px;height:60px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=o style='margin-top:20px;border:5px solid orange;height:20px'></div></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 60.0]]),
+                (
+                    "f",
+                    &[[150.0, 10.0, 130.0, 40.0], [290.0, 10.0, 130.0, 20.0]],
+                ),
+                (
+                    "t",
+                    &[[160.0, 20.0, 110.0, 30.0], [300.0, 10.0, 110.0, 10.0]],
+                ),
+                ("o", &[[310.0, 10.0, 90.0, 20.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple;column-fill:auto;height:60px;'><div id=a style='height:20px'></div><div id=f style='display:flex;width:130px;height:70px;border:10px solid black'><div id=t style='flex:1;border:10px solid teal'><div id=o style='margin-top:20px;border:5px solid orange;height:20px'></div></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 60.0]]),
+                (
+                    "f",
+                    &[[150.0, 10.0, 130.0, 40.0], [290.0, 10.0, 130.0, 30.0]],
+                ),
+                (
+                    "t",
+                    &[[160.0, 20.0, 110.0, 30.0], [300.0, 10.0, 110.0, 20.0]],
+                ),
+                ("o", &[[310.0, 10.0, 90.0, 20.0]]),
+            ],
+        ),
+    ];
+    check(cases);
+}
