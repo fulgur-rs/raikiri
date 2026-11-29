@@ -2166,13 +2166,22 @@ fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
     };
     let sized = "display:flex;height:150px";
     let relative = "display:flex;height:150px;position:relative";
-    // Before layout there is no geometry to tell that the item is taller than
-    // the container, so the container starts out as sliceable. Once its boxes
-    // are laid out it is left to the other strategies, and no piece of it
-    // shows what the first one does.
-    assert!(fragments(sized, "display:block;width:10px;height:250px").is_empty());
-    // Likewise a box that starts above the block start of the container, and
-    // an absolutely positioned one that reaches past its block end.
+    // An item taller than the container continues in the columns after the
+    // container's last piece, in pieces of its own that show only what
+    // overflows it.
+    assert_eq!(
+        fragments(sized, "display:block;width:10px;height:250px"),
+        vec![
+            (0, 0.0, 0.0, 150.0),
+            (1, 100.0, -100.0, 150.0),
+            (2, 200.0, -200.0, 150.0)
+        ]
+    );
+    // Before layout there is no geometry to tell that a box starts above the
+    // block start of the container, so the container starts out as
+    // sliceable. Once its boxes are laid out it is left to the other
+    // strategies, and no piece of it shows what the first one does. Likewise
+    // an absolutely positioned box that reaches past its block end.
     assert!(
         fragments(
             sized,
@@ -2220,11 +2229,8 @@ fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
         Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
     );
     let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:150px"));
-    let item = doc.append_element(
-        Some(flex),
-        "div",
-        Some("display:block;width:10px;height:250px"),
-    );
+    let above = "display:block;width:10px;height:100px;margin-top:-20px";
+    let item = doc.append_element(Some(flex), "div", Some(above));
     layout_nested_flex_float_fixture(&mut doc);
     assert!(fragment_rects(&doc, flex).is_empty());
     // The boxes are laid out again before the container is judged on the
@@ -2233,7 +2239,7 @@ fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
     layout_nested_flex_float_fixture(&mut doc);
     assert_eq!(fragment_rects(&doc, flex), sliced);
     // And the other way round.
-    doc.set_element_inline_style(item, Some("display:block;width:10px;height:250px".into()));
+    doc.set_element_inline_style(item, Some(above.into()));
     layout_nested_flex_float_fixture(&mut doc);
     assert!(fragment_rects(&doc, flex).is_empty());
 }

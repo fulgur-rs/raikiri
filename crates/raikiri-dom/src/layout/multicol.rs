@@ -638,7 +638,27 @@ pub(crate) fn compute_multicol_layout(
             .height
             .filter(|_| matches!(placement, Some(FlowPlacement::ColumnFlex { flexed: false })))
             .map(|height| (height - content_origin.y - block_end_inset).max(0.0));
-        let lineless_maximum = match (fragmentainer_height, flexed_maximum) {
+        // Columns that fill in turn up to a maximum height are as tall as
+        // the stream needs, up to that height. The stream measures that
+        // itself, counting the content that overflows a container it slices,
+        // which the layout of the container's own height leaves out.
+        let lineless_bound = if available_height.is_none()
+            && style.column_fill == ColumnFillValue::Auto
+            && !stretched_height
+            && stack_depth == 0
+        {
+            multicol_max_fragmentainer_height(
+                tree,
+                index,
+                output.size.height,
+                false,
+                inputs.parent_size.height,
+                parent_width,
+            )
+        } else {
+            fragmentainer_height
+        };
+        let lineless_maximum = match (lineless_bound, flexed_maximum) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
