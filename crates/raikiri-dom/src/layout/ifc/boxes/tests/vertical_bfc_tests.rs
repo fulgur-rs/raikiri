@@ -893,3 +893,85 @@ fn sideways_lr_lines_avoid_a_float_at_their_bottom_line_left() {
         );
     }
 }
+
+#[test]
+fn sideways_lr_floats_take_the_bottom_inset_as_their_line_left_one() {
+    // Chromium's top and height of a 30x20 float and of `AA` beside it in a
+    // 60px tall `sideways-lr` paragraph with uneven insets.
+    for (css, float, floated, text) in [
+        ("padding-top:20px", "left", (60.0, 20.0), (40.0, 20.0)),
+        (
+            "padding-top:20px;direction:rtl",
+            "right",
+            (20.0, 20.0),
+            (40.0, 20.0),
+        ),
+        ("padding-bottom:20px", "right", (0.0, 20.0), (40.0, 20.0)),
+    ] {
+        let (mut text_node, mut float_node) = (0, 0);
+        let (mut doc, cascade, root) = ahem_paragraph_with(
+            &format!("writing-mode:sideways-lr;height:60px;{css}"),
+            |doc, root| {
+                float_node = doc.append_element(
+                    Some(root),
+                    "span",
+                    Some(&format!(
+                        "display:block;float:{float};width:30px;height:20px"
+                    )),
+                );
+                text_node = doc.append_element(Some(root), "span", None::<&str>);
+                doc.append_text(text_node, "AA");
+            },
+        );
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        let rect = absolute_rect(&doc, float_node);
+        let origin = absolute_rect(&doc, root);
+        assert_eq!((rect.1 - origin.1, rect.3), floated, "{css} {float}");
+        let pieces = doc.nodes[root].ifc_inline_boxes().unwrap_or_default();
+        let piece = pieces
+            .iter()
+            .find(|piece| piece.node == text_node)
+            .expect("a piece of the span");
+        // The pieces are placed from the content box.
+        let top_inset = if css.starts_with("padding-top") {
+            20.0
+        } else {
+            0.0
+        };
+        assert_eq!(
+            (piece.border_box.y + top_inset, piece.border_box.height),
+            text,
+            "{css} {float}"
+        );
+    }
+}
+
+#[test]
+fn sideways_lr_block_children_take_their_inline_start_margin_at_the_bottom() {
+    // Chromium's top of a 20px tall block child with `margin-top:3px;
+    // margin-bottom:7px`, or an auto top margin, after a line of text in a
+    // `sideways-lr` paragraph with 20px of top padding.
+    for (direction, margins, top) in [
+        ("ltr", "margin-top:3px;margin-bottom:7px", 53.0),
+        ("rtl", "margin-top:3px;margin-bottom:7px", 23.0),
+        ("ltr", "margin-top:auto", 60.0),
+        ("rtl", "margin-top:auto", 60.0),
+    ] {
+        let mut child = 0;
+        let (mut doc, cascade, root) = ahem_paragraph_with(
+            &format!("writing-mode:sideways-lr;direction:{direction};height:60px;padding-top:20px"),
+            |doc, root| {
+                doc.append_text(root, "AA");
+                child = doc.append_element(
+                    Some(root),
+                    "div",
+                    Some(&format!("display:block;width:10px;height:20px;{margins}")),
+                );
+            },
+        );
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        let rect = absolute_rect(&doc, child);
+        let origin = absolute_rect(&doc, root);
+        assert_eq!(rect.1 - origin.1, top, "{direction} {margins}");
+    }
+}

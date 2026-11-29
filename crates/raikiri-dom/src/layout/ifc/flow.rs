@@ -108,13 +108,14 @@ impl FlowGeometry {
         )
     }
 
-    /// Physical insets along the IFC's inline axis, in increasing coordinate
-    /// order for the block formatting context.
+    /// Physical insets along the IFC's inline axis, from its line-left edge,
+    /// which floats are placed from, to its line-right edge: the bottom comes
+    /// first in a `sideways-lr` root.
     pub(crate) fn inline_axis_insets(self) -> (f32, f32) {
-        if self.axes.writing_mode() == WritingMode::HorizontalTb {
-            (self.insets.left, self.insets.right)
-        } else {
-            (self.insets.top, self.insets.bottom)
+        match self.axes.writing_mode() {
+            WritingMode::HorizontalTb => (self.insets.left, self.insets.right),
+            WritingMode::SidewaysLr => (self.insets.bottom, self.insets.top),
+            _ => (self.insets.top, self.insets.bottom),
         }
     }
 

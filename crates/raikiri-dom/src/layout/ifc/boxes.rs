@@ -2303,15 +2303,15 @@ fn pushed_below_line(tree: &LayoutSession<'_>, node: usize, line_top: f32) -> bo
         .is_some_and(|top| top > line_top + 0.01)
 }
 
-/// Take the tentative floats' margin boxes off the space of a line: a left
-/// float moves the start right and takes its width off; a right float only
-/// takes its width off.
+/// Take the tentative floats' margin boxes off the space of a line: the float
+/// at the start of the space (a left float, or a right float when the floats
+/// are placed `from_bottom`) moves the start on and takes its width off; the
+/// other only takes its width off.
 fn shorten(base: LineSpace, tentative: &[TentativeFloat], from_bottom: bool) -> LineSpace {
     let mut space = base;
     for float in tentative {
-        // Line spaces run from the top of a vertical root, while a left float
-        // of a root whose line-left is its bottom (`from_bottom`) is placed
-        // at the bottom.
+        // Line spaces run from the top of a vertical root, and the line-left
+        // edge a left float goes to is the bottom when `from_bottom`.
         if (float.direction == FloatDirection::Left) != from_bottom {
             space.inline_start += float.margin_box.width;
         }
@@ -3776,21 +3776,29 @@ fn layout_vertical_block_child_with_edges(
     // room a float leaves.
     let justified =
         block_flow::justified_offset_along(tree, node, true, false, inline_free).unwrap_or(0.0);
+    // The inline start is the bottom in `rtl`, or in `ltr` in `sideways-lr`,
+    // whose line-left edge, which floats are placed from, is the bottom.
+    let sideways_lr = geometry.axes.writing_mode() == WritingMode::SidewaysLr;
+    let start_is_bottom = (geometry.axes.direction() == Direction::Rtl) != sideways_lr;
+    let (start_margin, start_auto) = if start_is_bottom {
+        (margin.bottom, auto_bottom)
+    } else {
+        (margin.top, auto_top)
+    };
+    let line_left_margin = if sideways_lr {
+        margin.bottom
+    } else {
+        margin.top
+    };
     let inline_start = slot.map_or_else(
-        || {
-            justified
-                + match geometry.axes.direction() {
-                    Direction::Ltr => margin.top,
-                    Direction::Rtl => margin.bottom,
-                }
-        },
+        || justified + start_margin,
         |slot| {
             let slot_start = slot.x - inline_insets.0;
             justified
                 + match geometry.axes.direction() {
-                    Direction::Ltr => slot_start + auto_top,
+                    Direction::Ltr => slot_start + start_auto,
                     // RTL inline-start is the slot's far edge; its auto margin moves inward.
-                    Direction::Rtl => inline_basis - slot_start - slot.border_width + auto_bottom,
+                    Direction::Rtl => inline_basis - slot_start - slot.border_width + start_auto,
                 }
         },
     );
@@ -3814,8 +3822,8 @@ fn layout_vertical_block_child_with_edges(
                 let mut child_ctx = ctx.sub_context_for_collapsing_child(
                     geometry.top_edge + guess,
                     [
-                        inline_insets.0 + margin.top,
-                        inline_basis - margin.top - height + inline_insets.1,
+                        inline_insets.0 + line_left_margin,
+                        inline_basis - line_left_margin - height + inline_insets.1,
                     ],
                     geometry.top_edge + y,
                     pending.collapse_with_margin(block_start_margin),
@@ -5078,8 +5086,10 @@ pub(crate) fn commit_float(
         let (x, y) = if geometry.axes.writing_mode() == WritingMode::HorizontalTb {
             (position.x, position.y)
         } else {
-            // FloatContext reports physical coordinates from the top of the
-            // inline axis; the converter expects an offset from inline-start.
+            // FloatContext reports offsets from the line-left edge, the top
+            // of the inline axis or the bottom in `sideways-lr`; the converter
+            // expects an offset from inline-start, which is the line-left edge
+            // in `ltr` and the line-right one in `rtl`.
             let inline_start = if geometry.axes.direction() == Direction::Rtl {
                 geometry.axes.inline_extent(geometry.border_box_size())
                     - position.x
