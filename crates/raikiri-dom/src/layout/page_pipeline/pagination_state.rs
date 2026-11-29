@@ -5602,9 +5602,12 @@ impl PaginationState {
         let widows = inline_widows(document, cascade, root, Some(run.end));
         // The lines of a cell of a table that repeats a header or footer
         // group go between the copies of the groups on each page.
-        let row = (blocks.cell_paragraph == Some(root))
-            .then(|| cell_row(document, root))
-            .flatten();
+        // A paragraph whose orphans and widows were checked before its block
+        // children counts as a cell's still (see `LineBlocks::find`).
+        let row = (blocks.cell_paragraph == Some(root)
+            || super::cell_flow_inline(document, cascade, root, env.body_id).is_some())
+        .then(|| cell_row(document, root))
+        .flatten();
         // The boxes around them that clone their decorations repeat their
         // padding and border at each page end and start the lines cross.
         let page_insets = {

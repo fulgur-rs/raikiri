@@ -231,3 +231,17 @@ fn lines_around_a_block_that_a_float_or_a_tall_row_holds_apart_break_as_chromium
         ),
     ]);
 }
+
+#[test]
+fn lines_around_a_block_in_a_cell_go_below_the_copy_of_a_repeated_header() {
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td style="padding:0;height:10px"></td></tr></thead><tr><td style="padding:0">G<div>H</div>I<br>J</td></tr></table><div>Z</div>"#,
+            &["G@0,10 H@0,40", "I@0,10 J@0,40 Z@0,70"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td style="padding:0;height:10px"></td></tr></thead><tr><td style="padding:0">G<div>H</div>I<br>J<br>K</td></tr><tr><td style="padding:0">L</td></tr></table><div>Z</div>"#,
+            &["G@0,10 H@0,40", "I@0,10 J@0,40 K@0,70", "L@0,10 Z@0,40"],
+        ),
+    ]);
+}

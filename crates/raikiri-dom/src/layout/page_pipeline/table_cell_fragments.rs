@@ -887,15 +887,15 @@ fn content_fits(
     let first = if let Some(items) = mixed_content(document, block) {
         let alone = items.len() == 1;
         match items.first() {
-            Some(MixedItem::Lines(bounds)) => {
-                return lines_fit(bounds, if alone { closing } else { 0.0 });
-            }
             Some(&MixedItem::Block(child)) => Some((
                 child,
                 border_top + current_abs_y(document, child) - current_abs_y(document, block),
                 alone,
             )),
-            None => None,
+            first => {
+                let closing = if alone { closing } else { 0.0 };
+                return lines_fit(first.map_or(&[], MixedItem::lines), closing);
+            }
         }
     } else if let Some(bounds) = line_bounds(document, block) {
         return lines_fit(&bounds, closing);
@@ -1077,6 +1077,14 @@ enum MixedItem {
 }
 
 impl MixedItem {
+    /// The run of lines, or none for a block.
+    fn lines(&self) -> &[(f32, f32)] {
+        match self {
+            Self::Lines(bounds) => bounds,
+            Self::Block(_) => &[],
+        }
+    }
+
     /// Where the item ends below the top of the content box of `block`, the
     /// paragraph that lays it out.
     fn bottom(&self, document: &Document, block: usize) -> f32 {
@@ -1120,15 +1128,7 @@ fn laid_out_line_bounds(
     block: usize,
 ) -> Option<Vec<(f32, f32)>> {
     match mixed_content(document, block) {
-        Some(items) => Some(
-            items
-                .into_iter()
-                .flat_map(|item| match item {
-                    MixedItem::Lines(bounds) => bounds,
-                    MixedItem::Block(_) => Vec::new(),
-                })
-                .collect(),
-        ),
+        Some(items) => Some(items.iter().flat_map(MixedItem::lines).copied().collect()),
         None => line_bounds(document, block),
     }
 }
@@ -1140,10 +1140,7 @@ fn first_line(
     block: usize,
 ) -> Option<(f32, f32)> {
     match mixed_content(document, block) {
-        Some(items) => match items.into_iter().next()? {
-            MixedItem::Lines(bounds) => bounds.first().copied(),
-            MixedItem::Block(_) => None,
-        },
+        Some(items) => items.first()?.lines().first().copied(),
         None => line_bounds(document, block)?.first().copied(),
     }
 }
