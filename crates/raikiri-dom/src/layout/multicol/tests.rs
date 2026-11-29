@@ -11064,6 +11064,20 @@ fn a_column_end_comes_between_a_block_and_its_first_line_only_at_the_column_top(
         visible_pieces(&doc, block),
         [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, 0.0, 40.0, 40.0)]
     );
+    // Where `orphans` and `widows` cannot both hold, the break stays below
+    // the first two lines rather than leaving the padding alone in the
+    // column, as in Chromium.
+    let (doc, _, block) = lines_around_a_block(
+        "height:60px;column-fill:auto",
+        0,
+        "display:block;padding-top:10px;orphans:2;widows:2",
+        3,
+        false,
+    );
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
 }
 
 #[test]

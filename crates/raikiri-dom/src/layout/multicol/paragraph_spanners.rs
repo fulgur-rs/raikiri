@@ -749,6 +749,7 @@ fn column_starts(
     context: FragmentationContext,
 ) -> Vec<ColumnStart> {
     let runs = line_runs(units);
+    let block_starts = block_of_lines_starts(units);
     let mut starts = vec![ColumnStart {
         unit: 0,
         origin,
@@ -791,24 +792,18 @@ fn column_starts(
         // A block that avoids breaks inside it starts the next column, unless
         // it starts this one, where no break before it would help.
         let first_of_avoided = match unit {
-            Unit::Inner {
-                node, avoid: true, ..
-            }
-            | Unit::Edge {
-                node, avoid: true, ..
-            } => {
-                let mut first = index;
-                while first > 0 && block_of_lines_unit(units[first - 1].0, node) {
-                    first -= 1;
-                }
-                Some(first).filter(|&start| start > current.unit)
+            Unit::Inner { avoid: true, .. } | Unit::Edge { avoid: true, .. } => {
+                block_starts[index].filter(|&start| start > current.unit)
             }
             _ => None,
         };
+        // A break before the first line of a block that would leave the
+        // border and padding above it alone at the top of the column helps
+        // no more than one before the border and padding would.
         let start = first_of_avoided
             .or_else(|| {
                 keep_lines_together(&runs, index, current.unit, unit.keeps(context))
-                    .filter(|&start| start > current.unit)
+                    .filter(|&start| with_top_edge(units, start) > current.unit)
             })
             .unwrap_or(index);
         let start = edge_pair(units, start, current.unit);
@@ -832,9 +827,9 @@ fn edge_pair(units: &[(Unit, f32, f32)], mut start: usize, column_start: usize) 
     for _ in 0..2 {
         let paired = match units[start].0 {
             // The first line, after the border and padding above it.
-            Unit::Inner { node, line: 0, .. } => start.checked_sub(1).filter(|&before| {
-                matches!(units[before].0, Unit::Edge { node: other, top: true, .. } if other == node)
-            }),
+            Unit::Inner { line: 0, .. } => {
+                Some(with_top_edge(units, start)).filter(|&before| before < start)
+            }
             // The border and padding below the last line.
             Unit::Edge { top: false, .. } => start.checked_sub(1),
             _ => None,
@@ -845,6 +840,38 @@ fn edge_pair(units: &[(Unit, f32, f32)], mut start: usize, column_start: usize) 
         }
     }
     start
+}
+
+/// The unit `start`, or the border and padding above it when it is the first
+/// line of a block of lines that has them.
+fn with_top_edge(units: &[(Unit, f32, f32)], start: usize) -> usize {
+    match units[start].0 {
+        Unit::Inner { node, line: 0, .. } if start > 0 => match units[start - 1].0 {
+            Unit::Edge {
+                node: other,
+                top: true,
+                ..
+            } if other == node => start - 1,
+            _ => start,
+        },
+        _ => start,
+    }
+}
+
+/// For each of `units`, the index of the first unit of the block of lines it
+/// belongs to; `None` for a unit outside such a block.
+fn block_of_lines_starts(units: &[(Unit, f32, f32)]) -> Vec<Option<usize>> {
+    let mut starts = vec![None; units.len()];
+    let mut first = 0;
+    for (index, &(unit, _, _)) in units.iter().enumerate() {
+        if let Unit::Inner { node, .. } | Unit::Edge { node, .. } = unit {
+            if index == 0 || !block_of_lines_unit(units[index - 1].0, node) {
+                first = index;
+            }
+            starts[index] = Some(first);
+        }
+    }
+    starts
 }
 
 /// For each of `units`, the run of lines it falls in, as the indices of its
@@ -926,13 +953,15 @@ fn move_blocks(
     let _ = move_line_blocks(tree, units, placed, context);
 }
 
-/// Move each block that holds only lines to the column of its first line, and
-/// give its lines the columns `placed` gives them, from its content box: those
-/// of a run past its first column at the offset of its column, and as far
-/// down as the run starts there. A block whose lines reach more than one
-/// column has a piece in each, from the top of the block or of its first line
-/// there to the end of the column, or, in its last column, of the block, as
-/// in Chromium. `None` when the columns of `placed` run out of lines.
+/// Move each block that holds only lines to the column of its first unit, the
+/// border and padding above its lines or its first line, and give its lines
+/// the columns `placed` gives them, from its content box: those of a run past
+/// its first column at the offset of its column, and as far down as the run
+/// starts there. A block whose units reach more than one column has a piece
+/// in each, from the top of the block or of its first unit there to the end
+/// of the column, or, in its last column, of the block, as in Chromium. A
+/// piece followed only by the border and padding below the lines ends with
+/// its last line. `None` when the columns of `placed` run out of lines.
 fn move_line_blocks(
     tree: &mut LayoutSession<'_>,
     units: &[(Unit, f32, f32)],
@@ -963,7 +992,12 @@ fn move_line_blocks(
         forget_columns(tree, node);
         // The top of the block's border box and of its content box, in the
         // content box of the container.
-        let border_top = units[index].1 + dy;
+        let border_top = match units[index].0 {
+            // With no border or padding above them, the content box starts
+            // the block, above the offset of its first line.
+            Unit::Inner { offset, .. } => units[index].1 - offset,
+            _ => units[index].1,
+        } + dy;
         let content_top = border_top + layout.border.top + layout.padding.top;
         let origin_x = context.column_offset_x(column);
         let (_, fragments) = runs.next()?;
