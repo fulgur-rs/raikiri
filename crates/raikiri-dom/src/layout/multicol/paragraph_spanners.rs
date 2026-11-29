@@ -154,8 +154,12 @@ fn nested_blocks_at(tree: &LayoutSession<'_>, node: usize, depth: usize) -> Opti
         if !child_node.is_in_document() || child_node.is_display_none() {
             continue;
         }
+        // Only white space that collapses away generates nothing.
         if let NodeData::Text(text) = &child_node.data
-            && text.text_content.trim().is_empty()
+            && text
+                .text_content
+                .trim_matches([' ', '\t', '\n', '\r', '\x0c'])
+                .is_empty()
         {
             continue;
         }
@@ -587,6 +591,16 @@ fn push_lines(
     }
 }
 
+/// The block offset that `position: relative` gives the block `node`, which
+/// layout puts in its location; 0 for a block positioned otherwise.
+fn relative_offset_y(tree: &LayoutSession<'_>, node: usize) -> f32 {
+    if *tree.nodes[node].position() != PositionValue::Relative {
+        return 0.0;
+    }
+    crate::layout::used_relative_offset_for_layout(tree.document, tree.style_views.cascade(), node)
+        .1
+}
+
 /// Push the units of the blocks of `node`, a block that [`nested_blocks`]
 /// looks through, whose border box starts at `top` in the content box of the
 /// container and that stands in the block `parent` of the same kind, if any.
@@ -609,7 +623,9 @@ fn push_nested(
     });
     for block in nested_blocks(tree, node).unwrap_or_default() {
         let layout = &tree.nodes[block].layout;
-        let block_top = top + layout.location.y;
+        // The block stands where the flow puts it, which its relative
+        // offset, part of its location, does not move.
+        let block_top = top + layout.location.y - relative_offset_y(tree, block);
         // The caller checked that each block of lines has its lines.
         if let Some(inner) = lines_between_breaks(tree, block) {
             push_lines(

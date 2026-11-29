@@ -11439,8 +11439,10 @@ fn a_column_end_breaks_between_the_lines_of_a_block_inside_a_block_among_lines()
     // A plain block that holds a block of three lines, after a line: the
     // columns balance at 40px, and the column end breaks between the lines
     // of the inner block. Values match Chromium.
-    let (doc, container, outer, blocks) =
+    let (mut doc, container, outer, blocks) =
         lines_around_nested_blocks("", 1, &[("display:block", 3)], false);
+    // A second layout of the document places the block alike.
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
     assert_eq!(doc.nodes[container].layout.size.height, 40.0);
     assert_eq!(rect_in(&doc, container, outer).1, 20.0);
     assert_eq!(rect_in(&doc, container, blocks[0]), (0.0, 20.0, 40.0, 60.0));
@@ -11460,6 +11462,20 @@ fn a_column_end_breaks_between_the_lines_of_a_block_inside_a_block_among_lines()
     assert_eq!(
         visible_pieces(&doc, blocks[0]),
         [(0, 0.0, 0.0, 40.0, 30.0), (1, 60.0, -20.0, 40.0, 45.0)]
+    );
+    // A relative offset moves the block from where the flow puts it, which
+    // the column end breaks.
+    let (doc, container, _, blocks) = lines_around_nested_blocks(
+        "",
+        1,
+        &[("display:block;position:relative;top:30px", 3)],
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(rect_in(&doc, container, blocks[0]).1, 50.0);
+    assert_eq!(
+        pieces_of(&doc, blocks[0]),
+        [(0, 0.0, 0.0, 40.0, 20.0), (1, 60.0, -20.0, 40.0, 40.0)]
     );
     // In columns that fill in turn, after two lines.
     let (doc, container, _, blocks) = lines_around_nested_blocks(
@@ -11509,6 +11525,7 @@ fn a_column_end_breaks_between_the_lines_of_a_block_two_blocks_deep() {
     let block = doc.append_element(Some(middle), "div", Some("display:block"));
     append_lines(&mut doc, block, 3, "y");
     doc.append_text(container, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
     assert_eq!(doc.nodes[container].layout.size.height, 60.0);
     assert_eq!(rect_in(&doc, container, middle), (0.0, 20.0, 40.0, 60.0));
