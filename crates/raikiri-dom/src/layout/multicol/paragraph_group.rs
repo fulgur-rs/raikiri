@@ -1850,7 +1850,7 @@ fn refuses_break(value: BreakBetween, forced: bool) -> bool {
 }
 
 /// Whether `value` avoids a break between columns.
-fn avoids(value: BreakBetween) -> bool {
+pub(super) fn avoids(value: BreakBetween) -> bool {
     matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn)
 }
 

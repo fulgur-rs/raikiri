@@ -12142,3 +12142,67 @@ fn what_overflows_a_sliced_box_needs_columns_of_its_own() {
     );
     assert_eq!(balanced_stack_height(&children, 2, 10.0, (1, 1)), 25.0);
 }
+
+#[test]
+fn an_avoided_column_end_moves_up_to_the_last_break_before_it() {
+    // Four 10px boxes, a break avoided between the second and the third:
+    // 20px columns end before the second box instead, and the float at the
+    // same top goes with it.
+    let avoided = |top: f32| StackedChild {
+        avoid_before: true,
+        ..StackedChild::atomic(top, 10.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        avoided(20.0),
+        StackedChild::atomic(30.0, 10.0),
+    ];
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(avoided_column_starts(&children, 3, 20.0, (1, 1)), [1]);
+    // With no earlier break in the column, the columns have to grow.
+    let children = [StackedChild::atomic(0.0, 10.0), avoided(10.0)];
+    assert!(!fill_stacked_columns(&children, 2, 15.0, (1, 1)).0);
+    assert_eq!(balanced_stack_height(&children, 2, 20.0, (1, 1)), 20.0);
+}
+
+#[test]
+fn an_avoided_column_end_before_a_box_of_lines_moves_up_too() {
+    // A box of two lines whose break before is avoided, after two boxes,
+    // that keeps two lines together at its end: the column end before it
+    // moves up to before the second box.
+    let lines = StackedChild {
+        lines: vec![(20.0, 30.0), (30.0, 40.0)],
+        avoid_before: true,
+        ..StackedChild::atomic(20.0, 20.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        lines,
+    ];
+    assert_eq!(avoided_column_starts(&children, 2, 30.0, (1, 2)), [1]);
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 30.0, (1, 2)),
+        (true, 30.0)
+    );
+    // A float right before the box that the break is avoided before keeps
+    // the column end from moving up to it.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(10.0, 10.0)
+        },
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(20.0, 10.0)
+        },
+    ];
+    assert!(avoided_column_starts(&children, 2, 25.0, (1, 1)).is_empty());
+}

@@ -141,10 +141,11 @@ fn is_transparent_wrapper(tree: &LayoutSession<'_>, id: usize) -> bool {
         || node.roots_block_context()
         || node.layout_position() != Position::Static
         || node.paints_background_color
-        // A break the wrapper forces or avoids around itself would go with
-        // its children, which take its place.
-        || sets_break_in_columns(node.break_before)
-        || sets_break_in_columns(node.break_after)
+        // A break the wrapper forces around itself would go with its
+        // children, which take its place. One it avoids goes with them
+        // (see [`avoids_break_before`]).
+        || forces_break_in_columns(node.break_before)
+        || forces_break_in_columns(node.break_after)
         || !paragraph_group::is_flow_wrapper(tree, id)
         || !paragraph_group::height_follows_content(tree, id)
     {
@@ -3907,6 +3908,9 @@ struct StackedChild {
     /// bottom where they overflow it: they continue in the columns after
     /// it, while the boxes after it follow its bottom.
     reach: f32,
+    /// Whether a column break right before it is avoided (CSS Fragmentation
+    /// 3, 3.2), which moves the column end up to an earlier break.
+    avoid_before: bool,
 }
 
 impl StackedChild {
@@ -3920,6 +3924,7 @@ impl StackedChild {
             edges: Vec::new(),
             extents: Vec::new(),
             reach: top + needed,
+            avoid_before: false,
         }
     }
 
@@ -4019,7 +4024,33 @@ fn fill_stacked_columns_short(
     children: &[StackedChild],
     count: usize,
     height: f32,
+    breaks: (usize, usize),
+) -> (bool, f32, Option<f32>) {
+    fill_stacked(children, count, height, breaks, &mut Vec::new())
+}
+
+/// The entries of `children` that a column starts at, in columns of
+/// `height`, because the column end before the next entry is avoided: the
+/// column ends before them instead (see [`StackedChild::avoid_before`]).
+fn avoided_column_starts(
+    children: &[StackedChild],
+    count: usize,
+    height: f32,
+    breaks: (usize, usize),
+) -> Vec<usize> {
+    let mut starts = Vec::new();
+    fill_stacked(children, count, height, breaks, &mut starts);
+    starts
+}
+
+/// [`fill_stacked_columns_short`], recording in `starts` the entries a
+/// column starts at because the break after them is avoided.
+fn fill_stacked(
+    children: &[StackedChild],
+    count: usize,
+    height: f32,
     (orphans, widows): (usize, usize),
+    starts: &mut Vec<usize>,
 ) -> (bool, f32, Option<f32>) {
     let mut shortage: Option<f32> = None;
     let mut column = 0;
@@ -4028,13 +4059,22 @@ fn fill_stacked_columns_short(
     let overflows = |start: f32, end: f32, offset: f32| {
         end - offset > height + LINE_EPSILON && start - offset > LINE_EPSILON
     };
-    for child in children {
+    // The entry the current column starts at, and how much of the columns
+    // the entries before each one used.
+    let mut first = 0;
+    let mut used_before = Vec::with_capacity(children.len());
+    let mut index = 0;
+    while let Some(child) = children.get(index) {
+        used_before.truncate(index);
+        used_before.push(used);
+        index += 1;
         let lines = &child.lines;
         if child.sliced {
             // A column that the box starts past the end of ends before it;
             // any other ends where it does, inside the box.
             if child.top - offset > LINE_EPSILON && child.top - offset >= height - LINE_EPSILON {
                 column += 1;
+                first = index - 1;
                 offset = child.top;
             }
             // A column end in the starting edges of the box moves it whole
@@ -4059,6 +4099,7 @@ fn fill_stacked_columns_short(
                     return (false, used.max(height), shortage);
                 }
                 column += 1;
+                first = index - 1;
                 offset = child.top;
             }
             while child.bottom - offset > height + LINE_EPSILON {
@@ -4070,6 +4111,7 @@ fn fill_stacked_columns_short(
                 }
                 used = used.max(height);
                 column += 1;
+                first = index - 1;
                 offset = next;
             }
             used = used.max(child.bottom - offset);
@@ -4089,8 +4131,24 @@ fn fill_stacked_columns_short(
         }
         if lines.is_empty() {
             if overflows(child.top, child.bottom, offset) {
+                // A column end that is avoided here moves up to the last
+                // break in the column that is not, and the columns grow
+                // where there is none, as in Chromium.
+                if child.avoid_before {
+                    let Some(at) = moved_up_column_start(children, first, index - 1, offset) else {
+                        return (false, used.max(height), shortage);
+                    };
+                    starts.push(at);
+                    used = used_before[at].max(children[at].top - offset);
+                    column += 1;
+                    offset = children[at].top;
+                    first = at;
+                    index = at;
+                    continue;
+                }
                 column += 1;
                 offset = child.top;
+                first = index - 1;
             }
             used = used.max(child.bottom - offset);
             continue;
@@ -4098,6 +4156,8 @@ fn fill_stacked_columns_short(
         // The first line of the piece of the paragraph in this column.
         let mut piece = 0;
         let mut line = 0;
+        // Whether the column end moved up to an earlier box instead.
+        let mut moved_up = false;
         while line < lines.len() {
             let (start, end) = lines[line];
             if !overflows(start, end, offset) {
@@ -4115,15 +4175,60 @@ fn fill_stacked_columns_short(
             if at == piece && lines[piece].0 - offset <= LINE_EPSILON {
                 at = line;
             }
+            // One before the box that is avoided moves up as before a box
+            // with no lines.
+            if at == 0 && child.avoid_before {
+                let Some(earlier) = moved_up_column_start(children, first, index - 1, offset)
+                else {
+                    return (false, used.max(height), shortage);
+                };
+                starts.push(earlier);
+                used = used_before[earlier].max(children[earlier].top - offset);
+                column += 1;
+                offset = children[earlier].top;
+                first = earlier;
+                index = earlier;
+                moved_up = true;
+                break;
+            }
             column += 1;
+            first = index - 1;
             offset = lines[at].0;
             piece = at;
             line = at;
+        }
+        if moved_up {
+            continue;
         }
         // The edges and margin below the last line.
         used = used.max(child.bottom - offset);
     }
     (column < count, used, shortage)
+}
+
+/// The entry of `children` that the next column starts at where the column
+/// end before `children[at]`, in the column that starts at `first` and at
+/// `offset`, is avoided: the last one after `first` that the column end may
+/// come before, with the floats right before it, which go with it. `None`
+/// where there is none.
+fn moved_up_column_start(
+    children: &[StackedChild],
+    first: usize,
+    at: usize,
+    offset: f32,
+) -> Option<usize> {
+    (first + 1..at).rev().find_map(|candidate| {
+        let entry = &children[candidate];
+        if entry.avoid_before || entry.top - offset <= LINE_EPSILON {
+            return None;
+        }
+        // The floats right before the box go to the next column with it.
+        let mut start = candidate;
+        while start > first + 1 && (children[start - 1].top - entry.top).abs() <= LINE_EPSILON {
+            start -= 1;
+        }
+        (!children[start].avoid_before).then_some(start)
+    })
 }
 
 /// The absolutely positioned boxes inside `children` that the columns of
@@ -4367,6 +4472,9 @@ fn layout_column_group(
     // least height of balanced columns, even where a column end would
     // truncate a margin of it.
     let mut divided_stream = 0.0f32;
+    // The children that balanced columns start at because the column end
+    // after the box before them is avoided (see [`avoided_column_starts`]).
+    let mut avoided_starts = std::collections::BTreeSet::new();
     // Rows of columns between spanners keep the heights their content in
     // flow gives them.
     let spanned = flow_children(tree, index)
@@ -4386,6 +4494,8 @@ fn layout_column_group(
         let mut tops = vec![None; children.len()];
         // The child of each entry of `stacked`.
         let mut stacked_children = Vec::new();
+        // Whether a float floats in the columns.
+        let mut floats_in_columns = false;
         measured_beside = vec![false; children.len()];
         for (local_order, &child) in children.iter().enumerate() {
             let child_inputs = column_child_layout_input(
@@ -4406,6 +4516,7 @@ fn layout_column_group(
             if let Some(float) =
                 ColumnFloat::of(tree, child, context.column_width, output.size.width)
             {
+                floats_in_columns = true;
                 let top = stack.float(float, needed, context.column_width);
                 tops[local_order] = Some(top + margin_top);
                 stacked_children.push(local_order);
@@ -4468,6 +4579,13 @@ fn layout_column_group(
             }
             measurements.push((child, output, layout, margin_top, margin_bottom, needed));
         }
+        // Column ends move up past avoided breaks here only among floats,
+        // which the paragraph planners do not lay out.
+        if floats_in_columns {
+            for (entry, &local_order) in stacked.iter_mut().zip(&stacked_children) {
+                entry.avoid_before = avoids_break_before(tree, index, children, local_order);
+            }
+        }
         let total = stack.height();
         if fragment_height.is_none() {
             divided_stream = collapsed_stream(tree, &measurements, total)
@@ -4492,7 +4610,9 @@ fn layout_column_group(
         // Columns that may fill the container's height instead are measured
         // as placed, so that what does not fit goes to overflow columns.
         let breaks_inside = measured_beside.contains(&true)
-            || stacked.iter().any(|stacked| stacked.sliced)
+            || stacked
+                .iter()
+                .any(|stacked| stacked.sliced || stacked.avoid_before)
             || definite_balance.is_some();
         let target = if breaks_inside && fragment_height.is_none() {
             // Lines beside floats break between columns where they are, and
@@ -4558,6 +4678,13 @@ fn layout_column_group(
         if let Some(floor) = floor {
             // Under a maximum height, they are no taller than it allows.
             out_of_flow_height = Some(definite_balance.map_or(floor, |height| floor.min(height)));
+        }
+        if breaks_inside && stacked.iter().any(|entry| entry.avoid_before) {
+            let breaks = (context.orphans.max(1), context.widows.max(1));
+            avoided_starts = avoided_column_starts(&stacked, context.column_count, target, breaks)
+                .into_iter()
+                .map(|at| stacked_children[at])
+                .collect();
         }
         Some((measurements, target))
     } else {
@@ -4725,7 +4852,8 @@ fn layout_column_group(
         let break_height =
             fragment_height.or_else(|| auto_measurements.as_ref().map(|(_, height)| *height));
         let avoid_column_break = avoid_column_break_after_previous
-            || matches!(tree.nodes[child].break_before, BreakBetween::Avoid);
+            || paragraph_group::avoids(tree.nodes[child].break_before)
+            || avoids_break_before(tree, index, children, local_order);
         // A nested column container taller than the rest of this column
         // continues in the following ones. When nothing of it fits here, it
         // starts at the top of the next column instead.
@@ -4987,15 +5115,17 @@ fn layout_column_group(
             .flatten()
             .map(|placement| (placement, height))
         };
+        // Balanced columns end before a box where the column end after it
+        // would be avoided.
+        let avoided_start = fragment_height.is_none() && avoided_starts.contains(&local_order);
         if let Some(height) = break_height
             && continuation.is_none()
             && group_balance.is_none()
             && slice_from(column, from).is_none()
             && (column + 1 < context.column_count || fragment_height.is_some())
             && from > 0.0
-            && from + needed > height
-            && !avoid_column_break
-            && split_lines_at.is_none()
+            && (avoided_start
+                || from + needed > height && !avoid_column_break && split_lines_at.is_none())
         {
             maximum = maximum.max(cursor - trailing);
             tree.fragment_tree
@@ -5304,7 +5434,7 @@ fn layout_column_group(
             maximum = maximum.max(fragment_height.unwrap_or(0.0));
             if tree.nodes[child].kind() == NodeKind::Element {
                 avoid_column_break_after_previous =
-                    matches!(tree.nodes[child].break_after, BreakBetween::Avoid);
+                    paragraph_group::avoids(tree.nodes[child].break_after);
             }
             continue;
         }
@@ -5440,7 +5570,7 @@ fn layout_column_group(
         }
         if tree.nodes[child].kind() == NodeKind::Element {
             avoid_column_break_after_previous =
-                matches!(tree.nodes[child].break_after, BreakBetween::Avoid);
+                paragraph_group::avoids(tree.nodes[child].break_after);
         }
     }
     // The floats the last blocks flowed beside reach below them.
@@ -8015,6 +8145,61 @@ pub(crate) fn prepare_authored_block_widths(
 /// box lays out as one without a break value.
 pub(crate) fn sets_break_in_columns(value: BreakBetween) -> bool {
     value != BreakBetween::Auto && !value.is_page_value()
+}
+
+/// Whether `value` forces a break between columns, rather than avoiding one.
+fn forces_break_in_columns(value: BreakBetween) -> bool {
+    sets_break_in_columns(value) && !paragraph_group::avoids(value)
+}
+
+/// Whether a column break right before `children[at]`, one of the boxes in
+/// flow that the columns of `container` place, is avoided: by its own
+/// `break-before`, by the `break-after` of the box in flow before it, or by
+/// those of the transparent wrappers it starts or the box before it ends,
+/// whose children take their place (see [`float_flow_children`]).
+fn avoids_break_before(
+    tree: &LayoutSession<'_>,
+    container: usize,
+    children: &[usize],
+    at: usize,
+) -> bool {
+    // Whether `id` is a box in flow, which breaks fall between.
+    let in_flow = |id: usize| {
+        let node = &tree.nodes[id];
+        node.kind() == NodeKind::Element
+            && node.is_in_document()
+            && !node.is_display_none()
+            && node.layout_position() != Position::Absolute
+    };
+    // `id` and the opened wrappers above it that it is the first (last) box
+    // in flow of.
+    let chain = |id: usize, first: bool| {
+        std::iter::successors(Some(id), move |&id| {
+            let parent = tree
+                .parent_of(id)
+                .filter(|&parent| parent != container && is_transparent_wrapper(tree, parent))?;
+            let mut boxes = flow_children(tree, parent)
+                .into_iter()
+                .filter(|&held| in_flow(held));
+            let edge = if first {
+                boxes.next()
+            } else {
+                boxes.next_back()
+            };
+            (edge == Some(id)).then_some(parent)
+        })
+    };
+    in_flow(children[at])
+        && (chain(children[at], true)
+            .any(|id| paragraph_group::avoids(tree.nodes[id].break_before))
+            || children[..at]
+                .iter()
+                .rev()
+                .find(|&&before| in_flow(before))
+                .is_some_and(|&before| {
+                    chain(before, false)
+                        .any(|id| paragraph_group::avoids(tree.nodes[id].break_after))
+                }))
 }
 
 #[cfg(test)]
