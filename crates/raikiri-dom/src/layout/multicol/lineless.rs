@@ -3733,31 +3733,34 @@ pub(super) fn layout(
     };
     // The stream up to each container whose content overflows it, with the
     // container as tall as that content reaches, which its block-end margin
-    // does not follow.
-    let reaching: Vec<Vec<Item>> = reaches
+    // does not follow. Each is built only when a column height is measured,
+    // one at a time, from where the container's items end in the stream and
+    // how far its content reaches.
+    let reaching: Vec<(usize, f32)> = reaches
         .iter()
         .zip(&spans)
-        .filter_map(|(reach, span)| {
-            let reach = (*reach)?;
-            let mut prefix = items[..span.end].to_vec();
-            let last = prefix.last_mut()?;
+        .filter_map(|(reach, span)| Some((span.end, (*reach)?)))
+        .collect();
+    let prefix = |items: &[Item], (end, reach): (usize, f32)| {
+        let mut prefix = items[..end].to_vec();
+        if let Some(last) = prefix.last_mut() {
             last.height = reach;
             last.margin_bottom = 0.0;
             last.slice = None;
-            Some(prefix)
-        })
-        .collect();
+        }
+        prefix
+    };
     let balanced_height = |items: &[Item], column_count: usize, max_pieces: usize| {
         reaching
             .iter()
-            .map(|prefix| balanced_height(prefix, column_count, max_pieces))
+            .map(|&reach| balanced_height(&prefix(items, reach), column_count, max_pieces))
             .fold(balanced_height(items, column_count, max_pieces), f32::max)
     };
     let stacked_height = |items: &[Item], max_pieces: usize| {
         reaching
             .iter()
-            .try_fold(stacked_height(items, max_pieces)?, |height, prefix| {
-                Some(height.max(stacked_height(prefix, max_pieces)?))
+            .try_fold(stacked_height(items, max_pieces)?, |height, &reach| {
+                Some(height.max(stacked_height(&prefix(items, reach), max_pieces)?))
             })
     };
     // One fragment for the container, the rest for the child pieces.
