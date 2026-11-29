@@ -3161,7 +3161,14 @@ fn measure_ifc_root(
         // The lines stand apart from the spanners between them.
         Some((first, last)) if inline_block => last.or(first),
         Some((first, _)) => first,
-        None if inline_block => flow::last_baseline_of(&lines, kind),
+        // In its own columns, the lowest of their last lines, as in Chromium.
+        None if inline_block => match &fragments {
+            Some((columns, _)) if nested_fragmentation.is_none() && !columns.is_empty() => {
+                crate::layout::multicol::paragraph_spanners::columns_last_baseline(&lines, columns)
+                    .map(|baseline| baseline + lines.shifts.aligned())
+            }
+            _ => flow::last_baseline_of(&lines, kind),
+        },
         // A block child ahead of the first line supplies the first baseline
         // of a horizontal root.
         None => lines

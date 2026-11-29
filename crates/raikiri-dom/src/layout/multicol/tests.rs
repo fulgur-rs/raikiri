@@ -11144,3 +11144,138 @@ fn a_column_end_comes_between_a_block_and_its_last_line_only_where_that_line_sta
         assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
     }
 }
+
+/// How far below the top of an inline-block column container, two columns
+/// 40px wide, with `css` and the content `fill` adds, its baseline lies: the
+/// baseline of a box of one line beside it, which sits on it.
+fn last_baseline_of_inline_columns(css: &str, fill: impl FnOnce(&mut Document, usize)) -> f32 {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+    let columns = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            format!(
+                "display:inline-block;width:100px;column-count:2;column-gap:20px;\
+                 orphans:1;widows:1;{css}"
+            )
+            .as_str(),
+        ),
+    );
+    fill(&mut doc, columns);
+    let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+    doc.append_text(beside, "x");
+    lay_out_in_ahem(&mut doc, 400.0, 400.0);
+    // The line of the box beside has its baseline 16px below its top.
+    doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[columns].layout.location.y
+}
+
+/// `count` lines of `text` in `parent`, one below the other.
+fn broken_lines(doc: &mut Document, parent: usize, count: usize, text: &str) {
+    for line in 0..count {
+        if line > 0 {
+            doc.append_element(Some(parent), "br", None::<&str>);
+        }
+        doc.append_text(parent, text);
+    }
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_lowest_baseline_of_its_columns() {
+    // Three lines balance to two in the first column and one in the second,
+    // so the last line is not the lowest: the second line is, 20px down.
+    // Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| broken_lines(doc, columns, 3, "x")),
+        36.0
+    );
+    // Columns that fill in turn: three lines in the first, one in the second.
+    assert_eq!(
+        last_baseline_of_inline_columns("height:60px;column-fill:auto", |doc, columns| {
+            broken_lines(doc, columns, 4, "x");
+        }),
+        56.0
+    );
+    // A box with no baseline that ends the first column leaves the lowest
+    // baseline to the lines of the second.
+    assert_eq!(
+        last_baseline_of_inline_columns("height:60px;column-fill:auto", |doc, columns| {
+            broken_lines(doc, columns, 2, "x");
+            doc.append_element(Some(columns), "div", Some("display:block;height:20px"));
+            broken_lines(doc, columns, 3, "x");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_lowest_line_of_a_block_of_lines_in_them() {
+    // A line, then a block of lines that the columns break between its lines,
+    // whatever follows it. Values match Chromium.
+    for (css, block_css, inner, after, baseline) in [
+        ("", "display:block", 3, false, 36.0),
+        ("", "display:block;padding-bottom:10px", 3, false, 36.0),
+        ("", "display:block", 3, true, 56.0),
+        (
+            "height:60px;column-fill:auto",
+            "display:block",
+            3,
+            false,
+            56.0,
+        ),
+    ] {
+        let found = last_baseline_of_inline_columns(css, |doc, columns| {
+            broken_lines(doc, columns, 1, "x");
+            let block = doc.append_element(Some(columns), "div", Some(block_css));
+            broken_lines(doc, block, inner, "y");
+            if after {
+                doc.append_text(columns, "z");
+            }
+        });
+        assert_eq!(found, baseline, "{css} {block_css} {after}");
+    }
+    // A short block after four lines ends the second column, whose lines sit
+    // above the last of the first.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 4, "x");
+            let block = doc.append_element(Some(columns), "div", Some("display:block"));
+            doc.append_text(block, "y");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_its_last_spanner_with_a_baseline() {
+    // A spanner with a line below the columns gives the baseline; one without
+    // leaves it to the columns above it. Below a spanner, the second group
+    // gives it. Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            text_spanner(doc, columns, "");
+        }),
+        56.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            doc.append_element(
+                Some(columns),
+                "div",
+                Some("display:block;column-span:all;height:10px"),
+            );
+        }),
+        36.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            text_spanner(doc, columns, "");
+            broken_lines(doc, columns, 3, "x");
+        }),
+        96.0
+    );
+}

@@ -122,7 +122,9 @@ pub(crate) struct Groups {
     /// The first baseline of the first line or spanner that has one, from the
     /// top of the content box.
     pub(crate) first_baseline: Option<f32>,
-    /// The baseline of the last line, measured like `first_baseline`.
+    /// The last baseline of the last group or spanner that has one, measured
+    /// like `first_baseline`: for a group, the lowest of the last baselines of
+    /// its columns, as in Chromium.
     pub(crate) last_baseline: Option<f32>,
 }
 
@@ -140,6 +142,20 @@ fn line_baseline(lines: &IfcLines, columns: &[MulticolTextFragment], index: usiz
         column.y + line.block_offset() - first.block_offset()
             + line.baseline(shodo::geometry::BaselineKind::Alphabetic),
     )
+}
+
+/// The lowest of the baselines of the last lines of `columns`, from the top
+/// of the content box: the last baseline of a paragraph laid out in them, as
+/// in Chromium, where the last column need not hold the lowest line.
+pub(crate) fn columns_last_baseline(
+    lines: &IfcLines,
+    columns: &[MulticolTextFragment],
+) -> Option<f32> {
+    columns
+        .iter()
+        .filter(|column| column.line_end > column.line_start)
+        .filter_map(|column| line_baseline(lines, columns, column.line_end - 1))
+        .reduce(f32::max)
 }
 
 /// Place the groups of the lines of the paragraph `lines`, broken at the width
@@ -207,13 +223,14 @@ pub(crate) fn arrange(
                 available_height: context.available_height.map(|height| (height - y).max(1.0)),
                 ..context
             };
-            let (mut columns, height, occupied, baseline) = if blocks.is_empty() {
+            let (mut columns, height, occupied, baseline, last) = if blocks.is_empty() {
                 let (columns, height) = group_column_fragments(lines, start..stop, group, y);
                 let occupied = columns.iter().map(|column| column.fragmentainer).collect();
                 let baseline = (stop > start)
                     .then(|| line_baseline(lines, &columns, start))
                     .flatten();
-                (columns, height, occupied, baseline)
+                let last = columns_last_baseline(lines, &columns);
+                (columns, height, occupied, baseline, last)
             } else {
                 let (units, origin, end) = units_of(tree, lines, start..stop, &blocks);
                 let placed = place_units(&units, origin, end, group, y);
@@ -221,8 +238,9 @@ pub(crate) fn arrange(
                     move_blocks(tree, &units, &placed, group);
                 }
                 let baseline = units_first_baseline(lines, &units, &placed, &blocks);
+                let last = units_last_baseline(lines, &units, &placed, &blocks);
                 let occupied = placed.occupied().into_iter().collect();
-                (placed.fragments, placed.height, occupied, baseline)
+                (placed.fragments, placed.height, occupied, baseline, last)
             };
             blocks.clear();
             if perform {
@@ -245,9 +263,7 @@ pub(crate) fn arrange(
                 });
             }
             first_baseline = first_baseline.or(baseline);
-            if stop > start {
-                last_baseline = line_baseline(lines, &columns, stop - 1);
-            }
+            last_baseline = last.or(last_baseline);
             fragments.append(&mut columns);
             y += height;
         }
@@ -257,6 +273,7 @@ pub(crate) fn arrange(
             }
             let placed = place_block_across(tree, node, y, pending, across, perform);
             first_baseline = first_baseline.or(placed.first_baseline);
+            last_baseline = placed.last_baseline.or(last_baseline);
             (y, pending) = (placed.next_y, placed.pending);
         }
         start = stop;
@@ -342,6 +359,7 @@ fn block_box(lines: &IfcLines, index: usize, node: usize) -> BlockBox {
             bottom: 0.0,
             end: 0.0,
             first_baseline: None,
+            last_baseline: None,
             start: 0.0,
         })
 }
@@ -436,6 +454,34 @@ fn units_of(
     }
     push_blocks_before(usize::MAX, &mut units, &mut origin, &mut end);
     (units, origin.unwrap_or(0.0), end)
+}
+
+/// The last baseline of `units` once `placed` in columns, measured like
+/// [`units_first_baseline`]: the lowest of the baselines of its lines and of
+/// the last baselines of its blocks among `blocks`, wherever their columns
+/// put them, as in Chromium.
+fn units_last_baseline(
+    lines: &IfcLines,
+    units: &[(Unit, f32, f32)],
+    placed: &PlacedUnits,
+    blocks: &[(usize, usize, usize)],
+) -> Option<f32> {
+    units
+        .iter()
+        .zip(&placed.columns)
+        .filter_map(|(&(unit, top, _), &(_, dy))| match unit {
+            Unit::Line(line) => lines.lines.get(line).map(|line| {
+                line.block_offset() + dy + line.baseline(shodo::geometry::BaselineKind::Alphabetic)
+            }),
+            Unit::Inner { baseline, .. } => Some(top + baseline + dy),
+            Unit::Edge { .. } => None,
+            Unit::Block(node) | Unit::Leaf(node, _) => blocks
+                .iter()
+                .find(|&&(other, _, _)| other == node)
+                .and_then(|&(_, _, index)| block_box(lines, index, node).last_baseline)
+                .map(|baseline| baseline + dy),
+        })
+        .reduce(f32::max)
 }
 
 /// The first baseline of `units` once `placed` in columns, from the top of

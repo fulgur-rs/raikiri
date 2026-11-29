@@ -196,6 +196,8 @@ pub(crate) struct BlockBox {
     /// Where the margins after the block end, before what follows them.
     pub(crate) end: f32,
     pub(crate) first_baseline: Option<f32>,
+    /// Its last baseline, measured like `first_baseline`.
+    pub(crate) last_baseline: Option<f32>,
     /// Where the content before it ends, above the margins that collapse
     /// with its top margin.
     pub(crate) start: f32,
