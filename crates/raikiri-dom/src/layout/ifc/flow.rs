@@ -17,10 +17,14 @@ use shodo::style::LineOptions;
 use shodo::{AtomicIntrinsics, AtomicSizes, LayoutContext, LineConstraint, LineResult, Paragraph};
 use std::collections::HashSet;
 
-/// Logical inline space of one line, in content-box coordinates.
+/// Inline space of one line, in content-box coordinates. `line_space` gives
+/// it from the line-left edge floats are placed from; the line loop and the
+/// engine take it from the left of a horizontal root and the top of a
+/// vertical one, which differ only in `sideways-lr`, whose line-left edge is
+/// its bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LineSpace {
-    /// Offset of logical inline-start from the content-box start.
+    /// Offset of the start of the space from the content-box edge.
     pub(crate) inline_start: f32,
     /// Available logical inline extent.
     pub(crate) inline_size: f32,
@@ -108,13 +112,14 @@ impl FlowGeometry {
         )
     }
 
-    /// Physical insets along the IFC's inline axis, in increasing coordinate
-    /// order for the block formatting context.
+    /// Physical insets along the IFC's inline axis, from its line-left edge,
+    /// which floats are placed from, to its line-right edge: the bottom comes
+    /// first in a `sideways-lr` root.
     pub(crate) fn inline_axis_insets(self) -> (f32, f32) {
-        if self.axes.writing_mode() == WritingMode::HorizontalTb {
-            (self.insets.left, self.insets.right)
-        } else {
-            (self.insets.top, self.insets.bottom)
+        match self.axes.writing_mode() {
+            WritingMode::HorizontalTb => (self.insets.left, self.insets.right),
+            WritingMode::SidewaysLr => (self.insets.bottom, self.insets.top),
+            _ => (self.insets.top, self.insets.bottom),
         }
     }
 
