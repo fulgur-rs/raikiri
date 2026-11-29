@@ -945,6 +945,16 @@ pub(super) fn balance(
     let ceiling = high + repeated_edges(&paragraphs, context);
     let (group, height) = balanced(&paragraphs, context, ceiling)?;
     let mut group = finish_group(group.placements, height);
+    // Balanced columns are at least as tall as the floats reach, as
+    // Chromium balances them, so no column end cuts a float.
+    let reach = if has_floats {
+        floats_reach(tree, &flow.entries, &group)?
+    } else {
+        0.0
+    };
+    if reach > group.height + LINE_EPSILON {
+        group = finish_group(fill(&paragraphs, context, reach, false)?.placements, reach);
+    }
     // A plan whose column end cuts the lines of a sliced box is left to the
     // other strategies.
     boxes_with_cut_lines(&paragraphs, &group)
@@ -955,55 +965,61 @@ pub(super) fn balance(
     Some(group)
 }
 
-/// Whether each float that rides the lines of a paragraph of `entries`, the
-/// flow that `group` was planned from, ends in
-/// the column of the line it starts on, as `group` places those lines. A
-/// float that a column end would cut is a box that breaks on its own, which
-/// this plan does not slice, so the plan is left to the other strategies.
-fn floats_fit(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> bool {
-    entries
+/// How far down its column the lowest float that rides the lines of a
+/// paragraph of `entries`, the flow that `group` was planned from, reaches,
+/// as `group` places those lines, or `None` when a float does not start in
+/// the column of its line or the lines beside it go on to the next column.
+fn floats_reach(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> Option<f32> {
+    let mut reach = 0.0f32;
+    // Only the entries that are placed paragraphs carry floats on lines.
+    let paragraphs = entries
         .iter()
         .zip(&group.placements)
-        .all(|(entry, placement)| {
-            let floats = line_floats(tree, entry.0).unwrap_or_default();
-            let lines = layout_node(tree, entry.0)
-                .ifc
-                .as_ref()
-                .and_then(|root| root.lines.as_ref());
-            let layout = entry.2;
-            placement
-                .as_ref()
-                .zip(lines)
-                .is_none_or(|(placement, lines)| {
-                    floats.iter().all(|float| {
-                        placement
-                            .fragments
-                            .iter()
-                            .enumerate()
-                            .find(|(_, range)| {
-                                (range.line_start..range.line_end).contains(&float.line)
-                            })
-                            .is_some_and(|(index, range)| {
-                                // The first piece starts where the box does, below
-                                // its padding and border; a later one at the top
-                                // of its column.
-                                let top = if index == 0 {
-                                    placement.first_y + layout.border.top + layout.padding.top
-                                } else {
-                                    0.0
-                                };
-                                let start = lines.lines[range.line_start].block_offset();
-                                // The lines beside the float were laid out
-                                // narrowed by it, so none of them may go on to
-                                // the next column.
-                                let beside = lines.lines.get(range.line_end).is_some_and(|next| {
-                                    next.block_offset() < float.bottom - LINE_EPSILON
-                                });
-                                !beside && top + float.bottom - start <= group.height + LINE_EPSILON
-                            })
-                    })
-                })
-        })
+        .filter_map(|(entry, placement)| {
+            let node = layout_node(tree, entry.0);
+            let lines = node.ifc.as_ref().and_then(|root| root.lines.as_ref());
+            Some((entry, node, placement.as_ref().zip(lines)?))
+        });
+    for (entry, node, (placement, lines)) in paragraphs {
+        let floats = line_floats(tree, entry.0).unwrap_or_default();
+        let layout = entry.2;
+        for float in &floats {
+            let (index, range) = placement
+                .fragments
+                .iter()
+                .enumerate()
+                .find(|(_, range)| (range.line_start..range.line_end).contains(&float.line))?;
+            // The first piece starts where the box does, a later one at the
+            // top of its column, below the padding and border when the piece
+            // has them: the first always, the others only when the box clones
+            // its decorations.
+            let edge = layout.border.top + layout.padding.top;
+            let top = if index == 0 { placement.first_y } else { 0.0 }
+                + if index == 0 || node.clones_box_decorations {
+                    edge
+                } else {
+                    0.0
+                };
+            let start = lines.lines[range.line_start].block_offset();
+            // The lines beside the float were laid out narrowed by it, so
+            // none of them may go on to the next column.
+            let beside = lines
+                .lines
+                .get(range.line_end)
+                .is_some_and(|next| next.block_offset() < float.bottom - LINE_EPSILON);
+            (!beside).then_some(())?;
+            reach = reach.max(top + float.bottom - start);
+        }
+    }
+    Some(reach)
+}
+
+/// Whether each float of `entries` ends in the column of the line it starts
+/// on, as `group` places those lines. A float that a column end would cut is
+/// a box that breaks on its own, which this plan does not slice, so the plan
+/// is left to the other strategies.
+fn floats_fit(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> bool {
+    floats_reach(tree, entries, group).is_some_and(|reach| reach <= group.height + LINE_EPSILON)
 }
 
 /// Whether the strategies for a chain of wrappers around one paragraph place

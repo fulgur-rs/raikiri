@@ -177,6 +177,38 @@ fn a_float_of_a_line_goes_with_it_to_the_next_column() {
 }
 
 #[test]
+fn balanced_columns_grow_to_hold_a_tall_float() {
+    // The 44px float of the fourth line would overflow the 36px columns
+    // that the lines alone balance to, so the columns grow to 44px: the
+    // first column holds four lines and the float ends with the second.
+    // Values match Chromium.
+    assert_eq!(
+        pixels_at(
+            &block_with_float(3, 44),
+            &[(30, 42), (30, 45), (95, 43), (95, 45), (70, 1)]
+        ),
+        [YELLOW, WHITE, MAGENTA, WHITE, MAGENTA]
+    );
+}
+
+#[test]
+fn a_float_below_cloned_padding_grows_the_columns() {
+    // With 4px of padding above the lines repeated in each column, the 38px
+    // float of the fourth line starts 4px down the second column and reaches
+    // 42px, so both columns grow to hold it. Values match Chromium.
+    assert_eq!(
+        pixels_at(
+            &format!(
+                "<style>#c>div{{padding-top:4px;box-decoration-break:clone}}</style>{}",
+                block_with_float(3, 38)
+            ),
+            &[(30, 41), (95, 41), (95, 43), (70, 5)]
+        ),
+        [YELLOW, MAGENTA, WHITE, MAGENTA]
+    );
+}
+
+#[test]
 fn a_float_of_the_first_line_stays_in_the_first_column() {
     // The lines still break between the columns, and the float of the first
     // line stays beside it. Values match Chromium.
