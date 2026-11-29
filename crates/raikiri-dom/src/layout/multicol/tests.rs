@@ -2145,7 +2145,7 @@ fn a_flex_container_without_lines_is_sliced_with_its_items() {
 }
 
 #[test]
-fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
+fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_continues_them_or_stays_one_box() {
     let sliced = vec![(0, 0.0, 0.0, 150.0), (1, 100.0, -100.0, 150.0)];
     let fragments = |flex: &str, item: &str| {
         let mut doc = Document::new();
@@ -2215,6 +2215,39 @@ fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
         ),
         sliced
     );
+}
+
+#[test]
+fn content_overflowing_a_flex_container_into_more_columns_than_the_budget_is_a_layout_error() {
+    use raikiri_style::{build_rule_tree, cascade};
+    use raikiri_traits::{LayoutError, PageBox};
+
+    // The item reaches through a hundred thousand columns of 10px, which the
+    // pieces that show it would need one fragment each for.
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let parent = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:200px;height:10px;columns:2;column-gap:0;column-fill:auto"),
+    );
+    let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:10px"));
+    doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:1000000px"),
+    );
+    doc.fragment_tree.limit = 64;
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    assert!(matches!(
+        layout_single_page(&mut doc, &cascade, page),
+        Err(LayoutError::FragmentLimitExceeded { limit: 64 })
+    ));
 }
 
 #[test]

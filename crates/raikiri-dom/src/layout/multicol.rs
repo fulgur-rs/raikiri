@@ -638,15 +638,21 @@ pub(crate) fn compute_multicol_layout(
             .height
             .filter(|_| matches!(placement, Some(FlowPlacement::ColumnFlex { flexed: false })))
             .map(|height| (height - content_origin.y - block_end_inset).max(0.0));
+        let lineless_maximum = match (fragmentainer_height, flexed_maximum) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         // Columns that fill in turn up to a maximum height are as tall as
-        // the stream needs, up to that height. The stream measures that
-        // itself, counting the content that overflows a container it slices,
-        // which the layout of the container's own height leaves out.
-        let lineless_bound = if available_height.is_none()
+        // their content, up to that height. Content that overflows a
+        // container the stream slices counts there, though the layout of the
+        // container's own height leaves it out, so the stream bounds such
+        // columns by the maximum alone.
+        let reach_maximum = (available_height.is_none()
             && style.column_fill == ColumnFillValue::Auto
             && !stretched_height
             && stack_depth == 0
-        {
+            && !multicol_has_nested_descendant(tree, index))
+        .then(|| {
             multicol_max_fragmentainer_height(
                 tree,
                 index,
@@ -655,13 +661,9 @@ pub(crate) fn compute_multicol_layout(
                 inputs.parent_size.height,
                 parent_width,
             )
-        } else {
-            fragmentainer_height
-        };
-        let lineless_maximum = match (lineless_bound, flexed_maximum) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        })
+        .flatten()
+        .map(|maximum| flexed_maximum.map_or(maximum, |flexed| maximum.min(flexed)));
         let block_size = output.size;
         // The columns are laid out from `content_origin` and end
         // `block_end_inset` above the border box end. An aligned layout moves
@@ -683,6 +685,7 @@ pub(crate) fn compute_multicol_layout(
                     minimum,
                     lineless_definite,
                     lineless_maximum,
+                    reach_maximum,
                     outer_height,
                     slice_wrappers,
                 )

@@ -349,7 +349,8 @@ fn the_overflow_continues_through_as_many_columns_as_it_needs() {
 
 /// Columns that balance, and columns that fill in turn up to a maximum
 /// height, are tall enough to hold what overflows the container as content
-/// of its own, while a single column that nothing bounds holds it all.
+/// of its own, which the block-end margin of the container does not
+/// follow, while a single column that nothing bounds holds it all.
 #[test]
 fn columns_of_a_height_to_find_are_tall_enough_for_the_overflow() {
     let cases: &[Case] = &[
@@ -481,6 +482,34 @@ fn columns_of_a_height_to_find_are_tall_enough_for_the_overflow() {
                 ("f", &[[10.0, 10.0, 130.0, 70.0]]),
                 ("i", &[[20.0, 20.0, 110.0, 50.0]]),
                 ("g", &[[30.0, 30.0, 90.0, 140.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;column-fill:auto;width:300px;max-height:300px;border:10px solid purple'><div id=f style='display:flex;width:130px;height:70px;margin-bottom:20px;border:10px solid black'><div id=i style='flex:1;border:10px solid teal'><div id=g style='border:10px solid orange;height:140px'></div></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 180.0]]),
+                ("f", &[[10.0, 10.0, 130.0, 70.0]]),
+                ("i", &[[20.0, 20.0, 110.0, 50.0]]),
+                ("g", &[[30.0, 30.0, 90.0, 140.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;width:300px;border:10px solid purple'><div id=f style='display:flex;width:130px;height:70px;margin-bottom:20px;border:10px solid black'><div id=i style='flex:1;border:10px solid teal'><div id=g style='border:10px solid orange;height:140px'></div></div></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 100.0]]),
+                ("f", &[[10.0, 10.0, 130.0, 70.0]]),
+                ("i", &[[20.0, 20.0, 110.0, 50.0]]),
+                ("g", &[[30.0, 30.0, 90.0, 60.0], [170.0, 10.0, 90.0, 80.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;column-fill:auto;width:300px;max-height:300px;border:10px solid purple'><div id=f style='display:flex;width:130px;height:70px;margin-bottom:20px;border:10px solid black'><div id=i style='flex:1;border:10px solid teal'><div id=g style='border:10px solid orange;height:140px'></div></div></div><div id=a style='height:30px;background:blue'></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 180.0]]),
+                ("f", &[[10.0, 10.0, 130.0, 70.0]]),
+                ("i", &[[20.0, 20.0, 110.0, 50.0]]),
+                ("g", &[[30.0, 30.0, 90.0, 140.0]]),
+                ("a", &[[10.0, 100.0, 140.0, 30.0]]),
             ],
         ),
     ];
