@@ -26,7 +26,9 @@ use super::assign::is_css_whitespace;
 use super::boxes::{IfcBox, IfcBoxKind};
 use super::error::IfcError;
 use super::first_letter::FirstLetter;
-use super::projection::{GeneratedCounters, box_kind, push_relative_offset, styled};
+use super::projection::{
+    GeneratedCounters, anonymous_table_style, box_kind, push_relative_offset, styled,
+};
 use super::style;
 use crate::Document;
 use crate::generated_content::is_in_flow_generated_text;
@@ -129,10 +131,12 @@ fn is_white_space_text(doc: &Document, id: usize) -> bool {
 }
 
 /// Whether `id` takes no part in layout: a node outside the document, a
-/// comment, or an element that renders nothing.
+/// comment, white space that a run of table parts drops, or an element
+/// that renders nothing.
 fn is_skipped(doc: &Document, id: usize) -> bool {
     let node = &doc.nodes[id];
     !node.is_in_document()
+        || doc.is_white_space_beside_table_parts(id)
         || matches!(
             node.kind(),
             NodeKind::Comment | NodeKind::ProcessingInstruction
@@ -878,8 +882,28 @@ impl Content<'_, '_> {
                 builder.push_forced_break(NodeId(id as u64));
                 continue;
             }
+            // The parts of an anonymous table are one inline-level table,
+            // which the first stands for (CSS Ruby 1 §2.2).
+            if let Some(table) = self.doc.anonymous_table_of(id) {
+                if self
+                    .doc
+                    .anonymous_table_parts(table)
+                    .and_then(<[usize]>::first)
+                    == Some(&id)
+                {
+                    let style = anonymous_table_style(self.doc, self.cascade, table, self.fonts)?;
+                    self.push_atomic(builder, table, style, letter)?;
+                }
+                continue;
+            }
             if is_atomic(self.cascade, self.doc, id) {
-                self.push_atomic(builder, id, letter)?;
+                let cv = &self.cascade.computed[id];
+                let style = styled(self.doc, self.cascade, cv, id, self.fonts)?;
+                // The break opportunities around an atomic come from its
+                // parent's style, not its own.
+                let parent = &self.cascade.computed[self.doc.parent_of(id).unwrap_or(id)];
+                let nowrap = parent.effective_text_wrap_mode == TextWrapMode::Nowrap;
+                self.push_atomic(builder, id, (style, nowrap), letter)?;
                 continue;
             }
             if node.display() == DisplayValue::Ruby
@@ -915,26 +939,20 @@ impl Content<'_, '_> {
         Ok(())
     }
 
-    /// Push the atomic inline `id` as a box of its own in the line. The
-    /// paragraph sizes it from its layout, as it does outside a ruby.
+    /// Push the atomic inline `id` as a box of its own in the line, with
+    /// `style`, and whether its parent keeps the line from breaking around
+    /// it. The paragraph sizes it from its layout, as it does outside a ruby.
     fn push_atomic(
         &mut self,
         builder: &mut ParagraphBuilder,
         id: usize,
+        (style, nowrap): (InlineStyle, bool),
         letter: Letter,
     ) -> Result<(), IfcError> {
         if letter == Letter::Base {
             self.sink.first_letter.stop();
         }
-        let cv = &self.cascade.computed[id];
-        let style = styled(self.doc, self.cascade, cv, id, self.fonts)?;
-        // The break opportunities around an atomic come from its parent's
-        // style, not its own.
-        let parent = &self.cascade.computed[self.doc.parent_of(id).unwrap_or(id)];
-        self.sink.text_nowrap.insert(
-            id as u64,
-            parent.effective_text_wrap_mode == TextWrapMode::Nowrap,
-        );
+        self.sink.text_nowrap.insert(id as u64, nowrap);
         builder.push_atomic(NodeId(id as u64), &style, InlineEdges::default());
         self.sink.boxes.push(IfcBox {
             node: id,

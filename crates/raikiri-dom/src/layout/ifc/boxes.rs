@@ -6392,10 +6392,11 @@ fn offsets_in_document_order(
             Step::Enter(id) => id,
         };
         // The parts of an anonymous table are one block child, which the
-        // first stands for.
+        // first stands for, unless the table is an atomic in the line.
         if let Some(table) = tree.anonymous_table_of(id) {
             before += usize::from(
-                tree.anonymous_table_parts(table).and_then(<[usize]>::first) == Some(&id),
+                kinds.get(&table) != Some(&IfcBoxKind::Atomic)
+                    && tree.anonymous_table_parts(table).and_then(<[usize]>::first) == Some(&id),
             );
             continue;
         }

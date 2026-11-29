@@ -5603,3 +5603,8 @@ css/css-break/flexbox/single-line-row-flex-fragmentation-016.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-035.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-036.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-037.html
+
+# --- Table parts in ruby content (WPT pin 97ea26e2, EXACT, Linux, 2026-11-29) ---
+# A run of table parts in ruby content, directly in a ruby box or in an inline box there, is wrapped in one anonymous table, which is inlinized into an inline-level table (CSS Ruby 1 section 2.2): the cells sit side by side in one table that is an atomic in the line. `ruby-inlinize-blocks-003` was FAIL before the change, with each cell an atomic of its own. `ruby-layout-internal-boxes` already passed, because each part in the test and in the reference became its own atomic; it is listed to keep the test and the reference wrapping alike. Both KEEP in two audit-vacuous-passes runs.
+css/css-ruby/ruby-inlinize-blocks-003.html
+css/css-ruby/ruby-layout-internal-boxes.html
