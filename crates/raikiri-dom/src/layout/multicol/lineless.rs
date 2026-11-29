@@ -3150,7 +3150,8 @@ pub(super) fn slices_sized_leaf(tree: &LayoutSession<'_>, idx: usize) -> bool {
 /// the pieces of a box with nothing inside it paint the whole box, moved up
 /// by what the earlier pieces took and clipped to the column, and those of a
 /// block of lines paint the border and padding at the cuts beyond them,
-/// where the column clips them off (see `paragraph_spanners::record_pieces`).
+/// where the column clips them off (see `record_pieces` in
+/// [`mod@super::paragraph_spanners`]).
 /// Effects sized from the whole box, and decorations that repeat at each
 /// break, are not sliced.
 pub(super) fn slices_decorations(tree: &LayoutSession<'_>, idx: usize) -> bool {
