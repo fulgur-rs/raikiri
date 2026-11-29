@@ -3121,9 +3121,10 @@ pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool
 /// Whether `child`, a block among the lines of a paragraph, is a plain block
 /// of lines that a column end may break between: one with no border or
 /// padding above or below its lines, a height that follows them, and nothing
-/// that keeps it whole (see [`slices_sized_leaf`]).
+/// that keeps it whole (see [`slices_sized_leaf`]). A `display: flow-root`
+/// block breaks between its lines as well, as in Chromium.
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
-    is_plain_block_holding_lines(tree, child)
+    is_plain_block_with_display(tree, child, true, true)
         && !has_block_edge_decorations(&style_of(tree, child))
         && super::paragraph_group::height_follows_content(tree, child)
         && slices_sized_leaf(tree, child)

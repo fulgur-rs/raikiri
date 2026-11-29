@@ -10442,8 +10442,13 @@ fn a_column_end_breaks_between_the_lines_of_a_block_among_lines() {
     // Two lines leave 20px of the first 60px column to a block of three
     // lines: its first line ends the column and the other two, with the line
     // after the block, go on at the top of the second. Values match Chromium,
-    // with or without a background on the block.
-    for block_css in ["display:block", "display:block;background:red"] {
+    // with or without a background on the block, and for a flow root too.
+    for block_css in [
+        "display:block",
+        "display:block;background:red",
+        "display:flow-root",
+        "display:flow-root;background:red",
+    ] {
         let (doc, container, block) =
             lines_around_a_block("height:60px;column-fill:auto", 2, block_css, 3, false);
         assert_eq!(box_rect(&doc, block), (0.0, 40.0, 40.0, 60.0));
@@ -10553,6 +10558,7 @@ fn a_measure_of_the_columns_breaks_between_the_lines_of_a_block_among_lines() {
         ("display:grid", "display:block"),
         ("display:flex", "display:block;contain:layout"),
         ("display:flex", "display:block;align-content:center"),
+        ("display:flex", "display:flow-root"),
     ] {
         let mut doc = Document::new();
         let html = doc.append_element(Some(0), "html", None::<&str>);
