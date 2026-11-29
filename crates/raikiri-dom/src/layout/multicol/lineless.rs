@@ -995,12 +995,15 @@ fn breaks_between_items(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// Whether the pages that cut the container can fill its columns again from
 /// the sliced flex containers among its children (see [`refills_on_pages`]).
 /// A container with any other sliced flex container keeps the columns the
-/// layout gave it.
+/// layout gave it. The pages cut block-start borders and padding like the
+/// rest of a box, so a container whose shape only keeps them whole refills
+/// where `pushes` moved none of its boxes.
 fn pages_refill_flex(
     tree: &LayoutSession<'_>,
     children: &[usize],
     sliced_flex: &[bool],
     shapes: &[Option<monolithic::Shape>],
+    pushes: &[Option<monolithic::Pushes>],
     flex_breaks: &[Option<FlexBreaks>],
 ) -> bool {
     children
@@ -1008,9 +1011,18 @@ fn pages_refill_flex(
         .zip(sliced_flex)
         .zip(shapes)
         .zip(flex_breaks)
-        .all(|(((&child, &flex), shape), breaks)| {
+        .enumerate()
+        .all(|(order, (((&child, &flex), shape), breaks))| {
+            let unmoved = || {
+                pushes
+                    .get(order)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|pushes| pushes.changes.is_empty() && pushes.growth == 0.0)
+            };
             !flex
-                || shape.is_none()
+                || shape
+                    .as_ref()
+                    .is_none_or(|shape| shape.moves_only_starts(tree) && unmoved())
                     && breaks.as_ref().is_some_and(|breaks| {
                         !breaks.before && !breaks.after && breaks.parts.is_empty()
                     })
@@ -3679,7 +3691,7 @@ pub(super) fn layout(
     let mut shapes = Vec::with_capacity(children.len());
     for ((&child, &flex), breaks) in children.iter().zip(&sliced_flex).zip(&flex_breaks) {
         let shape = if flex {
-            monolithic::Shape::build(tree, child).ok()?
+            monolithic::Shape::build_with_starts(tree, child).ok()?
         } else {
             None
         };
@@ -3797,7 +3809,19 @@ pub(super) fn layout(
         })
         .collect::<Option<Vec<_>>>()?;
     // Boxes that moves or breaks between items shift are not modelled with
-    // content that overflows the container.
+    // content that overflows the container. Block-start borders and padding
+    // are then cut like the rest of the box, as the stream would cut them
+    // without the moves.
+    if reaches.iter().any(Option::is_some) {
+        for shape in &mut shapes {
+            if shape
+                .as_ref()
+                .is_some_and(|shape| shape.moves_only_starts(tree))
+            {
+                *shape = None;
+            }
+        }
+    }
     if reaches.iter().any(Option::is_some)
         && (shapes.iter().any(Option::is_some)
             || flex_breaks
@@ -3958,7 +3982,11 @@ pub(super) fn layout(
             );
             // A container that its first box moves to the next column starts
             // there, as after a break before it.
-            if matches!(outcome, monolithic::Outcome::MovesContainer) {
+            let moves_container = match outcome {
+                monolithic::Outcome::MovesContainer { starts } => Some(starts),
+                _ => None,
+            };
+            if moves_container.is_some() {
                 items[spans[order].start].break_before = true;
                 placements = place_items(tree, items, column_height)?;
                 outcome = shape.push(
@@ -3968,10 +3996,27 @@ pub(super) fn layout(
                     sizes[order].height,
                 );
             }
-            let moved = match outcome {
+            let mut moved = match outcome {
                 monolithic::Outcome::Moves(moved) => moved,
-                _ => monolithic::Pushes::default(),
+                _ => {
+                    pushes.push(Some(monolithic::Pushes::default()));
+                    continue;
+                }
             };
+            // A container that a column end in the block-start border or
+            // padding of a box moved makes the columns grow as Chromium
+            // grows them.
+            if moves_container == Some(true)
+                && let Some(short) = shape.shortage_at_column_top(
+                    tree,
+                    placements.pieces[spans[order].start].first()?.top,
+                    column_height,
+                    sizes[order].height,
+                    &moved,
+                )
+            {
+                moved.shortage = Some(moved.shortage.map_or(short, |old| old.min(short)));
+            }
             items[spans[order].start].height += moved.growth;
             sizes[order].height += moved.growth;
             pushes.push(Some(moved));
@@ -4181,7 +4226,14 @@ pub(super) fn layout(
         && tree.context.fragmentation_stack.len() <= 1
         && !tree.context.unpaged_plain_columns
         && absolute.iter().all(Vec::is_empty)
-        && pages_refill_flex(tree, children, &sliced_flex, &shapes, &flex_breaks)
+        && pages_refill_flex(
+            tree,
+            children,
+            &sliced_flex,
+            &shapes,
+            &pushes,
+            &flex_breaks,
+        )
         && reaches.iter().all(Option::is_none)
         // The pages place no forced break between the boxes they refill.
         && !items.iter().any(|item| item.break_before)
