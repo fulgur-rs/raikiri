@@ -1252,7 +1252,7 @@ fn line_bounds(
         .lines
         .as_ref()?;
     // A block among the lines breaks between boxes, which this does not
-    // follow (see [`mixed_content`]): the lines then count as one that no
+    // follow (see `mixed_content`): the lines then count as one that no
     // page holds.
     Some(if lines.block_line_starts.is_empty() {
         ifc_root_line_bounds(document, block).unwrap_or_default()
