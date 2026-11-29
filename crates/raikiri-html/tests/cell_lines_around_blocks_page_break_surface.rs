@@ -199,3 +199,35 @@ fn lines_around_a_block_in_a_cell_of_a_table_in_a_float_break_the_same_way() {
         ),
     ]);
 }
+
+#[test]
+fn a_row_with_lines_around_a_block_breaks_below_a_repeated_header_and_before_later_rows() {
+    assert_pages(&[
+        (
+            r#"<div>F</div><table><thead><tr><td>T</td></tr></thead><tr><td>G<div>H</div>I</td></tr></table><div>Z</div>"#,
+            &["F@0,0 G@3,67 T@3,33", "H@3,0 I@3,30 Z@0,63"],
+        ),
+        (
+            r#"<table><thead><tr><td>T</td></tr></thead><tr><td>G<div>H</div>I<br>J<br>K</td></tr></table><div>Z</div>"#,
+            &["G@3,37 H@3,67 T@3,3", "I@3,0 J@3,30 K@3,60", "Z@0,0"],
+        ),
+        (
+            r#"<div>F</div><table><tr><td>G<div>H</div>I<br>J</td></tr><tr><td>K</td></tr></table><div>Z</div>"#,
+            &["F@0,0 G@3,33 H@3,63", "I@3,0 J@3,30 K@3,64", "Z@0,0"],
+        ),
+    ]);
+}
+
+#[test]
+fn lines_around_a_block_that_a_float_or_a_tall_row_holds_apart_break_as_chromium_does() {
+    assert_pages(&[
+        (
+            r#"<div>F</div><table><tr><td>G<div>H</div>I<span style="float:left;width:100%;height:4px"></span>J</td></tr></table><div>Z</div>"#,
+            &["F@0,0 G@3,33 H@3,63", "I@3,0 J@23,0 Z@0,37"],
+        ),
+        (
+            r#"<div>F</div><div>F</div><div style="height:10px"></div><table style="border-spacing:0"><tr><td style="padding:0">G<div>H</div>I<br>J<br>K</td></tr></table><div>Z</div>"#,
+            &["F@0,0 F@0,30 G@0,70", "H@0,0 I@0,30 J@0,60", "K@0,0 Z@0,30"],
+        ),
+    ]);
+}

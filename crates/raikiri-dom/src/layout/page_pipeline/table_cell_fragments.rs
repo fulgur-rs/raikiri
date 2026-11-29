@@ -491,12 +491,18 @@ pub(super) fn lines_carry_row_break(
             .resolve_or_zero(Some(layout.size.width));
         let content_top =
             top + document.pagination_local_y(cell) - row_top + layout.border.top + padding.top;
-        let Some(bounds) = line_bounds(document, cell) else {
-            return false;
+        let past = if let Some(items) = mixed_content(document, cell) {
+            items
+                .iter()
+                .any(|item| content_top + item.bottom(document, cell) > page_end + 0.001)
+        } else {
+            let Some(bounds) = line_bounds(document, cell) else {
+                return false;
+            };
+            bounds
+                .last()
+                .is_some_and(|&(_, bottom)| content_top + bottom > page_end + 0.001)
         };
-        let past = bounds
-            .last()
-            .is_some_and(|&(_, bottom)| content_top + bottom > page_end + 0.001);
         carried |= past;
         !past || lines_move_in_cell(document, cascade, cell, body_id)
     });
@@ -538,7 +544,7 @@ pub(super) fn first_split_end(
             .resolve_or_zero(Some(cell_node.layout.size.width));
         let shift = cell_node.layout.padding.top - padding.top;
         let origin = row_y + shift.max(0.0);
-        if let Some(bounds) = line_bounds(document, cell) {
+        if let Some(bounds) = laid_out_line_bounds(document, cell) {
             let content_top = current_abs_y(document, cell) - origin
                 + cell_node.layout.border.top
                 + cell_node.layout.padding.top;
@@ -595,7 +601,7 @@ fn content_ends(
         let top = current_abs_y(document, child) - origin;
         tops.push(top);
         ends.push(top + node.layout.size.height);
-        if let Some(bounds) = line_bounds(document, child) {
+        if let Some(bounds) = laid_out_line_bounds(document, child) {
             let content_top = top + node.layout.border.top + node.layout.padding.top;
             ends.extend(bounds.iter().map(|&(_, bottom)| content_top + bottom));
             tops.extend(bounds.iter().map(|&(top, _)| content_top + top));
@@ -647,10 +653,8 @@ pub(super) fn row_breaks_before_content(
             !document.nodes[cell].used_writing_mode.is_vertical()
                 && shift.is_finite()
                 && tops.1 < page_end - 0.001
-                && line_bounds(document, cell).is_some_and(|bounds| {
-                    bounds.first().is_some_and(|&(line_top, line_bottom)| {
-                        tops.1 - tops.0 + line_bottom - line_top <= next_page_step + 0.001
-                    })
+                && first_line(document, cell).is_some_and(|(line_top, line_bottom)| {
+                    tops.1 - tops.0 + line_bottom - line_top <= next_page_step + 0.001
                 })
                 && !content_fits(document, cascade, cell, tops, closing, page_end)
         })
@@ -1072,6 +1076,78 @@ enum MixedItem {
     Block(usize),
 }
 
+impl MixedItem {
+    /// Where the item ends below the top of the content box of `block`, the
+    /// paragraph that lays it out.
+    fn bottom(&self, document: &Document, block: usize) -> f32 {
+        match self {
+            Self::Lines(bounds) => bounds.last().map_or(0.0, |&(_, bottom)| bottom),
+            &Self::Block(child) => {
+                let layout = &document.nodes[block].layout;
+                current_abs_y(document, child)
+                    - current_abs_y(document, block)
+                    - layout.border.top
+                    - layout.padding.top
+                    + document.nodes[child].layout.size.height
+            }
+        }
+    }
+}
+
+/// Whether `block` lays out blocks among its lines that [`mixed_content`]
+/// follows: blocks that generated content lays out are left to
+/// [`line_bounds`].
+fn has_blocks_among_lines(document: &Document, block: usize) -> bool {
+    document
+        .ifc_layout_node(block)
+        .and_then(|node| node.ifc.as_ref()?.lines.as_ref())
+        .is_some_and(|lines| {
+            !lines.block_line_starts.is_empty()
+                && lines.generated_block_starts.is_empty()
+                && lines
+                    .block_line_starts
+                    .iter()
+                    .all(|&(child, _)| child < document.nodes.len())
+        })
+}
+
+/// The block-start and block-end edges of the lines `block` lays out below
+/// the top of its content box, as [`line_bounds`] gives them, but with every
+/// run of lines of a paragraph with blocks among them (see
+/// [`mixed_content`]) in place of the one line that no page holds.
+fn laid_out_line_bounds(
+    document: &super::super::context::LayoutSession<'_>,
+    block: usize,
+) -> Option<Vec<(f32, f32)>> {
+    match mixed_content(document, block) {
+        Some(items) => Some(
+            items
+                .into_iter()
+                .flat_map(|item| match item {
+                    MixedItem::Lines(bounds) => bounds,
+                    MixedItem::Block(_) => Vec::new(),
+                })
+                .collect(),
+        ),
+        None => line_bounds(document, block),
+    }
+}
+
+/// The block-start and block-end edges of the first line of `block`, below
+/// the top of its content box, when its content starts with a line.
+fn first_line(
+    document: &super::super::context::LayoutSession<'_>,
+    block: usize,
+) -> Option<(f32, f32)> {
+    match mixed_content(document, block) {
+        Some(items) => match items.into_iter().next()? {
+            MixedItem::Lines(bounds) => bounds.first().copied(),
+            MixedItem::Block(_) => None,
+        },
+        None => line_bounds(document, block)?.first().copied(),
+    }
+}
+
 /// The content of `block` in order when it lays out lines with blocks among
 /// them (see [`MixedItem`]): a break goes between the lines and the blocks,
 /// and through either, as in the anonymous blocks that wrap such lines.
@@ -1087,12 +1163,7 @@ fn mixed_content(
         .as_ref()?
         .lines
         .as_ref()?;
-    if lines.block_line_starts.is_empty()
-        || lines
-            .block_line_starts
-            .iter()
-            .any(|&(child, _)| child >= document.nodes.len())
-    {
+    if !has_blocks_among_lines(document, block) {
         return None;
     }
     let bounds = ifc_root_line_bounds(document, block)?;
@@ -1133,6 +1204,9 @@ fn mixed_breaks_cleanly(
             content_end = bounds
                 .last()
                 .map_or(content_end, |&(_, bottom)| content_top + bottom);
+            // A float that leaves a gap between two lines of the run keeps
+            // them from moving down as one block of lines.
+            let own = own.filter(|_| !bounds.windows(2).any(|pair| pair[1].0 - pair[0].1 > 0.5));
             lines_break_cleanly(
                 document,
                 cascade,
@@ -1162,7 +1236,7 @@ fn lines_move_in_cell(
     body_id: usize,
 ) -> bool {
     (super::lines_can_shift_inside(document, cascade, block)
-        || mixed_content(document, block).is_some()
+        || has_blocks_among_lines(document, block)
             && super::lines_can_shift_between_blocks(document, cascade, block))
         && super::cell_flow_inline(document, cascade, block, body_id).is_some()
 }
