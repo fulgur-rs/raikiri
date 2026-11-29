@@ -11958,3 +11958,97 @@ fn a_block_among_lines_with_auto_or_negative_inline_margins_breaks_between_its_l
         [(0, -8.0, 20.0, 48.0, 20.0), (1, 52.0, 0.0, 48.0, 40.0)]
     );
 }
+
+#[test]
+fn a_block_among_lines_breaks_between_the_lines_of_its_block_below_its_border_and_padding() {
+    // A block with 10px of padding above a block of three lines, after a
+    // line of the paragraph: the padding keeps to the first line in the
+    // first column, and the second column takes the last two lines. Values
+    // match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;padding-top:10px")],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 50.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 30.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 30.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    // With 4px borders above and below, the border below keeps to the last
+    // line, in the second column.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;border-top:4px solid;border-bottom:4px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 44.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 24.0), (1, 60.0, 0.0, 40.0, 44.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 24.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+}
+
+#[test]
+fn the_borders_and_paddings_of_blocks_among_lines_keep_to_the_content_next_to_them() {
+    // A block with 10px of padding above and a 5px border below holds one
+    // with 4px of padding above a block of four lines, before two lines of
+    // the paragraph: the columns balance at 74px, and the border below the
+    // blocks keeps to their last line in the second column. Values match
+    // Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Box(
+            "display:block;padding-top:10px;border-bottom:5px solid",
+        )],
+    );
+    let middle = doc.append_element(Some(boxes[0]), "div", Some("display:block;padding-top:4px"));
+    let block = doc.append_element(Some(middle), "div", Some("display:block"));
+    append_lines(&mut doc, block, 4, "y");
+    append_lines(&mut doc, container, 2, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 74.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 0.0, 40.0, 74.0), (1, 60.0, 0.0, 40.0, 25.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, middle),
+        [(0, 0.0, 10.0, 40.0, 64.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 14.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+    // A block whose 6px border above would be left alone at the end of the
+    // first column, after two lines of the paragraph, moves whole to the
+    // second.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(2),
+            Part::Box("display:block;border-top:6px solid;border-bottom:6px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 2, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 52.0);
+    assert_eq!(rect_in(&doc, container, boxes[0]), (60.0, 0.0, 40.0, 52.0));
+    assert_eq!(rect_in(&doc, container, block), (60.0, 6.0, 40.0, 40.0));
+}
