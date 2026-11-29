@@ -843,9 +843,15 @@ fn a_child_with_another_writing_mode_of_the_same_block_direction_flows_beside_th
         let (_, _, expected) = layout_block_alongside_vertical_floats(root, "display:flow-root");
         assert_eq!(beside, expected, "{root} root, {child} child");
         // It does not fit beside the first float, the half that is left, but
-        // does beside the second, and goes below it.
+        // does beside the second, and goes past it: below it, or above it in
+        // `sideways-lr`, whose floats sit on the line-left bottom.
+        let past_second = if root == "sideways-lr" {
+            beside.1 + beside.3 <= second.1
+        } else {
+            beside.1 >= second.1 + second.3
+        };
         assert!(
-            beside.1 >= second.1 + second.3,
+            past_second,
             "{root}: first={first:?}, second={second:?}, beside={beside:?}"
         );
     }

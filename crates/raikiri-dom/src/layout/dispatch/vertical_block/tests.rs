@@ -1,3 +1,4 @@
+mod float_side_tests;
 mod frame_tests;
 mod keyword_width_tests;
 mod overflow_tests;
