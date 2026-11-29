@@ -390,7 +390,6 @@ impl GeneratedBlock {
             has_clearance: false,
             consumed: 0.0,
             inline: (edges.left, flow.width - width + edges.right),
-            rtl: flow.rtl,
             from_bottom: self.from_bottom,
             own_options: self.own_line_options(content),
             continues: false,
@@ -824,8 +823,6 @@ pub(crate) struct OpenBlock {
     /// [`GeneratedBlock::on_root_axes`]: from the bottom and the top of a
     /// vertical root whose inline axis runs from the bottom.
     pub(crate) inline: (f32, f32),
-    /// The paragraph is right-to-left: the left side is the end side.
-    rtl: bool,
     /// The insets are from the bottom of a vertical root, while the line
     /// spaces of its lines run from the top (see
     /// [`GeneratedBlock::on_root_axes`]).
@@ -1042,7 +1039,6 @@ pub(crate) fn open(
         },
         consumed: 0.0,
         inline,
-        rtl: flow.rtl,
         from_bottom: block.from_bottom,
         // A percentage `text-indent` refers to the box's own width.
         own_options: block.own_line_options((flow.width - inline.0 - inline.1).max(0.0)),
