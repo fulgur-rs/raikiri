@@ -2155,7 +2155,15 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
             pending.extend(tree.nodes[node].children.iter().copied());
         }
     }
-    (count == floats.len()).then_some(floats)
+    // A box that grew to contain its floats, as a formatting context root
+    // does, is taller than its lines, which the plan alone would place.
+    let lines_end = lines
+        .lines
+        .last()
+        .map_or(0.0, |line| line.block_offset() + line.block_size());
+    let content = own.size.height - content_top - own.padding.bottom - own.border.bottom;
+    (count == floats.len() && (floats.is_empty() || content <= lines_end + LINE_EPSILON))
+        .then_some(floats)
 }
 
 /// [`can_balance_atomic_paragraph_shape`] for a paragraph whose boxes may

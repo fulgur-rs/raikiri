@@ -19,6 +19,7 @@ const BLUE: [u8; 3] = [0, 0, 255];
 const GREEN: [u8; 3] = [0, 128, 0];
 const MAGENTA: [u8; 3] = [255, 0, 255];
 const RED: [u8; 3] = [255, 0, 0];
+const CYAN: [u8; 3] = [0, 255, 255];
 
 /// Paint `body` in a 100px wide container of two columns 20px apart, with
 /// 20px Ahem glyphs, and return the RGB pixel at each of `points`.
@@ -291,5 +292,27 @@ fn a_float_moved_by_a_relative_inline_keeps_the_column_of_its_line() {
             &[(95, 1), (95, 4), (35, 30)]
         ),
         [YELLOW, YELLOW, YELLOW]
+    );
+}
+
+#[test]
+fn a_flow_root_paragraph_keeps_the_height_of_its_float() {
+    // A flow-root paragraph of one line holds a 50px float, so it is 50px
+    // tall and fills the first column, and the next paragraph begins the
+    // second column. Values match Chromium.
+    let first = "<div style='line-height:12px;background:yellow;display:flow-root'>\
+        <span style='float:right;width:10px;height:50px;background:magenta'></span>\
+        <span style=color:black>y</span></div>";
+    let rest = ["blue", "green", "magenta", "cyan", "black"]
+        .iter()
+        .map(|color| format!("<span style=color:{color}>y</span>"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    assert_eq!(
+        pixels_at(
+            &format!("{first}<div style='line-height:12px;background:cyan'>{rest}</div>"),
+            &[(70, 1), (35, 48), (90, 33), (70, 55)]
+        ),
+        [BLUE, MAGENTA, CYAN, BLACK]
     );
 }
