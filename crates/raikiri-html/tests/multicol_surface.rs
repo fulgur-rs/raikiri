@@ -792,7 +792,7 @@ fn a_list_item_breaks_between_columns() {
 #[test]
 fn a_paragraph_in_a_wrapper_padded_at_its_side_fills_columns_of_a_set_height() {
     let document = lay_out(
-        "<div class=mc style='height:40px'><div style='padding-left:10px'><p>A<br>B<br>C<br>D</p></div></div>",
+        "<div class=mc style='height:40px'><div style='padding-left:10px'><p>A<br>B<br>C<br>D</p><div style='display:none;height:5px;background:red'></div></div></div>",
         "",
     );
     assert_eq!(

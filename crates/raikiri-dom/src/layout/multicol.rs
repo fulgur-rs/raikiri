@@ -2314,7 +2314,12 @@ fn multicol_has_one_wrapped_paragraph(tree: &LayoutSession<'_>, parent: usize) -
         {
             return false;
         }
-        pending.extend(flow_children(tree, id));
+        // Only the boxes that join the flow, as `wrapped_paragraphs` takes
+        // them, need checking.
+        pending.extend(flow_children(tree, id).into_iter().filter(|&child| {
+            let node = &tree.nodes[child];
+            node.kind() == NodeKind::Element && node.is_in_document() && !node.is_display_none()
+        }));
     }
     true
 }
