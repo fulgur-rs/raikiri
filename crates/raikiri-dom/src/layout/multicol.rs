@@ -571,7 +571,8 @@ pub(crate) fn compute_multicol_layout(
         && available_height.is_some_and(|height| height > 0.0)
         && style.horizontal
         && !multicol_has_out_of_flow_descendant(tree, index)
-        && multicol_has_plain_paragraph_chain(tree, index);
+        && (multicol_has_plain_paragraph_chain(tree, index)
+            || multicol_has_one_wrapped_paragraph(tree, index));
     if (custom_scope
         || break_flow_scope
         || plain_block_scope
@@ -2284,6 +2285,43 @@ fn multicol_has_plain_paragraph_chain(tree: &LayoutSession<'_>, parent: usize) -
     only_element_child(tree, parent)
         .and_then(|child| plain_paragraph_chain_leaf(tree, child))
         .is_some()
+}
+
+/// Whether `parent` holds one wrapper whose flow the columns take (see
+/// [`paragraph_group::wrapped_paragraphs`]) and that holds one paragraph and
+/// nothing else that takes room: a chain of wrappers that the strategies for
+/// plain chains refuse, such as one with padding at its sides, which the
+/// paragraph planner places at its inset. Each wrapper of the chain paints
+/// nothing, as the pieces of a painted one in columns of a set height are
+/// not placed beside the lines they hold, and is as tall as what it holds.
+fn multicol_has_one_wrapped_paragraph(tree: &LayoutSession<'_>, parent: usize) -> bool {
+    let lines = tree.nodes[parent].ifc.is_some();
+    let Some(child) = only_element_child(tree, parent).filter(|_| !lines) else {
+        return false;
+    };
+    if !paragraph_group::is_flow_wrapper(tree, child)
+        || paragraph_group::wrapped_paragraphs(tree, child) != Some(1)
+    {
+        return false;
+    }
+    let mut pending = vec![child];
+    while let Some(id) = pending.pop() {
+        if tree.nodes[id].ifc.is_some() {
+            continue;
+        }
+        if paragraph_group::paints_pieces(tree, id)
+            || !paragraph_group::height_follows_content(tree, id)
+        {
+            return false;
+        }
+        // Only the boxes that join the flow, as `wrapped_paragraphs` takes
+        // them, need checking.
+        pending.extend(flow_children(tree, id).into_iter().filter(|&child| {
+            let node = &tree.nodes[child];
+            node.kind() == NodeKind::Element && node.is_in_document() && !node.is_display_none()
+        }));
+    }
+    true
 }
 
 /// The only rendered element child of `parent`, if it has exactly one.
@@ -4180,7 +4218,8 @@ fn layout_column_group(
         && fragment_height.is_some()
         && context.column_fill != ColumnFillValue::Auto
         && tree.context.fragmentation_stack.len() <= 1
-        && multicol_has_plain_paragraph_chain(tree, index)
+        && (multicol_has_plain_paragraph_chain(tree, index)
+            || multicol_has_one_wrapped_paragraph(tree, index))
         && !multicol_has_nested_descendant(tree, index);
     // The measured children laid out with their lines beside the floats
     // before them.

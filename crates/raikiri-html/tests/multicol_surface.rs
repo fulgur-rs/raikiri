@@ -752,6 +752,61 @@ fn the_column_cut_of_a_bordered_paragraph_spares_its_lines() {
 }
 
 #[test]
+fn a_paragraph_in_a_wrapper_padded_at_its_side_breaks_between_columns() {
+    let document = lay_out(
+        "<div class=mc><div style='padding-left:10px'><p>A<br>B<br>C<br>D</p></div></div>",
+        "",
+    );
+    // Chromium places the lines at the wrapper's inset in both columns.
+    assert_eq!(
+        text_origins(&document),
+        [
+            ("A".into(), (10.0, 16.0)),
+            ("B".into(), (10.0, 36.0)),
+            ("C".into(), (70.0, 16.0)),
+            ("D".into(), (70.0, 36.0)),
+        ]
+    );
+}
+
+#[test]
+fn a_list_item_breaks_between_columns() {
+    let document = lay_out(
+        "<div class=mc><ul style='margin:0;padding-left:20px'><li>A<br>B<br>C<br>D</li></ul></div>",
+        "",
+    );
+    assert_eq!(
+        text_origins(&document)
+            .into_iter()
+            .filter(|(text, _)| text.len() == 1 && text.chars().all(char::is_alphabetic))
+            .collect::<Vec<_>>(),
+        [
+            ("A".into(), (20.0, 16.0)),
+            ("B".into(), (20.0, 36.0)),
+            ("C".into(), (80.0, 16.0)),
+            ("D".into(), (80.0, 36.0)),
+        ]
+    );
+}
+
+#[test]
+fn a_paragraph_in_a_wrapper_padded_at_its_side_fills_columns_of_a_set_height() {
+    let document = lay_out(
+        "<div class=mc style='height:40px'><div style='padding-left:10px'><p>A<br>B<br>C<br>D</p><div style='display:none;height:5px;background:red'></div></div></div>",
+        "",
+    );
+    assert_eq!(
+        text_origins(&document),
+        [
+            ("A".into(), (10.0, 16.0)),
+            ("B".into(), (10.0, 36.0)),
+            ("C".into(), (70.0, 16.0)),
+            ("D".into(), (70.0, 36.0)),
+        ]
+    );
+}
+
+#[test]
 fn fixed_height_border_box_wrapper_preserves_following_flow() {
     let document = lay_out(
         "<div class=mc><div><p>A<br>B<br>C<br>D</p></div></div><p>E</p>",

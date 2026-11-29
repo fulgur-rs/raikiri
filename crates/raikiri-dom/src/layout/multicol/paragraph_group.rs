@@ -928,7 +928,13 @@ pub(super) fn balance(
     // A wrapper with a height of its own, which only this plan slices or lets
     // its boxes overflow into later columns, needs it even with no paragraph.
     if paragraph_count == 0 && !has_sized_wrapper(&paragraphs)
-        || (paragraph_count == 1 && !has_empty && !room && !sized_leaf && !cut_lines && !decorated)
+        || (paragraph_count == 1
+            && !has_empty
+            && !room
+            && !sized_leaf
+            && !cut_lines
+            && !decorated
+            && (!flow.has_wrappers() || chain_takes(tree, &flow)))
         || !high.is_finite()
         || context.column_count == 0
     {
@@ -944,6 +950,23 @@ pub(super) fn balance(
         .then_some(())?;
     group.flow = flow.has_wrappers().then_some(flow);
     Some(group)
+}
+
+/// Whether the strategies for a chain of wrappers around one paragraph place
+/// `flow`: its one element of the container's own starts a chain of plain
+/// blocks that ends in the paragraph (see [`plain_paragraph_chain_leaf`]). A
+/// wrapper that the chain refuses, such as one with padding at its sides,
+/// leaves the flow to this plan, which places the paragraph's lines at the
+/// wrapper's inset.
+fn chain_takes(tree: &LayoutSession<'_>, flow: &Flow) -> bool {
+    let mut elements = flow
+        .direct
+        .iter()
+        .map(|&index| flow.entries[index].0)
+        .filter(|&id| tree.nodes[id].kind() == NodeKind::Element);
+    let first = elements.next();
+    elements.next().is_none()
+        && first.is_some_and(|id| plain_paragraph_chain_leaf(tree, id).is_some())
 }
 
 /// The padding and border that cloned edges repeat in the pieces after the
@@ -1211,7 +1234,9 @@ pub(super) fn fill_definite(
     // wrapper with a height of its own needs this plan even with no
     // paragraph, as in balanced columns.
     if paragraph_count == 0 && !has_sized_wrapper(&paragraphs)
-        || flow.is_some() && paragraph_count == 1 && !room
+        || flow
+            .as_ref()
+            .is_some_and(|flow| paragraph_count == 1 && !room && chain_takes(tree, flow))
         || !height.is_finite()
         || height <= 0.0
     {
