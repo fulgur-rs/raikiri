@@ -1010,7 +1010,9 @@ fn pages_refill_flex(
         .zip(flex_breaks)
         .all(|(((&child, &flex), shape), breaks)| {
             !flex
-                || shape.is_none()
+                || shape
+                    .as_ref()
+                    .is_none_or(|shape| shape.moves_only_starts(tree))
                     && breaks.as_ref().is_some_and(|breaks| {
                         !breaks.before && !breaks.after && breaks.parts.is_empty()
                     })
@@ -3647,7 +3649,7 @@ pub(super) fn layout(
     let mut shapes = Vec::with_capacity(children.len());
     for ((&child, &flex), breaks) in children.iter().zip(&sliced_flex).zip(&flex_breaks) {
         let shape = if flex {
-            monolithic::Shape::build(tree, child).ok()?
+            monolithic::Shape::build_with_starts(tree, child).ok()?
         } else {
             None
         };
@@ -3765,7 +3767,19 @@ pub(super) fn layout(
         })
         .collect::<Option<Vec<_>>>()?;
     // Boxes that moves or breaks between items shift are not modelled with
-    // content that overflows the container.
+    // content that overflows the container. Block-start borders and padding
+    // are then cut like the rest of the box, as the stream would cut them
+    // without the moves.
+    if reaches.iter().any(Option::is_some) {
+        for shape in &mut shapes {
+            if shape
+                .as_ref()
+                .is_some_and(|shape| shape.moves_only_starts(tree))
+            {
+                *shape = None;
+            }
+        }
+    }
     if reaches.iter().any(Option::is_some)
         && (shapes.iter().any(Option::is_some)
             || flex_breaks
@@ -3926,7 +3940,8 @@ pub(super) fn layout(
             );
             // A container that its first box moves to the next column starts
             // there, as after a break before it.
-            if matches!(outcome, monolithic::Outcome::MovesContainer) {
+            let moves_container = matches!(outcome, monolithic::Outcome::MovesContainer);
+            if moves_container {
                 items[spans[order].start].break_before = true;
                 placements = place_items(tree, items, column_height)?;
                 outcome = shape.push(
@@ -3936,10 +3951,16 @@ pub(super) fn layout(
                     sizes[order].height,
                 );
             }
-            let moved = match outcome {
+            let mut moved = match outcome {
                 monolithic::Outcome::Moves(moved) => moved,
                 _ => monolithic::Pushes::default(),
             };
+            if moves_container
+                && let Some(short) =
+                    shape.shortage_at_column_top(tree, column_height, sizes[order].height, &moved)
+            {
+                moved.shortage = Some(moved.shortage.map_or(short, |old| old.min(short)));
+            }
             items[spans[order].start].height += moved.growth;
             sizes[order].height += moved.growth;
             pushes.push(Some(moved));
