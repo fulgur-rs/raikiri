@@ -4167,26 +4167,25 @@ impl PaginationState {
             if !lands_after_forced_break
                 && candidate.context.is_table_row()
                 && candidate.context.is_float_descendant()
+                && !candidate.context.is_out_of_flow_descendant()
             {
-                self.float_shifts.record_grown_floats(
+                self.float_shifts.record_floats_grown_in_cell(
                     document,
                     cascade,
                     body_id,
                     candidate,
                     holder,
                     landing.node_delta,
+                    &self.subtree_shifts,
                 );
             }
             // A float that a break forced inside it grew keeps the boxes that
             // clear it below its new end, as when a page end moves its lines.
-            if lands_after_forced_break
-                && super::break_scope(document, cascade, node_id)
-                    .is_some_and(|scope| super::is_side_float(document, cascade, scope))
-            {
+            let float_scope = super::break_scope(document, cascade, node_id)
+                .filter(|&scope| super::is_side_float(document, cascade, scope));
+            if lands_after_forced_break && let Some(scope) = float_scope {
                 if super::moves_reach_cell_row(document, holder)
-                    && super::break_scope(document, cascade, node_id).is_some_and(|scope| {
-                        super::table_in_float_block_flow(document, cascade, holder, scope)
-                    })
+                    && super::table_in_float_block_flow(document, cascade, holder, scope)
                 {
                     self.float_shifts.record_floats_grown_in_cell(
                         document,

@@ -1591,12 +1591,13 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 let table_row_candidate = inside_table
                     && matches!(document.nodes[node_id].display(), DisplayValue::TableRow)
                     && (!inside_float
-                        || super::in_float_block_flow(
-                            document,
-                            cascade,
-                            node_id,
-                            document.context.pagination_on_transposed_axes,
-                        ))
+                        || (!out_of_flow_subtree
+                            && super::in_float_block_flow(
+                                document,
+                                cascade,
+                                node_id,
+                                document.context.pagination_on_transposed_axes,
+                            )))
                     && !inside_flex;
                 // A caption of a block table is a box of its own for the page
                 // break: with no good place to break between its lines, it

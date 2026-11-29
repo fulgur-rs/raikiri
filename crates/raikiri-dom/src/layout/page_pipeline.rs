@@ -12247,8 +12247,9 @@ pub(super) fn takes_forced_break(
 }
 
 /// Whether `node_id` lies in the flow of a float that pagination breaks
-/// through: each box between the two stacks its children in block flow or
-/// lays them out as flex or grid items, none of them is monolithic, and no
+/// through: each box between the two stacks its children in block flow,
+/// lays them out as flex or grid items, or is a part of a table (the table,
+/// a row group, a row, a cell or a caption), none of them is monolithic, and no
 /// monolithic box holds the float. A break forced there splits the float,
 /// and what follows the break inside it goes on to the next page, while the
 /// flow beside and after the float stays where it is (Chromium). An
@@ -21648,6 +21649,7 @@ fn move_box_for_transition(
         && nested_block
         && candidate.context.is_table_row()
         && candidate.context.is_float_descendant()
+        && !candidate.context.is_out_of_flow_descendant()
     {
         // A row of a table in a float that a page end moves grows the float,
         // as the lines a page end moves there do: the flow beside and after
@@ -24885,13 +24887,15 @@ fn shift_flow_after(
         // A float grows with what moved inside it, and the flow beside it
         // stays: only what clears it follows (see
         // `FloatShifts::record_floats_around`). The anonymous cell of a
-        // floated table's loose text stands for the table here.
+        // floated table's loose text stands for the table here. A float in a
+        // table cell grows the cell's row instead, which the walk goes on to.
         let floated = |id: usize| {
-            is_floating_box_for_pagination(document, cascade, id)
+            (is_floating_box_for_pagination(document, cascade, id)
                 || (document.nodes.is_anonymous_cell(id)
                     && document.parent_of(id).is_some_and(|table| {
                         is_floating_box_for_pagination(document, cascade, table)
-                    }))
+                    })))
+                && !moves_reach_cell_row(document, id)
         };
         if child != node_id && (is_out_of_flow_positioned(document, child) || floated(child)) {
             // The floated table of an anonymous cell grows with it.
@@ -25193,8 +25197,11 @@ fn table_in_float_block_flow(
     if !is_side_float(document, cascade, scope) {
         return false;
     }
+    // The cell lies inside the float, and so does its table unless the float
+    // is the table; an inline table stays out of the float's block flow.
     let Some(table) = document
         .inclusive_ancestors(node_id)
+        .take_while(|&id| id != scope)
         .find(|&id| document.nodes[id].display() == DisplayValue::TableCell)
         .and_then(|cell| {
             document.layout_ancestors(cell).find(|&id| {
@@ -25205,6 +25212,7 @@ fn table_in_float_block_flow(
                     )
             })
         })
+        .filter(|&table| document.nodes[table].display() != DisplayValue::InlineTable)
     else {
         return false;
     };
