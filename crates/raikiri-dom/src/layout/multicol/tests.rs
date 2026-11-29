@@ -12125,3 +12125,20 @@ fn a_column_end_in_the_starting_edges_moves_a_sliced_box_or_ends_the_columns() {
         (false, 25.0, Some(75.0))
     );
 }
+
+#[test]
+fn what_overflows_a_sliced_box_needs_columns_of_its_own() {
+    // A 10px box cut at column ends whose content reaches 50px down: in
+    // 20px columns the overflow needs three of them, though the box fits
+    // in one.
+    let children = [StackedChild::sliced(0.0, 10.0).reaching(50.0)];
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 20.0, (1, 1)),
+        (false, 20.0)
+    );
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(balanced_stack_height(&children, 2, 10.0, (1, 1)), 25.0);
+}
