@@ -850,3 +850,46 @@ fn a_child_with_another_writing_mode_of_the_same_block_direction_flows_beside_th
         );
     }
 }
+
+#[test]
+fn sideways_lr_lines_avoid_a_float_at_their_bottom_line_left() {
+    // The line-left of a `sideways-lr` paragraph is its bottom, where a left
+    // float goes; its lines run from the bottom in `ltr` and from the top in
+    // `rtl`. Chromium's top and height of `AA` beside a 30x20 float.
+    for (float, direction, expected) in [
+        ("left", "ltr", (20.0, 20.0)),
+        ("right", "ltr", (40.0, 20.0)),
+        ("left", "rtl", (0.0, 20.0)),
+        ("right", "rtl", (20.0, 20.0)),
+    ] {
+        let mut text = 0;
+        let (mut doc, cascade, root) = ahem_paragraph_with(
+            &format!("writing-mode:sideways-lr;direction:{direction};height:60px"),
+            |doc, root| {
+                doc.append_element(
+                    Some(root),
+                    "span",
+                    Some(&format!(
+                        "display:block;float:{float};width:30px;height:20px"
+                    )),
+                );
+                text = doc.append_element(Some(root), "span", None::<&str>);
+                doc.append_text(text, "AA");
+            },
+        );
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        let pieces = doc.nodes[root].ifc_inline_boxes().unwrap_or_default();
+        let [piece] = pieces
+            .iter()
+            .filter(|piece| piece.node == text)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("{float} {direction}: one piece of the span")
+        };
+        assert_eq!(
+            (piece.border_box.y, piece.border_box.height),
+            expected,
+            "{float} {direction}"
+        );
+    }
+}

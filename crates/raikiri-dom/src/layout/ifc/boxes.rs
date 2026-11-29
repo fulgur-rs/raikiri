@@ -1027,15 +1027,24 @@ fn run_boxes_segment(
             line_y += gap;
             last_gap = Some((y, gap));
         }
-        let base = line_space(
-            ctx,
-            inline_insets.0,
-            top_edge,
+        let floats_from_bottom = root.writing_mode == WritingMode::SidewaysLr;
+        let base = from_line_left(
+            line_space(
+                ctx,
+                inline_insets.0,
+                top_edge,
+                width,
+                line_y,
+                assumed_height,
+            ),
+            floats_from_bottom,
             width,
-            line_y,
-            assumed_height,
         );
-        let space = narrow_to_block(shorten(base, &tentative), open_block.as_ref(), width);
+        let space = narrow_to_block(
+            shorten(base, &tentative, floats_from_bottom),
+            open_block.as_ref(),
+            width,
+        );
         let asked = held_space.take().unwrap_or(space);
         // The engine scans a line again when the start of the space it is
         // asked about moves.
@@ -1289,9 +1298,16 @@ fn run_boxes_segment(
                 // The line may span more of an outer float than the height it
                 // was assumed to have; lay it out again if the space for its
                 // real height differs.
-                let real_base = line_space(ctx, inline_insets.0, top_edge, width, line_y, height);
-                let real =
-                    narrow_to_block(shorten(real_base, &tentative), open_block.as_ref(), width);
+                let real_base = from_line_left(
+                    line_space(ctx, inline_insets.0, top_edge, width, line_y, height),
+                    floats_from_bottom,
+                    width,
+                );
+                let real = narrow_to_block(
+                    shorten(real_base, &tentative, floats_from_bottom),
+                    open_block.as_ref(),
+                    width,
+                );
                 if retries < MAX_SPACE_RETRIES && real != space {
                     assumed_height = height;
                     retries += 1;
@@ -2290,19 +2306,33 @@ fn pushed_below_line(tree: &LayoutSession<'_>, node: usize, line_top: f32) -> bo
 /// Take the tentative floats' margin boxes off the space of a line: a left
 /// float moves the start right and takes its width off; a right float only
 /// takes its width off.
-fn shorten(base: LineSpace, tentative: &[TentativeFloat]) -> LineSpace {
+fn shorten(base: LineSpace, tentative: &[TentativeFloat], from_bottom: bool) -> LineSpace {
     let mut space = base;
     for float in tentative {
-        match float.direction {
-            FloatDirection::Left => {
-                space.inline_start += float.margin_box.width;
-                space.inline_size -= float.margin_box.width;
-            }
-            FloatDirection::Right => space.inline_size -= float.margin_box.width,
+        // Line spaces run from the top of a vertical root, while a left float
+        // of a root whose line-left is its bottom (`from_bottom`) is placed
+        // at the bottom.
+        if (float.direction == FloatDirection::Left) != from_bottom {
+            space.inline_start += float.margin_box.width;
         }
+        space.inline_size -= float.margin_box.width;
     }
     space.inline_size = space.inline_size.max(0.0);
     space
+}
+
+/// `space`, measured from the line-left edge that floats are placed from, on
+/// the axis the engine lays lines out on: from the top of a vertical root.
+/// The two differ in a root whose line-left is its bottom (`from_bottom`).
+fn from_line_left(space: LineSpace, from_bottom: bool, width: f32) -> LineSpace {
+    if from_bottom {
+        LineSpace {
+            inline_start: width - space.inline_start - space.inline_size,
+            inline_size: space.inline_size,
+        }
+    } else {
+        space
+    }
 }
 
 /// Margins of `node` resolved against `basis`, the root's content width; `auto`
