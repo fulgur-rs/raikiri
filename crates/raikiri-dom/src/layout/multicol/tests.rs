@@ -11852,3 +11852,59 @@ fn a_block_that_paints_among_lines_in_one_column_stays_whole() {
     assert_eq!(placed_pieces(&doc, container, boxes[1]), two);
     assert_eq!(placed_pieces(&doc, container, second), two);
 }
+
+#[test]
+fn a_block_with_inline_margins_among_lines_breaks_between_its_lines() {
+    // A block of three lines with a 5px left margin after a line of the
+    // paragraph: the columns balance at 40px, and the second column takes
+    // the last two lines of the block, still past its margin. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block;margin-left:5px")]);
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 5.0, 20.0, 35.0, 20.0), (1, 65.0, 0.0, 35.0, 40.0)]
+    );
+    // In a right-to-left container the first column is on the right, and
+    // the margins narrow the block from both sides.
+    let (mut doc, container, boxes) = column_container(
+        "direction:rtl",
+        &[Part::Lines(1), Part::Box("display:block;margin-left:5px;margin-right:12px")],
+    );
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 65.0, 20.0, 23.0, 20.0), (1, 5.0, 0.0, 23.0, 40.0)]
+    );
+}
+
+#[test]
+fn the_blocks_with_inline_margins_of_a_block_among_lines_break_between_their_lines() {
+    // A block of three lines with 10% margins on both sides and one of two
+    // lines with a 3px left margin, in a plain block after a line of the
+    // paragraph: the columns balance at 60px, and the second column takes
+    // the last line of the first block and the second block. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    let first = doc.append_element(Some(boxes[0]), "div", Some("display:block;margin:0 10%"));
+    append_lines(&mut doc, first, 3, "y");
+    let second = doc.append_element(Some(boxes[0]), "div", Some("display:block;margin-left:3px"));
+    append_lines(&mut doc, second, 2, "z");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 40.0), (1, 60.0, 0.0, 40.0, 60.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, first),
+        [(0, 4.0, 20.0, 32.0, 40.0), (1, 64.0, 0.0, 32.0, 20.0)]
+    );
+    assert_eq!(placed_pieces(&doc, container, second), [(1, 63.0, 20.0, 37.0, 40.0)]);
+}

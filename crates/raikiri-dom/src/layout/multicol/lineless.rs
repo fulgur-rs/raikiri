@@ -3200,9 +3200,12 @@ pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool
 /// go with its first and last line. A `display: flow-root` block breaks
 /// between its lines as well, as in Chromium, and so does a block that
 /// avoids breaks inside it, where it cannot help one (see
-/// [`avoids_column_breaks_inside`]).
+/// [`avoids_column_breaks_inside`]). Its margins on the left or right only
+/// move it along its column, where the layout of its parent already puts it,
+/// so its pieces stand past them in every column, as in Chromium.
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
-    is_plain_block_with_display(tree, child, true, true)
+    block_margins_beside_inline(&style_of(tree, child)).is_some()
+        && is_plain_block_apart_from_margins(tree, child, true, true)
         && super::paragraph_group::height_follows_content(tree, child)
         && slices_but_for_avoidance(tree, child)
 }
