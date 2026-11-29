@@ -10486,17 +10486,22 @@ fn the_balance_breaks_between_the_lines_of_a_block_among_lines() {
         column_ranges(&doc, container),
         [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, 20.0)]
     );
-    // Eight lines, four of them in the block, balance to four in each.
-    let (doc, container, block) = lines_around_a_block("", 2, "display:block", 4, true);
-    assert_eq!(doc.nodes[container].layout.size.height, 80.0);
-    assert_eq!(
-        pieces_of(&doc, block),
-        [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -40.0, 40.0, 40.0)]
-    );
-    assert_eq!(
-        block_ranges(&doc, block),
-        [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, -40.0)]
-    );
+    // Eight lines, four of them in the block, balance to four in each, in a
+    // flow root with a background too.
+    for block_css in ["display:block", "display:flow-root;background:red"] {
+        let (doc, container, block) = lines_around_a_block("", 2, block_css, 4, true);
+        assert_eq!(doc.nodes[container].layout.size.height, 80.0, "{block_css}");
+        assert_eq!(
+            pieces_of(&doc, block),
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -40.0, 40.0, 40.0)],
+            "{block_css}"
+        );
+        assert_eq!(
+            block_ranges(&doc, block),
+            [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, -40.0)],
+            "{block_css}"
+        );
+    }
 }
 
 #[test]
