@@ -1312,15 +1312,17 @@ fn record_nests(
             place: nest.place,
         });
         let records = record_pieces(tree, nest.node, &pieces, &[], parent, context);
-        for &(block, place) in &nest.blocks_of_lines {
-            if let Some(entry) = line_pieces.remove(&block) {
-                let parent = records.as_deref().map(|records| ParentPieces {
-                    pieces: &pieces,
-                    records,
-                    place,
-                });
-                entry.record(tree, parent, context);
-            }
+        let held = nest
+            .blocks_of_lines
+            .iter()
+            .filter_map(|&(block, place)| Some((line_pieces.remove(&block)?, place)));
+        for (entry, place) in held.collect::<Vec<_>>() {
+            let parent = records.as_deref().map(|records| ParentPieces {
+                pieces: &pieces,
+                records,
+                place,
+            });
+            entry.record(tree, parent, context);
         }
         recorded.insert(nest.node, records.map(|records| (pieces, records)));
     }
