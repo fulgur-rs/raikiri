@@ -10854,9 +10854,13 @@ fn a_block_of_lines_that_avoids_breaks_starts_the_next_column_and_breaks_only_th
 fn the_balance_keeps_a_block_of_lines_that_avoids_breaks_whole() {
     // Two lines and a block of two that avoids breaks inside it balance at
     // 80px, with the block whole in the first column, and a block of six
-    // after a line at 140px: the columns grow until the block fits one.
-    // Values match Chromium.
-    for (before, inner, line_after, height) in [(2, 2, true, 80.0), (1, 6, false, 140.0)] {
+    // after a line at 140px, or at the top of the first column at 120px:
+    // the columns grow until the block fits one. Values match Chromium.
+    for (before, inner, line_after, height) in [
+        (2, 2, true, 80.0),
+        (1, 6, false, 140.0),
+        (0, 6, false, 120.0),
+    ] {
         let (doc, container, block) = lines_around_a_block(
             "",
             before,
@@ -10868,6 +10872,36 @@ fn the_balance_keeps_a_block_of_lines_that_avoids_breaks_whole() {
         assert_eq!(box_rect(&doc, block).0, 0.0);
         assert!(pieces_of(&doc, block).is_empty());
     }
+}
+
+#[test]
+fn the_balance_breaks_a_block_that_avoids_breaks_only_at_the_height_of_the_container() {
+    // An 80px container cannot grow its columns to hold a block of six lines
+    // that avoids breaks inside it, so the block breaks after four, and an
+    // empty 120px block that does the same keeps a whole column when the
+    // container has no height. Values match Chromium.
+    let (doc, container, block) = lines_around_a_block(
+        "height:80px",
+        0,
+        "display:block;break-inside:avoid",
+        6,
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 80.0);
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 80.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Box("display:block;height:120px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 120.0);
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
 }
 
 #[test]

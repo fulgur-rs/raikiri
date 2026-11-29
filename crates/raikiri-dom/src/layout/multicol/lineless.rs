@@ -3109,8 +3109,8 @@ pub(super) fn sliced_rect(rect: FragmentRect, whole: Option<(f32, f32)>) -> Frag
 /// Whether `child`, a block among the lines of a paragraph, is a box with
 /// nothing inside it but its own block size, which the column ends may cut
 /// (see [`slices_sized_leaf`]), where it cannot avoid that if it avoids
-/// breaks inside it (see [`avoids_column_breaks_inside`]). Its margins stand between it and the lines
-/// around it, so they may be of any size.
+/// breaks inside it (see [`avoids_column_breaks_inside`]). Its margins stand
+/// between it and the lines around it, so they may be of any size.
 pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     layout_node(tree, child).display() == DisplayValue::Block
         && is_plain_box_but_clearance(tree, child, false, false, false)
