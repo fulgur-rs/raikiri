@@ -294,3 +294,39 @@ fn wrappers_with_floats_and_avoided_breaks_follow_chromium() {
     ];
     check(cases);
 }
+
+/// A block that a moved-up column end sends to the next column starts at its
+/// top, not where it would have gone beside the float left behind.
+#[test]
+fn a_block_moved_to_the_next_column_leaves_the_floats_behind() {
+    let cases: &[Case] = &[
+        (
+            "<div id=o style='columns:3;column-gap:0;width:300px'><div style=''><div id=f0 style='float:left;width:40px;height:40px'></div><div id=b0 style=''>aaaa aaaa aaaa</div><div id=b1 style=''>aa aa</div><div id=b2 style='break-before:avoid'>aa aa</div></div><div id=b3 style='break-before:avoid'>aaaa aaaa aaaa</div><div id=b4 style=''>aa aa</div><div id=b5 style='break-before:avoid'>aaaa aaaa aaaa</div><div id=b6 style='break-before:avoid'>aaaa aaaa aaaa</div></div>",
+            &[
+                ("o", &[[0.0, 0.0, 300.0, 50.0]]),
+                ("f0", &[[0.0, 0.0, 40.0, 40.0]]),
+                ("b0", &[[0.0, 0.0, 100.0, 30.0]]),
+                ("b1", &[[100.0, 0.0, 100.0, 10.0]]),
+                ("b2", &[[100.0, 10.0, 100.0, 10.0]]),
+                ("b3", &[[100.0, 20.0, 100.0, 20.0]]),
+                ("b4", &[[200.0, 0.0, 100.0, 10.0]]),
+                ("b5", &[[200.0, 10.0, 100.0, 20.0]]),
+                ("b6", &[[200.0, 30.0, 100.0, 20.0]]),
+            ],
+        ),
+        (
+            "<div id=o style='columns:3;column-gap:0;width:300px'><div style='break-before:avoid'><div id=f0 style='float:right;width:20px;height:20px'></div><div id=b0 style=''>aa aa</div><div id=b1 style='break-after:avoid'>aa</div><div id=b2 style='break-after:avoid'>aa aa</div><div id=b3 style='break-after:avoid'>aa</div></div><div id=b4 style='break-before:avoid'>aaaa aaaa aaaa</div><div id=b5 style='break-after:avoid'>aa</div></div>",
+            &[
+                ("o", &[[0.0, 0.0, 300.0, 50.0]]),
+                ("f0", &[[80.0, 0.0, 20.0, 20.0]]),
+                ("b0", &[[0.0, 0.0, 100.0, 10.0]]),
+                ("b1", &[[100.0, 0.0, 100.0, 10.0]]),
+                ("b2", &[[100.0, 10.0, 100.0, 10.0]]),
+                ("b3", &[[100.0, 20.0, 100.0, 10.0]]),
+                ("b4", &[[100.0, 30.0, 100.0, 20.0]]),
+                ("b5", &[[200.0, 0.0, 100.0, 10.0]]),
+            ],
+        ),
+    ];
+    check(cases);
+}

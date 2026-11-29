@@ -143,7 +143,7 @@ fn is_transparent_wrapper(tree: &LayoutSession<'_>, id: usize) -> bool {
         || node.paints_background_color
         // A break the wrapper forces around itself would go with its
         // children, which take its place. One it avoids goes with them
-        // (see [`avoids_break_before`]).
+        // (see `avoids_break_before`).
         || forces_break_in_columns(node.break_before)
         || forces_break_in_columns(node.break_after)
         || !paragraph_group::is_flow_wrapper(tree, id)
@@ -4473,7 +4473,7 @@ fn layout_column_group(
     // truncate a margin of it.
     let mut divided_stream = 0.0f32;
     // The children that balanced columns start at because the column end
-    // after the box before them is avoided (see [`avoided_column_starts`]).
+    // after the box before them is avoided (see `avoided_column_starts`).
     let mut avoided_starts = std::collections::BTreeSet::new();
     // Rows of columns between spanners keep the heights their content in
     // flow gives them.
@@ -4934,6 +4934,10 @@ fn layout_column_group(
         let gap = matches!(tree.nodes[child].data, NodeData::Text(_)) && needed == 0.0
             || tree.nodes[child].layout_position() == Position::Absolute;
         let mut laid_beside = measured_beside.get(local_order).copied().unwrap_or(false);
+        // Balanced columns end before a box where the column end after it
+        // would be avoided. The box then starts the next column, so it does
+        // not go beside the floats left in this one.
+        let avoided_start = fragment_height.is_none() && avoided_starts.contains(&local_order);
         if !gap {
             let flows = (planned.is_none()
                 && continuation.is_none()
@@ -4961,6 +4965,7 @@ fn layout_column_group(
             if let Some(run) = float_run.take() {
                 let mut kept = None;
                 if let Some(kind) = flows
+                    && !avoided_start
                     && run.column == column
                     && run.next + LINE_EPSILON < run.bottom
                     && !run.clears(style_of(tree, child).clear())
@@ -5115,9 +5120,6 @@ fn layout_column_group(
             .flatten()
             .map(|placement| (placement, height))
         };
-        // Balanced columns end before a box where the column end after it
-        // would be avoided.
-        let avoided_start = fragment_height.is_none() && avoided_starts.contains(&local_order);
         if let Some(height) = break_height
             && continuation.is_none()
             && group_balance.is_none()
