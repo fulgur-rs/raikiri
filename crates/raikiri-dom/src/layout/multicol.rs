@@ -2123,12 +2123,10 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
         .filter(|box_| box_.kind == IfcBoxKind::Float)
     {
         let float = box_.node;
-        if flow_children(tree, float)
+        let nested = flow_children(tree, float)
             .into_iter()
-            .any(|child| multicol_subtree_has_float(tree, child))
-        {
-            return None;
-        }
+            .any(|child| multicol_subtree_has_float(tree, child));
+        (!nested).then_some(())?;
         let layout = tree.nodes[float].layout;
         let top = layout.location.y - layout.margin.top;
         let line = lines
@@ -2167,14 +2165,10 @@ fn can_balance_paragraph_with_floats(
     use crate::layout::ifc::boxes::IfcBoxKind;
     can_balance_paragraph_shape(tree, child, edges)
         && tree.nodes[child].ifc_writing_mode() == Some(shodo::geometry::WritingMode::HorizontalTb)
-        && tree.nodes[child].ifc.as_ref().is_some_and(|root| {
-            root.boxes.iter().all(|box_| {
-                matches!(
-                    box_.kind,
-                    IfcBoxKind::Atomic | IfcBoxKind::OutOfFlow | IfcBoxKind::Float
-                )
-            })
-        })
+        && tree.nodes[child]
+            .ifc
+            .as_ref()
+            .is_some_and(|root| root.boxes.iter().all(|box_| box_.kind != IfcBoxKind::Block))
 }
 
 /// Whether `child` is a block that breaks between its lines at the column

@@ -964,38 +964,38 @@ fn floats_fit(tree: &LayoutSession<'_>, flow: &Flow, group: &Group) -> bool {
         .iter()
         .zip(&group.placements)
         .all(|(entry, placement)| {
-            let Some(placement) = placement else {
-                return true;
-            };
-            let Some(floats) = line_floats(tree, entry.0) else {
-                return true;
-            };
-            let Some(lines) = layout_node(tree, entry.0)
+            let floats = line_floats(tree, entry.0).unwrap_or_default();
+            let lines = layout_node(tree, entry.0)
                 .ifc
                 .as_ref()
-                .and_then(|root| root.lines.as_ref())
-            else {
-                return true;
-            };
+                .and_then(|root| root.lines.as_ref());
             let layout = entry.2;
-            floats.iter().all(|float| {
-                let Some((index, range)) =
-                    placement.fragments.iter().enumerate().find(|(_, range)| {
-                        (range.line_start..range.line_end).contains(&float.line)
+            placement
+                .as_ref()
+                .zip(lines)
+                .is_none_or(|(placement, lines)| {
+                    floats.iter().all(|float| {
+                        placement
+                            .fragments
+                            .iter()
+                            .enumerate()
+                            .find(|(_, range)| {
+                                (range.line_start..range.line_end).contains(&float.line)
+                            })
+                            .is_some_and(|(index, range)| {
+                                // The first piece starts where the box does, below
+                                // its padding and border; a later one at the top
+                                // of its column.
+                                let top = if index == 0 {
+                                    placement.first_y + layout.border.top + layout.padding.top
+                                } else {
+                                    0.0
+                                };
+                                let start = lines.lines[range.line_start].block_offset();
+                                top + float.bottom - start <= group.height + LINE_EPSILON
+                            })
                     })
-                else {
-                    return false;
-                };
-                // The first piece starts where the box does, below its
-                // padding and border; a later one at the top of its column.
-                let top = if index == 0 {
-                    placement.first_y + layout.border.top + layout.padding.top
-                } else {
-                    0.0
-                };
-                let start = lines.lines[range.line_start].block_offset();
-                top + float.bottom - start <= group.height + LINE_EPSILON
-            })
+                })
         })
 }
 
