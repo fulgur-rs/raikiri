@@ -1216,7 +1216,7 @@ fn move_blocks(
         }
     }
     let held = held_blocks(nests, placed);
-    let mut line_pieces = Vec::new();
+    let mut line_pieces = std::collections::HashMap::new();
     let _ = move_line_blocks(tree, units, placed, context, (&held, &mut line_pieces));
     move_nests(tree, nests, placed, context);
     record_nests(tree, units, nests, placed, line_pieces, context);
@@ -1286,46 +1286,43 @@ fn record_nests(
     units: &[(Unit, f32, f32)],
     nests: &[Nest],
     placed: &PlacedUnits,
-    mut line_pieces: Vec<LinePieces>,
+    mut line_pieces: std::collections::HashMap<usize, LinePieces>,
     context: FragmentationContext,
 ) {
     if line_pieces.is_empty() {
         return;
     }
-    // The pieces of each block recorded so far, and their fragments.
-    let mut recorded: std::collections::HashMap<usize, (Vec<Piece>, Vec<usize>)> =
-        std::collections::HashMap::new();
+    // The pieces of each block of the trees recorded so far, and their
+    // fragments: none for a block whose pieces the fragment tree had no room
+    // for, which paints whole, and whose blocks then record their pieces as
+    // if it were not there.
+    type Recorded = Option<(Vec<Piece>, Vec<usize>)>;
+    let mut recorded: std::collections::HashMap<usize, Recorded> = std::collections::HashMap::new();
     for nest in nests {
-        // A tree of blocks in one column paints as one, and so do the blocks
-        // in a block whose pieces the fragment tree had no room for.
-        let parent = nest.parent.map(|parent| recorded.get(&parent));
-        if parent.map_or(!spans_columns(nest, placed), |entry| entry.is_none()) {
-            continue;
-        }
+        // A tree of blocks in one column paints as one.
+        let parent = match nest.parent {
+            None if spans_columns(nest, placed) => None,
+            Some(parent) if recorded.contains_key(&parent) => recorded[&parent].as_ref(),
+            _ => continue,
+        };
         let pieces = nest_pieces(nest, units, placed);
-        tree.fragment_tree.retire_previous_roots(nest.node);
-        let parent = parent.flatten().map(|(pieces, records)| ParentPieces {
+        let parent = parent.map(|(pieces, records)| ParentPieces {
             pieces,
             records,
             place: nest.place,
         });
-        // With no room for its pieces, the block paints whole, and so do
-        // the blocks in it, which find no piece to stand in.
-        let records =
-            record_pieces(tree, nest.node, &pieces, &[], parent, context).unwrap_or_default();
+        let records = record_pieces(tree, nest.node, &pieces, &[], parent, context);
         for &(block, place) in &nest.blocks_of_lines {
-            if let Some(at) = line_pieces.iter().position(|entry| entry.node == block) {
-                let parent = ParentPieces {
+            if let Some(entry) = line_pieces.remove(&block) {
+                let parent = records.as_deref().map(|records| ParentPieces {
                     pieces: &pieces,
-                    records: &records,
+                    records,
                     place,
-                };
-                line_pieces
-                    .swap_remove(at)
-                    .record(tree, Some(parent), context);
+                });
+                entry.record(tree, parent, context);
             }
         }
-        recorded.insert(nest.node, (pieces, records));
+        recorded.insert(nest.node, records.map(|records| (pieces, records)));
     }
 }
 
@@ -1350,6 +1347,11 @@ fn move_nests(
     let shifts: std::collections::HashMap<usize, (f32, f32)> =
         nests.iter().map(|nest| (nest.node, shift(nest))).collect();
     for nest in nests {
+        // The pieces an earlier layout recorded for a tree of blocks, and
+        // those of the blocks in it, no longer apply.
+        if nest.parent.is_none() {
+            tree.fragment_tree.retire_previous_roots(nest.node);
+        }
         let (x, y) = shifts[&nest.node];
         let (parent_x, parent_y) = nest
             .parent
@@ -1385,7 +1387,10 @@ fn move_line_blocks(
     units: &[(Unit, f32, f32)],
     placed: &PlacedUnits,
     context: FragmentationContext,
-    (held, out): (&std::collections::HashSet<usize>, &mut Vec<LinePieces>),
+    (held, out): (
+        &std::collections::HashSet<usize>,
+        &mut std::collections::HashMap<usize, LinePieces>,
+    ),
 ) -> Option<()> {
     let mut runs = placed.inner.iter();
     let mut index = 0;
@@ -1482,7 +1487,7 @@ fn move_line_blocks(
             fragments,
         };
         if held.contains(&node) {
-            out.push(block);
+            out.insert(node, block);
         } else {
             block.record(tree, None, context);
         }
@@ -1593,7 +1598,7 @@ fn record_pieces(
             Some(parent) => {
                 let at = parent.pieces.iter().position(|piece| piece.0 == column)?;
                 let y = top - parent.pieces[at].1 + parent.place.relative_y;
-                (Some(*parent.records.get(at)?), parent.place.x, y)
+                (Some(parent.records[at]), parent.place.x, y)
             }
             None => (
                 None,
