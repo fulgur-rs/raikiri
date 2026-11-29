@@ -837,10 +837,6 @@ fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, I
                 && let Some(text) = doc.nodes[*child].text_content()
                 && root.letter_styles.is_empty()
                 && let Some(source) = doc.source_node_index(*idx)
-                && let Some(values) = root
-                    .first_line_text_style(*idx)
-                    .or_else(|| cascade.computed.get(*child))
-                && let Some(shaping) = crate::table_glyphs::TableGlyphStyle::from_computed(values)
             {
                 crate::table_glyphs::capture(
                     store,
@@ -848,7 +844,12 @@ fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, I
                     text,
                     &root.paragraph,
                     &root.options,
-                    shaping,
+                    || {
+                        let values = root
+                            .first_line_text_style(*idx)
+                            .or_else(|| cascade.computed.get(*child))?;
+                        crate::table_glyphs::TableGlyphStyle::from_computed(values)
+                    },
                     &mut cx,
                 );
             }

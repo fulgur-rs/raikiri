@@ -17,6 +17,29 @@ pub(super) struct RowStore {
     row_source_ids: Vec<usize>,
 }
 
+struct CellSources {
+    ids: Vec<usize>,
+    limit: usize,
+    count: usize,
+}
+
+impl CellSources {
+    fn new(limit: usize) -> Self {
+        Self {
+            ids: Vec::new(),
+            limit,
+            count: 0,
+        }
+    }
+
+    fn record(&mut self, id: usize) {
+        self.count += 1;
+        if self.ids.len() < self.limit {
+            self.ids.push(id);
+        }
+    }
+}
+
 struct StoredCell<'a> {
     source_id: usize,
     text_id: Option<usize>,
@@ -526,28 +549,30 @@ impl TableWindows {
                 let measure = &measure;
                 for first in (start..end).step_by(chunk) {
                     let last = first.saturating_add(chunk).min(end);
-                    let mut sources = Vec::new();
-                    let store = glyphs
-                        .as_ref()
-                        .filter(|store| store.can_record_from(next_cell));
+                    let store = glyphs.as_ref();
+                    let mut sources =
+                        CellSources::new(store.map_or(0, |s| s.source_limit(next_cell)));
                     let mut document = self
-                        .document_with_cell_sources(first..last, store.map(|_| &mut sources))
+                        .document_with_cell_sources(
+                            first..last,
+                            (sources.limit > 0).then_some(&mut sources),
+                        )
                         .map_err(raikiri_traits::ParseError::Io)?;
                     let first_cell = next_cell;
-                    next_cell += sources.len();
+                    next_cell += sources.count;
                     // Near the cap, settle earlier workers before shaping this
                     // chunk so unused reservations are immediately available.
                     if !recorders.is_empty()
-                        && !sources.is_empty()
+                        && !sources.ids.is_empty()
                         && store.is_some_and(|store| {
-                            !store.fits_with_pending(first_cell, sources.len(), &recorders)
+                            !store.fits_with_pending(first_cell, sources.ids.len(), &recorders)
                         })
                     {
                         finish_workers(&mut handles, &mut recorders, &mut glyphs)?;
                     }
                     if let Some(recorder) = glyphs
                         .as_ref()
-                        .and_then(|store| store.window(first_cell, sources))
+                        .and_then(|store| store.window(first_cell, sources.ids))
                     {
                         measurements
                             .measure_window_with_recorder(&mut document.dom, recorder.clone());
@@ -729,7 +754,7 @@ impl TableWindows {
     fn document_with_cell_sources(
         &mut self,
         range: Range<usize>,
-        mut cell_sources: Option<&mut Vec<usize>>,
+        mut cell_sources: Option<&mut CellSources>,
     ) -> io::Result<crate::types::UncascadedDocument> {
         let mut dom = self.shell.dom.clone();
         if let Some(columns) = &self.columns {
@@ -746,7 +771,7 @@ impl TableWindows {
                 // Only serialized body cells enter the recorder. Header cells and
                 // other paragraph roots from the shared shell have no ordinal.
                 if let Some(sources) = &mut cell_sources {
-                    sources.push(cell.source_id);
+                    sources.record(cell.source_id);
                 }
                 let id = dom.append_element(Some(row), "td", None::<&str>);
                 if let Some(text_id) = cell.text_id {

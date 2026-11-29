@@ -135,8 +135,18 @@ impl GlyphStore {
     }
 
     pub(super) fn can_record_from(&self, first: usize) -> bool {
+        self.source_limit(first) > 0
+    }
+
+    pub(super) fn source_limit(&self, first: usize) -> usize {
+        if self.failed {
+            return 0;
+        }
         let remaining = self.budget - self.data_end;
-        !self.failed && (first as u64) < remaining.saturating_sub(1) / SLOT
+        let slots = remaining.saturating_sub(1) / SLOT;
+        usize::try_from(slots)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(first)
     }
 
     // Every outstanding cell might produce the maximum record. Its dense index
@@ -164,12 +174,8 @@ impl GlyphStore {
         first: usize,
         mut sources: Vec<usize>,
     ) -> Option<Arc<WindowRecorder>> {
-        if !self.can_record_from(first) {
-            return None;
-        }
         let budget = self.budget - self.data_end;
-        let slots = usize::try_from((budget - 1) / SLOT).unwrap_or(usize::MAX);
-        sources.truncate(slots.saturating_sub(first));
+        sources.truncate(self.source_limit(first));
         if sources.is_empty() {
             return None;
         }

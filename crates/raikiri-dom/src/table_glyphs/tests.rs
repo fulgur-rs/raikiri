@@ -81,7 +81,7 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
         " 123 ",
         paragraph,
         &options,
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut cx,
     );
     assert!(store.read(body, "123").is_none());
@@ -95,7 +95,7 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
         "123",
         paragraph,
         &justify,
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut cx,
     );
     assert!(store.read(body, "123").is_none());
@@ -106,7 +106,7 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
         "123",
         paragraph,
         &options,
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut cx,
     );
     assert!(store.read(body, "124").is_none());
@@ -279,7 +279,7 @@ fn capture_declines_paragraphs_that_need_full_line_projection() {
             text,
             &paragraph,
             &Default::default(),
-            TableGlyphStyle::default(),
+            || Some(TableGlyphStyle::default()),
             &mut capture_cx,
         );
         assert!(store.read(0, text).is_none(), "{name}");
@@ -336,7 +336,7 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
             "123",
             &plain,
             options,
-            TableGlyphStyle::default(),
+            || Some(TableGlyphStyle::default()),
             &mut capture_cx,
         );
         let measured = store.read(id, "123").unwrap();
@@ -352,7 +352,7 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         "123",
         &spaced,
         &options[1],
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut capture_cx,
     );
     assert!(store.read(4, "123").is_none());
@@ -380,7 +380,7 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         "123",
         &negative,
         &options[0],
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut capture_cx,
     );
     assert!(!store.0.lock().unwrap().contains_key(&9));
@@ -398,7 +398,7 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         "123",
         &plain,
         &large_indent,
-        TableGlyphStyle::default(),
+        || Some(TableGlyphStyle::default()),
         &mut capture_cx,
     );
     assert!(store.read(5, "123").is_none());
@@ -410,7 +410,7 @@ fn capture_stores_glyph_positions_relative_to_the_run() {
         "123",
         &plain,
         &options[0],
-        TableGlyphStyle::default(),
+        || panic!("an unavailable recorder must skip style resolution"),
         &mut unavailable_cx,
     );
     assert!(unavailable_cx.is_none());

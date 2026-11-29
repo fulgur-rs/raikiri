@@ -347,13 +347,13 @@ fn glyph_recording_selects_body_cells_and_requires_the_original_text() {
     assert!(input.feed(html).unwrap());
     let mut windows = input.finish_windows(&options).unwrap().0.unwrap();
 
-    let mut sources = Vec::new();
+    let mut sources = CellSources::new(usize::MAX);
     let shell = windows
         .document_with_cell_sources(0..1, Some(&mut sources))
         .unwrap();
     let recorder = glyph_store::GlyphStore::new(4096)
         .unwrap()
-        .window(0, sources)
+        .window(0, sources.ids)
         .unwrap();
     let dom = &shell.dom;
     for node in dom.preorder(dom.root_index()) {
@@ -1121,4 +1121,16 @@ fn page_templates_only_reuse_geometry_with_supported_size_rules() {
             "{css}"
         );
     }
+}
+
+#[test]
+fn glyph_sources_keep_only_the_budgeted_prefix_but_count_every_cell() {
+    let store = glyph_store::GlyphStore::new(32).unwrap();
+    let mut window = CellSources::new(store.source_limit(1));
+    for id in 100..110 {
+        window.record(id);
+    }
+    assert_eq!(window.ids, [100, 101]);
+    assert_eq!(window.count, 10);
+    assert_eq!(store.source_limit(1 + window.count), 0);
 }

@@ -87,7 +87,7 @@ pub(crate) fn capture(
     text: &str,
     p: &shodo::Paragraph,
     options: &shodo::style::LineOptions,
-    shaping: TableGlyphStyle,
+    shaping: impl FnOnce() -> Option<TableGlyphStyle>,
     cx: &mut Option<shodo::LayoutContext>,
 ) {
     // Justification can change advances when the cell gets its final width.
@@ -99,6 +99,7 @@ pub(crate) fn capture(
     {
         return;
     }
+    let Some(shaping) = shaping() else { return };
     // Intrinsic sizing returns widths. Shodo exposes glyphs on a materialized line.
     let result = p.next_line(
         cx.get_or_insert_default(),
