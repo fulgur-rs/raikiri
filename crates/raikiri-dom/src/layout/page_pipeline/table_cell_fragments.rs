@@ -860,7 +860,7 @@ fn content_fits(
     closing: f32,
     page_end: f32,
 ) -> bool {
-    if let Some(bounds) = line_bounds(document, block) {
+    let lines_fit = |bounds: &[(f32, f32)], closing: f32| {
         let count = bounds.len();
         let mut fitting = bounds
             .iter()
@@ -876,15 +876,40 @@ fn content_fits(
             fitting -= 1;
         }
         let orphans = cascade.computed[block].orphans.max(1) as usize;
-        return count == 0 || fitting >= orphans.min(count) && fitting > 0;
-    }
-    let mut children = Vec::new();
-    flow_children(document, cascade, block, &mut children);
+        count == 0 || fitting >= orphans.min(count) && fitting > 0
+    };
+    // The first content: with blocks among the lines, a run of lines fits
+    // as the lines of a paragraph do.
+    let first = if let Some(items) = mixed_content(document, block) {
+        let alone = items.len() == 1;
+        match items.first() {
+            Some(MixedItem::Lines(bounds)) => {
+                return lines_fit(bounds, if alone { closing } else { 0.0 });
+            }
+            Some(&MixedItem::Block(child)) => Some((
+                child,
+                border_top + current_abs_y(document, child) - current_abs_y(document, block),
+                alone,
+            )),
+            None => None,
+        }
+    } else if let Some(bounds) = line_bounds(document, block) {
+        return lines_fit(&bounds, closing);
+    } else {
+        let mut children = Vec::new();
+        flow_children(document, cascade, block, &mut children);
+        children.first().map(|&first| {
+            (
+                first,
+                border_top + document.pagination_local_y(first),
+                children.len() == 1,
+            )
+        })
+    };
     // A box without content puts its own height before the break.
-    children.first().is_none_or(|&first| {
+    first.is_none_or(|(first, child_top, alone)| {
         let layout = &document.nodes[first].layout;
-        let child_top = border_top + document.pagination_local_y(first);
-        let closing = if children.len() == 1 { closing } else { 0.0 };
+        let closing = if alone { closing } else { 0.0 };
         let whole =
             box_avoids_page_break_inside(document, first, cascade.computed[first].break_inside)
                 || box_is_unbreakable(document, cascade, first, false);
@@ -925,71 +950,206 @@ fn breaks_cleanly(
     page_end: f32,
     own: Option<usize>,
 ) -> bool {
-    let edges_fit = |content_end: f32| {
-        closing <= 0.001
-            || content_end > page_end - 0.001
-            || content_end + closing <= page_end + 0.001
-    };
+    if let Some(items) = mixed_content(document, block) {
+        return mixed_breaks_cleanly(
+            document,
+            cascade,
+            block,
+            &items,
+            (border_top, content_top),
+            closing,
+            page_end,
+            own,
+        );
+    }
     if let Some(bounds) = line_bounds(document, block) {
-        let computed = &cascade.computed[block];
-        let before = bounds
-            .iter()
-            .filter(|&&(_, bottom)| content_top + bottom <= page_end + 0.001)
-            .count();
-        let after = bounds
-            .iter()
-            .filter(|&&(line_top, _)| content_top + line_top >= page_end - 0.001)
-            .count();
-        let orphans = computed.orphans.max(1) as usize;
-        let widows = computed.widows.max(1) as usize;
-        // Lines that cross the page end, or that the orphans or widows pull
-        // to the next page, have to move down, which only a paragraph whose
-        // lines grow the row can do. Lines that cannot move keep the widows
-        // only when that leaves enough for the orphans: Chromium otherwise
-        // breaks where the lines are and gives up the widows.
-        let lines_move =
-            own.is_some_and(|body_id| lines_move_in_cell(document, cascade, block, body_id));
-        let split = before > 0 && before < bounds.len();
-        return (lines_move || before + after == bounds.len())
-            && (!split
-                || lines_move
-                || before >= orphans && (after >= widows || before + after < orphans + widows))
-            && bounds
-                .last()
-                .is_none_or(|&(_, bottom)| edges_fit(content_top + bottom));
+        return lines_break_cleanly(
+            document,
+            cascade,
+            block,
+            &bounds,
+            content_top,
+            closing,
+            page_end,
+            own,
+        );
     }
     let mut children = Vec::new();
     flow_children(document, cascade, block, &mut children);
     let mut content_end = content_top;
     children.iter().all(|&child| {
-        let layout = &document.nodes[child].layout;
         let child_top = border_top + document.pagination_local_y(child);
-        let child_end = child_top + layout.size.height;
-        let child_content_top = child_top + layout.border.top + layout.padding.top;
-        content_end = child_end;
-        // A box that avoids a break inside it moves to the next page
-        // inside the cell, and the row grows with it.
-        block_level_element(document, child)
-            && (child_end <= page_end + 0.001
-                || child_top >= page_end - 0.001
-                || box_avoids_page_break_inside(
+        content_end = child_top + document.nodes[child].layout.size.height;
+        child_breaks_cleanly(document, cascade, child, child_top, page_end, own)
+    }) && edges_fit(closing, content_end, page_end)
+}
+
+/// Whether the edges `closing` that close a box fit after its content, which
+/// ends at `content_end`, before `page_end`, or start past the break with it.
+fn edges_fit(closing: f32, content_end: f32, page_end: f32) -> bool {
+    closing <= 0.001 || content_end > page_end - 0.001 || content_end + closing <= page_end + 0.001
+}
+
+/// Whether the lines `bounds` of the paragraph `block`, below `content_top`
+/// in the flow, break cleanly at `page_end`, as in [`breaks_cleanly`].
+#[allow(clippy::too_many_arguments)]
+fn lines_break_cleanly(
+    document: &super::super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    block: usize,
+    bounds: &[(f32, f32)],
+    content_top: f32,
+    closing: f32,
+    page_end: f32,
+    own: Option<usize>,
+) -> bool {
+    let computed = &cascade.computed[block];
+    let before = bounds
+        .iter()
+        .filter(|&&(_, bottom)| content_top + bottom <= page_end + 0.001)
+        .count();
+    let after = bounds
+        .iter()
+        .filter(|&&(line_top, _)| content_top + line_top >= page_end - 0.001)
+        .count();
+    let orphans = computed.orphans.max(1) as usize;
+    let widows = computed.widows.max(1) as usize;
+    // Lines that cross the page end, or that the orphans or widows pull
+    // to the next page, have to move down, which only a paragraph whose
+    // lines grow the row can do. Lines that cannot move keep the widows
+    // only when that leaves enough for the orphans: Chromium otherwise
+    // breaks where the lines are and gives up the widows.
+    let lines_move =
+        own.is_some_and(|body_id| lines_move_in_cell(document, cascade, block, body_id));
+    let split = before > 0 && before < bounds.len();
+    (lines_move || before + after == bounds.len())
+        && (!split
+            || lines_move
+            || before >= orphans && (after >= widows || before + after < orphans + widows))
+        && bounds
+            .last()
+            .is_none_or(|&(_, bottom)| edges_fit(closing, content_top + bottom, page_end))
+}
+
+/// Whether the block-level `child`, with its border box at `child_top` in the
+/// flow, breaks cleanly at `page_end`, as in [`breaks_cleanly`].
+fn child_breaks_cleanly(
+    document: &super::super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    child: usize,
+    child_top: f32,
+    page_end: f32,
+    own: Option<usize>,
+) -> bool {
+    let layout = &document.nodes[child].layout;
+    let child_end = child_top + layout.size.height;
+    let child_content_top = child_top + layout.border.top + layout.padding.top;
+    // A box that avoids a break inside it moves to the next page
+    // inside the cell, and the row grows with it.
+    block_level_element(document, child)
+        && (child_end <= page_end + 0.001
+            || child_top >= page_end - 0.001
+            || box_avoids_page_break_inside(document, child, cascade.computed[child].break_inside)
+            || !box_is_unbreakable(document, cascade, child, false)
+                && plain_block(document, child)
+                && child_content_top <= page_end + 0.001
+                && breaks_cleanly(
                     document,
+                    cascade,
                     child,
-                    cascade.computed[child].break_inside,
-                )
-                || !box_is_unbreakable(document, cascade, child, false)
-                    && plain_block(document, child)
-                    && child_content_top <= page_end + 0.001
-                    && breaks_cleanly(
-                        document,
-                        cascade,
-                        child,
-                        (child_top, child_content_top),
-                        layout.padding.bottom + layout.border.bottom,
-                        page_end,
-                        own,
-                    ))
-    }) && edges_fit(content_end)
+                    (child_top, child_content_top),
+                    layout.padding.bottom + layout.border.bottom,
+                    page_end,
+                    own,
+                ))
+}
+
+/// What a paragraph with blocks among its lines lays out, in order: runs of
+/// lines, each with its block-start and block-end edges below the top of the
+/// paragraph's content box, and the blocks between them.
+enum MixedItem {
+    Lines(Vec<(f32, f32)>),
+    Block(usize),
+}
+
+/// The content of `block` in order when it lays out lines with blocks among
+/// them (see [`MixedItem`]): a break goes between the lines and the blocks,
+/// and through either, as in the anonymous blocks that wrap such lines.
+/// Blocks that generated content lays out name no node of the document, and
+/// leave such a paragraph to [`line_bounds`].
+fn mixed_content(
+    document: &super::super::context::LayoutSession<'_>,
+    block: usize,
+) -> Option<Vec<MixedItem>> {
+    let lines = document
+        .ifc_layout_node(block)?
+        .ifc
+        .as_ref()?
+        .lines
+        .as_ref()?;
+    if lines.block_line_starts.is_empty()
+        || lines
+            .block_line_starts
+            .iter()
+            .any(|&(child, _)| child >= document.nodes.len())
+    {
+        return None;
+    }
+    let bounds = ifc_root_line_bounds(document, block)?;
+    let mut items = Vec::new();
+    let mut start = 0;
+    for &(child, after) in &lines.block_line_starts {
+        let end = after.min(bounds.len());
+        if start < end {
+            items.push(MixedItem::Lines(bounds[start..end].to_vec()));
+        }
+        items.push(MixedItem::Block(child));
+        start = start.max(end);
+    }
+    if start < bounds.len() {
+        items.push(MixedItem::Lines(bounds[start..].to_vec()));
+    }
+    Some(items)
+}
+
+/// Whether the content `items` of `block` (see [`mixed_content`]) breaks
+/// cleanly at `page_end`, each run of lines as a paragraph and each block as
+/// a child, as in [`breaks_cleanly`].
+#[allow(clippy::too_many_arguments)]
+fn mixed_breaks_cleanly(
+    document: &super::super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    block: usize,
+    items: &[MixedItem],
+    (border_top, content_top): (f32, f32),
+    closing: f32,
+    page_end: f32,
+    own: Option<usize>,
+) -> bool {
+    let block_y = current_abs_y(document, block);
+    let mut content_end = content_top;
+    items.iter().all(|item| match item {
+        MixedItem::Lines(bounds) => {
+            content_end = bounds
+                .last()
+                .map_or(content_end, |&(_, bottom)| content_top + bottom);
+            lines_break_cleanly(
+                document,
+                cascade,
+                block,
+                bounds,
+                content_top,
+                0.0,
+                page_end,
+                own,
+            )
+        }
+        &MixedItem::Block(child) => {
+            let child_top = border_top + current_abs_y(document, child) - block_y;
+            content_end = child_top + document.nodes[child].layout.size.height;
+            child_breaks_cleanly(document, cascade, child, child_top, page_end, own)
+        }
+    }) && edges_fit(closing, content_end, page_end)
 }
 
 /// Whether the lines of the paragraph `block` in a table cell can move down
@@ -1001,7 +1161,9 @@ fn lines_move_in_cell(
     block: usize,
     body_id: usize,
 ) -> bool {
-    super::lines_can_shift_inside(document, cascade, block)
+    (super::lines_can_shift_inside(document, cascade, block)
+        || mixed_content(document, block).is_some()
+            && super::lines_can_shift_between_blocks(document, cascade, block))
         && super::cell_flow_inline(document, cascade, block, body_id).is_some()
 }
 
@@ -1019,7 +1181,8 @@ fn line_bounds(
         .lines
         .as_ref()?;
     // A block among the lines breaks between boxes, which this does not
-    // follow: the lines then count as one that no page holds.
+    // follow (see [`mixed_content`]): the lines then count as one that no
+    // page holds.
     Some(if lines.block_line_starts.is_empty() {
         ifc_root_line_bounds(document, block).unwrap_or_default()
     } else {

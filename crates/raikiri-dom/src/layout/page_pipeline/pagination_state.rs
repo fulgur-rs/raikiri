@@ -5540,11 +5540,13 @@ impl PaginationState {
         // not in the flow that the moved lines push down. A paragraph inside
         // a float grows the float, as one in the flow grows its block; inside
         // a float, only floats may stand between the paragraph and plain
-        // block flow.
+        // block flow, or the paragraph is in a table cell whose row grows in
+        // the float's flow (see `cell_flow_inline`).
         let in_flow = !entry.uses_positioned_coordinates
             && !candidate.context.is_out_of_flow_descendant()
             && (!candidate.context.is_float_descendant()
-                || super::is_float_flow_paragraph(document, env.cascade, root, env.body_id));
+                || super::is_float_flow_paragraph(document, env.cascade, root, env.body_id)
+                || super::cell_flow_inline(document, env.cascade, root, env.body_id).is_some());
         // A float that a line cannot sit beside, or a clearance below one,
         // leaves a gap of at least a fraction of a pixel between two lines of
         // the run: they do not break as one block of lines, and the gap is not
