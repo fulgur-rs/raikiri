@@ -294,6 +294,25 @@ fn forced_breaks_between_boxes_with_no_lines_also_hold_in_columns_that_balance()
 #[test]
 fn breaks_that_do_not_force_a_column_break_leave_the_boxes_in_their_column() {
     let cases: &[Case] = &[
+        // A forced break before the first box has nothing to break from,
+        // so columns of an auto height still stack their boxes in one.
+        (
+            "<div id=mc style='column-count:2;column-gap:0;column-fill:auto;width:300px;border:10px solid purple'><div id=a style='break-before:column;height:20px'></div><div id=b style='height:20px'></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 60.0]]),
+                ("a", &[[10.0, 10.0, 140.0, 20.0]]),
+                ("b", &[[10.0, 30.0, 140.0, 20.0]]),
+            ],
+        ),
+        (
+            "<div id=mc style='column-count:2;column-gap:0;column-fill:auto;width:300px;border:10px solid purple'><div id=a style='break-before:column;height:20px'></div><div id=b style='height:20px;break-before:column'></div><div id=c style='height:20px'></div></div>",
+            &[
+                ("mc", &[[0.0, 0.0, 300.0, 60.0]]),
+                ("a", &[[10.0, 10.0, 140.0, 20.0]]),
+                ("b", &[[150.0, 10.0, 140.0, 20.0]]),
+                ("c", &[[150.0, 30.0, 140.0, 20.0]]),
+            ],
+        ),
         (
             "<div id=mc style='column-count:2;column-gap:0;column-fill:auto;width:300px;height:100px;border:10px solid purple'><div id=a style='height:20px;background:blue;'></div><div id=b style='height:20px;background:blue;break-before:page'></div></div>",
             &[

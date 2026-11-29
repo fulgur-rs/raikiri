@@ -3726,13 +3726,16 @@ pub(super) fn layout(
             }
         }
         // A flex container's forced breaks were read with its items; those
-        // of any other box are its own.
+        // of any other box are its own. A break before the first item has
+        // nothing to break from, so it neither breaks nor makes the columns
+        // balance.
         let (before, after) = match breaks {
             Some(breaks) => (breaks.before, breaks.after),
             None => forced_column_breaks(tree, child),
         };
+        let leading = first == 0;
         if let Some(first) = items.get_mut(first) {
-            first.break_before |= break_after || before;
+            first.break_before |= break_after || (before && !leading);
             break_after = false;
         }
         break_after |= after;
