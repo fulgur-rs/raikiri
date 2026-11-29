@@ -12247,8 +12247,9 @@ pub(super) fn takes_forced_break(
 }
 
 /// Whether `node_id` lies in the flow of a float that pagination breaks
-/// through: each box between the two stacks its children in block flow or
-/// lays them out as flex or grid items, none of them is monolithic, and no
+/// through: each box between the two stacks its children in block flow,
+/// lays them out as flex or grid items, or is a part of a table (the table,
+/// a row group, a row, a cell or a caption), none of them is monolithic, and no
 /// monolithic box holds the float. A break forced there splits the float,
 /// and what follows the break inside it goes on to the next page, while the
 /// flow beside and after the float stays where it is (Chromium). An
@@ -12264,7 +12265,15 @@ fn in_float_block_flow(
         breaks_through_block_flow(document, cascade, id)
             || (matches!(
                 document.nodes[id].display(),
-                DisplayValue::Flex | DisplayValue::Grid
+                DisplayValue::Flex
+                    | DisplayValue::Grid
+                    | DisplayValue::Table
+                    | DisplayValue::TableRowGroup
+                    | DisplayValue::TableHeaderGroup
+                    | DisplayValue::TableFooterGroup
+                    | DisplayValue::TableRow
+                    | DisplayValue::TableCell
+                    | DisplayValue::TableCaption
             ) && !is_monolithic_for_pagination_with_transposed_axes(
                 document, cascade, id, transposed,
             ))
@@ -17336,7 +17345,18 @@ pub(super) fn cell_flow_inline(
         });
     if !in_view
         || document.nodes[cell].size_containment.height
-        || !placed_in_block_flow(document, cascade, table, body_id)
+        || !placed_in_flow_or_floats_to_body(
+            document,
+            cascade,
+            table,
+            body_id,
+            FlowPassage {
+                sole_items: false,
+                clips: false,
+                floats: true,
+                paragraphs: true,
+            },
+        )
     {
         return None;
     }
@@ -21625,6 +21645,26 @@ fn move_box_for_transition(
         moved_in_bounded_ancestor = shift_block_flow_after(
             document, cascade, holder, body_id, node_delta, shifts, flow_page,
         );
+    } else if !forced_transition
+        && nested_block
+        && candidate.context.is_table_row()
+        && candidate.context.is_float_descendant()
+        && !candidate.context.is_out_of_flow_descendant()
+    {
+        // A row of a table in a float that a page end moves grows the float,
+        // as the lines a page end moves there do: the flow beside and after
+        // the float stays where it is, and only the boxes that clear the
+        // float follow it.
+        moved_in_bounded_ancestor = grow_ancestors_for_line_move(
+            document,
+            cascade,
+            holder,
+            node_delta,
+            body_id,
+            shifts,
+            flow_page,
+            &followed_ifc_boxes,
+        );
     } else if (page_overflow || (forced_transition && direct_body)) && moves_in_flow_down {
         moved_in_bounded_ancestor = grow_ancestors_for_shift(
             document,
@@ -21635,6 +21675,19 @@ fn move_box_for_transition(
             shifts,
             flow_page,
             &followed_ifc_boxes,
+        );
+    } else if forced_transition
+        && nested_block
+        && moves_reach_cell_row(document, holder)
+        && break_scope(document, cascade, node_id)
+            .filter(|&scope| is_side_float(document, cascade, scope))
+            .is_some_and(|scope| table_in_float_block_flow(document, cascade, holder, scope))
+    {
+        // A break forced in a table cell inside a float grows the cell's row,
+        // and the cells beside it keep their places, as in the flow; the walk
+        // ends at the float, which grows (see `shift_flow_after`).
+        moved_in_bounded_ancestor = shift_block_flow_after(
+            document, cascade, holder, body_id, node_delta, shifts, flow_page,
         );
     } else if forced_transition
         && nested_block
@@ -24147,7 +24200,28 @@ impl FloatShifts {
         if !candidate.context.is_float_descendant() {
             return;
         }
-        self.record_floats_around(document, cascade, body_id, block_id, amount);
+        self.record_floats_around(document, cascade, body_id, block_id, amount, None);
+    }
+
+    /// [`Self::record_grown_floats`] for content that moved in a table cell:
+    /// the growth it gave the boxes up to the float is still held in
+    /// `pending`, outside the boxes' stored heights, so the float's bottom
+    /// takes it from there.
+    #[allow(clippy::too_many_arguments)]
+    fn record_floats_grown_in_cell(
+        &mut self,
+        document: &super::context::LayoutSession<'_>,
+        cascade: &CascadeResult,
+        body_id: usize,
+        candidate: &PageCandidate,
+        block_id: usize,
+        amount: f32,
+        pending: &SubtreeShifts,
+    ) {
+        if !candidate.context.is_float_descendant() {
+            return;
+        }
+        self.record_floats_around(document, cascade, body_id, block_id, amount, Some(pending));
     }
 
     /// Records the floats around the paragraph `block_id`, or that it is,
@@ -24159,13 +24233,19 @@ impl FloatShifts {
         body_id: usize,
         block_id: usize,
         amount: f32,
+        pending: Option<&SubtreeShifts>,
     ) {
         if amount <= 0.0 {
             return;
         }
         let mut node = Some(block_id);
         while let Some(id) = node.filter(|&id| id != body_id) {
-            if let Some(side) = float_side_index(cascade.computed[id].float)
+            // An anonymous box, such as the cell of a table's loose text, has
+            // no computed style and is no float.
+            if let Some(side) = cascade
+                .computed
+                .get(id)
+                .and_then(|computed| float_side_index(computed.float))
                 && is_floating_box_for_pagination(document, cascade, id)
             {
                 let layout = &document.nodes[id].layout;
@@ -24173,12 +24253,13 @@ impl FloatShifts {
                 // relative offsets of the float and its ancestors.
                 let top = current_abs_y(document, id)
                     - accumulated_relative_offset_y(document, cascade, body_id, id);
+                let held = pending.map_or(0.0, |pending| pending.box_growth(id));
                 let mut edge = float_margin_edge(
                     document,
                     id,
                     side,
                     top,
-                    layout.size.height,
+                    layout.size.height + held,
                     layout.margin.top,
                 );
                 let context = float_context_root(document, cascade, id, body_id);
@@ -24804,7 +24885,26 @@ fn shift_flow_after(
         // An absolutely positioned box is out of the flow: a break inside it
         // moves what follows inside it, and the flow past it gives the shift
         // back (Chromium).
-        if child != node_id && is_out_of_flow_positioned(document, child) {
+        // A float grows with what moved inside it, and the flow beside it
+        // stays: only what clears it follows (see
+        // `FloatShifts::record_floats_around`). The anonymous cell of a
+        // floated table's loose text stands for the table here. A float in a
+        // table cell grows the cell's row instead, which the walk goes on to.
+        let floated = |id: usize| {
+            (is_floating_box_for_pagination(document, cascade, id)
+                || (document.nodes.is_anonymous_cell(id)
+                    && document.parent_of(id).is_some_and(|table| {
+                        is_floating_box_for_pagination(document, cascade, table)
+                    })))
+                && !moves_reach_cell_row(document, id)
+        };
+        if child != node_id && (is_out_of_flow_positioned(document, child) || floated(child)) {
+            // The floated table of an anonymous cell grows with it.
+            if document.nodes.is_anonymous_cell(child)
+                && let Some(table) = document.parent_of(child)
+            {
+                shifts.grow_box(table, flow_delta);
+            }
             shifts.bounded.push((child, flow_delta, flow_page));
             bounded = true;
             break;
@@ -25082,6 +25182,47 @@ fn shift_rows_after(
         }
         up = parent;
     }
+}
+
+/// Whether the side float `scope` (see [`is_side_float`]) stacks the table
+/// around the cell holding `node_id` in its block flow: every box from the
+/// table up to the float, the float too, lays its children out in plain
+/// block flow, or the float is the table. A cell's row then grows inside the
+/// float as in the page flow (see [`shift_flow_after`]).
+fn table_in_float_block_flow(
+    document: &Document,
+    cascade: &CascadeResult,
+    node_id: usize,
+    scope: usize,
+) -> bool {
+    // The cell lies inside the float, and so does its table unless the float
+    // is the table; an inline table stays out of the float's block flow.
+    let Some(table) = document
+        .inclusive_ancestors(node_id)
+        .take_while(|&id| id != scope)
+        .find(|&id| document.nodes[id].display() == DisplayValue::TableCell)
+        .and_then(|cell| {
+            document.layout_ancestors(cell).find(|&id| {
+                id == scope
+                    || matches!(
+                        document.nodes[id].display(),
+                        DisplayValue::Table | DisplayValue::InlineTable
+                    )
+            })
+        })
+        .filter(|&table| document.nodes[table].display() != DisplayValue::InlineTable)
+    else {
+        return false;
+    };
+    table == scope
+        || document
+            .layout_ancestors(table)
+            .take_while(|&id| id != scope)
+            .chain(std::iter::once(scope))
+            .all(|id| {
+                document.nodes[id].display() == DisplayValue::Contents
+                    || breaks_through_block_flow(document, cascade, id)
+            })
 }
 
 /// Whether a box or text moved down from `node_id` reaches the row of a
