@@ -14,7 +14,9 @@
 //! column end cuts a block with nothing in it but its own block size, and the
 //! rest of it goes on in the next column. It breaks a plain block that holds
 //! only lines between them, with the borders and padding above and below the
-//! lines going with the first and the last; any other block moves whole.
+//! lines going with the first and the last, and between the lines of the
+//! blocks of a plain block that holds only such blocks, as Chromium does; any
+//! other block moves whole.
 
 use super::*;
 use crate::fragment::MulticolGroup;
@@ -79,8 +81,10 @@ pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, root: &IfcRoot) {
         if lineless::slices_among_lines(tree, box_.node) {
             tree.fragment_tree.retire_previous_roots(box_.node);
         } else if lineless::splits_between_lines(tree, box_.node) {
-            tree.fragment_tree.retire_previous_roots(box_.node);
-            forget_columns(tree, box_.node);
+            for node in std::iter::once(box_.node).chain(blocks_of_lines_within(tree, box_.node)) {
+                tree.fragment_tree.retire_previous_roots(node);
+                forget_columns(tree, node);
+            }
         }
     }
 }
@@ -91,21 +95,94 @@ pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, root: &IfcRoot) {
 /// them, and that does not keep itself whole by other means than avoiding
 /// breaks inside it. `None` for any other block.
 fn lines_between_breaks<'a>(tree: &'a LayoutSession<'_>, node: usize) -> Option<&'a IfcLines> {
-    let own = &tree.nodes[node];
-    let root = own.ifc.as_ref()?;
-    let lines = root.lines.as_ref()?;
-    (lineless::splits_between_lines(tree, node)
-        && root.boxes.is_empty()
-        && root.generated_blocks.is_empty()
-        && lines.block_line_starts.is_empty()
-        && !lines.lines.is_empty())
-    .then_some(lines)
+    let lines = tree.nodes[node].ifc.as_ref()?.lines.as_ref()?;
+    (holds_only_lines(tree, node) && lines.block_line_starts.is_empty() && !lines.lines.is_empty())
+        .then_some(lines)
+}
+
+/// Whether `node` is a plain block whose content is lines with no box among
+/// them, which a column end may break between once they are laid out (see
+/// [`lines_between_breaks`]).
+fn holds_only_lines(tree: &LayoutSession<'_>, node: usize) -> bool {
+    tree.nodes[node]
+        .ifc
+        .as_ref()
+        .is_some_and(|root| root.boxes.is_empty() && root.generated_blocks.is_empty())
+        && lineless::splits_between_lines(tree, node)
 }
 
 /// Whether a column end may break between the lines of the block `node`
-/// of a paragraph placed in columns: one that holds lines.
+/// of a paragraph placed in columns: one that holds lines, or only blocks
+/// that a column end may break between the lines of (see [`nested_blocks`]).
 pub(crate) fn breaks_between_lines(tree: &LayoutSession<'_>, node: usize) -> bool {
     tree.nodes[node].ifc.is_some() && lineless::splits_between_lines(tree, node)
+        || nested_blocks(tree, node).is_some()
+}
+
+/// How deep the blocks that [`nested_blocks`] looks through may nest, so that
+/// a deep tree of them keeps the check cheap.
+const MAX_NESTED_DEPTH: usize = 8;
+
+/// The blocks of `node`, a block among the lines of a paragraph that a column
+/// end may break inside between the lines of the blocks it holds, as in
+/// Chromium: a plain block that paints nothing of its own and has no border
+/// or padding above or below its blocks, whose height follows them, and that
+/// holds nothing but blocks of lines (see [`lines_between_breaks`]) or blocks
+/// like itself, which a layout of it lays out in full. `None` for any other
+/// block. The margins between its blocks
+/// are cut where a column ends between them, as any margins at a break are
+/// (CSS Fragmentation 3, 5.2).
+fn nested_blocks(tree: &LayoutSession<'_>, node: usize) -> Option<Vec<usize>> {
+    nested_blocks_at(tree, node, 0)
+}
+
+/// [`nested_blocks`] for a block `depth` levels below the paragraph's own.
+fn nested_blocks_at(tree: &LayoutSession<'_>, node: usize, depth: usize) -> Option<Vec<usize>> {
+    let own = &tree.nodes[node];
+    if depth >= MAX_NESTED_DEPTH
+        || own.ifc.is_some()
+        || !lineless::splits_between_lines(tree, node)
+        || lineless::avoids_column_breaks_inside(tree, node)
+        || paragraph_group::paints_pieces(tree, node)
+        || lineless::has_block_edge_decorations(&style_of(tree, node))
+    {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    for child in flow_children(tree, node) {
+        let child_node = &tree.nodes[child];
+        if !child_node.is_in_document() || child_node.is_display_none() {
+            continue;
+        }
+        if let NodeData::Text(text) = &child_node.data
+            && text.text_content.trim().is_empty()
+        {
+            continue;
+        }
+        // Each block stands in the border box of `node`.
+        if tree.taffy_parent_of(child) != Some(node)
+            || !holds_only_lines(tree, child) && nested_blocks_at(tree, child, depth + 1).is_none()
+        {
+            return None;
+        }
+        blocks.push(child);
+    }
+    (!blocks.is_empty()).then_some(blocks)
+}
+
+/// The blocks of lines inside `node`, at any depth, when it is a block that
+/// [`nested_blocks`] looks through; none otherwise.
+fn blocks_of_lines_within(tree: &LayoutSession<'_>, node: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut pending = nested_blocks(tree, node).unwrap_or_default();
+    while let Some(block) = pending.pop() {
+        if holds_only_lines(tree, block) {
+            found.push(block);
+        } else {
+            pending.extend(nested_blocks(tree, block).unwrap_or_default());
+        }
+    }
+    found
 }
 
 /// Whether the block `node` of a paragraph is a column spanner, which the
@@ -232,10 +309,15 @@ pub(crate) fn arrange(
                 let last = columns_last_baseline(lines, &columns);
                 (columns, height, occupied, baseline, last)
             } else {
-                let (units, origin, end) = units_of(tree, lines, start..stop, &blocks);
+                let Units {
+                    units,
+                    origin,
+                    end,
+                    nests,
+                } = units_of(tree, lines, start..stop, &blocks);
                 let placed = place_units(&units, origin, end, group, y);
                 if perform {
-                    move_blocks(tree, &units, &placed, group);
+                    move_blocks(tree, &units, &nests, &placed, group);
                 }
                 let baseline = units_first_baseline(lines, &units, &placed, &blocks);
                 let last = units_last_baseline(lines, &units, &placed, &blocks);
@@ -369,70 +451,40 @@ fn block_box(lines: &IfcLines, index: usize, node: usize) -> BlockBox {
 /// block comes with the index of the first line after it and its index among
 /// the blocks of the paragraph. A block that starts the group keeps the
 /// margins above it in the first column, which no break precedes, so the
-/// group starts where the content before it ends: the offset that comes
-/// second. Last comes the offset where the content of the group ends, below
-/// the margins of a block that ends it.
+/// group starts where the content before it ends: the `origin`. The `end` is
+/// the offset where the content of the group ends, below the margins of a
+/// block that ends it. A block that holds blocks of lines has no unit of its
+/// own, but a nest that its blocks' units stand in.
 fn units_of(
     tree: &LayoutSession<'_>,
     lines: &IfcLines,
     range: std::ops::Range<usize>,
     blocks: &[(usize, usize, usize)],
-) -> (Vec<(Unit, f32, f32)>, f32, f32) {
+) -> Units {
     let mut units = Vec::with_capacity(range.len() + blocks.len());
     let mut end = 0.0;
     let mut origin = None;
     let mut pending = blocks.iter().peekable();
+    let mut nests = Vec::new();
     let mut push_blocks_before = |line: usize,
                                   units: &mut Vec<(Unit, f32, f32)>,
+                                  nests: &mut Vec<Nest>,
                                   origin: &mut Option<f32>,
                                   end: &mut f32| {
         while let Some(&(node, _, index)) = pending.next_if(|&&(_, after, _)| after <= line) {
             let block = block_box(lines, index, node);
             origin.get_or_insert(block.start);
             if let Some(inner) = lines_between_breaks(tree, node) {
-                let count = inner.lines.len();
-                // The border and padding above the lines and below them stand
-                // apart from the lines.
-                let layout = &tree.nodes[node].layout;
-                let content_top = block.top + layout.border.top + layout.padding.top;
-                let avoid = lineless::avoids_column_breaks_inside(tree, node);
-                if content_top > block.top {
-                    let edge = Unit::Edge {
-                        node,
-                        top: true,
-                        avoid,
-                    };
-                    units.push((edge, block.top, content_top));
-                }
-                let mut content_bottom = content_top;
-                for (line, entry) in inner.lines.iter().enumerate() {
-                    let top = content_top + entry.block_offset();
-                    let bottom = top + entry.block_size();
-                    // The last line ends the content box.
-                    content_bottom = if line + 1 == count {
-                        bottom.max(block.bottom - layout.border.bottom - layout.padding.bottom)
-                    } else {
-                        bottom
-                    };
-                    let unit = Unit::Inner {
-                        node,
-                        line,
-                        offset: entry.block_offset(),
-                        avoid,
-                        baseline: entry.baseline(shodo::geometry::BaselineKind::Alphabetic),
-                        orphans: tree.nodes[node].paragraph_orphans,
-                        widows: tree.nodes[node].paragraph_widows,
-                    };
-                    units.push((unit, top, content_bottom));
-                }
-                if block.bottom > content_bottom {
-                    let edge = Unit::Edge {
-                        node,
-                        top: false,
-                        avoid,
-                    };
-                    units.push((edge, content_bottom, block.bottom));
-                }
+                push_lines(tree, node, inner, (block.top, block.bottom), units);
+                *end = block.end;
+                continue;
+            }
+            if nested_blocks(tree, node).is_some()
+                && blocks_of_lines_within(tree, node)
+                    .into_iter()
+                    .all(|block| lines_between_breaks(tree, block).is_some())
+            {
+                push_nested(tree, node, None, block.top, units, nests);
                 *end = block.end;
                 continue;
             }
@@ -446,14 +498,132 @@ fn units_of(
         }
     };
     for index in range.clone() {
-        push_blocks_before(index, &mut units, &mut origin, &mut end);
+        push_blocks_before(index, &mut units, &mut nests, &mut origin, &mut end);
         let line = &lines.lines[index];
         origin.get_or_insert(line.block_offset());
         end = line.block_offset() + line.block_size();
         units.push((Unit::Line(index), line.block_offset(), end));
     }
-    push_blocks_before(usize::MAX, &mut units, &mut origin, &mut end);
-    (units, origin.unwrap_or(0.0), end)
+    push_blocks_before(usize::MAX, &mut units, &mut nests, &mut origin, &mut end);
+    Units {
+        units,
+        origin: origin.unwrap_or(0.0),
+        end,
+        nests,
+    }
+}
+
+/// A block that [`nested_blocks`] looks through, among the units of a group:
+/// the block, the one of them it stands in, if any, the index of its first
+/// unit, and its blocks of lines, whose units follow.
+struct Nest {
+    node: usize,
+    parent: Option<usize>,
+    first: usize,
+    blocks_of_lines: Vec<usize>,
+}
+
+/// The units of a group, as [`units_of`] gives them.
+struct Units {
+    units: Vec<(Unit, f32, f32)>,
+    origin: f32,
+    end: f32,
+    nests: Vec<Nest>,
+}
+
+/// Push the units of `node`, a block that holds nothing but the lines
+/// `inner`, whose border box spans `(top, bottom)` in the content box of the
+/// container: the border and padding above its lines, each line, and the
+/// border and padding below them.
+fn push_lines(
+    tree: &LayoutSession<'_>,
+    node: usize,
+    inner: &IfcLines,
+    (top, bottom): (f32, f32),
+    units: &mut Vec<(Unit, f32, f32)>,
+) {
+    let count = inner.lines.len();
+    // The border and padding above the lines and below them stand apart
+    // from the lines.
+    let layout = &tree.nodes[node].layout;
+    let content_top = top + layout.border.top + layout.padding.top;
+    let avoid = lineless::avoids_column_breaks_inside(tree, node);
+    if content_top > top {
+        let edge = Unit::Edge {
+            node,
+            top: true,
+            avoid,
+        };
+        units.push((edge, top, content_top));
+    }
+    let mut content_bottom = content_top;
+    for (line, entry) in inner.lines.iter().enumerate() {
+        let line_top = content_top + entry.block_offset();
+        let line_bottom = line_top + entry.block_size();
+        // The last line ends the content box.
+        content_bottom = if line + 1 == count {
+            line_bottom.max(bottom - layout.border.bottom - layout.padding.bottom)
+        } else {
+            line_bottom
+        };
+        let unit = Unit::Inner {
+            node,
+            line,
+            offset: entry.block_offset(),
+            avoid,
+            baseline: entry.baseline(shodo::geometry::BaselineKind::Alphabetic),
+            orphans: tree.nodes[node].paragraph_orphans,
+            widows: tree.nodes[node].paragraph_widows,
+        };
+        units.push((unit, line_top, content_bottom));
+    }
+    if bottom > content_bottom {
+        let edge = Unit::Edge {
+            node,
+            top: false,
+            avoid,
+        };
+        units.push((edge, content_bottom, bottom));
+    }
+}
+
+/// Push the units of the blocks of `node`, a block that [`nested_blocks`]
+/// looks through, whose border box starts at `top` in the content box of the
+/// container and that stands in the block `parent` of the same kind, if any.
+/// Its own units are those of its blocks, each at the offset of its border box
+/// in that of `node`.
+fn push_nested(
+    tree: &LayoutSession<'_>,
+    node: usize,
+    parent: Option<usize>,
+    top: f32,
+    units: &mut Vec<(Unit, f32, f32)>,
+    nests: &mut Vec<Nest>,
+) {
+    let at = nests.len();
+    nests.push(Nest {
+        node,
+        parent,
+        first: units.len(),
+        blocks_of_lines: Vec::new(),
+    });
+    for block in nested_blocks(tree, node).unwrap_or_default() {
+        let layout = &tree.nodes[block].layout;
+        let block_top = top + layout.location.y;
+        // The caller checked that each block of lines has its lines.
+        if let Some(inner) = lines_between_breaks(tree, block) {
+            push_lines(
+                tree,
+                block,
+                inner,
+                (block_top, block_top + layout.size.height),
+                units,
+            );
+            nests[at].blocks_of_lines.push(block);
+        } else {
+            push_nested(tree, block, Some(node), block_top, units, nests);
+        }
+    }
 }
 
 /// The last baseline of `units` once `placed` in columns, measured like
@@ -979,6 +1149,7 @@ fn keep_lines_together(
 fn move_blocks(
     tree: &mut LayoutSession<'_>,
     units: &[(Unit, f32, f32)],
+    nests: &[Nest],
     placed: &PlacedUnits,
     context: FragmentationContext,
 ) {
@@ -1000,6 +1171,46 @@ fn move_blocks(
         }
     }
     let _ = move_line_blocks(tree, units, placed, context);
+    move_nests(tree, nests, placed, context);
+}
+
+/// Move each block of `nests` to the column of its first unit, where it
+/// stands whole, as it paints nothing of its own. [`move_line_blocks`] moved
+/// the blocks of lines inside it as if they stood in the container, so each
+/// goes back by what moved the block that holds it, which it stands in.
+fn move_nests(
+    tree: &mut LayoutSession<'_>,
+    nests: &[Nest],
+    placed: &PlacedUnits,
+    context: FragmentationContext,
+) {
+    let shift = |nest: &Nest| {
+        placed
+            .columns
+            .get(nest.first)
+            .map_or((0.0, 0.0), |&(column, dy)| {
+                (context.column_offset_x(column), dy)
+            })
+    };
+    let shifts: std::collections::HashMap<usize, (f32, f32)> =
+        nests.iter().map(|nest| (nest.node, shift(nest))).collect();
+    for nest in nests {
+        let (x, y) = shifts[&nest.node];
+        let (parent_x, parent_y) = nest
+            .parent
+            .and_then(|parent| shifts.get(&parent).copied())
+            .unwrap_or((0.0, 0.0));
+        let mut layout = tree.nodes[nest.node].layout;
+        layout.location.x += x - parent_x;
+        layout.location.y += y - parent_y;
+        tree.set_unrounded_layout(NodeId::from(nest.node), &layout);
+        for &block in &nest.blocks_of_lines {
+            let mut layout = tree.nodes[block].layout;
+            layout.location.x -= x;
+            layout.location.y -= y;
+            tree.set_unrounded_layout(NodeId::from(block), &layout);
+        }
+    }
 }
 
 /// Move each block that holds only lines to the column of its first unit, the
