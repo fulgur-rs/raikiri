@@ -12052,3 +12052,51 @@ fn the_borders_and_paddings_of_blocks_among_lines_keep_to_the_content_next_to_th
     assert_eq!(rect_in(&doc, container, boxes[0]), (60.0, 0.0, 40.0, 52.0));
     assert_eq!(rect_in(&doc, container, block), (60.0, 6.0, 40.0, 40.0));
 }
+
+#[test]
+fn a_block_among_lines_ends_its_piece_with_its_content_before_its_border_alone_in_a_column() {
+    // In 24px columns, a block with a 6px border below a block of one line
+    // starts the second column after a line of the paragraph, and its
+    // border, which does not fit there, goes alone to the third: the piece in
+    // the second column ends with the line. Values match Chromium.
+    let css = "width:160px;column-count:3;height:24px;column-fill:auto";
+    let (mut doc, container, boxes) = column_container(
+        css,
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;border-bottom:6px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 1, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(1, 60.0, 0.0, 40.0, 20.0), (2, 120.0, 0.0, 40.0, 6.0)]
+    );
+    assert_eq!(rect_in(&doc, container, block), (60.0, 0.0, 40.0, 20.0));
+    // With two lines and 6px of padding below them, the second line takes
+    // the third column, and the padding the fourth, past the container.
+    let (mut doc, container, boxes) = column_container(
+        css,
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;padding-bottom:6px"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 2, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [
+            (1, 60.0, 0.0, 40.0, 24.0),
+            (2, 120.0, 0.0, 40.0, 20.0),
+            (3, 180.0, 0.0, 40.0, 6.0)
+        ]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(1, 60.0, 0.0, 40.0, 24.0), (2, 120.0, 0.0, 40.0, 20.0)]
+    );
+}

@@ -1270,14 +1270,17 @@ fn spans_columns(nest: &Nest, placed: &PlacedUnits) -> bool {
 /// The pieces of `nest`, a block that `placed` puts in more than one column
 /// with what it holds: one in each column that holds a unit of it, from the
 /// top of the block, or of the column, to the end of the column, and in its
-/// last column to the end of the block, as in Chromium.
+/// last column to the end of the block, as in Chromium. A piece followed only
+/// by the borders and padding below the blocks ends with its content.
 fn nest_pieces(nest: &Nest, units: &[(Unit, f32, f32)], placed: &PlacedUnits) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
-    for (&(_, top, _), &(column, dy)) in units[nest.first..nest.end]
+    let mut content_end = 0.0f32;
+    for (&(unit, top, bottom), &(column, dy)) in units[nest.first..nest.end]
         .iter()
         .zip(&placed.columns[nest.first..nest.end])
     {
         if pieces.last().is_some_and(|piece| piece.0 == column) {
+            content_end = bottom + dy;
             continue;
         }
         let start = if pieces.is_empty() {
@@ -1285,10 +1288,20 @@ fn nest_pieces(nest: &Nest, units: &[(Unit, f32, f32)], placed: &PlacedUnits) ->
         } else {
             top + dy
         };
+        let edge_only = matches!(
+            unit,
+            Unit::Edge { top: false, .. } | Unit::NestEdge { top: false, .. }
+        );
         if let Some(piece) = pieces.last_mut() {
-            piece.2 = placed.column_end - piece.1;
+            let end = if edge_only {
+                content_end
+            } else {
+                placed.column_end
+            };
+            piece.2 = end - piece.1;
         }
         pieces.push((column, start, 0.0));
+        content_end = bottom + dy;
     }
     if let (Some(piece), Some(&(_, dy))) = (pieces.last_mut(), placed.columns[..nest.end].last()) {
         piece.2 = nest.top + nest.height + dy - piece.1;
