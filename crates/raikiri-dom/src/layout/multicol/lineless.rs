@@ -1134,6 +1134,38 @@ fn is_sliced_formatting_container(tree: &LayoutSession<'_>, id: usize) -> bool {
     )
 }
 
+/// Whether `child`, a flex or grid container of block size `height`, is
+/// one that a column end may cut wherever it falls, like a box with nothing
+/// inside it, its pieces the whole box moved up and clipped to each column:
+/// one the stream would slice whole (see [`sliceable_flex_container`]), with
+/// no forced break around or inside it, no box in it that a break moves
+/// (see [`monolithic::Shape`]), nothing reaching past its block end, and no
+/// positioned box in it, whose pieces the stream places apart from those of
+/// the container. A table is left whole, as its header and footer groups
+/// would repeat in each piece.
+pub(super) fn slices_like_empty_box(tree: &LayoutSession<'_>, child: usize, height: f32) -> bool {
+    matches!(
+        layout_node(tree, child).display(),
+        DisplayValue::Flex | DisplayValue::Grid
+    ) && sliceable_flex_container(tree, child, Some(height), false).is_some()
+        && matches!(monolithic::Shape::build(tree, child), Ok(None))
+        && {
+            let breaks = flex_breaks(tree, child, height);
+            !breaks.before && !breaks.after && breaks.parts.is_empty()
+        }
+        && holds_no_positioned_box(tree, child)
+}
+
+/// Whether no box inside `id` is positioned.
+fn holds_no_positioned_box(tree: &LayoutSession<'_>, id: usize) -> bool {
+    flow_children(tree, id).into_iter().all(|held| {
+        let node = layout_node(tree, held);
+        !node.is_in_document()
+            || node.is_display_none()
+            || node.layout_position() == Position::Static && holds_no_positioned_box(tree, held)
+    })
+}
+
 /// Whether `display` is that of a table or of a box inside one.
 fn is_table_part(display: DisplayValue) -> bool {
     matches!(
