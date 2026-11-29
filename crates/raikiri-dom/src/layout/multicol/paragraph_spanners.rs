@@ -15,8 +15,8 @@
 //! rest of it goes on in the next column. It breaks a plain block that holds
 //! only lines between them, with the borders and padding above and below the
 //! lines going with the first and the last, and between the lines of the
-//! blocks of a plain block that holds only such blocks, as Chromium does; any
-//! other block moves whole.
+//! blocks of a plain block that holds only such blocks, which paints a piece
+//! in each column it reaches, as Chromium does; any other block moves whole.
 
 use super::*;
 use crate::fragment::MulticolGroup;
@@ -125,13 +125,13 @@ const MAX_NESTED_DEPTH: usize = 8;
 
 /// The blocks of `node`, a block among the lines of a paragraph that a column
 /// end may break inside between the lines of the blocks it holds, as in
-/// Chromium: a plain block that paints nothing of its own and has no border
-/// or padding above or below its blocks, whose height follows them, and that
-/// holds nothing but blocks of lines (see [`lines_between_breaks`]) or blocks
-/// like itself, which a layout of it lays out in full. `None` for any other
-/// block. The margins between its blocks
-/// are cut where a column ends between them, as any margins at a break are
-/// (CSS Fragmentation 3, 5.2).
+/// Chromium: a plain block with no border or padding above or below its
+/// blocks, whose height follows them, and that holds nothing but blocks of
+/// lines (see [`lines_between_breaks`]) or blocks like itself, which a layout
+/// of it lays out in full. `None` for any other block. The margins between
+/// its blocks are cut where a column ends between them, as any margins at a
+/// break are (CSS Fragmentation 3, 5.2). Where it reaches more than one
+/// column, it paints a piece in each (see [`record_nests`]).
 fn nested_blocks(tree: &LayoutSession<'_>, node: usize) -> Option<Vec<usize>> {
     nested_blocks_at(tree, node, 0)
 }
@@ -143,7 +143,6 @@ fn nested_blocks_at(tree: &LayoutSession<'_>, node: usize, depth: usize) -> Opti
         || own.ifc.is_some()
         || !lineless::splits_between_lines(tree, node)
         || lineless::avoids_column_breaks_inside(tree, node)
-        || paragraph_group::paints_pieces(tree, node)
         || lineless::has_block_edge_decorations(&style_of(tree, node))
     {
         return None;
@@ -518,13 +517,37 @@ fn units_of(
 }
 
 /// A block that [`nested_blocks`] looks through, among the units of a group:
-/// the block, the one of them it stands in, if any, the index of its first
-/// unit, and its blocks of lines, whose units follow.
+/// the block, the one of them it stands in, if any, the range of its units,
+/// where its border box stands, and its blocks of lines, whose units are among
+/// its own.
 struct Nest {
     node: usize,
     parent: Option<usize>,
     first: usize,
-    blocks_of_lines: Vec<usize>,
+    end: usize,
+    /// The offsets of its border box from the content box of the container,
+    /// where the flow puts it, and its block size.
+    top: f32,
+    height: f32,
+    place: InParent,
+    blocks_of_lines: Vec<(usize, InParent)>,
+}
+
+/// Where a block stands in the border box of the block that holds it, apart
+/// from the flow: its inline offset, and its relative block offset.
+#[derive(Clone, Copy)]
+struct InParent {
+    x: f32,
+    relative_y: f32,
+}
+
+impl InParent {
+    fn of(tree: &LayoutSession<'_>, node: usize) -> Self {
+        Self {
+            x: tree.nodes[node].layout.location.x,
+            relative_y: relative_offset_y(tree, node),
+        }
+    }
 }
 
 /// The units of a group, as [`units_of`] gives them.
@@ -619,13 +642,18 @@ fn push_nested(
         node,
         parent,
         first: units.len(),
+        end: units.len(),
+        top,
+        height: tree.nodes[node].layout.size.height,
+        place: InParent::of(tree, node),
         blocks_of_lines: Vec::new(),
     });
     for block in nested_blocks(tree, node).unwrap_or_default() {
         let layout = &tree.nodes[block].layout;
+        let place = InParent::of(tree, block);
         // The block stands where the flow puts it, which its relative
         // offset, part of its location, does not move.
-        let block_top = top + layout.location.y - relative_offset_y(tree, block);
+        let block_top = top + layout.location.y - place.relative_y;
         // The caller checked that each block of lines has its lines.
         if let Some(inner) = lines_between_breaks(tree, block) {
             push_lines(
@@ -635,11 +663,12 @@ fn push_nested(
                 (block_top, block_top + layout.size.height),
                 units,
             );
-            nests[at].blocks_of_lines.push(block);
+            nests[at].blocks_of_lines.push((block, place));
         } else {
             push_nested(tree, block, Some(node), block_top, units, nests);
         }
     }
+    nests[at].end = units.len();
 }
 
 /// The last baseline of `units` once `placed` in columns, measured like
@@ -1183,15 +1212,124 @@ fn move_blocks(
     }
     for (index, pieces) in &placed.pieces {
         if let Some(node) = units[*index].0.block() {
-            let _ = record_pieces(tree, node, pieces, &[], context);
+            let _ = record_pieces(tree, node, pieces, &[], None, context);
         }
     }
-    let _ = move_line_blocks(tree, units, placed, context);
+    let held = held_blocks(nests, placed);
+    let mut line_pieces = std::collections::HashMap::new();
+    let _ = move_line_blocks(tree, units, placed, context, (&held, &mut line_pieces));
     move_nests(tree, nests, placed, context);
+    record_nests(tree, units, nests, placed, line_pieces, context);
 }
 
-/// Move each block of `nests` to the column of its first unit, where it
-/// stands whole, as it paints nothing of its own. [`move_line_blocks`] moved
+/// The blocks in each tree of `nests` that `placed` puts in more than one
+/// column: the pieces of the blocks in it each stand in a piece of the block
+/// that holds them, so that each piece of a block paints the part of what it
+/// holds that its column holds, as in Chromium.
+fn held_blocks(nests: &[Nest], placed: &PlacedUnits) -> std::collections::HashSet<usize> {
+    let mut held = std::collections::HashSet::new();
+    for (index, nest) in nests.iter().enumerate() {
+        if nest.parent.is_some() || !spans_columns(nest, placed) {
+            continue;
+        }
+        for inner in nests[index..]
+            .iter()
+            .take_while(|inner| inner.first < nest.end || inner.node == nest.node)
+        {
+            held.insert(inner.node);
+            held.extend(inner.blocks_of_lines.iter().map(|&(block, _)| block));
+        }
+    }
+    held
+}
+
+/// Whether `placed` puts the units of `nest` in more than one column.
+fn spans_columns(nest: &Nest, placed: &PlacedUnits) -> bool {
+    let columns = &placed.columns[nest.first..nest.end];
+    columns.iter().any(|&(column, _)| column != columns[0].0)
+}
+
+/// The pieces of `nest`, a block that `placed` puts in more than one column
+/// with what it holds: one in each column that holds a unit of it, from the
+/// top of the block, or of the column, to the end of the column, and in its
+/// last column to the end of the block, as in Chromium.
+fn nest_pieces(nest: &Nest, units: &[(Unit, f32, f32)], placed: &PlacedUnits) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (&(_, top, _), &(column, dy)) in units[nest.first..nest.end]
+        .iter()
+        .zip(&placed.columns[nest.first..nest.end])
+    {
+        if pieces.last().is_some_and(|piece| piece.0 == column) {
+            continue;
+        }
+        let start = if pieces.is_empty() {
+            nest.top + dy
+        } else {
+            top + dy
+        };
+        if let Some(piece) = pieces.last_mut() {
+            piece.2 = placed.column_end - piece.1;
+        }
+        pieces.push((column, start, 0.0));
+    }
+    if let (Some(piece), Some(&(_, dy))) = (pieces.last_mut(), placed.columns[..nest.end].last()) {
+        piece.2 = nest.top + nest.height + dy - piece.1;
+    }
+    pieces
+}
+
+/// Record the pieces of the blocks in each tree of `nests` that `placed`
+/// puts in more than one column, each in the piece of the block that holds
+/// it in its column, and those of their blocks of lines, `line_pieces`.
+fn record_nests(
+    tree: &mut LayoutSession<'_>,
+    units: &[(Unit, f32, f32)],
+    nests: &[Nest],
+    placed: &PlacedUnits,
+    mut line_pieces: std::collections::HashMap<usize, LinePieces>,
+    context: FragmentationContext,
+) {
+    if line_pieces.is_empty() {
+        return;
+    }
+    // The pieces of each block of the trees recorded so far, and their
+    // fragments: none for a block whose pieces the fragment tree had no room
+    // for, which paints whole, and whose blocks then record their pieces as
+    // if it were not there.
+    type Recorded = Option<(Vec<Piece>, Vec<usize>)>;
+    let mut recorded: std::collections::HashMap<usize, Recorded> = std::collections::HashMap::new();
+    for nest in nests {
+        // A tree of blocks in one column paints as one.
+        let parent = match nest.parent {
+            None if spans_columns(nest, placed) => None,
+            Some(parent) if recorded.contains_key(&parent) => recorded[&parent].as_ref(),
+            _ => continue,
+        };
+        let pieces = nest_pieces(nest, units, placed);
+        let parent = parent.map(|(pieces, records)| ParentPieces {
+            pieces,
+            records,
+            place: nest.place,
+        });
+        let records = record_pieces(tree, nest.node, &pieces, &[], parent, context);
+        let held = nest
+            .blocks_of_lines
+            .iter()
+            .filter_map(|&(block, place)| Some((line_pieces.remove(&block)?, place)));
+        for (entry, place) in held.collect::<Vec<_>>() {
+            let parent = records.as_deref().map(|records| ParentPieces {
+                pieces: &pieces,
+                records,
+                place,
+            });
+            entry.record(tree, parent, context);
+        }
+        recorded.insert(nest.node, records.map(|records| (pieces, records)));
+    }
+}
+
+/// Move each block of `nests` to the column of its first unit, where its
+/// first piece stands, if it has pieces. [`move_line_blocks`] moved
 /// the blocks of lines inside it as if they stood in the container, so each
 /// goes back by what moved the block that holds it, which it stands in.
 fn move_nests(
@@ -1211,6 +1349,11 @@ fn move_nests(
     let shifts: std::collections::HashMap<usize, (f32, f32)> =
         nests.iter().map(|nest| (nest.node, shift(nest))).collect();
     for nest in nests {
+        // The pieces an earlier layout recorded for a tree of blocks, and
+        // those of the blocks in it, no longer apply.
+        if nest.parent.is_none() {
+            tree.fragment_tree.retire_previous_roots(nest.node);
+        }
         let (x, y) = shifts[&nest.node];
         let (parent_x, parent_y) = nest
             .parent
@@ -1220,7 +1363,7 @@ fn move_nests(
         layout.location.x += x - parent_x;
         layout.location.y += y - parent_y;
         tree.set_unrounded_layout(NodeId::from(nest.node), &layout);
-        for &block in &nest.blocks_of_lines {
+        for &(block, _) in &nest.blocks_of_lines {
             let mut layout = tree.nodes[block].layout;
             layout.location.x -= x;
             layout.location.y -= y;
@@ -1237,12 +1380,19 @@ fn move_nests(
 /// in each, from the top of the block or of its first unit there to the end
 /// of the column, or, in its last column, of the block, as in Chromium. A
 /// piece followed only by the border and padding below the lines ends with
-/// its last line. `None` when the columns of `placed` run out of lines.
+/// its last line. The pieces of a block among `held`, which stands in a
+/// block whose pieces hold its own, go to `out` instead of the fragment tree,
+/// even when there is only one. `None` when the columns of `placed` run out
+/// of lines.
 fn move_line_blocks(
     tree: &mut LayoutSession<'_>,
     units: &[(Unit, f32, f32)],
     placed: &PlacedUnits,
     context: FragmentationContext,
+    (held, out): (
+        &std::collections::HashSet<usize>,
+        &mut std::collections::HashMap<usize, LinePieces>,
+    ),
 ) -> Option<()> {
     let mut runs = placed.inner.iter();
     let mut index = 0;
@@ -1302,7 +1452,7 @@ fn move_line_blocks(
             }
         }
         index = stop;
-        if pieces.len() < 2 {
+        if pieces.len() < 2 && !held.contains(&node) {
             continue;
         }
         let fragments: Vec<_> = fragments
@@ -1332,16 +1482,56 @@ fn move_line_blocks(
             line_end = run.line_end;
             painted_lines.push(run);
         }
-        // A block whose pieces the fragment tree has no room for paints
-        // whole where it stands, with its lines.
-        if record_pieces(tree, node, &pieces, &painted_lines, context).is_some()
-            && let Some(root) = tree.nodes[node].ifc.as_mut()
-        {
-            root.multicol_fragments = Some(fragments);
-            root.multicol_fragment_origins_recorded = true;
+        let block = LinePieces {
+            node,
+            pieces,
+            painted_lines,
+            fragments,
+        };
+        if held.contains(&node) {
+            out.insert(node, block);
+        } else {
+            block.record(tree, None, context);
         }
     }
     Some(())
+}
+
+/// The pieces of a block of lines, the lines each of them paints, and the
+/// columns of its lines from its content box.
+struct LinePieces {
+    node: usize,
+    pieces: Vec<Piece>,
+    painted_lines: Vec<MulticolTextFragment>,
+    fragments: Vec<MulticolTextFragment>,
+}
+
+impl LinePieces {
+    /// Record the pieces, in the pieces of the block that holds the block
+    /// when `parent` names them (see [`record_pieces`]), and give the block
+    /// its columns. A block whose pieces the fragment tree has no room for
+    /// paints whole where it stands, with its lines.
+    fn record(
+        self,
+        tree: &mut LayoutSession<'_>,
+        parent: Option<ParentPieces<'_>>,
+        context: FragmentationContext,
+    ) {
+        if record_pieces(
+            tree,
+            self.node,
+            &self.pieces,
+            &self.painted_lines,
+            parent,
+            context,
+        )
+        .is_some()
+            && let Some(root) = tree.nodes[self.node].ifc.as_mut()
+        {
+            root.multicol_fragments = Some(self.fragments);
+            root.multicol_fragment_origins_recorded = true;
+        }
+    }
 }
 
 /// Whether `unit` is a line of the block of lines `node`, or its border and
@@ -1374,8 +1564,9 @@ fn record_pieces(
     node: usize,
     pieces: &[Piece],
     lines: &[MulticolTextFragment],
+    parent: Option<ParentPieces<'_>>,
     context: FragmentationContext,
-) -> Option<()> {
+) -> Option<Vec<usize>> {
     let (first_column, first_y, _) = *pieces.first()?;
     // Without room for all its pieces, the block paints whole where it
     // stands.
@@ -1400,10 +1591,26 @@ fn record_pieces(
         layout.border.top + layout.padding.top + layout.border.bottom + layout.padding.bottom;
     let last = pieces.len() - 1;
     let mut taken = 0.0f32;
+    let mut records = Vec::with_capacity(pieces.len());
     for (index, &(column, top, height)) in pieces.iter().enumerate() {
+        // A piece stands in the piece of the block that holds it in its
+        // column, or else from the first piece, which stands where the block
+        // does.
+        let (record, x, y) = match &parent {
+            Some(parent) => {
+                let at = parent.pieces.iter().position(|piece| piece.0 == column)?;
+                let y = top - parent.pieces[at].1 + parent.place.relative_y;
+                (Some(parent.records[at]), parent.place.x, y)
+            }
+            None => (
+                None,
+                context.column_offset_x(column) - context.column_offset_x(first_column),
+                top - first_y,
+            ),
+        };
         let rect = crate::fragment::FragmentRect {
-            x: context.column_offset_x(column) - context.column_offset_x(first_column),
-            y: top - first_y,
+            x,
+            y,
             width: layout.size.width,
             height,
         };
@@ -1448,7 +1655,7 @@ fn record_pieces(
         };
         let fragment = crate::fragment::LayoutFragment {
             node_id: node,
-            parent: None,
+            parent: record,
             fragmentainer: column,
             rect: painted,
             fragmentainer_clip: clip,
@@ -1458,8 +1665,17 @@ fn record_pieces(
             line_start: lines.get(index).map(|run| run.line_start),
             line_end: lines.get(index).map(|run| run.line_end),
         };
-        tree.fragment_tree.try_push(fragment)?;
+        records.push(tree.fragment_tree.try_push(fragment)?);
         taken += height;
     }
-    Some(())
+    Some(records)
+}
+
+/// The pieces of the block that holds a block whose pieces are recorded, the
+/// fragments recorded for them, and where the block stands in it.
+#[derive(Clone, Copy)]
+struct ParentPieces<'a> {
+    pieces: &'a [Piece],
+    records: &'a [usize],
+    place: InParent,
 }
