@@ -15,8 +15,10 @@
 //! rest of it goes on in the next column. It breaks a plain block that holds
 //! only lines between them, with the borders and padding above and below the
 //! lines going with the first and the last, and between the lines of the
-//! blocks of a plain block that holds only such blocks, which paints a piece
-//! in each column it reaches, as Chromium does; any other block moves whole.
+//! blocks of a plain block that holds only such blocks, with its own borders
+//! and padding above and below them going with the content next to them,
+//! which paints a piece in each column it reaches, as Chromium does; any
+//! other block moves whole.
 
 use super::*;
 use crate::fragment::MulticolGroup;
@@ -125,13 +127,14 @@ const MAX_NESTED_DEPTH: usize = 8;
 
 /// The blocks of `node`, a block among the lines of a paragraph that a column
 /// end may break inside between the lines of the blocks it holds, as in
-/// Chromium: a plain block with no border or padding above or below its
-/// blocks, whose height follows them, and that holds nothing but blocks of
-/// lines (see [`lines_between_breaks`]) or blocks like itself, which a layout
-/// of it lays out in full. `None` for any other block. The margins between
-/// its blocks are cut where a column ends between them, as any margins at a
-/// break are (CSS Fragmentation 3, 5.2). Where it reaches more than one
-/// column, it paints a piece in each (see [`record_nests`]).
+/// Chromium: a plain block whose height follows its blocks, and that holds
+/// nothing but blocks of lines (see [`lines_between_breaks`]) or blocks like
+/// itself, which a layout of it lays out in full. `None` for any other block.
+/// The margins between its blocks are cut where a column ends between them,
+/// as any margins at a break are (CSS Fragmentation 3, 5.2), and its border
+/// and padding above and below them keep to the content next to them (see
+/// [`edge_pair`]). Where it reaches more than one column, it paints a piece
+/// in each (see [`record_nests`]), which slices its border and padding.
 fn nested_blocks(tree: &LayoutSession<'_>, node: usize) -> Option<Vec<usize>> {
     nested_blocks_at(tree, node, 0)
 }
@@ -143,7 +146,6 @@ fn nested_blocks_at(tree: &LayoutSession<'_>, node: usize, depth: usize) -> Opti
         || own.ifc.is_some()
         || !lineless::splits_between_lines(tree, node)
         || lineless::avoids_column_breaks_inside(tree, node)
-        || lineless::has_block_edge_decorations(&style_of(tree, node))
     {
         return None;
     }
@@ -407,6 +409,13 @@ enum Unit {
         top: bool,
         avoid: bool,
     },
+    /// The border and padding of a block that [`nested_blocks`] looks
+    /// through, above its blocks when `top`, or below them. Like an
+    /// [`Unit::Edge`], each keeps to the content next to it.
+    NestEdge {
+        node: usize,
+        top: bool,
+    },
 }
 
 impl Unit {
@@ -414,7 +423,7 @@ impl Unit {
     /// paragraph or of a block.
     fn block(self) -> Option<usize> {
         match self {
-            Unit::Line(_) | Unit::Inner { .. } | Unit::Edge { .. } => None,
+            Unit::Line(_) | Unit::Inner { .. } | Unit::Edge { .. } | Unit::NestEdge { .. } => None,
             Unit::Block(node) | Unit::Leaf(node, _) => Some(node),
         }
     }
@@ -650,6 +659,15 @@ fn push_nested(
         place: InParent::of(tree, node),
         blocks_of_lines: Vec::new(),
     });
+    let own = tree.nodes[node].layout;
+    let (above, below) = (
+        own.border.top + own.padding.top,
+        own.border.bottom + own.padding.bottom,
+    );
+    if above > 0.0 {
+        let edge = Unit::NestEdge { node, top: true };
+        units.push((edge, top, top + above));
+    }
     for block in nested_blocks(tree, node).unwrap_or_default() {
         let layout = &tree.nodes[block].layout;
         let place = InParent::of(tree, block);
@@ -669,6 +687,11 @@ fn push_nested(
         } else {
             push_nested(tree, block, Some(node), block_top, units, nests);
         }
+    }
+    if below > 0.0 {
+        let bottom = top + own.size.height;
+        let edge = Unit::NestEdge { node, top: false };
+        units.push((edge, bottom - below, bottom));
     }
     nests[at].end = units.len();
 }
@@ -695,7 +718,7 @@ fn units_last_baseline(
                 line.block_offset() + dy + line.baseline(shodo::geometry::BaselineKind::Alphabetic)
             }),
             Unit::Inner { baseline, .. } => Some(top + baseline + dy),
-            Unit::Edge { .. } => None,
+            Unit::Edge { .. } | Unit::NestEdge { .. } => None,
             Unit::Block(node) | Unit::Leaf(node, _) => indices
                 .get(&node)
                 .and_then(|&index| block_box(lines, index, node).last_baseline)
@@ -731,7 +754,7 @@ fn units_first_baseline(
                 line.block_offset() + dy + line.baseline(shodo::geometry::BaselineKind::Alphabetic)
             }),
             Unit::Inner { baseline, .. } => Some(top + baseline + dy),
-            Unit::Edge { .. } => None,
+            Unit::Edge { .. } | Unit::NestEdge { .. } => None,
             Unit::Block(node) | Unit::Leaf(node, _) => indices
                 .get(&node)
                 .and_then(|&index| block_box(lines, index, node).first_baseline)
@@ -1084,44 +1107,37 @@ fn column_starts(
 }
 
 /// Where a break before the unit `start`, in the column that starts at the
-/// unit `column_start`, goes once the border and padding of a block of lines
-/// keep to the line next to them: a break between the two moves before the
-/// first of them, unless that one starts the column, where no earlier break
-/// would help. As in Chromium, the `orphans` and `widows` of the block do not
-/// move the break again.
+/// unit `column_start`, goes once the border and padding of a block keep to
+/// the content next to them: a break after those above the content moves
+/// before them, and one before those below it moves before the content they
+/// follow, unless that leaves the border and padding to start the column,
+/// where no earlier break would help. As in Chromium, the `orphans` and
+/// `widows` of a block of lines do not move the break again.
 fn edge_pair(units: &[(Unit, f32, f32)], mut start: usize, column_start: usize) -> usize {
-    for _ in 0..2 {
-        let paired = match units[start].0 {
-            // The first line, after the border and padding above it.
-            Unit::Inner { line: 0, .. } => {
-                Some(with_top_edge(units, start)).filter(|&before| before < start)
-            }
-            // The border and padding below the last line.
-            Unit::Edge { top: false, .. } => start.checked_sub(1),
-            _ => None,
+    loop {
+        let before = match units[start].0 {
+            Unit::Edge { top: false, .. } | Unit::NestEdge { top: false, .. } => start - 1,
+            _ => with_top_edge(units, start),
         };
-        match paired.filter(|&before| before > column_start) {
-            Some(before) => start = before,
-            None => break,
+        if before >= start || before <= column_start {
+            return start;
         }
+        start = before;
     }
-    start
 }
 
-/// The unit `start`, or the border and padding above it when it is the first
-/// line of a block of lines that has them.
-fn with_top_edge(units: &[(Unit, f32, f32)], start: usize) -> usize {
-    match units[start].0 {
-        Unit::Inner { node, line: 0, .. } if start > 0 => match units[start - 1].0 {
-            Unit::Edge {
-                node: other,
-                top: true,
-                ..
-            } if other == node => start - 1,
-            _ => start,
-        },
-        _ => start,
+/// The unit `start`, or the first of the borders and paddings above it, of
+/// the blocks it starts, when it has any.
+fn with_top_edge(units: &[(Unit, f32, f32)], mut start: usize) -> usize {
+    while start > 0
+        && matches!(
+            units[start - 1].0,
+            Unit::Edge { top: true, .. } | Unit::NestEdge { top: true, .. }
+        )
+    {
+        start -= 1;
     }
+    start
 }
 
 /// For each of `units`, the index of the first unit of the block of lines it
@@ -1147,7 +1163,7 @@ fn line_runs(units: &[(Unit, f32, f32)]) -> Vec<Option<(usize, usize)>> {
     let run_of = |unit: Unit| match unit {
         Unit::Line(_) => Some(None),
         Unit::Inner { node, .. } => Some(Some(node)),
-        Unit::Block(_) | Unit::Leaf(..) | Unit::Edge { .. } => None,
+        Unit::Block(_) | Unit::Leaf(..) | Unit::Edge { .. } | Unit::NestEdge { .. } => None,
     };
     let mut runs = vec![None; units.len()];
     let mut index = 0;
@@ -1214,7 +1230,7 @@ fn move_blocks(
     }
     for (index, pieces) in &placed.pieces {
         if let Some(node) = units[*index].0.block() {
-            let _ = record_pieces(tree, node, pieces, &[], None, context);
+            let _ = record_pieces(tree, node, pieces, None, None, context);
         }
     }
     let held = held_blocks(nests, placed);
@@ -1254,14 +1270,17 @@ fn spans_columns(nest: &Nest, placed: &PlacedUnits) -> bool {
 /// The pieces of `nest`, a block that `placed` puts in more than one column
 /// with what it holds: one in each column that holds a unit of it, from the
 /// top of the block, or of the column, to the end of the column, and in its
-/// last column to the end of the block, as in Chromium.
+/// last column to the end of the block, as in Chromium. A piece followed only
+/// by the borders and padding below the blocks ends with its content.
 fn nest_pieces(nest: &Nest, units: &[(Unit, f32, f32)], placed: &PlacedUnits) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
-    for (&(_, top, _), &(column, dy)) in units[nest.first..nest.end]
+    let mut content_end = 0.0f32;
+    for (&(unit, top, bottom), &(column, dy)) in units[nest.first..nest.end]
         .iter()
         .zip(&placed.columns[nest.first..nest.end])
     {
         if pieces.last().is_some_and(|piece| piece.0 == column) {
+            content_end = bottom + dy;
             continue;
         }
         let start = if pieces.is_empty() {
@@ -1269,10 +1288,20 @@ fn nest_pieces(nest: &Nest, units: &[(Unit, f32, f32)], placed: &PlacedUnits) ->
         } else {
             top + dy
         };
+        let edge_only = matches!(
+            unit,
+            Unit::Edge { top: false, .. } | Unit::NestEdge { top: false, .. }
+        );
         if let Some(piece) = pieces.last_mut() {
-            piece.2 = placed.column_end - piece.1;
+            let end = if edge_only {
+                content_end
+            } else {
+                placed.column_end
+            };
+            piece.2 = end - piece.1;
         }
         pieces.push((column, start, 0.0));
+        content_end = bottom + dy;
     }
     if let (Some(piece), Some(&(_, dy))) = (pieces.last_mut(), placed.columns[..nest.end].last()) {
         piece.2 = nest.top + nest.height + dy - piece.1;
@@ -1313,7 +1342,7 @@ fn record_nests(
             records,
             place: nest.place,
         });
-        let records = record_pieces(tree, nest.node, &pieces, &[], parent, context);
+        let records = record_pieces(tree, nest.node, &pieces, Some(&[]), parent, context);
         let held = nest
             .blocks_of_lines
             .iter()
@@ -1523,7 +1552,7 @@ impl LinePieces {
             tree,
             self.node,
             &self.pieces,
-            &self.painted_lines,
+            Some(&self.painted_lines),
             parent,
             context,
         )
@@ -1554,18 +1583,19 @@ fn forget_columns(tree: &mut LayoutSession<'_>, node: usize) {
 
 /// Record a fragment for each of the `pieces` of the block `node`, which
 /// stands where the first one is: each piece is as tall as the part of the
-/// block its column holds. A block with no `lines` that slices its borders
-/// and padding paints whole in each piece instead, moved up by what the
-/// pieces before it took, and the column clips it. A block of lines that
-/// slices them paints each piece as a box of its own, with the border and
-/// padding above its lines beyond the top of every piece but the first, and
-/// the border below them beyond the bottom of every piece but the last,
-/// where the column cuts them off.
+/// block its column holds. A block with nothing in it, `None` for `lines`,
+/// that slices its borders and padding paints whole in each piece instead,
+/// moved up by what the pieces before it took, and the column clips it. A
+/// block whose content its pieces share, the lines each piece paints, or none
+/// for a block of blocks, paints each piece that slices them as a box of its
+/// own, with the border and padding above its content beyond the top of
+/// every piece but the first, and the border below it beyond the bottom of
+/// every piece but the last, where the column cuts them off.
 fn record_pieces(
     tree: &mut LayoutSession<'_>,
     node: usize,
     pieces: &[Piece],
-    lines: &[MulticolTextFragment],
+    lines: Option<&[MulticolTextFragment]>,
     parent: Option<ParentPieces<'_>>,
     context: FragmentationContext,
 ) -> Option<Vec<usize>> {
@@ -1577,7 +1607,7 @@ fn record_pieces(
     (!over).then_some(())?;
     let layout = tree.nodes[node].layout;
     let sliced = lineless::slices_decorations(tree, node);
-    let (whole, edges) = if lines.is_empty() {
+    let (whole, edges) = if lines.is_none() {
         (sliced.then_some(layout.size.height), None)
     } else {
         // The lines of a piece start below its border and padding, so a
@@ -1601,8 +1631,19 @@ fn record_pieces(
         let (record, x, y) = match &parent {
             Some(parent) => {
                 let at = parent.pieces.iter().position(|piece| piece.0 == column)?;
-                let y = top - parent.pieces[at].1 + parent.place.relative_y;
-                (Some(parent.records[at]), parent.place.x, y)
+                let record = parent.records[at];
+                // A piece of the holding block after its first paints its
+                // border and padding above its top, where its fragment
+                // starts.
+                let holder = tree.fragment_tree.fragments[record].node_id;
+                let above = if at > 0 && lineless::slices_decorations(tree, holder) {
+                    let layout = &tree.nodes[holder].layout;
+                    layout.border.top + layout.padding.top
+                } else {
+                    0.0
+                };
+                let y = top - parent.pieces[at].1 + parent.place.relative_y + above;
+                (Some(record), parent.place.x, y)
             }
             None => (
                 None,
@@ -1664,8 +1705,12 @@ fn record_pieces(
             fragment_index: index,
             fragment_count: pieces.len(),
             // A piece of a block of lines paints the ones its column holds.
-            line_start: lines.get(index).map(|run| run.line_start),
-            line_end: lines.get(index).map(|run| run.line_end),
+            line_start: lines
+                .and_then(|lines| lines.get(index))
+                .map(|run| run.line_start),
+            line_end: lines
+                .and_then(|lines| lines.get(index))
+                .map(|run| run.line_end),
         };
         records.push(tree.fragment_tree.try_push(fragment)?);
         taken += height;
