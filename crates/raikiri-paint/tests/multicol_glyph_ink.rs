@@ -18,6 +18,7 @@ const YELLOW: [u8; 3] = [255, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const GREEN: [u8; 3] = [0, 128, 0];
 const MAGENTA: [u8; 3] = [255, 0, 255];
+const RED: [u8; 3] = [255, 0, 0];
 
 /// Paint `body` in a 100px wide container of two columns 20px apart, with
 /// 20px Ahem glyphs, and return the RGB pixel at each of `points`.
@@ -182,5 +183,57 @@ fn a_float_of_the_first_line_stays_in_the_first_column() {
     assert_eq!(
         pixels_at(&block_with_float(0, 6), &[(35, 1), (35, 8), (95, 1)]),
         [MAGENTA, YELLOW, YELLOW]
+    );
+}
+
+#[test]
+fn a_float_holding_text_takes_its_text_to_the_next_column() {
+    // The float of the fourth line holds two words of green 10px glyphs. It
+    // goes with the line to the top of the second column, its text inside
+    // it. Values match Chromium.
+    let float = "<span style='float:right;width:20px;font:10px/10px Ahem;color:green;background:cyan'>ab cd</span>";
+    let lines = ["black", "blue", "green", "magenta", "cyan", "black"]
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let float = if index == 3 { float } else { "" };
+            format!("{float}<span style=color:{color}>y</span>")
+        })
+        .collect::<Vec<_>>()
+        .join("<br>");
+    assert_eq!(
+        pixels_at(
+            &format!("<div style='line-height:12px;background:yellow'>{lines}</div>"),
+            &[(90, 1), (90, 18), (90, 22), (35, 20)]
+        ),
+        [GREEN, GREEN, YELLOW, YELLOW]
+    );
+}
+
+#[test]
+fn a_float_of_a_padded_paragraph_stays_beside_its_line() {
+    // 12px of padding above the lines moves the float of the third line to
+    // 36px, beside that line in the first column. Values match Chromium.
+    let lines = ["black", "blue", "green", "magenta", "cyan", "black"]
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let float = if index == 2 {
+                "<span style='float:right;width:10px;height:10px;background:red'></span>"
+            } else {
+                ""
+            };
+            format!("{float}<span style=color:{color}>y</span>")
+        })
+        .collect::<Vec<_>>()
+        .join("<br>");
+    assert_eq!(
+        pixels_at(
+            &format!(
+                "<div style='line-height:12px;background:yellow;padding-top:12px'>{lines}</div>"
+            ),
+            &[(35, 37), (35, 47), (35, 30), (95, 1)]
+        ),
+        [RED, YELLOW, YELLOW, YELLOW]
     );
 }

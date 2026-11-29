@@ -2116,6 +2116,10 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
     {
         return None;
     }
+    // A float is placed from the border box of the paragraph, and its lines
+    // from its content box.
+    let own = tree.nodes[id].layout;
+    let content_top = own.border.top + own.padding.top;
     let mut floats = Vec::new();
     for box_ in root
         .boxes
@@ -2128,7 +2132,7 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
             .any(|child| multicol_subtree_has_float(tree, child));
         (!nested).then_some(())?;
         let layout = tree.nodes[float].layout;
-        let top = layout.location.y - layout.margin.top;
+        let top = layout.location.y - layout.margin.top - content_top;
         let line = lines
             .lines
             .iter()
@@ -2137,20 +2141,18 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
         floats.push(LineFloat {
             node: float,
             line,
-            bottom: layout.location.y + layout.size.height + layout.margin.bottom,
+            bottom: layout.location.y + layout.size.height + layout.margin.bottom - content_top,
         });
     }
     // Every float inside the paragraph must be one of its lines'.
     let mut count = 0usize;
     let mut pending = flow_children(tree, id);
     while let Some(node) = pending.pop() {
-        if is_floated(tree, node) {
-            count += 1;
-            continue;
+        let hidden = !tree.nodes[node].is_in_document() || tree.nodes[node].is_display_none();
+        count += usize::from(!hidden && is_floated(tree, node));
+        if !hidden && !is_floated(tree, node) {
+            pending.extend(tree.nodes[node].children.iter().copied());
         }
-        pending.extend(tree.nodes[node].children.iter().copied().filter(|&child| {
-            tree.nodes[child].is_in_document() && !tree.nodes[child].is_display_none()
-        }));
     }
     (count == floats.len()).then_some(floats)
 }
@@ -7336,6 +7338,21 @@ fn refresh_paragraph_boxes(
                 crate::layout::ifc::boxes::atomic_fragments(&root.boxes, &lines.lines, fragments)
                     .into_iter()
                     .map(|(atomic, fragment)| (atomic, fragment.fragmentainer))
+                    // A float of the lines lies whole in the column of the
+                    // line it starts on.
+                    .chain(
+                        line_floats(tree, node_id)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|float| {
+                                fragments
+                                    .iter()
+                                    .find(|range| {
+                                        (range.line_start..range.line_end).contains(&float.line)
+                                    })
+                                    .map(|range| (float.node, range.fragmentainer))
+                            }),
+                    )
                     .collect(),
             )
         })

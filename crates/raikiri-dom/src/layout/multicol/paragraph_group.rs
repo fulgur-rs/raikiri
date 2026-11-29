@@ -950,17 +950,18 @@ pub(super) fn balance(
     boxes_with_cut_lines(&paragraphs, &group)
         .is_empty()
         .then_some(())?;
-    (!has_floats || floats_fit(tree, &flow, &group)).then_some(())?;
+    (!has_floats || floats_fit(tree, &flow.entries, &group)).then_some(())?;
     group.flow = flow.has_wrappers().then_some(flow);
     Some(group)
 }
 
-/// Whether each float that rides the lines of a paragraph of `flow` ends in
+/// Whether each float that rides the lines of a paragraph of `entries`, the
+/// flow that `group` was planned from, ends in
 /// the column of the line it starts on, as `group` places those lines. A
 /// float that a column end would cut is a box that breaks on its own, which
 /// this plan does not slice, so the plan is left to the other strategies.
-fn floats_fit(tree: &LayoutSession<'_>, flow: &Flow, group: &Group) -> bool {
-    flow.entries
+fn floats_fit(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> bool {
+    entries
         .iter()
         .zip(&group.placements)
         .all(|(entry, placement)| {
@@ -992,7 +993,13 @@ fn floats_fit(tree: &LayoutSession<'_>, flow: &Flow, group: &Group) -> bool {
                                     0.0
                                 };
                                 let start = lines.lines[range.line_start].block_offset();
-                                top + float.bottom - start <= group.height + LINE_EPSILON
+                                // The lines beside the float were laid out
+                                // narrowed by it, so none of them may go on to
+                                // the next column.
+                                let beside = lines.lines.get(range.line_end).is_some_and(|next| {
+                                    next.block_offset() < float.bottom - LINE_EPSILON
+                                });
+                                !beside && top + float.bottom - start <= group.height + LINE_EPSILON
                             })
                     })
                 })
@@ -1298,8 +1305,11 @@ pub(super) fn fill_definite(
         let cut = boxes_with_cut_lines(&paragraphs, &group);
         if cut.is_empty() {
             let group = Group { flow, ..group };
-            let plan = Flow::of(tree, entries, true).unwrap_or_else(|| Flow::plain(entries));
-            return (!has_floats || floats_fit(tree, &plan, &group)).then_some(group);
+            let placed = group
+                .flow
+                .as_ref()
+                .map_or(entries, |flow| &flow.entries[..]);
+            return (!has_floats || floats_fit(tree, placed, &group)).then_some(group);
         }
         for index in cut {
             if let Some(paragraph) = paragraphs[index].as_mut() {
