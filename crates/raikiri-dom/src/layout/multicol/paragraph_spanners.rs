@@ -925,8 +925,8 @@ fn forget_columns(tree: &mut LayoutSession<'_>, node: usize) {
 /// pieces before it took, and the column clips it. A block of lines that
 /// slices them paints each piece as a box of its own, with the border and
 /// padding above its lines beyond the top of every piece but the first, and
-/// those below them beyond the bottom of every piece but the last, where the
-/// column cuts them off.
+/// the border below them beyond the bottom of every piece but the last,
+/// where the column cuts them off.
 fn record_pieces(
     tree: &mut LayoutSession<'_>,
     node: usize,
@@ -945,8 +945,13 @@ fn record_pieces(
     let (whole, edges) = if lines.is_empty() {
         (sliced.then_some(layout.size.height), None)
     } else {
+        // The lines of a piece start below its border and padding, so a
+        // piece that goes on from the column before starts above its column
+        // by those above the lines. Below its lines, only a border would
+        // show at the end of the column: the padding is as blank as the rest
+        // of the piece.
         let above = layout.border.top + layout.padding.top;
-        let below = layout.border.bottom + layout.padding.bottom;
+        let below = layout.border.bottom;
         (None, sliced.then_some((above, below)))
     };
     let last = pieces.len() - 1;
@@ -967,21 +972,25 @@ fn record_pieces(
                     height: rect.height + above + below,
                     ..rect
                 };
-                // The column cuts the piece where the block breaks only.
-                let open = |cut: bool| {
-                    if cut {
+                // The column cuts the piece only where it paints beyond its
+                // part of the block, so the ink of its lines stays whole
+                // elsewhere, as in Chromium.
+                let open = |beyond: f32| {
+                    if beyond > 0.0 {
                         0.0
                     } else {
                         paragraph_group::BLOCK_INK_REACH
                     }
                 };
-                let (open_above, open_below) = (open(index > 0), open(index < last));
+                let (open_above, open_below) = (open(above), open(below));
                 let window = crate::fragment::FragmentRect {
                     y: rect.y - open_above,
                     height: rect.height + open_above + open_below,
                     ..rect
                 };
-                (painted, Some(paragraph_group::inline_open_clip(window)))
+                let clip =
+                    (above > 0.0 || below > 0.0).then(|| paragraph_group::inline_open_clip(window));
+                (painted, clip)
             }
             None => (
                 lineless::sliced_rect(rect, whole.map(|height| (taken, height))),

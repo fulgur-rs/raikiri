@@ -10656,25 +10656,40 @@ fn a_column_end_breaks_between_the_lines_of_a_block_with_borders_and_padding() {
 
 #[test]
 fn the_pieces_of_a_block_with_borders_and_padding_paint_them_at_its_ends_only() {
-    // Each piece paints the box past its column end, by the padding below
-    // the lines, and the second one starts above its column, by the padding
-    // above them, so the column cuts both off where the block breaks.
-    let (doc, _, block) = lines_around_a_block(
-        "height:60px;column-fill:auto",
-        1,
-        "display:block;padding:10px 0",
-        3,
-        false,
-    );
-    assert_eq!(
-        pieces_of(&doc, block),
-        [(0, 0.0, 0.0, 40.0, 50.0), (1, 60.0, -30.0, 40.0, 60.0)]
-    );
-    // The second piece draws its lines from its own content box.
-    assert_eq!(
-        block_ranges(&doc, block),
-        [(0, 1, 0, 0.0, 0.0), (1, 3, 1, 60.0, -30.0)]
-    );
+    // The second piece starts above its column, by the padding or border
+    // above the lines, and a piece followed by another paints past its column
+    // end by the border below them, so the column cuts both off where the
+    // block breaks. Padding below the lines is as blank as the rest of the
+    // first piece, which the column leaves uncut, as the ink of its lines.
+    for (block_css, pieces, clips) in [
+        (
+            "display:block;padding:10px 0",
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -30.0, 40.0, 60.0)],
+            [false, true],
+        ),
+        (
+            "display:block;border:5px solid",
+            [(0, 0.0, 0.0, 40.0, 45.0), (1, 60.0, -25.0, 40.0, 50.0)],
+            [true, true],
+        ),
+    ] {
+        let (doc, _, block) =
+            lines_around_a_block("height:60px;column-fill:auto", 1, block_css, 3, false);
+        assert_eq!(pieces_of(&doc, block), pieces, "{block_css}");
+        let clipped: Vec<bool> = doc
+            .layout_fragments()
+            .iter()
+            .filter(|fragment| fragment.node_id == block)
+            .map(|fragment| fragment.fragmentainer_clip.is_some())
+            .collect();
+        assert_eq!(clipped, clips, "{block_css}");
+        // The second piece draws its lines from its own content box.
+        assert_eq!(
+            block_ranges(&doc, block)[1],
+            (1, 3, 1, 60.0, pieces[1].2),
+            "{block_css}"
+        );
+    }
 }
 
 #[test]
