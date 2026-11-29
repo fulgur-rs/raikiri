@@ -964,10 +964,9 @@ fn chain_takes(tree: &LayoutSession<'_>, flow: &Flow) -> bool {
         .iter()
         .map(|&index| flow.entries[index].0)
         .filter(|&id| tree.nodes[id].kind() == NodeKind::Element);
-    match (elements.next(), elements.next()) {
-        (Some(id), None) => plain_paragraph_chain_leaf(tree, id).is_some(),
-        _ => false,
-    }
+    let first = elements.next();
+    elements.next().is_none()
+        && first.is_some_and(|id| plain_paragraph_chain_leaf(tree, id).is_some())
 }
 
 /// The padding and border that cloned edges repeat in the pieces after the
