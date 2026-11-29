@@ -3222,6 +3222,9 @@ fn measure_ifc_root(
             flow::apply_text_overflow(&root, &mut lines, &mut state.layout_cx, geometry.width);
         });
         root.lines = Some(lines);
+        root.columns_last_baseline = (group_baselines.is_some()
+            || fragments.is_some() && nested_fragmentation.is_none())
+        .then_some(last_baseline);
         root.multicol_fragments = fragments.map(|(fragments, _)| fragments);
         root.multicol_piece_extents.clear();
         tree.nodes[idx].ifc = Some(root);

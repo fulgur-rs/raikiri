@@ -11326,23 +11326,30 @@ fn an_inline_block_of_columns_sits_on_the_last_line_of_a_spanner_or_block_that_e
 
 #[test]
 fn an_inline_block_around_columns_sits_on_the_lowest_baseline_of_the_columns() {
-    // Three lines balance to two in the first column and one in the second.
+    // Three lines balance to two in the first column and one in the second;
+    // a spanner of one line below them gives its own baseline instead.
     // Values match Chromium.
-    let mut doc = Document::new();
-    let html = doc.append_element(Some(0), "html", None::<&str>);
-    let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
-    let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
-    let columns = doc.append_element(
-        Some(wrapper),
-        "div",
-        Some("display:block;width:100px;column-count:2;column-gap:20px;orphans:1;widows:1"),
-    );
-    broken_lines(&mut doc, columns, 3, "x");
-    let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
-    doc.append_text(beside, "x");
-    lay_out_in_ahem(&mut doc, 400.0, 400.0);
-    assert_eq!(
-        doc.nodes[beside].layout.location.y - doc.nodes[wrapper].layout.location.y,
-        20.0
-    );
+    for (spanner, baseline) in [(false, 36.0), (true, 56.0)] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+        let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        let columns = doc.append_element(
+            Some(wrapper),
+            "div",
+            Some("display:block;width:100px;column-count:2;column-gap:20px;orphans:1;widows:1"),
+        );
+        broken_lines(&mut doc, columns, 3, "x");
+        if spanner {
+            text_spanner(&mut doc, columns, "");
+        }
+        let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        doc.append_text(beside, "x");
+        lay_out_in_ahem(&mut doc, 400.0, 400.0);
+        assert_eq!(
+            doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[wrapper].layout.location.y,
+            baseline,
+            "spanner: {spanner}"
+        );
+    }
 }
