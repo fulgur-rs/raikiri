@@ -975,3 +975,43 @@ fn sideways_lr_block_children_take_their_inline_start_margin_at_the_bottom() {
         assert_eq!(rect.1 - origin.1, top, "{direction} {margins}");
     }
 }
+
+#[test]
+fn sideways_lr_flow_root_children_beside_a_float_keep_their_margins_on_their_sides() {
+    // Chromium's top of a 20px tall `flow-root` child with `margin-top:3px;
+    // margin-bottom:7px` beside a 30x30 float, after a line of text in a
+    // 100px tall `sideways-lr` paragraph with 7px of top padding.
+    for (direction, float, top) in [
+        ("ltr", "left", 57.0),
+        ("ltr", "right", 80.0),
+        ("rtl", "left", 10.0),
+        ("rtl", "right", 37.0),
+    ] {
+        let mut child = 0;
+        let (mut doc, cascade, root) = ahem_paragraph_with(
+            &format!("writing-mode:sideways-lr;direction:{direction};height:100px;padding-top:7px"),
+            |doc, root| {
+                doc.append_element(
+                    Some(root),
+                    "span",
+                    Some(&format!(
+                        "display:block;float:{float};width:30px;height:30px"
+                    )),
+                );
+                doc.append_text(root, "AA");
+                child = doc.append_element(
+                    Some(root),
+                    "div",
+                    Some(
+                        "display:flow-root;width:10px;height:20px;margin-top:3px;margin-bottom:7px",
+                    ),
+                );
+                doc.append_text(root, "B");
+            },
+        );
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        let rect = absolute_rect(&doc, child);
+        let origin = absolute_rect(&doc, root);
+        assert_eq!(rect.1 - origin.1, top, "{direction} {float}");
+    }
+}

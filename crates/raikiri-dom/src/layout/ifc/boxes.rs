@@ -3675,9 +3675,15 @@ fn layout_vertical_block_child_with_edges(
     let mut inline_stretch = (inline_basis - margin.top - margin.bottom).max(0.0);
     let height = if !shares_context && (forced_clearance || ctx.has_active_floats(min_y)) {
         let node_id = NodeId::from(node);
+        // The float context runs from line-left, the bottom of `sideways-lr`.
+        let line_left_margins = if geometry.axes.writing_mode() == WritingMode::SidewaysLr {
+            [margin.bottom, margin.top]
+        } else {
+            [margin.top, margin.bottom]
+        };
         let placed = ctx.find_box_slot(
             min_y,
-            [margin.top, margin.bottom],
+            line_left_margins,
             if geometry.axes.direction() == Direction::Ltr {
                 values::Direction::Ltr
             } else {
@@ -3785,11 +3791,6 @@ fn layout_vertical_block_child_with_edges(
     } else {
         (margin.top, auto_top)
     };
-    let line_left_margin = if sideways_lr {
-        margin.bottom
-    } else {
-        margin.top
-    };
     let inline_start = slot.map_or_else(
         || justified + start_margin,
         |slot| {
@@ -3802,6 +3803,12 @@ fn layout_vertical_block_child_with_edges(
                 }
         },
     );
+    // Where the box is from the line-left edge the float context runs from:
+    // its inline start in `ltr`, the far side of its line-right edge in `rtl`.
+    let line_left = match geometry.axes.direction() {
+        Direction::Ltr => inline_start,
+        Direction::Rtl => inline_basis - inline_start - height,
+    };
     let mut guess = if origin_resolved && collapse_top {
         y.max(clear_y)
     } else {
@@ -3822,8 +3829,8 @@ fn layout_vertical_block_child_with_edges(
                 let mut child_ctx = ctx.sub_context_for_collapsing_child(
                     geometry.top_edge + guess,
                     [
-                        inline_insets.0 + line_left_margin,
-                        inline_basis - line_left_margin - height + inline_insets.1,
+                        inline_insets.0 + line_left,
+                        inline_basis - line_left - height + inline_insets.1,
                     ],
                     geometry.top_edge + y,
                     pending.collapse_with_margin(block_start_margin),

@@ -17,10 +17,14 @@ use shodo::style::LineOptions;
 use shodo::{AtomicIntrinsics, AtomicSizes, LayoutContext, LineConstraint, LineResult, Paragraph};
 use std::collections::HashSet;
 
-/// Logical inline space of one line, in content-box coordinates.
+/// Inline space of one line, in content-box coordinates. `line_space` gives
+/// it from the line-left edge floats are placed from; the line loop and the
+/// engine take it from the left of a horizontal root and the top of a
+/// vertical one, which differ only in `sideways-lr`, whose line-left edge is
+/// its bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LineSpace {
-    /// Offset of logical inline-start from the content-box start.
+    /// Offset of the start of the space from the content-box edge.
     pub(crate) inline_start: f32,
     /// Available logical inline extent.
     pub(crate) inline_size: f32,
