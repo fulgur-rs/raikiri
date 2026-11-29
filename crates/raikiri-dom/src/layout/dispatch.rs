@@ -2415,6 +2415,9 @@ fn align_ifc_content(
             if let Some(lines) = root.lines.as_mut() {
                 lines.shifts.align(offset);
             }
+            root.columns_last_baseline = root
+                .columns_last_baseline
+                .map(|baseline| baseline.map(|baseline| baseline + offset));
             root.boxes
                 .iter()
                 .filter(|b| {

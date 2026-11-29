@@ -11353,3 +11353,40 @@ fn an_inline_block_around_columns_sits_on_the_lowest_baseline_of_the_columns() {
         );
     }
 }
+
+#[test]
+fn an_inline_block_around_aligned_columns_sits_on_their_shifted_lowest_baseline() {
+    // Three lines in columns 100px tall with their content aligned to the end
+    // or the center: the lowest baseline moves down with the content.
+    // Values match Chromium.
+    for (css, baseline) in [
+        ("height:100px;column-fill:auto;align-content:end", 96.0),
+        ("height:100px;align-content:end", 96.0),
+        ("height:100px;column-fill:auto;align-content:center", 76.0),
+    ] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+        let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        let columns = doc.append_element(
+            Some(wrapper),
+            "div",
+            Some(
+                format!(
+                    "display:block;width:100px;column-count:2;column-gap:20px;\
+                     orphans:1;widows:1;{css}"
+                )
+                .as_str(),
+            ),
+        );
+        broken_lines(&mut doc, columns, 3, "x");
+        let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        doc.append_text(beside, "x");
+        lay_out_in_ahem(&mut doc, 400.0, 400.0);
+        assert_eq!(
+            doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[wrapper].layout.location.y,
+            baseline,
+            "{css}"
+        );
+    }
+}
