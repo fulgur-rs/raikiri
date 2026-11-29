@@ -2132,7 +2132,10 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
             .any(|child| multicol_subtree_has_float(tree, child));
         (!nested).then_some(())?;
         let layout = tree.nodes[float].layout;
-        let top = layout.location.y - layout.margin.top - content_top;
+        // A relatively positioned inline element around the float moves only
+        // where it is painted, not the line it belongs to.
+        let shift = crate::layout::ifc::boxes::relative_inline_offset_y(tree, id, root, float);
+        let top = layout.location.y - shift - layout.margin.top - content_top;
         let line = lines
             .lines
             .iter()
@@ -2141,7 +2144,8 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
         floats.push(LineFloat {
             node: float,
             line,
-            bottom: layout.location.y + layout.size.height + layout.margin.bottom - content_top,
+            bottom: layout.location.y - shift + layout.size.height + layout.margin.bottom
+                - content_top,
         });
     }
     // Every float inside the paragraph must be one of its lines'.

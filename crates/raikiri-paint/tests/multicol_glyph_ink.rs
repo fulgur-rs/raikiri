@@ -237,3 +237,27 @@ fn a_float_of_a_padded_paragraph_stays_beside_its_line() {
         [RED, YELLOW, YELLOW, YELLOW]
     );
 }
+
+#[test]
+fn a_float_moved_by_a_relative_inline_keeps_the_column_of_its_line() {
+    // A relatively positioned inline moves the float of the third line 12px
+    // down, past the end of the first column, but the float still belongs to
+    // that line: the second column holds none of it. Values match Chromium.
+    let float = "<span style='position:relative;top:12px'><span style='float:right;width:10px;height:6px;background:red'></span></span>";
+    let lines = ["black", "blue", "green", "magenta", "cyan", "black"]
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let float = if index == 2 { float } else { "" };
+            format!("{float}<span style=color:{color}>y</span>")
+        })
+        .collect::<Vec<_>>()
+        .join("<br>");
+    assert_eq!(
+        pixels_at(
+            &format!("<div style='line-height:12px;background:yellow'>{lines}</div>"),
+            &[(95, 1), (95, 4), (35, 30)]
+        ),
+        [YELLOW, YELLOW, YELLOW]
+    );
+}
