@@ -312,7 +312,6 @@ impl LineBlocks {
             document.nodes.is_anonymous_cell(root)
                 && root != candidate.node_id
                 && !uses_positioned_coordinates
-                && !candidate.context.is_float_descendant()
                 && !candidate.context.is_out_of_flow_descendant()
                 && super::cell_flow_inline(document, env.cascade, root, env.body_id).is_some()
         });
@@ -364,7 +363,6 @@ impl LineBlocks {
                     && flex_line.is_none()
                     && column_paragraph.is_none()
                     && !uses_positioned_coordinates
-                    && !candidate.context.is_float_descendant()
                     && !candidate.context.is_out_of_flow_descendant()
                     && !checked_paragraphs.orphans_widows.contains(&root)
                     && super::cell_flow_inline(document, env.cascade, root, env.body_id).is_some()
@@ -1960,6 +1958,7 @@ impl PaginationState {
                 env.body_id,
                 node_id,
                 shift,
+                None,
             );
         }
         let mut grown = candidate.clone();
@@ -2267,6 +2266,7 @@ impl PaginationState {
                     env.body_id,
                     root,
                     moved,
+                    None,
                 );
             }
         }
@@ -4162,11 +4162,11 @@ impl PaginationState {
             } else {
                 super::break_scope(document, cascade, node_id).filter(|_| page_break.forced_before)
             };
-            // A float that a break forced inside it grew keeps the boxes that
-            // clear it below its new end, as when a page end moves its lines.
-            if lands_after_forced_break
-                && super::break_scope(document, cascade, node_id)
-                    .is_some_and(|scope| super::is_side_float(document, cascade, scope))
+            // A float whose table row a page end moved grows with it, and
+            // the boxes that clear it follow (see `move_box_for_transition`).
+            if !lands_after_forced_break
+                && candidate.context.is_table_row()
+                && candidate.context.is_float_descendant()
             {
                 self.float_shifts.record_grown_floats(
                     document,
@@ -4176,6 +4176,37 @@ impl PaginationState {
                     holder,
                     landing.node_delta,
                 );
+            }
+            // A float that a break forced inside it grew keeps the boxes that
+            // clear it below its new end, as when a page end moves its lines.
+            if lands_after_forced_break
+                && super::break_scope(document, cascade, node_id)
+                    .is_some_and(|scope| super::is_side_float(document, cascade, scope))
+            {
+                if super::moves_reach_cell_row(document, holder)
+                    && super::break_scope(document, cascade, node_id).is_some_and(|scope| {
+                        super::table_in_float_block_flow(document, cascade, holder, scope)
+                    })
+                {
+                    self.float_shifts.record_floats_grown_in_cell(
+                        document,
+                        cascade,
+                        body_id,
+                        candidate,
+                        holder,
+                        landing.node_delta,
+                        &self.subtree_shifts,
+                    );
+                } else {
+                    self.float_shifts.record_grown_floats(
+                        document,
+                        cascade,
+                        body_id,
+                        candidate,
+                        holder,
+                        landing.node_delta,
+                    );
+                }
             }
             if lands_after_forced_break
                 && let Some(scope) = forced_scope
@@ -6929,8 +6960,20 @@ impl PaginationState {
             if let (Some(row), Some(holder), Some(before)) = (row, holder, row_growth_before) {
                 self.grow_last_row_by(document, env.page_origins, (row, block_id), holder, before);
             }
-            self.float_shifts
-                .record_grown_floats(document, cascade, body_id, candidate, block_id, growth);
+            if row.is_some() {
+                self.float_shifts.record_floats_grown_in_cell(
+                    document,
+                    cascade,
+                    body_id,
+                    candidate,
+                    block_id,
+                    growth,
+                    &self.subtree_shifts,
+                );
+            } else {
+                self.float_shifts
+                    .record_grown_floats(document, cascade, body_id, candidate, block_id, growth);
+            }
             record_lines_beside_grown_floats(document, env, candidate, text, block_id, shift, page);
             note_line_gap(document, cascade, block_id, line, shift);
             // Lines of atomic inlines can come before the line the text

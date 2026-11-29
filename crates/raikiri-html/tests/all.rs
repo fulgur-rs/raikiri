@@ -212,6 +212,7 @@ mod table_defaults_surface;
 mod table_empty_cells_surface;
 mod table_footer_header_avoided_break_surface;
 mod table_header_repeat_surface;
+mod table_in_float_page_break_surface;
 mod table_last_row_avoided_break_surface;
 mod table_row_breaks_with_header_groups_surface;
 mod table_rowspan_surface;

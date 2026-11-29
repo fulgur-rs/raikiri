@@ -1590,7 +1590,13 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && node.layout.size.height > page_step;
                 let table_row_candidate = inside_table
                     && matches!(document.nodes[node_id].display(), DisplayValue::TableRow)
-                    && !inside_float
+                    && (!inside_float
+                        || super::in_float_block_flow(
+                            document,
+                            cascade,
+                            node_id,
+                            document.context.pagination_on_transposed_axes,
+                        ))
                     && !inside_flex;
                 // A caption of a block table is a box of its own for the page
                 // break: with no good place to break between its lines, it
@@ -2382,7 +2388,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     // candidates.
                     && (!inside_float
                         || float_flow_break
-                        || (in_float_flow && line_after_block.is_some()))
+                        || (in_float_flow && (line_after_block.is_some() || table_row_candidate)))
                     && (margin_candidate
                         || (participates_in_flow
                             && direct_body_child
