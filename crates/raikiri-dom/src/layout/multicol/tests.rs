@@ -11004,3 +11004,129 @@ fn the_pieces_of_a_wrapper_whose_boxes_overflow_its_height_do_not_clip_them() {
         .collect();
     assert_eq!(boxes, vec![0, 1, 2]);
 }
+
+#[test]
+fn a_column_end_comes_between_a_block_and_its_first_line_only_at_the_column_top() {
+    // The border or padding above the first line leaves it no room in the
+    // 60px column it starts at the top of, so the line goes on in the next,
+    // and the first piece holds only the edge: as tall as the column, or as
+    // the edge when that is taller. Below a line, a 50px edge starts the
+    // second column, and its first line the third. Values match Chromium.
+    for (before, block_css, inner, x, pieces) in [
+        (
+            0,
+            "display:block;padding-top:50px",
+            2,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 40.0)],
+        ),
+        (
+            0,
+            "display:block;padding-top:70px",
+            2,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, 0.0, 40.0, 40.0)],
+        ),
+        (
+            0,
+            "display:block;border-top:45px solid",
+            3,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 60.0)],
+        ),
+        (
+            1,
+            "display:block;padding-top:50px",
+            2,
+            60.0,
+            [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 40.0)],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).0, x, "{block_css} after {before}");
+        assert_eq!(
+            visible_pieces(&doc, block),
+            pieces,
+            "{block_css} after {before}"
+        );
+    }
+    // Balanced, the first column takes the edge and the first line.
+    let (doc, container, block) =
+        lines_around_a_block("", 0, "display:block;padding-top:50px", 3, false);
+    assert_eq!(doc.nodes[container].layout.size.height, 70.0);
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_column_end_comes_between_a_block_and_its_last_line_only_where_that_line_starts_a_column() {
+    // The padding below the last line does not fit with it, so the line
+    // goes on in the next column, and when the two do not fit that one
+    // either, the padding takes the column after it on its own. The piece
+    // with that line ends with it. Values match Chromium, whatever the
+    // `orphans` and `widows` of the block.
+    for (before, block_css, inner, y, pieces) in [
+        (
+            0,
+            "display:block;padding-bottom:50px",
+            2,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 50.0),
+            ],
+        ),
+        (
+            0,
+            "display:block;padding-bottom:70px",
+            2,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 70.0),
+            ],
+        ),
+        (
+            1,
+            "display:block;padding-bottom:45px",
+            2,
+            20.0,
+            [
+                (0, 0.0, 0.0, 40.0, 40.0),
+                (1, 60.0, -20.0, 40.0, 20.0),
+                (2, 120.0, -20.0, 40.0, 45.0),
+            ],
+        ),
+        (
+            0,
+            "display:block;padding-bottom:50px;orphans:2;widows:2",
+            3,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 50.0),
+            ],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).1, y, "{block_css}");
+        assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
+    }
+}
