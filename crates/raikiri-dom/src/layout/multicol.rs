@@ -1953,6 +1953,9 @@ fn multicol_has_only_paragraph_children(
         // out at the width of the container.
         decorated |= block_edges
             || (lineless::has_inline_edge_decorations(&style) && cuts_block_edges(node));
+        // So does one with floats on its lines, which the planner sends with
+        // those lines to their columns.
+        decorated |= line_floats(tree, child).is_some_and(|floats| !floats.is_empty());
         paragraphs += 1;
         // Block-edge decoration needs slice or clone geometry for each piece,
         // which the stream gives the lines it places; the planner collapses the adjoining
@@ -2082,6 +2085,98 @@ fn paragraph_boxes_are_atomic(tree: &Document, node_id: usize) -> bool {
             .all(|box_| matches!(box_.kind, IfcBoxKind::Atomic | IfcBoxKind::OutOfFlow))
     })
 }
+/// A float of a paragraph that rides its lines: it goes whole to the column of
+/// the line it starts on, as an atomic inline does, and the lines beside it
+/// keep the room it takes from them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LineFloat {
+    /// The float.
+    pub(super) node: usize,
+    /// The line it starts on.
+    pub(super) line: usize,
+    /// Where its margin box ends, in the coordinates of the lines.
+    pub(super) bottom: f32,
+}
+
+/// The floats of the paragraph `id`, each with the line it starts on, when
+/// every float inside the paragraph is a float of its own lines that holds no
+/// float in turn: a float nested deeper would break between columns on its
+/// own terms. `None` when the paragraph holds another float, no lines, or
+/// room above its first line.
+pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<LineFloat>> {
+    use crate::layout::ifc::boxes::IfcBoxKind;
+    let root = tree.nodes[id].ifc.as_ref()?;
+    let lines = root.lines.as_ref()?;
+    // A float too wide for its first line pushes the lines below it, which
+    // leaves room above the first line that the columns would not place.
+    if lines
+        .lines
+        .first()
+        .is_some_and(|line| line.block_offset() > LINE_EPSILON)
+    {
+        return None;
+    }
+    let mut floats = Vec::new();
+    for box_ in root
+        .boxes
+        .iter()
+        .filter(|box_| box_.kind == IfcBoxKind::Float)
+    {
+        let float = box_.node;
+        if flow_children(tree, float)
+            .into_iter()
+            .any(|child| multicol_subtree_has_float(tree, child))
+        {
+            return None;
+        }
+        let layout = tree.nodes[float].layout;
+        let top = layout.location.y - layout.margin.top;
+        let line = lines
+            .lines
+            .iter()
+            .rposition(|line| line.block_offset() <= top + LINE_EPSILON)
+            .unwrap_or(0);
+        floats.push(LineFloat {
+            node: float,
+            line,
+            bottom: layout.location.y + layout.size.height + layout.margin.bottom,
+        });
+    }
+    // Every float inside the paragraph must be one of its lines'.
+    let mut count = 0usize;
+    let mut pending = flow_children(tree, id);
+    while let Some(node) = pending.pop() {
+        if is_floated(tree, node) {
+            count += 1;
+            continue;
+        }
+        pending.extend(tree.nodes[node].children.iter().copied().filter(|&child| {
+            tree.nodes[child].is_in_document() && !tree.nodes[child].is_display_none()
+        }));
+    }
+    (count == floats.len()).then_some(floats)
+}
+
+/// [`can_balance_atomic_paragraph_shape`] for a paragraph whose boxes may
+/// also be floats of its lines (see [`line_floats`]).
+fn can_balance_paragraph_with_floats(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    edges: BlockEdges,
+) -> bool {
+    use crate::layout::ifc::boxes::IfcBoxKind;
+    can_balance_paragraph_shape(tree, child, edges)
+        && tree.nodes[child].ifc_writing_mode() == Some(shodo::geometry::WritingMode::HorizontalTb)
+        && tree.nodes[child].ifc.as_ref().is_some_and(|root| {
+            root.boxes.iter().all(|box_| {
+                matches!(
+                    box_.kind,
+                    IfcBoxKind::Atomic | IfcBoxKind::OutOfFlow | IfcBoxKind::Float
+                )
+            })
+        })
+}
+
 /// Whether `child` is a block that breaks between its lines at the column
 /// edges and whose height follows its content. Block-edge padding and border
 /// need slice or clone geometry for each piece, which only a stream that
@@ -5926,7 +6021,14 @@ fn record_nested_ifc_box_fragments(
     let wrapper_fragments = tree.nodes[subtree_root].ifc.is_none()
         && tree.nodes[subtree_root].paints_background_color
         && painted_wrapper_leaf(tree, subtree_root).is_some();
-    let subtree_has_float = multicol_subtree_has_float(tree, subtree_root);
+    // Floats that ride the lines of a subtree root that the paragraph planner
+    // placed go with those lines, as its atomic inlines do.
+    let line_floats_of_root = edges_sliced
+        .then(|| line_floats(tree, subtree_root))
+        .flatten()
+        .filter(|floats| !floats.is_empty());
+    let subtree_has_float =
+        line_floats_of_root.is_none() && multicol_subtree_has_float(tree, subtree_root);
     // The column the subtree root was placed in by its multicol container.
     let root_column = tree.fragment_tree.fragments[parent_fragment].fragmentainer;
     let mut existing_fragments = std::collections::HashMap::<(usize, usize), usize>::new();
@@ -6117,7 +6219,7 @@ fn record_nested_ifc_box_fragments(
                 && tree.nodes[node_id].multicol.is_none()
                 && let (Some(ranges), Some(lines)) = (&line_ranges, &lines)
             {
-                let (recorded, atomics) =
+                let (recorded, mut atomics) =
                     tree.nodes[node_id]
                         .ifc
                         .as_ref()
@@ -6131,6 +6233,18 @@ fn record_nested_ifc_box_fragments(
                                 ),
                             )
                         });
+                // A float of the lines goes to the column of the line it
+                // starts on.
+                if node_id == subtree_root {
+                    for float in line_floats_of_root.iter().flatten() {
+                        if let Some(range) = ranges
+                            .iter()
+                            .find(|range| (range.line_start..range.line_end).contains(&float.line))
+                        {
+                            atomics.push((float.node, *range));
+                        }
+                    }
+                }
                 for (atomic, range) in atomics {
                     let layout = tree.nodes[atomic].layout;
                     // The first line of a range is drawn at the top of its

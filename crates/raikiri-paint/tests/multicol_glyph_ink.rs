@@ -132,3 +132,55 @@ fn the_glyphs_of_a_block_inside_wrappers_show_past_the_column_end() {
         [GREEN, WHITE, BLACK, WHITE]
     );
 }
+
+/// Six yellow lines 12px apart, with a magenta float 10px wide and `height`
+/// tall at the right of line `line`, counted from zero.
+fn block_with_float(line: usize, height: usize) -> String {
+    let float = format!(
+        "<span style='float:right;width:10px;height:{height}px;background:magenta'></span>"
+    );
+    let lines = ["black", "blue", "green", "magenta", "cyan", "black"]
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let float = if index == line { float.as_str() } else { "" };
+            format!("{float}<span style=color:{color}>y</span>")
+        })
+        .collect::<Vec<_>>()
+        .join("<br>");
+    format!("<div style='line-height:12px;background:yellow'>{lines}</div>")
+}
+
+#[test]
+fn a_float_of_a_line_goes_with_it_to_the_next_column() {
+    // Six lines balance into two 36px columns. The float of the fourth line
+    // goes with it to the top of the second column, at its right, beside
+    // the line's magenta glyph, and the first column holds none of it.
+    // Values match Chromium.
+    let points = [(95, 1), (95, 28), (95, 32), (35, 20), (70, 1), (70, 40)];
+    assert_eq!(
+        pixels_at(&block_with_float(3, 30), &points),
+        [MAGENTA, MAGENTA, YELLOW, YELLOW, MAGENTA, WHITE]
+    );
+    // In 40px columns that fill in turn, the same.
+    assert_eq!(
+        pixels_at(
+            &format!(
+                "<style>#c{{height:40px;column-fill:auto}}</style>{}",
+                block_with_float(3, 30)
+            ),
+            &points[..5]
+        ),
+        [MAGENTA, MAGENTA, YELLOW, YELLOW, MAGENTA]
+    );
+}
+
+#[test]
+fn a_float_of_the_first_line_stays_in_the_first_column() {
+    // The lines still break between the columns, and the float of the first
+    // line stays beside it. Values match Chromium.
+    assert_eq!(
+        pixels_at(&block_with_float(0, 6), &[(35, 1), (35, 8), (95, 1)]),
+        [MAGENTA, YELLOW, YELLOW]
+    );
+}
