@@ -1134,6 +1134,23 @@ fn is_sliced_formatting_container(tree: &LayoutSession<'_>, id: usize) -> bool {
     )
 }
 
+/// Whether `child`, laid out, is a flex, grid or table container that a
+/// column end may cut wherever it falls, like a box with nothing inside it:
+/// one the stream would slice whole (see [`sliceable_flex_container`]),
+/// with no forced break around or inside it, no box in it that a break
+/// moves (see [`monolithic::Shape`]), and nothing reaching past its block
+/// end. Its pieces are the whole box moved up and clipped to each column.
+pub(super) fn slices_like_empty_box(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let height = tree.nodes[child].layout.size.height;
+    is_sliced_formatting_container(tree, child)
+        && sliceable_flex_container(tree, child, Some(height), false).is_some()
+        && {
+            let breaks = flex_breaks(tree, child, height);
+            !breaks.before && !breaks.after && breaks.parts.is_empty()
+        }
+        && matches!(monolithic::Shape::build(tree, child), Ok(None))
+}
+
 /// Whether `display` is that of a table or of a box inside one.
 fn is_table_part(display: DisplayValue) -> bool {
     matches!(

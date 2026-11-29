@@ -3049,7 +3049,10 @@ fn push_sliced_box_pieces(
     let mut layout = tree.nodes[child].layout;
     layout.size.height = total;
     tree.set_unrounded_layout(NodeId::from(child), &layout);
-    let sliced = lineless::slices_decorations(tree, child);
+    // A container shows what it holds in each piece, so its pieces are the
+    // whole box moved up, like those that slice their decorations.
+    let sliced =
+        lineless::slices_decorations(tree, child) || lineless::slices_like_empty_box(tree, child);
     let column_top = first.rect.y - placement.first_y;
     let count = placement.fragments.len();
     // Whether a column end broke between the lines of the box, so that more
@@ -3799,7 +3802,8 @@ fn slices_at_column_end(tree: &LayoutSession<'_>, child: usize) -> bool {
     let margin = tree.nodes[child].layout.margin;
     margin.top == 0.0
         && margin.bottom == 0.0
-        && lineless::is_sized_leaf_below_floats(tree, child)
+        && (lineless::is_sized_leaf_below_floats(tree, child)
+            || lineless::slices_like_empty_box(tree, child))
         && lineless::slices_sized_leaf(tree, child)
 }
 
