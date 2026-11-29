@@ -390,7 +390,6 @@ impl GeneratedBlock {
             has_clearance: false,
             consumed: 0.0,
             inline: (edges.left, flow.width - width + edges.right),
-            rtl: flow.rtl,
             from_bottom: self.from_bottom,
             own_options: self.own_line_options(content),
             continues: false,
@@ -824,8 +823,6 @@ pub(crate) struct OpenBlock {
     /// [`GeneratedBlock::on_root_axes`]: from the bottom and the top of a
     /// vertical root whose inline axis runs from the bottom.
     pub(crate) inline: (f32, f32),
-    /// The paragraph is right-to-left: the left side is the end side.
-    rtl: bool,
     /// The insets are from the bottom of a vertical root, while the line
     /// spaces of its lines run from the top (see
     /// [`GeneratedBlock::on_root_axes`]).
@@ -902,10 +899,9 @@ impl OpenBlock {
         space: super::flow::LineSpace,
         width: f32,
     ) -> super::flow::LineSpace {
-        // A negative end-side inset, from a negative margin or a box wider
-        // than the paragraph, moves the end of the lines out past the
-        // paragraph's content box, but not into the room a float takes. The
-        // start of a line cannot move before the content box.
+        // A negative inset, from a negative margin or a box wider than the
+        // paragraph, moves the lines out past the paragraph's content box on
+        // that side, but not into the room a float takes.
         let (left, right) = if self.from_bottom {
             (self.inline.1, self.inline.0)
         } else {
@@ -922,13 +918,8 @@ impl OpenBlock {
         } else {
             f32::INFINITY
         };
-        let mut start = left.max(float_start);
-        let mut end = (width - right).min(float_end);
-        if self.rtl || self.from_bottom {
-            end = end.min(width);
-        } else {
-            start = start.max(0.0);
-        }
+        let start = left.max(float_start);
+        let end = (width - right).min(float_end);
         super::flow::LineSpace {
             inline_start: start,
             inline_size: (end - start).max(0.0),
@@ -1048,7 +1039,6 @@ pub(crate) fn open(
         },
         consumed: 0.0,
         inline,
-        rtl: flow.rtl,
         from_bottom: block.from_bottom,
         // A percentage `text-indent` refers to the box's own width.
         own_options: block.own_line_options((flow.width - inline.0 - inline.1).max(0.0)),

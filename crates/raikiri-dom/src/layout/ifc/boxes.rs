@@ -1062,8 +1062,13 @@ fn run_boxes_segment(
             || (options, start.first && lines.is_empty()),
             |open| open.line_options(lines.len()),
         );
-        let line_options = with_group_align(line_options, &options);
-        let mut constraint = line_constraint(root, width, asked, open_block.is_some());
+        let (mut constraint, overhang) = line_constraint(root, width, asked, open_block.is_some());
+        let line_options = hang_out(
+            with_group_align(line_options, &options),
+            overhang,
+            first_line,
+            after_forced,
+        );
         constraint.block_offset = line_y;
         constraint.block_start_leading = candidate_leading;
         constraint.floats_placed_through = cursor;
@@ -1115,7 +1120,7 @@ fn run_boxes_segment(
                 // with no other float beside it is placed where it is even
                 // when it is wider than the line.
                 let narrowed =
-                    !tentative.is_empty() || space.inline_start != 0.0 || space.inline_size < width;
+                    !tentative.is_empty() || narrowed_by_floats(space, open_block.as_ref(), width);
                 let fits = float.margin_box.width <= space.inline_size || !narrowed;
                 // A float that only fits below an earlier float may be
                 // moved into the next fragmentainer. Do not commit its
@@ -1214,7 +1219,9 @@ fn run_boxes_segment(
                 // The engine indents the first line, and with `each-line` a
                 // line after a forced break or a block; a hanging indent is on
                 // every other line instead (CSS Text 3 §8.1).
-                let indent = line_indent(&line_options, first_line, after_forced);
+                // The extent of the line's content from the start of `space`,
+                // which an overhang sets the line out to.
+                let indent = line_indent(&line_options, first_line, after_forced) + overhang;
                 let content = line.inline_size() + indent;
                 // Only an object (a float, an atomic or an out-of-flow box)
                 // right after the collapsible spaces at the break can be such
@@ -1225,7 +1232,8 @@ fn run_boxes_segment(
                         .starts_with('\u{FFFC}');
                 let (next_options, next_first) =
                     open_block.as_ref().map_or((line_options, false), |open| {
-                        open.line_options(lines.len() + 1)
+                        let (own, first) = open.line_options(lines.len() + 1);
+                        (hang_out(own, overhang, first, false), first)
                     });
                 let after_break = |tree: &mut LayoutSession<'_>, through: Option<FloatCursor>| {
                     if !object_after_break {
@@ -1386,7 +1394,7 @@ fn run_boxes_segment(
                     deferred.splice(0..0, tentative.drain(kept..));
                     continue;
                 }
-                let narrowed = space.inline_start != 0.0 || space.inline_size < width;
+                let narrowed = narrowed_by_floats(space, open_block.as_ref(), width);
                 // A line that cannot wrap overflows where it is instead: moving
                 // it below the floats would act as a soft wrap. A box that
                 // keeps clear of the floats has none beside its lines.
@@ -2113,6 +2121,25 @@ fn narrow_to_block(
     open.map_or(space, |open| open.narrow(space, width))
 }
 
+/// Whether floats take room from `space`, the space of a line of the
+/// generated block `open` if one is open: it is narrower than the line would
+/// be with no float beside it.
+fn narrowed_by_floats(
+    space: LineSpace,
+    open: Option<&generated_blocks::OpenBlock>,
+    width: f32,
+) -> bool {
+    let room = narrow_to_block(
+        LineSpace {
+            inline_start: 0.0,
+            inline_size: width,
+        },
+        open,
+        width,
+    );
+    space.inline_size < room.inline_size
+}
+
 /// The most lines the lines of a generated block are measured over: more than
 /// any paragraph has, so that only an engine that stops advancing reaches it.
 const MAX_MEASURED_LINES: usize = 1 << 16;
@@ -2137,13 +2164,20 @@ fn generated_block_lines_height(
         },
         width,
     );
-    let constraint = line_constraint(root, width, space, true);
+    let (constraint, overhang) = line_constraint(root, width, space, true);
     let mut token = after;
     let mut count = 0;
     let mut height = 0.0;
+    let mut after_forced = false;
     (0..MAX_MEASURED_LINES)
         .find_map(|_| {
-            let options = with_group_align(open.line_options(count).0, &root.options);
+            let (options, first_line) = open.line_options(count);
+            let options = hang_out(
+                with_group_align(options, &root.options),
+                overhang,
+                first_line,
+                after_forced,
+            );
             let result = with_state(tree, |state| {
                 root.line_paragraph.next_line(
                     &mut state.layout_cx,
@@ -2156,6 +2190,7 @@ fn generated_block_lines_height(
             match result {
                 Some(LineResult::Line(line)) => {
                     token = line.break_token();
+                    after_forced = line.break_reason() == shodo::BreakReason::Forced;
                     if !is_empty_closure(tree, root, &line, width) {
                         height += line.block_size();
                         count += 1;
@@ -2173,29 +2208,71 @@ fn generated_block_lines_height(
 
 /// The constraint of a line in `space` of a paragraph `width` wide. The lines
 /// of a generated block (`in_block`) wider than the paragraph run out past
-/// its content box, which the physical insets cannot say.
+/// its content box, which the physical insets cannot say. The engine takes
+/// no line that starts before the content box: the start of such a line is
+/// returned as how far it hangs out, for `hang_out` to set the line out by.
 fn line_constraint(
     root: &IfcRoot,
     width: f32,
     space: LineSpace,
     in_block: bool,
-) -> LineConstraint<'_> {
-    let right_inset = (width - space.inline_start - space.inline_size).max(0.0);
+) -> (LineConstraint<'_>, f32) {
+    let right_inset = width - space.inline_start - space.inline_size;
+    let direction = if root.rtl {
+        Direction::Rtl
+    } else {
+        Direction::Ltr
+    };
     let mut constraint = LineConstraint::from_physical_insets(
         width,
         space.inline_start,
-        right_inset,
+        right_inset.max(0.0),
         root.writing_mode,
-        if root.rtl {
-            Direction::Rtl
-        } else {
-            Direction::Ltr
-        },
+        direction,
     );
+    let mut overhang = 0.0;
     if in_block {
-        constraint.available_inline_size = space.inline_size;
+        let (x, y) = shodo::geometry::PhysicalConverter::new(
+            root.writing_mode,
+            direction,
+            shodo::geometry::PhysicalSize::default(),
+        )
+        .vector(1.0, 0.0);
+        let start_inset = if x < 0.0 || y < 0.0 {
+            right_inset
+        } else {
+            space.inline_start
+        };
+        // A line that would end before the content box too cannot be set out
+        // that far: it keeps its width at the content box instead.
+        overhang = (-start_inset).max(0.0);
+        if overhang >= space.inline_size {
+            overhang = 0.0;
+        }
+        constraint.available_inline_size = space.inline_size - overhang;
     }
-    constraint
+    (constraint, overhang)
+}
+
+/// `options` for a line that starts `overhang` before the content box: a
+/// negative indent of that much on top of the one the line has, which sets
+/// the line out and widens it as far. Whether the engine indents a line
+/// depends on whether it is the first or follows a forced break
+/// (`first_line`, `after_forced`), so the indent is made to apply to this
+/// line whichever it is.
+fn hang_out(
+    mut options: LineOptions,
+    overhang: f32,
+    first_line: bool,
+    after_forced: bool,
+) -> LineOptions {
+    if overhang > 0.0 {
+        let indent = line_indent(&options, first_line, after_forced);
+        options.text_indent.length = indent - overhang;
+        options.text_indent.each_line = true;
+        options.text_indent.hanging = !(first_line || after_forced);
+    }
+    options
 }
 
 /// `line_options` with the group alignment of the paragraph's `options`: it
