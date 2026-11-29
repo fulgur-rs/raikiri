@@ -3108,14 +3108,15 @@ pub(super) fn sliced_rect(rect: FragmentRect, whole: Option<(f32, f32)>) -> Frag
 
 /// Whether `child`, a block among the lines of a paragraph, is a box with
 /// nothing inside it but its own block size, which the column ends may cut
-/// (see [`slices_sized_leaf`]). Its margins stand between it and the lines
-/// around it, so they may be of any size.
+/// (see [`slices_sized_leaf`]), where it cannot avoid that if it avoids
+/// breaks inside it (see [`avoids_column_breaks_inside`]). Its margins stand
+/// between it and the lines around it, so they may be of any size.
 pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     layout_node(tree, child).display() == DisplayValue::Block
         && is_plain_box_but_clearance(tree, child, false, false, false)
         && !has_rendered_content(tree, child, false)
         && has_block_size(&style_of(tree, child))
-        && slices_sized_leaf(tree, child)
+        && slices_but_for_avoidance(tree, child)
 }
 
 /// Whether `child`, a block among the lines of a paragraph, is a plain block
@@ -3123,11 +3124,13 @@ pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool
 /// follows its lines, and nothing that keeps it whole (see
 /// [`slices_sized_leaf`]). Its border and padding above and below its lines
 /// go with its first and last line. A `display: flow-root` block breaks
-/// between its lines as well, as in Chromium.
+/// between its lines as well, as in Chromium, and so does a block that
+/// avoids breaks inside it, where it cannot help one (see
+/// [`avoids_column_breaks_inside`]).
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     is_plain_block_with_display(tree, child, true, true)
         && super::paragraph_group::height_follows_content(tree, child)
-        && slices_sized_leaf(tree, child)
+        && slices_but_for_avoidance(tree, child)
 }
 
 /// Whether the column ends may cut `idx`, a sized box with nothing inside it,
@@ -3135,11 +3138,24 @@ pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bo
 /// breaks, one that is monolithic, one that repeats its decorations at each
 /// break, and one with effects sized from the whole box stay whole.
 pub(super) fn slices_sized_leaf(tree: &LayoutSession<'_>, idx: usize) -> bool {
-    let node = layout_node(tree, idx);
-    !matches!(
-        node.break_inside,
+    !avoids_column_breaks_inside(tree, idx) && slices_but_for_avoidance(tree, idx)
+}
+
+/// Whether `idx` sets `break-inside: avoid` or `avoid-column`, which keeps a
+/// break out of it only where it can: a box that does not fit what is left
+/// of its column starts the next one, and breaks where a column end cuts it
+/// there, as in Chromium.
+pub(super) fn avoids_column_breaks_inside(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    matches!(
+        layout_node(tree, idx).break_inside,
         BreakInside::Avoid | BreakInside::AvoidColumn
-    ) && !node.clones_box_decorations
+    )
+}
+
+/// [`slices_sized_leaf`] for a box that may avoid breaks inside it.
+fn slices_but_for_avoidance(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    let node = layout_node(tree, idx);
+    !node.clones_box_decorations
         && !node.paints_whole_box_effects
         && !is_monolithic_scroll_box(tree, idx)
         && !is_unbroken_column_container(tree, idx)

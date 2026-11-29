@@ -88,8 +88,8 @@ pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, root: &IfcRoot) {
 /// The lines of `node`, a block among the lines of a paragraph that a column
 /// end may break between them: a plain block that holds nothing but lines,
 /// whose height is that of its lines with the borders and padding around
-/// them, and that does not avoid breaks inside it. `None` for any other
-/// block.
+/// them, and that does not keep itself whole by other means than avoiding
+/// breaks inside it. `None` for any other block.
 fn lines_between_breaks<'a>(tree: &'a LayoutSession<'_>, node: usize) -> Option<&'a IfcLines> {
     let own = &tree.nodes[node];
     let root = own.ifc.as_ref()?;
@@ -277,20 +277,23 @@ enum Unit {
     Block(usize),
     /// A block with nothing in it but its own block size, which the column
     /// ends cut, as CSS Fragmentation 3, 4.4 allows: the rest of it goes on
-    /// at the top of the next column.
-    Leaf(usize),
+    /// at the top of the next column. With whether it avoids breaks inside
+    /// it, which leaves it whole unless it starts its column.
+    Leaf(usize, bool),
     /// A line of a block that holds nothing but lines, which a column end
     /// may break between (CSS Fragmentation 3, 4.4): its index in the block,
     /// its offset in the block's content box, how far below the top of the
     /// unit the line starts, which is the border and padding above the
     /// block's lines for its first line, its baseline below the top of the
-    /// line, and the `orphans` and `widows` of the block.
+    /// line, whether the block avoids breaks inside it, and the `orphans`
+    /// and `widows` of the block.
     Inner {
         node: usize,
         line: usize,
         offset: f32,
         lead: f32,
         baseline: f32,
+        avoid: bool,
         orphans: usize,
         widows: usize,
     },
@@ -302,7 +305,7 @@ impl Unit {
     fn block(self) -> Option<usize> {
         match self {
             Unit::Line(_) | Unit::Inner { .. } => None,
-            Unit::Block(node) | Unit::Leaf(node) => Some(node),
+            Unit::Block(node) | Unit::Leaf(node, _) => Some(node),
         }
     }
 
@@ -382,6 +385,7 @@ fn units_of(
                         line,
                         offset: entry.block_offset(),
                         lead: line_top - top,
+                        avoid: lineless::avoids_column_breaks_inside(tree, node),
                         baseline: entry.baseline(shodo::geometry::BaselineKind::Alphabetic),
                         orphans: tree.nodes[node].paragraph_orphans,
                         widows: tree.nodes[node].paragraph_widows,
@@ -392,7 +396,7 @@ fn units_of(
                 continue;
             }
             let unit = if lineless::slices_among_lines(tree, node) {
-                Unit::Leaf(node)
+                Unit::Leaf(node, lineless::avoids_column_breaks_inside(tree, node))
             } else {
                 Unit::Block(node)
             };
@@ -438,7 +442,7 @@ fn units_first_baseline(
                 line.block_offset() + dy + line.baseline(shodo::geometry::BaselineKind::Alphabetic)
             }),
             Unit::Inner { lead, baseline, .. } => Some(top + lead + baseline + dy),
-            Unit::Block(node) | Unit::Leaf(node) => indices
+            Unit::Block(node) | Unit::Leaf(node, _) => indices
                 .get(&node)
                 .and_then(|&index| block_box(lines, index, node).first_baseline)
                 .map(|baseline| baseline + dy),
@@ -509,7 +513,8 @@ const FIT_TOLERANCE: f32 = 1.0e-3;
 /// line or block that does not fit what is left of a column starts the next
 /// one, and `orphans` and `widows` hold for each run of lines between the
 /// blocks, as for the lines of an anonymous block. A block with nothing in it
-/// is cut at the end of the column instead, and goes on in the next.
+/// is cut at the end of the column instead, and goes on in the next, unless
+/// it avoids breaks inside it and does not start the column.
 fn place_units(
     units: &[(Unit, f32, f32)],
     origin: f32,
@@ -630,12 +635,10 @@ fn column_height(
     let fits = |height: f32| column_starts(units, origin, height, context).len() <= available;
     let mut high = cap.map_or(total, |cap| cap.min(total));
     // Units that overflow the columns at the cap leave nothing to search. A
-    // block that the column ends cut needs no column as tall as itself.
-    let tallest = units
-        .iter()
-        .filter(|unit| !matches!(unit.0, Unit::Leaf(_)))
-        .map(|&(_, top, bottom)| bottom - top)
-        .fold(0.0f32, f32::max);
+    // block that the column ends cut needs no column as tall as itself,
+    // unless it avoids breaks inside it: the columns then grow to hold it
+    // whole, up to the cap, past which it breaks, as in Chromium.
+    let tallest = whole_extents(units).fold(0.0f32, f32::max);
     // Chromium lays out on a grid of 1/64 px, and rounds the share up to it.
     let share = (total / available as f32 * 64.0 - FIT_TOLERANCE).ceil() / 64.0;
     let mut low = if fits(high) {
@@ -685,6 +688,32 @@ fn column_height(
     needed.clamp(share.min(high), high)
 }
 
+/// The block size of each of `units` that balanced columns keep whole: a
+/// line, a block that moves whole, and a block that avoids breaks inside it,
+/// whose lines count as one.
+fn whole_extents(units: &[(Unit, f32, f32)]) -> impl Iterator<Item = f32> + '_ {
+    let mut avoided: Option<(usize, f32)> = None;
+    units
+        .iter()
+        .filter_map(move |&(unit, top, bottom)| match unit {
+            Unit::Leaf(_, false) => None,
+            Unit::Inner {
+                node, avoid: true, ..
+            } => {
+                let start = match avoided {
+                    Some((current, start)) if current == node => start,
+                    _ => top,
+                };
+                avoided = Some((node, start));
+                Some(bottom - start)
+            }
+            _ => {
+                avoided = None;
+                Some(bottom - top)
+            }
+        })
+}
+
 /// Where each column `height` tall that `units` fill in turn starts. A unit
 /// taller than a column takes one of its own, unless it is a block that the
 /// column ends cut: each column then ends inside it, and the next goes on
@@ -713,8 +742,11 @@ fn column_starts(
             continue;
         }
         let cut = current.origin + height;
-        // A cut needs a little of the block on either side of it.
-        if matches!(unit, Unit::Leaf(_))
+        // A cut needs a little of the block on either side of it. A block
+        // that avoids breaks inside it is cut only where it starts the
+        // column, and otherwise starts the next one.
+        if let Unit::Leaf(_, avoid) = unit
+            && (index == current.unit || !avoid)
             && cut - top >= paragraph_group::SLICE_MIN_ROOM
             && bottom - cut > paragraph_group::SLICE_MIN_ROOM
             && cuts + 1 < paragraph_group::MAX_SLICED_PIECES
@@ -732,8 +764,20 @@ fn column_starts(
             index += 1;
             continue;
         }
-        let start = keep_lines_together(&runs, index, current.unit, unit.keeps(context))
-            .filter(|&start| start > current.unit)
+        // A block that avoids breaks inside it starts the next column, unless
+        // it starts this one, where no break before it would help.
+        // The run of an avoiding block's line is the block's lines.
+        let first_of_avoided = match unit {
+            Unit::Inner { avoid: true, .. } => runs[index]
+                .map(|(run_start, _)| run_start)
+                .filter(|&start| start > current.unit),
+            _ => None,
+        };
+        let start = first_of_avoided
+            .or_else(|| {
+                keep_lines_together(&runs, index, current.unit, unit.keeps(context))
+                    .filter(|&start| start > current.unit)
+            })
             .unwrap_or(index);
         starts.push(ColumnStart {
             unit: start,
@@ -752,7 +796,7 @@ fn line_runs(units: &[(Unit, f32, f32)]) -> Vec<Option<(usize, usize)>> {
     let run_of = |unit: Unit| match unit {
         Unit::Line(_) => Some(None),
         Unit::Inner { node, .. } => Some(Some(node)),
-        Unit::Block(_) | Unit::Leaf(_) => None,
+        Unit::Block(_) | Unit::Leaf(..) => None,
     };
     let mut runs = vec![None; units.len()];
     let mut index = 0;
@@ -811,7 +855,7 @@ fn move_blocks(
             layout.location.y += dy;
             tree.set_unrounded_layout(NodeId::from(node), &layout);
             // The pieces of an earlier layout no longer apply.
-            if matches!(unit, Unit::Leaf(_)) {
+            if matches!(unit, Unit::Leaf(..)) {
                 tree.fragment_tree.retire_previous_roots(node);
             }
         }

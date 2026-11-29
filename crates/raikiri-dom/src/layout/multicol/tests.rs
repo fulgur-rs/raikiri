@@ -10795,6 +10795,148 @@ fn the_first_baseline_of_columns_is_below_the_padding_above_a_block_of_lines() {
 }
 
 #[test]
+fn a_block_of_lines_that_avoids_breaks_starts_the_next_column_and_breaks_only_there() {
+    // A block that avoids breaks inside it and does not fit what the lines
+    // before it leave of the first 60px column starts the second. One that
+    // fits stays whole there; one taller than a column breaks between its
+    // lines all the same, also at the top of the first column, where no
+    // earlier break would help. Values match Chromium.
+    let whole: &[(usize, f32, f32, f32, f32)] = &[];
+    for (before, block_css, inner, x, pieces) in [
+        (2, "display:block;break-inside:avoid", 2, 60.0, whole),
+        (
+            1,
+            "display:block;break-inside:avoid",
+            4,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            1,
+            "display:block;break-inside:avoid-column",
+            4,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            0,
+            "display:block;break-inside:avoid",
+            4,
+            0.0,
+            &[(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            1,
+            "display:block;break-inside:avoid;padding:10px 0",
+            3,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 30.0)][..],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).0, x, "{block_css} after {before}");
+        assert_eq!(box_rect(&doc, block).1, 0.0, "{block_css} after {before}");
+        assert_eq!(
+            visible_pieces(&doc, block),
+            pieces,
+            "{block_css} after {before}"
+        );
+    }
+}
+
+#[test]
+fn the_balance_keeps_a_block_of_lines_that_avoids_breaks_whole() {
+    // Two lines and a block of two that avoids breaks inside it balance at
+    // 80px, with the block whole in the first column, and a block of six
+    // after a line at 140px, or at the top of the first column at 120px:
+    // the columns grow until the block fits one. Values match Chromium.
+    for (before, inner, line_after, height) in [
+        (2, 2, true, 80.0),
+        (1, 6, false, 140.0),
+        (0, 6, false, 120.0),
+    ] {
+        let (doc, container, block) = lines_around_a_block(
+            "",
+            before,
+            "display:block;break-inside:avoid",
+            inner,
+            line_after,
+        );
+        assert_eq!(doc.nodes[container].layout.size.height, height);
+        assert_eq!(box_rect(&doc, block).0, 0.0);
+        assert!(pieces_of(&doc, block).is_empty());
+    }
+}
+
+#[test]
+fn the_balance_breaks_a_block_that_avoids_breaks_only_at_the_height_of_the_container() {
+    // An 80px container cannot grow its columns to hold a block of six lines
+    // that avoids breaks inside it, so the block breaks after four, and an
+    // empty 120px block that does the same keeps a whole column when the
+    // container has no height. Values match Chromium.
+    let (doc, container, block) = lines_around_a_block(
+        "height:80px",
+        0,
+        "display:block;break-inside:avoid",
+        6,
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 80.0);
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 80.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Box("display:block;height:120px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 120.0);
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
+}
+
+#[test]
+fn an_empty_block_that_avoids_breaks_starts_the_next_column_and_is_cut_only_there() {
+    // A 100px block that avoids breaks inside it starts the second 60px
+    // column, below the first line, and the column end cuts it there; a 40px
+    // one below two lines goes on whole. Values match Chromium.
+    let (mut doc, _, boxes) = column_container(
+        "height:60px;column-fill:auto",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;height:100px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(box_rect(&doc, boxes[0]), (60.0, 0.0, 40.0, 100.0));
+    assert_eq!(
+        visible_pieces(&doc, boxes[0]),
+        [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 40.0)]
+    );
+    let (mut doc, _, boxes) = column_container(
+        "height:60px;column-fill:auto",
+        &[
+            Part::Lines(2),
+            Part::Box("display:block;height:40px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(box_rect(&doc, boxes[0]), (60.0, 0.0, 40.0, 40.0));
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
+}
+
+#[test]
 fn a_block_among_lines_that_fits_its_column_again_forgets_its_columns() {
     // Laid out first in 60px columns, the block breaks between its lines; in
     // taller columns it fits the first and paints its lines where it stands.
