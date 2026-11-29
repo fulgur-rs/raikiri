@@ -1685,8 +1685,10 @@ fn record_pieces(
                     height: rect.height + open_above + open_below,
                     ..rect
                 };
+                // It cuts only the box's own decorations: the ink of what
+                // the piece holds shows past it, as in Chromium.
                 let clip =
-                    (above > 0.0 || cut_below).then(|| paragraph_group::inline_open_clip(window));
+                    (above > 0.0 || cut_below).then(|| paragraph_group::decoration_clip(window));
                 (painted, clip)
             }
             None => (
