@@ -777,13 +777,13 @@ impl Shape {
             if let Some(past) = reach(top + layout.size.height + grown) {
                 shortage = Some(shortage.map_or(past, |shortage: f32| shortage.min(past)));
             }
-            if !is_kept_whole(tree, id) {
-                pending.extend(
-                    in_flow_elements(tree, id)
-                        .into_iter()
-                        .map(|child| (child, top)),
-                );
-            }
+            let cut = !is_kept_whole(tree, id);
+            pending.extend(
+                in_flow_elements(tree, id)
+                    .into_iter()
+                    .filter(|_| cut)
+                    .map(|child| (child, top)),
+            );
         }
         shortage
     }
