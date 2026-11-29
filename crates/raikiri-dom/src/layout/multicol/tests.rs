@@ -88,7 +88,7 @@ fn balanced_stack_height_ends_where_the_heights_have_no_float_between_them() {
             top: 0.0,
             bottom: total,
             lines,
-            sliced: false,
+            ..StackedChild::atomic(0.0, total)
         },
     ];
     let height = balanced_stack_height(&children, 2, total, (1, 1));
@@ -12098,5 +12098,30 @@ fn a_block_among_lines_ends_its_piece_with_its_content_before_its_border_alone_i
     assert_eq!(
         placed_pieces(&doc, container, block),
         [(1, 60.0, 0.0, 40.0, 24.0), (2, 120.0, 0.0, 40.0, 20.0)]
+    );
+}
+
+#[test]
+fn a_column_end_in_the_starting_edges_moves_a_sliced_box_or_ends_the_columns() {
+    // A box cut at column ends that starts 10px down its column, with a
+    // 20px starting edge: a 25px column ends 15px into the box, inside the
+    // edge, so the box moves to the next column. With one column there is
+    // none to move to; with two, the move lands in the last one, which the
+    // box overflows by 75px.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            edges: vec![(0.0, 20.0, false)],
+            extents: vec![(0.0, 100.0)],
+            ..StackedChild::sliced(10.0, 100.0)
+        },
+    ];
+    assert_eq!(
+        fill_stacked_columns_short(&children, 1, 25.0, (1, 1)),
+        (false, 25.0, None)
+    );
+    assert_eq!(
+        fill_stacked_columns_short(&children, 2, 25.0, (1, 1)),
+        (false, 25.0, Some(75.0))
     );
 }

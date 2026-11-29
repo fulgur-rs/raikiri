@@ -627,7 +627,7 @@ fn push_lines(
 
 /// The block offset that `position: relative` gives the block `node`, which
 /// layout puts in its location; 0 for a block positioned otherwise.
-fn relative_offset_y(tree: &LayoutSession<'_>, node: usize) -> f32 {
+pub(super) fn relative_offset_y(tree: &LayoutSession<'_>, node: usize) -> f32 {
     if *tree.nodes[node].position() != PositionValue::Relative {
         return 0.0;
     }
