@@ -490,13 +490,12 @@ impl LayoutSession<'_> {
             })
     }
 
-    /// Whether `idx` is a child of the block container whose children are laid
-    /// out on swapped axes and whose inline axis runs from bottom to top, as
-    /// it does in `sideways-lr` (CSS Writing Modes 4 section 3.1). The swapped
-    /// axes put the physical top at the left, where a float on the line-left
-    /// side of such a container would otherwise go; its line-left side is the
-    /// bottom, which those axes put at the right.
-    pub(crate) fn lays_out_bottom_to_top(&self, idx: usize) -> bool {
+    /// Whether `idx` is a child of a block container that lays its children
+    /// out on swapped axes and whose line-left side is its physical bottom, as
+    /// in `sideways-lr` whatever its `direction` (CSS Writing Modes 4 section
+    /// 3.1). The swapped axes put the physical top at the left, where a float
+    /// on the line-left side of such a container would otherwise go.
+    pub(crate) fn line_left_is_at_bottom(&self, idx: usize) -> bool {
         self.context.transposed_blocks.last().is_some_and(|block| {
             !block.is_on_own_axes()
                 && block.has_child(idx)

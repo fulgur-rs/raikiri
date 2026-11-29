@@ -9,7 +9,7 @@ pub(crate) fn container(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
 }
 pub(crate) fn child(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
     let mut style = materialize(tree.query_style(idx, ReadRole::BlockItem));
-    if tree.lays_out_bottom_to_top(idx) {
+    if tree.line_left_is_at_bottom(idx) {
         style.float = match style.float {
             Float::Left => Float::Right,
             Float::Right => Float::Left,

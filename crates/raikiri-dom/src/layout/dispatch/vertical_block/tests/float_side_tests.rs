@@ -1,4 +1,7 @@
 use super::layout;
+use crate::Document;
+use crate::layout::layout_single_page;
+use crate::layout::test_support::{absolute_rect, ifc_ahem_fonts, page_box_800x600, with_ahem};
 
 /// The tops of the children of a `sideways-lr` container of blocks styled
 /// `container_css` with the children `children`, from the top of the
@@ -53,7 +56,10 @@ fn sideways_lr_clearance_takes_the_line_left_floats_at_the_bottom() {
                 &format!("width:10px;height:10px;clear:{clear}"),
             ],
         );
-        let (container, cleared) = (rects[0], rects[3]);
+        let (container, left, cleared) = (rects[0], rects[1], rects[3]);
+        // The left float sits at the bottom, so the block clears the float
+        // on its own side only when `clear` is swapped along with `float`.
+        assert_eq!(left.1 - container.1, 69.0, "{direction} {clear}");
         assert_eq!(
             (cleared.0 - container.0, cleared.1 - container.1),
             expected,
@@ -84,4 +90,55 @@ fn sideways_lr_floats_with_clear_stack_away_from_the_bottom() {
         placed,
         [(0.0, 69.0), (0.0, 49.0), (12.0, 69.0), (0.0, 39.0)]
     );
+}
+
+#[test]
+fn sideways_lr_lines_after_a_float_of_the_container_of_blocks_go_beside_it() {
+    // Chromium's top of a 10x10 inline-block in a paragraph after a 30x20
+    // float, in a 60px tall `sideways-lr` flow root: the paragraph's lines
+    // share the float context its container of blocks put the float in.
+    for (direction, float, expected) in [
+        ("ltr", "left", (40.0, 30.0)),
+        ("ltr", "right", (0.0, 50.0)),
+        ("rtl", "left", (40.0, 0.0)),
+        ("rtl", "right", (0.0, 20.0)),
+    ] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", Some("display:block;margin:0"));
+        let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+        let root = doc.append_element(
+            Some(body),
+            "div",
+            Some(&format!(
+                "display:flow-root;writing-mode:sideways-lr;direction:{direction};\
+                 width:100px;height:60px;font:10px/10px Ahem"
+            )),
+        );
+        let floated = doc.append_element(
+            Some(root),
+            "div",
+            Some(&format!(
+                "display:block;float:{float};width:30px;height:20px"
+            )),
+        );
+        let paragraph = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+        let atomic = doc.append_element(
+            Some(paragraph),
+            "span",
+            Some("display:inline-block;width:10px;height:10px"),
+        );
+        doc.mark_in_document_flags();
+        let rules = raikiri_style::build_rule_tree(&doc);
+        let cascade = raikiri_style::cascade(&doc, &rules).expect("cascade");
+        doc.set_font_collection_with_limits(ifc_ahem_fonts(), shodo::limits::Limits::default());
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        assert_eq!(
+            (
+                absolute_rect(&doc, floated).1,
+                absolute_rect(&doc, atomic).1
+            ),
+            expected,
+            "{direction} {float}"
+        );
+    }
 }
