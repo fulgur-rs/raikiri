@@ -490,6 +490,20 @@ impl LayoutSession<'_> {
             })
     }
 
+    /// Whether `idx` is a child of the block container whose children are laid
+    /// out on swapped axes and whose inline axis runs from bottom to top, as
+    /// it does in `sideways-lr` (CSS Writing Modes 4 section 3.1). The swapped
+    /// axes put the physical top at the left, where a float on the line-left
+    /// side of such a container would otherwise go; its line-left side is the
+    /// bottom, which those axes put at the right.
+    pub(crate) fn lays_out_bottom_to_top(&self, idx: usize) -> bool {
+        self.context.transposed_blocks.last().is_some_and(|block| {
+            !block.is_on_own_axes()
+                && block.has_child(idx)
+                && used_writing_mode(self, block.container) == WritingMode::SidewaysLr
+        })
+    }
+
     /// Record that taffy stored a transposed layout for `idx`.
     pub(super) fn note_transposed_layout(&mut self, idx: usize) {
         if let Some(block) = self.context.transposed_blocks.last_mut()

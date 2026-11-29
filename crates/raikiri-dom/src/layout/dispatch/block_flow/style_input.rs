@@ -1,14 +1,27 @@
 //! Capture the fields project block primitives read through real style queries.
 
 use crate::layout::{context::LayoutSession, style_views::ReadRole};
-use raikiri_layout_style::values::{BoxGenerationMode, Display};
+use raikiri_layout_style::values::{BoxGenerationMode, Clear, Display, Float};
 use raikiri_layout_style::{BoxStyle, LayoutStyleView};
 
 pub(crate) fn container(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
     materialize(tree.query_style(idx, ReadRole::BlockContainer))
 }
 pub(crate) fn child(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
-    materialize(tree.query_style(idx, ReadRole::BlockItem))
+    let mut style = materialize(tree.query_style(idx, ReadRole::BlockItem));
+    if tree.lays_out_bottom_to_top(idx) {
+        style.float = match style.float {
+            Float::Left => Float::Right,
+            Float::Right => Float::Left,
+            other => other,
+        };
+        style.clear = match style.clear {
+            Clear::Left => Clear::Right,
+            Clear::Right => Clear::Left,
+            other => other,
+        };
+    }
+    style
 }
 
 /// The box's own style with no role context, reduced to the fields that
