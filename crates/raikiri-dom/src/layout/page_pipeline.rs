@@ -21680,6 +21680,7 @@ fn move_box_for_transition(
         && nested_block
         && moves_reach_cell_row(document, holder)
         && break_scope(document, cascade, node_id)
+            .filter(|&scope| is_side_float(document, cascade, scope))
             .is_some_and(|scope| table_in_float_block_flow(document, cascade, holder, scope))
     {
         // A break forced in a table cell inside a float grows the cell's row,
@@ -25183,20 +25184,17 @@ fn shift_rows_after(
     }
 }
 
-/// Whether `scope` is a float that stacks the table around the cell holding
-/// `node_id` in its block flow: every box from the table up to the float,
-/// the float too, lays its children out in plain block flow, or the float
-/// is the table. A cell's row then grows inside the float as in the page
-/// flow (see [`shift_flow_after`]).
+/// Whether the side float `scope` (see [`is_side_float`]) stacks the table
+/// around the cell holding `node_id` in its block flow: every box from the
+/// table up to the float, the float too, lays its children out in plain
+/// block flow, or the float is the table. A cell's row then grows inside the
+/// float as in the page flow (see [`shift_flow_after`]).
 fn table_in_float_block_flow(
     document: &Document,
     cascade: &CascadeResult,
     node_id: usize,
     scope: usize,
 ) -> bool {
-    if !is_side_float(document, cascade, scope) {
-        return false;
-    }
     // The cell lies inside the float, and so does its table unless the float
     // is the table; an inline table stays out of the float's block flow.
     let Some(table) = document
