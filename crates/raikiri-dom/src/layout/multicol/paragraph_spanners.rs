@@ -12,7 +12,9 @@
 //! blocks of their own (CSS 2, 9.2.1.1): they are laid out at the width of a
 //! column with the lines, and go with them to the columns of their group. A
 //! column end cuts a block with nothing in it but its own block size, and the
-//! rest of it goes on in the next column; any other block moves whole.
+//! rest of it goes on in the next column. It breaks a plain block that holds
+//! only lines between them, with the borders and padding above and below the
+//! lines going with the first and the last; any other block moves whole.
 
 use super::*;
 use crate::fragment::MulticolGroup;
@@ -24,8 +26,9 @@ use crate::layout::protocol::CollapsibleMarginSet;
 /// Whether the paragraph `root` of the multicol container `idx` is laid out in
 /// groups of columns around its blocks: it holds at least one block, and no
 /// float or out-of-flow box, which would need a place in the columns of its
-/// own. A block that is not a spanner is cut only if it is empty, and
-/// otherwise moves whole to a column, so it may neither force a break in the
+/// own. A block that is not a spanner is cut only if it is empty or holds
+/// only lines, and otherwise moves whole to a column, so it may neither force
+/// a break in the
 /// columns, nor hold a float that the lines after it would flow around where
 /// it was first laid out.
 pub(crate) fn supports(tree: &LayoutSession<'_>, idx: usize, root: &IfcRoot) -> bool {

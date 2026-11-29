@@ -3146,10 +3146,13 @@ pub(super) fn slices_sized_leaf(tree: &LayoutSession<'_>, idx: usize) -> bool {
 }
 
 /// Whether a box cut at a column end slices its block-axis borders and
-/// padding (CSS Fragmentation 3, 5.4): its pieces paint the whole box, moved
-/// up by what the earlier pieces took and clipped to the column, so no border
-/// shows where it breaks. Effects sized from the whole box, and decorations
-/// that repeat at each break, are not sliced.
+/// padding (CSS Fragmentation 3, 5.4), so no border shows where it breaks:
+/// the pieces of a box with nothing inside it paint the whole box, moved up
+/// by what the earlier pieces took and clipped to the column, and those of a
+/// block of lines paint the border and padding at the cuts beyond them,
+/// where the column clips them off (see `paragraph_spanners::record_pieces`).
+/// Effects sized from the whole box, and decorations that repeat at each
+/// break, are not sliced.
 pub(super) fn slices_decorations(tree: &LayoutSession<'_>, idx: usize) -> bool {
     let node = layout_node(tree, idx);
     has_block_edge_decorations(&style_of(tree, idx))
