@@ -11558,12 +11558,14 @@ fn a_block_among_lines_that_holds_a_block_without_lines_moves_whole() {
 }
 
 #[test]
-fn white_space_between_the_blocks_of_a_block_among_lines_lets_it_break() {
-    // Collapsible white space around the blocks generates nothing. Values
-    // match Chromium.
+fn white_space_or_hidden_blocks_between_the_blocks_of_a_block_among_lines_let_it_break() {
+    // Collapsible white space around the blocks generates nothing, nor does
+    // a block with `display: none`. Values match Chromium.
     let (mut doc, container, boxes) =
         column_container("", &[Part::Lines(1), Part::Box("display:block")]);
     doc.append_text(boxes[0], "  ");
+    let hidden = doc.append_element(Some(boxes[0]), "div", Some("display:none"));
+    doc.append_text(hidden, "z");
     let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
     append_lines(&mut doc, block, 3, "y");
     doc.append_text(boxes[0], " ");
