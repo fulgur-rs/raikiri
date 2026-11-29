@@ -12,7 +12,9 @@
 //! blocks of their own (CSS 2, 9.2.1.1): they are laid out at the width of a
 //! column with the lines, and go with them to the columns of their group. A
 //! column end cuts a block with nothing in it but its own block size, and the
-//! rest of it goes on in the next column; any other block moves whole.
+//! rest of it goes on in the next column. It breaks a plain block that holds
+//! only lines between them, with the borders and padding above and below the
+//! lines going with the first and the last; any other block moves whole.
 
 use super::*;
 use crate::fragment::MulticolGroup;
@@ -24,8 +26,9 @@ use crate::layout::protocol::CollapsibleMarginSet;
 /// Whether the paragraph `root` of the multicol container `idx` is laid out in
 /// groups of columns around its blocks: it holds at least one block, and no
 /// float or out-of-flow box, which would need a place in the columns of its
-/// own. A block that is not a spanner is cut only if it is empty, and
-/// otherwise moves whole to a column, so it may neither force a break in the
+/// own. A block that is not a spanner is cut only if it is empty or holds
+/// only lines, and otherwise moves whole to a column, so it may neither force
+/// a break in the
 /// columns, nor hold a float that the lines after it would flow around where
 /// it was first laid out.
 pub(crate) fn supports(tree: &LayoutSession<'_>, idx: usize, root: &IfcRoot) -> bool {
@@ -84,9 +87,9 @@ pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, root: &IfcRoot) {
 
 /// The lines of `node`, a block among the lines of a paragraph that a column
 /// end may break between them: a plain block that holds nothing but lines,
-/// with no border or padding above or below them, whose height is that of
-/// its lines, and that does not avoid breaks inside it. `None` for any other
-/// block.
+/// whose height is that of its lines with the borders and padding around
+/// them, and that does not keep itself whole by other means than avoiding
+/// breaks inside it. `None` for any other block.
 fn lines_between_breaks<'a>(tree: &'a LayoutSession<'_>, node: usize) -> Option<&'a IfcLines> {
     let own = &tree.nodes[node];
     let root = own.ifc.as_ref()?;
@@ -274,17 +277,23 @@ enum Unit {
     Block(usize),
     /// A block with nothing in it but its own block size, which the column
     /// ends cut, as CSS Fragmentation 3, 4.4 allows: the rest of it goes on
-    /// at the top of the next column.
-    Leaf(usize),
+    /// at the top of the next column. With whether it avoids breaks inside
+    /// it, which leaves it whole unless it starts its column.
+    Leaf(usize, bool),
     /// A line of a block that holds nothing but lines, which a column end
     /// may break between (CSS Fragmentation 3, 4.4): its index in the block,
-    /// its offset in the block's content box and its baseline below its
-    /// top, and the `orphans` and `widows` of the block.
+    /// its offset in the block's content box, how far below the top of the
+    /// unit the line starts, which is the border and padding above the
+    /// block's lines for its first line, its baseline below the top of the
+    /// line, whether the block avoids breaks inside it, and the `orphans`
+    /// and `widows` of the block.
     Inner {
         node: usize,
         line: usize,
         offset: f32,
+        lead: f32,
         baseline: f32,
+        avoid: bool,
         orphans: usize,
         widows: usize,
     },
@@ -296,7 +305,7 @@ impl Unit {
     fn block(self) -> Option<usize> {
         match self {
             Unit::Line(_) | Unit::Inner { .. } => None,
-            Unit::Block(node) | Unit::Leaf(node) => Some(node),
+            Unit::Block(node) | Unit::Leaf(node, _) => Some(node),
         }
     }
 
@@ -358,17 +367,25 @@ fn units_of(
             origin.get_or_insert(block.start);
             if let Some(inner) = lines_between_breaks(tree, node) {
                 let count = inner.lines.len();
+                // The border and padding above the lines go with the first
+                // line, and those below them with the last: a column end
+                // breaks between the lines only.
+                let layout = &tree.nodes[node].layout;
+                let content_top = block.top + layout.border.top + layout.padding.top;
                 for (line, entry) in inner.lines.iter().enumerate() {
-                    let top = block.top + entry.block_offset();
+                    let line_top = content_top + entry.block_offset();
+                    let top = if line == 0 { block.top } else { line_top };
                     let bottom = if line + 1 == count {
                         block.bottom
                     } else {
-                        top + entry.block_size()
+                        line_top + entry.block_size()
                     };
                     let unit = Unit::Inner {
                         node,
                         line,
                         offset: entry.block_offset(),
+                        lead: line_top - top,
+                        avoid: lineless::avoids_column_breaks_inside(tree, node),
                         baseline: entry.baseline(shodo::geometry::BaselineKind::Alphabetic),
                         orphans: tree.nodes[node].paragraph_orphans,
                         widows: tree.nodes[node].paragraph_widows,
@@ -379,7 +396,7 @@ fn units_of(
                 continue;
             }
             let unit = if lineless::slices_among_lines(tree, node) {
-                Unit::Leaf(node)
+                Unit::Leaf(node, lineless::avoids_column_breaks_inside(tree, node))
             } else {
                 Unit::Block(node)
             };
@@ -424,8 +441,8 @@ fn units_first_baseline(
             Unit::Line(line) => lines.lines.get(line).map(|line| {
                 line.block_offset() + dy + line.baseline(shodo::geometry::BaselineKind::Alphabetic)
             }),
-            Unit::Inner { baseline, .. } => Some(top + baseline + dy),
-            Unit::Block(node) | Unit::Leaf(node) => indices
+            Unit::Inner { lead, baseline, .. } => Some(top + lead + baseline + dy),
+            Unit::Block(node) | Unit::Leaf(node, _) => indices
                 .get(&node)
                 .and_then(|&index| block_box(lines, index, node).first_baseline)
                 .map(|baseline| baseline + dy),
@@ -455,6 +472,9 @@ struct PlacedUnits {
     /// run of them in a column, as for `fragments`, by block.
     inner: Vec<(usize, Vec<MulticolTextFragment>)>,
     height: f32,
+    /// Where the columns end along the block axis, in the content box: a
+    /// piece of a block that goes on in the next column reaches it.
+    column_end: f32,
 }
 
 /// A piece of a block that the column ends cut: its column, and its block
@@ -493,7 +513,8 @@ const FIT_TOLERANCE: f32 = 1.0e-3;
 /// line or block that does not fit what is left of a column starts the next
 /// one, and `orphans` and `widows` hold for each run of lines between the
 /// blocks, as for the lines of an anonymous block. A block with nothing in it
-/// is cut at the end of the column instead, and goes on in the next.
+/// is cut at the end of the column instead, and goes on in the next, unless
+/// it avoids breaks inside it and does not start the column.
 fn place_units(
     units: &[(Unit, f32, f32)],
     origin: f32,
@@ -533,13 +554,16 @@ fn place_units(
                     _ => pieces.push((index, vec![piece])),
                 }
             }
-            if let Unit::Inner { node, line, .. } = unit {
+            if let Unit::Inner {
+                node, line, lead, ..
+            } = unit
+            {
                 let fragment = MulticolTextFragment {
                     line_start: line,
                     line_end: line + 1,
                     fragmentainer: column,
                     x: context.column_offset_x(column),
-                    y: y + top - origin,
+                    y: y + top + lead - origin,
                 };
                 match inner.last_mut() {
                     Some((last, runs)) if *last == node => match runs.last_mut() {
@@ -586,6 +610,7 @@ fn place_units(
         pieces,
         inner,
         height: tallest,
+        column_end: y + height,
     }
 }
 
@@ -610,12 +635,10 @@ fn column_height(
     let fits = |height: f32| column_starts(units, origin, height, context).len() <= available;
     let mut high = cap.map_or(total, |cap| cap.min(total));
     // Units that overflow the columns at the cap leave nothing to search. A
-    // block that the column ends cut needs no column as tall as itself.
-    let tallest = units
-        .iter()
-        .filter(|unit| !matches!(unit.0, Unit::Leaf(_)))
-        .map(|&(_, top, bottom)| bottom - top)
-        .fold(0.0f32, f32::max);
+    // block that the column ends cut needs no column as tall as itself,
+    // unless it avoids breaks inside it: the columns then grow to hold it
+    // whole, up to the cap, past which it breaks, as in Chromium.
+    let tallest = whole_extents(units).fold(0.0f32, f32::max);
     // Chromium lays out on a grid of 1/64 px, and rounds the share up to it.
     let share = (total / available as f32 * 64.0 - FIT_TOLERANCE).ceil() / 64.0;
     let mut low = if fits(high) {
@@ -665,6 +688,32 @@ fn column_height(
     needed.clamp(share.min(high), high)
 }
 
+/// The block size of each of `units` that balanced columns keep whole: a
+/// line, a block that moves whole, and a block that avoids breaks inside it,
+/// whose lines count as one.
+fn whole_extents(units: &[(Unit, f32, f32)]) -> impl Iterator<Item = f32> + '_ {
+    let mut avoided: Option<(usize, f32)> = None;
+    units
+        .iter()
+        .filter_map(move |&(unit, top, bottom)| match unit {
+            Unit::Leaf(_, false) => None,
+            Unit::Inner {
+                node, avoid: true, ..
+            } => {
+                let start = match avoided {
+                    Some((current, start)) if current == node => start,
+                    _ => top,
+                };
+                avoided = Some((node, start));
+                Some(bottom - start)
+            }
+            _ => {
+                avoided = None;
+                Some(bottom - top)
+            }
+        })
+}
+
 /// Where each column `height` tall that `units` fill in turn starts. A unit
 /// taller than a column takes one of its own, unless it is a block that the
 /// column ends cut: each column then ends inside it, and the next goes on
@@ -693,8 +742,11 @@ fn column_starts(
             continue;
         }
         let cut = current.origin + height;
-        // A cut needs a little of the block on either side of it.
-        if matches!(unit, Unit::Leaf(_))
+        // A cut needs a little of the block on either side of it. A block
+        // that avoids breaks inside it is cut only where it starts the
+        // column, and otherwise starts the next one.
+        if let Unit::Leaf(_, avoid) = unit
+            && (index == current.unit || !avoid)
             && cut - top >= paragraph_group::SLICE_MIN_ROOM
             && bottom - cut > paragraph_group::SLICE_MIN_ROOM
             && cuts + 1 < paragraph_group::MAX_SLICED_PIECES
@@ -712,8 +764,20 @@ fn column_starts(
             index += 1;
             continue;
         }
-        let start = keep_lines_together(&runs, index, current.unit, unit.keeps(context))
-            .filter(|&start| start > current.unit)
+        // A block that avoids breaks inside it starts the next column, unless
+        // it starts this one, where no break before it would help.
+        // The run of an avoiding block's line is the block's lines.
+        let first_of_avoided = match unit {
+            Unit::Inner { avoid: true, .. } => runs[index]
+                .map(|(run_start, _)| run_start)
+                .filter(|&start| start > current.unit),
+            _ => None,
+        };
+        let start = first_of_avoided
+            .or_else(|| {
+                keep_lines_together(&runs, index, current.unit, unit.keeps(context))
+                    .filter(|&start| start > current.unit)
+            })
             .unwrap_or(index);
         starts.push(ColumnStart {
             unit: start,
@@ -732,7 +796,7 @@ fn line_runs(units: &[(Unit, f32, f32)]) -> Vec<Option<(usize, usize)>> {
     let run_of = |unit: Unit| match unit {
         Unit::Line(_) => Some(None),
         Unit::Inner { node, .. } => Some(Some(node)),
-        Unit::Block(_) | Unit::Leaf(_) => None,
+        Unit::Block(_) | Unit::Leaf(..) => None,
     };
     let mut runs = vec![None; units.len()];
     let mut index = 0;
@@ -791,7 +855,7 @@ fn move_blocks(
             layout.location.y += dy;
             tree.set_unrounded_layout(NodeId::from(node), &layout);
             // The pieces of an earlier layout no longer apply.
-            if matches!(unit, Unit::Leaf(_)) {
+            if matches!(unit, Unit::Leaf(..)) {
                 tree.fragment_tree.retire_previous_roots(node);
             }
         }
@@ -809,8 +873,8 @@ fn move_blocks(
 /// of a run past its first column at the offset of its column, and as far
 /// down as the run starts there. A block whose lines reach more than one
 /// column has a piece in each, from the top of the block or of its first line
-/// there to the end of its last line there or of the block. `None` when
-/// the columns of `placed` run out of lines.
+/// there to the end of the column, or, in its last column, of the block, as
+/// in Chromium. `None` when the columns of `placed` run out of lines.
 fn move_line_blocks(
     tree: &mut LayoutSession<'_>,
     units: &[(Unit, f32, f32)],
@@ -820,7 +884,10 @@ fn move_line_blocks(
     let mut runs = placed.inner.iter();
     let mut index = 0;
     while index < units.len() {
-        let Unit::Inner { node, offset, .. } = units[index].0 else {
+        let Unit::Inner {
+            node, offset, lead, ..
+        } = units[index].0
+        else {
             index += 1;
             continue;
         };
@@ -836,8 +903,10 @@ fn move_line_blocks(
         // no longer apply.
         tree.fragment_tree.retire_previous_roots(node);
         forget_columns(tree, node);
-        // The top of the block's content box, in that of the container.
-        let content_top = units[index].1 - offset + dy;
+        // The top of the block's border box and of its content box, in the
+        // content box of the container.
+        let border_top = units[index].1 + dy;
+        let content_top = border_top + lead - offset;
         let origin_x = context.column_offset_x(column);
         let (_, fragments) = runs.next()?;
         let mut pieces: Vec<Piece> = Vec::new();
@@ -850,7 +919,11 @@ fn move_line_blocks(
             match pieces.last_mut() {
                 Some(piece) if piece.0 == column => piece.2 = bottom - piece.1,
                 _ => {
-                    let start = if at == 0 { content_top } else { top };
+                    // The piece before goes on to the end of its column.
+                    if let Some(piece) = pieces.last_mut() {
+                        piece.2 = piece.2.max(placed.column_end - piece.1);
+                    }
+                    let start = if at == 0 { border_top } else { top };
                     pieces.push((column, start, bottom - start));
                 }
             }
@@ -891,9 +964,13 @@ fn forget_columns(tree: &mut LayoutSession<'_>, node: usize) {
 
 /// Record a fragment for each of the `pieces` of the block `node`, which
 /// stands where the first one is: each piece is as tall as the part of the
-/// block its column holds. A block that slices its borders and padding
-/// paints whole in each piece instead, moved up by what the pieces before it
-/// took, and the column clips it.
+/// block its column holds. A block with no `lines` that slices its borders
+/// and padding paints whole in each piece instead, moved up by what the
+/// pieces before it took, and the column clips it. A block of lines that
+/// slices them paints each piece as a box of its own, with the border and
+/// padding above its lines beyond the top of every piece but the first, and
+/// the border below them beyond the bottom of every piece but the last,
+/// where the column cuts them off.
 fn record_pieces(
     tree: &mut LayoutSession<'_>,
     node: usize,
@@ -909,6 +986,19 @@ fn record_pieces(
     (!over).then_some(())?;
     let layout = tree.nodes[node].layout;
     let sliced = lineless::slices_decorations(tree, node);
+    let (whole, edges) = if lines.is_empty() {
+        (sliced.then_some(layout.size.height), None)
+    } else {
+        // The lines of a piece start below its border and padding, so a
+        // piece that goes on from the column before starts above its column
+        // by those above the lines. Below its lines, only a border would
+        // show at the end of the column: the padding is as blank as the rest
+        // of the piece.
+        let above = layout.border.top + layout.padding.top;
+        let below = layout.border.bottom;
+        (None, sliced.then_some((above, below)))
+    };
+    let last = pieces.len() - 1;
     let mut taken = 0.0f32;
     for (index, &(column, top, height)) in pieces.iter().enumerate() {
         let rect = crate::fragment::FragmentRect {
@@ -917,14 +1007,48 @@ fn record_pieces(
             width: layout.size.width,
             height,
         };
+        let (painted, clip) = match edges {
+            Some((above, below)) => {
+                let above = if index > 0 { above } else { 0.0 };
+                let below = if index < last { below } else { 0.0 };
+                let painted = crate::fragment::FragmentRect {
+                    y: rect.y - above,
+                    height: rect.height + above + below,
+                    ..rect
+                };
+                // The column cuts the piece only where it paints beyond its
+                // part of the block, so the ink of its lines stays whole
+                // elsewhere, as in Chromium.
+                let open = |beyond: f32| {
+                    if beyond > 0.0 {
+                        0.0
+                    } else {
+                        paragraph_group::BLOCK_INK_REACH
+                    }
+                };
+                let (open_above, open_below) = (open(above), open(below));
+                let window = crate::fragment::FragmentRect {
+                    y: rect.y - open_above,
+                    height: rect.height + open_above + open_below,
+                    ..rect
+                };
+                let clip =
+                    (above > 0.0 || below > 0.0).then(|| paragraph_group::inline_open_clip(window));
+                (painted, clip)
+            }
+            None => (
+                lineless::sliced_rect(rect, whole.map(|height| (taken, height))),
+                // Only a piece that paints the whole box needs the column to
+                // cut it; the others are as tall as their part of it.
+                whole.map(|_| paragraph_group::inline_open_clip(rect)),
+            ),
+        };
         let fragment = crate::fragment::LayoutFragment {
             node_id: node,
             parent: None,
             fragmentainer: column,
-            rect: lineless::sliced_rect(rect, sliced.then_some((taken, layout.size.height))),
-            // Only a piece that paints the whole box needs the column to cut
-            // it; the others are as tall as their part of it.
-            fragmentainer_clip: sliced.then(|| paragraph_group::inline_open_clip(rect)),
+            rect: painted,
+            fragmentainer_clip: clip,
             fragment_index: index,
             fragment_count: pieces.len(),
             // A piece of a block of lines paints the ones its column holds.
