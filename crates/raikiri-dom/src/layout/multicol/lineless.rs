@@ -1168,6 +1168,85 @@ pub(super) fn slices_like_empty_box(tree: &LayoutSession<'_>, child: usize, heig
         && holds_no_positioned_box(tree, child)
 }
 
+/// The block offsets from the border box of `child`, a flex or grid
+/// container that a column end may cut wherever it falls (see
+/// [`slices_like_empty_box`]), where a column end must not fall: inside the
+/// block-start border and padding of the container or of a box at the start
+/// of it, as Chromium does not break there, and right at the content edge of
+/// such a box where a box in flow starts, as a break before the first box of
+/// a block is one before the block (CSS Fragmentation 3, 3.1). The margin
+/// above such a box may take a column end, as Chromium's does. A column end
+/// in one of them is a break before the container. Each range is open at its
+/// start, and open at its end unless the flag says the end is closed.
+pub(super) fn starting_edges(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    column_width: f32,
+) -> Vec<(f32, f32, bool)> {
+    let mut ranges = Vec::new();
+    // Each box at the start of the container, with the offset of its border
+    // box.
+    let mut pending = vec![(child, 0.0_f32)];
+    while let Some((id, top)) = pending.pop() {
+        // The container resolves its percentages against the column.
+        let layout = if id == child {
+            super::column_child_layout(tree, id, column_width)
+        } else {
+            tree.nodes[id].layout
+        };
+        let edge = top + layout.border.top + layout.padding.top;
+        let mut starts = false;
+        for held in in_flow_elements(tree, id) {
+            let held_layout = &tree.nodes[held].layout;
+            let held_y = in_flow_y(tree, held);
+            if held_y - held_layout.margin.top.max(0.0)
+                <= layout.border.top + layout.padding.top + EPSILON
+            {
+                starts = true;
+                // A column end may fall in the margin above the box.
+                pending.push((held, top + held_y));
+            }
+        }
+        if edge > top + EPSILON || starts {
+            ranges.push((top, edge, starts));
+        }
+    }
+    ranges
+}
+
+/// Whether a column end `at` below the border box of a container with
+/// `ranges` from [`starting_edges`] falls where it must not.
+pub(super) fn cuts_starting_edge(ranges: &[(f32, f32, bool)], at: f32) -> bool {
+    ranges.iter().any(|&(from, to, closed)| {
+        at > from + EPSILON && (at < to - EPSILON || closed && at <= to + EPSILON)
+    })
+}
+
+/// The block extents, from the border box of `child`, `height` tall, of the
+/// container and of the boxes in flow inside it, which Chromium's balancer reads when a
+/// column end in a starting edge (see [`starting_edges`]) moves the container
+/// to the next column: the columns grow by the least amount a box reaches
+/// past the end of that column.
+pub(super) fn box_extents(tree: &LayoutSession<'_>, child: usize, height: f32) -> Vec<(f32, f32)> {
+    let mut extents = vec![(0.0, height)];
+    let mut pending = vec![(child, 0.0_f32)];
+    while let Some((id, top)) = pending.pop() {
+        for held in in_flow_elements(tree, id) {
+            let layout = &tree.nodes[held].layout;
+            let held_top = top + in_flow_y(tree, held);
+            extents.push((held_top, held_top + layout.size.height));
+            pending.push((held, held_top));
+        }
+    }
+    extents
+}
+
+/// The block offset of the border box of `id` in its parent, before any
+/// relative offset moves it.
+fn in_flow_y(tree: &LayoutSession<'_>, id: usize) -> f32 {
+    tree.nodes[id].layout.location.y - super::paragraph_spanners::relative_offset_y(tree, id)
+}
+
 /// Whether no box inside `id` is positioned.
 fn holds_no_positioned_box(tree: &LayoutSession<'_>, id: usize) -> bool {
     flow_children(tree, id).into_iter().all(|held| {

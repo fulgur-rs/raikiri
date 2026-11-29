@@ -3838,6 +3838,13 @@ struct StackedChild {
     /// Whether a column may end anywhere in it, as in a box with no lines
     /// that the column ends slice.
     sliced: bool,
+    /// Where below the top of a sliced box a column end must not fall,
+    /// which moves the box to the next column instead (see
+    /// [`lineless::starting_edges`]).
+    edges: Vec<(f32, f32, bool)>,
+    /// The block extents of the sliced box and of the boxes inside it, from
+    /// its top (see [`lineless::box_extents`]).
+    extents: Vec<(f32, f32)>,
 }
 
 impl StackedChild {
@@ -3848,6 +3855,8 @@ impl StackedChild {
             bottom: top + needed,
             lines: Vec::new(),
             sliced: false,
+            edges: Vec::new(),
+            extents: Vec::new(),
         }
     }
 
@@ -3856,6 +3865,35 @@ impl StackedChild {
         Self {
             sliced: true,
             ..Self::atomic(top, needed)
+        }
+    }
+
+    /// The sliced box with the starting edges of `child` (see
+    /// [`lineless::starting_edges`]), laid out `height` tall in columns of
+    /// `column_width`, which starts `margin_top` below its top.
+    fn with_starting_edges(
+        self,
+        tree: &LayoutSession<'_>,
+        child: usize,
+        (column_width, margin_top, height): (f32, f32, f32),
+    ) -> Self {
+        // Both lists measure from the border box.
+        let edges: Vec<_> = lineless::starting_edges(tree, child, column_width)
+            .into_iter()
+            .map(|(from, to, closed)| (from + margin_top, to + margin_top, closed))
+            .collect();
+        let extents = if edges.is_empty() {
+            Vec::new()
+        } else {
+            lineless::box_extents(tree, child, height)
+                .into_iter()
+                .map(|(start, end)| (start + margin_top, end + margin_top))
+                .collect()
+        };
+        Self {
+            edges,
+            extents,
+            ..self
         }
     }
 
@@ -3879,10 +3917,8 @@ impl StackedChild {
             })
             .unwrap_or_default();
         Self {
-            top,
-            bottom: top + needed,
             lines,
-            sliced: false,
+            ..Self::atomic(top, needed)
         }
     }
 }
@@ -3897,8 +3933,23 @@ fn fill_stacked_columns(
     children: &[StackedChild],
     count: usize,
     height: f32,
-    (orphans, widows): (usize, usize),
+    breaks: (usize, usize),
 ) -> (bool, f32) {
+    let (fits, used, _) = fill_stacked_columns_short(children, count, height, breaks);
+    (fits, used)
+}
+
+/// [`fill_stacked_columns`], with how much taller columns would let the
+/// first sliced box that a column end in its starting edges moved to the
+/// next column (see [`lineless::starting_edges`]) reach less past the end of
+/// that column: the least amount by which it, or a box inside it, does.
+fn fill_stacked_columns_short(
+    children: &[StackedChild],
+    count: usize,
+    height: f32,
+    (orphans, widows): (usize, usize),
+) -> (bool, f32, Option<f32>) {
+    let mut shortage: Option<f32> = None;
     let mut column = 0;
     let mut offset = 0.0f32;
     let mut used = 0.0f32;
@@ -3914,12 +3965,36 @@ fn fill_stacked_columns(
                 column += 1;
                 offset = child.top;
             }
+            // A column end in the starting edges of the box moves it whole
+            // to the next column.
+            if child.top - offset > LINE_EPSILON
+                && child.bottom - offset > height + LINE_EPSILON
+                && lineless::cuts_starting_edge(&child.edges, offset + height - child.top)
+            {
+                // Where that moves it into the last column, the columns grow
+                // by the least amount a box in it reaches past the end of
+                // that column, as Chromium's do.
+                if shortage.is_none() && column + 2 == count {
+                    shortage = child
+                        .extents
+                        .iter()
+                        .filter(|&&(top, _)| top < height - LINE_EPSILON)
+                        .map(|&(_, bottom)| bottom - height)
+                        .filter(|&past| past > LINE_EPSILON)
+                        .reduce(f32::min);
+                }
+                if column + 1 >= count {
+                    return (false, used.max(height), shortage);
+                }
+                column += 1;
+                offset = child.top;
+            }
             while child.bottom - offset > height + LINE_EPSILON {
                 // Past the last column, or at an offset that a column no
                 // longer moves, the box cannot fit.
                 let next = offset + height;
                 if column + 1 >= count || next <= offset {
-                    return (false, used.max(height));
+                    return (false, used.max(height), shortage);
                 }
                 used = used.max(height);
                 column += 1;
@@ -3964,7 +4039,7 @@ fn fill_stacked_columns(
         // The edges and margin below the last line.
         used = used.max(child.bottom - offset);
     }
-    (column < count, used)
+    (column < count, used, shortage)
 }
 
 /// The absolutely positioned boxes inside `children` that the columns of
@@ -4100,9 +4175,18 @@ fn balanced_stack_height(
     breaks: (usize, usize),
 ) -> f32 {
     let (mut low, mut high) = (total / count.max(1) as f32, total);
-    let (fits, used) = fill_stacked_columns(children, count, low, breaks);
-    if fits {
-        return used;
+    // Where a column end in the starting edges of a sliced box moves it to
+    // the next column, the columns grow by the shortage that reports, as
+    // Chromium's balancer grows them, before the search below.
+    for _ in 0..8 {
+        let (fits, used, shortage) = fill_stacked_columns_short(children, count, low, breaks);
+        if fits {
+            return used;
+        }
+        match shortage {
+            Some(shortage) if low + shortage < high => low += shortage,
+            _ => break,
+        }
     }
     loop {
         let middle = (low + high) / 2.0;
@@ -4278,7 +4362,11 @@ fn layout_column_group(
                     StackedChild::of(tree, child, top, margin_top, needed)
                 } else if !beside && slices_at_column_end(tree, child, output.size.height, spanned)
                 {
-                    StackedChild::sliced(top, needed)
+                    StackedChild::sliced(top, needed).with_starting_edges(
+                        tree,
+                        child,
+                        (context.column_width, margin_top, output.size.height),
+                    )
                 } else {
                     StackedChild::atomic(top, needed)
                 });
@@ -4772,12 +4860,22 @@ fn layout_column_group(
         let last_column = fragment_height
             .is_none()
             .then(|| context.column_count.saturating_sub(1));
+        // A column end in the starting edges of the box is a break before
+        // it, which moves it to the next column instead.
+        let edges = if sliceable && !avoid_column_break && split_lines_at.is_none() {
+            lineless::starting_edges(tree, child, context.column_width)
+        } else {
+            Vec::new()
+        };
         let slice_from = |column: usize, from: f32| {
             let height = break_height?;
-            (sliceable && last_column.is_none_or(|last| column < last))
-                .then(|| sliced_leaf_placement(context, column, from, needed, height, last_column))
-                .flatten()
-                .map(|placement| (placement, height))
+            (sliceable
+                && last_column.is_none_or(|last| column < last)
+                && !(from > LINE_EPSILON
+                    && lineless::cuts_starting_edge(&edges, height - from - margin_top)))
+            .then(|| sliced_leaf_placement(context, column, from, needed, height, last_column))
+            .flatten()
+            .map(|placement| (placement, height))
         };
         if let Some(height) = break_height
             && continuation.is_none()
