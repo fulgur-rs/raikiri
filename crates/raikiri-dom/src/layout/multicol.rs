@@ -2109,13 +2109,10 @@ pub(super) fn line_floats(tree: &LayoutSession<'_>, id: usize) -> Option<Vec<Lin
     let lines = root.lines.as_ref()?;
     // A float too wide for its first line pushes the lines below it, which
     // leaves room above the first line that the columns would not place.
-    if lines
-        .lines
-        .first()
-        .is_some_and(|line| line.block_offset() > LINE_EPSILON)
-    {
-        return None;
-    }
+    let first = lines.lines.first();
+    first
+        .is_none_or(|line| line.block_offset() <= LINE_EPSILON)
+        .then_some(())?;
     // A float is placed from the border box of the paragraph, and its lines
     // from its content box.
     let own = tree.nodes[id].layout;
@@ -6235,16 +6232,16 @@ fn record_nested_ifc_box_fragments(
                         });
                 // A float of the lines goes to the column of the line it
                 // starts on.
-                if node_id == subtree_root {
-                    for float in line_floats_of_root.iter().flatten() {
-                        if let Some(range) = ranges
-                            .iter()
-                            .find(|range| (range.line_start..range.line_end).contains(&float.line))
-                        {
-                            atomics.push((float.node, *range));
-                        }
-                    }
-                }
+                let root_floats = line_floats_of_root
+                    .iter()
+                    .flatten()
+                    .filter(|_| node_id == subtree_root);
+                atomics.extend(root_floats.filter_map(|float| {
+                    let range = ranges
+                        .iter()
+                        .find(|range| (range.line_start..range.line_end).contains(&float.line));
+                    range.map(|range| (float.node, *range))
+                }));
                 for (atomic, range) in atomics {
                     let layout = tree.nodes[atomic].layout;
                     // The first line of a range is drawn at the top of its
