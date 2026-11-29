@@ -3119,13 +3119,13 @@ pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool
 }
 
 /// Whether `child`, a block among the lines of a paragraph, is a plain block
-/// of lines that a column end may break between: one with no border or
-/// padding above or below its lines, a height that follows them, and nothing
-/// that keeps it whole (see [`slices_sized_leaf`]). A `display: flow-root`
-/// block breaks between its lines as well, as in Chromium.
+/// of lines that a column end may break between: one with a height that
+/// follows its lines, and nothing that keeps it whole (see
+/// [`slices_sized_leaf`]). Its border and padding above and below its lines
+/// go with its first and last line. A `display: flow-root` block breaks
+/// between its lines as well, as in Chromium.
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     is_plain_block_with_display(tree, child, true, true)
-        && !has_block_edge_decorations(&style_of(tree, child))
         && super::paragraph_group::height_follows_content(tree, child)
         && slices_sized_leaf(tree, child)
 }
@@ -3146,10 +3146,14 @@ pub(super) fn slices_sized_leaf(tree: &LayoutSession<'_>, idx: usize) -> bool {
 }
 
 /// Whether a box cut at a column end slices its block-axis borders and
-/// padding (CSS Fragmentation 3, 5.4): its pieces paint the whole box, moved
-/// up by what the earlier pieces took and clipped to the column, so no border
-/// shows where it breaks. Effects sized from the whole box, and decorations
-/// that repeat at each break, are not sliced.
+/// padding (CSS Fragmentation 3, 5.4), so no border shows where it breaks:
+/// the pieces of a box with nothing inside it paint the whole box, moved up
+/// by what the earlier pieces took and clipped to the column, and those of a
+/// block of lines paint the border and padding at the cuts beyond them,
+/// where the column clips them off (see `record_pieces` in
+/// [`mod@super::paragraph_spanners`]).
+/// Effects sized from the whole box, and decorations that repeat at each
+/// break, are not sliced.
 pub(super) fn slices_decorations(tree: &LayoutSession<'_>, idx: usize) -> bool {
     let node = layout_node(tree, idx);
     has_block_edge_decorations(&style_of(tree, idx))
