@@ -11859,8 +11859,10 @@ fn a_block_with_inline_margins_among_lines_breaks_between_its_lines() {
     // paragraph: the columns balance at 40px, and the second column takes
     // the last two lines of the block, still past its margin. Values match
     // Chromium.
-    let (mut doc, container, boxes) =
-        column_container("", &[Part::Lines(1), Part::Box("display:block;margin-left:5px")]);
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;margin-left:5px")],
+    );
     append_lines(&mut doc, boxes[0], 3, "y");
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
     assert_eq!(doc.nodes[container].layout.size.height, 40.0);
@@ -11872,7 +11874,10 @@ fn a_block_with_inline_margins_among_lines_breaks_between_its_lines() {
     // the margins narrow the block from both sides.
     let (mut doc, container, boxes) = column_container(
         "direction:rtl",
-        &[Part::Lines(1), Part::Box("display:block;margin-left:5px;margin-right:12px")],
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;margin-left:5px;margin-right:12px"),
+        ],
     );
     append_lines(&mut doc, boxes[0], 3, "y");
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
@@ -11906,5 +11911,50 @@ fn the_blocks_with_inline_margins_of_a_block_among_lines_break_between_their_lin
         placed_pieces(&doc, container, first),
         [(0, 4.0, 20.0, 32.0, 40.0), (1, 64.0, 0.0, 32.0, 20.0)]
     );
-    assert_eq!(placed_pieces(&doc, container, second), [(1, 63.0, 20.0, 37.0, 40.0)]);
+    assert_eq!(
+        placed_pieces(&doc, container, second),
+        [(1, 63.0, 20.0, 37.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_block_among_lines_with_auto_or_negative_inline_margins_breaks_between_its_lines() {
+    // A 20px wide block of three lines centred by `auto` margins after a line
+    // of the paragraph: the second column takes its last two lines, centred
+    // there too. Values match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;width:20px;margin:0 auto"),
+        ],
+    );
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 10.0, 20.0, 20.0, 20.0), (1, 70.0, 0.0, 20.0, 40.0)]
+    );
+    // A block with a margin of -8px on the left, in a plain block, reaches
+    // past its column into the gap before it in each column. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    let block = doc.append_element(
+        Some(boxes[0]),
+        "div",
+        Some("display:block;margin-left:-8px"),
+    );
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, -8.0, 20.0, 48.0, 20.0), (1, 52.0, 0.0, 48.0, 40.0)]
+    );
 }

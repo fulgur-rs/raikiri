@@ -1685,7 +1685,8 @@ fn block_margins(style: &LayoutStyleView<'_>) -> Option<(f32, f32)> {
 }
 
 /// [`block_margins`] for a box whose inline margins only move it along its
-/// column, which the caller places it past (see [`inline_offset`]).
+/// column, which the caller places it past: with [`inline_offset`], or where
+/// the layout of its parent already puts it (see [`splits_between_lines`]).
 fn block_margins_beside_inline(style: &LayoutStyleView<'_>) -> Option<(f32, f32)> {
     let margin = style.margin();
     let length = |value: LengthPercentageAuto| {
@@ -3202,7 +3203,8 @@ pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool
 /// avoids breaks inside it, where it cannot help one (see
 /// [`avoids_column_breaks_inside`]). Its margins on the left or right only
 /// move it along its column, where the layout of its parent already puts it,
-/// so its pieces stand past them in every column, as in Chromium.
+/// so its pieces stand past them in every column, as in Chromium: `auto`
+/// ones that centre it too, and negative ones that take it into the gap.
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     block_margins_beside_inline(&style_of(tree, child)).is_some()
         && is_plain_block_apart_from_margins(tree, child, true, true)

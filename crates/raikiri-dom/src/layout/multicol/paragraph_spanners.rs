@@ -162,7 +162,9 @@ fn nested_blocks_at(tree: &LayoutSession<'_>, node: usize, depth: usize) -> Opti
         {
             continue;
         }
-        // Each block stands in the border box of `node`.
+        // Each block is laid out by `node`, which places it from its own
+        // border box. A negative margin on the left or right takes it past
+        // that box, and its pieces paint there as well, as in Chromium.
         if tree.taffy_parent_of(child) != Some(node)
             || !holds_only_lines(tree, child) && nested_blocks_at(tree, child, depth + 1).is_none()
         {
