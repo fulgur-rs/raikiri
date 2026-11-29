@@ -3085,8 +3085,9 @@ fn splits_lines(placement: &paragraph_group::Placement) -> bool {
 /// left of `total`, the box's block size, which the node keeps. A box that
 /// slices its decorations, and a flex or grid container that shows what it
 /// holds in each piece, paint whole in each piece, moved up by what the
-/// earlier pieces took, and the column clips them. `None` when the fragments
-/// run out.
+/// earlier pieces took, and the column clips them; a container whose boxes
+/// overflow it does too where `past_end` says `placement` continues them.
+/// `None` when the fragments run out.
 fn push_sliced_box_pieces(
     tree: &mut LayoutSession<'_>,
     child: usize,
@@ -3094,6 +3095,7 @@ fn push_sliced_box_pieces(
     placement: &paragraph_group::Placement,
     total: f32,
     column_height: f32,
+    past_end: bool,
 ) -> Option<()> {
     let first = tree.fragment_tree.fragments[first_fragment];
     let mut layout = tree.nodes[child].layout;
@@ -3102,7 +3104,7 @@ fn push_sliced_box_pieces(
     // A container shows what it holds in each piece, so its pieces are the
     // whole box moved up, like those that slice their decorations.
     let sliced = lineless::slices_decorations(tree, child)
-        || lineless::slices_like_empty_box(tree, child, total);
+        || lineless::slices_like_empty_box(tree, child, total, past_end);
     let column_top = first.rect.y - placement.first_y;
     let count = placement.fragments.len();
     // Whether a column end broke between the lines of the box, so that more
@@ -3225,6 +3227,24 @@ fn sliced_leaf_placement(
         content_end: None,
         overflow_column: None,
     })
+}
+
+/// The column and the offset in it where a box placed in the pieces of
+/// `placement`, between columns of `height`, ends `needed` below its top.
+fn sliced_end(placement: &paragraph_group::Placement, needed: f32, height: f32) -> (usize, f32) {
+    if needed - placement.first_height <= paragraph_group::SLICE_MIN_ROOM || height <= 0.0 {
+        return (placement.first_column, placement.first_y + needed);
+    }
+    let after = ((needed - placement.first_height - paragraph_group::SLICE_MIN_ROOM) / height)
+        .floor() as usize
+        + 1;
+    let after = after
+        .min(placement.last_column - placement.first_column)
+        .max(1);
+    (
+        placement.first_column + after,
+        needed - placement.first_height - (after - 1) as f32 * height,
+    )
 }
 
 /// The only paragraph of a balanced column container, with the line ranges
@@ -3861,7 +3881,7 @@ fn slices_at_column_end(
     margin.top == 0.0
         && margin.bottom == 0.0
         && (lineless::is_sized_leaf_below_floats(tree, child)
-            || spanned && lineless::slices_like_empty_box(tree, child, height))
+            || spanned && lineless::slices_like_empty_box(tree, child, height, true))
         && lineless::slices_sized_leaf(tree, child)
 }
 
@@ -3883,6 +3903,10 @@ struct StackedChild {
     /// The block extents of the sliced box and of the boxes inside it, from
     /// its top (see [`lineless::box_extents`]).
     extents: Vec<(f32, f32)>,
+    /// How far down the stack the boxes inside a sliced box reach, past its
+    /// bottom where they overflow it: they continue in the columns after
+    /// it, while the boxes after it follow its bottom.
+    reach: f32,
 }
 
 impl StackedChild {
@@ -3895,6 +3919,7 @@ impl StackedChild {
             sliced: false,
             edges: Vec::new(),
             extents: Vec::new(),
+            reach: top + needed,
         }
     }
 
@@ -3903,6 +3928,15 @@ impl StackedChild {
         Self {
             sliced: true,
             ..Self::atomic(top, needed)
+        }
+    }
+
+    /// The sliced box with the boxes inside it reaching `reach` below its
+    /// top.
+    fn reaching(self, reach: f32) -> Self {
+        Self {
+            reach: self.reach.max(self.top + reach),
+            ..self
         }
     }
 
@@ -4039,6 +4073,18 @@ fn fill_stacked_columns_short(
                 offset = next;
             }
             used = used.max(child.bottom - offset);
+            // What overflows the box goes on in the columns after the one
+            // that holds its end.
+            let mut at = (column, offset);
+            while child.reach - at.1 > height + LINE_EPSILON {
+                let next = at.1 + height;
+                if at.0 + 1 >= count || next <= at.1 {
+                    return (false, used.max(height), shortage);
+                }
+                used = used.max(height);
+                at = (at.0 + 1, next);
+            }
+            used = used.max(child.reach - at.1);
             continue;
         }
         if lines.is_empty() {
@@ -4212,6 +4258,12 @@ fn balanced_stack_height(
     total: f32,
     breaks: (usize, usize),
 ) -> f32 {
+    // What overflows a sliced box counts as content, as in Chromium.
+    let total = children
+        .iter()
+        .filter(|child| child.reach > child.bottom + LINE_EPSILON)
+        .map(|child| child.reach)
+        .fold(total, f32::max);
     let (mut low, mut high) = (total / count.max(1) as f32, total);
     // Where a column end in the starting edges of a sliced box moves it to
     // the next column, the columns grow by the shortage that reports, as
@@ -4401,11 +4453,15 @@ fn layout_column_group(
                     StackedChild::of(tree, child, top, margin_top, needed)
                 } else if !beside && slices_at_column_end(tree, child, output.size.height, spanned)
                 {
-                    StackedChild::sliced(top, needed).with_starting_edges(
-                        tree,
-                        child,
-                        (context.column_width, margin_top, output.size.height),
-                    )
+                    StackedChild::sliced(top, needed)
+                        .reaching(
+                            margin_top + lineless::sliced_reach(tree, child, output.size.height),
+                        )
+                        .with_starting_edges(
+                            tree,
+                            child,
+                            (context.column_width, margin_top, output.size.height),
+                        )
                 } else {
                     StackedChild::atomic(top, needed)
                 });
@@ -4906,13 +4962,28 @@ fn layout_column_group(
         } else {
             Vec::new()
         };
+        // What overflows the box goes on in the columns after it, so its
+        // pieces reach that far.
+        let reach = if sliceable {
+            needed.max(margin_top + lineless::sliced_reach(tree, child, child_output.size.height))
+        } else {
+            needed
+        };
         let slice_from = |column: usize, from: f32| {
             let height = break_height?;
             (sliceable
                 && last_column.is_none_or(|last| column < last)
                 && !(from > LINE_EPSILON
                     && lineless::cuts_starting_edge(&edges, height - from - margin_top)))
-            .then(|| sliced_leaf_placement(context, column, from, needed, height, last_column))
+            .then(|| {
+                // Overflow that would need more pieces than a box may have
+                // is cut off at the end of the last one it may have.
+                let reach = reach.min(
+                    needed
+                        .max(height * paragraph_group::MAX_SLICED_PIECES.saturating_sub(2) as f32),
+                );
+                sliced_leaf_placement(context, column, from, reach, height, last_column)
+            })
             .flatten()
             .map(|placement| (placement, height))
         };
@@ -5159,6 +5230,7 @@ fn layout_column_group(
                 placement,
                 output.size.height,
                 group.height,
+                false,
             )
             .is_none()
         {
@@ -5172,6 +5244,7 @@ fn layout_column_group(
                 placement,
                 child_output.size.height,
                 *height,
+                true,
             )
             .is_none()
         {
@@ -5293,8 +5366,13 @@ fn layout_column_group(
         if let Some((placement, height)) = &sliced_leaf {
             occupied.extend(placement.first_column..=placement.last_column);
             maximum = maximum.max(*height);
-            column = placement.last_column;
-            cursor = placement.last_y + margin_bottom;
+            // The boxes after it follow its end, not what overflows it.
+            (column, cursor) = if reach > needed + LINE_EPSILON {
+                sliced_end(placement, needed, *height)
+            } else {
+                (placement.last_column, placement.last_y)
+            };
+            cursor += margin_bottom;
             trailing = margin_bottom;
         } else if let Some(placement) = planned {
             // A sliced box occupies every column a piece of it reaches.
