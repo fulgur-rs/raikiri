@@ -5540,11 +5540,13 @@ impl PaginationState {
         // not in the flow that the moved lines push down. A paragraph inside
         // a float grows the float, as one in the flow grows its block; inside
         // a float, only floats may stand between the paragraph and plain
-        // block flow.
+        // block flow, or the paragraph is in a table cell whose row grows in
+        // the float's flow (see `cell_flow_inline`).
         let in_flow = !entry.uses_positioned_coordinates
             && !candidate.context.is_out_of_flow_descendant()
             && (!candidate.context.is_float_descendant()
-                || super::is_float_flow_paragraph(document, env.cascade, root, env.body_id));
+                || super::is_float_flow_paragraph(document, env.cascade, root, env.body_id)
+                || super::cell_flow_inline(document, env.cascade, root, env.body_id).is_some());
         // A float that a line cannot sit beside, or a clearance below one,
         // leaves a gap of at least a fraction of a pixel between two lines of
         // the run: they do not break as one block of lines, and the gap is not
@@ -5600,9 +5602,12 @@ impl PaginationState {
         let widows = inline_widows(document, cascade, root, Some(run.end));
         // The lines of a cell of a table that repeats a header or footer
         // group go between the copies of the groups on each page.
-        let row = (blocks.cell_paragraph == Some(root))
-            .then(|| cell_row(document, root))
-            .flatten();
+        // A paragraph whose orphans and widows were checked before its block
+        // children counts as a cell's still (see `LineBlocks::find`).
+        let row = (blocks.cell_paragraph == Some(root)
+            || super::cell_flow_inline(document, cascade, root, env.body_id).is_some())
+        .then(|| cell_row(document, root))
+        .flatten();
         // The boxes around them that clone their decorations repeat their
         // padding and border at each page end and start the lines cross.
         let page_insets = {
