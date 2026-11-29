@@ -6300,10 +6300,11 @@ fn record_nested_ifc_box_fragments(
                             pieces[fragment_index] = Some((extent + end, piece_lead));
                         }
                     }
-                    // The column clips a piece of a sliced box, unless the
-                    // piece ends above the column's end, before the edge
-                    // that goes on alone, or is that edge, which overflows
-                    // the column when it is taller.
+                    // The column clips the box of a piece of a sliced box,
+                    // unless the piece ends above the column's end, before
+                    // the edge that goes on alone, or is that edge, which
+                    // overflows the column when it is taller. The ink of its
+                    // lines shows past the clip, as in Chromium.
                     let piece_bottom = piece_lead + extent + if last { edge_end } else { 0.0 };
                     let window = |rect: crate::fragment::FragmentRect| {
                         let mut clip =
@@ -6317,6 +6318,7 @@ fn record_nested_ifc_box_fragments(
                                 clip.rect.height.max(bottom - top)
                             };
                         }
+                        clip.clips_content = false;
                         clip
                     };
                     let fragment_id = if base.fragmentainer == column {

@@ -255,6 +255,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         {
             t.push(crate::PaintTraceEvent::Box(node_id));
         }
+        if let Some(clip) = element.decoration_clip {
+            self.scene.push_clip_layer(Affine::IDENTITY, &clip);
+        }
         let grid = node.table_grid_box();
         let own = OwnBox {
             x: paint_x + grid.map_or(0.0, |rect| rect.x),
@@ -311,6 +314,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 element,
                 (own.x, fragment_paint_y, own.width, fragment_paint_height),
             );
+        }
+        if element.decoration_clip.is_some() {
+            self.scene.pop_layer();
         }
     }
 
