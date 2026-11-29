@@ -8566,18 +8566,17 @@ fn only_the_outer_block_edges_of_a_box_broken_across_columns_are_open() {
 
 #[test]
 fn an_orthogonal_flow_in_a_column_is_clipped_by_the_same_column_edges() {
-    // The wrapper's own writing mode is vertical, but the columns it is
+    // The wrapper's own writing mode is vertical, but the columns its box is
     // clipped to are still side by side: the left and right edges grow
     // outward and the edge where the flow breaks into the next column keeps
-    // its fractional position (17.6px lines).
-    let markup = "<!DOCTYPE html><style>.c{columns:3;column-fill:auto;height:5em;orphans:3;widows:3;font:16px/1.1 Ahem}.v{writing-mode:vertical-rl}</style><body><div class=c><div>a<br>b<br>c<br></div><div class=v><div>d<br>e<br>f<br>g<br>h<br>i<br>j<br></div></div></div></body>";
+    // its fractional position (17.6px lines). The clip cuts only what the
+    // wrapper paints of itself, its background, in the first column.
+    let markup = "<!DOCTYPE html><style>.c{columns:3;column-fill:auto;height:5em;orphans:3;widows:3;font:16px/1.1 Ahem}.v{writing-mode:vertical-rl;background:silver}</style><body><div class=c><div>a<br>b<br>c<br></div><div class=v><div>d<br>e<br>f<br>g<br>h<br>i<br>j<br></div></div></div></body>";
     let clips = clip_layer_bounds(&paged_scene(markup, Some(1.0)));
-    assert_eq!(clips.len(), 2, "one clip for each column the flow is in");
-    for clip in &clips {
-        assert_eq!((clip.x0.fract(), clip.x1.fract()), (0.0, 0.0), "{clip:?}");
-    }
-    assert_ne!(clips[0].y1.fract(), 0.0, "{:?}", clips[0]);
-    assert_ne!(clips[1].y0.fract(), 0.0, "{:?}", clips[1]);
+    assert_eq!(clips.len(), 1, "one clip for the box of the wrapper");
+    let clip = clips[0];
+    assert_eq!((clip.x0.fract(), clip.x1.fract()), (0.0, 0.0), "{clip:?}");
+    assert_ne!(clip.y1.fract(), 0.0, "{clip:?}");
 }
 
 /// Three columns of 250.67px, the paragraph in the second starting where the

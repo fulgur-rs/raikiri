@@ -91,6 +91,9 @@ pub(super) struct ElementBox<'w> {
     pub(super) paint_background_height: f32,
     pub(super) multicol_clip_pushed: bool,
     pub(super) fragmentainer_clip_pushed: bool,
+    /// The clip of the fragment that cuts only what the box paints of
+    /// itself, which that paints in.
+    pub(super) decoration_clip: Option<Rect>,
     pub(super) painted_border: Sides<ComputedBorder>,
     pub(super) paints_on_page: bool,
     pub(super) paints_as_absolute_continuation: bool,
@@ -132,6 +135,7 @@ struct FragmentCut {
     paint_background_height: f32,
     multicol_clip_pushed: bool,
     fragmentainer_clip_pushed: bool,
+    decoration_clip: Option<Rect>,
 }
 
 /// Whether the box of an element paints on this page, and the extent it
@@ -244,6 +248,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             paint_background_height: extent.paint_background_height,
             multicol_clip_pushed: cut.multicol_clip_pushed,
             fragmentainer_clip_pushed: cut.fragmentainer_clip_pushed,
+            decoration_clip: cut.decoration_clip,
             painted_border,
             paints_on_page: extent.paints_on_page,
             paints_as_absolute_continuation: extent.paints_as_absolute_continuation,
@@ -629,18 +634,26 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 self.trace_clips.push(event);
             }
         }
+        let mut decoration_clip = None;
         if let Some(clip) = fragment_clip {
+            let clips_content = clip.clips_content;
             let clip = snap_column_clip_outward(
                 fragment_clip_bounds(clip, (paint_x, paint_y), scene.transform, &self.page_box),
                 image_cache.device_grid(scene.transform),
                 open_edges,
             );
-            scene.push_clip_layer(Affine::IDENTITY, &clip);
-            fragmentainer_clip_pushed = true;
-            if let Some(t) = trace.as_deref_mut() {
-                let event = crate::PaintTraceEvent::PushFragmentainerClip(node_id);
-                t.push(event.clone());
-                self.trace_clips.push(event);
+            if clips_content {
+                scene.push_clip_layer(Affine::IDENTITY, &clip);
+                fragmentainer_clip_pushed = true;
+                if let Some(t) = trace.as_deref_mut() {
+                    let event = crate::PaintTraceEvent::PushFragmentainerClip(node_id);
+                    t.push(event.clone());
+                    self.trace_clips.push(event);
+                }
+            } else {
+                // The clip cuts only the box's own decorations, which push
+                // it around themselves.
+                decoration_clip = Some(clip);
             }
         }
         FragmentCut {
@@ -649,6 +662,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             paint_background_height,
             multicol_clip_pushed,
             fragmentainer_clip_pushed,
+            decoration_clip,
         }
     }
 

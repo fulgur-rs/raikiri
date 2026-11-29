@@ -77,8 +77,13 @@ struct ProjectionVisit {
     /// The visit enters the node through its own fragment record, rather
     /// than reaching it from its parent.
     is_fragment_visit: bool,
-    /// Intersection of the explicit clips of the fragments entered so far.
+    /// Intersection of the explicit clips of the fragments entered so far
+    /// that cut what their boxes hold.
     fragment_clip: Option<PaintClip>,
+    /// The clip of the node's own box: `fragment_clip`, or, for a visit
+    /// through a fragment whose clip cuts only the box's own decorations,
+    /// that clip inside the enclosing ones.
+    box_clip: Option<PaintClip>,
     /// The nearest enclosing placement overflow clip, as an index into the
     /// clips the walk collects.
     overflow_chain: Option<usize>,
@@ -101,6 +106,7 @@ impl ProjectionVisit {
             fragment_origin: (0.0, 0.0),
             is_fragment_visit: false,
             fragment_clip: None,
+            box_clip: None,
             overflow_chain: None,
             paragraph_column: None,
             painted_shift: 0.0,
@@ -343,6 +349,12 @@ impl<'a> SourceWalk<'a> {
             let fragment = &self.fragments.fragments[index];
             let origin =
                 fragment.paint_origin(visit.parent_origin, location, visit.fragment_origin);
+            // A clip that cuts only the box's own decorations leaves its
+            // lines and the boxes it holds to the clips around it.
+            let box_clip = fragment_clip(fragment, origin, visit.fragment_clip);
+            let clips_content = fragment
+                .fragmentainer_clip
+                .is_none_or(|clip| clip.clips_content);
             self.stack.push(ProjectionVisit {
                 node: node_id,
                 parent_origin: (origin.0 - location.0, origin.1 - location.1),
@@ -350,7 +362,12 @@ impl<'a> SourceWalk<'a> {
                 fragment: Some(index),
                 fragment_origin: origin,
                 is_fragment_visit: true,
-                fragment_clip: fragment_clip(fragment, origin, visit.fragment_clip),
+                fragment_clip: if clips_content {
+                    box_clip
+                } else {
+                    visit.fragment_clip
+                },
+                box_clip,
                 overflow_chain: visit.overflow_chain,
                 paragraph_column: visit.paragraph_column,
                 painted_shift: visit.painted_shift,
@@ -417,7 +434,9 @@ impl<'a> SourceWalk<'a> {
             lines_along_x: false,
             is_repeat: placed.is_repeat,
             fragmentainer: None,
-            fragment_clip: visit.fragment_clip,
+            // The marker paints with the box of its item, inside any clip
+            // that cuts only that box.
+            fragment_clip: visit.box_clip,
             overflow_chain: visit.overflow_chain,
             painted_shift: visit.painted_shift,
         })
@@ -557,7 +576,7 @@ impl<'a> SourceWalk<'a> {
             fragmentainer: visit.fragment.map_or(0, |index| {
                 self.fragments.fragments[index].fragmentainer as u32
             }),
-            fragment_clip: visit.fragment_clip,
+            fragment_clip: visit.box_clip,
             overflow_chain: visit.overflow_chain,
             own_overflow_source,
             painted_shift: visit.painted_shift,
@@ -615,6 +634,7 @@ impl<'a> SourceWalk<'a> {
                 fragment_origin: visit.fragment_origin,
                 is_fragment_visit: false,
                 fragment_clip: visit.fragment_clip,
+                box_clip: visit.fragment_clip,
                 overflow_chain,
                 paragraph_column,
                 painted_shift: visit.painted_shift,

@@ -2824,12 +2824,21 @@ fn record_wrapped_fragments(
                 } else {
                     column_bottom + if last { reach } else { 0.0 }
                 };
-                paragraph_group::inline_open_clip(crate::fragment::FragmentRect {
+                let window = crate::fragment::FragmentRect {
                     x: rect.x,
                     y: top,
                     width: context.column_width,
                     height: bottom - top,
-                })
+                };
+                // The lines of a piece that holds them are its column's
+                // alone, so the cut keeps only the box's own decorations out
+                // of the neighbouring columns, and the ink of the lines shows
+                // past it, as in Chromium.
+                if holds_lines {
+                    paragraph_group::decoration_clip(window)
+                } else {
+                    paragraph_group::inline_open_clip(window)
+                }
             });
             let mut piece = crate::fragment::LayoutFragment {
                 node_id: wrapped.node,
@@ -2915,9 +2924,11 @@ fn push_wrapper_pieces(
             height,
             ..first.rect
         };
-        // The clip cuts the piece where the wrapper breaks, and leaves the
-        // edges where it begins and ends open, as a paragraph's are, so the
-        // ink of what it holds may overflow there.
+        // The clip cuts the box of the piece where the wrapper breaks, and
+        // leaves the edges where it begins and ends open, as a paragraph's
+        // are. What the wrapper holds has pieces of its own in their
+        // columns, so the clip leaves it alone, and the ink of its lines
+        // shows past the break, as in Chromium.
         let above = if index == 0 {
             paragraph_group::BLOCK_INK_REACH
         } else {
@@ -2940,7 +2951,7 @@ fn push_wrapper_pieces(
         let fragment = crate::fragment::LayoutFragment {
             fragmentainer: first.fragmentainer + index,
             rect: lineless::sliced_rect(rect, sliced.then_some((taken, total))),
-            fragmentainer_clip: Some(paragraph_group::inline_open_clip(
+            fragmentainer_clip: Some(paragraph_group::decoration_clip(
                 crate::fragment::FragmentRect {
                     y: column_top - above,
                     height: window + above + below,
@@ -6300,10 +6311,11 @@ fn record_nested_ifc_box_fragments(
                             pieces[fragment_index] = Some((extent + end, piece_lead));
                         }
                     }
-                    // The column clips a piece of a sliced box, unless the
-                    // piece ends above the column's end, before the edge
-                    // that goes on alone, or is that edge, which overflows
-                    // the column when it is taller.
+                    // The column clips the box of a piece of a sliced box,
+                    // unless the piece ends above the column's end, before
+                    // the edge that goes on alone, or is that edge, which
+                    // overflows the column when it is taller. The ink of its
+                    // lines shows past the clip, as in Chromium.
                     let piece_bottom = piece_lead + extent + if last { edge_end } else { 0.0 };
                     let window = |rect: crate::fragment::FragmentRect| {
                         let mut clip =
@@ -6317,6 +6329,7 @@ fn record_nested_ifc_box_fragments(
                                 clip.rect.height.max(bottom - top)
                             };
                         }
+                        clip.clips_content = false;
                         clip
                     };
                     let fragment_id = if base.fragmentainer == column {
@@ -6402,19 +6415,27 @@ fn record_nested_ifc_box_fragments(
                                             width: layout.size.width,
                                             height: layout.size.height,
                                         },
-                                        fragmentainer_clip: Some(
-                                            crate::fragment::FragmentRect {
-                                                x: if parent == parent_fragment {
-                                                    column_x
-                                                } else {
-                                                    -parent_offset.x
-                                                },
-                                                y: -parent_offset.y,
-                                                width: context.column_width,
-                                                height: column_clip_height,
-                                            }
-                                            .into(),
-                                        ),
+                                        // The column cuts the box of the
+                                        // ancestor; the lines below it are
+                                        // drawn by column, and their ink
+                                        // shows past its end, as in
+                                        // Chromium.
+                                        fragmentainer_clip: Some({
+                                            let mut clip: raikiri_traits::PaintClip =
+                                                crate::fragment::FragmentRect {
+                                                    x: if parent == parent_fragment {
+                                                        column_x
+                                                    } else {
+                                                        -parent_offset.x
+                                                    },
+                                                    y: -parent_offset.y,
+                                                    width: context.column_width,
+                                                    height: column_clip_height,
+                                                }
+                                                .into();
+                                            clip.clips_content = false;
+                                            clip
+                                        }),
                                         fragment_index: 0,
                                         fragment_count: 1,
                                         line_start: (ancestor == node_id)

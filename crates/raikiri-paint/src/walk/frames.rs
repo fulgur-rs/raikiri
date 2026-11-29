@@ -80,6 +80,9 @@ pub(super) enum PaintFrame<'a> {
         height: f32,
         before_advance: f32,
         content_advance: f32,
+        /// The clip of the originating box that cuts only what it paints of
+        /// itself, which the `::after` content paints inside.
+        clip: Option<kurbo::Rect>,
     },
 }
 

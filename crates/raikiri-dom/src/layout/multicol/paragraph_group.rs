@@ -3340,6 +3340,14 @@ pub(super) fn inline_open_clip(rect: crate::fragment::FragmentRect) -> raikiri_t
     clip
 }
 
+/// [`inline_open_clip`] that cuts only the box's own background, borders
+/// and outline, and lets the ink of what it holds show past it.
+pub(super) fn decoration_clip(rect: crate::fragment::FragmentRect) -> raikiri_traits::PaintClip {
+    let mut clip = inline_open_clip(rect);
+    clip.clips_content = false;
+    clip
+}
+
 pub(super) struct PagedFragment {
     pub(super) child: usize,
     /// The index of the child's entry in the flow.

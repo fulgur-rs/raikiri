@@ -1487,6 +1487,45 @@ fn paint_generated_pseudo(
     height: f32,
     snapshots: &CompactCounterSnapshots,
 ) -> f32 {
+    paint_generated_pseudo_in(
+        scene, document, cascade, node_id, pseudo, x, y, width, height, snapshots, None,
+    )
+}
+
+/// Open `clip`, the clip of a box that cuts only what the box paints of
+/// itself, when it has one: everything the box paints of itself goes inside
+/// it, while its lines and the boxes it holds stay out. Say whether it was
+/// opened.
+fn push_decoration_clip(scene: &mut impl PaintScene, clip: Option<Rect>) -> bool {
+    if let Some(clip) = clip {
+        scene.push_clip_layer(Affine::IDENTITY, &clip);
+    }
+    clip.is_some()
+}
+
+/// Close the clip [`push_decoration_clip`] opened.
+fn pop_decoration_clip(scene: &mut impl PaintScene, opened: bool) {
+    if opened {
+        scene.pop_layer();
+    }
+}
+
+/// [`paint_generated_pseudo`], inside `clip`, the clip of the originating
+/// box that cuts only what it paints of itself, when it has one.
+#[allow(clippy::too_many_arguments)]
+fn paint_generated_pseudo_in(
+    scene: &mut impl PaintScene,
+    document: &Document,
+    cascade: &CascadeResult,
+    node_id: usize,
+    pseudo: raikiri_style::PseudoElem,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    snapshots: &CompactCounterSnapshots,
+    clip: Option<Rect>,
+) -> f32 {
     if laid_out_in_lines(document, cascade, node_id, pseudo) {
         return 0.0;
     }
@@ -1509,6 +1548,7 @@ fn paint_generated_pseudo(
         computed.font_size.px(),
         std::slice::from_ref(&family),
     );
+    let clipped = push_decoration_clip(scene, clip);
     text::draw_margin_text(
         document,
         scene,
@@ -1523,6 +1563,7 @@ fn paint_generated_pseudo(
         StandaloneAlign::Start,
         text::MarginTextVerticalAlign::Top,
     );
+    pop_decoration_clip(scene, clipped);
     advance
 }
 
