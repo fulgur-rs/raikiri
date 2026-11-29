@@ -897,6 +897,18 @@ fn a_negative_start_margin_sets_the_lines_of_a_block_box_out_with_it() {
 }
 
 #[test]
+fn a_box_wholly_before_the_content_box_keeps_its_own_width_for_its_lines() {
+    // Its lines cannot end before the content box, so they are laid at it,
+    // but they still wrap at the box's 50px.
+    let (lines, _) = placed(
+        "div::before { content: 'BBBB BBBB'; display: block; width: 50px; margin-left: -200px }",
+        TEN_PX,
+        "A",
+    );
+    assert_eq!(line_starts(&lines), [0.0, 0.0, 0.0]);
+}
+
+#[test]
 fn a_line_set_out_by_a_negative_start_margin_still_goes_below_a_float_it_does_not_fit_beside() {
     let lines = |float: &str, text: &str| {
         let (lines, _) = placed_after_floats(

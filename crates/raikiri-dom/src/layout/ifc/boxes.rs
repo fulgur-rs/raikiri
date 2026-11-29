@@ -2233,8 +2233,13 @@ fn line_constraint(
         } else {
             space.inline_start
         };
+        // A line that would end before the content box too cannot be set out
+        // that far: it keeps its width at the content box instead.
         overhang = (-start_inset).max(0.0);
-        constraint.available_inline_size = (space.inline_size - overhang).max(0.0);
+        if overhang >= space.inline_size {
+            overhang = 0.0;
+        }
+        constraint.available_inline_size = space.inline_size - overhang;
     }
     (constraint, overhang)
 }
