@@ -137,6 +137,7 @@ mod multicol_decorated_paragraph_balance;
 mod multicol_decorated_wrapper_breaks;
 mod multicol_flex_item_overflow;
 mod multicol_floats_in_columns;
+mod multicol_forced_breaks_between_boxes;
 mod multicol_formatting_context_boxes;
 mod multicol_grid_row_breaks;
 mod multicol_intrinsic_inline_size;

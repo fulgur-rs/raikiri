@@ -91,6 +91,10 @@ fn supported_with_wrapped_blocks(
     let mut children = Vec::new();
     let mut boxes = Vec::new();
     let mut sized_flex = false;
+    // Whether an empty block forces a column break, and whether a wrapper
+    // puts the blocks it holds in the stream: the paragraph planner breaks
+    // the columns around such wrappers, with their decorations.
+    let (mut breaks, mut wraps) = (false, false);
     // A scroll container is placed whole at the height layout gives it, so
     // it has a block size to place even when only a maximum bounds it.
     let mut scroll_box = false;
@@ -118,11 +122,15 @@ fn supported_with_wrapped_blocks(
         let scrolls = is_monolithic_scroll_box(tree, child);
         let monolithic = scrolls || is_unbroken_column_container(tree, child);
         scroll_box |= scrolls;
+        let breaking = allow_wrapped_blocks && is_empty_block_breaking_columns(tree, child);
+        breaks |= breaking;
         let plain_block = is_plain_block_ignoring_insets(tree, child)
-            || is_empty_block_with_inline_margins(tree, child);
+            || is_empty_block_with_inline_margins(tree, child)
+            || breaking;
         let plain_wrapper = allow_wrapped_blocks
             && is_plain_wrapper_ignoring_insets(tree, child)
             && has_rendered_content(tree, child, false);
+        wraps |= plain_wrapper;
         // The insets of a sticky box are no relative offset: the columns
         // place it where the flow puts it, with no offset.
         let sticky = node.layout_position() == Position::Sticky;
@@ -161,7 +169,7 @@ fn supported_with_wrapped_blocks(
             layout_node(tree, child).contains_absolute_boxes
                 && !absolute_children(tree, child).is_empty()
         });
-    (sized || sized_flex || holds_absolute_boxes).then_some(children)
+    (!(breaks && wraps) && (sized || sized_flex || holds_absolute_boxes)).then_some(children)
 }
 
 /// Whether `child` is a plain block with a block size of its own, nothing
@@ -277,6 +285,30 @@ fn is_stream_block(tree: &LayoutSession<'_>, child: usize, allow_flow_root: bool
     (display == DisplayValue::Block || allow_flow_root && display == DisplayValue::FlowRoot)
         && style_of(tree, child).clear() == Clear::None
         && is_plain_box_aligned_or_not(tree, child, false, false, false, true)
+}
+
+/// Whether `child` is a plain block with nothing rendered inside it that
+/// forces a column break before or after itself, which the stream honours
+/// as it does the forced breaks around a flex container (see
+/// [`forced_column_breaks`]).
+fn is_empty_block_breaking_columns(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let (before, after) = forced_column_breaks(tree, child);
+    let style = style_of(tree, child);
+    (before || after)
+        && layout_node(tree, child).display() == DisplayValue::Block
+        && style.clear() == Clear::None
+        && block_margins(&style).is_some()
+        && is_plain_box_aligned_or_not(tree, child, false, true, false, true)
+        && !has_rendered_content(tree, child, false)
+}
+
+/// Whether `child` forces a column break before itself, and after itself.
+fn forced_column_breaks(tree: &LayoutSession<'_>, child: usize) -> (bool, bool) {
+    let node = layout_node(tree, child);
+    (
+        node.break_before == BreakBetween::Column,
+        node.break_after == BreakBetween::Column,
+    )
 }
 
 /// Whether `child` is a plain block with nothing rendered inside it and
@@ -3690,12 +3722,17 @@ pub(super) fn layout(
                 apply_wrapped_layout(tree, wrapped_tree, &mut items, first, context.column_width)?;
             }
         }
-        let break_before = break_after || breaks.as_ref().is_some_and(|breaks| breaks.before);
+        // A flex container's forced breaks were read with its items; those
+        // of any other box are its own.
+        let (before, after) = match breaks {
+            Some(breaks) => (breaks.before, breaks.after),
+            None => forced_column_breaks(tree, child),
+        };
         if let Some(first) = items.get_mut(first) {
-            first.break_before |= break_before;
+            first.break_before |= break_after || before;
             break_after = false;
         }
-        break_after |= breaks.as_ref().is_some_and(|breaks| breaks.after);
+        break_after |= after;
         spans.push(first..items.len());
     }
     // How far the boxes inside each sliced container reach where they
@@ -4103,6 +4140,8 @@ pub(super) fn layout(
         && absolute.iter().all(Vec::is_empty)
         && pages_refill_flex(tree, children, &sliced_flex, &shapes, &flex_breaks)
         && reaches.iter().all(Option::is_none)
+        // The pages place no forced break between the boxes they refill.
+        && !items.iter().any(|item| item.break_before)
     {
         tree.nodes[parent].multicol_groups.push(MulticolGroup {
             context: FragmentationContext {
