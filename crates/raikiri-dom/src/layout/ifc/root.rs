@@ -106,6 +106,12 @@ pub(crate) struct IfcRoot {
     /// across columns. `y` is the block offset the range's first line is
     /// drawn at.
     pub(crate) multicol_fragments: Option<Vec<crate::node::MulticolTextFragment>>,
+    /// The last baseline of the last performed layout, from the content-box
+    /// top, when the root laid out its lines in columns of its own: that of
+    /// its last group of columns or spanner with one, which
+    /// `multicol_fragments` alone cannot tell, since the spanners are not
+    /// among them.
+    pub(crate) columns_last_baseline: Option<Option<f32>>,
     /// Raw root fragments already own the physical origin of each line range.
     pub(crate) multicol_fragment_origins_recorded: bool,
     /// For each piece of the root's box broken between its lines at the
@@ -196,6 +202,8 @@ pub(crate) struct BlockBox {
     /// Where the margins after the block end, before what follows them.
     pub(crate) end: f32,
     pub(crate) first_baseline: Option<f32>,
+    /// Its last baseline, measured like `first_baseline`.
+    pub(crate) last_baseline: Option<f32>,
     /// Where the content before it ends, above the margins that collapse
     /// with its top margin.
     pub(crate) start: f32,
@@ -445,9 +453,20 @@ impl IfcRoot {
     }
 
     /// Baseline of the last line of the last performed layout, from the
-    /// content-box top.
+    /// content-box top: of the lowest last line of the columns its lines
+    /// went in, if they did, as in Chromium.
     pub(crate) fn last_baseline(&self) -> Option<f32> {
-        self.lines.as_ref().and_then(super::flow::last_baseline)
+        if let Some(baseline) = self.columns_last_baseline {
+            return baseline;
+        }
+        let lines = self.lines.as_ref()?;
+        match self.multicol_fragments.as_deref() {
+            Some(columns) if !columns.is_empty() => {
+                crate::layout::multicol::paragraph_spanners::columns_last_baseline(lines, columns)
+                    .map(|baseline| baseline + lines.shifts.aligned())
+            }
+            _ => super::flow::last_baseline(lines),
+        }
     }
 
     /// Whether `line` cannot wrap: its text and atomic inlines all sit in
@@ -534,6 +553,7 @@ impl IfcRoot {
             run_tail: meta.run_tail,
             fixed: meta.fixed,
             multicol_fragments: None,
+            columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: meta.ellipsis,
@@ -647,6 +667,7 @@ impl IfcRoot {
             run_tail: self.run_tail.clone(),
             fixed: self.fixed,
             multicol_fragments: None,
+            columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: self.ellipsis,
