@@ -3034,8 +3034,9 @@ fn splits_lines(placement: &paragraph_group::Placement) -> bool {
 /// pushed under the container, and one more for each column after it. Each
 /// piece but the last fills its column to the end; the last holds what is
 /// left of `total`, the box's block size, which the node keeps. A box that
-/// slices its decorations paints whole in each piece, moved up by what the
-/// earlier pieces took, and the column clips it. `None` when the fragments
+/// slices its decorations, and a flex or grid container that shows what it
+/// holds in each piece, paint whole in each piece, moved up by what the
+/// earlier pieces took, and the column clips them. `None` when the fragments
 /// run out.
 fn push_sliced_box_pieces(
     tree: &mut LayoutSession<'_>,
@@ -3051,8 +3052,8 @@ fn push_sliced_box_pieces(
     tree.set_unrounded_layout(NodeId::from(child), &layout);
     // A container shows what it holds in each piece, so its pieces are the
     // whole box moved up, like those that slice their decorations.
-    let sliced =
-        lineless::slices_decorations(tree, child) || lineless::slices_like_empty_box(tree, child);
+    let sliced = lineless::slices_decorations(tree, child)
+        || lineless::slices_like_empty_box(tree, child, total);
     let column_top = first.rect.y - placement.first_y;
     let count = placement.fragments.len();
     // Whether a column end broke between the lines of the box, so that more
@@ -3797,13 +3798,21 @@ impl ColumnStack {
 /// Whether `child` is a box with no lines that a column end slices wherever
 /// it falls (CSS Fragmentation 3, 4.4), with no margins to keep with it. The
 /// columns here place a sliced box from its border box, so one with block
-/// margins goes whole to a column.
-fn slices_at_column_end(tree: &LayoutSession<'_>, child: usize) -> bool {
+/// margins goes whole to a column. In the columns between spanners, where
+/// the stream of boxes with no lines does not reach, a flex or grid
+/// container `height` tall, as just laid out in a column, is sliced the
+/// same way when it can be (see [`lineless::slices_like_empty_box`]).
+fn slices_at_column_end(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    height: f32,
+    spanned: bool,
+) -> bool {
     let margin = tree.nodes[child].layout.margin;
     margin.top == 0.0
         && margin.bottom == 0.0
         && (lineless::is_sized_leaf_below_floats(tree, child)
-            || lineless::slices_like_empty_box(tree, child))
+            || spanned && lineless::slices_like_empty_box(tree, child, height))
         && lineless::slices_sized_leaf(tree, child)
 }
 
@@ -4256,7 +4265,8 @@ fn layout_column_group(
                 // where a column ends; any other block goes whole.
                 stacked.push(if beside && splits_beside_floats(tree, child, kind) {
                     StackedChild::of(tree, child, top, margin_top, needed)
-                } else if !beside && slices_at_column_end(tree, child) {
+                } else if !beside && slices_at_column_end(tree, child, output.size.height, spanned)
+                {
                     StackedChild::sliced(top, needed)
                 } else {
                     StackedChild::atomic(top, needed)
@@ -4745,7 +4755,7 @@ fn layout_column_group(
             && beside_floats.is_none()
             && beside.is_none()
             && column_float.is_none()
-            && slices_at_column_end(tree, child);
+            && slices_at_column_end(tree, child, child_output.size.height, spanned);
         // The last column there is, which holds what is left of a box in
         // columns that cannot overflow.
         let last_column = fragment_height
