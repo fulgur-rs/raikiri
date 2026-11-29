@@ -100,9 +100,9 @@ fn lines_between_breaks<'a>(tree: &'a LayoutSession<'_>, node: usize) -> Option<
 }
 
 /// Whether a column end may break between the lines of the block `node`
-/// of a paragraph placed in columns.
+/// of a paragraph placed in columns: one that holds lines.
 pub(crate) fn breaks_between_lines(tree: &LayoutSession<'_>, node: usize) -> bool {
-    lineless::splits_between_lines(tree, node)
+    tree.nodes[node].ifc.is_some() && lineless::splits_between_lines(tree, node)
 }
 
 /// Whether the block `node` of a paragraph is a column spanner, which the
