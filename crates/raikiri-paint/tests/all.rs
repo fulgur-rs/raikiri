@@ -43,6 +43,7 @@ mod list_marker_page;
 mod margin_box_layers;
 mod marker_overflow;
 mod multicol_fragments;
+mod multicol_glyph_ink;
 mod multicol_placement;
 mod multicol_rules;
 mod outside_marker_offset;

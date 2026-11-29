@@ -566,8 +566,8 @@ pub(super) struct RunContext {
     /// fragment and the fragments of boxes deeper inside a column child
     /// stand where block flow put the box, inset included.
     placed_in_column: HashSet<usize>,
-    /// Elements with a column fragment the painter clips where it draws
-    /// that fragment.
+    /// Elements with a column fragment the painter clips, with what it
+    /// holds, where it draws that fragment.
     pub(super) fragment_clipped: HashSet<usize>,
     /// The body, whose layout can leave relative insets to paint.
     pub(super) body: Option<usize>,
@@ -636,7 +636,11 @@ impl RunContext {
             .collect();
         let fragment_clipped = fragments
             .iter()
-            .filter(|fragment| fragment.fragmentainer_clip.is_some())
+            .filter(|fragment| {
+                fragment
+                    .fragmentainer_clip
+                    .is_some_and(|clip| clip.clips_content)
+            })
             .map(|fragment| fragment.node_id)
             .collect();
         Self {

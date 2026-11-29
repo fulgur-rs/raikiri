@@ -10,7 +10,8 @@ use super::{
     paint_canvas, paint_collapsed_cell_border, paint_element_background,
     paint_element_border_image, paint_element_border_rounded, paint_element_border_with_top,
     paint_element_box_shadows, paint_element_outline, paint_generated_pseudo, paint_image,
-    paint_list_marker_with_snapshots, paint_outline_break_bars, push_overflow_clip, solid_outline,
+    paint_list_marker_with_snapshots, paint_outline_break_bars, pop_decoration_clip,
+    push_decoration_clip, push_overflow_clip, solid_outline,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
@@ -225,11 +226,22 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 element.node_id,
             )
         {
+            let clipped = push_decoration_clip(&mut *self.scene, element.decoration_clip);
+            if clipped && let Some(t) = self.trace.as_deref_mut() {
+                t.push(crate::PaintTraceEvent::PushFragmentainerClip(
+                    element.node_id,
+                ));
+            }
             self.paint_box_decorations(element);
             self.paint_replaced_content(element);
             self.paint_column_rules(element, has_column_rules);
             self.paint_list_marker(element);
-            self.paint_generated_before(element, has_column_rules)
+            let advance = self.paint_generated_before(element, has_column_rules);
+            pop_decoration_clip(&mut *self.scene, clipped);
+            if clipped && let Some(t) = self.trace.as_deref_mut() {
+                t.push(crate::PaintTraceEvent::PopClip);
+            }
+            advance
         } else {
             0.0
         }

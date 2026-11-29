@@ -2342,6 +2342,23 @@ fn tracing_a_paragraph_split_across_columns_keeps_fragment_scopes() {
 }
 
 #[test]
+fn tracing_a_box_sliced_across_columns_records_its_column_clips() {
+    // A box with no lines broken across columns paints whole in each, cut
+    // by the column, with what it holds.
+    let result = lay_out(
+        "<div style='columns:2;column-fill:auto;height:80px'>\
+        <div style='height:150px;border-top:5px solid;background:lime'></div></div>",
+        "",
+    );
+    let events = trace(&result.pages().next().unwrap());
+    let clips = events
+        .iter()
+        .filter(|event| matches!(event, PaintTraceEvent::PushFragmentainerClip(_)))
+        .count();
+    assert!(clips >= 2, "{events:?}");
+}
+
+#[test]
 fn empty_clips_before_negative_items_keep_scope_tracking_balanced() {
     let result = same_order(
         "<div style='height:0;overflow:hidden'><div style='display:flex'>\

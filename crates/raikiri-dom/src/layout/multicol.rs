@@ -2824,12 +2824,21 @@ fn record_wrapped_fragments(
                 } else {
                     column_bottom + if last { reach } else { 0.0 }
                 };
-                paragraph_group::inline_open_clip(crate::fragment::FragmentRect {
+                let window = crate::fragment::FragmentRect {
                     x: rect.x,
                     y: top,
                     width: context.column_width,
                     height: bottom - top,
-                })
+                };
+                // The lines of a piece that holds them are its column's
+                // alone, so the cut keeps only the box's own decorations out
+                // of the neighbouring columns, and the ink of the lines shows
+                // past it, as in Chromium.
+                if holds_lines {
+                    paragraph_group::decoration_clip(window)
+                } else {
+                    paragraph_group::inline_open_clip(window)
+                }
             });
             let mut piece = crate::fragment::LayoutFragment {
                 node_id: wrapped.node,
@@ -2915,9 +2924,11 @@ fn push_wrapper_pieces(
             height,
             ..first.rect
         };
-        // The clip cuts the piece where the wrapper breaks, and leaves the
-        // edges where it begins and ends open, as a paragraph's are, so the
-        // ink of what it holds may overflow there.
+        // The clip cuts the box of the piece where the wrapper breaks, and
+        // leaves the edges where it begins and ends open, as a paragraph's
+        // are. What the wrapper holds has pieces of its own in their
+        // columns, so the clip leaves it alone, and the ink of its lines
+        // shows past the break, as in Chromium.
         let above = if index == 0 {
             paragraph_group::BLOCK_INK_REACH
         } else {
@@ -2940,7 +2951,7 @@ fn push_wrapper_pieces(
         let fragment = crate::fragment::LayoutFragment {
             fragmentainer: first.fragmentainer + index,
             rect: lineless::sliced_rect(rect, sliced.then_some((taken, total))),
-            fragmentainer_clip: Some(paragraph_group::inline_open_clip(
+            fragmentainer_clip: Some(paragraph_group::decoration_clip(
                 crate::fragment::FragmentRect {
                     y: column_top - above,
                     height: window + above + below,
@@ -3034,8 +3045,9 @@ fn splits_lines(placement: &paragraph_group::Placement) -> bool {
 /// pushed under the container, and one more for each column after it. Each
 /// piece but the last fills its column to the end; the last holds what is
 /// left of `total`, the box's block size, which the node keeps. A box that
-/// slices its decorations paints whole in each piece, moved up by what the
-/// earlier pieces took, and the column clips it. `None` when the fragments
+/// slices its decorations, and a flex or grid container that shows what it
+/// holds in each piece, paint whole in each piece, moved up by what the
+/// earlier pieces took, and the column clips them. `None` when the fragments
 /// run out.
 fn push_sliced_box_pieces(
     tree: &mut LayoutSession<'_>,
@@ -3049,7 +3061,10 @@ fn push_sliced_box_pieces(
     let mut layout = tree.nodes[child].layout;
     layout.size.height = total;
     tree.set_unrounded_layout(NodeId::from(child), &layout);
-    let sliced = lineless::slices_decorations(tree, child);
+    // A container shows what it holds in each piece, so its pieces are the
+    // whole box moved up, like those that slice their decorations.
+    let sliced = lineless::slices_decorations(tree, child)
+        || lineless::slices_like_empty_box(tree, child, total);
     let column_top = first.rect.y - placement.first_y;
     let count = placement.fragments.len();
     // Whether a column end broke between the lines of the box, so that more
@@ -3794,12 +3809,21 @@ impl ColumnStack {
 /// Whether `child` is a box with no lines that a column end slices wherever
 /// it falls (CSS Fragmentation 3, 4.4), with no margins to keep with it. The
 /// columns here place a sliced box from its border box, so one with block
-/// margins goes whole to a column.
-fn slices_at_column_end(tree: &LayoutSession<'_>, child: usize) -> bool {
+/// margins goes whole to a column. In the columns between spanners, where
+/// the stream of boxes with no lines does not reach, a flex or grid
+/// container `height` tall, as just laid out in a column, is sliced the
+/// same way when it can be (see [`lineless::slices_like_empty_box`]).
+fn slices_at_column_end(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    height: f32,
+    spanned: bool,
+) -> bool {
     let margin = tree.nodes[child].layout.margin;
     margin.top == 0.0
         && margin.bottom == 0.0
-        && lineless::is_sized_leaf_below_floats(tree, child)
+        && (lineless::is_sized_leaf_below_floats(tree, child)
+            || spanned && lineless::slices_like_empty_box(tree, child, height))
         && lineless::slices_sized_leaf(tree, child)
 }
 
@@ -4252,7 +4276,8 @@ fn layout_column_group(
                 // where a column ends; any other block goes whole.
                 stacked.push(if beside && splits_beside_floats(tree, child, kind) {
                     StackedChild::of(tree, child, top, margin_top, needed)
-                } else if !beside && slices_at_column_end(tree, child) {
+                } else if !beside && slices_at_column_end(tree, child, output.size.height, spanned)
+                {
                     StackedChild::sliced(top, needed)
                 } else {
                     StackedChild::atomic(top, needed)
@@ -4741,7 +4766,7 @@ fn layout_column_group(
             && beside_floats.is_none()
             && beside.is_none()
             && column_float.is_none()
-            && slices_at_column_end(tree, child);
+            && slices_at_column_end(tree, child, child_output.size.height, spanned);
         // The last column there is, which holds what is left of a box in
         // columns that cannot overflow.
         let last_column = fragment_height
@@ -6300,10 +6325,11 @@ fn record_nested_ifc_box_fragments(
                             pieces[fragment_index] = Some((extent + end, piece_lead));
                         }
                     }
-                    // The column clips a piece of a sliced box, unless the
-                    // piece ends above the column's end, before the edge
-                    // that goes on alone, or is that edge, which overflows
-                    // the column when it is taller.
+                    // The column clips the box of a piece of a sliced box,
+                    // unless the piece ends above the column's end, before
+                    // the edge that goes on alone, or is that edge, which
+                    // overflows the column when it is taller. The ink of its
+                    // lines shows past the clip, as in Chromium.
                     let piece_bottom = piece_lead + extent + if last { edge_end } else { 0.0 };
                     let window = |rect: crate::fragment::FragmentRect| {
                         let mut clip =
@@ -6317,6 +6343,7 @@ fn record_nested_ifc_box_fragments(
                                 clip.rect.height.max(bottom - top)
                             };
                         }
+                        clip.clips_content = false;
                         clip
                     };
                     let fragment_id = if base.fragmentainer == column {
@@ -6402,19 +6429,27 @@ fn record_nested_ifc_box_fragments(
                                             width: layout.size.width,
                                             height: layout.size.height,
                                         },
-                                        fragmentainer_clip: Some(
-                                            crate::fragment::FragmentRect {
-                                                x: if parent == parent_fragment {
-                                                    column_x
-                                                } else {
-                                                    -parent_offset.x
-                                                },
-                                                y: -parent_offset.y,
-                                                width: context.column_width,
-                                                height: column_clip_height,
-                                            }
-                                            .into(),
-                                        ),
+                                        // The column cuts the box of the
+                                        // ancestor; the lines below it are
+                                        // drawn by column, and their ink
+                                        // shows past its end, as in
+                                        // Chromium.
+                                        fragmentainer_clip: Some({
+                                            let mut clip: raikiri_traits::PaintClip =
+                                                crate::fragment::FragmentRect {
+                                                    x: if parent == parent_fragment {
+                                                        column_x
+                                                    } else {
+                                                        -parent_offset.x
+                                                    },
+                                                    y: -parent_offset.y,
+                                                    width: context.column_width,
+                                                    height: column_clip_height,
+                                                }
+                                                .into();
+                                            clip.clips_content = false;
+                                            clip
+                                        }),
                                         fragment_index: 0,
                                         fragment_count: 1,
                                         line_start: (ancestor == node_id)

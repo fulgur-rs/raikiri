@@ -668,6 +668,7 @@ fn deep_plain_wrapper_clips_use_the_padded_parent_and_column_origins() {
     let runs = page.text_runs();
     let mut clips = Vec::new();
     let mut line_clips = Vec::new();
+    let mut wrapper_clips = Vec::new();
     for event in page.paint_order_for_text_runs(&runs) {
         match event {
             PaintEvent::PushClip(clip, _) => clips.push(clip),
@@ -677,27 +678,76 @@ fn deep_plain_wrapper_clips_use_the_padded_parent_and_column_origins() {
             PaintEvent::TextLine(line) => {
                 line_clips.push((line.index, clips.last().map(|clip| clip.rect)));
             }
+            // The column cuts only the boxes of the wrappers.
+            PaintEvent::Box(_) => {
+                if let Some(clip) = clips.last().filter(|clip| !clip.clips_content) {
+                    wrapper_clips.push(Some(clip.rect));
+                }
+            }
             _ => {}
         }
     }
     let left = Some(raikiri_traits::PaintRect::new(6.0, 25.0, 40.0, 40.0));
     let middle = Some(raikiri_traits::PaintRect::new(66.0, 25.0, 40.0, 40.0));
     let right = Some(raikiri_traits::PaintRect::new(126.0, 25.0, 40.0, 40.0));
+    // The column clips the boxes of both wrappers in each column.
+    assert_eq!(wrapper_clips, [left, middle, right, left, middle, right]);
+    // It leaves the ink of the lines to the overflow clip of the paragraph,
+    // as Chromium lets glyphs show past the end of a column.
+    let overflow = |x| Some(raikiri_traits::PaintRect::new(x, 25.0, 40.0, 120.0));
     // The multicol block paints below the inline content of its layer, so
     // the lines of the paragraphs around it come after its columns.
     assert_eq!(
         line_clips,
         [
-            (0, left),
-            (1, left),
-            (2, middle),
-            (3, middle),
-            (4, right),
-            (5, right),
+            (0, overflow(6.0)),
+            (1, overflow(6.0)),
+            (2, overflow(66.0)),
+            (3, overflow(66.0)),
+            (4, overflow(126.0)),
+            (5, overflow(126.0)),
             (0, None),
             (0, None),
         ]
     );
+    assert!(clips.is_empty());
+}
+
+#[test]
+fn the_column_cut_of_a_bordered_paragraph_spares_its_lines() {
+    let document = lay_out(
+        "<div class=mc><p>A<br>B<br>C<br>D</p></div>",
+        ".mc p{border-top:4px solid;border-bottom:4px solid}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let mut clips: Vec<raikiri_traits::PaintClip> = Vec::new();
+    let mut box_clips = Vec::new();
+    let mut line_clips = Vec::new();
+    for event in page.paint_order_for_text_runs(&runs) {
+        match event {
+            PaintEvent::PushClip(clip, _) => clips.push(clip),
+            PaintEvent::PopClip => {
+                clips.pop().unwrap();
+            }
+            PaintEvent::Box(_) => {
+                if let Some(clip) = clips.last().filter(|clip| !clip.clips_content) {
+                    box_clips.push(clip.rect);
+                }
+            }
+            PaintEvent::TextLine(line) => line_clips.push((line.index, clips.len())),
+            _ => {}
+        }
+    }
+    // Each column cuts the piece of the paragraph's box it holds: the first
+    // piece at the column end, past which its border below would show, and
+    // the second at the column top.
+    assert_eq!(box_clips.len(), 2);
+    assert_eq!(box_clips[0].y + box_clips[0].height, 44.0);
+    assert_eq!(box_clips[1].y, 0.0);
+    // The cut leaves the lines out, so the ink of their glyphs shows past
+    // the end of the column, as in Chromium.
+    assert_eq!(line_clips, [(0, 0), (1, 0), (2, 0), (3, 0)]);
     assert!(clips.is_empty());
 }
 
