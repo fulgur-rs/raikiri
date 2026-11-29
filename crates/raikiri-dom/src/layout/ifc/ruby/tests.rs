@@ -324,9 +324,11 @@ fn content_without_a_ruby_mapping_falls_back() {
 }
 
 #[test]
-fn generated_content_falls_back() {
+fn inline_generated_content_is_planned() {
     for sheet in [
         "ruby::before { content: 'g' }",
+        "ruby::after { content: 'g' }",
+        "rb::before { content: 'g' }",
         "rt::after { content: 'g' }",
     ] {
         let mut container = 0;
@@ -335,7 +337,30 @@ fn generated_content_falls_back() {
             rb(doc, container, "a");
             rt(doc, container, "x");
         });
-        assert!(plan(&fixture.doc, &fixture.cascade, container).is_none());
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_some(),
+            "{sheet}"
+        );
+    }
+}
+
+#[test]
+fn generated_content_that_is_not_an_inline_box_falls_back() {
+    for sheet in [
+        "ruby::before { content: 'g'; display: ruby-base }",
+        "rt::after { content: 'g'; display: block }",
+        "rb::before { content: 'g'; display: inline-block }",
+    ] {
+        let mut container = 0;
+        let fixture = sheet_fixture(sheet, "", |doc, root| {
+            container = ruby(doc, root);
+            rb(doc, container, "a");
+            rt(doc, container, "x");
+        });
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_none(),
+            "{sheet}"
+        );
     }
 }
 
@@ -360,10 +385,35 @@ fn the_first_letter_continues_after_annotations_in_the_base_text() {
 }
 
 #[test]
+fn generated_content_of_an_annotation_does_not_take_the_first_letter() {
+    let mut text = 0;
+    let fixture = sheet_fixture(
+        "div::first-letter { font-size: 20px } rt::before { content: 'y' }",
+        "",
+        |doc, root| {
+            let container = ruby(doc, root);
+            rb(doc, container, "(");
+            rt(doc, container, "x");
+            text = doc.append_text(root, "AB");
+        },
+    );
+    let runs = runs(fixture);
+    let xs: Vec<f32> = runs
+        .iter()
+        .filter(|run| run.0 == text)
+        .map(|run| run.2.0)
+        .collect();
+    // The annotation's `y` is not base text, so `A` still completes the
+    // first letter at 20px and `B` follows it at 10px.
+    assert_eq!(xs.len(), 2, "{runs:?}");
+    assert_eq!(xs[1] - xs[0], 20.0, "{runs:?}");
+}
+
+#[test]
 fn annotations_of_an_unplanned_ruby_complete_the_first_letter() {
     let mut text = 0;
     let fixture = sheet_fixture(
-        "div::first-letter { font-size: 20px } rt::after { content: 'y' }",
+        "div::first-letter { font-size: 20px } rt::after { content: 'y'; display: inline-block }",
         "",
         |doc, root| {
             let container = ruby(doc, root);

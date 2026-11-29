@@ -328,7 +328,7 @@ pub(super) fn push_relative_offset(
 
 /// The images of `::before` and `::after` content of a paragraph: atomic
 /// inlines of a prepared size (CSS Content 3 §2.2).
-struct GeneratedImages {
+pub(super) struct GeneratedImages {
     atomics: Vec<(NodeId, shodo::AtomicSize)>,
     writing_mode: WritingMode,
     /// Paint offsets of the relatively positioned `::before` and `::after`
@@ -374,7 +374,7 @@ fn image_atomic_size(
 /// height and edges. Floated and out-of-flow pseudo-elements are not part of
 /// the paragraph; the painter draws them as overlays.
 #[allow(clippy::too_many_arguments)]
-fn push_generated(
+pub(super) fn push_generated(
     builder: &mut ParagraphBuilder,
     doc: &Document,
     cascade: &CascadeResult,
@@ -1393,7 +1393,7 @@ fn project_children_builder_as(
     // absolutely positioned ruby, or a floated `block ruby`) keeps its ruby
     // layout.
     let root_plan = if anonymous_children.is_none() && root_node.display().is_ruby_container() {
-        super::ruby::plan(doc, cascade, root)
+        super::ruby::plan_root(doc, cascade, root)
     } else {
         None
     };
@@ -1414,6 +1414,7 @@ fn project_children_builder_as(
                 percent_insets: &mut percent_insets,
                 first_letter: &mut first_letter,
                 counters,
+                images: &mut generated_images,
                 rtl: root_cv.direction == Direction::Rtl,
             },
             true,
@@ -1700,6 +1701,7 @@ fn project_children_builder_as(
                             percent_insets: &mut percent_insets,
                             first_letter: &mut first_letter,
                             counters,
+                            images: &mut generated_images,
                             rtl: root_cv.direction == Direction::Rtl,
                         },
                         false,
