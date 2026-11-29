@@ -42,6 +42,10 @@ pub(crate) struct AnonymousTable {
     pub(crate) parent: usize,
     /// The wrapped rows and row groups, in document order.
     pub(crate) parts: Vec<usize>,
+    /// The white space between and after `parts` in an inline-level run:
+    /// it renders nothing, since the parts take it into the table or end
+    /// the line content before it, as Chromium does.
+    pub(crate) white_space: Vec<usize>,
     /// The used boxes of `parts` relative to the table, as table layout
     /// last placed them. Their stored boxes add the table's location, so
     /// boxes summed along DOM ancestors place them in the table.
@@ -64,6 +68,8 @@ pub(crate) struct TableObjects {
     pub(crate) tables: Vec<AnonymousTable>,
     /// The anonymous table index of each wrapped row or row group.
     table_by_part: HashMap<usize, usize>,
+    /// The white space that an inline-level run of parts drops.
+    white_space_beside_parts: HashSet<usize>,
     cells_by_owner: HashMap<usize, Vec<usize>>,
     cell_by_content: HashMap<Content, usize>,
     content_by_owner: HashMap<usize, Vec<Content>>,
@@ -639,6 +645,7 @@ fn anonymous_table_runs(doc: &Document, cascade: &CascadeResult) -> Vec<Anonymou
             continue;
         }
         let mut run = Vec::new();
+        let mut white_space = Vec::new();
         for child in children {
             let child_node = doc.ifc_layout_node(child).unwrap();
             if child_node.kind() == NodeKind::Element
@@ -650,14 +657,18 @@ fn anonymous_table_runs(doc: &Document, cascade: &CascadeResult) -> Vec<Anonymou
                 tables.push(AnonymousTable {
                     parent,
                     parts: std::mem::take(&mut run),
+                    white_space: std::mem::take(&mut white_space),
                     relative_parts: Vec::new(),
                 });
+            } else if in_ruby && !run.is_empty() && child_node.kind() == NodeKind::Text {
+                white_space.push(child);
             }
         }
         if !run.is_empty() {
             tables.push(AnonymousTable {
                 parent,
                 parts: run,
+                white_space,
                 relative_parts: Vec::new(),
             });
         }
@@ -724,6 +735,9 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
         for &part in &table.parts {
             objects.table_by_part.insert(part, index);
         }
+        objects
+            .white_space_beside_parts
+            .extend(table.white_space.iter().copied());
     }
     let table_keys = (0..tables.len()).map(|index| doc.nodes.anonymous_table_key(index));
     let source_tables = (0..doc.nodes.len()).filter(|&id| {
@@ -946,6 +960,13 @@ impl Document {
         self.table_objects
             .table_of_part(id)
             .map(|index| self.nodes.anonymous_table_key(index))
+    }
+
+    /// Whether `id` is white space that a run of table parts in ruby content
+    /// drops: it stands between two parts or after the last one, so it
+    /// takes no part in the line around their inline-level table.
+    pub(crate) fn is_white_space_beside_table_parts(&self, id: usize) -> bool {
+        self.table_objects.white_space_beside_parts.contains(&id)
     }
 
     /// The table, block or inline, that the row `row` belongs to: the

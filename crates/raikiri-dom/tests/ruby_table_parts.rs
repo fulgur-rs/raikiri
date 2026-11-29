@@ -120,6 +120,7 @@ fn table_parts_in_a_ruby_base_form_one_inline_level_table() {
         ("<div style='font:10px/10px Ahem'><ruby><rb>a<span style='display:table-caption'>cap</span><span id=b style='display:table-cell;border:3px solid blue'>b2</span>c</rb><rt>r</rt></ruby></div>", (18.0, 30.0)),
         ("<div style='font:10px/10px Ahem'><ruby><rb>a<span style='display:table-cell;border:3px solid blue'>b1</span>c<b id=b>d</b></rb><rt>r</rt></ruby></div>", (54.0, 10.0)),
         ("<div style='font:10px/10px Ahem'><ruby><rb>a<span id=b style='display:table-cell;border:3px solid blue;vertical-align:top;font-size:20px;line-height:20px'>b2</span>c</rb><rt>r</rt></ruby></div>", (18.0, 46.0)),
+        ("<ruby><rb>x<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span><span id=b>c</span></rb><rt>r</rt></ruby>", (38.0, 10.0)),
     ];
     for &(body, expected) in cases {
         let (x, _, width, _) = border_box(body);
@@ -167,6 +168,33 @@ fn rows_in_ruby_content_stack_in_one_inline_level_table() {
         ("<div style='font:10px/10px Ahem'><div style='writing-mode:vertical-rl;height:300px'><ruby>a<span style='display:table-row'><span  style='display:table-cell;border:3px solid blue'>bb</span></span><span style='display:table-row'><span id=b style='display:table-cell;border:3px solid blue'>bb</span></span>c</ruby></div></div>", (8.0, 18.0, 16.0, 26.0)),
         ("<div style='font:10px/10px Ahem'><div style='writing-mode:vertical-rl;height:300px'><rb>a<span style='display:table-row'><span  style='display:table-cell;border:3px solid blue'>bb</span></span><span style='display:table-row'><span id=b style='display:table-cell;border:3px solid blue'>bb</span></span>c</rb></div></div>", (8.0, 18.0, 16.0, 26.0)),
         ("<div style='font:10px/10px Ahem'><div style='writing-mode:vertical-lr;height:300px'><rb>a<span style='display:table-row'><span  style='display:table-cell;border:3px solid blue'>bb</span></span><span style='display:table-row'><span id=b style='display:table-cell;border:3px solid blue'>bb</span></span>c</rb></div></div>", (24.0, 18.0, 16.0, 26.0)),
+    ];
+    for &(body, expected) in cases {
+        assert_eq!(border_box(body), expected, "{body}");
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn white_space_beside_table_parts_in_ruby_content_is_dropped() {
+    // White space between two parts, or after the last one, takes no room
+    // in the line: around cells, rows and a comment, in an inline box in the
+    // ruby and at the end of the ruby. White space before the first part,
+    // after an inline-level table of the author's, before more text or in
+    // `white-space: pre` stays.
+    let cases: &[(&str, Rect)] = &[
+        ("<ruby>x<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span><span id=b>c</span></ruby>", (38.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-cell'>a</span> <span id=b style='display:table-cell'>b</span>c</ruby>", (28.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x <span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span> <span id=b>c</span></ruby>", (48.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-row'><span style='display:table-cell'>a</span></span>\n <span style='display:table-row'><span style='display:table-cell'>b</span></span><span id=b>c</span></ruby>", (28.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span>y<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span><span id=b>c</span></span></ruby>", (48.0, 8.0, 10.0, 10.0)),
+        ("<div style='width:30px'><ruby>x<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span><span id=b>c</span></ruby></div>", (8.0, 18.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span> </ruby><span id=b>c</span>", (38.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-cell'>a</span>   \n  <span style='display:table-cell'>b</span>  <span style='display:table-cell'>d</span><span id=b>c</span></ruby>", (48.0, 8.0, 10.0, 10.0)),
+        ("<ruby style='white-space:pre'>x<span style='display:table-cell'>a</span> <span style='display:table-cell'>b</span><span id=b>c</span></ruby>", (48.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-cell'>a</span> c<span id=b>c</span></ruby>", (48.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:inline-table'>a</span> <span id=b>c</span></ruby>", (38.0, 8.0, 10.0, 10.0)),
+        ("<ruby>x<span style='display:table-cell'>a</span> <!--c--> <span style='display:table-cell'>b</span><span id=b>c</span></ruby>", (38.0, 8.0, 10.0, 10.0)),
     ];
     for &(body, expected) in cases {
         assert_eq!(border_box(body), expected, "{body}");

@@ -1528,8 +1528,12 @@ fn project_children_builder_as(
             continue;
         }
         match node.kind() {
-            // Text a closed `details` hides has no box (HTML LS §4.11.1).
-            NodeKind::Text if node.display() == DisplayValue::None => {}
+            // Text a closed `details` hides has no box (HTML LS §4.11.1), and
+            // white space beside a run of table parts in ruby content goes
+            // with the parts rather than into the line.
+            NodeKind::Text
+                if node.display() == DisplayValue::None
+                    || doc.is_white_space_beside_table_parts(id) => {}
             NodeKind::Text => {
                 let text = node.text_content().ok_or(IfcError::InvalidNode(id))?;
                 let parent_style = &cascade.computed[doc.parent_of(id).unwrap_or(id)];

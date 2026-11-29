@@ -131,10 +131,12 @@ fn is_white_space_text(doc: &Document, id: usize) -> bool {
 }
 
 /// Whether `id` takes no part in layout: a node outside the document, a
-/// comment, or an element that renders nothing.
+/// comment, white space that a run of table parts drops, or an element
+/// that renders nothing.
 fn is_skipped(doc: &Document, id: usize) -> bool {
     let node = &doc.nodes[id];
     !node.is_in_document()
+        || doc.is_white_space_beside_table_parts(id)
         || matches!(
             node.kind(),
             NodeKind::Comment | NodeKind::ProcessingInstruction
