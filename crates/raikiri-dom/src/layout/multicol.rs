@@ -2293,7 +2293,9 @@ fn multicol_has_plain_paragraph_chain(tree: &LayoutSession<'_>, parent: usize) -
 /// plain chains refuse, such as one with padding at its sides, which the
 /// paragraph planner places at its inset. Each wrapper of the chain paints
 /// nothing, as the pieces of a painted one in columns of a set height are
-/// not placed beside the lines they hold.
+/// not placed beside the lines they hold, and is as tall as what it holds.
+/// The paragraph holds no float and no generated content, which the planner
+/// refuses.
 fn multicol_has_one_wrapped_paragraph(tree: &LayoutSession<'_>, parent: usize) -> bool {
     if tree.nodes[parent].ifc.is_some() {
         return false;
@@ -2309,9 +2311,14 @@ fn multicol_has_one_wrapped_paragraph(tree: &LayoutSession<'_>, parent: usize) -
     let mut pending = vec![child];
     while let Some(id) = pending.pop() {
         if tree.nodes[id].ifc.is_some() {
+            if tree.nodes[id].has_before_or_after_content || multicol_subtree_has_float(tree, id) {
+                return false;
+            }
             continue;
         }
-        if paragraph_group::paints_pieces(tree, id) {
+        if paragraph_group::paints_pieces(tree, id)
+            || !paragraph_group::height_follows_content(tree, id)
+        {
             return false;
         }
         pending.extend(flow_children(tree, id));
