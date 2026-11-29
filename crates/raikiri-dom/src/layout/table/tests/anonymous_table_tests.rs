@@ -576,3 +576,48 @@ fn a_row_belongs_to_the_anonymous_table_around_it_not_to_a_table_further_out() {
     assert_eq!(doc.table_of_row(in_table), Some(outer));
     assert_eq!(doc.table_of_row(inline_row), Some(inner));
 }
+
+/// Whether the cell that `build` places in the body ends up in
+/// an anonymous table.
+fn cell_is_wrapped(build: impl FnOnce(&mut Document, usize) -> usize) -> bool {
+    let mut cell = 0;
+    let doc = laid_out("", |doc, body| cell = build(doc, body));
+    doc.anonymous_table_of(cell).is_some()
+}
+
+#[test]
+fn cells_in_ruby_content_are_wrapped_in_an_anonymous_table() {
+    assert!(cell_is_wrapped(|doc, body| {
+        let ruby = doc.append_element(Some(body), "ruby", Some("display:ruby"));
+        let span = doc.append_element(Some(ruby), "span", Some("display:inline"));
+        div(doc, span, "display:table-cell")
+    }));
+}
+
+#[test]
+fn cells_in_a_multicol_block_ruby_container_are_not_wrapped() {
+    for columns in ["column-count:2", "column-width:50px"] {
+        assert!(!cell_is_wrapped(|doc, body| {
+            let ruby = div(doc, body, &format!("display:block ruby;{columns}"));
+            div(doc, ruby, "display:table-cell")
+        }));
+    }
+}
+
+#[test]
+fn cells_in_a_replaced_element_in_ruby_content_are_not_wrapped() {
+    assert!(!cell_is_wrapped(|doc, body| {
+        let ruby = doc.append_element(Some(body), "ruby", Some("display:ruby"));
+        let button = doc.append_element(Some(ruby), "button", Some("display:inline"));
+        let span = doc.append_element(Some(button), "span", Some("display:inline"));
+        div(doc, span, "display:table-cell")
+    }));
+}
+
+#[test]
+fn cells_in_an_inline_box_outside_ruby_content_are_not_wrapped() {
+    assert!(!cell_is_wrapped(|doc, body| {
+        let span = doc.append_element(Some(body), "span", Some("display:inline"));
+        div(doc, span, "display:table-cell")
+    }));
+}

@@ -187,6 +187,32 @@ pub(super) fn styled(
     Ok(inline)
 }
 
+/// The style of the anonymous inline-level table `table` as an atomic in a
+/// line, and whether its parent keeps the line from breaking around it. The
+/// table has no style of its own: it inherits from its parent and has
+/// initial values for the rest, such as `vertical-align` (CSS 2.1 §17.2.1).
+pub(super) fn anonymous_table_style(
+    doc: &Document,
+    cascade: &CascadeResult,
+    table: usize,
+    fonts: &FontCollection,
+) -> Result<(shodo::style::InlineStyle, bool), IfcError> {
+    let parent = doc
+        .ifc_layout_node(table)
+        .and_then(|node| node.parent)
+        .ok_or(IfcError::InvalidNode(table))?;
+    let parent_style = cascade
+        .computed
+        .get(parent)
+        .ok_or(IfcError::InvalidNode(parent))?;
+    let own = ComputedValues::inherit_from(parent_style);
+    let style = styled(doc, cascade, &own, parent, fonts)?;
+    Ok((
+        style,
+        parent_style.effective_text_wrap_mode == TextWrapMode::Nowrap,
+    ))
+}
+
 /// The effective `lang` of `node`: the nearest ancestor-or-self `lang`
 /// attribute, trimmed and lowercased. An empty value means "unknown" and stops
 /// inheritance.
@@ -806,8 +832,13 @@ pub(crate) fn box_kind_in(
         )
     {
         // A block-level box in ruby content is inlinized: it is an atomic
-        // inline in the line (CSS Ruby 1 §2.2).
-        let in_ruby = is_inlinized_in_ruby(boxes, id);
+        // inline in the line (CSS Ruby 1 §2.2). So is a table part that an
+        // anonymous inline-level table there wraps.
+        let in_ruby = is_inlinized_in_ruby(boxes, id)
+            || doc.anonymous_table_of(id).is_some_and(|table| {
+                doc.ifc_layout_node(table).map(crate::node::Node::display)
+                    == Some(DisplayValue::InlineTable)
+            });
         return Some(if in_ruby {
             IfcBoxKind::Atomic
         } else {
@@ -1565,17 +1596,30 @@ fn project_children_builder_as(
             NodeKind::Comment | NodeKind::ProcessingInstruction => {}
             NodeKind::Element => {
                 let cv = cascade.computed.get(id).ok_or(IfcError::InvalidNode(id))?;
-                // The parts of an anonymous table are one block-level box
-                // between the lines around them: the first stands for the
-                // table, and the others are laid out inside it.
+                // The parts of an anonymous table are one box, which the first
+                // stands for and the others are laid out inside: a block-level
+                // box between the lines around it, or in ruby content an
+                // atomic in the line (CSS Ruby 1 §2.2).
                 if let Some(table) = doc.anonymous_table_of(id) {
                     if doc.anonymous_table_parts(table).and_then(<[usize]>::first) == Some(&id) {
                         first_letter.stop();
-                        builder.push_block_in_inline(NodeId(table as u64));
-                        boxes.push(IfcBox {
-                            node: table,
-                            kind: IfcBoxKind::Block,
-                        });
+                        let kind = if doc.ifc_layout_node(table).map(crate::node::Node::display)
+                            == Some(DisplayValue::InlineTable)
+                        {
+                            let (atomic_style, nowrap) =
+                                anonymous_table_style(doc, cascade, table, fonts)?;
+                            text_nowrap.insert(table as u64, nowrap);
+                            builder.push_atomic(
+                                NodeId(table as u64),
+                                &atomic_style,
+                                InlineEdges::default(),
+                            );
+                            IfcBoxKind::Atomic
+                        } else {
+                            builder.push_block_in_inline(NodeId(table as u64));
+                            IfcBoxKind::Block
+                        };
+                        boxes.push(IfcBox { node: table, kind });
                         if let Some(error) = builder.error() {
                             return Err(IfcError::Limit(error));
                         }

@@ -485,6 +485,50 @@ fn lays_out_block_level_boxes(doc: &Document, cascade: &CascadeResult, parent: u
         && !node.is_inline_svg_root()
 }
 
+/// How many inline boxes around a box are looked through for
+/// [`is_ruby_content`].
+const MAX_RUBY_CONTENT_DEPTH: usize = 64;
+
+/// Whether the children of `parent` are ruby content: `parent` is a ruby
+/// container or a ruby internal box, or an inline box whose nearest ancestor
+/// box that is not an inline box is one. A run of table parts there is
+/// wrapped in an anonymous table that is inlinized (CSS Ruby 1 §2.2).
+///
+/// An element with `display: contents` generates no box, so it is looked
+/// through. A replaced element, a form control or an SVG element is not an
+/// inline box, even with `display: inline`: its content is not laid out in
+/// the line. Neither is a multicol block ruby container, which keeps its
+/// source children as they are for the columns (see
+/// [`lays_out_block_level_boxes`]).
+fn is_ruby_content(doc: &Document, cascade: &CascadeResult, parent: usize) -> bool {
+    std::iter::successors(Some(parent), |&id| doc.parent_of(id))
+        .take(MAX_RUBY_CONTENT_DEPTH)
+        .find_map(|id| {
+            let node = &doc.nodes[id];
+            let tag = node.tag_name().unwrap_or_default();
+            if node.kind() != NodeKind::Element
+                || node.is_inline_svg_root()
+                || node.is_inline_svg_content()
+                || crate::layout::ifc::projection::ATOMIC_TAGS.contains(&tag)
+                || crate::layout::ifc::projection::REPLACED_BOX_TAGS.contains(&tag)
+            {
+                return Some(false);
+            }
+            let cv = &cascade.computed[id];
+            let single_column =
+                matches!(
+                    cv.column_count,
+                    raikiri_style::property::ColumnCountValue::Auto
+                ) && matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto);
+            match node.display() {
+                display if display.is_ruby() => Some(single_column),
+                DisplayValue::Inline | DisplayValue::Contents => None,
+                _ => Some(false),
+            }
+        })
+        .unwrap_or(false)
+}
+
 /// Whether no block-level child of `children` outside the table parts can
 /// hold a line: no text that makes one, no inline-level box and no generated
 /// content anywhere below it. A vertical container takes the lines of its
@@ -559,9 +603,26 @@ fn anonymous_table_runs(doc: &Document, cascade: &CascadeResult) -> Vec<Anonymou
         let node = doc.ifc_layout_node(parent).unwrap();
         // Looking through `display: contents` boxes costs the size of what is
         // below them, so only a parent that can hold the run pays for it.
-        if !node.is_in_document()
-            || node.kind() != NodeKind::Element
-            || !lays_out_block_level_boxes(doc, cascade, parent)
+        if !node.is_in_document() || node.kind() != NodeKind::Element {
+            continue;
+        }
+        // Only a parent with a table part among its children can hold a run
+        // in ruby content, which is cheaper to rule out than the ancestors
+        // are to walk. Parts that a `display: contents` box holds, or that
+        // stand beside one, are left as they are there: the ruby layout
+        // places the content of such a box as children of its own.
+        let in_ruby = !lays_out_block_level_boxes(doc, cascade, parent);
+        if in_ruby
+            && (node.display() == DisplayValue::Contents
+                || node
+                    .children
+                    .iter()
+                    .any(|&child| doc.nodes[child].display() == DisplayValue::Contents)
+                || !node
+                    .children
+                    .iter()
+                    .any(|&child| is_table_internal(doc.nodes[child].display()))
+                || !is_ruby_content(doc, cascade, parent))
         {
             continue;
         }
@@ -571,7 +632,8 @@ fn anonymous_table_runs(doc: &Document, cascade: &CascadeResult) -> Vec<Anonymou
         if !children
             .iter()
             .any(|&child| is_table_internal(doc.nodes[child].display()))
-            || (cascade.computed[parent].cssom_writing_mode.is_vertical()
+            || (!in_ruby
+                && cascade.computed[parent].cssom_writing_mode.is_vertical()
                 && !blocks_beside_parts_hold_no_lines(doc, cascade, &children))
         {
             continue;
@@ -606,7 +668,12 @@ fn anonymous_table_runs(doc: &Document, cascade: &CascadeResult) -> Vec<Anonymou
 /// The layout view of the anonymous table in `parent` around `parts`. It
 /// inherits its inherited table properties from `parent` and has initial
 /// values for the rest.
-fn anonymous_table_node(doc: &Document, parent: usize, parts: &[usize]) -> Node {
+fn anonymous_table_node(
+    doc: &Document,
+    cascade: &CascadeResult,
+    parent: usize,
+    parts: &[usize],
+) -> Node {
     let source = doc.ifc_layout_node(parent).unwrap();
     let mut node = Node::new_element("div".into(), None);
     if let crate::node::NodeData::Element(source_data) = &source.data {
@@ -617,7 +684,13 @@ fn anonymous_table_node(doc: &Document, parent: usize, parts: &[usize]) -> Node 
     node.children = parts.to_vec();
     node.flags = NodeFlags::IS_IN_DOCUMENT | NodeFlags::IS_TABLE_ROOT;
     node.computed_border = Some(raikiri_style::ComputedValues::initial().border);
-    node.set_display(DisplayValue::Table);
+    // Ruby content is inline-level, so a table there is inlinized into an
+    // inline-level table (CSS Ruby 1 §2.2).
+    node.set_display(if !lays_out_block_level_boxes(doc, cascade, parent) {
+        DisplayValue::InlineTable
+    } else {
+        DisplayValue::Table
+    });
     node.border_collapse = source.border_collapse;
     node.border_spacing = source.border_spacing;
     node.caption_side = source.caption_side;
@@ -639,7 +712,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     let tables = anonymous_table_runs(doc, cascade);
     let table_nodes = tables
         .iter()
-        .map(|table| anonymous_table_node(doc, table.parent, &table.parts))
+        .map(|table| anonymous_table_node(doc, cascade, table.parent, &table.parts))
         .collect();
     // The tables are set first: their number fixes the keys of the cells.
     doc.set_anonymous_tables(table_nodes);
