@@ -60,6 +60,47 @@ fn measure_row_rooms(
         .collect()
 }
 
+/// The layouts the flex algorithm gives the children of the flex container
+/// `node` laid out with `inputs`, its items measured rather than placed.
+pub(crate) fn flex_item_layouts(
+    tree: &mut LayoutSession<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+) -> Vec<(usize, BoxLayout)> {
+    let inputs = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        ..super::with_stretch_width(tree, node, inputs)
+    };
+    let mut probe = RowMeasure::new(tree, node, false);
+    native_layout(&mut probe, node, inputs, false);
+    probe.layouts.into_iter().collect()
+}
+
+/// What the grid algorithm reports about the grid `node` once it places its
+/// items at the size `inputs` give it: how many rows there are and which
+/// lines each item occupies.
+pub(crate) fn grid_report(
+    tree: &mut LayoutSession<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+) -> GridInfo {
+    let inputs = super::with_stretch_width(tree, node, inputs);
+    super::with_grid_baseline_shims(tree, node, inputs, |tree| {
+        let inputs = LayoutInput {
+            run_mode: RunMode::PerformLayout,
+            ..inputs
+        };
+        let mut probe = RowMeasure::new(tree, node, false);
+        crate::layout::taffy_adapter::placing_grid(
+            &mut probe,
+            |probe| &probe.tree.context,
+            usize::from(node),
+            |probe| taffy::compute_grid_layout(probe, node.into_taffy(), inputs.into_taffy()),
+        );
+        probe.report.expect("grid row measure reports its tracks")
+    })
+}
+
 /// The grid lines of each in-flow item of the grid container `node`, from a
 /// layout of the container whose writes stay in the probe.
 pub(crate) fn grid_item_lines(

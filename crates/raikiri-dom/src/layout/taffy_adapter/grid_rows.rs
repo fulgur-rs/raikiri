@@ -73,9 +73,10 @@ pub(crate) fn columns_follow_their_items(style: &LayoutStyleView<'_>) -> bool {
 }
 
 /// The sizing function of every row of a grid, from the first implicit row
-/// before the explicit grid to the last after it.
+/// before the explicit grid to the last after it, and which of those rows an
+/// `auto-fit` repetition brings in.
 #[derive(Debug)]
-pub(crate) struct RowSizing(Vec<TrackSizingFunction>);
+pub(crate) struct RowSizing(Vec<TrackSizingFunction>, Range<usize>);
 
 impl RowSizing {
     /// Whether the rows of the grid laid out with `style` repeat to fill its
@@ -156,14 +157,19 @@ impl RowSizing {
             })
             .sum::<usize>();
         let mut template = Vec::with_capacity(explicit);
+        let mut auto_fit = 0..0;
         for component in style.grid_template_rows().into_iter().flatten() {
             match component {
                 GenericGridTemplateComponent::Single(function) => template.push(function),
                 GenericGridTemplateComponent::Repeat(repeat) => {
                     let count = match repeat.count() {
                         RepetitionCount::Count(count) => repeat.tracks().len() * usize::from(count),
-                        RepetitionCount::AutoFill | RepetitionCount::AutoFit => {
-                            explicit.saturating_sub(fixed_count)
+                        RepetitionCount::AutoFill => explicit.saturating_sub(fixed_count),
+                        RepetitionCount::AutoFit => {
+                            let count = explicit.saturating_sub(fixed_count);
+                            let start = negative + template.len();
+                            auto_fit = start..start + count;
+                            count
                         }
                     };
                     template.extend(repeat.tracks().cycle().take(count));
@@ -176,7 +182,20 @@ impl RowSizing {
         // Explicit rows the template does not reach, if any, are sized as the
         // implicit rows after them.
         functions.extend((0..explicit - template_len + positive).map(implicit));
-        Self(functions)
+        Self(functions, auto_fit)
+    }
+
+    /// Whether some row has an `auto` maximum track size, which
+    /// `align-content: normal` and `stretch` grow to fill a definite block
+    /// size (CSS Grid 1 §12.8). A row that an `auto-fit` repetition brings in
+    /// collapses when none of the items, which span the rows `spanned`
+    /// numbered from the first row of the grid, is placed in it
+    /// (CSS Grid 1 §7.2.3.2), so it does not count.
+    pub(crate) fn any_stretches(&self, spanned: &[Range<usize>]) -> bool {
+        self.0.iter().enumerate().any(|(row, function)| {
+            function.max.is_auto()
+                && (!self.1.contains(&row) || spanned.iter().any(|rows| rows.contains(&row)))
+        })
     }
 
     /// Whether the rows `spanned`, numbered from the first row of the grid,
