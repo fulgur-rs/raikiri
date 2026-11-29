@@ -1013,21 +1013,17 @@ fn flex_reach(tree: &LayoutSession<'_>, child: usize, block_size: f32) -> Option
 /// `reach` below its block start, the pieces of the columns after its last
 /// one that show only what overflows it. The last piece then shows its
 /// column to the end, and each later one a whole column, or what is left.
+/// `column_height` is finite and positive, as the columns are checked to be
+/// before any piece is placed.
 fn overflow_pieces(
     pieces: &mut Vec<Piece>,
     reach: f32,
     column_height: f32,
     budget: &mut usize,
 ) -> Option<()> {
-    if !column_height.is_finite() || column_height <= 0.0 {
-        return Some(());
-    }
     let shown: f32 = pieces.iter().map(|piece| piece.height).sum();
     let last = pieces.last_mut()?;
     let mut left = reach - shown;
-    if left <= EPSILON {
-        return Some(());
-    }
     let room = (column_height - last.top - last.height).max(0.0);
     if left <= room + EPSILON {
         return Some(());

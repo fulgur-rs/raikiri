@@ -2251,6 +2251,70 @@ fn content_overflowing_a_flex_container_into_more_columns_than_the_budget_is_a_l
 }
 
 #[test]
+fn a_flex_container_whose_overflow_holds_boxes_that_move_at_breaks_stays_one_box() {
+    let fragments = |items: &[&str]| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some(
+                "display:block;width:200px;height:100px;columns:2;column-gap:0;\
+                 column-fill:auto",
+            ),
+        );
+        let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:70px"));
+        for item in items {
+            doc.append_element(Some(flex), "div", Some(*item));
+        }
+        layout_nested_flex_float_fixture(&mut doc);
+        fragment_rects(&doc, flex)
+    };
+    // A box kept whole inside the overflow would move at the column ends
+    // that cut the overflow, and a forced break between items cuts the
+    // container into parts, neither of which the pieces of the overflow
+    // follow, so the container is left to the other strategies.
+    assert!(
+        fragments(&[
+            "display:block;width:10px;height:140px",
+            "display:block;width:10px;height:30px;contain:size",
+        ])
+        .is_empty()
+    );
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let parent = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+    );
+    let flex = doc.append_element(
+        Some(parent),
+        "div",
+        Some("display:flex;flex-direction:column"),
+    );
+    let item = doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:30px"),
+    );
+    doc.append_element(
+        Some(item),
+        "div",
+        Some("display:block;width:10px;height:140px"),
+    );
+    doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:30px;break-before:column"),
+    );
+    layout_nested_flex_float_fixture(&mut doc);
+    assert!(fragment_rects(&doc, flex).is_empty());
+}
+
+#[test]
 fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
     let sliced = vec![(0, 0.0, 0.0, 150.0), (1, 100.0, -100.0, 150.0)];
     let mut doc = Document::new();
