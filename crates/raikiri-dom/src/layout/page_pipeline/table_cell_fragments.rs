@@ -392,9 +392,10 @@ fn breaks_between(
 /// were aligned to its top (see `split`), and their content goes on at the
 /// top of the next page.
 ///
-/// The row is split only where its content can break at the page end: no
-/// replaced box runs past it (a box that avoids a break inside it moves down
-/// inside the cell, as in a taller row), lines that cross it or that its
+/// The row is split only where its content can break at the page end: a
+/// box that avoids a break inside it, or that no break goes through, as a
+/// replaced box, moves down inside the cell, as in a taller row, lines that
+/// cross it or that its
 /// orphans or widows pull below it can move down in their paragraph, which
 /// then grows the row (see [`super::cell_flow_inline`]), and no edges that
 /// close a box are left without content to go with them. Rows whose lines
@@ -967,8 +968,8 @@ fn content_fits(
 
 /// Whether the content of the block `block`, with `tops` and `closing` as in
 /// [`content_fits`], breaks at `page_end` where it is, or with only boxes
-/// that avoid a break inside them moving down: no line, and no replaced or
-/// other box that no break goes through, runs past the page end, the lines
+/// that avoid a break inside them or that no break goes through moving
+/// down: no line runs past the page end, the lines
 /// of a paragraph on either side of it are enough for its orphans, and for
 /// its widows when the paragraph has lines enough for both, and the edges
 /// that close a box fit after its content or start past the break with it.
@@ -1075,14 +1076,16 @@ fn child_breaks_cleanly(
     let layout = &document.nodes[child].layout;
     let child_end = child_top + layout.size.height;
     let child_content_top = child_top + layout.border.top + layout.padding.top;
-    // A box that avoids a break inside it moves to the next page
-    // inside the cell, and the row grows with it.
+    // A box that avoids a break inside it, or that no break goes
+    // through, moves to the next page inside the cell, and the row grows
+    // with it.
     block_level_element(document, child)
         && (child_end <= page_end + 0.001
             || child_top >= page_end - 0.001
             || box_avoids_page_break_inside(document, child, cascade.computed[child].break_inside)
-            || !box_is_unbreakable(document, cascade, child, false)
-                && plain_block(document, child)
+            || box_is_unbreakable(document, cascade, child, false)
+                && super::moves_reach_cell_row(document, child)
+            || plain_block(document, child)
                 && child_content_top <= page_end + 0.001
                 && breaks_cleanly(
                     document,
