@@ -1757,11 +1757,15 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && !out_of_flow_subtree;
                 let nested_candidate_base = nested_flow_base && !inside_table;
                 // A block in the flow of a table cell avoids a break inside
-                // it as in any block flow: Chromium moves it to the next
-                // page, and its row grows to hold it.
+                // it as in any block flow, and so does one that no break goes
+                // through after other content of the cell: Chromium moves it
+                // to the next page, and its row grows to hold it. One that
+                // starts its cell leaves the row to decide (see
+                // `table_cell_fragments::row_splits`).
                 let cell_avoid_base = nested_flow_base
                     && inside_table
-                    && avoids_by_property
+                    && (avoids_by_property
+                        || unbreakable_box && follows_content_in_cell(document, node_id))
                     && moves_reach_cell_row(document, node_id);
                 // A block in the flow of a table cell that clears floats goes
                 // below a float that pagination moves to a later page, as in
@@ -3294,6 +3298,34 @@ fn in_columns(document: &Document, cascade: &CascadeResult, node_id: usize) -> b
         if id != node_id && document.nodes[id].is_multicol_container() {
             return !super::is_single_column(document, id);
         }
+    }
+    false
+}
+
+/// Whether content of the table cell around `node_id` comes before it: a
+/// box or text that renders before it among its siblings or among those of a
+/// box around it inside the cell.
+fn follows_content_in_cell(document: &LayoutSession<'_>, node_id: usize) -> bool {
+    let mut child = node_id;
+    while let Some(parent) = document.layout_parent_of(child) {
+        // An anonymous cell wraps a run of its table's children: only those
+        // of the run count.
+        let anonymous = document.anonymous_cell_of(child);
+        if document.nodes[parent]
+            .children
+            .iter()
+            .take_while(|&&sibling| sibling != child)
+            .filter(|&&sibling| {
+                anonymous.is_none() || document.anonymous_cell_of(sibling) == anonymous
+            })
+            .any(|&sibling| super::sibling_renders(document, sibling))
+        {
+            return true;
+        }
+        if anonymous.is_some() || document.nodes[parent].display() == DisplayValue::TableCell {
+            break;
+        }
+        child = parent;
     }
     false
 }
