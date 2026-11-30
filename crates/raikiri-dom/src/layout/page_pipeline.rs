@@ -8778,13 +8778,25 @@ impl AvoidedBreaks {
         });
         let page_box_end = flow_y + height + trailing_margin;
         let unplaced_line = candidate.context.unplaced_line();
+        // A box in a cell of a table that repeats its footer, which moves
+        // inside its row, has to end above the copy of that footer at the
+        // page end: it runs into the copy as far as past the page end. A box
+        // that ends right at the top of the copy still fits.
+        let cell_footer = if table_headers.footer_rows.is_empty() {
+            0.0
+        } else {
+            pagination_state::cell_row(document, node_id)
+                .map(|row| table_headers.footer_copy_height(row))
+                .filter(|&footer| footer > 0.001 && moves_reach_cell_row(document, node_id))
+                .map_or(0.0, |footer| footer - 0.001)
+        };
         // A replaced element is unbreakable whole.
         let unbreakable = candidate.context.is_unbreakable()
             && unbreakable_box_moves(
                 flow_y - holder_lead,
                 holder_margin_top,
                 flow_y,
-                page_box_end - height + candidate.context.unbreakable_extent(height),
+                page_box_end - height + candidate.context.unbreakable_extent(height) + cell_footer,
                 page_start,
                 page_end,
             );
@@ -8829,7 +8841,7 @@ impl AvoidedBreaks {
             avoided_box_moves(
                 flow_y - avoided_lead,
                 avoided_margin_top,
-                end,
+                end + cell_footer,
                 page_start,
                 page_end,
             )

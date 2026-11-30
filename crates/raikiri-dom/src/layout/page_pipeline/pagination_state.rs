@@ -5199,13 +5199,15 @@ impl PaginationState {
                 line_fit.first_fragment = !moved_whole;
                 line_fit.page_insets = page_insets;
                 // A first line that starts in the room the cloned boxes
-                // around it keep for their repeated edges at the page end
-                // still starts on this page, and breaks or moves from it.
-                let cloned_room = super::cloned_block_insets(document, block_id).1;
+                // around it keep for their repeated edges at the page end,
+                // or in the room the copy of its table's repeated footer
+                // takes there, still starts on this page, and breaks or
+                // moves from it.
+                let end_room = page_insets.1;
                 let first_top = text.effective_y + line_metrics[0].0;
                 if !line_fit.starts_on_page
                     && first_top >= page_start + page_step - 0.001
-                    && first_top < page_start + page_step + cloned_room
+                    && first_top < page_start + page_step + end_room
                 {
                     line_fit.starts_on_page = true;
                 }
@@ -8815,7 +8817,7 @@ fn cell_box_moving_with_lines(document: &LayoutSession<'_>, block_id: usize) -> 
 }
 
 /// The row of the table cell around the paragraph `block_id`.
-fn cell_row(document: &LayoutSession<'_>, block_id: usize) -> Option<usize> {
+pub(super) fn cell_row(document: &LayoutSession<'_>, block_id: usize) -> Option<usize> {
     let cell = document
         .inclusive_ancestors(block_id)
         .find(|&id| document.nodes[id].display() == raikiri_style::DisplayValue::TableCell)?;
