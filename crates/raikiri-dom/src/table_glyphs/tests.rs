@@ -455,6 +455,14 @@ fn apply_compares_shaping_inputs_from_the_measured_and_projected_cells() {
             false,
         ),
     ];
+    let split = doc.append_element(
+        Some(body),
+        "p",
+        Some("display:block;word-spacing:2.5px;font-variant-numeric:tabular-nums"),
+    );
+    doc.append_text(split, "12");
+    let span = doc.append_element(Some(split), "span", Some("color:red"));
+    doc.append_text(span, "3");
     doc.set_element_attribute(body, "lang", "ja").unwrap();
     doc.set_element_attribute(foreign.0, "lang", "en").unwrap();
     doc.set_element_attribute(long_language.0, "lang", "zh-Hant-TW")
@@ -482,6 +490,14 @@ fn apply_compares_shaping_inputs_from_the_measured_and_projected_cells() {
     assert!(store.read(long_language.0, "123").is_none());
     let record = store.read(measured, "123").unwrap();
     let mut runs = doc.page_text_runs(&cascade, 0);
+    let mut split_runs = runs
+        .iter_mut()
+        .filter(|run| run.line.root.0 == split as u64);
+    let first = split_runs.next().unwrap();
+    assert_eq!((first.text, first.text_offset), ("12", 0));
+    assert!(!record.apply(first, "123", 1000.0));
+    assert_eq!(first.text, "12");
+    assert_eq!(split_runs.next().unwrap().text, "3");
     for ((_, text), compatible) in rows {
         let sample = runs
             .iter_mut()

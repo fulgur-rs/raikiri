@@ -1612,6 +1612,7 @@ fn glyph_run<'a>(
     positioned: &PositionedRun<'a>,
     (x, y): (f32, f32),
     line_id: TextLineId,
+    single_run_line: bool,
 ) -> Option<PositionedGlyphRun<'a>> {
     let run = &positioned.run;
     let ellipsis = run.is_ellipsis();
@@ -1708,7 +1709,9 @@ fn glyph_run<'a>(
         decorations: Vec::new(),
         shadows: text_shadows(positioned.style),
         transform: None,
-        table_glyph_inputs: if matches!(source, RunSource::Text(_))
+        table_glyph_inputs: if single_run_line
+            && text_range == (0..line.line.text().len())
+            && matches!(source, RunSource::Text(_))
             && positioned.annotation.is_none()
             && line.line.writing_mode() == shodo::geometry::WritingMode::HorizontalTb
             && line.line.used_direction() == shodo::geometry::Direction::Ltr
@@ -1770,6 +1773,9 @@ fn root_runs<'a>(
             &line,
             line_origin,
         );
+        let single_run_line = positioned.all_lines().len() == 1
+            && line.runs.len() == 1
+            && line.line.fragments().nth(1).is_none();
         for (run, lines) in line.runs.iter().zip(decorations) {
             if let Some(mut run) = glyph_run(
                 document,
@@ -1780,6 +1786,7 @@ fn root_runs<'a>(
                     root: NodeId::new(root.node as u64),
                     index: line.index,
                 },
+                single_run_line,
             ) {
                 if matches!(run.source, RunSource::Text(_)) {
                     run.decorations = lines;

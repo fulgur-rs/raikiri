@@ -282,6 +282,7 @@ impl MeasuredTableCell {
     /// equivalent paint styles and coordinate
     /// systems for both cells. Color, shadows and transform belong to the
     /// sample. Stored advances include the measured cell's glyph spacing.
+    /// The sample must cover its whole paragraph as a single run on one line.
     /// Samples with page-positioned decoration segments are declined.
     /// After replacement the sample borrows the caller's text and owns its glyphs.
     /// A declined replacement leaves the sample intact.
