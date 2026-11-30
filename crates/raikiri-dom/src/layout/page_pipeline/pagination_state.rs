@@ -1738,7 +1738,14 @@ impl PaginationState {
             );
             return self.break_before_line_after_block(document, env, candidate, entry, line);
         }
-        let Some(line) = candidate.context.unplaced_line() else {
+        // A paragraph in a table cell moves down inside the cell whole (see
+        // `AvoidedBreaks::measure`), and no break comes between its edges and
+        // its line there.
+        let Some(line) = candidate
+            .context
+            .unplaced_line()
+            .filter(|_| !super::moves_reach_cell_row(document, node_id))
+        else {
             return Ok(None);
         };
         let owner = super::leading_inline::LeadingInlineLine {
@@ -3252,7 +3259,8 @@ impl PaginationState {
         .flatten();
         let column_piece = replaced_piece.or(container_piece);
         let column_crosses = column_piece.is_some_and(|end| {
-            effective_y - relative_offset + end > fit_page_start + page_origins.step_at(fit_page)
+            effective_y - relative_offset + end + cell_footer
+                > fit_page_start + page_origins.step_at(fit_page)
         });
         let unbreakable_crosses = effective_y - relative_offset
             + candidate.context.unbreakable_extent(height)
@@ -3265,6 +3273,7 @@ impl PaginationState {
         let unplaced_crosses = candidate.context.unplaced_line().is_some_and(|line| {
             effective_y - relative_offset
                 + super::unplaced_line_extent(document, node_id, line, height)
+                + cell_footer
                 > fit_page_start + page_origins.step_at(fit_page)
         });
         let holder = if (candidate.context.is_unbreakable() && unbreakable_crosses
@@ -3406,13 +3415,16 @@ impl PaginationState {
         // image moves on alone, even when body or wrapper margins remain.
         // A container whose holder cannot go along moves alone, by the rules
         // for its own edges (see `leading_edges_move`).
+        // A container in a cell moves down inside it with its leading piece
+        // even when no blocks it begins go along.
         overflow.leading_piece_with_holder = replaced_piece
-            .or(container_piece.filter(|_| holder.is_some()))
+            .or(container_piece
+                .filter(|_| holder.is_some() || super::moves_reach_cell_row(document, node_id)))
             .is_some_and(|end| {
                 avoided_box_moves(
                     fit.flow_y - fit.holder_lead,
                     fit.holder_margin_top,
-                    fit.flow_y + end,
+                    fit.flow_y + end + cell_footer,
                     fit.page_start,
                     fit.page_end,
                 ) && (document.layout_parent_of(node_id) == Some(body_id)
@@ -3459,6 +3471,9 @@ impl PaginationState {
             // break after them on the page it moves to.
             || ((grid_content_break.is_none()
                 || document.nodes[node_id].display() == raikiri_style::property::DisplayValue::Flex)
+                // A container in a table cell moves down inside the cell with
+                // its leading piece instead (see `leading_piece_with_holder`).
+                && !super::moves_reach_cell_row(document, node_id)
                 && leading_edges_move(candidate, &fit))
             || ((run_tail_move(candidate, &fit, outer_edges()) && !super::lines_cross_page_end(document, cascade, body_id, candidate, &fit))
                 || (super::min_height_edges_move(
@@ -3905,7 +3920,9 @@ impl PaginationState {
         // it, or it avoids one, continues the row on the page it lands on
         // just the same.
         let moves_in_cell = !forced_transition
-            && (overflow.unbreakable || overflow.moved_for_avoided_break)
+            && (overflow.unbreakable
+                || overflow.moved_for_avoided_break
+                || overflow.leading_piece_with_holder)
             && super::moves_reach_cell_row(document, node_id);
         let copy_row = ((forced_transition && forced_holder.is_none() || moves_in_cell)
             && !candidate.context.is_float_descendant()

@@ -1693,12 +1693,23 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // whole instead. Content placed by the rules of a float, an
                 // out-of-flow box, or a flex, grid or table keeps them, and
                 // so does a document paginated on transposed axes, whose
-                // lines do not run along y.
+                // lines do not run along y. The block flow of a table cell,
+                // which a move inside it reaches up to its row, is block flow
+                // here too.
+                // Whether the box is in the block flow of a table cell after
+                // other content of the cell, which a move inside it reaches up
+                // to its row. One that starts its cell leaves the row to
+                // decide (see `table_cell_fragments::row_splits`).
+                let follows_in_cell_flow = || {
+                    inside_table
+                        && moves_reach_cell_row(document, node_id)
+                        && follows_content_in_cell(document, node_id)
+                };
                 let unplaced_base = !inside_float
                     && !inside_out_of_flow
-                    && !inside_table
                     && !is_rendered_leaf
-                    && !document.context.pagination_on_transposed_axes;
+                    && !document.context.pagination_on_transposed_axes
+                    && (!inside_table || follows_in_cell_flow());
                 let unplaced_line =
                     (unplaced_base && !inside_flex && !flex_item_candidate && !grid_item_candidate)
                         .then(|| unplaced_line(document, cascade, node_id))
@@ -1765,7 +1776,8 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 let cell_avoid_base = nested_flow_base
                     && inside_table
                     && (avoids_by_property
-                        || unbreakable_box && follows_content_in_cell(document, node_id))
+                        || (unbreakable_box || unplaced_line.is_some())
+                            && follows_content_in_cell(document, node_id))
                     && moves_reach_cell_row(document, node_id);
                 // A block in the flow of a table cell that clears floats goes
                 // below a float that pagination moves to a later page, as in
@@ -2061,9 +2073,22 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // flow, breaks between those edges and its first item, as
                 // Chromium does, even when the item is monolithic.
                 let display = document.nodes[node_id].display();
-                let leading_piece = (in_flow_container
+                // A row flex container in the flow of a table cell, after
+                // other content of the cell, moves down inside the cell
+                // with the first piece of its content the same way, and its
+                // row grows to hold it.
+                let cell_container = participates_in_flow
+                    && display == DisplayValue::Flex
+                    && !inside_flex
+                    && !out_of_flow_subtree
+                    && !inside_float
+                    && !inline_level
+                    && !is_float
+                    && is_plain_container_box(document, node_id)
+                    && follows_in_cell_flow();
+                let leading_piece = ((in_flow_container && container_breaks_before
+                    || cell_container)
                     && !is_body
-                    && container_breaks_before
                     && (display == DisplayValue::Flex && !column_flex
                         || display == DisplayValue::Grid
                             && first_grid_row.is_none()

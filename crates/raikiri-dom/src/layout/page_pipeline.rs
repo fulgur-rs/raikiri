@@ -8808,12 +8808,15 @@ impl AvoidedBreaks {
                 top > page_start + 0.001
                     && starts_on_page_and_runs_past_it(
                         top,
-                        flow_y + unplaced_line_extent(document, node_id, line, height),
+                        flow_y
+                            + unplaced_line_extent(document, node_id, line, height)
+                            + cell_footer,
                         page_start,
                         page_end,
                     )
-                    && ((line.start <= 0.5 && flow_y + line.end_within(height) > page_end + 0.001)
-                        || flow_y + line.start > page_end + 0.001
+                    && ((line.start <= 0.5
+                        && flow_y + line.end_within(height) + cell_footer > page_end + 0.001)
+                        || flow_y + line.start + cell_footer > page_end + 0.001
                         || follows_box_on_page(document, cascade, body_id, node_id, page_start))
             });
         let avoids_break_inside =
