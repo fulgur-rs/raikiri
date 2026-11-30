@@ -12951,7 +12951,7 @@ fn cell_line_after_block(
         .layout_ancestors(node_id)
         .find(|&parent| document.nodes[parent].is_ifc_root())?;
     // A cell that holds columns does not grow with its content (see
-    // [`growing_cell`]).
+    // `growing_cell`).
     if document.nodes[root].display() != DisplayValue::TableCell
         || document.nodes[root].multicol.is_some()
     {
