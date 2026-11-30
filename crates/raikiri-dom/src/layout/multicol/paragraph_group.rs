@@ -902,6 +902,7 @@ pub(super) fn balance(
         high,
         room,
         sized_leaf,
+        has_floats,
     } = collect(
         tree,
         &flow,
@@ -934,6 +935,7 @@ pub(super) fn balance(
             && !sized_leaf
             && !cut_lines
             && !decorated
+            && !has_floats
             && (!flow.has_wrappers() || chain_takes(tree, &flow)))
         || !high.is_finite()
         || context.column_count == 0
@@ -943,13 +945,81 @@ pub(super) fn balance(
     let ceiling = high + repeated_edges(&paragraphs, context);
     let (group, height) = balanced(&paragraphs, context, ceiling)?;
     let mut group = finish_group(group.placements, height);
+    // Balanced columns are at least as tall as the floats reach, as
+    // Chromium balances them, so no column end cuts a float.
+    let reach = if has_floats {
+        floats_reach(tree, &flow.entries, &group)?
+    } else {
+        0.0
+    };
+    if reach > group.height + LINE_EPSILON {
+        group = finish_group(fill(&paragraphs, context, reach, false)?.placements, reach);
+    }
     // A plan whose column end cuts the lines of a sliced box is left to the
     // other strategies.
     boxes_with_cut_lines(&paragraphs, &group)
         .is_empty()
         .then_some(())?;
+    (!has_floats || floats_fit(tree, &flow.entries, &group)).then_some(())?;
     group.flow = flow.has_wrappers().then_some(flow);
     Some(group)
+}
+
+/// How far down its column the lowest float that rides the lines of a
+/// paragraph of `entries`, the flow that `group` was planned from, reaches,
+/// as `group` places those lines, or `None` when a float does not start in
+/// the column of its line or the lines beside it go on to the next column.
+fn floats_reach(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> Option<f32> {
+    let mut reach = 0.0f32;
+    // Only the entries that are placed paragraphs carry floats on lines.
+    let paragraphs = entries
+        .iter()
+        .zip(&group.placements)
+        .filter_map(|(entry, placement)| {
+            let node = layout_node(tree, entry.0);
+            let lines = node.ifc.as_ref().and_then(|root| root.lines.as_ref());
+            Some((entry, node, placement.as_ref().zip(lines)?))
+        });
+    for (entry, node, (placement, lines)) in paragraphs {
+        let floats = line_floats(tree, entry.0).unwrap_or_default();
+        let layout = entry.2;
+        for float in &floats {
+            let (index, range) = placement
+                .fragments
+                .iter()
+                .enumerate()
+                .find(|(_, range)| (range.line_start..range.line_end).contains(&float.line))?;
+            // The first piece starts where the box does, a later one at the
+            // top of its column, below the padding and border when the piece
+            // has them: the first always, the others only when the box clones
+            // its decorations.
+            let edge = layout.border.top + layout.padding.top;
+            let top = if index == 0 { placement.first_y } else { 0.0 }
+                + if index == 0 || node.clones_box_decorations {
+                    edge
+                } else {
+                    0.0
+                };
+            let start = lines.lines[range.line_start].block_offset();
+            // The lines beside the float were laid out narrowed by it, so
+            // none of them may go on to the next column.
+            let beside = lines
+                .lines
+                .get(range.line_end)
+                .is_some_and(|next| next.block_offset() < float.bottom - LINE_EPSILON);
+            (!beside).then_some(())?;
+            reach = reach.max(top + float.bottom - start);
+        }
+    }
+    Some(reach)
+}
+
+/// Whether each float of `entries` ends in the column of the line it starts
+/// on, as `group` places those lines. A float that a column end would cut is
+/// a box that breaks on its own, which this plan does not slice, so the plan
+/// is left to the other strategies.
+fn floats_fit(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> bool {
+    floats_reach(tree, entries, group).is_some_and(|reach| reach <= group.height + LINE_EPSILON)
 }
 
 /// Whether the strategies for a chain of wrappers around one paragraph place
@@ -1218,6 +1288,7 @@ pub(super) fn fill_definite(
         paragraph_count,
         high: ceiling,
         room,
+        has_floats,
         ..
     } = collect(
         tree,
@@ -1249,7 +1320,12 @@ pub(super) fn fill_definite(
         let group = fill_definite_paragraphs(&paragraphs, context, height, ceiling)?;
         let cut = boxes_with_cut_lines(&paragraphs, &group);
         if cut.is_empty() {
-            return Some(Group { flow, ..group });
+            let group = Group { flow, ..group };
+            let placed = group
+                .flow
+                .as_ref()
+                .map_or(entries, |flow| &flow.entries[..]);
+            return (!has_floats || floats_fit(tree, placed, &group)).then_some(group);
         }
         for index in cut {
             if let Some(paragraph) = paragraphs[index].as_mut() {
@@ -1417,6 +1493,7 @@ fn collect(
     let mut high = 0.0;
     let mut room = false;
     let mut sized_leaf = false;
+    let mut has_floats = false;
     for (index, &(child, ref output, layout, margin_top, margin_bottom, _)) in
         entries.iter().enumerate()
     {
@@ -1678,9 +1755,17 @@ fn collect(
                 let overflow = style_of(tree, child).overflow();
                 overflow.x == Overflow::Visible && overflow.y == Overflow::Visible
             };
+        // Floats that ride the lines of the paragraph go with them to their
+        // columns (see `line_floats`).
+        let floats = atomics
+            .then(|| line_floats(tree, child))
+            .flatten()
+            .filter(|floats| !floats.is_empty());
         if !can_balance_paragraph_shape(tree, child, edges)
             || (!empty
-                && !if atomics {
+                && !if floats.is_some() {
+                    can_balance_paragraph_with_floats(tree, child, edges)
+                } else if atomics {
                     can_balance_atomic_paragraph_shape(tree, child, edges)
                 } else {
                     can_balance_single_paragraph_shape(tree, child, edges)
@@ -1691,7 +1776,7 @@ fn collect(
             || refuses_break(node.break_before, forced)
             || refuses_break(node.break_after, forced)
             || node.has_before_or_after_content
-            || multicol_subtree_has_float(tree, child)
+            || floats.is_none() && multicol_subtree_has_float(tree, child)
             || !margin_top.is_finite()
             || !margin_bottom.is_finite()
         {
@@ -1731,6 +1816,7 @@ fn collect(
             .iter()
             .map(|line| (line.block_offset(), line.block_offset() + line.block_size()))
             .collect();
+        has_floats |= floats.is_some();
         let first = extents.first()?;
         let last = extents.last()?;
         let height = last.1 - first.0;
@@ -1838,6 +1924,7 @@ fn collect(
         high,
         room,
         sized_leaf,
+        has_floats,
     })
 }
 
@@ -1869,6 +1956,8 @@ struct Collected {
     /// Whether one of them is a sized box with no lines that the columns
     /// slice, outside any wrapper.
     sized_leaf: bool,
+    /// Whether one of them holds floats that ride its lines.
+    has_floats: bool,
 }
 
 #[derive(Clone, Copy, Default)]

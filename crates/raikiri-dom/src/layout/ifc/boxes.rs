@@ -2018,6 +2018,20 @@ fn offset_boxes_inside_relative_inlines(tree: &mut LayoutSession<'_>, idx: usize
     }
 }
 
+/// How far the relatively positioned inline elements of the paragraph rooted
+/// at `idx`, whose inline content is `root`, move the box `node` down: the block offset that
+/// `offset_boxes_inside_relative_inlines` added to its location, which only
+/// paints it elsewhere.
+pub(crate) fn relative_inline_offset_y(
+    tree: &LayoutSession<'_>,
+    idx: usize,
+    root: &IfcRoot,
+    node: usize,
+) -> f32 {
+    let owner = tree.ifc_source_owner(idx);
+    relative_offset_of(tree, idx, owner, |id| root.relative_offset(id), node).1
+}
+
 /// The offsets of the relatively positioned inline elements that contain
 /// `node`, up to the paragraph root `idx` (or `owner`, the source owner of an
 /// anonymous cell's content), added up. `offset_of` gives the offset of an
