@@ -8630,6 +8630,9 @@ struct BoxOverflow {
     /// content. Unlike an unbreakable box, it does not move as the first box
     /// of the flow.
     leading_piece_with_holder: bool,
+    /// The box moves with the padding or border above its leading piece (see
+    /// [`leading_edges_move`]), which is also counted in `page`.
+    leading_edges: bool,
     /// The box avoids a break inside it (`break-inside`) and moves to the next
     /// page for that, which is also counted in `page`. A line of generated
     /// text that is kept whole, or a box that moves for the edges that close
@@ -9031,6 +9034,7 @@ impl AvoidedBreaks {
             page,
             unbreakable,
             leading_piece_with_holder: false,
+            leading_edges: false,
             moved_for_avoided_break: avoids_break_inside && moves_for_avoided_end,
             moved_for_flex_margins,
             avoided_run,
@@ -13600,7 +13604,18 @@ fn lineless_piece(
 /// start the box on the next page then too, and the piece goes on below its
 /// edges, splitting there if it can be split, or going on to the page after
 /// if it is monolithic.
-fn leading_edges_move(candidate: &PageCandidate, fit: &BoxFit) -> bool {
+///
+/// In the flow of a table cell (`in_cell`), only a block piece counts here:
+/// a container moves down inside the cell with its first piece and the
+/// blocks it begins instead (see `leading_piece_with_holder` in
+/// `PaginationState::begin_box`). The piece also runs past the page end when
+/// it runs into the copy of the table's repeated footer there, `cell_footer`
+/// tall.
+fn leading_edges_move(
+    candidate: &PageCandidate,
+    fit: &BoxFit,
+    (in_cell, cell_footer): (bool, f32),
+) -> bool {
     let BoxFit {
         flow_y,
         margin_top,
@@ -13608,9 +13623,16 @@ fn leading_edges_move(candidate: &PageCandidate, fit: &BoxFit) -> bool {
         page_end,
         ..
     } = *fit;
-    let moves =
-        |end: f32| avoided_box_moves(flow_y, margin_top, flow_y + end, page_start, page_end);
-    candidate.context.leading_piece_end().is_some_and(moves)
+    let moves = |end: f32| {
+        avoided_box_moves(
+            flow_y,
+            margin_top,
+            flow_y + end + cell_footer,
+            page_start,
+            page_end,
+        )
+    };
+    !in_cell && candidate.context.leading_piece_end().is_some_and(moves)
         || candidate
             .context
             .leading_block_piece_end()

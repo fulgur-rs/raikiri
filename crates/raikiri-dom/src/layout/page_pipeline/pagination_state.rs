@@ -3454,6 +3454,15 @@ impl PaginationState {
         };
         let grid_content_break =
             grid_row.and_then(|row| row.content_shift(fit.flow_y, fit.page_start, fit.page_end));
+        // A flex container goes on with its edges first; its line may then
+        // break after them on the page it moves to.
+        overflow.leading_edges = (grid_content_break.is_none()
+            || document.nodes[node_id].display() == raikiri_style::property::DisplayValue::Flex)
+            && leading_edges_move(
+                candidate,
+                &fit,
+                (super::moves_reach_cell_row(document, node_id), cell_footer),
+            );
         overflow.page |= grid_row.is_some_and(|row| {
             row.whole_moves(fit.flow_y, fit.margin_top, fit.page_start, fit.page_end)
         }) || (closing_edges_move(candidate, &fit, outer_edges())
@@ -3467,15 +3476,9 @@ impl PaginationState {
                 candidate,
                 &fit,
             ))
-            // A flex container goes on with its edges first; its line may then
-            // break after them on the page it moves to.
-            || ((grid_content_break.is_none()
-                || document.nodes[node_id].display() == raikiri_style::property::DisplayValue::Flex)
-                // A container in a table cell moves down inside the cell with
-                // its leading piece instead (see `leading_piece_with_holder`).
-                && !super::moves_reach_cell_row(document, node_id)
-                && leading_edges_move(candidate, &fit))
-            || ((run_tail_move(candidate, &fit, outer_edges()) && !super::lines_cross_page_end(document, cascade, body_id, candidate, &fit))
+            || overflow.leading_edges
+            || ((run_tail_move(candidate, &fit, outer_edges())
+                && !super::lines_cross_page_end(document, cascade, body_id, candidate, &fit))
                 || (super::min_height_edges_move(
                     document,
                     cascade,
@@ -3483,7 +3486,9 @@ impl PaginationState {
                     env.root_flow_offset,
                     candidate,
                     &fit,
-                ) && !super::lines_cross_page_end(document, cascade, body_id, candidate, &fit)))
+                ) && !super::lines_cross_page_end(
+                    document, cascade, body_id, candidate, &fit,
+                )))
                 && !stays_empty();
         // A child's boundary belongs to the first plain holder it begins.
         // Computing that owner does not move it or consume the break.
@@ -3922,7 +3927,8 @@ impl PaginationState {
         let moves_in_cell = !forced_transition
             && (overflow.unbreakable
                 || overflow.moved_for_avoided_break
-                || overflow.leading_piece_with_holder)
+                || overflow.leading_piece_with_holder
+                || overflow.leading_edges)
             && super::moves_reach_cell_row(document, node_id);
         let copy_row = ((forced_transition && forced_holder.is_none() || moves_in_cell)
             && !candidate.context.is_float_descendant()
