@@ -88,7 +88,7 @@ fn balanced_stack_height_ends_where_the_heights_have_no_float_between_them() {
             top: 0.0,
             bottom: total,
             lines,
-            sliced: false,
+            ..StackedChild::atomic(0.0, total)
         },
     ];
     let height = balanced_stack_height(&children, 2, total, (1, 1));
@@ -12099,4 +12099,110 @@ fn a_block_among_lines_ends_its_piece_with_its_content_before_its_border_alone_i
         placed_pieces(&doc, container, block),
         [(1, 60.0, 0.0, 40.0, 24.0), (2, 120.0, 0.0, 40.0, 20.0)]
     );
+}
+
+#[test]
+fn a_column_end_in_the_starting_edges_moves_a_sliced_box_or_ends_the_columns() {
+    // A box cut at column ends that starts 10px down its column, with a
+    // 20px starting edge: a 25px column ends 15px into the box, inside the
+    // edge, so the box moves to the next column. With one column there is
+    // none to move to; with two, the move lands in the last one, which the
+    // box overflows by 75px.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            edges: vec![(0.0, 20.0, false)],
+            extents: vec![(0.0, 100.0)],
+            ..StackedChild::sliced(10.0, 100.0)
+        },
+    ];
+    assert_eq!(
+        fill_stacked_columns_short(&children, 1, 25.0, (1, 1)),
+        (false, 25.0, None)
+    );
+    assert_eq!(
+        fill_stacked_columns_short(&children, 2, 25.0, (1, 1)),
+        (false, 25.0, Some(75.0))
+    );
+}
+
+#[test]
+fn what_overflows_a_sliced_box_needs_columns_of_its_own() {
+    // A 10px box cut at column ends whose content reaches 50px down: in
+    // 20px columns the overflow needs three of them, though the box fits
+    // in one.
+    let children = [StackedChild::sliced(0.0, 10.0).reaching(50.0)];
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 20.0, (1, 1)),
+        (false, 20.0)
+    );
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(balanced_stack_height(&children, 2, 10.0, (1, 1)), 25.0);
+}
+
+#[test]
+fn an_avoided_column_end_moves_up_to_the_last_break_before_it() {
+    // Four 10px boxes, a break avoided between the second and the third:
+    // 20px columns end before the second box instead, and the float at the
+    // same top goes with it.
+    let avoided = |top: f32| StackedChild {
+        avoid_before: true,
+        ..StackedChild::atomic(top, 10.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        avoided(20.0),
+        StackedChild::atomic(30.0, 10.0),
+    ];
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(avoided_column_starts(&children, 3, 20.0, (1, 1)), [1]);
+    // With no earlier break in the column, the columns have to grow.
+    let children = [StackedChild::atomic(0.0, 10.0), avoided(10.0)];
+    assert!(!fill_stacked_columns(&children, 2, 15.0, (1, 1)).0);
+    assert_eq!(balanced_stack_height(&children, 2, 20.0, (1, 1)), 20.0);
+}
+
+#[test]
+fn an_avoided_column_end_before_a_box_of_lines_moves_up_too() {
+    // A box of two lines whose break before is avoided, after two boxes,
+    // that keeps two lines together at its end: the column end before it
+    // moves up to before the second box.
+    let lines = StackedChild {
+        lines: vec![(20.0, 30.0), (30.0, 40.0)],
+        avoid_before: true,
+        ..StackedChild::atomic(20.0, 20.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        lines,
+    ];
+    assert_eq!(avoided_column_starts(&children, 2, 30.0, (1, 2)), [1]);
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 30.0, (1, 2)),
+        (true, 30.0)
+    );
+    // A float right before the box that the break is avoided before keeps
+    // the column end from moving up to it.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(10.0, 10.0)
+        },
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(20.0, 10.0)
+        },
+    ];
+    assert!(avoided_column_starts(&children, 2, 25.0, (1, 1)).is_empty());
 }
