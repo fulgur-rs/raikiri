@@ -167,11 +167,15 @@ fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
 }
 
 #[test]
-fn read_only_admits_short_printable_ascii() {
+fn read_accepts_short_printable_ascii_and_japanese_text() {
     let store = TestStore::default();
     for (id, (text, readable)) in [
         ("", false),
-        ("日", false),
+        ("日", true),
+        ("カレー42", true),
+        ("か\u{3099}", false),
+        ("漢\u{fe00}", false),
+        ("日本語日本語日", false),
         ("a\tb", false),
         ("a\nb", false),
         ("01234567890123456789", true),
@@ -528,4 +532,49 @@ fn shaping_language_preserves_bounded_tags_without_truncation() {
     for unsupported in ["", "en\0US", "en--US", "en US", "zh-Hant-TW"] {
         assert!(style.with_language(Some(unsupported)).is_none());
     }
+}
+
+#[test]
+fn japanese_glyphs_keep_utf8_ranges_and_decline_font_fallback() {
+    use shodo::node::{NodeId, TextSource};
+    use shodo::style::{FontFamily, ParagraphStyle};
+
+    let fonts = test_fonts();
+    let mut style = ParagraphStyle::default();
+    style.root.font_families = vec![
+        FontFamily::Named("IcTestFullWidth".into()),
+        FontFamily::Named("Ahem".into()),
+    ];
+    let store = TestStore::default();
+    let mut cx = shodo::LayoutContext::new();
+    for text in ["水水", "水A"] {
+        let mut builder = shodo::ParagraphBuilder::new(&style, &Default::default());
+        builder.push_text(
+            TextSource::Dom {
+                node: NodeId(1),
+                offset: 0,
+            },
+            text,
+        );
+        let paragraph = builder.build(&mut cx, &fonts).unwrap();
+        capture(
+            &store,
+            text.len(),
+            text,
+            &paragraph,
+            &Default::default(),
+            || Some(TableGlyphStyle::default()),
+            &mut None,
+        );
+    }
+    let record = store.read(6, "水水").unwrap();
+    assert_eq!(
+        record
+            .glyphs
+            .iter()
+            .map(|g| g.text_range.clone())
+            .collect::<Vec<_>>(),
+        [0..3, 3..6]
+    );
+    assert!(store.read(4, "水A").is_none());
 }
