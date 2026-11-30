@@ -281,6 +281,22 @@ pub(crate) fn line_height_of(value: &ComputedLineHeight) -> LineHeight {
     }
 }
 
+/// Letter and word spacing passed to Shodo, in CSS pixels.
+pub(crate) fn used_glyph_spacing(cv: &ComputedValues) -> (f32, f32) {
+    // Shodo takes the absolute fallback for unresolved letter spacing.
+    let letter = match cv.letter_spacing_computed {
+        ComputedLetterSpacing::Px(px) => px,
+        _ => cv.letter_spacing.px(),
+    };
+    let (absolute, percent) = match cv.word_spacing_computed {
+        ComputedLetterSpacing::Px(px) => (px, 0.0),
+        ComputedLetterSpacing::Percent(percent) => (0.0, percent),
+        ComputedLetterSpacing::Calc(value) => (value.px, value.percent),
+    };
+    // CSS word-spacing percentages use the font size rather than the space advance.
+    (letter, absolute + cv.font_size.0 * percent / 100.0)
+}
+
 /// Text style of one element (or of the paragraph root).
 ///
 /// `lang` is left unset; the caller fills it from the document.
@@ -290,23 +306,7 @@ pub(crate) fn inline_style(
     _fonts: &FontCollection,
 ) -> Result<InlineStyle, IfcError> {
     let unsupported = |reason: &'static str| IfcError::Unsupported { node, reason };
-    // Percentage or calc() letter spacing remains deferred, so project its
-    // available absolute fallback for Shodo.
-    let absolute_letter_spacing = |value: &ComputedLetterSpacing, fallback: f32| match value {
-        ComputedLetterSpacing::Px(value) => Ok::<f32, IfcError>(*value),
-        _ => Ok(fallback),
-    };
-    let letter_spacing =
-        absolute_letter_spacing(&cv.letter_spacing_computed, cv.letter_spacing.px())?;
-    let (word_spacing_absolute, word_spacing_percent) = match cv.word_spacing_computed {
-        ComputedLetterSpacing::Px(value) => (value, 0.0),
-        ComputedLetterSpacing::Percent(percent) => (0.0, percent),
-        ComputedLetterSpacing::Calc(value) => (value.px, value.percent),
-    };
-    // CSS Text resolves word-spacing percentages against font-size; Shodo's
-    // relative field uses the space advance, so resolve the percentage here.
-    let word_spacing = word_spacing_absolute + cv.font_size.0 * word_spacing_percent / 100.0;
-    let word_spacing_percent = 0.0;
+    let (letter_spacing, word_spacing) = used_glyph_spacing(cv);
     let line_height = line_height_of(&cv.line_height);
 
     // The effective values already follow the winning declaration, whether it
@@ -613,7 +613,7 @@ pub(crate) fn inline_style(
         line_height,
         letter_spacing,
         word_spacing,
-        word_spacing_percent,
+        word_spacing_percent: 0.0,
         white_space_collapse,
         text_wrap_mode,
         line_break,

@@ -834,6 +834,34 @@ fn build_all(
 
 /// Store each shaped paragraph on its root and mark the root's subtree.
 fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, IfcRoot)>) {
+    if let Some(crate::layout::table::WindowColumns::Measure(measurements)) = &doc.window_columns
+        && let Some(store) = measurements.glyph_store.as_deref()
+    {
+        let mut cx = None;
+        for (idx, root) in &built {
+            let node = &doc.nodes[*idx];
+            if let [child] = node.children.as_slice()
+                && let Some(text) = doc.nodes[*child].text_content()
+                && root.letter_styles.is_empty()
+                && let Some(source) = doc.source_node_index(*idx)
+            {
+                crate::table_glyphs::capture(
+                    store,
+                    source,
+                    text,
+                    &root.paragraph,
+                    &root.options,
+                    || {
+                        let values = root
+                            .first_line_text_style(*idx)
+                            .or_else(|| cascade.computed.get(*child))?;
+                        crate::table_glyphs::TableGlyphStyle::from_computed(values)
+                    },
+                    &mut cx,
+                );
+            }
+        }
+    }
     for (idx, mut paragraph) in built {
         paragraph.legend = super::projection::paragraph_legend(cascade, doc, idx);
         // Boxes are laid out and painted as nodes of their own, so neither
