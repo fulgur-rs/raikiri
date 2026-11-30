@@ -185,6 +185,7 @@ mod raster_marker_surface;
 mod ratio_carried_bounds_with_own_bounds_surface;
 mod ratio_carried_width_bounds_inline_content_surface;
 mod relative_spanner_pages_surface;
+mod repeated_header_continuation_page_surface;
 mod replaced_page_break_surface;
 mod running_cache_surface;
 mod running_element_surface;

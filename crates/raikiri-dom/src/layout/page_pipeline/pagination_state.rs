@@ -5143,6 +5143,7 @@ impl PaginationState {
                 (cell.0 + cloned.0, cell.1 + cloned.1)
             };
             let cloned_bottom = super::cloned_own_insets(document, block_id).1;
+            let mut below_header_copy = false;
             while !line_metrics.is_empty() {
                 let page_start = page_origins.origin(page);
                 // The page ends above the copy of a repeated footer.
@@ -5214,6 +5215,52 @@ impl PaginationState {
                     line_fit.top_edges_end_page = holder_top > page_start + 0.001
                         && holder_top < page_start + page_step - 0.001;
                 }
+                // A cell paragraph that the flow carries to the top of a
+                // later page of its row, without crossing the end of the
+                // page before, goes below the copy of the table's repeated
+                // header there, as lines that move there do (Chromium). The
+                // shift is measured from the block's top edges when the
+                // block starts on that page too, which Chromium places below
+                // the copy; the lines move inside the block, as for the other
+                // moves of a cell paragraph.
+                let line_page = page_origins.page_index_for_y(first_line_top + 0.001);
+                let line_page_start = page_origins.origin(line_page);
+                let copy_check_top = if block_effective_y >= line_page_start - 0.001 {
+                    block_effective_y.min(first_line_top)
+                } else {
+                    first_line_top
+                };
+                if let Some(shift) = (cell_paragraph && lines_can_move && !below_header_copy)
+                    .then(|| {
+                        self.header_copy_shift(document, block_id, copy_check_top, line_page_start)
+                    })
+                    .flatten()
+                {
+                    let moved = self.move_lines(
+                        document,
+                        env,
+                        candidate,
+                        entry,
+                        blocks,
+                        text,
+                        block_id,
+                        [(0, shift, line_page)],
+                    );
+                    moved?;
+                    below_header_copy = true;
+                    page = page.max(line_page);
+                    continue;
+                }
+                // A page that the row of a cell paragraph goes on to opens
+                // with the copy of the table's repeated header, and nothing
+                // comes before a paragraph right below it.
+                let content_start = page_start
+                    + if cell_paragraph {
+                        self.header_copy_shift(document, block_id, page_start, page_start)
+                            .unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
                 // A block taller than a page moves whole only to keep its
                 // orphans, as it fragments on the next page anyway. That
                 // takes content before it on a page it does not start, even
@@ -5250,7 +5297,7 @@ impl PaginationState {
                 // that cannot break inside, even when the paragraph is taller
                 // than a page: its edges then go on to the pages after it.
                 let follows_content = || {
-                    block_effective_y > page_start + 0.001
+                    block_effective_y > content_start + 0.001
                         && follows_flow_content(document, cascade, body_id, block_id)
                 };
                 line_fit.lone_line_moves_with_edges = line_fit.total_lines == 1
@@ -5289,7 +5336,7 @@ impl PaginationState {
                 if !can_move_block
                     && lines_can_move
                     && line_fit.lines_before_break == 0
-                    && first_line_top > page_start + 0.001
+                    && first_line_top > content_start + 0.001
                     && first_line_top < page_start + page_step - 0.001
                     && runs_past_page_end(
                         document,
@@ -5716,6 +5763,8 @@ impl PaginationState {
         // and no forced break comes after them.
         let mut moved = false;
         let mut paragraph_moved = false;
+        let mut below_header_copy = false;
+        let mut header_moved = false;
         if run.start == 0
             && page > 0
             && text.effective_y + metrics[0].0 <= page_origins.origin(page) + 0.5
@@ -5803,6 +5852,13 @@ impl PaginationState {
             fit.page_insets = page_insets;
             let run_top = text.effective_y + metrics[0].0;
             let run_height = metrics[metrics.len() - 1].1 - metrics[0].0;
+            // A page that the run's row goes on to opens with the copy of the
+            // table's repeated header, and nothing comes before a run right
+            // below it.
+            let content_start = page_start
+                + row
+                    .and_then(|_| self.header_copy_shift(document, root, page_start, page_start))
+                    .unwrap_or(0.0);
             // A run taller than a page moves whole only to keep its orphans,
             // when content comes before it on this page.
             // With lines ahead of it on the page, the break before the run
@@ -5812,7 +5868,7 @@ impl PaginationState {
                 && !paragraph_moved
                 && lines_before == 0
                 && (block_fits_page_step(run_height, page_step)
-                    || (run_top > page_start + 0.001 && fit.leaves_too_few_orphans()));
+                    || (run_top > content_start + 0.001 && fit.leaves_too_few_orphans()));
             // The padding and border below the last line do not fit, and the
             // page cannot give up the widows and keep the orphans: the break
             // inside the lines would leave too few of them on one side. The
@@ -5822,7 +5878,7 @@ impl PaginationState {
             // inside as the edges ask when they still do not fit. With lines
             // ahead of the run, that break is one between lines too.
             let edges_leave_too_few_lines = fit.edges_leave_too_few_lines()
-                && run_top > page_start + 0.001
+                && run_top > content_start + 0.001
                 && lines_before == 0;
             let fix = if edges_leave_too_few_lines {
                 LineBreakFix::MoveBlock
@@ -5885,47 +5941,62 @@ impl PaginationState {
                 }
                 fix => fix,
             };
-            let (moves, repeat): (Vec<LineBreakMove>, bool) = match fix {
-                LineBreakFix::MoveLines(moves) => (
-                    moves
-                        .into_iter()
-                        .map(|(line, shift, move_page)| (line - lines_before, shift, move_page))
-                        .collect(),
-                    false,
-                ),
-                LineBreakFix::MoveBlock => {
-                    page = page.saturating_add(1);
-                    (
-                        vec![(0, page_origins.origin(page) + page_insets.0 - run_top, page)],
-                        true,
-                    )
-                }
-                LineBreakFix::Keep => {
-                    // The natural break honors the orphans and widows, but a
-                    // line is not split by it: the one that straddles the
-                    // page end starts the next page.
-                    // A line that starts where the copy of a repeated footer
-                    // closes the page starts the next page too.
-                    let in_footer_copy = |&(top, _): &(f32, f32)| {
-                        let top = text.effective_y + top;
-                        top >= page_start + page_step - 0.001
-                            && top < page_start + page_step + page_insets.1 - 0.001
-                    };
-                    let Some(line) = straddling_line(
-                        &metrics,
-                        text.effective_y,
-                        page_start,
-                        page_start + page_step,
-                    )
-                    .or_else(|| metrics.iter().position(in_footer_copy)) else {
-                        break;
-                    };
-                    page = page.saturating_add(1);
-                    let top = text.effective_y + metrics[line].0;
-                    (
-                        vec![(line, page_origins.origin(page) + page_insets.0 - top, page)],
-                        true,
-                    )
+            // A run that the flow carries to the top of a later page of
+            // its row, without crossing the end of the page before, goes
+            // below the copy of the table's repeated header there, as lines
+            // that move there do (Chromium).
+            let run_page = page_origins.page_index_for_y(run_top + 0.001);
+            let header_move = row.filter(|_| !below_header_copy).and_then(|_| {
+                self.header_copy_shift(document, root, run_top, page_origins.origin(run_page))
+            });
+            let (moves, repeat): (Vec<LineBreakMove>, bool) = if let Some(shift) = header_move {
+                below_header_copy = true;
+                header_moved = true;
+                page = run_page;
+                (vec![(0, shift, run_page)], true)
+            } else {
+                match fix {
+                    LineBreakFix::MoveLines(moves) => (
+                        moves
+                            .into_iter()
+                            .map(|(line, shift, move_page)| (line - lines_before, shift, move_page))
+                            .collect(),
+                        false,
+                    ),
+                    LineBreakFix::MoveBlock => {
+                        page = page.saturating_add(1);
+                        (
+                            vec![(0, page_origins.origin(page) + page_insets.0 - run_top, page)],
+                            true,
+                        )
+                    }
+                    LineBreakFix::Keep => {
+                        // The natural break honors the orphans and widows, but a
+                        // line is not split by it: the one that straddles the
+                        // page end starts the next page.
+                        // A line that starts where the copy of a repeated footer
+                        // closes the page starts the next page too.
+                        let in_footer_copy = |&(top, _): &(f32, f32)| {
+                            let top = text.effective_y + top;
+                            top >= page_start + page_step - 0.001
+                                && top < page_start + page_step + page_insets.1 - 0.001
+                        };
+                        let Some(line) = straddling_line(
+                            &metrics,
+                            text.effective_y,
+                            page_start,
+                            page_start + page_step,
+                        )
+                        .or_else(|| metrics.iter().position(in_footer_copy)) else {
+                            break;
+                        };
+                        page = page.saturating_add(1);
+                        let top = text.effective_y + metrics[line].0;
+                        (
+                            vec![(line, page_origins.origin(page) + page_insets.0 - top, page)],
+                            true,
+                        )
+                    }
                 }
             };
             for (line, shift, move_page) in moves {
@@ -5953,8 +6024,9 @@ impl PaginationState {
                 break;
             }
             // Judged once more from the page the lines moved to, for the
-            // lines that break again on the pages after it.
-            moved = true;
+            // lines that break again on the pages after it. A run that only
+            // went below the copy of a header still opens that page.
+            moved |= !std::mem::take(&mut header_moved);
             if let Some(next) = run_metrics(document, text.effective_y) {
                 (metrics, widows) = next;
             }
@@ -6853,6 +6925,27 @@ impl PaginationState {
         })
     }
 
+    /// How far content of a cell around `block_id` that starts at `top`, at
+    /// or below `page_start` and above the end of the copy of its table's
+    /// repeated header there, moves down to start below that copy: the row
+    /// of the cell starts on an earlier page, so the page opens with the
+    /// copy. `None` when the content needs no move.
+    fn header_copy_shift(
+        &self,
+        document: &LayoutSession<'_>,
+        block_id: usize,
+        top: f32,
+        page_start: f32,
+    ) -> Option<f32> {
+        let row = cell_row(document, block_id)?;
+        let head = self.table_headers.repeated_height_before(row);
+        let top = top.max(page_start);
+        (head > 0.0
+            && current_abs_y(document, row) < page_start - 0.001
+            && top < page_start + head - 0.001)
+            .then_some(page_start + head - top)
+    }
+
     /// Places the copies of the repeated groups of the table of body row
     /// `row` around the page ends that lines moved by `shift` down to `page`
     /// leave: each page the lines leave closes with the footer's copy, and
@@ -7094,7 +7187,33 @@ impl PaginationState {
                     .unwrap_or(self.current_page);
                 let target_page = forced_target_page(self.current_page, natural_page);
                 reach_page(control, target_page)?;
-                let target_y = page_origins.origin(target_page);
+                // Text of a body row's cell that the break moves goes below
+                // the copy of the table's repeated header that opens each
+                // page the row goes on to, and each page the row leaves
+                // closes with the copy of the repeated footer (Chromium).
+                let copy_row = (target_page > self.current_page
+                    && !candidate.context.is_float_descendant()
+                    && !candidate.context.is_out_of_flow_descendant()
+                    && super::moves_reach_cell_row(document, node_id))
+                .then(|| cell_row(document, node_id))
+                .flatten()
+                .filter(|row| {
+                    self.table_headers.rows.contains_key(row)
+                        || self.table_headers.footer_rows.contains_key(row)
+                });
+                let head =
+                    copy_row.map_or(0.0, |row| self.table_headers.repeated_height_before(row));
+                if let Some(row) = copy_row {
+                    for left in self.current_page..target_page {
+                        let next = left + 1;
+                        self.table_headers.place_copies_around_row_break(
+                            row,
+                            (left, page_origins.origin(left), page_origins.origin(next)),
+                            (next, page_origins.origin(next)),
+                        );
+                    }
+                }
+                let target_y = page_origins.origin(target_page) + head;
                 // `place_text` already materialized the candidate at
                 // `effective_y`, so this is the additional movement for this
                 // boundary.

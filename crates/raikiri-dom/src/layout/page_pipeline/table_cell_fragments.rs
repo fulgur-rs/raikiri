@@ -495,13 +495,40 @@ pub(super) fn lines_carry_row_break(
             items
                 .iter()
                 .any(|item| content_top + item.bottom(document, cell) > page_end + 0.001)
-        } else {
-            let Some(bounds) = line_bounds(document, cell) else {
-                return false;
-            };
+        } else if let Some(bounds) = line_bounds(document, cell) {
             bounds
                 .last()
                 .is_some_and(|&(_, bottom)| content_top + bottom > page_end + 0.001)
+        } else {
+            // A cell that stacks blocks carries the break when each block
+            // that ends past it has lines past it that move down inside the
+            // cell. A block whose lines all end before the break, with only
+            // its edges past it, leaves the row to move whole.
+            let border_top = top + document.pagination_local_y(cell) - row_top;
+            let mut children = Vec::new();
+            flow_children(document, cascade, cell, &mut children);
+            let mut past = false;
+            for child in children {
+                let child_top = border_top + document.pagination_local_y(child);
+                let layout = &document.nodes[child].layout;
+                if child_top + layout.size.height <= page_end + 0.001 {
+                    continue;
+                }
+                let content_top = child_top + layout.border.top + layout.padding.top;
+                // The lines of a paragraph with blocks among them count as
+                // one that reaches past any break (see `line_bounds`).
+                let lines_end = line_bounds(document, child)
+                    .and_then(|bounds| bounds.last().map(|&(_, bottom)| bottom))
+                    .unwrap_or(f32::NEG_INFINITY);
+                if content_top + lines_end <= page_end + 0.001
+                    || !lines_move_in_cell(document, cascade, child, body_id)
+                {
+                    return false;
+                }
+                past = true;
+            }
+            carried |= past;
+            return true;
         };
         carried |= past;
         !past || lines_move_in_cell(document, cascade, cell, body_id)
