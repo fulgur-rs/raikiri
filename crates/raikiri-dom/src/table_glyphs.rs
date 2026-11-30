@@ -3,7 +3,7 @@
 use crate::{FontId, Glyph, PositionedGlyphRun};
 
 // The header holds font identity, metrics, byte length, and shaping inputs.
-// It is followed by the text itself and an id/advance pair per ASCII byte.
+// It is followed by the text itself and an id/advance pair per Unicode scalar.
 const HEADER: usize = 46;
 const MAX_TEXT: usize = 20;
 const GLYPH_BYTES: usize = 8;
@@ -73,12 +73,13 @@ impl TableGlyphStyle {
 
 fn eligible_text(text: &str) -> bool {
     (1..=MAX_TEXT).contains(&text.len())
-        && text.is_ascii()
-        && !text.bytes().any(|b| b.is_ascii_control())
+        && text
+            .chars()
+            .all(|ch| matches!(ch, ' '..='~' | 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿'))
 }
 
 fn record_len(text: &str) -> usize {
-    HEADER + text.len() * (1 + GLYPH_BYTES)
+    HEADER + text.len() + text.chars().count() * GLYPH_BYTES
 }
 
 pub(crate) fn capture(
@@ -169,10 +170,9 @@ fn capture_line(
     bytes[HEADER..glyph_start].copy_from_slice(text.as_bytes());
     let mut glyphs = run.glyphs();
     let mut pen = 0.;
-    for (cluster, slot) in bytes[glyph_start..record_len(text)]
-        .chunks_exact_mut(GLYPH_BYTES)
-        .enumerate()
-    {
+    let len = record_len(text);
+    let slots = bytes[glyph_start..len].chunks_exact_mut(GLYPH_BYTES);
+    for ((cluster, _), slot) in text.char_indices().zip(slots) {
         let Some(glyph) = glyphs.next() else { return };
         if !valid_advance(glyph.advance)
             || glyph.cluster as usize != cluster
@@ -187,7 +187,7 @@ fn capture_line(
         pen += glyph.advance;
     }
     if glyphs.next().is_none() && pen == run.inline_size() {
-        store.write(id, &bytes[..record_len(text)]);
+        store.write(id, &bytes[..len]);
     }
 }
 
@@ -205,9 +205,9 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
     }
     let word = |i| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
     let metric = |i| f32::from_bits(word(i));
-    let mut glyphs = Vec::with_capacity(text.len());
+    let mut glyphs = Vec::with_capacity((record.len() - glyph_start) / GLYPH_BYTES);
     let mut pen = 0.;
-    for i in 0..text.len() {
+    for (i, (start, ch)) in text.char_indices().enumerate() {
         let offset = glyph_start + i * GLYPH_BYTES;
         let advance = metric(offset + 4);
         if !valid_advance(advance) {
@@ -218,7 +218,7 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
             advance,
             x_offset: 0.,
             y_offset: 0.,
-            text_range: i..i + 1,
+            text_range: start..start + ch.len_utf8(),
         });
         pen += advance;
     }
