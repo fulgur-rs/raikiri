@@ -170,5 +170,13 @@ fn content_that_runs_into_the_repeated_footer_copy_moves_down_inside_its_cell() 
             r#"<table style="border-spacing:0"><tfoot><tr><td style="padding:0;height:10px"></td></tr></tfoot><tr><td style="padding:0"><div>G</div><div>H</div><div style="break-inside:avoid;height:35px;width:20px"></div></td></tr></table><div>Z</div>"#,
             &["G@0,0 H@0,30", "Z@0,45"],
         ),
+        (
+            r#"<table style="border-spacing:0"><tfoot><tr><td style="padding:0;height:10px"></td></tr></tfoot><tr><td style="padding:0"><div>G</div><div style="height:30px"></div><div style="padding-top:5px"><img style="display:block;width:20px;height:30px"></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0", "I@0,35", "Z@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tfoot><tr><td style="padding:0;height:10px"></td></tr></tfoot><tr><td style="padding:0"><div>G</div><div style="height:30px"></div><div style="padding-top:5px"><div style="contain:size;height:30px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0", "I@0,35", "Z@0,0"],
+        ),
     ]);
 }

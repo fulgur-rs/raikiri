@@ -3228,8 +3228,13 @@ impl PaginationState {
         // above it go with them, so it has to fit the next page below those.
         // Only a box that starts on the page and runs past its end moves, so
         // the walk over its ancestors is left to those.
-        let crosses_page_end = effective_y - relative_offset + height + trailing_margin
-            > fit_page_start + page_origins.step_at(fit_page);
+        // A box in a cell runs past the page end as soon as it runs into the
+        // copy of its table's repeated footer there (see
+        // `AvoidedBreaks::measure`).
+        let cell_footer = super::cell_footer_room(document, &self.table_headers, node_id);
+        let crosses_page_end =
+            effective_y - relative_offset + height + trailing_margin + cell_footer
+                > fit_page_start + page_origins.step_at(fit_page);
         // A row flex container or grid nested at the start of plain blocks
         // takes them along with its leading piece, as a column does with its
         // first replaced piece.
@@ -3252,6 +3257,7 @@ impl PaginationState {
         let unbreakable_crosses = effective_y - relative_offset
             + candidate.context.unbreakable_extent(height)
             + trailing_margin
+            + cell_footer
             > fit_page_start + page_origins.step_at(fit_page);
         // A paragraph of one unplaced line is kept whole by that line and the
         // edges that follow it (see `unplaced_line_extent`): it goes with the
