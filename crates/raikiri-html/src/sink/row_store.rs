@@ -538,10 +538,12 @@ impl TableWindows {
         let mut glyphs = glyph_store::GlyphStore::new(glyph_budget);
         let mut next_cell = 0;
         let len = self.len();
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        // A full 512-row window can use eight workers. Bound the number of
+        // live document shells, budgeting 64 rows per worker on smaller windows.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
         for start in (0..len).step_by(window_size.get()) {
             let end = start.saturating_add(window_size.get()).min(len);
-            let count = workers.min(((end - start) / 128).max(1));
+            let count = workers.min(((end - start) / 64).max(1));
             let chunk = (end - start).div_ceil(count);
             std::thread::scope(|scope| {
                 let mut handles = Vec::with_capacity(count - 1);
