@@ -744,27 +744,34 @@ fn texts(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> Vec<usize>
 /// The texts at the start and the end of the content `nodes`, whose white
 /// space is at an edge of the box. Generated content before the first text,
 /// or after the last one, is the edge instead, and the white space next to
-/// it stays.
+/// it stays: the `::before` and `::after` of the inline boxes in `nodes`
+/// count as much as those standing in `nodes` by their generated ids.
 fn edge_texts(
     doc: &Document,
     cascade: &CascadeResult,
     nodes: &[usize],
 ) -> (Option<usize>, Option<usize>) {
     let (mut first, mut last, mut started) = (None, None, false);
-    for &id in nodes {
+    // Iterative: the nesting is not bounded where this is asked.
+    let mut stack: Vec<usize> = nodes.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
         if is_generated(id) {
             started = true;
             last = None;
             continue;
         }
-        let texts = texts(doc, cascade, &[id]);
-        if let (Some(&start), Some(&end)) = (texts.first(), texts.last()) {
+        if is_skipped(doc, id) || is_out_of_flow(doc, cascade, id) || is_atomic(cascade, doc, id) {
+            continue;
+        }
+        if doc.nodes[id].kind() == NodeKind::Text {
             if !started {
-                first = Some(start);
+                first = Some(id);
             }
             started = true;
-            last = Some(end);
+            last = Some(id);
+            continue;
         }
+        stack.extend(contents_of(doc, cascade, id).rev());
     }
     (first, last)
 }

@@ -61,7 +61,8 @@ fn inline_generated_content_in_ruby_content_keeps_the_ruby() {
     // `display: contents` boxes and the ruby container itself, with literal
     // text, quotes and counters: the annotation is as wide as its own text
     // with the generated text, above a base as wide as its own. White space
-    // next to generated content is not at the edge of an anonymous base, and
+    // next to generated content, even that of an inline box in the base, is
+    // not at the edge of an anonymous base, and
     // a ruby that is a float or a flex item takes its own generated content
     // as base-level content too.
     let cases: &[(&str, Rect)] = &[
@@ -87,6 +88,11 @@ fn inline_generated_content_in_ruby_content_keeps_the_ruby() {
         ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby> a<rt>b</rt></ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
         ("<style>.s::after{content:'z'}</style><div style='line-height:20px'><ruby><span class=s style='display:contents'>a </span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
         ("<style>ruby::after{content:'zz'}</style><div style='line-height:20px'><ruby>a<rt>b</rt> </ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
+        ("<style>.s::after{content:'z'}</style><div style='line-height:20px'><ruby><span class=s>a </span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
+        ("<style>.s::after{content:'z'}</style><div style='line-height:20px'><ruby><span class=s>a </span><rt>b</rt></ruby><span id=b>x</span></div>", (38.0, 13.0, 10.0, 10.0)),
+        ("<style>.s::before{content:'z'}</style><div style='line-height:20px'><ruby><span class=s> a</span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
+        ("<style>.s::before{content:'z'}</style><div style='line-height:20px'><ruby><span class=s> a</span><rt>b</rt></ruby><span id=b>x</span></div>", (38.0, 13.0, 10.0, 10.0)),
+        ("<style>.s::after{content:'z'}</style><div style='line-height:20px'><ruby><span><span class=s>a </span></span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
         ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby style='float:left'>a<rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
         ("<style>ruby::after{content:'zz'}</style><div style='line-height:20px'><ruby style='float:left'>a<rt>b</rt></ruby><span id=b>x</span></div>", (38.0, 13.0, 10.0, 10.0)),
         ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><div style='display:flex'><ruby>a<rt id=b>b</rt></ruby></div></div>", (8.0, 8.0, 29.98, 5.0)),
