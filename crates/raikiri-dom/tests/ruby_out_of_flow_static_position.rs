@@ -134,6 +134,13 @@ fn box_in_an_annotation_is_anchored_in_the_annotation_line() {
             "<ruby><rb>AAAAAA</rb><rt>x<span>x{abs}y</span>y</rt></ruby>",
             38.0,
         ),
+        // With another box in the paragraph, which finds all the anchors
+        // of the lines at once.
+        (
+            "<ruby><rb>A<span style='position: absolute'></span>AAA</rb>\
+             <rt>xx{abs}yy</rt></ruby>",
+            28.0,
+        ),
     ];
     for (body, x) in cases {
         assert_eq!(position("", body).0, x, "{body}");
