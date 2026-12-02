@@ -989,6 +989,11 @@ impl Content<'_, '_> {
         if !is_in_flow_generated_text(self.cascade, element, pseudo) {
             return Ok(());
         }
+        // The pseudo-element's box and text carry its generated id, which
+        // names the container owning an annotation made only of it.
+        self.sink
+            .containers
+            .source(generated_node_id(element, pseudo), self.rtc_owner);
         let (doc, cascade, fonts) = (self.doc, self.cascade, self.fonts);
         let Sink {
             first_letter,

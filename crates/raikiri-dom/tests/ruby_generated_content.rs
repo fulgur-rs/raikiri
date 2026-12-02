@@ -110,3 +110,26 @@ fn inline_generated_content_in_ruby_content_keeps_the_ruby() {
         assert!(close, "{body}: {actual:?} vs {expected:?}");
     }
 }
+
+#[test]
+fn a_container_annotation_of_only_generated_content_keeps_its_box() {
+    // Chromium lays out no ruby text containers, so the box of a container
+    // whose only content is the `::before` of a `display: contents` child
+    // is pinned to that of the same container holding the text itself.
+    for style in [
+        "background:red",
+        "position:relative;left:5px",
+        "border:1px solid",
+    ] {
+        let generated = border_box(&format!(
+            "<style>.s::before{{content:'abc'}}</style><div style='line-height:20px'>\
+             <ruby>aaaa<rtc id=b style='{style}'><span class=s style='display:contents'>\
+             </span></rtc></ruby></div>"
+        ));
+        let text = border_box(&format!(
+            "<div style='line-height:20px'><ruby>aaaa<rtc id=b style='{style}'>abc</rtc>\
+             </ruby></div>"
+        ));
+        assert_eq!(generated, text, "{style}");
+    }
+}
