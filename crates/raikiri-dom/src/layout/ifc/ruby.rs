@@ -1338,15 +1338,15 @@ impl Content<'_, '_> {
         }
         // Each span is one column of a base or all of them, so only the
         // caller's item budget can reject the segment.
-        push_segment(
+        let pushed = push_segment(
             builder,
             text,
             (&container, first_container.as_ref()),
             (bases, levels),
             self.limits,
-        )?;
+        );
         builder.close_inline();
-        Ok(())
+        pushed
     }
 
     /// `first`, an improperly contained annotation, and the annotations that
@@ -1585,17 +1585,18 @@ fn push_segment(
     (bases, levels): (Vec<shodo::RubyBase>, Vec<shodo::RubyLevel>),
     limits: &Limits,
 ) -> Result<(), IfcError> {
-    match shodo::Ruby::with_limits(bases, levels, limits) {
-        Ok(value) => match first {
-            Some(first) => {
-                builder.push_ruby_with_first_line(NodeId(id as u64), container, first, value);
-            }
-            None => {
-                builder.push_ruby(NodeId(id as u64), container, value);
-            }
-        },
+    let value = match shodo::Ruby::with_limits(bases, levels, limits) {
         Err(shodo::RubyError::Limit(error)) => return Err(IfcError::Limit(error)),
-        Err(_) => {}
+        value => value.ok(),
+    };
+    let Some(value) = value else { return Ok(()) };
+    match first {
+        Some(first) => {
+            builder.push_ruby_with_first_line(NodeId(id as u64), container, first, value);
+        }
+        None => {
+            builder.push_ruby(NodeId(id as u64), container, value);
+        }
     }
     Ok(())
 }
