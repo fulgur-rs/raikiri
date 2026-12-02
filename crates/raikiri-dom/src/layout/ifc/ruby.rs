@@ -1140,7 +1140,7 @@ impl Content<'_, '_> {
                 builder.push_forced_break(NodeId(id as u64));
             }
             if let Some(nested) = self.nested_pairing(segment) {
-                self.paired_nested(builder, (ruby, !root), segment, &nested, id, letter)?;
+                self.paired_nested(builder, ruby, segment, &nested, id, letter)?;
                 continue;
             }
             let spaces = intra_level_spaces(segment);
@@ -1163,7 +1163,7 @@ impl Content<'_, '_> {
             }
             let mut levels = Vec::with_capacity(segment.levels.len());
             for level in &segment.levels {
-                levels.push(self.level(ruby, level, &spaces, id, !root)?);
+                levels.push(self.level(ruby, level, &spaces, id, (!root).then_some(ruby))?);
             }
             // Automatic and whole-segment spans always validate, so only the
             // caller's item budget can reject the segment.
@@ -1186,9 +1186,10 @@ impl Content<'_, '_> {
 
     /// The ruby container nested in `segment` whose pairing the segment
     /// extends, with its plan: the segment's one base is an anonymous box
-    /// around that container alone, and each of the segment's annotation
-    /// levels holds one annotation, which spans every base of the nested
-    /// container (CSS Ruby 1 §2.4, nested ruby).
+    /// around that container alone (white space that collapses at its edges
+    /// aside), and each of the segment's annotation levels holds one
+    /// annotation, which spans every base of the nested container (CSS Ruby
+    /// 1 §2.4, nested ruby).
     ///
     /// The nested container's segments become columns of one segment, so
     /// that the outer annotations widen the columns they span and the inner
@@ -1196,8 +1197,10 @@ impl Content<'_, '_> {
     /// segments map onto columns one to one are paired this way: no white
     /// space between segments or between the boxes of a level, no base
     /// container or annotation container, and no more annotations in a level
-    /// than bases. Any other nested container stays one base of the outer
-    /// segment.
+    /// than bases. The nested container's inline box must take no space and
+    /// keep its place, since the outer annotations sit inside it: no inline
+    /// margin, border or padding, and no relative offset. Any other nested
+    /// container stays one base of the outer segment.
     fn nested_pairing(&self, segment: &Segment) -> Option<(usize, Plan)> {
         let (doc, cascade) = (self.doc, self.cascade);
         let [base] = segment.bases.as_slice() else {
@@ -1216,13 +1219,29 @@ impl Content<'_, '_> {
             .children
             .iter()
             .copied()
-            .filter(|&id| !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id));
+            .filter(|&id| !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id))
+            // The base drops white space that collapses at its edges (CSS
+            // Ruby 1 §2.3), so formatting around the nested container is not
+            // content of the base.
+            .filter(|&id| {
+                !is_white_space_text(doc, id) || {
+                    let parent = doc.parent_of(id).unwrap_or(id);
+                    cascade.computed[parent].effective_white_space_collapse
+                        != WhiteSpaceCollapse::Collapse
+                }
+            });
         let (Some(inner), None) = (content.next(), content.next()) else {
             return None;
         };
         if doc.nodes[inner].kind() != NodeKind::Element
             || doc.nodes[inner].display() != DisplayValue::Ruby
         {
+            return None;
+        }
+        let cv = &cascade.computed[inner];
+        let flat = style::inline_edges(cv, inner, self.fonts).ok()? == Default::default()
+            && style::InlineRelativeInsets::of_box(cv, doc.nodes[inner].box_properties()).is_none();
+        if !flat {
             return None;
         }
         let nested = plan(doc, cascade, inner)?;
@@ -1245,19 +1264,20 @@ impl Content<'_, '_> {
     /// bases of `inner` are its columns, the annotation levels of `inner`
     /// come first, closest to the bases, and the levels of `segment` follow,
     /// each spanning all the columns. `outer` is the ruby container of
-    /// `segment`, with whether it has a box of its own; `inner` keeps its
-    /// inline box around the ruby. `text` names the segment's boxes that
+    /// `segment`; `inner` keeps its inline box around the ruby, so the
+    /// annotation containers of `segment` are recorded in it. `text` names the segment's boxes that
     /// have no element of their own.
     fn paired_nested(
         &mut self,
         builder: &mut ParagraphBuilder,
-        (outer, has_wrapper): (usize, bool),
+        outer: usize,
         segment: &Segment,
         (inner, plan): &(usize, Plan),
         text: usize,
         letter: Letter,
     ) -> Result<(), IfcError> {
         let inner = *inner;
+        self.sink.containers.source(inner, self.rtc_owner);
         self.sink.containers.wrapper(inner);
         let cv = &self.cascade.computed[inner];
         let container = styled(self.doc, self.cascade, cv, inner, self.fonts)?;
@@ -1310,7 +1330,7 @@ impl Content<'_, '_> {
             .map(|annotations| shodo::RubyLevel { annotations, style })
             .collect();
         for level in &segment.levels {
-            let mut level = self.level(outer, level, &[], text, has_wrapper)?;
+            let mut level = self.level(outer, level, &[], text, Some(inner))?;
             for annotation in &mut level.annotations {
                 annotation.span = shodo::RubySpan::All;
             }
@@ -1467,19 +1487,22 @@ impl Content<'_, '_> {
             .unwrap_or(part.style_owner)
     }
 
+    /// The shodo level of the annotation level `level` of the ruby container
+    /// `ruby`, with a column of white space after each annotation that
+    /// `spaces` marks. `text` names its boxes that have no element of their
+    /// own, and `wrapper` is the inline box the level's segment is laid out
+    /// in, where an annotation container records its parent.
     fn level(
         &mut self,
         ruby: usize,
         level: &Level,
         spaces: &[bool],
         text: usize,
-        has_wrapper: bool,
+        wrapper: Option<usize>,
     ) -> Result<shodo::RubyLevel, IfcError> {
         if let Some(container) = level.container {
             self.record_element(container);
-            self.sink
-                .containers
-                .container(container, has_wrapper.then_some(ruby));
+            self.sink.containers.container(container, wrapper);
         }
         // `ruby-position` applies to annotation containers; an anonymous one
         // around `ruby-text` boxes inherits from the ruby container (CSS

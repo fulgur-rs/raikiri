@@ -66,7 +66,13 @@ fn an_outer_annotation_spans_the_bases_of_a_nested_ruby() {
         ("<p><ruby><ruby><i id=a>A</i><rt><i id=c>cc</i></rt><i id=b>B</i><rt><i id=d>dd</i></rt></ruby><rt><i id=e>eeeeeeeeeeee</i></rt></ruby>x</p>",
          "<p><ruby><rb><i id=a>A</i><rb><i id=b>B</i><rt><i id=c>cc</i><rt><i id=d>dd</i><rtc><i id=e>eeeeeeeeeeee</i></rtc></ruby>x</p>"),
         // The outer annotation is in an annotation container.
-        ("<p><ruby><ruby><i id=a>A</i><rt><i id=c>cc</i></rt><i id=b>B</i><rt><i id=d>dd</i></rt></ruby><rtc><i id=e>eeeeeeeeeeee</i></rtc></ruby>x</p>",
+        ("<p><ruby><ruby><i id=a>A</i><rt><i id=c>cc</i></rt><i id=b>B</i><rt><i id=d>dd</i></rt></ruby><rtc id=r style='background:blue'><i id=e>eeeeeeeeeeee</i></rtc></ruby>x</p>",
+         "<p><ruby><rb><i id=a>A</i><rb><i id=b>B</i><rt><i id=c>cc</i><rt><i id=d>dd</i><rtc id=r style='background:blue'><i id=e>eeeeeeeeeeee</i></rtc></ruby>x</p>"),
+        // An inter-character annotation container beside the bases.
+        ("<p><ruby><ruby><i id=a>A</i><rt><i id=c>cc</i></rt><i id=b>B</i><rt><i id=d>dd</i></rt></ruby><rtc id=r style='ruby-position:inter-character;background:blue'><i id=e>ee</i></rtc></ruby>x</p>",
+         "<p><ruby><rb><i id=a>A</i><rb><i id=b>B</i><rt><i id=c>cc</i><rt><i id=d>dd</i><rtc id=r style='ruby-position:inter-character;background:blue'><i id=e>ee</i></rtc></ruby>x</p>"),
+        // Formatting white space around the nested ruby is dropped.
+        ("<p><ruby>\n <ruby><i id=a>A</i><rt><i id=c>cc</i></rt><i id=b>B</i><rt><i id=d>dd</i></rt></ruby>\n <rt><i id=e>eeeeeeeeeeee</i></rt></ruby>x</p>",
          "<p><ruby><rb><i id=a>A</i><rb><i id=b>B</i><rt><i id=c>cc</i><rt><i id=d>dd</i><rtc><i id=e>eeeeeeeeeeee</i></rtc></ruby>x</p>"),
         // A nested segment with two bases and one annotation over the first.
         ("<p><ruby><ruby><rb><i id=a>A</i><rb><i id=b>B</i><rt><i id=c>cc</i></ruby><rt><i id=e>eeeeeeeeeeee</i></rt></ruby>x</p>",
@@ -99,4 +105,23 @@ fn a_nested_ruby_with_white_space_between_its_segments_stays_one_base() {
     let (a, b, e) = (find("a"), find("b"), find("e"));
     let bases_centre = (a.0 + b.0 + b.2) / 2.0;
     assert_eq!(e.0 + e.2 / 2.0, bases_centre, "{boxes:?}");
+}
+
+#[test]
+fn a_nested_ruby_with_a_box_of_its_own_stays_one_base() {
+    // The nested ruby's padding and border are part of the one base, so the
+    // outer annotation is centred over its whole box, and the box keeps its
+    // place under a relative offset.
+    for style in [
+        "padding-left:20px;border:1px solid",
+        "position:relative;left:7px",
+    ] {
+        let boxes = boxes(&format!(
+            "<p><ruby><ruby id=n style='{style}'><i id=a>A</i><rt>c</rt><i id=b>B</i><rt>d</rt></ruby>\
+             <rt><i id=e>eeeeeeeeeeee</i></rt></ruby></p>"
+        ));
+        let find = |id: &str| boxes.iter().find(|(name, _)| name == id).expect(id).1;
+        let (n, e) = (find("n"), find("e"));
+        assert_eq!(e.0 + e.2 / 2.0, n.0 + n.2 / 2.0, "{style}: {boxes:?}");
+    }
 }
