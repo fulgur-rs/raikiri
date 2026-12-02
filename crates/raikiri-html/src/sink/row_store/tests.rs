@@ -389,7 +389,7 @@ fn glyph_recording_selects_body_cells_and_requires_the_original_text() {
                 Default::default(),
                 &Default::default(),
                 &resources,
-                &[],
+                &crate::cascade::build_rule_tree(&document.uncascaded),
                 table,
             )
         })
@@ -462,7 +462,7 @@ fn measured_windows_keep_the_column_boundary_set_by_an_absent_row() {
                         Default::default(),
                         &Default::default(),
                         &resources,
-                        &[],
+                        &crate::cascade::build_rule_tree(&document.uncascaded),
                         table,
                     )
                 },

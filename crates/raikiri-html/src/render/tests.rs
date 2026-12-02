@@ -74,7 +74,14 @@ fn table_column_measurement_preserves_cancellation_limits_and_invalid_targets() 
         .find(|&id| doc.dom().get_node(id).unwrap().tag_name() == Some("table"))
         .unwrap();
     let measure = |config: &LayoutConfig, id| {
-        measure_table_columns(&doc, Default::default(), config, &resources, &[], id)
+        measure_table_columns(
+            &doc,
+            Default::default(),
+            config,
+            &resources,
+            &crate::cascade::build_rule_tree(&doc.uncascaded),
+            id,
+        )
     };
     let mut config = LayoutConfig::default();
     assert!(matches!(

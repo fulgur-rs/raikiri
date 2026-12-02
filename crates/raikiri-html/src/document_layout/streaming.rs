@@ -32,7 +32,7 @@ use super::{
     layout_resumed,
 };
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
-use crate::document_parse::assemble_document;
+use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
@@ -615,25 +615,34 @@ fn assemble_resolved(
     uncascaded: UncascadedDocument,
     options: &crate::ParseOptions<'_>,
     limits: &raikiri_traits::RenderLimits,
+    rules: Option<&raikiri_style::RuleTree>,
 ) -> Result<HtmlDocument, RenderError> {
-    let mut document = assemble_document(
+    let mut document = assemble_with_rules(
         uncascaded,
         options,
         limits,
         resources.configured_fonts(),
         resources.configured_border_width_device_scale(),
+        rules,
     )?;
     if *media_context == raikiri_style::MediaContext::default() {
         return Ok(document);
     }
-    let rule_tree =
-        build_rule_tree_with_limits(&document.uncascaded, &[], &limits.rule_tree_limits())?;
+    let owned;
+    let rule_tree = match rules {
+        Some(tree) => tree,
+        None => {
+            owned =
+                build_rule_tree_with_limits(&document.uncascaded, &[], &limits.rule_tree_limits())?;
+            &owned
+        }
+    };
     let mut options = raikiri_style::CascadeOptions::default();
     options.limits = limits.cascade_limits();
     options.border_width_device_scale = resources.configured_border_width_device_scale();
     document.cascade = raikiri_style::cascade_with_options(
         &document.uncascaded.dom,
-        &rule_tree,
+        rule_tree,
         media_context,
         &first_page_query(),
         &options,
@@ -685,6 +694,7 @@ impl Settings<'_, '_> {
             uncascaded,
             &options,
             &limits,
+            None,
         )?;
 
         let late =
@@ -717,6 +727,7 @@ impl Settings<'_, '_> {
             shell,
             &options,
             &self.resources.parse_limits(),
+            None,
         )
     }
 
@@ -756,6 +767,7 @@ impl Settings<'_, '_> {
             uncascaded,
             &options,
             &limits,
+            None,
         )
     }
 
@@ -1626,18 +1638,37 @@ fn stream_table_windows<S: PageSink>(
     } else {
         0
     };
-    let measured = windows.measure_columns(window_size, glyph_budget, |shell| {
-        let document =
-            assemble_resolved(resources, &config.media_context, shell, &options, &limits)?;
-        crate::render::measure_table_columns(
-            &document,
-            defaults.clone(),
-            config,
-            resources,
-            registrations,
-            table,
-        )
-    });
+    // Measurement windows differ only in body rows. Their stylesheet sources,
+    // origins and insertion order all come from the same document shell.
+    let measured = (|| {
+        let rules = windows.measurement_rules(&[], &limits)?;
+        let separate_layout_rules = if registrations.is_empty()
+            && limits.rule_tree_limits() == config.limits.rule_tree_limits()
+        {
+            None
+        } else {
+            Some(windows.measurement_rules(registrations, &config.limits)?)
+        };
+        let layout_rules = separate_layout_rules.as_ref().unwrap_or(&rules);
+        windows.measure_columns(window_size, glyph_budget, |shell| {
+            let document = assemble_resolved(
+                resources,
+                &config.media_context,
+                shell,
+                &options,
+                &limits,
+                Some(&rules),
+            )?;
+            crate::render::measure_table_columns(
+                &document,
+                defaults.clone(),
+                config,
+                resources,
+                layout_rules,
+                table,
+            )
+        })
+    })();
     #[cfg(feature = "streaming-diagnostics")]
     settings.diagnostics.update(|mut stats| {
         stats.table_measure_time += started.elapsed();

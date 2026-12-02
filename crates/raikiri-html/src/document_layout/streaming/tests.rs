@@ -2239,7 +2239,7 @@ fn window_assembly_preserves_limits_in_the_requested_media_context() {
     let options = Default::default();
     let assemble = |context, limits: &RenderLimits| {
         let shell = crate::parse(html.as_bytes(), &options).unwrap();
-        assemble_resolved(&resources, &context, shell, &options, limits)
+        assemble_resolved(&resources, &context, shell, &options, limits, None)
     };
     let mut limits = RenderLimits::default();
     limits.max_dom_nodes = Some(1);
@@ -2255,6 +2255,42 @@ fn window_assembly_preserves_limits_in_the_requested_media_context() {
     assert!(assemble(raikiri_style::MediaContext::print(), &limits).is_ok());
     assert!(matches!(
         assemble(raikiri_style::MediaContext::screen(), &limits),
+        Err(RenderError::LimitExceeded {
+            kind: LimitKind::CascadeCandidatesPerElement,
+            limit: 64,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn shared_window_rules_apply_media_specific_cascade_limits() {
+    let html = format!(
+        "<style>@media screen {{{}}}</style><table><tr><td>x</table>",
+        "td {color:blue}".repeat(128)
+    );
+    let mut limits = RenderLimits::default();
+    limits.max_cascade_candidates_per_element = Some(64);
+    let resources = RenderResources::new().render_limits(limits);
+    let mut input = crate::sink::row_store::TableInput::new(&resources.parse_limits()).unwrap();
+    input.feed(html.as_bytes()).unwrap();
+    let mut windows = input
+        .finish_windows(&Default::default())
+        .unwrap()
+        .0
+        .unwrap();
+    let config = LayoutConfig::builder()
+        .media_context(raikiri_style::MediaContext::screen())
+        .build();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut record);
+    assert!(matches!(
+        stream_table_windows(
+            &stream.settings,
+            &mut windows,
+            std::num::NonZeroUsize::MIN,
+            &mut stream.sink
+        ),
         Err(RenderError::LimitExceeded {
             kind: LimitKind::CascadeCandidatesPerElement,
             limit: 64,
