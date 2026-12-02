@@ -186,10 +186,10 @@ struct Planner<'a> {
     /// White space after the last annotation, before the next segment.
     gap: Vec<usize>,
     out_of_flow: Vec<(usize, usize)>,
-    /// Floats and absolutely positioned boxes found in the content of the
-    /// child being added, anchored once it is in the current segment.
     /// The `ruby-base-container` children, in order.
     base_containers: Vec<usize>,
+    /// Floats and absolutely positioned boxes that are children of a base
+    /// or annotation container, anchored after the segment they join.
     found: Vec<usize>,
 }
 
@@ -213,8 +213,9 @@ impl Planner<'_> {
         if is_skipped(doc, id) || doc.nodes[id].kind() == NodeKind::Text {
             return true;
         }
+        // A float or absolutely positioned box is anchored where it is in the
+        // content of its base or annotation.
         if is_out_of_flow(doc, cascade, id) {
-            self.found.push(id);
             return true;
         }
         // An atomic inline is one box in the line, whatever its content.
@@ -242,11 +243,7 @@ impl Planner<'_> {
                 .iter()
                 .all(|&child| self.is_plain_inline_at(child, depth + 1)),
             DisplayValue::Ruby => match plan_at(doc, cascade, id, nesting + 1) {
-                Some(nested) => {
-                    self.found
-                        .extend(nested.out_of_flow.into_iter().map(|(_, id)| id));
-                    true
-                }
+                Some(_) => true,
                 None => false,
             },
             // An annotation outside a ruby container is wrapped in an
@@ -482,6 +479,12 @@ impl Planner<'_> {
         // display. It is anchored before the current segment until that
         // segment has content, and after it from then on.
         if is_out_of_flow(doc, cascade, child) {
+            // Between base-level content it is in the anonymous base around
+            // that content.
+            if !self.annotated && self.pending.iter().any(|&id| !is_white_space_text(doc, id)) {
+                self.pending.push(child);
+                return Some(());
+            }
             let started = !self.current.bases.is_empty()
                 || !self.current.levels.is_empty()
                 || self.pending.iter().any(|&id| !is_white_space_text(doc, id));
@@ -863,7 +866,11 @@ impl Content<'_, '_> {
         let mut next = 0;
         while let Some(&id) = nodes.get(next) {
             next += 1;
-            if is_skipped(self.doc, id) || is_out_of_flow(self.doc, self.cascade, id) {
+            if is_skipped(self.doc, id) {
+                continue;
+            }
+            if is_out_of_flow(self.doc, self.cascade, id) {
+                self.anchor(builder, id);
                 continue;
             }
             self.sink.containers.source(id, self.rtc_owner);
@@ -909,8 +916,7 @@ impl Content<'_, '_> {
             if node.display() == DisplayValue::Ruby
                 && let Some(plan) = plan(self.doc, self.cascade, id)
             {
-                // The outer ruby container anchors what this one sets aside.
-                self.ruby(builder, id, &plan, false, false, letter)?;
+                self.ruby(builder, id, &plan, false, letter)?;
                 continue;
             }
             if node.display() == DisplayValue::RubyText {
@@ -1048,8 +1054,7 @@ impl Content<'_, '_> {
     }
 
     /// Push the ruby container `ruby`, grouped into segments as `plan` says,
-    /// with the boxes it sets aside anchored as the plan says when `anchor`
-    /// is set; otherwise an outer container anchors them.
+    /// with the boxes it sets aside anchored as the plan says.
     ///
     /// shodo gives every segment a container box of its own, without edges.
     /// The container's edges go on one inline box around all the segments,
@@ -1063,17 +1068,13 @@ impl Content<'_, '_> {
         builder: &mut ParagraphBuilder,
         ruby: usize,
         plan: &Plan,
-        anchor: bool,
         root: bool,
         letter: Letter,
     ) -> Result<(), IfcError> {
         if !root {
             self.sink.containers.wrapper(ruby);
         }
-        let (segments, out_of_flow) = (
-            &plan.segments,
-            if anchor { &plan.out_of_flow[..] } else { &[] },
-        );
+        let (segments, out_of_flow) = (&plan.segments, &plan.out_of_flow);
         let cv = &self.cascade.computed[ruby];
         let container = styled(self.doc, self.cascade, cv, ruby, self.fonts)?;
         let first_container = self.first_line_style(ruby)?;
@@ -1422,7 +1423,7 @@ impl Content<'_, '_> {
             out_of_flow: Vec::new(),
             base_containers: Vec::new(),
         };
-        self.ruby(builder, owner, &plan, false, true, letter)
+        self.ruby(builder, owner, &plan, true, letter)
     }
 
     /// Anchor the float or absolutely positioned box `id` here in the line.
@@ -1646,7 +1647,7 @@ pub(super) fn push(
         limits,
         sink,
     }
-    .ruby(builder, ruby, plan, true, root, Letter::Base)
+    .ruby(builder, ruby, plan, root, Letter::Base)
 }
 
 #[cfg(test)]

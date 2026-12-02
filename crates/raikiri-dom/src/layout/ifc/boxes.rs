@@ -8,6 +8,7 @@ use super::generated_atomics::logical_box;
 use super::generated_blocks;
 use super::geometry::IfcAxes;
 use super::inline_boxes::{for_each_atomic, placed};
+use super::positioned_runs::Placement;
 use super::root::{IfcBoxFragment, IfcLines, IfcRoot, with_state};
 use crate::Document;
 use crate::fragment::FragmentationContext;
@@ -5361,9 +5362,63 @@ fn anchor_has_odd_level(line: &shodo::Line, position: f32, paragraph_rtl: bool) 
     }
 }
 
+/// The out-of-flow anchors in the ruby annotations of `line`, and in the
+/// annotations nested in them, with their positions placed in `line`: a box
+/// anchored in an annotation takes its static position from the annotation's
+/// line, mapped to the paragraph's line of its ruby. Each comes with whether
+/// it has an odd bidi level, which the text of the annotation decides.
+pub(super) fn annotation_anchors(line: &shodo::Line) -> Vec<(shodo::AnchorFragment, bool)> {
+    let mut anchors = Vec::new();
+    let mut pending: Vec<_> = line
+        .fragments()
+        .filter_map(|fragment| match fragment {
+            shodo::Fragment::RubyAnnotation(annotation) => Some((
+                annotation,
+                Placement::IDENTITY.annotation(annotation.transform(), line.block_offset()),
+            )),
+            _ => None,
+        })
+        .collect();
+    pending.reverse();
+    while let Some((annotation, placement)) = pending.pop() {
+        let inner = annotation.line();
+        let mut nested = Vec::new();
+        for fragment in inner.fragments() {
+            match fragment {
+                shodo::Fragment::OutOfFlowAnchor(anchor) => {
+                    let (inline, block) =
+                        placement.apply(anchor.inline_position, anchor.block_offset);
+                    let rtl = inner.used_direction() == Direction::Rtl;
+                    let odd = anchor_has_odd_level(inner, anchor.inline_position, rtl);
+                    let anchor = shodo::AnchorFragment {
+                        inline_position: inline,
+                        block_offset: block,
+                        ..anchor
+                    };
+                    anchors.push((anchor, odd));
+                }
+                shodo::Fragment::RubyAnnotation(annotation) => nested.push((
+                    annotation,
+                    placement.annotation(annotation.transform(), inner.block_offset()),
+                )),
+                _ => {}
+            }
+        }
+        pending.extend(nested.into_iter().rev());
+    }
+    anchors
+}
+
 pub(crate) fn find_oof_anchor(doc: &Document, lines: &IfcLines, node: usize) -> Option<OofAnchor> {
     let mut places = AnchorPlaces::new(doc, &lines.lines);
     for (index, line) in lines.lines.iter().enumerate() {
+        if let Some((anchor, odd)) = annotation_anchors(line)
+            .into_iter()
+            .find(|(anchor, _)| anchor.node.0 as usize == node)
+        {
+            let (line, position, _) = places.place(index, false, false, anchor);
+            return Some((line, position, Some(odd)));
+        }
         let mut leading = true;
         for (at, fragment) in line.fragments().enumerate() {
             #[cfg(test)]
