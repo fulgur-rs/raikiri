@@ -40,7 +40,7 @@ use crate::generated_content::{
     computed_for_id, generated_node_id, generated_origin, is_in_flow_generated_text,
 };
 use raikiri_style::property::{
-    DisplayValue, RubyPosition, TextWrapMode, Visibility, WhiteSpaceCollapse,
+    ContentComponent, DisplayValue, RubyPosition, TextWrapMode, Visibility, WhiteSpaceCollapse,
 };
 use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::NodeKind;
@@ -187,12 +187,18 @@ fn has_generated_content(cascade: &CascadeResult, id: usize) -> bool {
 }
 
 /// Whether `id` has `::before` or `::after` content in the line that is not
-/// an inline box: a ruby-internal, block-level or atomic box, which takes a
-/// part of its own in the ruby rather than going with the content of `id`.
+/// an inline box of text: a ruby-internal, block-level or atomic box, which
+/// takes a part of its own in the ruby rather than going with the content of
+/// `id`, or an image, which is an atomic inline in the content.
 fn has_unplanned_generated_content(cascade: &CascadeResult, id: usize) -> bool {
     generated_content(cascade, id).any(|pseudo| {
-        computed_for_id(cascade, generated_node_id(id, pseudo))
-            .is_none_or(|cv| cv.display != DisplayValue::Inline)
+        computed_for_id(cascade, generated_node_id(id, pseudo)).is_none_or(|cv| {
+            cv.display != DisplayValue::Inline
+                || cv
+                    .content
+                    .iter()
+                    .any(|part| matches!(part, ContentComponent::Image { .. }))
+        })
     })
 }
 
@@ -423,7 +429,8 @@ impl Planner<'_> {
                 self.found.push(child);
                 continue;
             }
-            if doc.nodes[child].kind() == NodeKind::Element
+            if !is_generated(child)
+                && doc.nodes[child].kind() == NodeKind::Element
                 && self.doc.nodes[child].display() == DisplayValue::RubyText
             {
                 if !self.is_plain_part(child) {
@@ -469,7 +476,8 @@ impl Planner<'_> {
                 self.found.push(base);
                 continue;
             }
-            if self.doc.nodes[base].kind() == NodeKind::Element
+            if !is_generated(base)
+                && self.doc.nodes[base].kind() == NodeKind::Element
                 && self.doc.nodes[base].display() == DisplayValue::RubyBase
             {
                 if !self.is_plain_part(base) {
@@ -659,16 +667,6 @@ pub(super) fn plan(doc: &Document, cascade: &CascadeResult, ruby: usize) -> Opti
     plan_at(doc, cascade, ruby, 0)
 }
 
-/// How the ruby container `ruby` that is the root of its paragraph is laid
-/// out. The paragraph lays the root's own `::before` and `::after` out around
-/// the ruby, so a root with such content is left to the ordinary path.
-pub(super) fn plan_root(doc: &Document, cascade: &CascadeResult, ruby: usize) -> Option<Plan> {
-    if has_generated_content(cascade, ruby) {
-        return None;
-    }
-    plan_at(doc, cascade, ruby, 0)
-}
-
 fn plan_at(doc: &Document, cascade: &CascadeResult, ruby: usize, depth: usize) -> Option<Plan> {
     if has_unplanned_generated_content(cascade, ruby) || depth > MAX_DEPTH {
         return None;
@@ -738,6 +736,34 @@ fn texts(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> Vec<usize>
         }
     }
     texts
+}
+
+/// The texts at the start and the end of the content `nodes`, whose white
+/// space is at an edge of the box. Generated content before the first text,
+/// or after the last one, is the edge instead, and the white space next to
+/// it stays.
+fn edge_texts(
+    doc: &Document,
+    cascade: &CascadeResult,
+    nodes: &[usize],
+) -> (Option<usize>, Option<usize>) {
+    let (mut first, mut last, mut started) = (None, None, false);
+    for &id in nodes {
+        if is_generated(id) {
+            started = true;
+            last = None;
+            continue;
+        }
+        let texts = texts(doc, cascade, &[id]);
+        if let (Some(&start), Some(&end)) = (texts.first(), texts.last()) {
+            if !started {
+                first = Some(start);
+            }
+            started = true;
+            last = Some(end);
+        }
+    }
+    (first, last)
 }
 
 /// Whether the content of `nodes` holds an atomic inline in the line.
@@ -902,12 +928,13 @@ impl Content<'_, '_> {
         if let Some(element) = part.element {
             self.record_element(element);
         }
-        let texts = texts(self.doc, self.cascade, &part.children);
-        let first_text = texts.first().copied();
+        let first_text = texts(self.doc, self.cascade, &part.children)
+            .first()
+            .copied();
         // An anonymous box drops the white space at its edges: it is source
         // formatting around the ruby's children (CSS Ruby 1 §2.3).
         let ends = if part.element.is_none() {
-            (first_text, texts.last().copied())
+            edge_texts(self.doc, self.cascade, &part.children)
         } else {
             (None, None)
         };

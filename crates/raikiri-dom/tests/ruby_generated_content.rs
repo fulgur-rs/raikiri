@@ -60,7 +60,10 @@ fn inline_generated_content_in_ruby_content_keeps_the_ruby() {
     // `::before` and `::after` of annotations, bases, inline boxes in them,
     // `display: contents` boxes and the ruby container itself, with literal
     // text, quotes and counters: the annotation is as wide as its own text
-    // with the generated text, above a base as wide as its own.
+    // with the generated text, above a base as wide as its own. White space
+    // next to generated content is not at the edge of an anonymous base, and
+    // a ruby that is a float or a flex item takes its own generated content
+    // as base-level content too.
     let cases: &[(&str, Rect)] = &[
         ("<style>rt::before{content:'('}</style><div style='line-height:20px'><ruby>aa<rt>bb</rt></ruby><span id=b>x</span></div>", (28.0, 13.0, 10.0, 10.0)),
         ("<style>rt::before{content:'('}</style><div style='line-height:20px'><ruby>aa<rt id=b>bbbb</rt></ruby></div>", (8.0, 8.0, 25.03, 5.0)),
@@ -80,6 +83,13 @@ fn inline_generated_content_in_ruby_content_keeps_the_ruby() {
         ("<style>rt::before{content:'('}rt::after{content:')'}</style><div style='line-height:20px'><ruby>aaaaaa<rt id=b>bb</rt></ruby></div>", (8.0, 8.0, 59.98, 5.0)),
         ("<style>.s::before{content:'zz'}</style><div style='line-height:20px'><ruby><span class=s style='display:contents'>a</span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
         ("<style>ruby{counter-reset:n 5}rt::before{content:counter(n)}</style><div style='line-height:20px'><ruby>aaaa<rt id=b>b</rt></ruby></div>", (8.0, 8.0, 40.0, 5.0)),
+        ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby> a<rt id=b>b</rt></ruby></div>", (8.0, 8.0, 39.98, 5.0)),
+        ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby> a<rt>b</rt></ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
+        ("<style>.s::after{content:'z'}</style><div style='line-height:20px'><ruby><span class=s style='display:contents'>a </span><rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
+        ("<style>ruby::after{content:'zz'}</style><div style='line-height:20px'><ruby>a<rt>b</rt> </ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
+        ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby style='float:left'>a<rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),
+        ("<style>ruby::after{content:'zz'}</style><div style='line-height:20px'><ruby style='float:left'>a<rt>b</rt></ruby><span id=b>x</span></div>", (38.0, 13.0, 10.0, 10.0)),
+        ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><div style='display:flex'><ruby>a<rt id=b>b</rt></ruby></div></div>", (8.0, 8.0, 29.98, 5.0)),
     ];
     for &(body, expected) in cases {
         let actual = border_box(body);

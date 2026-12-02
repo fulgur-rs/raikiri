@@ -1368,13 +1368,22 @@ fn project_children_builder_as(
         )?;
         None
     };
+    // A ruby container that lays out its own content (a flex item, an
+    // absolutely positioned ruby, or a floated `block ruby`) keeps its ruby
+    // layout. Its plan holds its own inline `::before` and `::after` as
+    // base-level content.
+    let root_plan = if anonymous_children.is_none() && root_node.display().is_ruby_container() {
+        super::ruby::plan(doc, cascade, root)
+    } else {
+        None
+    };
     // The rendered legend of a fieldset comes before the `::before` of the
     // fieldset, which is part of the content below the legend.
     let legend = anonymous_children
         .is_none()
         .then(|| paragraph_legend(cascade, doc, root))
         .flatten();
-    if anonymous_children.is_none() && legend.is_none() {
+    if anonymous_children.is_none() && legend.is_none() && root_plan.is_none() {
         push_generated(
             &mut builder,
             doc,
@@ -1389,14 +1398,6 @@ fn project_children_builder_as(
         )?;
     }
 
-    // A ruby container that lays out its own content (a flex item, an
-    // absolutely positioned ruby, or a floated `block ruby`) keeps its ruby
-    // layout.
-    let root_plan = if anonymous_children.is_none() && root_node.display().is_ruby_container() {
-        super::ruby::plan_root(doc, cascade, root)
-    } else {
-        None
-    };
     if let Some(plan) = &root_plan {
         super::ruby::push(
             &mut builder,
@@ -1808,7 +1809,7 @@ fn project_children_builder_as(
             return Err(IfcError::Limit(error));
         }
     }
-    if anonymous_children.is_none() {
+    if anonymous_children.is_none() && root_plan.is_none() {
         push_generated(
             &mut builder,
             doc,
