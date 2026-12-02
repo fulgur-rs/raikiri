@@ -53,6 +53,27 @@ pub(super) fn first_row(
     body_id: usize,
     grid: usize,
 ) -> Option<FirstRow> {
+    first_row_below(document, cascade, body_id, grid, true)
+}
+
+/// The first row of the grid `grid` in the block flow of a table cell, as
+/// [`first_row`] reads it: the cell, not plain blocks, holds the grid.
+pub(super) fn first_row_in_cell(
+    document: &LayoutSession<'_>,
+    cascade: &CascadeResult,
+    body_id: usize,
+    grid: usize,
+) -> Option<FirstRow> {
+    first_row_below(document, cascade, body_id, grid, false)
+}
+
+fn first_row_below(
+    document: &LayoutSession<'_>,
+    cascade: &CascadeResult,
+    body_id: usize,
+    grid: usize,
+    plain_ancestors: bool,
+) -> Option<FirstRow> {
     let node = &document.nodes[grid];
     let computed = &cascade.computed[grid];
     let flex_line = node.display() == DisplayValue::Flex
@@ -74,7 +95,7 @@ pub(super) fn first_row(
         || computed.overflow.y != OverflowValue::Visible
         || selected_page_name(cascade, grid).is_some()
         || has_mandatory_break_inside(document, cascade, grid)
-        || !plain_block_ancestors(document, cascade, body_id, grid)
+        || plain_ancestors && !plain_block_ancestors(document, cascade, body_id, grid)
         || !readable_subtree(document, cascade, grid)
     {
         return None;

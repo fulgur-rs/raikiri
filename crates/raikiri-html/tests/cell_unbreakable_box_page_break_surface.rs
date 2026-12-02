@@ -10,6 +10,10 @@
 //! to the next page as one that runs past the page end does. A paragraph of
 //! one line of atomic inlines alone, and a row flex container with a piece
 //! that no break goes through, move down inside their cell the same way.
+//! So do a grid container whose first row holds such a box, and a box that
+//! avoids a break inside it below the padding or border of a wrapper, which
+//! moves down with those edges, unless an avoided break ties it to the box
+//! before it. A float that holds such a box below its padding moves down too.
 //!
 //! The positions are the ones Chromium prints for the same documents
 //! (`page.pdf` with 100px square pages). Each 20px Ahem glyph is shown as
@@ -213,6 +217,52 @@ fn atomic_inline_lines_and_flex_containers_move_down_inside_their_cell() {
         (
             r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div>H</div><div style="height:10px"></div><div style="display:flex"><img style="width:20px;height:35px"></div><div>I</div></td></tr></table><div>Z</div>"#,
             &["G@0,0 H@0,30", "I@0,35 Z@0,65"],
+        ),
+    ]);
+}
+
+#[test]
+fn grid_containers_and_boxes_below_a_wrapper_edge_move_down_inside_their_cell() {
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div>H</div><div style="height:10px"></div><div style="display:grid;grid-template-columns:1fr 1fr"><img style="width:20px;height:35px"><div>J</div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0 H@0,30", "I@0,35 J@20,0 Z@0,65"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tfoot><tr><td style="padding:0;height:10px"></td></tr></tfoot><tr><td style="padding:0"><div>G</div><div>H</div><div style="display:grid;grid-template-columns:1fr 1fr"><img style="width:20px;height:35px"><div>J</div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0 H@0,30", "I@0,35 J@20,0", "Z@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div>H</div><div style="height:10px"></div><div style="display:grid"><img style="width:20px;height:35px"></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0 H@0,30", "I@0,35 Z@0,65"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div>H</div><div style="height:10px"></div><div style="display:grid;grid-template-columns:1fr 1fr"><img style="width:20px;height:20px"><div>J</div><img style="width:20px;height:30px"><div>K</div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0 H@0,30 J@20,70", "I@0,30 K@20,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div style="height:45px"></div><div style="padding-top:5px"><div style="break-inside:avoid;height:30px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0", "I@0,35 Z@0,65"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div style="height:45px"></div><div style="padding-top:5px;border-top:2px solid"><div style="break-inside:avoid;height:28px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0", "I@0,35 Z@0,65"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>G</div><div style="height:45px"></div><div style="margin-top:5px"><div style="break-inside:avoid;height:30px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["G@0,0", "I@0,30 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div style="break-after:avoid">A</div><div style="height:35px"></div><div style="padding-top:5px"><div style="break-inside:avoid;height:30px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["A@0,0", "I@0,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>A</div><div style="height:35px;break-after:avoid"></div><div style="padding-top:5px"><div style="break-inside:avoid;height:30px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["A@0,0", "I@0,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td style="padding:0"><div>A</div><div>B</div><div style="float:left;padding-top:5px"><div style="break-inside:avoid;height:40px;width:20px"></div></div><div>I</div></td></tr></table><div>Z</div>"#,
+            &["A@0,0 B@0,30 I@0,60", "Z@0,45"],
         ),
     ]);
 }

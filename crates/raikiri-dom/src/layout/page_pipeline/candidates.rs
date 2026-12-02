@@ -11,14 +11,15 @@ use super::{
     avoids_page_break_inside, block_after_last_line, box_is_unbreakable, boxes_are_tied,
     breaks_only_around, candidate_ancestor_constraints, clears_float_side, clears_in_cell_flow,
     closing_edges_of, container_item_tail, content_bottom_edges, edges_break_container,
-    end_margin_through, first_named_item_start_page, first_owned_text_line_top, forces_page_break,
-    has_block_leading_content, has_mandatory_break_inside, height_follows_content, holds_floats,
-    in_inset_out_of_flow_subtree, is_block_level_flow_box, is_floating_box_for_pagination,
-    is_flow_table_caption, is_monolithic_for_pagination_with_transposed_axes, is_plain_block_box,
-    is_plain_container_box, is_plain_table_box, leading_holder, leading_piece_end,
-    lineless_leading_piece_end, lone_box_with_floats, margin_above_edges, moves_later_siblings,
-    moves_reach_cell_row, nested_run_units, normal_flow_bottom, normal_flow_y, page_applies_to_box,
-    page_edge_constraint, page_name_to_owned, pagination_child_order, pagination_child_parent_y,
+    end_margin_through, first_named_item_start_page, first_owned_text_line_top, first_piece_end,
+    forces_page_break, has_block_leading_content, has_mandatory_break_inside,
+    height_follows_content, holds_floats, in_inset_out_of_flow_subtree, is_block_level_flow_box,
+    is_floating_box_for_pagination, is_flow_table_caption,
+    is_monolithic_for_pagination_with_transposed_axes, is_plain_block_box, is_plain_container_box,
+    is_plain_table_box, leading_holder, leading_piece_end, lineless_leading_piece_end,
+    lone_box_with_floats, margin_above_edges, moves_later_siblings, moves_reach_cell_row,
+    nested_run_units, normal_flow_bottom, normal_flow_y, page_applies_to_box, page_edge_constraint,
+    page_name_to_owned, pagination_child_order, pagination_child_parent_y,
     paragraph_has_lines_to_split, paragraph_lines_keep_together, passes_closing_edges,
     positioned_owned_text_line_bounds, propagated_start_page_name_with_transposed_axes,
     push_in_flow_boxes_rev, run_paragraph, selected_page_name, unplaced_line,
@@ -246,6 +247,8 @@ pub(super) struct ElementContext {
     /// how far below the border-box top the first piece of its content ends.
     /// The box moves to the next page when that crosses a page edge, so that
     /// the edges do not stay behind alone (see [`super::leading_edges_move`]).
+    /// In the flow of a table cell, a row flex container or grid has it with
+    /// or without such edges, and moves down inside the cell with that piece.
     pub(super) leading_piece_end: Option<f32>,
     pub(super) first_grid_row: Option<super::grid_rows::FirstRow>,
     /// For a block-like wrapper with edges above a box that has no line:
@@ -2073,19 +2076,20 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // flow, breaks between those edges and its first item, as
                 // Chromium does, even when the item is monolithic.
                 let display = document.nodes[node_id].display();
-                // A row flex container in the flow of a table cell, after
-                // other content of the cell, moves down inside the cell
-                // with the first piece of its content the same way, and its
-                // row grows to hold it.
+                // A row flex container or a grid in the flow of a table
+                // cell, after other content of the cell and free to break
+                // before, moves down inside the cell with the first piece
+                // of its content the same way, and its row grows to hold it.
                 let cell_container = participates_in_flow
-                    && display == DisplayValue::Flex
+                    && matches!(display, DisplayValue::Flex | DisplayValue::Grid)
                     && !inside_flex
                     && !out_of_flow_subtree
                     && !inside_float
                     && !inline_level
                     && !is_float
                     && is_plain_container_box(document, node_id)
-                    && follows_in_cell_flow();
+                    && follows_in_cell_flow()
+                    && !super::tied_to_box_before(document, cascade, node_id);
                 let leading_piece = ((in_flow_container && container_breaks_before
                     || cell_container)
                     && !is_body
@@ -2097,19 +2101,41 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                                 document, cascade, node_id,
                             ))
                     && !document.context.pagination_on_transposed_axes)
-                    .then(|| leading_piece_end(document, cascade, body_id, node_id))
+                    .then(|| {
+                        // A container in a cell keeps its first piece with
+                        // it whether or not edges come before that piece.
+                        // A grid keeps its whole first row.
+                        if cell_container {
+                            (display == DisplayValue::Grid)
+                                .then(|| {
+                                    super::grid_rows::first_row_in_cell(
+                                        document, cascade, body_id, node_id,
+                                    )
+                                    .and_then(super::grid_rows::FirstRow::whole_end)
+                                })
+                                .flatten()
+                                .or_else(|| first_piece_end(document, cascade, body_id, node_id, 0))
+                        } else {
+                            leading_piece_end(document, cascade, body_id, node_id)
+                        }
+                    })
                     .flatten();
                 // Keep leading edges with a first unbreakable block piece.
                 // Atomic inline placement is assigned to its owning line.
+                // In the block flow of a table cell, a box after other
+                // content of the cell keeps them the same way, inside the
+                // cell.
+                let in_cell_flow = inside_table && follows_in_cell_flow();
                 let leading_block_piece = (leading_piece.is_none()
                     && participates_in_flow
-                    && !inside_table
+                    && (!inside_table || in_cell_flow)
                     && !inside_flex
                     && !out_of_flow_subtree
                     && !inside_float
                     && has_block_leading_content(document, node_id)
                     && !is_body
                     && (breaks_before_box
+                        || in_cell_flow && !super::tied_to_box_before(document, cascade, node_id)
                         || is_float
                         || node.display() == DisplayValue::InlineBlock)
                     && !document.context.pagination_on_transposed_axes)
