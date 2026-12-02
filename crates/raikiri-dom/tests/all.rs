@@ -155,6 +155,7 @@ mod named_page_float_marker;
 mod negative_abspos_print;
 mod negative_margin_pagination_tests;
 mod nested_height_paragraph_tests;
+mod nested_ruby_pairing;
 mod orthogonal_flex_basis_percent;
 mod orthogonal_inline_boxes;
 mod orthogonal_max_height;

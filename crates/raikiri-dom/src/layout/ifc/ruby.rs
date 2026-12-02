@@ -1139,6 +1139,10 @@ impl Content<'_, '_> {
                 self.sink.first_letter.stop();
                 builder.push_forced_break(NodeId(id as u64));
             }
+            if let Some(nested) = self.nested_pairing(segment) {
+                self.paired_nested(builder, ruby, segment, &nested, id, letter)?;
+                continue;
+            }
             let spaces = intra_level_spaces(segment);
             let mut bases = Vec::with_capacity(segment.bases.len());
             for (index, part) in segment.bases.iter().enumerate() {
@@ -1159,27 +1163,17 @@ impl Content<'_, '_> {
             }
             let mut levels = Vec::with_capacity(segment.levels.len());
             for level in &segment.levels {
-                levels.push(self.level(ruby, level, &spaces, id, !root)?);
+                levels.push(self.level(ruby, level, &spaces, id, (!root).then_some(ruby))?);
             }
             // Automatic and whole-segment spans always validate, so only the
             // caller's item budget can reject the segment.
-            match shodo::Ruby::with_limits(bases, levels, self.limits) {
-                Ok(value) => match &first_container {
-                    Some(first) => {
-                        builder.push_ruby_with_first_line(
-                            NodeId(id as u64),
-                            &container,
-                            first,
-                            value,
-                        );
-                    }
-                    None => {
-                        builder.push_ruby(NodeId(id as u64), &container, value);
-                    }
-                },
-                Err(shodo::RubyError::Limit(error)) => return Err(IfcError::Limit(error)),
-                Err(_) => {}
-            }
+            push_segment(
+                builder,
+                id,
+                (&container, first_container.as_ref()),
+                (bases, levels),
+                self.limits,
+            )?;
         }
         for &(_, id) in anchors {
             self.anchor(builder, id);
@@ -1188,6 +1182,171 @@ impl Content<'_, '_> {
             builder.close_inline();
         }
         Ok(())
+    }
+
+    /// The ruby container nested in `segment` whose pairing the segment
+    /// extends, with its plan: the segment's one base is an anonymous box
+    /// around that container alone (white space that collapses at its edges
+    /// aside), and each of the segment's annotation levels holds one
+    /// annotation, which spans every base of the nested container (CSS Ruby
+    /// 1 §2.4, nested ruby).
+    ///
+    /// The nested container's segments become columns of one segment, so
+    /// that the outer annotations widen the columns they span and the inner
+    /// annotations stay aligned in them. Only nested containers whose
+    /// segments map onto columns one to one are paired this way: no white
+    /// space between segments or between the boxes of a level, no base
+    /// container or annotation container, and no more annotations in a level
+    /// than bases. The nested container's inline box must take no space and
+    /// keep its place, since the outer annotations sit inside it: no inline
+    /// margin, border or padding, and no relative offset. Any other nested
+    /// container stays one base of the outer segment.
+    fn nested_pairing(&self, segment: &Segment) -> Option<(usize, Plan)> {
+        let (doc, cascade) = (self.doc, self.cascade);
+        let [base] = segment.bases.as_slice() else {
+            return None;
+        };
+        if base.element.is_some()
+            || segment.levels.is_empty()
+            || segment
+                .levels
+                .iter()
+                .any(|level| level.annotations.len() != 1)
+        {
+            return None;
+        }
+        let mut content = base
+            .children
+            .iter()
+            .copied()
+            .filter(|&id| !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id))
+            // The base drops white space that collapses at its edges (CSS
+            // Ruby 1 §2.3), so formatting around the nested container is not
+            // content of the base.
+            .filter(|&id| {
+                !is_white_space_text(doc, id) || {
+                    let parent = doc.parent_of(id).unwrap_or(id);
+                    cascade.computed[parent].effective_white_space_collapse
+                        != WhiteSpaceCollapse::Collapse
+                }
+            });
+        let (Some(inner), None) = (content.next(), content.next()) else {
+            return None;
+        };
+        if doc.nodes[inner].kind() != NodeKind::Element
+            || doc.nodes[inner].display() != DisplayValue::Ruby
+        {
+            return None;
+        }
+        let cv = &cascade.computed[inner];
+        let flat = style::inline_edges(cv, inner, self.fonts).ok()? == Default::default()
+            && style::InlineRelativeInsets::of_box(cv, doc.nodes[inner].box_properties()).is_none();
+        if !flat {
+            return None;
+        }
+        let nested = plan(doc, cascade, inner)?;
+        let columns = nested.base_containers.is_empty()
+            && nested.segments.iter().all(|inner| {
+                inner.gap.is_empty()
+                    && !inner.bases.is_empty()
+                    && inner.bases.iter().all(|part| part.tail.is_empty())
+                    && inner.levels.iter().all(|level| {
+                        level.container.is_none()
+                            && level.annotations.len() <= inner.bases.len()
+                            && level.annotations.iter().all(|part| part.tail.is_empty())
+                    })
+            });
+        columns.then_some((inner, nested))
+    }
+
+    /// Push `segment`, whose one base is the nested ruby container `inner`
+    /// laid out as `plan` (see [`Self::nested_pairing`]), as one ruby: the
+    /// bases of `inner` are its columns, the annotation levels of `inner`
+    /// come first, closest to the bases, and the levels of `segment` follow,
+    /// each spanning all the columns. `outer` is the ruby container of
+    /// `segment`; `inner` keeps its inline box around the ruby, so the
+    /// annotation containers of `segment` are recorded in it. `text` names the segment's boxes that
+    /// have no element of their own.
+    fn paired_nested(
+        &mut self,
+        builder: &mut ParagraphBuilder,
+        outer: usize,
+        segment: &Segment,
+        (inner, plan): &(usize, Plan),
+        text: usize,
+        letter: Letter,
+    ) -> Result<(), IfcError> {
+        let inner = *inner;
+        self.sink.containers.source(inner, self.rtc_owner);
+        self.sink.containers.wrapper(inner);
+        let cv = &self.cascade.computed[inner];
+        let container = styled(self.doc, self.cascade, cv, inner, self.fonts)?;
+        let first_container = self.first_line_style(inner)?;
+        let (edges, edge_percents) = style::inline_edges(cv, inner, self.fonts)?;
+        self.record_element(inner);
+        self.open_inline(
+            builder,
+            inner,
+            (&container, first_container.as_ref()),
+            edges,
+            edge_percents,
+        );
+        let mut bases = Vec::new();
+        let mut inner_levels: Vec<Vec<shodo::RubyAnnotation>> = Vec::new();
+        for inner_segment in &plan.segments {
+            let start = bases.len();
+            for part in &inner_segment.bases {
+                let (node, content) = self.part(part, letter, text, self.rtc_owner)?;
+                bases.push(shodo::RubyBase {
+                    node,
+                    content,
+                    align: shodo::RubyAlign::SpaceAround,
+                });
+            }
+            for (index, level) in inner_segment.levels.iter().enumerate() {
+                if inner_levels.len() == index {
+                    inner_levels.push(Vec::new());
+                }
+                for (offset, part) in level.annotations.iter().enumerate() {
+                    let (node, content) = self.part(part, Letter::Annotation, text, None)?;
+                    self.sink.containers.root(node.0 as usize, None, true);
+                    inner_levels[index].push(shodo::RubyAnnotation {
+                        node,
+                        content,
+                        span: shodo::RubySpan::Columns(start + offset..start + offset + 1),
+                        visibility: visibility(self.cascade.computed[part.style_owner].visibility),
+                    });
+                }
+            }
+        }
+        // The anonymous annotation containers of `inner` inherit
+        // `ruby-position` from it (CSS Ruby 1 §4.1).
+        let style = shodo::RubyStyle {
+            position: position(self.cascade.computed[inner].ruby_position),
+            ..shodo::RubyStyle::default()
+        };
+        let mut levels: Vec<shodo::RubyLevel> = inner_levels
+            .into_iter()
+            .map(|annotations| shodo::RubyLevel { annotations, style })
+            .collect();
+        for level in &segment.levels {
+            let mut level = self.level(outer, level, &[], text, Some(inner))?;
+            for annotation in &mut level.annotations {
+                annotation.span = shodo::RubySpan::All;
+            }
+            levels.push(level);
+        }
+        // Each span is one column of a base or all of them, so only the
+        // caller's item budget can reject the segment.
+        let pushed = push_segment(
+            builder,
+            text,
+            (&container, first_container.as_ref()),
+            (bases, levels),
+            self.limits,
+        );
+        builder.close_inline();
+        pushed
     }
 
     /// `first`, an improperly contained annotation, and the annotations that
@@ -1328,19 +1487,22 @@ impl Content<'_, '_> {
             .unwrap_or(part.style_owner)
     }
 
+    /// The shodo level of the annotation level `level` of the ruby container
+    /// `ruby`, with a column of white space after each annotation that
+    /// `spaces` marks. `text` names its boxes that have no element of their
+    /// own, and `wrapper` is the inline box the level's segment is laid out
+    /// in, where an annotation container records its parent.
     fn level(
         &mut self,
         ruby: usize,
         level: &Level,
         spaces: &[bool],
         text: usize,
-        has_wrapper: bool,
+        wrapper: Option<usize>,
     ) -> Result<shodo::RubyLevel, IfcError> {
         if let Some(container) = level.container {
             self.record_element(container);
-            self.sink
-                .containers
-                .container(container, has_wrapper.then_some(ruby));
+            self.sink.containers.container(container, wrapper);
         }
         // `ruby-position` applies to annotation containers; an anonymous one
         // around `ruby-text` boxes inherits from the ruby container (CSS
@@ -1410,6 +1572,33 @@ fn intra_level_spaces(segment: &Segment) -> Vec<bool> {
         }
     }
     spaces
+}
+
+/// Push the ruby segment of `bases` and `levels`, named `id`, into the line
+/// with the style of its container, and the style that container has on the
+/// first line when a `::first-line` reaches it. A segment whose spans do not
+/// validate is dropped; one over the item budget fails the paragraph.
+fn push_segment(
+    builder: &mut ParagraphBuilder,
+    id: usize,
+    (container, first): (&InlineStyle, Option<&InlineStyle>),
+    (bases, levels): (Vec<shodo::RubyBase>, Vec<shodo::RubyLevel>),
+    limits: &Limits,
+) -> Result<(), IfcError> {
+    let value = match shodo::Ruby::with_limits(bases, levels, limits) {
+        Err(shodo::RubyError::Limit(error)) => return Err(IfcError::Limit(error)),
+        value => value.ok(),
+    };
+    let Some(value) = value else { return Ok(()) };
+    match first {
+        Some(first) => {
+            builder.push_ruby_with_first_line(NodeId(id as u64), container, first, value);
+        }
+        None => {
+            builder.push_ruby(NodeId(id as u64), container, value);
+        }
+    }
+    Ok(())
 }
 
 /// shodo's side for the `ruby-position` of an annotation level.
