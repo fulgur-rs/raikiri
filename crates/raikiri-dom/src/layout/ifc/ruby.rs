@@ -912,16 +912,7 @@ impl Content<'_, '_> {
                 continue;
             }
             if is_out_of_flow(self.doc, self.cascade, id) {
-                // An annotation's line places inline content only, so a
-                // float or a box that was block-level is set aside to the
-                // line of the bases.
-                let inline_level = box_kind(self.cascade, self.doc, id) != Some(IfcBoxKind::Float)
-                    && self.doc.nodes[id].display().is_inline_level();
-                if letter == Letter::Annotation && !inline_level {
-                    self.hoisted.push(id);
-                } else {
-                    self.anchor(builder, id);
-                }
+                self.anchor_in(builder, id, letter);
                 continue;
             }
             self.sink.containers.source(id, self.rtc_owner);
@@ -1146,7 +1137,7 @@ impl Content<'_, '_> {
         let mut anchors = out_of_flow.iter().peekable();
         for (index, segment) in segments.iter().enumerate() {
             while let Some(&(_, id)) = anchors.next_if(|&&(before, _)| before <= index) {
-                self.anchor(builder, id);
+                self.anchor_in(builder, id, letter);
             }
             self.push_nodes(builder, &segment.gap, (None, None), letter)?;
             // A segment names its boxes without an element of their own
@@ -1229,7 +1220,7 @@ impl Content<'_, '_> {
             self.anchor_hoisted(builder, letter);
         }
         for &(_, id) in anchors {
-            self.anchor(builder, id);
+            self.anchor_in(builder, id, letter);
         }
         if !root {
             builder.close_inline();
@@ -1414,6 +1405,20 @@ impl Content<'_, '_> {
         builder.close_inline();
         self.anchor_hoisted(builder, letter);
         pushed
+    }
+
+    /// Anchor the float or absolutely positioned box `id` in `builder`,
+    /// which takes content as `letter` says. An annotation's line places
+    /// inline content only, so a float or a box that was block-level is set
+    /// aside there, to the line of the bases.
+    fn anchor_in(&mut self, builder: &mut ParagraphBuilder, id: usize, letter: Letter) {
+        let inline_level = box_kind(self.cascade, self.doc, id) != Some(IfcBoxKind::Float)
+            && self.doc.nodes[id].display().is_inline_level();
+        if letter == Letter::Annotation && !inline_level {
+            self.hoisted.push(id);
+        } else {
+            self.anchor(builder, id);
+        }
     }
 
     /// Anchor the boxes set aside from annotation content, after the segment

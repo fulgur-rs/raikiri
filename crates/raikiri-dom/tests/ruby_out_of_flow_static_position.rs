@@ -180,6 +180,17 @@ fn float_in_an_annotation_is_laid_out_in_the_line_of_the_bases() {
                 height: 3px'></span>yy</rt></ruby>BBBB";
     let (.., width, height) = rect("", body);
     assert_eq!((width, height), (3.0, 3.0));
+    // The same for a float that a ruby nested in an annotation anchors
+    // before its first segment or between two of its segments.
+    let float = "<span id=x style='float: left; width: 3px; height: 3px'></span>";
+    for nested in [
+        format!("<ruby>{float}B<rt>b</rt></ruby>"),
+        format!("<ruby>B<rt>b</rt>{float}C<rt>c</rt></ruby>"),
+    ] {
+        let body = format!("<ruby>A<rt>{nested}</rt></ruby>BB");
+        let (.., width, height) = rect("", &body);
+        assert_eq!((width, height), (3.0, 3.0), "{body}");
+    }
     // The same in an annotation of a ruby nested in a base.
     let body = "<ruby><ruby>a<rt>x<span id=x style='float: left; width: 3px; height: 3px'>\
                 </span></rt>b<rt>y</rt></ruby><rt>zzzzzz</rt></ruby>BB";
