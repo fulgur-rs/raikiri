@@ -122,6 +122,19 @@ fn box_in_a_base_is_anchored_between_its_text() {
 }
 
 #[test]
+fn box_after_a_base_is_anchored_after_its_generated_content() {
+    let style = "<style>rb::after { content: 'ZZ' }</style>";
+    let cases = [
+        "<ruby><rb>AA</rb>{abs}<rt>x</rt></ruby>",
+        "<ruby><rb>AA</rb>{abs}<rb>BB</rb><rt>x</rt></ruby>",
+    ];
+    for body in cases {
+        let body = format!("{style}{body}");
+        assert_eq!(position("", &body), (48.0, 8.0), "{body}");
+    }
+}
+
+#[test]
 fn box_in_an_annotation_is_anchored_in_the_annotation_line() {
     let cases = [
         // "xx" over the middle of the 40px base: 8 + 10 + 10.

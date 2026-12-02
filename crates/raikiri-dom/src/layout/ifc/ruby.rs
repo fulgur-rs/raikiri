@@ -68,6 +68,10 @@ struct Part {
     /// White space between this box and the next one of its level: intra-
     /// level white space, which gets a column of its own (CSS Ruby 1 §2.3).
     tail: Vec<usize>,
+    /// Floats and absolutely positioned boxes after this box in the source,
+    /// before the next part: anchored at the end of its content, after its
+    /// `::after`.
+    anchors_after: Vec<usize>,
 }
 
 impl Part {
@@ -77,6 +81,7 @@ impl Part {
             style_owner,
             children,
             tail: Vec::new(),
+            anchors_after: Vec::new(),
         }
     }
 }
@@ -384,7 +389,7 @@ impl Planner<'_> {
         if let Some(previous) = self.current.bases.last_mut() {
             for id in between {
                 if is_out_of_flow(doc, cascade, id) {
-                    previous.children.push(id);
+                    previous.anchors_after.push(id);
                 } else if keep_space {
                     previous.tail.push(id);
                 }
@@ -1016,10 +1021,13 @@ impl Content<'_, '_> {
             self.push_generated(builder, element, PseudoElem::Before, letter)?;
         }
         self.push_nodes(builder, &part.children, ends, letter)?;
-        match part.element {
-            Some(element) => self.push_generated(builder, element, PseudoElem::After, letter),
-            None => Ok(()),
+        if let Some(element) = part.element {
+            self.push_generated(builder, element, PseudoElem::After, letter)?;
         }
+        for &id in &part.anchors_after {
+            self.anchor_in(builder, id, letter);
+        }
+        Ok(())
     }
 
     /// Push the `pseudo` of `element`, when it has content in the line. Its
