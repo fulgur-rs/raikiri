@@ -79,6 +79,10 @@ fi
 # Read the list first: the exit status of a process substitution is ignored,
 # and an empty list would turn into a confusing cargo error.
 crates="$(python3 "$SCRIPT_DIR/lib/public_api_lint.py" --repo-root "$REPO_ROOT" --list-semver-crates)"
+if [[ -z "$crates" ]]; then
+  echo "semver-checks: the crate list is empty (scripts/lib/public_api_lint.py --list-semver-crates)" >&2
+  exit 2
+fi
 
 # A crate that the base revision does not have has nothing to compare with
 # (a new crate, a rename): leave it out and say so.
@@ -96,6 +100,14 @@ if [[ ${#args[@]} -eq 0 ]]; then
 fi
 
 echo "semver-checks: comparing HEAD with ${merge_base:0:12} (merge base with $base)"
+# cargo-semver-checks builds each side in a placeholder crate of its own
+# (edition 2021, so resolver 2), without Cargo.lock: the dependencies resolve
+# afresh to their newest versions, even ones that need a newer rustc than the
+# pinned toolchain. The MSRV-aware resolver picks versions that the running
+# rustc can build instead, as a downstream user on this toolchain would get.
+# Set it outright, not as a default: a value from the caller's shell would
+# bring the failure back.
+export CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
 status=0
 # The version is the same on both sides, which the tool reads as "a major bump
 # is coming" and then skips every lint. `--release-type minor` makes it check
@@ -115,6 +127,7 @@ case "$status" in
     ;;
   *)
     echo "semver-checks: cargo-semver-checks failed (exit status $status)" >&2
+    echo "  Run a reproduction command it printed with CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback set, as this script does." >&2
     exit 2
     ;;
 esac
