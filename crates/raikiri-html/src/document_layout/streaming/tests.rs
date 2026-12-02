@@ -2239,7 +2239,7 @@ fn window_assembly_preserves_limits_in_the_requested_media_context() {
     let options = Default::default();
     let assemble = |context, limits: &RenderLimits| {
         let shell = crate::parse(html.as_bytes(), &options).unwrap();
-        assemble_resolved(&resources, &context, shell, &options, limits)
+        assemble_resolved(&resources, &context, shell, &options, limits, None)
     };
     let mut limits = RenderLimits::default();
     limits.max_dom_nodes = Some(1);

@@ -151,11 +151,29 @@ pub fn parse_html_with_limits<R: Read>(
 /// `line-height: normal` in them; `None` leaves the DOM without fonts, so it
 /// measures in the installed fonts its first layout takes.
 pub(crate) fn assemble_document(
+    uncascaded: UncascadedDocument,
+    options: &ParseOptions<'_>,
+    limits: &RenderLimits,
+    fonts: Option<shodo::font::FontCollection>,
+    border_width_device_scale: Option<f32>,
+) -> Result<HtmlDocument, RenderError> {
+    assemble_with_rules(
+        uncascaded,
+        options,
+        limits,
+        fonts,
+        border_width_device_scale,
+        None,
+    )
+}
+
+pub(crate) fn assemble_with_rules(
     mut uncascaded: UncascadedDocument,
     options: &ParseOptions<'_>,
     limits: &RenderLimits,
     fonts: Option<shodo::font::FontCollection>,
     border_width_device_scale: Option<f32>,
+    rules: Option<&raikiri_style::RuleTree>,
 ) -> Result<HtmlDocument, RenderError> {
     if let Some(limit) = limits.max_dom_nodes {
         let actual = uncascaded.dom.node_count() as u64;
@@ -172,7 +190,14 @@ pub(crate) fn assemble_document(
         uncascaded.dom.set_font_collection(fonts);
     }
     let effective_base_url = effective_document_base_url(&uncascaded, options.base_url.as_ref());
-    let rule_tree = build_rule_tree_with_limits(&uncascaded, &[], &limits.rule_tree_limits())?;
+    let owned;
+    let rule_tree = match rules {
+        Some(tree) => tree,
+        None => {
+            owned = build_rule_tree_with_limits(&uncascaded, &[], &limits.rule_tree_limits())?;
+            &owned
+        }
+    };
     let media_context = raikiri_style::MediaContext::default();
     let font_faces = rule_tree.font_faces_for(&media_context);
     let mut cascade_options = CascadeOptions::default();
@@ -180,7 +205,7 @@ pub(crate) fn assemble_document(
     cascade_options.border_width_device_scale = border_width_device_scale;
     let cascade = raikiri_style::cascade_with_options(
         &uncascaded.dom,
-        &rule_tree,
+        rule_tree,
         &media_context,
         &first_page_query(),
         &cascade_options,

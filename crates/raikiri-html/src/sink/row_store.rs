@@ -435,16 +435,24 @@ impl TableWindows {
         })
     }
 
+    pub(crate) fn measurement_rules(
+        &self,
+        registrations: &[crate::ConsumerPropertyRegistration],
+        limits: &raikiri_traits::RenderLimits,
+    ) -> Result<raikiri_style::RuleTree, raikiri_traits::RenderError> {
+        Ok(crate::cascade::build_rule_tree_with_limits(
+            &self.shell,
+            registrations,
+            &limits.rule_tree_limits(),
+        )?)
+    }
+
     pub(crate) fn permits_window_styles(
         &self,
         registrations: &[crate::ConsumerPropertyRegistration],
         limits: &raikiri_traits::RenderLimits,
     ) -> Result<(bool, bool), raikiri_traits::RenderError> {
-        let tree = crate::cascade::build_rule_tree_with_limits(
-            &self.shell,
-            registrations,
-            &limits.rule_tree_limits(),
-        )?;
+        let tree = self.measurement_rules(registrations, limits)?;
         let windows = tree.permits_table_window_styles();
         Ok((windows, windows && tree.permits_table_page_templates()))
     }

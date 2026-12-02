@@ -767,7 +767,13 @@ pub(crate) fn run_pipeline(
         defaults,
         config,
         inputs.resources,
-        inputs.consumer_properties,
+        || {
+            build_rule_tree_with_limits(
+                &doc.uncascaded,
+                inputs.consumer_properties,
+                &config.limits.rule_tree_limits(),
+            )
+        },
         |run| match run.execute(inputs) {
             Ok(output) => Ok(PipelineRun::Completed(Box::new(output))),
             Err(stop) => stop.into_run(),
@@ -781,7 +787,7 @@ pub(crate) fn measure_table_columns(
     defaults: PageDefaults,
     config: &LayoutConfig,
     resources: &RenderResources<'_>,
-    registrations: &[ConsumerPropertyRegistration],
+    rules: &RuleTree,
     table: usize,
 ) -> Result<(), RenderError> {
     with_prepared_run(
@@ -789,7 +795,7 @@ pub(crate) fn measure_table_columns(
         defaults,
         config,
         Some(resources),
-        registrations,
+        || Ok(rules),
         |run| {
             let first = run.first_page(None)?;
             raikiri_dom::layout::measure_window_columns(
@@ -804,12 +810,12 @@ pub(crate) fn measure_table_columns(
     .ok_or(RenderError::Layout(raikiri_traits::LayoutError::Aborted))
 }
 
-fn with_prepared_run<T>(
+fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     doc: &HtmlDocument,
     defaults: PageDefaults,
     config: &LayoutConfig,
     resource_input: Option<&RenderResources<'_>>,
-    registrations: &[ConsumerPropertyRegistration],
+    rules: impl FnOnce() -> Result<R, raikiri_style::CascadeError>,
     execute: impl FnOnce(&Run<'_, '_>) -> Result<T, RenderError>,
 ) -> Result<Option<T>, RenderError> {
     let media_context = &config.media_context;
@@ -867,11 +873,8 @@ fn with_prepared_run<T>(
 
     // Every cascade of this run reads the same parsed document, stylesheets,
     // consumer registrations, and media context, so the rule tree is built once.
-    let tree = build_rule_tree_with_limits(
-        &doc.uncascaded,
-        registrations,
-        &config.limits.rule_tree_limits(),
-    )?;
+    let rules = rules()?;
+    let tree = rules.borrow();
 
     // The parse-time font registry is cached for the default environment.
     // Other layout environments must select faces using their own dimensions,
@@ -891,7 +894,7 @@ fn with_prepared_run<T>(
         font_loader: &font_loader,
         font_faces,
         base_url,
-        tree: &tree,
+        tree,
         signal: signal.as_ref(),
         is_aborted: &is_aborted,
         page_control: &page_control,
