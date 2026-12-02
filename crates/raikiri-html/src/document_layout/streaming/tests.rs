@@ -2269,20 +2269,27 @@ fn shared_window_rules_apply_media_specific_cascade_limits() {
         "<style>@media screen {{{}}}</style><table><tr><td>x</table>",
         "td {color:blue}".repeat(128)
     );
-    let resources = RenderResources::new();
-    let options = Default::default();
     let mut limits = RenderLimits::default();
     limits.max_cascade_candidates_per_element = Some(64);
-    let shell = crate::parse(html.as_bytes(), &options).unwrap();
-    let rules = build_rule_tree_with_limits(&shell, &[], &limits.rule_tree_limits()).unwrap();
+    let resources = RenderResources::new().render_limits(limits);
+    let mut input = crate::sink::row_store::TableInput::new(&resources.parse_limits()).unwrap();
+    input.feed(html.as_bytes()).unwrap();
+    let mut windows = input
+        .finish_windows(&Default::default())
+        .unwrap()
+        .0
+        .unwrap();
+    let config = LayoutConfig::builder()
+        .media_context(raikiri_style::MediaContext::screen())
+        .build();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut record);
     assert!(matches!(
-        assemble_resolved(
-            &resources,
-            &raikiri_style::MediaContext::screen(),
-            shell,
-            &options,
-            &limits,
-            Some(&rules)
+        stream_table_windows(
+            &stream.settings,
+            &mut windows,
+            std::num::NonZeroUsize::MIN,
+            &mut stream.sink
         ),
         Err(RenderError::LimitExceeded {
             kind: LimitKind::CascadeCandidatesPerElement,
