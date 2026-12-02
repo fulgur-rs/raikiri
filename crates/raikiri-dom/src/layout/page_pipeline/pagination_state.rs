@@ -1525,6 +1525,13 @@ impl PaginationState {
         if let Some(owner) = candidate.context.leading_inline_line() {
             return self.place_leading_atomic_line(document, env, candidate, entry, owner);
         }
+        if let Some(line) = candidate.context.unplaced_line_after_block()
+            && document.nodes[candidate.node_id]
+                .display()
+                .is_inline_level()
+        {
+            return self.place_cell_line_after_block(document, env, candidate, entry, line);
+        }
         let FlowEnv {
             cascade,
             page_origins,
@@ -1554,7 +1561,17 @@ impl PaginationState {
                 &mut position,
             );
         }
-        let grown = self.move_first_grid_row(document, env, candidate, entry, position.effective_y);
+        let across_copies = self.grow_cell_box_across_copies(
+            document,
+            env,
+            candidate,
+            entry,
+            (&page_break, &position),
+        );
+        let across_copies = across_copies?;
+        let grown = self
+            .move_first_grid_row(document, env, candidate, entry, position.effective_y)
+            .or(across_copies);
         let BoxPosition {
             mut effective_y,
             starts_after_forced_break,
@@ -1736,7 +1753,7 @@ impl PaginationState {
                         || is_floating_box_for_pagination(document, env.cascade, node_id),
                 },
             );
-            return self.break_before_line_after_block(document, env, candidate, entry, line);
+            return self.break_before_line_after_block(document, env, candidate, entry, line, None);
         }
         // A paragraph in a table cell moves down inside the cell whole (see
         // `AvoidedBreaks::measure`), and no break comes between its edges and
@@ -1890,6 +1907,11 @@ impl PaginationState {
     /// the paragraph right after it, runs past the page end moves to the top
     /// of the next page, and the block stays. Chromium does both. Returns the
     /// paragraph with its height after the move, when the line moved.
+    /// `cell_copies` holds, for the paragraph of a table cell, the block sizes
+    /// of the copies of its table's repeated header and footer groups: the
+    /// page ends for the line where the footer's copy starts, and the line
+    /// goes below the header's copy on the next page. The cell's row grows to
+    /// hold the line wherever the cell ends.
     fn break_before_line_after_block(
         &mut self,
         document: &mut LayoutSession<'_>,
@@ -1897,18 +1919,10 @@ impl PaginationState {
         candidate: &PageCandidate,
         entry: &CandidateEntry,
         line: super::UnplacedBlockLine,
+        cell_copies: Option<(f32, f32)>,
     ) -> Result<Option<PageCandidate>, Halt> {
+        let (head, foot) = cell_copies.unwrap_or((0.0, 0.0));
         let node_id = candidate.node_id;
-        // The break forced after the block moves the line instead, with the
-        // float between them that it lies beside.
-        if super::block_above_line(document, node_id, line.line()).is_some_and(|block| {
-            super::page_edge_constraint(document, env.cascade, block, false).0
-                && super::float_after(document, env.cascade, node_id, block).is_none_or(|float| {
-                    line_beside_float(document, env, node_id, line.line(), float)
-                })
-        }) {
-            return Ok(None);
-        }
         let owner = super::leading_inline::LeadingInlineLine {
             root: node_id,
             line: line.line(),
@@ -1919,6 +1933,41 @@ impl PaginationState {
         let page_origins = env.page_origins;
         let page = page_origins.page_index_for_y(flow_top + 0.001);
         let page_start = page_origins.origin(page);
+        // A page that the row of the cell goes on to opens with the copy of
+        // its table's repeated header, below which the line starts the page.
+        let row_continues = |page_start: f32| {
+            cell_copies.is_some()
+                && cell_row(document, node_id)
+                    .is_some_and(|row| current_abs_y(document, row) < page_start - 0.001)
+        };
+        let content_start = page_start + if row_continues(page_start) { head } else { 0.0 };
+        // The break forced after the block moves the line instead, with the
+        // float between them that it lies beside. In a table cell, which no
+        // candidate of its own breaks for, the line itself starts the next
+        // page.
+        if super::block_above_line(document, node_id, line.line()).is_some_and(|block| {
+            super::page_edge_constraint(document, env.cascade, block, false).0
+                && super::float_after(document, env.cascade, node_id, block).is_none_or(|float| {
+                    line_beside_float(document, env, node_id, line.line(), float)
+                })
+        }) {
+            if cell_copies.is_none() || flow_top <= content_start + 0.001 {
+                return Ok(None);
+            }
+            let next = page.saturating_add(1);
+            reach_page(env.control, next)?;
+            self.move_delegated_line(
+                document,
+                env,
+                (entry.page_before_candidate, next),
+                owner,
+                page_origins.origin(next) + head - flow_top,
+                None,
+            );
+            let mut grown = candidate.clone();
+            grown.height = document.nodes[node_id].layout.size.height;
+            return Ok(Some(grown));
+        }
         // The first page edge in the margin cuts it, however many pages the
         // rest of it would fill.
         let truncated_page =
@@ -1926,34 +1975,44 @@ impl PaginationState {
                 |gap| first_edge_in_margin_above(page_origins, flow_top - gap, flow_top, page),
             );
         let (shift, target) = if let Some(edge) = truncated_page {
-            (page_origins.origin(edge) - flow_top, edge)
+            let start = page_origins.origin(edge);
+            (
+                start + if row_continues(start) { head } else { 0.0 } - flow_top,
+                edge,
+            )
         } else {
             let next = page.saturating_add(1);
             let height = document.nodes[node_id].layout.size.height;
             // The padding and border of the boxes that the paragraph ends
-            // follow the line too.
-            let extent = if super::unplaced_line_ends_content(document, node_id, line, height) {
+            // follow the line too. Those of a table cell do not: its row
+            // breaks below the line, and the cell's height, which its row
+            // may have grown, does not bound the line.
+            let extent = if cell_copies.is_some() {
+                line.end
+            } else if super::unplaced_line_ends_content(document, node_id, line, height) {
                 height.max(line.end_within(height) + candidate.context.lines_closing_edges())
             } else {
                 line.end_within(height)
             };
             let end = flow_top - line.start + extent;
+            let page_end = page_origins.origin(next) - foot;
             // A line that overflows a box which ends on the page stays, as
             // no break falls inside that box. The edges of the boxes around
             // the paragraph count as its own here.
-            if flow_top <= page_start + 0.001
-                || end <= page_origins.origin(next) + 0.001
-                || !runs_past_page_end(
-                    document,
-                    env.cascade,
-                    env.body_id,
-                    node_id,
-                    page_origins.origin(next) - (extent - height).max(0.0),
-                )
+            if flow_top <= content_start + 0.001
+                || end <= page_end + 0.001
+                || cell_copies.is_none()
+                    && !runs_past_page_end(
+                        document,
+                        env.cascade,
+                        env.body_id,
+                        node_id,
+                        page_end - (extent - height).max(0.0),
+                    )
             {
                 return Ok(None);
             }
-            (page_origins.origin(next) - flow_top, next)
+            (page_origins.origin(next) + head - flow_top, next)
         };
         reach_page(env.control, target)?;
         self.move_delegated_line(
@@ -1981,6 +2040,99 @@ impl PaginationState {
         let mut grown = candidate.clone();
         grown.height = document.nodes[node_id].layout.size.height;
         Ok(Some(grown))
+    }
+
+    /// Breaks the page between a block child of the paragraph of a table cell
+    /// and the single unplaced `line` below it, for `candidate`, the first
+    /// atomic inline on that line (see `cell_line_after_block`), as
+    /// [`Self::break_before_line_after_block`] does for a block's paragraph:
+    /// the line moves down to the next page inside the cell, the cell's row
+    /// grows to hold it, and the copies of the table's repeated groups go
+    /// around the break.
+    fn place_cell_line_after_block(
+        &mut self,
+        document: &mut LayoutSession<'_>,
+        env: &FlowEnv<'_>,
+        candidate: &PageCandidate,
+        entry: &CandidateEntry,
+        line: super::UnplacedBlockLine,
+    ) -> Result<(), Halt> {
+        let node_id = candidate.node_id;
+        let cell = document
+            .layout_ancestors(node_id)
+            .find(|&parent| document.nodes[parent].is_ifc_root());
+        let moved = cell.map(|cell| {
+            self.move_cell_line_after_block(document, env, candidate, entry, line, cell)
+        });
+        moved.transpose()?;
+        // A break forced after the block above the line is taken before it.
+        if self.pending_break.applies_to(document, node_id) {
+            self.pending_break.take(document, node_id);
+        }
+        self.saw_child = true;
+        self.finish_box(document, env, candidate, current_abs_y(document, node_id))
+    }
+
+    /// Moves the `line` of the table cell `cell` that `candidate` stands for
+    /// down (see [`Self::place_cell_line_after_block`]).
+    fn move_cell_line_after_block(
+        &mut self,
+        document: &mut LayoutSession<'_>,
+        env: &FlowEnv<'_>,
+        candidate: &PageCandidate,
+        entry: &CandidateEntry,
+        line: super::UnplacedBlockLine,
+        cell: usize,
+    ) -> Result<(), Halt> {
+        let row_growth = row_growth_holder(document, cell)
+            .map(|holder| (holder, self.subtree_shifts.row_growth(holder)));
+        let owner = super::leading_inline::LeadingInlineLine {
+            root: cell,
+            line: line.line(),
+        };
+        let before = super::leading_inline::bounds(document, owner).0;
+        let cell_candidate = PageCandidate {
+            node_id: cell,
+            height: document.nodes[cell].layout.size.height,
+            ..candidate.clone()
+        };
+        let copies = Some(self.cell_page_insets(document, cell));
+        let moved =
+            self.break_before_line_after_block(document, env, &cell_candidate, entry, line, copies);
+        if moved?.is_none() {
+            return Ok(());
+        }
+        let after = super::leading_inline::bounds(document, owner).0;
+        let relative = accumulated_relative_offset_y(document, env.cascade, env.body_id, cell);
+        let page = env.page_origins.page_index_for_y(after - relative + 0.001);
+        self.current_page = self.current_page.max(page);
+        self.note_cell_line_move(
+            document,
+            env.page_origins,
+            cell,
+            (after - before, page),
+            row_growth,
+        );
+        Ok(())
+    }
+
+    /// Places the copies of the repeated groups of the table around the
+    /// break that lines of the cell `cell` moved by `shift` down to `page`
+    /// take, and moves the end of its row down with the growth that its
+    /// growth holder had as `growth` before the move.
+    fn note_cell_line_move(
+        &mut self,
+        document: &LayoutSession<'_>,
+        origins: &PageOrigins,
+        cell: usize,
+        (shift, page): (f32, u32),
+        growth: Option<((usize, usize), f32)>,
+    ) -> Option<()> {
+        let row = cell_row(document, cell)?;
+        let (holder, before) = growth?;
+        self.place_line_move_copies(origins, row, shift, page);
+        self.grow_last_row_by(document, origins, (row, cell), holder, before);
+        Some(())
     }
 
     /// Moves the line `owner` and the lines after it down by `shift` to
@@ -7120,6 +7272,110 @@ impl PaginationState {
         if let Some((holder, before)) = growth {
             self.grow_last_row_by(document, env.page_origins, (row, node_id), holder, before);
         }
+    }
+
+    /// Grows the box `candidate` in a table cell by the room that the copies
+    /// of its table's repeated groups take where the page breaks inside it:
+    /// the cell's content breaks where the copy of the footer starts, above
+    /// the page end, and goes on below the copy of the header on the next
+    /// page (CSS 2.1 section 17.2, Chromium). Only a box with no content of
+    /// its own grows (see `holds_no_content`): the break falls in its own
+    /// block size, so the part below the break takes the room of the copies,
+    /// and the flow after the box in the cell follows. Its row grows to hold
+    /// it. The boxes and lines of any other box break on their own. Returns
+    /// the box with its grown height, when it grew.
+    fn grow_cell_box_across_copies(
+        &mut self,
+        document: &mut LayoutSession<'_>,
+        env: &FlowEnv<'_>,
+        candidate: &PageCandidate,
+        entry: &CandidateEntry,
+        (page_break, position): (&BoxBreak, &BoxPosition),
+    ) -> Result<Option<PageCandidate>, Halt> {
+        let node_id = candidate.node_id;
+        if candidate.context.is_float_descendant()
+            || candidate.context.is_out_of_flow_descendant()
+            || candidate.context.is_table_row()
+            || !is_block_flow_box(document, env.cascade, candidate)
+            || page_break.overflow.unbreakable
+            || super::box_is_unbreakable(
+                document,
+                env.cascade,
+                node_id,
+                document.context.pagination_on_transposed_axes,
+            )
+            || !super::holds_no_content(document, node_id)
+            || !super::moves_reach_cell_row(document, node_id)
+        {
+            return Ok(None);
+        }
+        let Some(row) = cell_row(document, node_id) else {
+            return Ok(None);
+        };
+        let (head, foot) = (
+            self.table_headers.repeated_height_before(row),
+            self.table_headers.footer_copy_height(row),
+        );
+        if head + foot <= 0.001 {
+            return Ok(None);
+        }
+        let origins = env.page_origins;
+        let top = position.effective_y - page_break.relative_offset;
+        // Where the content of the other cells of the row ends, in the same
+        // coordinates as `top`.
+        let beside_end =
+            super::beside_cells_content_end(document, env.cascade, env.body_id, node_id)
+                .map(|end| top + (end - current_abs_y(document, node_id)));
+        let mut bottom = top + document.nodes[node_id].layout.size.height;
+        let mut page = origins.page_index_for_y(top + 0.001);
+        let mut grown = 0.0;
+        loop {
+            let next = page.saturating_add(1);
+            let cut = origins.origin(next) - foot;
+            // Chromium leaves the box whole when a cell beside it breaks
+            // past where the copy of the footer starts, too.
+            // Copies that fill the next page leave no room for the box there.
+            let gap = foot + head;
+            if top >= cut - 0.001
+                || bottom <= cut + 0.001
+                || beside_end.is_some_and(|end| end > cut + 0.001)
+                || gap >= origins.step_at(next) - 0.001
+            {
+                break;
+            }
+            bottom += gap;
+            grown += gap;
+            reach_page(env.control, next)?;
+            self.place_line_move_copies(origins, row, gap, next);
+            page = next;
+        }
+        if grown <= 0.001 {
+            return Ok(None);
+        }
+        let growth = row_growth_holder(document, node_id)
+            .map(|holder| (holder, self.subtree_shifts.row_growth(holder)));
+        let old_height = document.nodes[node_id].layout.size.height;
+        document.nodes[node_id].layout.size.height += grown;
+        document.mark_pagination_extent_dirty(node_id);
+        // The lines and boxes after the box in a paragraph that lays it out
+        // among its lines follow its end.
+        super::follow_grown_ifc_block(document, node_id, old_height, grown);
+        super::shift_block_flow_after(
+            document,
+            env.cascade,
+            node_id,
+            env.body_id,
+            grown,
+            &mut self.subtree_shifts,
+            entry.page_before_candidate,
+        );
+        self.flow_shift += grown;
+        if let Some((holder, before)) = growth {
+            self.grow_last_row_by(document, origins, (row, node_id), holder, before);
+        }
+        let mut grown = candidate.clone();
+        grown.height = document.nodes[node_id].layout.size.height;
+        Ok(Some(grown))
     }
 
     /// Moves `moved_box`, which holds the paragraph `block_id` of a table

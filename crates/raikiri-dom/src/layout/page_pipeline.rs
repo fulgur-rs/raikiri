@@ -9980,6 +9980,24 @@ fn follow_moved_ifc_block(document: &mut Document, node_id: usize, delta: f32) -
     follow_ifc_block(document, root, node_id, old_top, old_bottom, delta)
 }
 
+/// A block child of a paragraph laid out by the inline engine grew by
+/// `delta` from `old_height` where it is: the lines and boxes of the
+/// paragraph after it follow its end, as after a moved block (see
+/// [`follow_moved_ifc_block`]).
+fn follow_grown_ifc_block(
+    document: &mut Document,
+    node_id: usize,
+    old_height: f32,
+    delta: f32,
+) -> Option<()> {
+    let root = document
+        .anonymous_cell_of(node_id)
+        .or_else(|| document.layout_parent_of(node_id))?;
+    let top = document.pagination_local_y(node_id);
+    follow_ifc_block(document, root, node_id, top, top + old_height, delta);
+    Some(())
+}
+
 /// The content after `block`, a block child of the paragraph `root` that
 /// spanned `old_top..old_bottom`, moves down by a finite, nonzero
 /// `delta`: the lines after
@@ -12912,6 +12930,51 @@ fn unplaced_line_after_block(
     paragraph_unplaced_line(document, cascade, node_id).filter(|line| line.after_block)
 }
 
+/// The single unplaced line below a block child of the paragraph of a table
+/// cell (see [`unplaced_line_after_block`]) when `node_id` is the first atomic
+/// inline on it. The cell is no candidate of its own, so that box takes the
+/// break before the line for it (see
+/// `PaginationState::place_cell_line_after_block`), and the cell's row grows
+/// to hold the moved line.
+fn cell_line_after_block(
+    document: &super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    node_id: usize,
+) -> Option<UnplacedBlockLine> {
+    let display = document.nodes[node_id].display();
+    if !(display.is_atomic_inline_level()
+        || display.is_inline_level() && is_replaced_for_pagination(document, node_id))
+    {
+        return None;
+    }
+    let root = document
+        .layout_ancestors(node_id)
+        .find(|&parent| document.nodes[parent].is_ifc_root())?;
+    // A cell that holds columns does not grow with its content (see
+    // `growing_cell`).
+    if document.nodes[root].display() != DisplayValue::TableCell
+        || document.nodes[root].multicol.is_some()
+    {
+        return None;
+    }
+    let line = unplaced_line_after_block(document, cascade, root)?;
+    let first = document
+        .ifc_layout_node(root)?
+        .ifc
+        .as_ref()?
+        .lines
+        .as_ref()?
+        .lines
+        .get(line.line())?
+        .fragments()
+        .find(|fragment| matches!(fragment, shodo::Fragment::Atomic(_)));
+    // A box in an orthogonal flow on the line breaks across the page end
+    // inside the cell instead, as Chromium splits it.
+    (matches!(first, Some(shodo::Fragment::Atomic(atomic)) if usize::try_from(atomic.node.0) == Ok(node_id))
+        && !super::page::establishes_orthogonal_flow(document, cascade, node_id))
+    .then_some(line)
+}
+
 /// The single unplaced line of the in-flow block `node_id`, whatever comes
 /// above it (see [`unplaced_line`] and [`unplaced_line_after_block`]).
 fn paragraph_unplaced_line(
@@ -13146,6 +13209,78 @@ fn unplaced_line_piece(
     let height = document.nodes[node_id].layout.size.height;
     unplaced_line(document, cascade, node_id)
         .map(|line| (line, unplaced_line_extent(document, node_id, line, height)))
+}
+
+/// Whether the block `node_id` holds no content at all: no box, and no line
+/// or text besides white space. A page break inside such a box cuts its own
+/// block size alone.
+fn holds_no_content(document: &Document, node_id: usize) -> bool {
+    let node = &document.nodes[node_id];
+    !node.is_ifc_root()
+        && node.children.iter().all(|&child| {
+            matches!(
+                &document.nodes[child].data,
+                crate::node::NodeData::Text(text) if text.text_content.trim().is_empty()
+            )
+        })
+}
+
+/// Whether the empty block `node_id` (see [`holds_no_content`]) lies in the
+/// block flow of a table cell whose table has a header or footer group, whose
+/// copies may take room where the page breaks inside the block (see
+/// `PaginationState::grow_cell_box_across_copies`).
+fn empty_box_in_repeating_table(
+    document: &super::context::LayoutSession<'_>,
+    node_id: usize,
+) -> bool {
+    holds_no_content(document, node_id)
+        && document.nodes[node_id].layout.size.height > 0.0
+        && moves_reach_cell_row(document, node_id)
+        && document
+            .ancestors(node_id)
+            .find(|&id| {
+                matches!(
+                    document.nodes[id].display(),
+                    DisplayValue::Table | DisplayValue::InlineTable
+                )
+            })
+            .is_some_and(|table| {
+                document.nodes[table].children.iter().any(|&group| {
+                    matches!(
+                        document.nodes[group].display(),
+                        DisplayValue::TableHeaderGroup | DisplayValue::TableFooterGroup
+                    )
+                })
+            })
+}
+
+/// Where the in-flow content of the other cells of the row of the table cell
+/// around `node_id` ends, as a position in the coordinates of
+/// [`current_abs_y`], at the lowest. `None` when the cell has no row or the
+/// row no other cell.
+fn beside_cells_content_end(
+    document: &super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    body_id: usize,
+    node_id: usize,
+) -> Option<f32> {
+    let cell = document
+        .ancestors(node_id)
+        .find(|&id| document.nodes[id].display() == DisplayValue::TableCell)?;
+    let row = document
+        .parent_of(cell)
+        .filter(|&row| document.nodes[row].display() == DisplayValue::TableRow)?;
+    document.nodes[row]
+        .children
+        .iter()
+        .copied()
+        .filter(|&other| {
+            other != cell && document.nodes[other].display() == DisplayValue::TableCell
+        })
+        .map(|other| {
+            current_abs_y(document, other) + flow_content_end(document, cascade, body_id, other)
+        })
+        .reduce(f32::max)
 }
 
 /// Whether the flex or grid item `candidate`, placed as `fit` says, moves to
@@ -17412,6 +17547,19 @@ pub(super) fn cell_flow_inline(
         .copied()
         .find(|&child| document.nodes[child].in_ifc_subtree())
         .filter(|&inline| moves_reach_cell_row(document, inline))
+        // A cell whose own lines hold atomic inlines alone among its block
+        // children starts the walk from one of those blocks, which its lines
+        // lay out (see `cell_line_after_block`).
+        .or_else(|| {
+            (block == cell)
+                .then(|| {
+                    node.children
+                        .iter()
+                        .copied()
+                        .find(|&child| lines_hold_block(document, cell, child))
+                })
+                .flatten()
+        })
 }
 
 /// Where block `block_id` now sits in the flow, given that its text at raw
