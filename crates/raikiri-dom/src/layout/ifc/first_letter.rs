@@ -142,6 +142,16 @@ impl FirstLetter {
             })
     }
 
+    /// Run `push` with the letter held back: content it pushes, such as an
+    /// annotation's, never holds the paragraph's first letter, and the letter
+    /// stays pending for the content after it.
+    pub(crate) fn hold<R>(&mut self, push: impl FnOnce(&mut Self) -> R) -> R {
+        let pending = std::mem::replace(&mut self.pending, false);
+        let result = push(self);
+        self.pending = pending;
+        result
+    }
+
     pub(crate) fn stop(&mut self) {
         self.pending = false;
         self.continuation.clear();

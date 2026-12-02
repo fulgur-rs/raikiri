@@ -354,7 +354,7 @@ pub(super) fn push_relative_offset(
 
 /// The images of `::before` and `::after` content of a paragraph: atomic
 /// inlines of a prepared size (CSS Content 3 §2.2).
-struct GeneratedImages {
+pub(super) struct GeneratedImages {
     atomics: Vec<(NodeId, shodo::AtomicSize)>,
     writing_mode: WritingMode,
     /// Paint offsets of the relatively positioned `::before` and `::after`
@@ -400,7 +400,7 @@ fn image_atomic_size(
 /// height and edges. Floated and out-of-flow pseudo-elements are not part of
 /// the paragraph; the painter draws them as overlays.
 #[allow(clippy::too_many_arguments)]
-fn push_generated(
+pub(super) fn push_generated(
     builder: &mut ParagraphBuilder,
     doc: &Document,
     cascade: &CascadeResult,
@@ -1399,13 +1399,22 @@ fn project_children_builder_as(
         )?;
         None
     };
+    // A ruby container that lays out its own content (a flex item, an
+    // absolutely positioned ruby, or a floated `block ruby`) keeps its ruby
+    // layout. Its plan holds its own inline `::before` and `::after` as
+    // base-level content.
+    let root_plan = if anonymous_children.is_none() && root_node.display().is_ruby_container() {
+        super::ruby::plan(doc, cascade, root)
+    } else {
+        None
+    };
     // The rendered legend of a fieldset comes before the `::before` of the
     // fieldset, which is part of the content below the legend.
     let legend = anonymous_children
         .is_none()
         .then(|| paragraph_legend(cascade, doc, root))
         .flatten();
-    if anonymous_children.is_none() && legend.is_none() {
+    if anonymous_children.is_none() && legend.is_none() && root_plan.is_none() {
         push_generated(
             &mut builder,
             doc,
@@ -1420,14 +1429,6 @@ fn project_children_builder_as(
         )?;
     }
 
-    // A ruby container that lays out its own content (a flex item, an
-    // absolutely positioned ruby, or a floated `block ruby`) keeps its ruby
-    // layout.
-    let root_plan = if anonymous_children.is_none() && root_node.display().is_ruby_container() {
-        super::ruby::plan(doc, cascade, root)
-    } else {
-        None
-    };
     if let Some(plan) = &root_plan {
         super::ruby::push(
             &mut builder,
@@ -1445,6 +1446,7 @@ fn project_children_builder_as(
                 percent_insets: &mut percent_insets,
                 first_letter: &mut first_letter,
                 counters,
+                images: &mut generated_images,
                 rtl: root_cv.direction == Direction::Rtl,
             },
             true,
@@ -1748,6 +1750,7 @@ fn project_children_builder_as(
                             percent_insets: &mut percent_insets,
                             first_letter: &mut first_letter,
                             counters,
+                            images: &mut generated_images,
                             rtl: root_cv.direction == Direction::Rtl,
                         },
                         false,
@@ -1854,7 +1857,7 @@ fn project_children_builder_as(
             return Err(IfcError::Limit(error));
         }
     }
-    if anonymous_children.is_none() {
+    if anonymous_children.is_none() && root_plan.is_none() {
         push_generated(
             &mut builder,
             doc,
