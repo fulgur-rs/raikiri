@@ -1271,7 +1271,11 @@ impl Content<'_, '_> {
         // A float or absolutely positioned box beside the nested container
         // is anchored in the content of the base, which pairing does not lay
         // out.
-        if base.children.iter().any(|&id| is_out_of_flow(doc, cascade, id)) {
+        if base
+            .children
+            .iter()
+            .any(|&id| is_out_of_flow(doc, cascade, id))
+        {
             return None;
         }
         let mut content = base

@@ -97,10 +97,23 @@ fn box_in_a_base_is_anchored_between_its_text() {
             "<ruby><rbc><rb>AA</rb>Q{abs}Q</rbc><rtc><rt>xxxx</rt></rtc></ruby>",
             38.0,
         ),
-        // In a ruby nested in a base, between the nested bases.
+        // In a ruby nested in a base, between the nested bases, whether the
+        // outer annotation pairs with the nested bases or not.
         (
             "<ruby><rb><ruby>a<rt>x</rt>b{abs}c<rt>y</rt></ruby></rb><rt>zzzzzz</rt></ruby>",
             28.0,
+        ),
+        (
+            "<ruby><ruby>a<rt>x</rt>b{abs}c<rt>y</rt></ruby><rt>zzzzzz</rt></ruby>",
+            28.0,
+        ),
+        (
+            "<ruby><ruby>a<rt>x</rt>{abs}b<rt>y</rt></ruby><rt>zzzzzz</rt></ruby>",
+            23.0,
+        ),
+        (
+            "<ruby><ruby>a<rt>x</rt>b<rt>y</rt></ruby>{abs}<rt>zzzzzz</rt></ruby>",
+            38.0,
         ),
     ];
     for (body, x) in cases {
@@ -158,6 +171,11 @@ fn float_in_an_annotation_is_laid_out_in_the_line_of_the_bases() {
     // aside to the base-level line and keeps its size there.
     let body = "<ruby><rb>AAAA</rb><rt>xx<span id=x style='float: left; width: 3px; \
                 height: 3px'></span>yy</rt></ruby>BBBB";
+    let (.., width, height) = rect("", body);
+    assert_eq!((width, height), (3.0, 3.0));
+    // The same in an annotation of a ruby nested in a base.
+    let body = "<ruby><ruby>a<rt>x<span id=x style='float: left; width: 3px; height: 3px'>\
+                </span></rt>b<rt>y</rt></ruby><rt>zzzzzz</rt></ruby>BB";
     let (.., width, height) = rect("", body);
     assert_eq!((width, height), (3.0, 3.0));
 }
