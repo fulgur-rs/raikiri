@@ -1745,6 +1745,7 @@ fn run_boxes_segment(
                     bottom,
                     end: (block.next_y + block.pending.resolve()).max(bottom),
                     first_baseline: block.first_baseline,
+                    last_baseline: block.last_baseline,
                     start: y,
                 });
                 (y, pending) = (block.next_y, block.pending);
@@ -2015,6 +2016,20 @@ fn offset_boxes_inside_relative_inlines(tree: &mut LayoutSession<'_>, idx: usize
             tree.set_unrounded_layout(NodeId::from(b.node), &layout);
         }
     }
+}
+
+/// How far the relatively positioned inline elements of the paragraph rooted
+/// at `idx`, whose inline content is `root`, move the box `node` down: the block offset that
+/// `offset_boxes_inside_relative_inlines` added to its location, which only
+/// paints it elsewhere.
+pub(crate) fn relative_inline_offset_y(
+    tree: &LayoutSession<'_>,
+    idx: usize,
+    root: &IfcRoot,
+    node: usize,
+) -> f32 {
+    let owner = tree.ifc_source_owner(idx);
+    relative_offset_of(tree, idx, owner, |id| root.relative_offset(id), node).1
 }
 
 /// The offsets of the relatively positioned inline elements that contain
@@ -3172,6 +3187,8 @@ struct BlockChild {
     /// The first baseline of the block, from the content-box top of the root,
     /// when it has one and the root lays out horizontal lines.
     first_baseline: Option<f32>,
+    /// Its last baseline, measured like `first_baseline`.
+    last_baseline: Option<f32>,
     marker_leading: f32,
 }
 
@@ -3189,6 +3206,7 @@ impl BlockChild {
             top_margin: None,
             collapses_through: true,
             first_baseline: None,
+            last_baseline: None,
             marker_leading: 0.0,
         }
     }
@@ -3230,6 +3248,7 @@ fn legend_block_child(
         top_margin: None,
         collapses_through: false,
         first_baseline: None,
+        last_baseline: None,
         marker_leading: 0.0,
     }
 }
@@ -3514,6 +3533,10 @@ fn layout_block_child(
         }),
         collapses_through: !has_clearance && output.margins_can_collapse_through,
         first_baseline: output.baselines.first.map(|baseline| top + baseline),
+        last_baseline: output
+            .baselines
+            .last_or_first()
+            .map(|baseline| top + baseline),
         marker_leading: gap,
     }
 }
@@ -3526,6 +3549,8 @@ pub(crate) struct PlacedBlock {
     pub(crate) pending: CollapsibleMarginSet,
     /// The first baseline of the block, from the content-box top of the root.
     pub(crate) first_baseline: Option<f32>,
+    /// Its last baseline, measured like `first_baseline`.
+    pub(crate) last_baseline: Option<f32>,
 }
 
 /// Lay out the block box `node` of the root on its own, as a box of a
@@ -3555,6 +3580,7 @@ pub(crate) fn place_block_across(
         next_y: block.next_y,
         pending: block.pending,
         first_baseline: block.first_baseline,
+        last_baseline: block.last_baseline,
     }
 }
 
@@ -4093,6 +4119,7 @@ fn layout_vertical_block_child_with_edges(
         }),
         collapses_through,
         first_baseline: None,
+        last_baseline: None,
         marker_leading: 0.0,
     }
 }
@@ -4399,6 +4426,10 @@ fn layout_formatting_context_child(
         top_margin: (!separated).then_some(top_margin),
         collapses_through: false,
         first_baseline: output.baselines.first.map(|baseline| top + baseline),
+        last_baseline: output
+            .baselines
+            .last_or_first()
+            .map(|baseline| top + baseline),
         marker_leading: gap,
     }
 }
@@ -6392,10 +6423,11 @@ fn offsets_in_document_order(
             Step::Enter(id) => id,
         };
         // The parts of an anonymous table are one block child, which the
-        // first stands for.
+        // first stands for, unless the table is an atomic in the line.
         if let Some(table) = tree.anonymous_table_of(id) {
             before += usize::from(
-                tree.anonymous_table_parts(table).and_then(<[usize]>::first) == Some(&id),
+                kinds.get(&table) != Some(&IfcBoxKind::Atomic)
+                    && tree.anonymous_table_parts(table).and_then(<[usize]>::first) == Some(&id),
             );
             continue;
         }

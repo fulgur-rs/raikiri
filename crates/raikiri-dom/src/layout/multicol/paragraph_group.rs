@@ -37,6 +37,10 @@ pub(super) struct Placement {
     /// column, the column and block offset where its content ends: its piece
     /// in that column ends there.
     pub(super) content_end: Option<(usize, f32)>,
+    /// For a wrapper whose boxes overflow its height into columns past the
+    /// one it ends in, the last column they reach: it has a piece with no
+    /// height in each of those columns, which holds what it has there.
+    pub(super) overflow_column: Option<usize>,
 }
 
 impl Group {
@@ -111,6 +115,13 @@ impl Group {
         } else {
             self.height - first.first_y
         };
+        // Boxes that overflow the height of the wrapper can reach columns
+        // past the one it ends in.
+        let overflow_column = (index + 1..close)
+            .filter_map(|inner| self.placements.get(inner)?.as_ref())
+            .map(|inner| inner.last_column)
+            .max()
+            .filter(|&column| column > end_column);
         Some(Placement {
             first_column: first.first_column,
             first_y: first.first_y,
@@ -123,6 +134,7 @@ impl Group {
             sliced: false,
             moved_whole: false,
             content_end,
+            overflow_column,
         })
     }
 
@@ -403,10 +415,9 @@ impl Flow {
 /// A `min-height` or `max-height` that does not bind, or a height that
 /// computes to `auto`, leaves the wrapper as tall as its boxes, which collapse
 /// their margins through it as those of a wrapper with no height of its own
-/// do (Chromium; see [`OwnHeight::follows_content`]). `None` when the flow
-/// cannot model
-/// it: when its boxes reach past its height, whose overflow would go on into
-/// later columns while what follows the wrapper starts where it ends.
+/// do (Chromium; see [`OwnHeight::follows_content`]). Boxes that reach past
+/// the height go on into later columns while what follows the wrapper starts
+/// where it ends. `None` when the geometry of the wrapper is not finite.
 fn own_height(
     tree: &LayoutSession<'_>,
     id: usize,
@@ -464,15 +475,18 @@ fn own_height(
             follows_content: true,
         });
     }
-    // Boxes that reach past the height overflow it. A bottom margin that
-    // does is truncated: the wrapper still ends at its height (Chromium).
+    // Boxes that reach past the height overflow it, and go on into later
+    // columns while what follows the wrapper starts where its height ends.
+    // A bottom margin that reaches past it is truncated: the wrapper still
+    // ends at its height (Chromium).
     let tail = room - end_of(true);
-    (tail.is_finite() && room - end_of(false) >= -SLICE_MIN_ROOM).then_some(OwnHeight {
+    let truncated = end_of(true) - end_of(false).max(room);
+    tail.is_finite().then_some(OwnHeight {
         open,
         height: layout.size.height,
         tail: tail.max(0.0),
         end: after,
-        truncated: (-tail).max(0.0),
+        truncated: truncated.max(0.0),
         follows_content: false,
     })
 }
@@ -527,10 +541,14 @@ pub(super) fn wrapped_paragraphs(tree: &LayoutSession<'_>, id: usize) -> Option<
     // padding or border above or below the boxes of a wrapper, which the columns place
     // as they place a box.
     let mut room = 0;
+    // Whether a wrapper has a height of its own.
+    let mut sized = false;
     while let Some((wrapper, depth)) = pending.pop() {
         if depth >= MAX_WRAPPER_DEPTH || !is_flow_wrapper(tree, wrapper) {
             return None;
         }
+        sized |=
+            may_leave_room_below_boxes(tree, wrapper) && !height_follows_content(tree, wrapper);
         // The room a height of its own leaves below its boxes is cut at a
         // column end as such padding is. A zero height leaves none.
         if has_block_edges(tree, wrapper) || may_leave_room_below_boxes(tree, wrapper) {
@@ -553,8 +571,14 @@ pub(super) fn wrapped_paragraphs(tree: &LayoutSession<'_>, id: usize) -> Option<
         }
     }
     // Room with no paragraph beside it is left to the strategies for boxes
-    // with no lines.
-    Some(if paragraphs > 0 { paragraphs + room } else { 0 })
+    // with no lines, unless a wrapper has a height of its own: only the flow
+    // of the columns slices it and carries the boxes that overflow it on
+    // into later columns.
+    Some(if paragraphs > 0 || sized {
+        paragraphs + room
+    } else {
+        0
+    })
 }
 
 /// Whether the `height`, `min-height` or `max-height` of `id` is a length or
@@ -878,6 +902,7 @@ pub(super) fn balance(
         high,
         room,
         sized_leaf,
+        has_floats,
     } = collect(
         tree,
         &flow,
@@ -901,8 +926,17 @@ pub(super) fn balance(
         .iter()
         .flatten()
         .any(|paragraph| paragraph.edge_start + paragraph.edge_end > 0.0);
-    if paragraph_count == 0
-        || (paragraph_count == 1 && !has_empty && !room && !sized_leaf && !cut_lines && !decorated)
+    // A wrapper with a height of its own, which only this plan slices or lets
+    // its boxes overflow into later columns, needs it even with no paragraph.
+    if paragraph_count == 0 && !has_sized_wrapper(&paragraphs)
+        || (paragraph_count == 1
+            && !has_empty
+            && !room
+            && !sized_leaf
+            && !cut_lines
+            && !decorated
+            && !has_floats
+            && (!flow.has_wrappers() || chain_takes(tree, &flow)))
         || !high.is_finite()
         || context.column_count == 0
     {
@@ -911,13 +945,98 @@ pub(super) fn balance(
     let ceiling = high + repeated_edges(&paragraphs, context);
     let (group, height) = balanced(&paragraphs, context, ceiling)?;
     let mut group = finish_group(group.placements, height);
+    // Balanced columns are at least as tall as the floats reach, as
+    // Chromium balances them, so no column end cuts a float.
+    let reach = if has_floats {
+        floats_reach(tree, &flow.entries, &group)?
+    } else {
+        0.0
+    };
+    if reach > group.height + LINE_EPSILON {
+        group = finish_group(fill(&paragraphs, context, reach, false)?.placements, reach);
+    }
     // A plan whose column end cuts the lines of a sliced box is left to the
     // other strategies.
     boxes_with_cut_lines(&paragraphs, &group)
         .is_empty()
         .then_some(())?;
+    (!has_floats || floats_fit(tree, &flow.entries, &group)).then_some(())?;
     group.flow = flow.has_wrappers().then_some(flow);
     Some(group)
+}
+
+/// How far down its column the lowest float that rides the lines of a
+/// paragraph of `entries`, the flow that `group` was planned from, reaches,
+/// as `group` places those lines, or `None` when a float does not start in
+/// the column of its line or the lines beside it go on to the next column.
+fn floats_reach(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> Option<f32> {
+    let mut reach = 0.0f32;
+    // Only the entries that are placed paragraphs carry floats on lines.
+    let paragraphs = entries
+        .iter()
+        .zip(&group.placements)
+        .filter_map(|(entry, placement)| {
+            let node = layout_node(tree, entry.0);
+            let lines = node.ifc.as_ref().and_then(|root| root.lines.as_ref());
+            Some((entry, node, placement.as_ref().zip(lines)?))
+        });
+    for (entry, node, (placement, lines)) in paragraphs {
+        let floats = line_floats(tree, entry.0).unwrap_or_default();
+        let layout = entry.2;
+        for float in &floats {
+            let (index, range) = placement
+                .fragments
+                .iter()
+                .enumerate()
+                .find(|(_, range)| (range.line_start..range.line_end).contains(&float.line))?;
+            // The first piece starts where the box does, a later one at the
+            // top of its column, below the padding and border when the piece
+            // has them: the first always, the others only when the box clones
+            // its decorations.
+            let edge = layout.border.top + layout.padding.top;
+            let top = if index == 0 { placement.first_y } else { 0.0 }
+                + if index == 0 || node.clones_box_decorations {
+                    edge
+                } else {
+                    0.0
+                };
+            let start = lines.lines[range.line_start].block_offset();
+            // The lines beside the float were laid out narrowed by it, so
+            // none of them may go on to the next column.
+            let beside = lines
+                .lines
+                .get(range.line_end)
+                .is_some_and(|next| next.block_offset() < float.bottom - LINE_EPSILON);
+            (!beside).then_some(())?;
+            reach = reach.max(top + float.bottom - start);
+        }
+    }
+    Some(reach)
+}
+
+/// Whether each float of `entries` ends in the column of the line it starts
+/// on, as `group` places those lines. A float that a column end would cut is
+/// a box that breaks on its own, which this plan does not slice, so the plan
+/// is left to the other strategies.
+fn floats_fit(tree: &LayoutSession<'_>, entries: &[Measurement], group: &Group) -> bool {
+    floats_reach(tree, entries, group).is_some_and(|reach| reach <= group.height + LINE_EPSILON)
+}
+
+/// Whether the strategies for a chain of wrappers around one paragraph place
+/// `flow`: its one element of the container's own starts a chain of plain
+/// blocks that ends in the paragraph (see [`plain_paragraph_chain_leaf`]). A
+/// wrapper that the chain refuses, such as one with padding at its sides,
+/// leaves the flow to this plan, which places the paragraph's lines at the
+/// wrapper's inset.
+fn chain_takes(tree: &LayoutSession<'_>, flow: &Flow) -> bool {
+    let mut elements = flow
+        .direct
+        .iter()
+        .map(|&index| flow.entries[index].0)
+        .filter(|&id| tree.nodes[id].kind() == NodeKind::Element);
+    let first = elements.next();
+    elements.next().is_none()
+        && first.is_some_and(|id| plain_paragraph_chain_leaf(tree, id).is_some())
 }
 
 /// The padding and border that cloned edges repeat in the pieces after the
@@ -933,6 +1052,15 @@ fn repeated_edges(paragraphs: &[Option<Paragraph>], context: FragmentationContex
             (paragraph.edge_start + paragraph.edge_end) * pieces.saturating_sub(1) as f32
         })
         .sum()
+}
+
+/// Whether a wrapper among `paragraphs` has a height of its own, which
+/// leaves room below its boxes or lets them overflow into later columns.
+fn has_sized_wrapper(paragraphs: &[Option<Paragraph>]) -> bool {
+    paragraphs
+        .iter()
+        .flatten()
+        .any(|paragraph| paragraph.own_height.is_some())
 }
 
 /// The paragraphs placed in the columns of `context` at the height that
@@ -1160,6 +1288,7 @@ pub(super) fn fill_definite(
         paragraph_count,
         high: ceiling,
         room,
+        has_floats,
         ..
     } = collect(
         tree,
@@ -1172,9 +1301,13 @@ pub(super) fn fill_definite(
     )?;
     let flow = flow.has_wrappers().then_some(flow);
     // A chain of wrappers around one paragraph keeps the strategies of such
-    // chains, unless the wrappers hold room that those cannot place.
-    if paragraph_count == 0
-        || flow.is_some() && paragraph_count == 1 && !room
+    // chains, unless the wrappers hold room that those cannot place. A
+    // wrapper with a height of its own needs this plan even with no
+    // paragraph, as in balanced columns.
+    if paragraph_count == 0 && !has_sized_wrapper(&paragraphs)
+        || flow
+            .as_ref()
+            .is_some_and(|flow| paragraph_count == 1 && !room && chain_takes(tree, flow))
         || !height.is_finite()
         || height <= 0.0
     {
@@ -1187,7 +1320,12 @@ pub(super) fn fill_definite(
         let group = fill_definite_paragraphs(&paragraphs, context, height, ceiling)?;
         let cut = boxes_with_cut_lines(&paragraphs, &group);
         if cut.is_empty() {
-            return Some(Group { flow, ..group });
+            let group = Group { flow, ..group };
+            let placed = group
+                .flow
+                .as_ref()
+                .map_or(entries, |flow| &flow.entries[..]);
+            return (!has_floats || floats_fit(tree, placed, &group)).then_some(group);
         }
         for index in cut {
             if let Some(paragraph) = paragraphs[index].as_mut() {
@@ -1355,6 +1493,7 @@ fn collect(
     let mut high = 0.0;
     let mut room = false;
     let mut sized_leaf = false;
+    let mut has_floats = false;
     for (index, &(child, ref output, layout, margin_top, margin_bottom, _)) in
         entries.iter().enumerate()
     {
@@ -1616,9 +1755,17 @@ fn collect(
                 let overflow = style_of(tree, child).overflow();
                 overflow.x == Overflow::Visible && overflow.y == Overflow::Visible
             };
+        // Floats that ride the lines of the paragraph go with them to their
+        // columns (see `line_floats`).
+        let floats = atomics
+            .then(|| line_floats(tree, child))
+            .flatten()
+            .filter(|floats| !floats.is_empty());
         if !can_balance_paragraph_shape(tree, child, edges)
             || (!empty
-                && !if atomics {
+                && !if floats.is_some() {
+                    can_balance_paragraph_with_floats(tree, child, edges)
+                } else if atomics {
                     can_balance_atomic_paragraph_shape(tree, child, edges)
                 } else {
                     can_balance_single_paragraph_shape(tree, child, edges)
@@ -1629,7 +1776,7 @@ fn collect(
             || refuses_break(node.break_before, forced)
             || refuses_break(node.break_after, forced)
             || node.has_before_or_after_content
-            || multicol_subtree_has_float(tree, child)
+            || floats.is_none() && multicol_subtree_has_float(tree, child)
             || !margin_top.is_finite()
             || !margin_bottom.is_finite()
         {
@@ -1669,6 +1816,7 @@ fn collect(
             .iter()
             .map(|line| (line.block_offset(), line.block_offset() + line.block_size()))
             .collect();
+        has_floats |= floats.is_some();
         let first = extents.first()?;
         let last = extents.last()?;
         let height = last.1 - first.0;
@@ -1776,6 +1924,7 @@ fn collect(
         high,
         room,
         sized_leaf,
+        has_floats,
     })
 }
 
@@ -1788,7 +1937,7 @@ fn refuses_break(value: BreakBetween, forced: bool) -> bool {
 }
 
 /// Whether `value` avoids a break between columns.
-fn avoids(value: BreakBetween) -> bool {
+pub(super) fn avoids(value: BreakBetween) -> bool {
     matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn)
 }
 
@@ -1807,6 +1956,8 @@ struct Collected {
     /// Whether one of them is a sized box with no lines that the columns
     /// slice, outside any wrapper.
     sized_leaf: bool,
+    /// Whether one of them holds floats that ride its lines.
+    has_floats: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2481,6 +2632,7 @@ fn fill_chunk_once(
                 sliced: false,
                 moved_whole: false,
                 content_end: None,
+                overflow_column: None,
             });
             continue;
         }
@@ -2517,6 +2669,27 @@ fn fill_chunk_once(
                     // padding.
                     return None;
                 }
+            }
+        }
+        // Boxes that overflow the height of a wrapper go on in the columns
+        // they reach, and the wrapper ends where its height ends, with what
+        // follows it from there (Chromium).
+        if let Some(own) = paragraph.own_height
+            && let Some((start_column, start_y)) =
+                wrapper_start(paragraphs, &placements, own.open, paragraph_index, resume)
+            && height > 0.0
+        {
+            let content = own.height - own.end;
+            let taken = (column - start_column) as f32 * height + top - start_y;
+            if taken > content + SLICE_MIN_ROOM {
+                // The overflow still takes room in the column it ends in.
+                maximum = maximum.max(cursor);
+                let reach = start_y + content;
+                let columns = ((reach / height).ceil() as usize).saturating_sub(1);
+                column = start_column + columns;
+                top = reach - columns as f32 * height;
+                cursor = top;
+                column_has_content = true;
             }
         }
         if paragraph.sliced && paragraph.is_edge() {
@@ -2568,6 +2741,7 @@ fn fill_chunk_once(
                 sliced: true,
                 moved_whole: false,
                 content_end: None,
+                overflow_column: None,
             });
             continue;
         }
@@ -2726,6 +2900,7 @@ fn fill_chunk_once(
                         sliced: true,
                         moved_whole: false,
                         content_end: None,
+                        overflow_column: None,
                     });
                     return Some(Chunk {
                         group: finish_group(placements, height),
@@ -2754,6 +2929,7 @@ fn fill_chunk_once(
                 sliced: true,
                 moved_whole,
                 content_end: None,
+                overflow_column: None,
             });
             continue;
         }
@@ -2962,6 +3138,7 @@ fn fill_chunk_once(
                         sliced: false,
                         moved_whole: false,
                         content_end: None,
+                        overflow_column: None,
                     });
                     return Some(Chunk {
                         group: finish_group(placements, height),
@@ -2989,6 +3166,7 @@ fn fill_chunk_once(
             sliced: false,
             moved_whole: false,
             content_end: None,
+            overflow_column: None,
         });
     }
     let used = maximum.max(if trailing_margin {
@@ -3273,6 +3451,14 @@ pub(super) fn column_window(
 pub(super) fn inline_open_clip(rect: crate::fragment::FragmentRect) -> raikiri_traits::PaintClip {
     let mut clip: raikiri_traits::PaintClip = rect.into();
     clip.clip_x = false;
+    clip
+}
+
+/// [`inline_open_clip`] that cuts only the box's own background, borders
+/// and outline, and lets the ink of what it holds show past it.
+pub(super) fn decoration_clip(rect: crate::fragment::FragmentRect) -> raikiri_traits::PaintClip {
+    let mut clip = inline_open_clip(rect);
+    clip.clips_content = false;
     clip
 }
 

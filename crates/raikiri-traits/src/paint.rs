@@ -103,6 +103,13 @@ pub struct PaintClip {
     /// A radius can exceed this rectangle when an opposite border crops the
     /// curve; consumers must not normalize the radii to the inner rectangle.
     pub corner_radii: Option<[[f32; 2]; 4]>,
+    /// Whether the clip cuts what the box holds as well as what it paints of
+    /// itself. A clip that does not cuts only the box's own background,
+    /// borders, outline, marker, replaced content and generated content
+    /// outside its lines, and leaves its lines and the boxes it holds to the
+    /// clips around them, so that the ink of glyphs taller than their lines
+    /// shows past it.
+    pub clips_content: bool,
 }
 
 impl PaintClip {
@@ -113,6 +120,7 @@ impl PaintClip {
             clip_x: true,
             clip_y: true,
             corner_radii: None,
+            clips_content: true,
         }
     }
 }

@@ -347,6 +347,22 @@ pub struct PositionedGlyphRun<'a> {
     /// generated node id, and the node those letters come from; `None` for
     /// other text.
     pub(crate) letter_box: Option<(usize, usize)>,
+    // Borrow the original inputs until a consumer requests glyph reuse.
+    table_glyph_inputs: Option<TableGlyphInputs<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct TableGlyphInputs<'a> {
+    style: &'a raikiri_style::ComputedValues,
+    language: Option<&'a str>,
+}
+
+impl fmt::Debug for TableGlyphInputs<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TableGlyphInputs")
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One used `text-shadow` of a [`PositionedGlyphRun`].
@@ -382,6 +398,12 @@ pub(crate) fn text_shadows(style: &ComputedValues) -> Vec<TextShadow> {
 }
 
 impl PositionedGlyphRun<'_> {
+    pub(crate) fn table_glyph_style(&self) -> Option<crate::table_glyphs::TableGlyphStyle> {
+        let inputs = self.table_glyph_inputs?;
+        crate::table_glyphs::TableGlyphStyle::from_computed(inputs.style)?
+            .with_language(inputs.language)
+    }
+
     /// Whether this run belongs to a list marker painted separately from
     /// the item's inline content. Such markers use a separate line identity
     /// and are painted before the item's own overflow clip, while remaining
@@ -461,6 +483,12 @@ pub struct FontRef {
 pub struct FontId {
     blob: u64,
     index: u32,
+}
+
+impl FontId {
+    pub(crate) fn from_blob_index(blob: u64, index: u32) -> Self {
+        Self { blob, index }
+    }
 }
 
 /// The bytes of a font file, shared without copying.
@@ -566,8 +594,8 @@ pub(super) struct RunContext {
     /// fragment and the fragments of boxes deeper inside a column child
     /// stand where block flow put the box, inset included.
     placed_in_column: HashSet<usize>,
-    /// Elements with a column fragment the painter clips where it draws
-    /// that fragment.
+    /// Elements with a column fragment the painter clips, with what it
+    /// holds, where it draws that fragment.
     pub(super) fragment_clipped: HashSet<usize>,
     /// The body, whose layout can leave relative insets to paint.
     pub(super) body: Option<usize>,
@@ -636,7 +664,11 @@ impl RunContext {
             .collect();
         let fragment_clipped = fragments
             .iter()
-            .filter(|fragment| fragment.fragmentainer_clip.is_some())
+            .filter(|fragment| {
+                fragment
+                    .fragmentainer_clip
+                    .is_some_and(|clip| clip.clips_content)
+            })
             .map(|fragment| fragment.node_id)
             .collect();
         Self {
@@ -1506,6 +1538,7 @@ pub(crate) fn standalone_runs<'a>(
                 shadows: shadows.to_vec(),
                 transform: None,
                 letter_box: None,
+                table_glyph_inputs: None,
             });
         }
     }
@@ -1583,6 +1616,7 @@ fn glyph_run<'a>(
     positioned: &PositionedRun<'a>,
     (x, y): (f32, f32),
     line_id: TextLineId,
+    single_run_line: bool,
 ) -> Option<PositionedGlyphRun<'a>> {
     let run = &positioned.run;
     let ellipsis = run.is_ellipsis();
@@ -1679,6 +1713,21 @@ fn glyph_run<'a>(
         decorations: Vec::new(),
         shadows: text_shadows(positioned.style),
         transform: None,
+        table_glyph_inputs: if single_run_line
+            && text_range == (0..line.line.text().len())
+            && matches!(source, RunSource::Text(_))
+            && positioned.annotation.is_none()
+            && line.line.writing_mode() == shodo::geometry::WritingMode::HorizontalTb
+            && line.line.used_direction() == shodo::geometry::Direction::Ltr
+            && run.bidi_level() == 0
+        {
+            Some(TableGlyphInputs {
+                style: positioned.style,
+                language: run.language(),
+            })
+        } else {
+            None
+        },
         letter_box: (positioned.style_owner != positioned.owner)
             .then_some((positioned.style_owner, positioned.owner)),
     })
@@ -1728,6 +1777,9 @@ fn root_runs<'a>(
             &line,
             line_origin,
         );
+        let single_run_line = positioned.all_lines().len() == 1
+            && line.runs.len() == 1
+            && line.line.fragments().nth(1).is_none();
         for (run, lines) in line.runs.iter().zip(decorations) {
             if let Some(mut run) = glyph_run(
                 document,
@@ -1738,6 +1790,7 @@ fn root_runs<'a>(
                     root: NodeId::new(root.node as u64),
                     index: line.index,
                 },
+                single_run_line,
             ) {
                 if matches!(run.source, RunSource::Text(_)) {
                     run.decorations = lines;

@@ -29,7 +29,10 @@ pub(super) use paged::{PagedPiece, paginate};
 /// Inline margins, generated content, forced or avoided breaks between
 /// boxes, absolutely positioned or floated boxes and replaced elements need
 /// their own handling at a break, so containers with them keep the other
-/// strategies. A scroll container that a height, a maximum height or an
+/// strategies. [`supported_with_wrappers`] also takes empty blocks that force
+/// a column break before or after themselves (see
+/// [`is_empty_block_breaking_columns`]), unless wrappers put their blocks in
+/// the stream as well. A scroll container that a height, a maximum height or an
 /// aspect ratio bounds is no such box: it is monolithic, so the stream places
 /// it whole in one column (see [`is_monolithic_scroll_box`]), and so is a
 /// column container that the
@@ -91,6 +94,10 @@ fn supported_with_wrapped_blocks(
     let mut children = Vec::new();
     let mut boxes = Vec::new();
     let mut sized_flex = false;
+    // Whether an empty block forces a column break, and whether a wrapper
+    // puts the blocks it holds in the stream: the paragraph planner breaks
+    // the columns around such wrappers, with their decorations.
+    let (mut breaks, mut wraps) = (false, false);
     // A scroll container is placed whole at the height layout gives it, so
     // it has a block size to place even when only a maximum bounds it.
     let mut scroll_box = false;
@@ -106,7 +113,7 @@ fn supported_with_wrapped_blocks(
     for child in candidates {
         // A flex container is sliced whole, with the boxes it holds.
         if let Some(sized) = allow_wrapped_blocks
-            .then(|| sliceable_flex_container(tree, child, None))
+            .then(|| sliceable_flex_container(tree, child, None, false))
             .flatten()
         {
             sized_flex |= sized;
@@ -118,11 +125,15 @@ fn supported_with_wrapped_blocks(
         let scrolls = is_monolithic_scroll_box(tree, child);
         let monolithic = scrolls || is_unbroken_column_container(tree, child);
         scroll_box |= scrolls;
+        let breaking = allow_wrapped_blocks && is_empty_block_breaking_columns(tree, child);
+        breaks |= breaking;
         let plain_block = is_plain_block_ignoring_insets(tree, child)
-            || is_empty_block_with_inline_margins(tree, child);
+            || is_empty_block_with_inline_margins(tree, child)
+            || breaking;
         let plain_wrapper = allow_wrapped_blocks
             && is_plain_wrapper_ignoring_insets(tree, child)
             && has_rendered_content(tree, child, false);
+        wraps |= plain_wrapper;
         // The insets of a sticky box are no relative offset: the columns
         // place it where the flow puts it, with no offset.
         let sticky = node.layout_position() == Position::Sticky;
@@ -161,7 +172,7 @@ fn supported_with_wrapped_blocks(
             layout_node(tree, child).contains_absolute_boxes
                 && !absolute_children(tree, child).is_empty()
         });
-    (sized || sized_flex || holds_absolute_boxes).then_some(children)
+    (!(breaks && wraps) && (sized || sized_flex || holds_absolute_boxes)).then_some(children)
 }
 
 /// Whether `child` is a plain block with a block size of its own, nothing
@@ -277,6 +288,30 @@ fn is_stream_block(tree: &LayoutSession<'_>, child: usize, allow_flow_root: bool
     (display == DisplayValue::Block || allow_flow_root && display == DisplayValue::FlowRoot)
         && style_of(tree, child).clear() == Clear::None
         && is_plain_box_aligned_or_not(tree, child, false, false, false, true)
+}
+
+/// Whether `child` is a plain block with nothing rendered inside it that
+/// forces a column break before or after itself, which the stream honours
+/// as it does the forced breaks around a flex container (see
+/// [`forced_column_breaks`]).
+fn is_empty_block_breaking_columns(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let (before, after) = forced_column_breaks(tree, child);
+    let style = style_of(tree, child);
+    (before || after)
+        && layout_node(tree, child).display() == DisplayValue::Block
+        && style.clear() == Clear::None
+        && block_margins(&style).is_some()
+        && is_plain_box_aligned_or_not(tree, child, false, true, false, true)
+        && !has_rendered_content(tree, child, false)
+}
+
+/// Whether `child` forces a column break before itself, and after itself.
+fn forced_column_breaks(tree: &LayoutSession<'_>, child: usize) -> (bool, bool) {
+    let node = layout_node(tree, child);
+    (
+        node.break_before == BreakBetween::Column,
+        node.break_after == BreakBetween::Column,
+    )
 }
 
 /// Whether `child` is a plain block with nothing rendered inside it and
@@ -667,11 +702,15 @@ const MAX_SLICED_FLEX_BOXES: usize = 256;
 /// transform, shadow, outline or filter) or as a whole group, boxes whose
 /// block edges repeat at each break, containers that are not block, flex,
 /// grid or table boxes, forced breaks inside a grid container or a table,
-/// and containers whose content overflows their block start or end.
+/// and containers whose content overflows their block start, or whose
+/// absolutely positioned boxes overflow their block end. Other content past
+/// the block end is accepted only where `past_end` says the caller continues
+/// it in later columns.
 fn sliceable_flex_container(
     tree: &LayoutSession<'_>,
     child: usize,
     block_size: Option<f32>,
+    past_end: bool,
 ) -> Option<bool> {
     let style = style_of(tree, child);
     if !is_sliced_formatting_container(tree, child)
@@ -683,10 +722,11 @@ fn sliceable_flex_container(
     {
         return None;
     }
-    // Boxes that reach past the block end of the container, absolutely
-    // positioned or not, would continue in columns the container's own pieces
-    // do not reach, and those that start above its block start would be cut
-    // off by the clip of its first piece.
+    // Boxes that start above the block start of the container would be cut
+    // off by the clip of its first piece. Boxes in flow that reach past its
+    // block end continue in the columns after its last piece where
+    // `past_end` allows it (see `flex_reach`), but absolutely positioned
+    // ones would continue in columns the container's own pieces do not reach.
     let bounds = match block_size {
         Some(height) => {
             let top = tree.layout_origin_of(child)?.y;
@@ -702,7 +742,7 @@ fn sliceable_flex_container(
     // positioned boxes below it, so that they are cut with the container, and
     // whether a forced column break before or after it would fall between
     // the container and its neighbours or between its flex items.
-    let mut pending = vec![(child, false, true, true)];
+    let mut pending = vec![(child, false, true, true, false)];
     // Whether a forced break falls inside the container, and whether it
     // holds absolutely positioned boxes, which would not move with the
     // items that a break moves down.
@@ -712,7 +752,7 @@ fn sliceable_flex_container(
     // over the one before it, which a break between them would leave on the
     // wrong side of the break.
     let mut pulled = false;
-    while let Some((id, contained, before, after)) = pending.pop() {
+    while let Some((id, contained, before, after, positioned)) = pending.pop() {
         boxes += 1;
         // A monolithic box moves whole to the next column where it does not
         // fit (see `monolithic::Shape`).
@@ -723,10 +763,11 @@ fn sliceable_flex_container(
         {
             return None;
         }
+        let positioned = positioned || is_absolute_box(layout_node(tree, id));
         if let Some((top, bottom)) = bounds {
             let start = tree.layout_origin_of(id)?.y;
-            if start < top - EPSILON || start + tree.nodes[id].layout.size.height > bottom + EPSILON
-            {
+            let past = start + tree.nodes[id].layout.size.height > bottom + EPSILON;
+            if start < top - EPSILON || past && (!past_end || positioned) {
                 return None;
             }
         }
@@ -800,6 +841,7 @@ fn sliceable_flex_container(
                     contained,
                     before && (id == child || first == Some(held)),
                     after && (id == child || last == Some(held)),
+                    positioned,
                 )),
                 NodeData::Text(text)
                     if text.text_content.chars().all(is_collapsible_whitespace) => {}
@@ -953,12 +995,15 @@ fn breaks_between_items(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// Whether the pages that cut the container can fill its columns again from
 /// the sliced flex containers among its children (see [`refills_on_pages`]).
 /// A container with any other sliced flex container keeps the columns the
-/// layout gave it.
+/// layout gave it. The pages cut block-start borders and padding like the
+/// rest of a box, so a container whose shape only keeps them whole refills
+/// where `pushes` moved none of its boxes.
 fn pages_refill_flex(
     tree: &LayoutSession<'_>,
     children: &[usize],
     sliced_flex: &[bool],
     shapes: &[Option<monolithic::Shape>],
+    pushes: &[Option<monolithic::Pushes>],
     flex_breaks: &[Option<FlexBreaks>],
 ) -> bool {
     children
@@ -966,14 +1011,97 @@ fn pages_refill_flex(
         .zip(sliced_flex)
         .zip(shapes)
         .zip(flex_breaks)
-        .all(|(((&child, &flex), shape), breaks)| {
+        .enumerate()
+        .all(|(order, (((&child, &flex), shape), breaks))| {
+            let unmoved = || {
+                pushes
+                    .get(order)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|pushes| pushes.changes.is_empty() && pushes.growth == 0.0)
+            };
             !flex
-                || shape.is_none()
+                || shape
+                    .as_ref()
+                    .is_none_or(|shape| shape.moves_only_starts(tree) && unmoved())
                     && breaks.as_ref().is_some_and(|breaks| {
                         !breaks.before && !breaks.after && breaks.parts.is_empty()
                     })
                     && holds_only_still_empty_boxes(tree, child)
         })
+}
+
+/// How far below the block start of `child`, a box of block size `height`
+/// that the column ends slice, the boxes in flow inside it reach (see
+/// [`flex_reach`]).
+pub(super) fn sliced_reach(tree: &LayoutSession<'_>, child: usize, height: f32) -> f32 {
+    flex_reach(tree, child, height).unwrap_or(height)
+}
+
+/// How far below the block start of `child`, a sliced flex, grid or table
+/// container of block size `block_size`, the boxes in flow inside it reach:
+/// its block size, or more where they overflow it. Absolutely positioned
+/// boxes are left out, and nothing inside a monolithic box shows past it.
+fn flex_reach(tree: &LayoutSession<'_>, child: usize, block_size: f32) -> Option<f32> {
+    let top = tree.layout_origin_of(child)?.y;
+    let mut reach = block_size;
+    let mut pending = flow_children(tree, child);
+    while let Some(id) = pending.pop() {
+        let node = layout_node(tree, id);
+        if !matches!(node.data, NodeData::Element(_))
+            || !node.is_in_document()
+            || node.is_display_none()
+            || is_absolute_box(node)
+        {
+            continue;
+        }
+        let start = tree.layout_origin_of(id)?.y;
+        reach = reach.max(start + tree.nodes[id].layout.size.height - top);
+        if !monolithic::is_monolithic_leaf(tree, id) {
+            pending.extend(flow_children(tree, id));
+        }
+    }
+    Some(reach)
+}
+
+/// Add to `pieces`, those of a sliced container whose content reaches
+/// `reach` below its block start, the pieces of the columns after its last
+/// one that show only what overflows it. The last piece then shows its
+/// column to the end, and each later one a whole column, or what is left.
+/// `column_height` is finite and positive, as the columns are checked to be
+/// before any piece is placed.
+fn overflow_pieces(
+    pieces: &mut Vec<Piece>,
+    reach: f32,
+    column_height: f32,
+    budget: &mut usize,
+) -> Option<()> {
+    let shown: f32 = pieces.iter().map(|piece| piece.height).sum();
+    let last = pieces.last_mut()?;
+    let mut left = reach - shown;
+    let room = (column_height - last.top - last.height).max(0.0);
+    if left <= room + EPSILON {
+        return Some(());
+    }
+    // Each later column shows a whole column of what is left, so the count
+    // is known before any piece is added.
+    let extra = ((left - room) / column_height).ceil();
+    if extra > *budget as f32 {
+        return None;
+    }
+    *budget -= extra as usize;
+    last.height += room;
+    left -= room;
+    let mut column = last.column;
+    while left > EPSILON {
+        column += 1;
+        pieces.push(Piece {
+            column,
+            top: 0.0,
+            height: left.min(column_height),
+        });
+        left -= column_height;
+    }
+    Some(())
 }
 
 /// Whether the pages can place `id`, a sliced flex, grid or table container
@@ -984,7 +1112,7 @@ fn pages_refill_flex(
 /// no lines inside them, and stand where they are laid out inside the box.
 pub(super) fn refills_on_pages(tree: &LayoutSession<'_>, id: usize, height: f32) -> bool {
     is_sliced_formatting_container(tree, id)
-        && sliceable_flex_container(tree, id, Some(height)).is_some()
+        && sliceable_flex_container(tree, id, Some(height), false).is_some()
         && matches!(monolithic::Shape::build(tree, id), Ok(None))
         && {
             let breaks = flex_breaks(tree, id, height);
@@ -1023,6 +1151,123 @@ fn is_sliced_formatting_container(tree: &LayoutSession<'_>, id: usize) -> bool {
         layout_node(tree, id).display(),
         DisplayValue::Flex | DisplayValue::Grid | DisplayValue::Table
     )
+}
+
+/// Whether `child`, a flex or grid container of block size `height`, is
+/// one that a column end may cut wherever it falls, like a box with nothing
+/// inside it, its pieces the whole box moved up and clipped to each column:
+/// one the stream would slice whole (see [`sliceable_flex_container`]), with
+/// no forced break around or inside it, no box in it that a break moves
+/// (see [`monolithic::Shape`]), nothing reaching past its block end unless
+/// `past_end` says the caller continues it in later columns, and no positioned
+/// box in it, whose pieces the stream places apart from those of
+/// the container. A table is left whole, as its header and footer groups
+/// would repeat in each piece.
+pub(super) fn slices_like_empty_box(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    height: f32,
+    past_end: bool,
+) -> bool {
+    matches!(
+        layout_node(tree, child).display(),
+        DisplayValue::Flex | DisplayValue::Grid
+    ) && sliceable_flex_container(tree, child, Some(height), past_end).is_some()
+        && matches!(monolithic::Shape::build(tree, child), Ok(None))
+        && {
+            let breaks = flex_breaks(tree, child, height);
+            !breaks.before && !breaks.after && breaks.parts.is_empty()
+        }
+        && holds_no_positioned_box(tree, child)
+}
+
+/// The block offsets from the border box of `child`, a flex or grid
+/// container that a column end may cut wherever it falls (see
+/// [`slices_like_empty_box`]), where a column end must not fall: inside the
+/// block-start border and padding of the container or of a box at the start
+/// of it, as Chromium does not break there, and right at the content edge of
+/// such a box where a box in flow starts, as a break before the first box of
+/// a block is one before the block (CSS Fragmentation 3, 3.1). The margin
+/// above such a box may take a column end, as Chromium's does. A column end
+/// in one of them is a break before the container. Each range is open at its
+/// start, and open at its end unless the flag says the end is closed.
+pub(super) fn starting_edges(
+    tree: &LayoutSession<'_>,
+    child: usize,
+    column_width: f32,
+) -> Vec<(f32, f32, bool)> {
+    let mut ranges = Vec::new();
+    // Each box at the start of the container, with the offset of its border
+    // box.
+    let mut pending = vec![(child, 0.0_f32)];
+    while let Some((id, top)) = pending.pop() {
+        // The container resolves its percentages against the column.
+        let layout = if id == child {
+            super::column_child_layout(tree, id, column_width)
+        } else {
+            tree.nodes[id].layout
+        };
+        let edge = top + layout.border.top + layout.padding.top;
+        let mut starts = false;
+        for held in in_flow_elements(tree, id) {
+            let held_layout = &tree.nodes[held].layout;
+            let held_y = in_flow_y(tree, held);
+            if held_y - held_layout.margin.top.max(0.0)
+                <= layout.border.top + layout.padding.top + EPSILON
+            {
+                starts = true;
+                // A column end may fall in the margin above the box.
+                pending.push((held, top + held_y));
+            }
+        }
+        if edge > top + EPSILON || starts {
+            ranges.push((top, edge, starts));
+        }
+    }
+    ranges
+}
+
+/// Whether a column end `at` below the border box of a container with
+/// `ranges` from [`starting_edges`] falls where it must not.
+pub(super) fn cuts_starting_edge(ranges: &[(f32, f32, bool)], at: f32) -> bool {
+    ranges.iter().any(|&(from, to, closed)| {
+        at > from + EPSILON && (at < to - EPSILON || closed && at <= to + EPSILON)
+    })
+}
+
+/// The block extents, from the border box of `child`, `height` tall, of the
+/// container and of the boxes in flow inside it, which Chromium's balancer reads when a
+/// column end in a starting edge (see [`starting_edges`]) moves the container
+/// to the next column: the columns grow by the least amount a box reaches
+/// past the end of that column.
+pub(super) fn box_extents(tree: &LayoutSession<'_>, child: usize, height: f32) -> Vec<(f32, f32)> {
+    let mut extents = vec![(0.0, height)];
+    let mut pending = vec![(child, 0.0_f32)];
+    while let Some((id, top)) = pending.pop() {
+        for held in in_flow_elements(tree, id) {
+            let layout = &tree.nodes[held].layout;
+            let held_top = top + in_flow_y(tree, held);
+            extents.push((held_top, held_top + layout.size.height));
+            pending.push((held, held_top));
+        }
+    }
+    extents
+}
+
+/// The block offset of the border box of `id` in its parent, before any
+/// relative offset moves it.
+fn in_flow_y(tree: &LayoutSession<'_>, id: usize) -> f32 {
+    tree.nodes[id].layout.location.y - super::paragraph_spanners::relative_offset_y(tree, id)
+}
+
+/// Whether no box inside `id` is positioned.
+fn holds_no_positioned_box(tree: &LayoutSession<'_>, id: usize) -> bool {
+    flow_children(tree, id).into_iter().all(|held| {
+        let node = layout_node(tree, held);
+        !node.is_in_document()
+            || node.is_display_none()
+            || node.layout_position() == Position::Static && holds_no_positioned_box(tree, held)
+    })
 }
 
 /// Whether `display` is that of a table or of a box inside one.
@@ -1611,7 +1856,8 @@ fn block_margins(style: &LayoutStyleView<'_>) -> Option<(f32, f32)> {
 }
 
 /// [`block_margins`] for a box whose inline margins only move it along its
-/// column, which the caller places it past (see [`inline_offset`]).
+/// column, which the caller places it past: with [`inline_offset`], or where
+/// the layout of its parent already puts it (see [`splits_between_lines`]).
 fn block_margins_beside_inline(style: &LayoutStyleView<'_>) -> Option<(f32, f32)> {
     let margin = style.margin();
     let length = |value: LengthPercentageAuto| {
@@ -3108,25 +3354,33 @@ pub(super) fn sliced_rect(rect: FragmentRect, whole: Option<(f32, f32)>) -> Frag
 
 /// Whether `child`, a block among the lines of a paragraph, is a box with
 /// nothing inside it but its own block size, which the column ends may cut
-/// (see [`slices_sized_leaf`]). Its margins stand between it and the lines
-/// around it, so they may be of any size.
+/// (see [`slices_sized_leaf`]), where it cannot avoid that if it avoids
+/// breaks inside it (see [`avoids_column_breaks_inside`]). Its margins stand
+/// between it and the lines around it, so they may be of any size.
 pub(super) fn slices_among_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
     layout_node(tree, child).display() == DisplayValue::Block
         && is_plain_box_but_clearance(tree, child, false, false, false)
         && !has_rendered_content(tree, child, false)
         && has_block_size(&style_of(tree, child))
-        && slices_sized_leaf(tree, child)
+        && slices_but_for_avoidance(tree, child)
 }
 
 /// Whether `child`, a block among the lines of a paragraph, is a plain block
-/// of lines that a column end may break between: one with no border or
-/// padding above or below its lines, a height that follows them, and nothing
-/// that keeps it whole (see [`slices_sized_leaf`]).
+/// of lines that a column end may break between: one with a height that
+/// follows its lines, and nothing that keeps it whole (see
+/// [`slices_sized_leaf`]). Its border and padding above and below its lines
+/// go with its first and last line. A `display: flow-root` block breaks
+/// between its lines as well, as in Chromium, and so does a block that
+/// avoids breaks inside it, where it cannot help one (see
+/// [`avoids_column_breaks_inside`]). Its margins on the left or right only
+/// move it along its column, where the layout of its parent already puts it,
+/// so its pieces stand past them in every column, as in Chromium: `auto`
+/// ones that centre it too, and negative ones that take it into the gap.
 pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
-    is_plain_block_holding_lines(tree, child)
-        && !has_block_edge_decorations(&style_of(tree, child))
+    block_margins_beside_inline(&style_of(tree, child)).is_some()
+        && is_plain_block_apart_from_margins(tree, child, true, true)
         && super::paragraph_group::height_follows_content(tree, child)
-        && slices_sized_leaf(tree, child)
+        && slices_but_for_avoidance(tree, child)
 }
 
 /// Whether the column ends may cut `idx`, a sized box with nothing inside it,
@@ -3134,21 +3388,38 @@ pub(super) fn splits_between_lines(tree: &LayoutSession<'_>, child: usize) -> bo
 /// breaks, one that is monolithic, one that repeats its decorations at each
 /// break, and one with effects sized from the whole box stay whole.
 pub(super) fn slices_sized_leaf(tree: &LayoutSession<'_>, idx: usize) -> bool {
-    let node = layout_node(tree, idx);
-    !matches!(
-        node.break_inside,
+    !avoids_column_breaks_inside(tree, idx) && slices_but_for_avoidance(tree, idx)
+}
+
+/// Whether `idx` sets `break-inside: avoid` or `avoid-column`, which keeps a
+/// break out of it only where it can: a box that does not fit what is left
+/// of its column starts the next one, and breaks where a column end cuts it
+/// there, as in Chromium.
+pub(super) fn avoids_column_breaks_inside(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    matches!(
+        layout_node(tree, idx).break_inside,
         BreakInside::Avoid | BreakInside::AvoidColumn
-    ) && !node.clones_box_decorations
+    )
+}
+
+/// [`slices_sized_leaf`] for a box that may avoid breaks inside it.
+fn slices_but_for_avoidance(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    let node = layout_node(tree, idx);
+    !node.clones_box_decorations
         && !node.paints_whole_box_effects
         && !is_monolithic_scroll_box(tree, idx)
         && !is_unbroken_column_container(tree, idx)
 }
 
 /// Whether a box cut at a column end slices its block-axis borders and
-/// padding (CSS Fragmentation 3, 5.4): its pieces paint the whole box, moved
-/// up by what the earlier pieces took and clipped to the column, so no border
-/// shows where it breaks. Effects sized from the whole box, and decorations
-/// that repeat at each break, are not sliced.
+/// padding (CSS Fragmentation 3, 5.4), so no border shows where it breaks:
+/// the pieces of a box with nothing inside it paint the whole box, moved up
+/// by what the earlier pieces took and clipped to the column, and those of a
+/// block of lines paint the border and padding at the cuts beyond them,
+/// where the column clips them off (see `record_pieces` in
+/// [`mod@super::paragraph_spanners`]).
+/// Effects sized from the whole box, and decorations that repeat at each
+/// break, are not sliced.
 pub(super) fn slices_decorations(tree: &LayoutSession<'_>, idx: usize) -> bool {
     let node = layout_node(tree, idx);
     has_block_edge_decorations(&style_of(tree, idx))
@@ -3434,7 +3705,10 @@ fn fill_item_rows(
 /// which bounds columns that fill in turn from below and makes the container
 /// taller than balanced columns. `definite` says layout fixed the container's
 /// height; otherwise the columns balance, bounded by the content-box
-/// `maximum` when there is one. Returns the used border-box height of the
+/// `maximum` when there is one. Columns that fill in turn up to a maximum
+/// height are bounded by `reach_maximum` instead where content overflows a
+/// container the stream slices, which `maximum`, bounded by the height layout
+/// gave the content, leaves out. Returns the used border-box height of the
 /// container.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layout(
@@ -3448,6 +3722,7 @@ pub(super) fn layout(
     minimum: f32,
     definite: bool,
     maximum: Option<f32>,
+    reach_maximum: Option<f32>,
     outer_height: Option<f32>,
     allow_wrapped_blocks: bool,
 ) -> Option<f32> {
@@ -3475,13 +3750,14 @@ pub(super) fn layout(
     // Whether a flex container is sliced was settled before its boxes were
     // laid out, with no geometry to compare with its block end, or with that
     // of an earlier layout. Now that they have it, a container whose boxes
-    // reach past it is left to the other strategies.
+    // start above it, or whose absolutely positioned boxes reach past it, is
+    // left to the other strategies.
     let sliced_flex: Vec<bool> = children
         .iter()
         .zip(&sizes)
         .map(|(&child, size)| {
             is_sliced_formatting_container(tree, child)
-                && sliceable_flex_container(tree, child, Some(size.height)).is_some()
+                && sliceable_flex_container(tree, child, Some(size.height), true).is_some()
         })
         .collect();
     if children
@@ -3507,7 +3783,7 @@ pub(super) fn layout(
     let mut shapes = Vec::with_capacity(children.len());
     for ((&child, &flex), breaks) in children.iter().zip(&sliced_flex).zip(&flex_breaks) {
         let shape = if flex {
-            monolithic::Shape::build(tree, child).ok()?
+            monolithic::Shape::build_with_starts(tree, child).ok()?
         } else {
             None
         };
@@ -3590,14 +3866,99 @@ pub(super) fn layout(
                 apply_wrapped_layout(tree, wrapped_tree, &mut items, first, context.column_width)?;
             }
         }
-        let break_before = break_after || breaks.as_ref().is_some_and(|breaks| breaks.before);
+        // A flex container's forced breaks were read with its items; those
+        // of any other box are its own. A break before the first item has
+        // nothing to break from, so it neither breaks nor makes the columns
+        // balance.
+        let (before, after) = match breaks {
+            Some(breaks) => (breaks.before, breaks.after),
+            None => forced_column_breaks(tree, child),
+        };
+        let leading = first == 0;
         if let Some(first) = items.get_mut(first) {
-            first.break_before |= break_before;
+            first.break_before |= break_after || (before && !leading);
             break_after = false;
         }
-        break_after |= breaks.as_ref().is_some_and(|breaks| breaks.after);
+        break_after |= after;
         spans.push(first..items.len());
     }
+    // How far the boxes inside each sliced container reach where they
+    // overflow its block end. They continue in the columns after its last
+    // piece, while the boxes after it follow its own block end, as in
+    // Chromium. Columns of a height to find are tall enough to hold them as
+    // well: what a box reaches counts as content there.
+    let reaches = children
+        .iter()
+        .zip(&sizes)
+        .zip(&sliced_flex)
+        .map(|((&child, size), &flex)| {
+            let reach = if flex {
+                flex_reach(tree, child, size.height)?
+            } else {
+                size.height
+            };
+            Some((reach > size.height + EPSILON).then_some(reach))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // Boxes that moves or breaks between items shift are not modelled with
+    // content that overflows the container. Block-start borders and padding
+    // are then cut like the rest of the box, as the stream would cut them
+    // without the moves.
+    if reaches.iter().any(Option::is_some) {
+        for shape in &mut shapes {
+            if shape
+                .as_ref()
+                .is_some_and(|shape| shape.moves_only_starts(tree))
+            {
+                *shape = None;
+            }
+        }
+    }
+    if reaches.iter().any(Option::is_some)
+        && (shapes.iter().any(Option::is_some)
+            || flex_breaks
+                .iter()
+                .flatten()
+                .any(|breaks| !breaks.parts.is_empty()))
+    {
+        return None;
+    }
+    let maximum = match reach_maximum {
+        Some(bound) if reaches.iter().any(Option::is_some) => Some(bound),
+        _ => maximum,
+    };
+    // The stream up to each container whose content overflows it, with the
+    // container as tall as that content reaches, which its block-end margin
+    // does not follow. Each is built only when a column height is measured,
+    // one at a time, from where the container's items end in the stream and
+    // how far its content reaches.
+    let reaching: Vec<(usize, f32)> = reaches
+        .iter()
+        .zip(&spans)
+        .filter_map(|(reach, span)| Some((span.end, (*reach)?)))
+        .collect();
+    let prefix = |items: &[Item], (end, reach): (usize, f32)| {
+        let mut prefix = items[..end].to_vec();
+        if let Some(last) = prefix.last_mut() {
+            last.height = reach;
+            last.margin_bottom = 0.0;
+            last.slice = None;
+        }
+        prefix
+    };
+    let balanced_height = |items: &[Item], column_count: usize, max_pieces: usize| {
+        reaching
+            .iter()
+            .map(|&reach| balanced_height(&prefix(items, reach), column_count, max_pieces))
+            .fold(balanced_height(items, column_count, max_pieces), f32::max)
+    };
+    let stacked_height = |items: &[Item], max_pieces: usize| {
+        reaching
+            .iter()
+            .try_fold(stacked_height(items, max_pieces)?, |height, &reach| {
+                Some(height.max(stacked_height(&prefix(items, reach), max_pieces)?))
+            })
+    };
     // One fragment for the container, the rest for the child pieces.
     let max_pieces = tree
         .fragment_tree
@@ -3713,7 +4074,11 @@ pub(super) fn layout(
             );
             // A container that its first box moves to the next column starts
             // there, as after a break before it.
-            if matches!(outcome, monolithic::Outcome::MovesContainer) {
+            let moves_container = match outcome {
+                monolithic::Outcome::MovesContainer { starts } => Some(starts),
+                _ => None,
+            };
+            if moves_container.is_some() {
                 items[spans[order].start].break_before = true;
                 placements = place_items(tree, items, column_height)?;
                 outcome = shape.push(
@@ -3723,10 +4088,27 @@ pub(super) fn layout(
                     sizes[order].height,
                 );
             }
-            let moved = match outcome {
+            let mut moved = match outcome {
                 monolithic::Outcome::Moves(moved) => moved,
-                _ => monolithic::Pushes::default(),
+                _ => {
+                    pushes.push(Some(monolithic::Pushes::default()));
+                    continue;
+                }
             };
+            // A container that a column end in the block-start border or
+            // padding of a box moved makes the columns grow as Chromium
+            // grows them.
+            if moves_container == Some(true)
+                && let Some(short) = shape.shortage_at_column_top(
+                    tree,
+                    placements.pieces[spans[order].start].first()?.top,
+                    column_height,
+                    sizes[order].height,
+                    &moved,
+                )
+            {
+                moved.shortage = Some(moved.shortage.map_or(short, |old| old.min(short)));
+            }
             items[spans[order].start].height += moved.growth;
             sizes[order].height += moved.growth;
             pushes.push(Some(moved));
@@ -3822,8 +4204,25 @@ pub(super) fn layout(
     }
     let column_height = column_height;
     let placements = place_items(tree, &items, column_height)?;
-    let (child_pieces, wrapped_leaf_pieces) =
+    let (mut child_pieces, wrapped_leaf_pieces) =
         pieces_of_children(&spans, &wrapped, &placements, column_height)?;
+    // The last column of each piece in the stream, before the pieces that
+    // show only what overflows a container are added.
+    let last_columns = child_pieces
+        .iter()
+        .map(|pieces| pieces.last().map(|piece| piece.column))
+        .collect::<Option<Vec<_>>>()?;
+    // The pieces that show what overflows a container are past the budget
+    // the placement kept to.
+    let mut budget = max_pieces.saturating_sub(placements.pieces.iter().map(Vec::len).sum());
+    for (pieces, reach) in child_pieces.iter_mut().zip(&reaches) {
+        if let Some(reach) = *reach
+            && overflow_pieces(pieces, reach, column_height, &mut budget).is_none()
+        {
+            tree.fragment_tree.limit_exceeded = true;
+            return None;
+        }
+    }
     // The pieces of a flex container that breaks between its items fill
     // each column a break ends, so each part starts the next column as far
     // down the container as the pieces before it took: its items move down
@@ -3862,8 +4261,7 @@ pub(super) fn layout(
                 _ => None,
             },
         )?;
-    let planned = placements
-        .pieces
+    let planned = child_pieces
         .iter()
         .map(Vec::len)
         .sum::<usize>()
@@ -3920,7 +4318,17 @@ pub(super) fn layout(
         && tree.context.fragmentation_stack.len() <= 1
         && !tree.context.unpaged_plain_columns
         && absolute.iter().all(Vec::is_empty)
-        && pages_refill_flex(tree, children, &sliced_flex, &shapes, &flex_breaks)
+        && pages_refill_flex(
+            tree,
+            children,
+            &sliced_flex,
+            &shapes,
+            &pushes,
+            &flex_breaks,
+        )
+        && reaches.iter().all(Option::is_none)
+        // The pages place no forced break between the boxes they refill.
+        && !items.iter().any(|item| item.break_before)
     {
         tree.nodes[parent].multicol_groups.push(MulticolGroup {
             context: FragmentationContext {
@@ -3975,7 +4383,7 @@ pub(super) fn layout(
                     line_index: 0,
                 });
         }
-        previous_column = pieces.last()?.column;
+        previous_column = last_columns[order];
         let justified = inline_offset(tree, child, context, size.width);
         let mut layout = tree.nodes[child].layout;
         layout.order = order as u32;

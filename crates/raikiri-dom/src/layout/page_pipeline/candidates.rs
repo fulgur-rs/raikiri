@@ -1590,7 +1590,14 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && node.layout.size.height > page_step;
                 let table_row_candidate = inside_table
                     && matches!(document.nodes[node_id].display(), DisplayValue::TableRow)
-                    && !inside_float
+                    && (!inside_float
+                        || (!out_of_flow_subtree
+                            && super::in_float_block_flow(
+                                document,
+                                cascade,
+                                node_id,
+                                document.context.pagination_on_transposed_axes,
+                            )))
                     && !inside_flex;
                 // A caption of a block table is a box of its own for the page
                 // break: with no good place to break between its lines, it
@@ -1686,12 +1693,23 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // whole instead. Content placed by the rules of a float, an
                 // out-of-flow box, or a flex, grid or table keeps them, and
                 // so does a document paginated on transposed axes, whose
-                // lines do not run along y.
+                // lines do not run along y. The block flow of a table cell,
+                // which a move inside it reaches up to its row, is block flow
+                // here too.
+                // Whether the box is in the block flow of a table cell after
+                // other content of the cell, which a move inside it reaches up
+                // to its row. One that starts its cell leaves the row to
+                // decide (see `table_cell_fragments::row_splits`).
+                let follows_in_cell_flow = || {
+                    inside_table
+                        && moves_reach_cell_row(document, node_id)
+                        && follows_content_in_cell(document, node_id)
+                };
                 let unplaced_base = !inside_float
                     && !inside_out_of_flow
-                    && !inside_table
                     && !is_rendered_leaf
-                    && !document.context.pagination_on_transposed_axes;
+                    && !document.context.pagination_on_transposed_axes
+                    && (!inside_table || follows_in_cell_flow());
                 let unplaced_line =
                     (unplaced_base && !inside_flex && !flex_item_candidate && !grid_item_candidate)
                         .then(|| unplaced_line(document, cascade, node_id))
@@ -1750,11 +1768,16 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && !out_of_flow_subtree;
                 let nested_candidate_base = nested_flow_base && !inside_table;
                 // A block in the flow of a table cell avoids a break inside
-                // it as in any block flow: Chromium moves it to the next
-                // page, and its row grows to hold it.
+                // it as in any block flow, and so does one that no break goes
+                // through after other content of the cell: Chromium moves it
+                // to the next page, and its row grows to hold it. One that
+                // starts its cell leaves the row to decide (see
+                // `table_cell_fragments::row_splits`).
                 let cell_avoid_base = nested_flow_base
                     && inside_table
-                    && avoids_by_property
+                    && (avoids_by_property
+                        || (unbreakable_box || unplaced_line.is_some())
+                            && follows_content_in_cell(document, node_id))
                     && moves_reach_cell_row(document, node_id);
                 // A block in the flow of a table cell that clears floats goes
                 // below a float that pagination moves to a later page, as in
@@ -2050,9 +2073,22 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // flow, breaks between those edges and its first item, as
                 // Chromium does, even when the item is monolithic.
                 let display = document.nodes[node_id].display();
-                let leading_piece = (in_flow_container
+                // A row flex container in the flow of a table cell, after
+                // other content of the cell, moves down inside the cell
+                // with the first piece of its content the same way, and its
+                // row grows to hold it.
+                let cell_container = participates_in_flow
+                    && display == DisplayValue::Flex
+                    && !inside_flex
+                    && !out_of_flow_subtree
+                    && !inside_float
+                    && !inline_level
+                    && !is_float
+                    && is_plain_container_box(document, node_id)
+                    && follows_in_cell_flow();
+                let leading_piece = ((in_flow_container && container_breaks_before
+                    || cell_container)
                     && !is_body
-                    && container_breaks_before
                     && (display == DisplayValue::Flex && !column_flex
                         || display == DisplayValue::Grid
                             && first_grid_row.is_none()
@@ -2382,7 +2418,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     // candidates.
                     && (!inside_float
                         || float_flow_break
-                        || (in_float_flow && line_after_block.is_some()))
+                        || (in_float_flow && (line_after_block.is_some() || table_row_candidate)))
                     && (margin_candidate
                         || (participates_in_flow
                             && direct_body_child
@@ -3287,6 +3323,34 @@ fn in_columns(document: &Document, cascade: &CascadeResult, node_id: usize) -> b
         if id != node_id && document.nodes[id].is_multicol_container() {
             return !super::is_single_column(document, id);
         }
+    }
+    false
+}
+
+/// Whether content of the table cell around `node_id` comes before it: a
+/// box or text that renders before it among its siblings or among those of a
+/// box around it inside the cell.
+fn follows_content_in_cell(document: &LayoutSession<'_>, node_id: usize) -> bool {
+    let mut child = node_id;
+    while let Some(parent) = document.layout_parent_of(child) {
+        // An anonymous cell wraps a run of its table's children: only those
+        // of the run count.
+        let anonymous = document.anonymous_cell_of(child);
+        if document.nodes[parent]
+            .children
+            .iter()
+            .take_while(|&&sibling| sibling != child)
+            .filter(|&&sibling| {
+                anonymous.is_none() || document.anonymous_cell_of(sibling) == anonymous
+            })
+            .any(|&sibling| super::sibling_renders(document, sibling))
+        {
+            return true;
+        }
+        if anonymous.is_some() || document.nodes[parent].display() == DisplayValue::TableCell {
+            break;
+        }
+        child = parent;
     }
     false
 }

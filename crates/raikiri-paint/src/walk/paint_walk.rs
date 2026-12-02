@@ -7,7 +7,7 @@ use super::frames::{
 };
 use super::page_geometry::PageGeometry;
 use super::{
-    ImageBrushCache, in_left_group, paint_generated_pseudo, push_overflow_clip, traced_text,
+    ImageBrushCache, in_left_group, paint_generated_pseudo_in, push_overflow_clip, traced_text,
 };
 use crate::capture::CaptureScene;
 use crate::transform::TransformScene;
@@ -183,8 +183,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 height,
                 before_advance,
                 content_advance,
+                clip,
             } => {
-                let _ = paint_generated_pseudo(
+                let _ = paint_generated_pseudo_in(
                     self.scene,
                     self.document,
                     self.cascade,
@@ -195,6 +196,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     (width - before_advance).max(0.0),
                     height,
                     self.counter_snapshots,
+                    clip,
                 );
             }
         }

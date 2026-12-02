@@ -1,6 +1,7 @@
 //! Document-local backing storage for serialized body rows.
 
 mod compact;
+mod glyph_store;
 
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -14,6 +15,29 @@ pub(super) struct RowStore {
     retained_source_ids: Vec<usize>,
     removed_nodes: usize,
     row_source_ids: Vec<usize>,
+}
+
+struct CellSources {
+    ids: Vec<usize>,
+    limit: usize,
+    count: usize,
+}
+
+impl CellSources {
+    fn new(limit: usize) -> Self {
+        Self {
+            ids: Vec::new(),
+            limit,
+            count: 0,
+        }
+    }
+
+    fn record(&mut self, id: usize) {
+        self.count += 1;
+        if self.ids.len() < self.limit {
+            self.ids.push(id);
+        }
+    }
 }
 
 struct StoredCell<'a> {
@@ -357,6 +381,7 @@ pub(crate) struct TableWindows {
     rows: RowStore,
     group: usize,
     columns: Option<raikiri_dom::layout::MeasuredTableColumns>,
+    glyphs: Option<glyph_store::GlyphStore>,
 }
 
 impl TableWindows {
@@ -406,6 +431,7 @@ impl TableWindows {
             rows,
             group: group?,
             columns: None,
+            glyphs: None,
         })
     }
 
@@ -443,49 +469,119 @@ impl TableWindows {
     pub(crate) fn read_text_rows(
         &mut self,
         range: Range<usize>,
+        next_cell: &mut usize,
     ) -> io::Result<Vec<Vec<crate::TableTextCell>>> {
+        let mut ordinal = *next_cell;
         let mut rows = Vec::with_capacity(range.len());
         self.rows.visit_rows(range, |_, mut record| {
             let mut cells = Vec::new();
             while let Some(cell) = record.next_cell()? {
                 cells.push(crate::TableTextCell {
+                    ordinal,
                     cell: raikiri_traits::NodeId(cell.source_id as u64),
                     node: cell.text_id.map(|id| raikiri_traits::NodeId(id as u64)),
                     text: cell.text.to_owned(),
                 });
+                ordinal += 1;
             }
             rows.push(cells);
             Ok(())
         })?;
+        *next_cell = ordinal;
         Ok(rows)
+    }
+
+    pub(crate) fn measured_cell(
+        &mut self,
+        cell: &crate::TableTextCell,
+    ) -> Option<raikiri_dom::MeasuredTableCell> {
+        let glyphs = self.glyphs.as_mut()?;
+        raikiri_dom::MeasuredTableCell::from_record(&cell.text, |bytes| {
+            glyphs.read(cell.ordinal, bytes)
+        })
+    }
+
+    pub(crate) fn discard_glyph_records(&mut self) {
+        self.glyphs = None;
     }
 
     pub(crate) fn measure_columns(
         &mut self,
         window_size: std::num::NonZeroUsize,
+        glyph_budget: u64,
         measure: impl Fn(crate::types::UncascadedDocument) -> Result<(), raikiri_traits::RenderError>
         + Sync,
     ) -> Result<(), raikiri_traits::RenderError> {
-        let measurements = raikiri_dom::layout::TableColumnMeasurements::default();
+        use raikiri_dom::layout::TableColumnMeasurements;
+
+        fn finish_workers(
+            handles: &mut Vec<
+                std::thread::ScopedJoinHandle<'_, Result<(), raikiri_traits::RenderError>>,
+            >,
+            recorders: &mut Vec<std::sync::Arc<glyph_store::WindowRecorder>>,
+            glyphs: &mut Option<glyph_store::GlyphStore>,
+        ) -> Result<(), raikiri_traits::RenderError> {
+            for handle in handles.drain(..) {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            }
+            if let Some(store) = glyphs {
+                for recorder in recorders.drain(..) {
+                    store.append(&recorder);
+                }
+            }
+            Ok(())
+        }
+
+        let measurements = TableColumnMeasurements::default();
+        let mut glyphs = glyph_store::GlyphStore::new(glyph_budget);
+        let mut next_cell = 0;
         let len = self.len();
-        let mut prepare = |rows| {
-            let mut shell = self
-                .document(rows)
-                .map_err(raikiri_traits::ParseError::Io)?;
-            measurements.measure_window(&mut shell.dom);
-            Ok::<_, raikiri_traits::RenderError>(shell)
-        };
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        // A full 512-row window can use eight workers. Bound the number of
+        // live document shells, budgeting 64 rows per worker on smaller windows.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
         for start in (0..len).step_by(window_size.get()) {
             let end = start.saturating_add(window_size.get()).min(len);
-            let count = workers.min(((end - start) / 128).max(1));
+            let count = workers.min(((end - start) / 64).max(1));
             let chunk = (end - start).div_ceil(count);
             std::thread::scope(|scope| {
                 let mut handles = Vec::with_capacity(count - 1);
+                let mut recorders = Vec::new();
                 let measure = &measure;
                 for first in (start..end).step_by(chunk) {
                     let last = first.saturating_add(chunk).min(end);
-                    let document = prepare(first..last)?;
+                    let store = glyphs.as_ref();
+                    let mut sources =
+                        CellSources::new(store.map_or(0, |s| s.source_limit(next_cell)));
+                    let mut document = self
+                        .document_with_cell_sources(
+                            first..last,
+                            (sources.limit > 0).then_some(&mut sources),
+                        )
+                        .map_err(raikiri_traits::ParseError::Io)?;
+                    let first_cell = next_cell;
+                    next_cell += sources.count;
+                    // Near the cap, settle earlier workers before shaping this
+                    // chunk so unused reservations are immediately available.
+                    if !recorders.is_empty()
+                        && !sources.ids.is_empty()
+                        && store.is_some_and(|store| {
+                            !store.fits_with_pending(first_cell, sources.ids.len(), &recorders)
+                        })
+                    {
+                        finish_workers(&mut handles, &mut recorders, &mut glyphs)?;
+                    }
+                    if let Some(recorder) = glyphs
+                        .as_ref()
+                        .and_then(|store| store.window(first_cell, sources.ids))
+                    {
+                        measurements
+                            .measure_window_with_recorder(&mut document.dom, recorder.clone());
+                        recorders.push(recorder);
+                    } else {
+                        measurements.measure_window(&mut document.dom);
+                    }
                     if last == end {
                         measure(document)?;
                     } else {
@@ -496,14 +592,10 @@ impl TableWindows {
                         );
                     }
                 }
-                for handle in handles {
-                    handle
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-                }
-                Ok::<_, raikiri_traits::RenderError>(())
+                finish_workers(&mut handles, &mut recorders, &mut glyphs)
             })?;
         }
+        self.glyphs = glyphs;
         self.columns = Some(measurements.finish());
         Ok(())
     }
@@ -658,6 +750,14 @@ impl TableWindows {
         &mut self,
         range: Range<usize>,
     ) -> io::Result<crate::types::UncascadedDocument> {
+        self.document_with_cell_sources(range, None)
+    }
+
+    fn document_with_cell_sources(
+        &mut self,
+        range: Range<usize>,
+        mut cell_sources: Option<&mut CellSources>,
+    ) -> io::Result<crate::types::UncascadedDocument> {
         let mut dom = self.shell.dom.clone();
         if let Some(columns) = &self.columns {
             columns.apply_to_window(&mut dom);
@@ -670,6 +770,11 @@ impl TableWindows {
             let row = dom.append_element(Some(self.group), "tr", None::<&str>);
             while let Some(cell) = stored.next_cell()? {
                 ids.push(cell.source_id);
+                // Only serialized body cells enter the recorder. Header cells and
+                // other paragraph roots from the shared shell have no ordinal.
+                if let Some(sources) = &mut cell_sources {
+                    sources.record(cell.source_id);
+                }
                 let id = dom.append_element(Some(row), "td", None::<&str>);
                 if let Some(text_id) = cell.text_id {
                     dom.append_text(id, cell.text);

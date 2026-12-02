@@ -88,7 +88,7 @@ fn balanced_stack_height_ends_where_the_heights_have_no_float_between_them() {
             top: 0.0,
             bottom: total,
             lines,
-            sliced: false,
+            ..StackedChild::atomic(0.0, total)
         },
     ];
     let height = balanced_stack_height(&children, 2, total, (1, 1));
@@ -2145,7 +2145,7 @@ fn a_flex_container_without_lines_is_sliced_with_its_items() {
 }
 
 #[test]
-fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
+fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_continues_them_or_stays_one_box() {
     let sliced = vec![(0, 0.0, 0.0, 150.0), (1, 100.0, -100.0, 150.0)];
     let fragments = |flex: &str, item: &str| {
         let mut doc = Document::new();
@@ -2166,13 +2166,22 @@ fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
     };
     let sized = "display:flex;height:150px";
     let relative = "display:flex;height:150px;position:relative";
-    // Before layout there is no geometry to tell that the item is taller than
-    // the container, so the container starts out as sliceable. Once its boxes
-    // are laid out it is left to the other strategies, and no piece of it
-    // shows what the first one does.
-    assert!(fragments(sized, "display:block;width:10px;height:250px").is_empty());
-    // Likewise a box that starts above the block start of the container, and
-    // an absolutely positioned one that reaches past its block end.
+    // An item taller than the container continues in the columns after the
+    // container's last piece, in pieces of its own that show only what
+    // overflows it.
+    assert_eq!(
+        fragments(sized, "display:block;width:10px;height:250px"),
+        vec![
+            (0, 0.0, 0.0, 150.0),
+            (1, 100.0, -100.0, 150.0),
+            (2, 200.0, -200.0, 150.0)
+        ]
+    );
+    // Before layout there is no geometry to tell that a box starts above the
+    // block start of the container, so the container starts out as
+    // sliceable. Once its boxes are laid out it is left to the other
+    // strategies, and no piece of it shows what the first one does. Likewise
+    // an absolutely positioned box that reaches past its block end.
     assert!(
         fragments(
             sized,
@@ -2209,6 +2218,103 @@ fn a_flex_container_whose_boxes_reach_past_it_once_laid_out_stays_one_box() {
 }
 
 #[test]
+fn content_overflowing_a_flex_container_into_more_columns_than_the_budget_is_a_layout_error() {
+    use raikiri_style::{build_rule_tree, cascade};
+    use raikiri_traits::{LayoutError, PageBox};
+
+    // The item reaches through a hundred thousand columns of 10px, which the
+    // pieces that show it would need one fragment each for.
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let parent = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:200px;height:10px;columns:2;column-gap:0;column-fill:auto"),
+    );
+    let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:10px"));
+    doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:1000000px"),
+    );
+    doc.fragment_tree.limit = 64;
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    assert!(matches!(
+        layout_single_page(&mut doc, &cascade, page),
+        Err(LayoutError::FragmentLimitExceeded { limit: 64 })
+    ));
+}
+
+#[test]
+fn a_flex_container_whose_overflow_holds_boxes_that_move_at_breaks_stays_one_box() {
+    let fragments = |items: &[&str]| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some(
+                "display:block;width:200px;height:100px;columns:2;column-gap:0;\
+                 column-fill:auto",
+            ),
+        );
+        let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:70px"));
+        for item in items {
+            doc.append_element(Some(flex), "div", Some(*item));
+        }
+        layout_nested_flex_float_fixture(&mut doc);
+        fragment_rects(&doc, flex)
+    };
+    // A box kept whole inside the overflow would move at the column ends
+    // that cut the overflow, and a forced break between items cuts the
+    // container into parts, neither of which the pieces of the overflow
+    // follow, so the container is left to the other strategies.
+    assert!(
+        fragments(&[
+            "display:block;width:10px;height:140px",
+            "display:block;width:10px;height:30px;contain:size",
+        ])
+        .is_empty()
+    );
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let parent = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+    );
+    let flex = doc.append_element(
+        Some(parent),
+        "div",
+        Some("display:flex;flex-direction:column"),
+    );
+    let item = doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:30px"),
+    );
+    doc.append_element(
+        Some(item),
+        "div",
+        Some("display:block;width:10px;height:140px"),
+    );
+    doc.append_element(
+        Some(flex),
+        "div",
+        Some("display:block;width:10px;height:30px;break-before:column"),
+    );
+    layout_nested_flex_float_fixture(&mut doc);
+    assert!(fragment_rects(&doc, flex).is_empty());
+}
+
+#[test]
 fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
     let sliced = vec![(0, 0.0, 0.0, 150.0), (1, 100.0, -100.0, 150.0)];
     let mut doc = Document::new();
@@ -2220,11 +2326,8 @@ fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
         Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
     );
     let flex = doc.append_element(Some(parent), "div", Some("display:flex;height:150px"));
-    let item = doc.append_element(
-        Some(flex),
-        "div",
-        Some("display:block;width:10px;height:250px"),
-    );
+    let above = "display:block;width:10px;height:100px;margin-top:-20px";
+    let item = doc.append_element(Some(flex), "div", Some(above));
     layout_nested_flex_float_fixture(&mut doc);
     assert!(fragment_rects(&doc, flex).is_empty());
     // The boxes are laid out again before the container is judged on the
@@ -2233,7 +2336,7 @@ fn a_flex_container_judged_by_an_earlier_layout_is_judged_again_on_the_next() {
     layout_nested_flex_float_fixture(&mut doc);
     assert_eq!(fragment_rects(&doc, flex), sliced);
     // And the other way round.
-    doc.set_element_inline_style(item, Some("display:block;width:10px;height:250px".into()));
+    doc.set_element_inline_style(item, Some(above.into()));
     layout_nested_flex_float_fixture(&mut doc);
     assert!(fragment_rects(&doc, flex).is_empty());
 }
@@ -10442,8 +10545,13 @@ fn a_column_end_breaks_between_the_lines_of_a_block_among_lines() {
     // Two lines leave 20px of the first 60px column to a block of three
     // lines: its first line ends the column and the other two, with the line
     // after the block, go on at the top of the second. Values match Chromium,
-    // with or without a background on the block.
-    for block_css in ["display:block", "display:block;background:red"] {
+    // with or without a background on the block, and for a flow root too.
+    for block_css in [
+        "display:block",
+        "display:block;background:red",
+        "display:flow-root",
+        "display:flow-root;background:red",
+    ] {
         let (doc, container, block) =
             lines_around_a_block("height:60px;column-fill:auto", 2, block_css, 3, false);
         assert_eq!(box_rect(&doc, block), (0.0, 40.0, 40.0, 60.0));
@@ -10481,17 +10589,22 @@ fn the_balance_breaks_between_the_lines_of_a_block_among_lines() {
         column_ranges(&doc, container),
         [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, 20.0)]
     );
-    // Eight lines, four of them in the block, balance to four in each.
-    let (doc, container, block) = lines_around_a_block("", 2, "display:block", 4, true);
-    assert_eq!(doc.nodes[container].layout.size.height, 80.0);
-    assert_eq!(
-        pieces_of(&doc, block),
-        [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -40.0, 40.0, 40.0)]
-    );
-    assert_eq!(
-        block_ranges(&doc, block),
-        [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, -40.0)]
-    );
+    // Eight lines, four of them in the block, balance to four in each, in a
+    // flow root with a background too.
+    for block_css in ["display:block", "display:flow-root;background:red"] {
+        let (doc, container, block) = lines_around_a_block("", 2, block_css, 4, true);
+        assert_eq!(doc.nodes[container].layout.size.height, 80.0, "{block_css}");
+        assert_eq!(
+            pieces_of(&doc, block),
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -40.0, 40.0, 40.0)],
+            "{block_css}"
+        );
+        assert_eq!(
+            block_ranges(&doc, block),
+            [(0, 2, 0, 0.0, 0.0), (2, 4, 1, 60.0, -40.0)],
+            "{block_css}"
+        );
+    }
 }
 
 #[test]
@@ -10553,6 +10666,7 @@ fn a_measure_of_the_columns_breaks_between_the_lines_of_a_block_among_lines() {
         ("display:grid", "display:block"),
         ("display:flex", "display:block;contain:layout"),
         ("display:flex", "display:block;align-content:center"),
+        ("display:flex", "display:flow-root"),
     ] {
         let mut doc = Document::new();
         let html = doc.append_element(Some(0), "html", None::<&str>);
@@ -10587,6 +10701,344 @@ fn a_measure_of_the_columns_breaks_between_the_lines_of_a_block_among_lines() {
     }
 }
 
+/// The pieces of the block `node` as `(column, x, y, width, height)`,
+/// relative to the block, each cut to the part of it that its column shows.
+fn visible_pieces(doc: &Document, node: usize) -> Vec<(usize, f32, f32, f32, f32)> {
+    doc.layout_fragments()
+        .iter()
+        .filter(|fragment| fragment.node_id == node)
+        .map(|fragment| {
+            let rect = fragment.rect;
+            let (top, bottom) = fragment
+                .fragmentainer_clip
+                .filter(|clip| clip.clip_y)
+                .map_or((rect.y, rect.y + rect.height), |clip| {
+                    (
+                        rect.y.max(clip.rect.y),
+                        (rect.y + rect.height).min(clip.rect.y + clip.rect.height),
+                    )
+                });
+            (
+                fragment.fragmentainer,
+                rect.x,
+                top,
+                rect.width,
+                bottom - top,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_column_end_breaks_between_the_lines_of_a_block_with_borders_and_padding() {
+    // The padding above the block's lines goes with its first line, which
+    // ends the first column, and every piece but the last reaches the end of
+    // its column. The rest of the lines and the padding below them go on at
+    // the top of the second column, and the line after the block in the
+    // third. Values match Chromium, also for a border and for a flow root.
+    for (block_css, second) in [
+        ("display:block;padding:10px 0", 50.0),
+        ("display:block;border:5px solid", 45.0),
+        ("display:flow-root;padding:10px 0;background:red", 50.0),
+    ] {
+        let (doc, container, block) =
+            lines_around_a_block("height:60px;column-fill:auto", 1, block_css, 3, false);
+        assert_eq!(box_rect(&doc, block).1, 20.0, "{block_css}");
+        assert_eq!(
+            visible_pieces(&doc, block),
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -20.0, 40.0, second)],
+            "{block_css}"
+        );
+        assert_eq!(
+            column_ranges(&doc, container),
+            [(0, 1, 0, 0.0, 0.0), (1, 2, 2, 120.0, 0.0)],
+            "{block_css}"
+        );
+    }
+}
+
+#[test]
+fn the_pieces_of_a_block_with_borders_and_padding_paint_them_at_its_ends_only() {
+    // The second piece starts above its column, by the padding or border
+    // above the lines, and a piece followed by another paints past its column
+    // end by the border below them, so the column cuts both off where the
+    // block breaks. Padding below the lines is as blank as the rest of the
+    // first piece, which the column leaves uncut, as the ink of its lines.
+    for (block_css, pieces, clips) in [
+        (
+            "display:block;padding:10px 0",
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -30.0, 40.0, 60.0)],
+            [false, true],
+        ),
+        (
+            "display:block;border:5px solid",
+            [(0, 0.0, 0.0, 40.0, 45.0), (1, 60.0, -25.0, 40.0, 50.0)],
+            [true, true],
+        ),
+    ] {
+        let (doc, _, block) =
+            lines_around_a_block("height:60px;column-fill:auto", 1, block_css, 3, false);
+        assert_eq!(pieces_of(&doc, block), pieces, "{block_css}");
+        let clipped: Vec<bool> = doc
+            .layout_fragments()
+            .iter()
+            .filter(|fragment| fragment.node_id == block)
+            .map(|fragment| fragment.fragmentainer_clip.is_some())
+            .collect();
+        assert_eq!(clipped, clips, "{block_css}");
+        // The second piece draws its lines from its own content box.
+        assert_eq!(
+            block_ranges(&doc, block)[1],
+            (1, 3, 1, 60.0, pieces[1].2),
+            "{block_css}"
+        );
+    }
+}
+
+#[test]
+fn a_block_with_borders_and_padding_moves_on_whole_when_its_first_line_does_not_fit() {
+    // The padding or border above the block and its first line need more
+    // than the 20px two lines leave of the first column, so the block starts
+    // the second, which ends after its lines there. Values match Chromium.
+    for (block_css, inner, pieces) in [
+        (
+            "display:block;padding-top:10px",
+            3,
+            [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 20.0)],
+        ),
+        (
+            "display:block;border-top:5px solid",
+            4,
+            [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 40.0)],
+        ),
+    ] {
+        let (doc, _, block) =
+            lines_around_a_block("height:60px;column-fill:auto", 2, block_css, inner, false);
+        assert_eq!(box_rect(&doc, block).0, 60.0, "{block_css}");
+        assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
+    }
+}
+
+#[test]
+fn a_piece_of_a_block_of_lines_reaches_the_end_of_its_column() {
+    // A plain block's first line leaves 10px of the 50px column below it,
+    // and the padding below a block's last line takes it to the next column
+    // with that line: either way the first piece reaches the column end.
+    // Values match Chromium.
+    for (container_css, block_css, inner, pieces) in [
+        (
+            "height:50px;column-fill:auto",
+            "display:block",
+            3,
+            [(0, 0.0, 0.0, 40.0, 30.0), (1, 60.0, -20.0, 40.0, 40.0)],
+        ),
+        (
+            "height:60px;column-fill:auto",
+            "display:block;padding-bottom:30px",
+            2,
+            [(0, 0.0, 0.0, 40.0, 40.0), (1, 60.0, -20.0, 40.0, 50.0)],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(container_css, 1, block_css, inner, false);
+        assert_eq!(box_rect(&doc, block).1, 20.0, "{block_css}");
+        assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
+    }
+}
+
+#[test]
+fn the_balance_breaks_between_the_lines_of_a_block_with_borders_and_padding() {
+    // The borders and padding count with the lines towards the even share
+    // of each column. Values match Chromium.
+    for (before, block_css, height, pieces) in [
+        (
+            2,
+            "display:block;padding:5px 0",
+            85.0,
+            [(0, 0.0, 0.0, 40.0, 45.0), (1, 60.0, -40.0, 40.0, 45.0)],
+        ),
+        (
+            2,
+            "display:block;border:2px solid",
+            82.0,
+            [(0, 0.0, 0.0, 40.0, 42.0), (1, 60.0, -40.0, 40.0, 42.0)],
+        ),
+        // The block keeps two of its lines on each side of the break.
+        (
+            1,
+            "display:block;padding:10px 0;orphans:2;widows:2",
+            90.0,
+            [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, -20.0, 40.0, 50.0)],
+        ),
+    ] {
+        let (doc, container, block) = lines_around_a_block("", before, block_css, 4, true);
+        assert_eq!(
+            doc.nodes[container].layout.size.height, height,
+            "{block_css}"
+        );
+        assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
+    }
+}
+
+#[test]
+fn the_first_baseline_of_columns_is_below_the_padding_above_a_block_of_lines() {
+    // The block's line is 10px down its first column, and the second column
+    // starts with a block without a baseline. Values match Chromium.
+    let offset = baseline_offset_of_columns(|doc, columns| {
+        let block =
+            doc.append_element(Some(columns), "div", Some("display:block;padding-top:10px"));
+        doc.append_text(block, "s");
+        doc.append_element(
+            Some(columns),
+            "div",
+            Some("display:block;height:40px;break-inside:avoid"),
+        );
+        doc.append_text(columns, "x");
+    });
+    assert_eq!(offset, 10.0);
+}
+
+#[test]
+fn a_block_of_lines_that_avoids_breaks_starts_the_next_column_and_breaks_only_there() {
+    // A block that avoids breaks inside it and does not fit what the lines
+    // before it leave of the first 60px column starts the second. One that
+    // fits stays whole there; one taller than a column breaks between its
+    // lines all the same, also at the top of the first column, where no
+    // earlier break would help. Values match Chromium.
+    let whole: &[(usize, f32, f32, f32, f32)] = &[];
+    for (before, block_css, inner, x, pieces) in [
+        (2, "display:block;break-inside:avoid", 2, 60.0, whole),
+        (
+            1,
+            "display:block;break-inside:avoid",
+            4,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            1,
+            "display:block;break-inside:avoid-column",
+            4,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            0,
+            "display:block;break-inside:avoid",
+            4,
+            0.0,
+            &[(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)][..],
+        ),
+        (
+            1,
+            "display:block;break-inside:avoid;padding:10px 0",
+            3,
+            60.0,
+            &[(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 30.0)][..],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).0, x, "{block_css} after {before}");
+        assert_eq!(box_rect(&doc, block).1, 0.0, "{block_css} after {before}");
+        assert_eq!(
+            visible_pieces(&doc, block),
+            pieces,
+            "{block_css} after {before}"
+        );
+    }
+}
+
+#[test]
+fn the_balance_keeps_a_block_of_lines_that_avoids_breaks_whole() {
+    // Two lines and a block of two that avoids breaks inside it balance at
+    // 80px, with the block whole in the first column, and a block of six
+    // after a line at 140px, or at the top of the first column at 120px:
+    // the columns grow until the block fits one. Values match Chromium.
+    for (before, inner, line_after, height) in [
+        (2, 2, true, 80.0),
+        (1, 6, false, 140.0),
+        (0, 6, false, 120.0),
+    ] {
+        let (doc, container, block) = lines_around_a_block(
+            "",
+            before,
+            "display:block;break-inside:avoid",
+            inner,
+            line_after,
+        );
+        assert_eq!(doc.nodes[container].layout.size.height, height);
+        assert_eq!(box_rect(&doc, block).0, 0.0);
+        assert!(pieces_of(&doc, block).is_empty());
+    }
+}
+
+#[test]
+fn the_balance_breaks_a_block_that_avoids_breaks_only_at_the_height_of_the_container() {
+    // An 80px container cannot grow its columns to hold a block of six lines
+    // that avoids breaks inside it, so the block breaks after four, and an
+    // empty 120px block that does the same keeps a whole column when the
+    // container has no height. Values match Chromium.
+    let (doc, container, block) = lines_around_a_block(
+        "height:80px",
+        0,
+        "display:block;break-inside:avoid",
+        6,
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 80.0);
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 80.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Box("display:block;height:120px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 120.0);
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
+}
+
+#[test]
+fn an_empty_block_that_avoids_breaks_starts_the_next_column_and_is_cut_only_there() {
+    // A 100px block that avoids breaks inside it starts the second 60px
+    // column, below the first line, and the column end cuts it there; a 40px
+    // one below two lines goes on whole. Values match Chromium.
+    let (mut doc, _, boxes) = column_container(
+        "height:60px;column-fill:auto",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;height:100px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(box_rect(&doc, boxes[0]), (60.0, 0.0, 40.0, 100.0));
+    assert_eq!(
+        visible_pieces(&doc, boxes[0]),
+        [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 40.0)]
+    );
+    let (mut doc, _, boxes) = column_container(
+        "height:60px;column-fill:auto",
+        &[
+            Part::Lines(2),
+            Part::Box("display:block;height:40px;break-inside:avoid"),
+            Part::Lines(1),
+        ],
+    );
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(box_rect(&doc, boxes[0]), (60.0, 0.0, 40.0, 40.0));
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
+}
+
 #[test]
 fn a_block_among_lines_that_fits_its_column_again_forgets_its_columns() {
     // Laid out first in 60px columns, the block breaks between its lines; in
@@ -10603,4 +11055,1154 @@ fn a_block_among_lines_that_fits_its_column_again_forgets_its_columns() {
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
     assert!(pieces_of(&doc, block).is_empty());
     assert!(doc.nodes[block].ifc_multicol_fragments().is_none());
+}
+
+#[test]
+fn the_pieces_of_a_wrapper_whose_boxes_overflow_its_height_do_not_clip_them() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let parent = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:300px;height:20px;columns:3;column-gap:0;column-fill:auto"),
+    );
+    let wrapper = doc.append_element(
+        Some(parent),
+        "div",
+        Some("display:block;height:10px;background:red"),
+    );
+    let content = doc.append_element(
+        Some(wrapper),
+        "div",
+        Some("display:block;height:50px;background:blue"),
+    );
+    layout_nested_flex_float_fixture(&mut doc);
+    // The wrapper ends 10px down its first column, and the box it holds goes
+    // on through the next two: each piece leaves the whole of its column to
+    // what overflows there.
+    let pieces: Vec<_> = doc
+        .fragment_tree
+        .fragments
+        .iter()
+        .filter(|fragment| fragment.node_id == wrapper)
+        .map(|fragment| {
+            let clip = fragment.fragmentainer_clip.expect("a clip");
+            (fragment.fragmentainer, clip.rect.y, clip.rect.height)
+        })
+        .collect();
+    assert_eq!(pieces.len(), 3, "{pieces:?}");
+    for (column, y, height) in pieces {
+        assert!(
+            y <= 0.0 && y + height >= 20.0,
+            "column {column}: clip from {y} by {height}"
+        );
+    }
+    let boxes: Vec<_> = doc
+        .fragment_tree
+        .fragments
+        .iter()
+        .filter(|fragment| fragment.node_id == content)
+        .map(|fragment| fragment.fragmentainer)
+        .collect();
+    assert_eq!(boxes, vec![0, 1, 2]);
+}
+
+#[test]
+fn a_column_end_comes_between_a_block_and_its_first_line_only_at_the_column_top() {
+    // The border or padding above the first line leaves it no room in the
+    // 60px column it starts at the top of, so the line goes on in the next,
+    // and the first piece holds only the edge: as tall as the column, or as
+    // the edge when that is taller. Below a line, a 50px edge starts the
+    // second column, and its first line the third. Values match Chromium.
+    for (before, block_css, inner, x, pieces) in [
+        (
+            0,
+            "display:block;padding-top:50px",
+            2,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 40.0)],
+        ),
+        (
+            0,
+            "display:block;padding-top:70px",
+            2,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, 0.0, 40.0, 40.0)],
+        ),
+        (
+            0,
+            "display:block;border-top:45px solid",
+            3,
+            0.0,
+            [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 60.0)],
+        ),
+        (
+            1,
+            "display:block;padding-top:50px",
+            2,
+            60.0,
+            [(1, 0.0, 0.0, 40.0, 60.0), (2, 60.0, 0.0, 40.0, 40.0)],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).0, x, "{block_css} after {before}");
+        assert_eq!(
+            visible_pieces(&doc, block),
+            pieces,
+            "{block_css} after {before}"
+        );
+    }
+    // Balanced, the first column takes the edge and the first line.
+    let (doc, container, block) =
+        lines_around_a_block("", 0, "display:block;padding-top:50px", 3, false);
+    assert_eq!(doc.nodes[container].layout.size.height, 70.0);
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 70.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    // Where `orphans` and `widows` cannot both hold, the break stays below
+    // the first two lines rather than leaving the padding alone in the
+    // column, as in Chromium.
+    let (doc, _, block) = lines_around_a_block(
+        "height:60px;column-fill:auto",
+        0,
+        "display:block;padding-top:10px;orphans:2;widows:2",
+        3,
+        false,
+    );
+    assert_eq!(
+        visible_pieces(&doc, block),
+        [(0, 0.0, 0.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+}
+
+#[test]
+fn a_column_end_comes_between_a_block_and_its_last_line_only_where_that_line_starts_a_column() {
+    // The padding below the last line does not fit with it, so the line
+    // goes on in the next column, and when the two do not fit that one
+    // either, the padding takes the column after it on its own. The piece
+    // with that line ends with it. Values match Chromium, whatever the
+    // `orphans` and `widows` of the block.
+    for (before, block_css, inner, y, pieces) in [
+        (
+            0,
+            "display:block;padding-bottom:50px",
+            2,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 50.0),
+            ],
+        ),
+        (
+            0,
+            "display:block;padding-bottom:70px",
+            2,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 70.0),
+            ],
+        ),
+        (
+            1,
+            "display:block;padding-bottom:45px",
+            2,
+            20.0,
+            [
+                (0, 0.0, 0.0, 40.0, 40.0),
+                (1, 60.0, -20.0, 40.0, 20.0),
+                (2, 120.0, -20.0, 40.0, 45.0),
+            ],
+        ),
+        (
+            0,
+            "display:block;padding-bottom:50px;orphans:2;widows:2",
+            3,
+            0.0,
+            [
+                (0, 0.0, 0.0, 40.0, 60.0),
+                (1, 60.0, 0.0, 40.0, 20.0),
+                (2, 120.0, 0.0, 40.0, 50.0),
+            ],
+        ),
+    ] {
+        let (doc, _, block) = lines_around_a_block(
+            "height:60px;column-fill:auto",
+            before,
+            block_css,
+            inner,
+            false,
+        );
+        assert_eq!(box_rect(&doc, block).1, y, "{block_css}");
+        assert_eq!(visible_pieces(&doc, block), pieces, "{block_css}");
+    }
+}
+
+/// How far below the top of an inline-block column container, two columns
+/// 40px wide, with `css` and the content `fill` adds, its baseline lies: the
+/// baseline of a box of one line beside it, which sits on it.
+fn last_baseline_of_inline_columns(css: &str, fill: impl FnOnce(&mut Document, usize)) -> f32 {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+    let columns = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            format!(
+                "display:inline-block;width:100px;column-count:2;column-gap:20px;\
+                 orphans:1;widows:1;{css}"
+            )
+            .as_str(),
+        ),
+    );
+    fill(&mut doc, columns);
+    let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+    doc.append_text(beside, "x");
+    lay_out_in_ahem(&mut doc, 400.0, 400.0);
+    // The line of the box beside has its baseline 16px below its top.
+    doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[columns].layout.location.y
+}
+
+/// `count` lines of `text` in `parent`, one below the other.
+fn broken_lines(doc: &mut Document, parent: usize, count: usize, text: &str) {
+    for line in 0..count {
+        if line > 0 {
+            doc.append_element(Some(parent), "br", None::<&str>);
+        }
+        doc.append_text(parent, text);
+    }
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_lowest_baseline_of_its_columns() {
+    // Three lines balance to two in the first column and one in the second,
+    // so the last line is not the lowest: the second line is, 20px down.
+    // Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| broken_lines(doc, columns, 3, "x")),
+        36.0
+    );
+    // Columns that fill in turn: three lines in the first, one in the second.
+    assert_eq!(
+        last_baseline_of_inline_columns("height:60px;column-fill:auto", |doc, columns| {
+            broken_lines(doc, columns, 4, "x");
+        }),
+        56.0
+    );
+    // A box with no baseline that ends the first column leaves the lowest
+    // baseline to the lines of the second.
+    assert_eq!(
+        last_baseline_of_inline_columns("height:60px;column-fill:auto", |doc, columns| {
+            broken_lines(doc, columns, 2, "x");
+            doc.append_element(Some(columns), "div", Some("display:block;height:20px"));
+            broken_lines(doc, columns, 3, "x");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_lowest_line_of_a_block_of_lines_in_them() {
+    // A line, then a block of lines that the columns break between its lines,
+    // whatever follows it. Values match Chromium.
+    for (css, block_css, inner, after, baseline) in [
+        ("", "display:block", 3, false, 36.0),
+        ("", "display:block;padding-bottom:10px", 3, false, 36.0),
+        ("", "display:block", 3, true, 56.0),
+        (
+            "height:60px;column-fill:auto",
+            "display:block",
+            3,
+            false,
+            56.0,
+        ),
+    ] {
+        let found = last_baseline_of_inline_columns(css, |doc, columns| {
+            broken_lines(doc, columns, 1, "x");
+            let block = doc.append_element(Some(columns), "div", Some(block_css));
+            broken_lines(doc, block, inner, "y");
+            if after {
+                doc.append_text(columns, "z");
+            }
+        });
+        assert_eq!(found, baseline, "{css} {block_css} {after}");
+    }
+    // A short block after four lines ends the second column, whose lines sit
+    // above the last of the first.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 4, "x");
+            let block = doc.append_element(Some(columns), "div", Some("display:block"));
+            doc.append_text(block, "y");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_its_last_spanner_with_a_baseline() {
+    // A spanner with a line below the columns gives the baseline; one without
+    // leaves it to the columns above it. Below a spanner, the second group
+    // gives it. Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            text_spanner(doc, columns, "");
+        }),
+        56.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            doc.append_element(
+                Some(columns),
+                "div",
+                Some("display:block;column-span:all;height:10px"),
+            );
+        }),
+        36.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            text_spanner(doc, columns, "");
+            broken_lines(doc, columns, 3, "x");
+        }),
+        96.0
+    );
+}
+
+#[test]
+fn an_inline_block_of_columns_sits_on_the_last_line_of_a_spanner_or_block_that_ends_them() {
+    // The last line of a spanner of two lines, the line inside a scroll
+    // container that spans the columns, the lowest line of a `flow-root`
+    // across the columns, and the lowest line of a lone block of lines.
+    // Values match Chromium.
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            let spanner =
+                doc.append_element(Some(columns), "div", Some("display:block;column-span:all"));
+            broken_lines(doc, spanner, 2, "s");
+        }),
+        76.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 3, "x");
+            let spanner = doc.append_element(
+                Some(columns),
+                "div",
+                Some("display:block;column-span:all;overflow:hidden;margin-bottom:10px"),
+            );
+            doc.append_text(spanner, "s");
+        }),
+        56.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            broken_lines(doc, columns, 1, "x");
+            let block = doc.append_element(Some(columns), "div", Some("display:flow-root"));
+            broken_lines(doc, block, 3, "y");
+        }),
+        36.0
+    );
+    assert_eq!(
+        last_baseline_of_inline_columns("", |doc, columns| {
+            let block = doc.append_element(Some(columns), "div", Some("display:block"));
+            broken_lines(doc, block, 5, "y");
+        }),
+        56.0
+    );
+}
+
+#[test]
+fn an_inline_block_around_columns_sits_on_the_lowest_baseline_of_the_columns() {
+    // Three lines balance to two in the first column and one in the second;
+    // a spanner of one line below them gives its own baseline instead.
+    // Values match Chromium.
+    for (spanner, baseline) in [(false, 36.0), (true, 56.0)] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+        let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        let columns = doc.append_element(
+            Some(wrapper),
+            "div",
+            Some("display:block;width:100px;column-count:2;column-gap:20px;orphans:1;widows:1"),
+        );
+        broken_lines(&mut doc, columns, 3, "x");
+        if spanner {
+            text_spanner(&mut doc, columns, "");
+        }
+        let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        doc.append_text(beside, "x");
+        lay_out_in_ahem(&mut doc, 400.0, 400.0);
+        assert_eq!(
+            doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[wrapper].layout.location.y,
+            baseline,
+            "spanner: {spanner}"
+        );
+    }
+}
+
+#[test]
+fn an_inline_block_around_aligned_columns_sits_on_their_shifted_lowest_baseline() {
+    // Three lines in columns 100px tall with their content aligned to the end
+    // or the center: the lowest baseline moves down with the content.
+    // Values match Chromium.
+    for (css, baseline) in [
+        ("height:100px;column-fill:auto;align-content:end", 96.0),
+        ("height:100px;align-content:end", 96.0),
+        ("height:100px;column-fill:auto;align-content:center", 76.0),
+    ] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
+        let wrapper = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        let columns = doc.append_element(
+            Some(wrapper),
+            "div",
+            Some(
+                format!(
+                    "display:block;width:100px;column-count:2;column-gap:20px;\
+                     orphans:1;widows:1;{css}"
+                )
+                .as_str(),
+            ),
+        );
+        broken_lines(&mut doc, columns, 3, "x");
+        let beside = doc.append_element(Some(body), "div", Some("display:inline-block"));
+        doc.append_text(beside, "x");
+        lay_out_in_ahem(&mut doc, 400.0, 400.0);
+        assert_eq!(
+            doc.nodes[beside].layout.location.y + 16.0 - doc.nodes[wrapper].layout.location.y,
+            baseline,
+            "{css}"
+        );
+    }
+}
+
+/// The border box of `node` in the content box of the column container
+/// `container`, as `(x, y, width, height)`.
+fn rect_in(doc: &Document, container: usize, node: usize) -> (f32, f32, f32, f32) {
+    let (mut x, mut y, width, height) = box_rect(doc, node);
+    let mut parent = doc.nodes[node].parent;
+    while let Some(id) = parent.filter(|&id| id != container) {
+        x += doc.nodes[id].layout.location.x;
+        y += doc.nodes[id].layout.location.y;
+        parent = doc.nodes[id].parent;
+    }
+    (x, y, width, height)
+}
+
+/// A column container whose own lines are `before` lines, then a plain block
+/// holding the blocks of `inner`, each of its CSS with its lines, and, when
+/// `line_after`, a span with one line, laid out. The document, the container,
+/// the outer block and its blocks.
+fn lines_around_nested_blocks(
+    container_css: &str,
+    before: usize,
+    inner: &[(&str, usize)],
+    line_after: bool,
+) -> (Document, usize, usize, Vec<usize>) {
+    let (mut doc, container, boxes) = column_container(
+        container_css,
+        &[Part::Lines(before), Part::Box("display:block")],
+    );
+    let blocks = inner
+        .iter()
+        .map(|&(css, lines)| {
+            let block = doc.append_element(Some(boxes[0]), "div", Some(css));
+            append_lines(&mut doc, block, lines, "y");
+            block
+        })
+        .collect();
+    if line_after {
+        let tail = doc.append_element(Some(container), "span", None::<&str>);
+        doc.append_text(tail, "x");
+    }
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    (doc, container, boxes[0], blocks)
+}
+
+/// The visible pieces of `node` as `(column, x, y, width, height)` in the
+/// content box of the column container `container`, wherever the fragment
+/// tree puts them: a piece that stands in a piece of another box is placed
+/// from that one.
+fn placed_pieces(
+    doc: &Document,
+    container: usize,
+    node: usize,
+) -> Vec<(usize, f32, f32, f32, f32)> {
+    let fragments = doc.layout_fragments();
+    let origin = |mut id: usize| {
+        let (mut x, mut y) = (0.0, 0.0);
+        loop {
+            let fragment = &fragments[id];
+            x += fragment.rect.x;
+            y += fragment.rect.y;
+            match fragment.parent {
+                Some(parent) => id = parent,
+                None => {
+                    let (base_x, base_y, ..) = rect_in(doc, container, fragment.node_id);
+                    return (x + base_x, y + base_y);
+                }
+            }
+        }
+    };
+    fragments
+        .iter()
+        .enumerate()
+        .filter(|(_, fragment)| fragment.node_id == node)
+        .map(|(id, fragment)| {
+            let (x, y) = origin(id);
+            let rect = fragment.rect;
+            let (top, bottom) = fragment
+                .fragmentainer_clip
+                .filter(|clip| clip.clip_y)
+                .map_or((rect.y, rect.y + rect.height), |clip| {
+                    (
+                        rect.y.max(clip.rect.y),
+                        (rect.y + rect.height).min(clip.rect.y + clip.rect.height),
+                    )
+                });
+            (
+                fragment.fragmentainer,
+                x,
+                y + top - rect.y,
+                rect.width,
+                bottom - top,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_column_end_breaks_between_the_lines_of_a_block_inside_a_block_among_lines() {
+    // A plain block that holds a block of three lines, after a line: the
+    // columns balance at 40px, and the column end breaks between the lines
+    // of the inner block. Values match Chromium.
+    let (mut doc, container, outer, blocks) =
+        lines_around_nested_blocks("", 1, &[("display:block", 3)], false);
+    // A second layout of the document places the block alike.
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(rect_in(&doc, container, outer).1, 20.0);
+    assert_eq!(rect_in(&doc, container, blocks[0]), (0.0, 20.0, 40.0, 60.0));
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[0]),
+        [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, outer),
+        [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    // With border and padding, which go with its first and last lines.
+    let (doc, container, _, blocks) = lines_around_nested_blocks(
+        "",
+        1,
+        &[("display:block;padding-top:10px;border-bottom:5px solid", 3)],
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 50.0);
+    assert_eq!(rect_in(&doc, container, blocks[0]).1, 20.0);
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[0]),
+        [(0, 0.0, 20.0, 40.0, 30.0), (1, 60.0, 0.0, 40.0, 45.0)]
+    );
+    // A relative offset moves the block from where the flow puts it, which
+    // the column end breaks.
+    let (doc, container, _, blocks) = lines_around_nested_blocks(
+        "",
+        1,
+        &[("display:block;position:relative;top:30px", 3)],
+        false,
+    );
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(rect_in(&doc, container, blocks[0]).1, 50.0);
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[0]),
+        [(0, 0.0, 50.0, 40.0, 20.0), (1, 60.0, 30.0, 40.0, 40.0)]
+    );
+    // In columns that fill in turn, after two lines.
+    let (doc, container, _, blocks) = lines_around_nested_blocks(
+        "height:60px;column-fill:auto",
+        2,
+        &[("display:block", 3)],
+        true,
+    );
+    assert_eq!(rect_in(&doc, container, blocks[0]), (0.0, 40.0, 40.0, 60.0));
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[0]),
+        [(0, 0.0, 40.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_column_end_comes_between_the_blocks_of_a_block_among_lines() {
+    // Two blocks of two lines in a plain block, after a line: the columns
+    // balance at 60px, the first block ends the first column and the second
+    // starts the next. Values match Chromium.
+    let (doc, container, _, blocks) =
+        lines_around_nested_blocks("", 1, &[("display:block", 2), ("display:block", 2)], false);
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert_eq!(rect_in(&doc, container, blocks[0]), (0.0, 20.0, 40.0, 40.0));
+    assert_eq!(rect_in(&doc, container, blocks[1]), (60.0, 0.0, 40.0, 40.0));
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[0]),
+        [(0, 0.0, 20.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, blocks[1]),
+        [(1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    // The column end cuts the margin above the second block.
+    let (doc, container, _, blocks) = lines_around_nested_blocks(
+        "height:60px;column-fill:auto",
+        2,
+        &[("display:block", 1), ("display:block;margin-top:10px", 2)],
+        true,
+    );
+    assert_eq!(rect_in(&doc, container, blocks[0]), (0.0, 40.0, 40.0, 20.0));
+    assert_eq!(rect_in(&doc, container, blocks[1]), (60.0, 0.0, 40.0, 40.0));
+}
+
+#[test]
+fn a_column_end_breaks_between_the_lines_of_a_block_two_blocks_deep() {
+    // A block of three lines in a plain block in another, between two lines
+    // of the paragraph: the columns balance at 60px, and the second column
+    // takes the last line of the block and the line after it. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    let middle = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    let block = doc.append_element(Some(middle), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    doc.append_text(container, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert_eq!(rect_in(&doc, container, middle), (0.0, 20.0, 40.0, 60.0));
+    assert_eq!(rect_in(&doc, container, block), (0.0, 20.0, 40.0, 60.0));
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 20.0, 40.0, 40.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+    assert_eq!(
+        column_ranges(&doc, container),
+        [(0, 1, 0, 0.0, 0.0), (1, 2, 1, 60.0, 20.0)]
+    );
+}
+
+#[test]
+fn a_block_among_lines_that_holds_a_block_without_lines_moves_whole() {
+    // A block of one line and an empty 20px block in a plain block fill the
+    // first column, and the two lines after them the second. Values match
+    // Chromium.
+    let (mut doc, container, boxes) = column_container("", &[Part::Box("display:block")]);
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 1, "y");
+    doc.append_element(Some(boxes[0]), "div", Some("display:block;height:20px"));
+    append_lines(&mut doc, container, 2, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(rect_in(&doc, container, boxes[0]), (0.0, 0.0, 40.0, 40.0));
+    assert_eq!(rect_in(&doc, container, block), (0.0, 0.0, 40.0, 20.0));
+    assert_eq!(column_ranges(&doc, container), [(0, 2, 1, 60.0, 0.0)]);
+}
+
+#[test]
+fn white_space_or_hidden_blocks_between_the_blocks_of_a_block_among_lines_let_it_break() {
+    // Collapsible white space around the blocks generates nothing, nor does
+    // a block with `display: none`. Values match Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    doc.append_text(boxes[0], "  ");
+    let hidden = doc.append_element(Some(boxes[0]), "div", Some("display:none"));
+    doc.append_text(hidden, "z");
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    doc.append_text(boxes[0], " ");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_block_that_paints_breaks_between_the_lines_of_its_blocks_in_pieces() {
+    // A block with a background around a block of three lines, after a
+    // line: each column holds a piece of it, the first to the end of its
+    // column, and a piece of the block of lines stands in each. Values match
+    // Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;background:green")],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    let both = [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)];
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(placed_pieces(&doc, container, boxes[0]), both);
+    assert_eq!(placed_pieces(&doc, container, block), both);
+    // Its border and padding at the sides narrow the blocks it holds, in
+    // each of its pieces.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(1),
+            Part::Box(
+                "display:block;background:green;border-left:5px solid blue;padding-right:3px",
+            ),
+        ],
+    );
+    let first = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, first, 2, "y");
+    let second = doc.append_element(Some(boxes[0]), "div", Some("display:block;margin-top:10px"));
+    append_lines(&mut doc, second, 2, "z");
+    let tail = doc.append_element(Some(container), "span", None::<&str>);
+    doc.append_text(tail, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 65.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 45.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, first),
+        [(0, 5.0, 20.0, 32.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, second),
+        [(1, 65.0, 0.0, 32.0, 40.0)]
+    );
+}
+
+#[test]
+fn the_blocks_that_paint_among_lines_break_in_as_many_columns_as_they_reach() {
+    // Over three columns, and two blocks deep, each with a background.
+    // Values match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "column-count:3;width:160px",
+        &[Part::Lines(1), Part::Box("display:block;background:green")],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 7, "y");
+    lay_out_in_ahem(&mut doc, 240.0, 160.0);
+    let three = [
+        (0, 0.0, 20.0, 40.0, 40.0),
+        (1, 60.0, 0.0, 40.0, 60.0),
+        (2, 120.0, 0.0, 40.0, 40.0),
+    ];
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert_eq!(placed_pieces(&doc, container, boxes[0]), three);
+    assert_eq!(placed_pieces(&doc, container, block), three);
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;background:green")],
+    );
+    let middle = doc.append_element(Some(boxes[0]), "div", Some("display:block;background:blue"));
+    let block = doc.append_element(Some(middle), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    doc.append_text(container, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    let two = [(0, 0.0, 20.0, 40.0, 40.0), (1, 60.0, 0.0, 40.0, 20.0)];
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    for node in [boxes[0], middle, block] {
+        assert_eq!(placed_pieces(&doc, container, node), two);
+    }
+}
+
+#[test]
+fn a_block_that_paints_among_lines_in_one_column_stays_whole() {
+    // The first block fits the first column and paints as one box; the
+    // second breaks over both. Values match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Box("display:block;background:green"),
+            Part::Lines(1),
+            Part::Box("display:block;background:blue"),
+        ],
+    );
+    let first = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, first, 1, "y");
+    let second = doc.append_element(Some(boxes[1]), "div", Some("display:block"));
+    append_lines(&mut doc, second, 3, "z");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert!(pieces_of(&doc, boxes[0]).is_empty());
+    assert_eq!(rect_in(&doc, container, first), (0.0, 0.0, 40.0, 20.0));
+    let two = [(0, 0.0, 40.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)];
+    assert_eq!(placed_pieces(&doc, container, boxes[1]), two);
+    assert_eq!(placed_pieces(&doc, container, second), two);
+}
+
+#[test]
+fn a_block_with_inline_margins_among_lines_breaks_between_its_lines() {
+    // A block of three lines with a 5px left margin after a line of the
+    // paragraph: the columns balance at 40px, and the second column takes
+    // the last two lines of the block, still past its margin. Values match
+    // Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;margin-left:5px")],
+    );
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 5.0, 20.0, 35.0, 20.0), (1, 65.0, 0.0, 35.0, 40.0)]
+    );
+    // In a right-to-left container the first column is on the right, and
+    // the margins narrow the block from both sides.
+    let (mut doc, container, boxes) = column_container(
+        "direction:rtl",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;margin-left:5px;margin-right:12px"),
+        ],
+    );
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 65.0, 20.0, 23.0, 20.0), (1, 5.0, 0.0, 23.0, 40.0)]
+    );
+}
+
+#[test]
+fn the_blocks_with_inline_margins_of_a_block_among_lines_break_between_their_lines() {
+    // A block of three lines with 10% margins on both sides and one of two
+    // lines with a 3px left margin, in a plain block after a line of the
+    // paragraph: the columns balance at 60px, and the second column takes
+    // the last line of the first block and the second block. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    let first = doc.append_element(Some(boxes[0]), "div", Some("display:block;margin:0 10%"));
+    append_lines(&mut doc, first, 3, "y");
+    let second = doc.append_element(Some(boxes[0]), "div", Some("display:block;margin-left:3px"));
+    append_lines(&mut doc, second, 2, "z");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 60.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 40.0), (1, 60.0, 0.0, 40.0, 60.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, first),
+        [(0, 4.0, 20.0, 32.0, 40.0), (1, 64.0, 0.0, 32.0, 20.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, second),
+        [(1, 63.0, 20.0, 37.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_block_among_lines_with_auto_or_negative_inline_margins_breaks_between_its_lines() {
+    // A 20px wide block of three lines centred by `auto` margins after a line
+    // of the paragraph: the second column takes its last two lines, centred
+    // there too. Values match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;width:20px;margin:0 auto"),
+        ],
+    );
+    append_lines(&mut doc, boxes[0], 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 10.0, 20.0, 20.0, 20.0), (1, 70.0, 0.0, 20.0, 40.0)]
+    );
+    // A block with a margin of -8px on the left, in a plain block, reaches
+    // past its column into the gap before it in each column. Values match
+    // Chromium.
+    let (mut doc, container, boxes) =
+        column_container("", &[Part::Lines(1), Part::Box("display:block")]);
+    let block = doc.append_element(
+        Some(boxes[0]),
+        "div",
+        Some("display:block;margin-left:-8px"),
+    );
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 40.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, -8.0, 20.0, 48.0, 20.0), (1, 52.0, 0.0, 48.0, 40.0)]
+    );
+}
+
+#[test]
+fn a_block_among_lines_breaks_between_the_lines_of_its_block_below_its_border_and_padding() {
+    // A block with 10px of padding above a block of three lines, after a
+    // line of the paragraph: the padding keeps to the first line in the
+    // first column, and the second column takes the last two lines. Values
+    // match Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Lines(1), Part::Box("display:block;padding-top:10px")],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 50.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 30.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 30.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+    // With 4px borders above and below, the border below keeps to the last
+    // line, in the second column.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;border-top:4px solid;border-bottom:4px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 3, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 44.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 20.0, 40.0, 24.0), (1, 60.0, 0.0, 40.0, 44.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 24.0, 40.0, 20.0), (1, 60.0, 0.0, 40.0, 40.0)]
+    );
+}
+
+#[test]
+fn the_borders_and_paddings_of_blocks_among_lines_keep_to_the_content_next_to_them() {
+    // A block with 10px of padding above and a 5px border below holds one
+    // with 4px of padding above a block of four lines, before two lines of
+    // the paragraph: the columns balance at 74px, and the border below the
+    // blocks keeps to their last line in the second column. Values match
+    // Chromium.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[Part::Box(
+            "display:block;padding-top:10px;border-bottom:5px solid",
+        )],
+    );
+    let middle = doc.append_element(Some(boxes[0]), "div", Some("display:block;padding-top:4px"));
+    let block = doc.append_element(Some(middle), "div", Some("display:block"));
+    append_lines(&mut doc, block, 4, "y");
+    append_lines(&mut doc, container, 2, "x");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 74.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(0, 0.0, 0.0, 40.0, 74.0), (1, 60.0, 0.0, 40.0, 25.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, middle),
+        [(0, 0.0, 10.0, 40.0, 64.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(0, 0.0, 14.0, 40.0, 60.0), (1, 60.0, 0.0, 40.0, 20.0)]
+    );
+    // A block whose 6px border above would be left alone at the end of the
+    // first column, after two lines of the paragraph, moves whole to the
+    // second.
+    let (mut doc, container, boxes) = column_container(
+        "",
+        &[
+            Part::Lines(2),
+            Part::Box("display:block;border-top:6px solid;border-bottom:6px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 2, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(doc.nodes[container].layout.size.height, 52.0);
+    assert_eq!(rect_in(&doc, container, boxes[0]), (60.0, 0.0, 40.0, 52.0));
+    assert_eq!(rect_in(&doc, container, block), (60.0, 6.0, 40.0, 40.0));
+}
+
+#[test]
+fn a_block_among_lines_ends_its_piece_with_its_content_before_its_border_alone_in_a_column() {
+    // In 24px columns, a block with a 6px border below a block of one line
+    // starts the second column after a line of the paragraph, and its
+    // border, which does not fit there, goes alone to the third: the piece in
+    // the second column ends with the line. Values match Chromium.
+    let css = "width:160px;column-count:3;height:24px;column-fill:auto";
+    let (mut doc, container, boxes) = column_container(
+        css,
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;border-bottom:6px solid"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 1, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [(1, 60.0, 0.0, 40.0, 20.0), (2, 120.0, 0.0, 40.0, 6.0)]
+    );
+    assert_eq!(rect_in(&doc, container, block), (60.0, 0.0, 40.0, 20.0));
+    // With two lines and 6px of padding below them, the second line takes
+    // the third column, and the padding the fourth, past the container.
+    let (mut doc, container, boxes) = column_container(
+        css,
+        &[
+            Part::Lines(1),
+            Part::Box("display:block;padding-bottom:6px"),
+        ],
+    );
+    let block = doc.append_element(Some(boxes[0]), "div", Some("display:block"));
+    append_lines(&mut doc, block, 2, "y");
+    lay_out_in_ahem(&mut doc, 180.0, 160.0);
+    assert_eq!(
+        placed_pieces(&doc, container, boxes[0]),
+        [
+            (1, 60.0, 0.0, 40.0, 24.0),
+            (2, 120.0, 0.0, 40.0, 20.0),
+            (3, 180.0, 0.0, 40.0, 6.0)
+        ]
+    );
+    assert_eq!(
+        placed_pieces(&doc, container, block),
+        [(1, 60.0, 0.0, 40.0, 24.0), (2, 120.0, 0.0, 40.0, 20.0)]
+    );
+}
+
+#[test]
+fn a_column_end_in_the_starting_edges_moves_a_sliced_box_or_ends_the_columns() {
+    // A box cut at column ends that starts 10px down its column, with a
+    // 20px starting edge: a 25px column ends 15px into the box, inside the
+    // edge, so the box moves to the next column. With one column there is
+    // none to move to; with two, the move lands in the last one, which the
+    // box overflows by 75px.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            edges: vec![(0.0, 20.0, false)],
+            extents: vec![(0.0, 100.0)],
+            ..StackedChild::sliced(10.0, 100.0)
+        },
+    ];
+    assert_eq!(
+        fill_stacked_columns_short(&children, 1, 25.0, (1, 1)),
+        (false, 25.0, None)
+    );
+    assert_eq!(
+        fill_stacked_columns_short(&children, 2, 25.0, (1, 1)),
+        (false, 25.0, Some(75.0))
+    );
+}
+
+#[test]
+fn what_overflows_a_sliced_box_needs_columns_of_its_own() {
+    // A 10px box cut at column ends whose content reaches 50px down: in
+    // 20px columns the overflow needs three of them, though the box fits
+    // in one.
+    let children = [StackedChild::sliced(0.0, 10.0).reaching(50.0)];
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 20.0, (1, 1)),
+        (false, 20.0)
+    );
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(balanced_stack_height(&children, 2, 10.0, (1, 1)), 25.0);
+}
+
+#[test]
+fn an_avoided_column_end_moves_up_to_the_last_break_before_it() {
+    // Four 10px boxes, a break avoided between the second and the third:
+    // 20px columns end before the second box instead, and the float at the
+    // same top goes with it.
+    let avoided = |top: f32| StackedChild {
+        avoid_before: true,
+        ..StackedChild::atomic(top, 10.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        avoided(20.0),
+        StackedChild::atomic(30.0, 10.0),
+    ];
+    assert_eq!(
+        fill_stacked_columns(&children, 3, 20.0, (1, 1)),
+        (true, 20.0)
+    );
+    assert_eq!(avoided_column_starts(&children, 3, 20.0, (1, 1)), [1]);
+    // With no earlier break in the column, the columns have to grow.
+    let children = [StackedChild::atomic(0.0, 10.0), avoided(10.0)];
+    assert!(!fill_stacked_columns(&children, 2, 15.0, (1, 1)).0);
+    assert_eq!(balanced_stack_height(&children, 2, 20.0, (1, 1)), 20.0);
+}
+
+#[test]
+fn an_avoided_column_end_before_a_box_of_lines_moves_up_too() {
+    // A box of two lines whose break before is avoided, after two boxes,
+    // that keeps two lines together at its end: the column end before it
+    // moves up to before the second box.
+    let lines = StackedChild {
+        lines: vec![(20.0, 30.0), (30.0, 40.0)],
+        avoid_before: true,
+        ..StackedChild::atomic(20.0, 20.0)
+    };
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild::atomic(10.0, 10.0),
+        lines,
+    ];
+    assert_eq!(avoided_column_starts(&children, 2, 30.0, (1, 2)), [1]);
+    assert_eq!(
+        fill_stacked_columns(&children, 2, 30.0, (1, 2)),
+        (true, 30.0)
+    );
+    // A float right before the box that the break is avoided before keeps
+    // the column end from moving up to it.
+    let children = [
+        StackedChild::atomic(0.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(10.0, 10.0)
+        },
+        StackedChild::atomic(10.0, 10.0),
+        StackedChild {
+            avoid_before: true,
+            ..StackedChild::atomic(20.0, 10.0)
+        },
+    ];
+    assert!(avoided_column_starts(&children, 2, 25.0, (1, 1)).is_empty());
 }

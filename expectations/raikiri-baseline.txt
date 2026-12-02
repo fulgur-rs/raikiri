@@ -461,10 +461,6 @@ css/css-break/flexbox/single-line-column-flex-fragmentation-069a-print.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-046-print.html
 # --- css-break flexbox additional Fulgur v0.40.0 PASS slice (exact, 800x600, 2026-09-22) ---
-css/css-break/flexbox/flex-item-content-overflow-001a.html
-css/css-break/flexbox/flex-item-content-overflow-001b.html
-css/css-break/flexbox/flex-item-content-overflow-002a.html
-css/css-break/flexbox/flex-item-content-overflow-002b.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-021.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-049.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-050.html
@@ -1987,6 +1983,10 @@ css/css-break/change-break-after.html
 css/css-break/change-break-before.html
 css/css-break/flexbox/flex-container-fragmentation-008.html
 css/css-break/flexbox/flex-container-fragmentation-009.html
+css/css-break/flexbox/flex-item-content-overflow-001a.html
+css/css-break/flexbox/flex-item-content-overflow-001b.html
+css/css-break/flexbox/flex-item-content-overflow-002a.html
+css/css-break/flexbox/flex-item-content-overflow-002b.html
 css/css-break/flexbox/flex-item-content-overflow-003.html
 css/css-break/flexbox/increase-fragmentainer-size-flex-item-trailing-margin.html
 css/css-break/flexbox/monolithic-overflow-001.tentative.html
@@ -5603,3 +5603,8 @@ css/css-break/flexbox/single-line-row-flex-fragmentation-016.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-035.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-036.html
 css/css-break/flexbox/single-line-row-flex-fragmentation-037.html
+
+# --- Table parts in ruby content (WPT pin 97ea26e2, EXACT, Linux, 2026-11-29) ---
+# A run of table parts in ruby content, directly in a ruby box or in an inline box there, is wrapped in one anonymous table, which is inlinized into an inline-level table (CSS Ruby 1 section 2.2): the cells sit side by side in one table that is an atomic in the line. `ruby-inlinize-blocks-003` was FAIL before the change, with each cell an atomic of its own. `ruby-layout-internal-boxes` already passed, because each part in the test and in the reference became its own atomic; it is listed to keep the test and the reference wrapping alike. Both KEEP in two audit-vacuous-passes runs.
+css/css-ruby/ruby-inlinize-blocks-003.html
+css/css-ruby/ruby-layout-internal-boxes.html

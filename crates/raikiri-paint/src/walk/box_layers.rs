@@ -5,7 +5,7 @@ use super::child_frames::{ChildFrames, ChildPlan};
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
 use super::paint_walk::{ClipScope, PaintWalk};
-use super::{paint_generated_pseudo, push_overflow_clip};
+use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::Mix;
@@ -150,7 +150,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             && !paints_as_absolute_continuation
             && !raikiri_dom::paint_rules::hides_empty_table_cell(document, cascade, node_id)
         {
-            Some(paint_generated_pseudo(
+            Some(paint_generated_pseudo_in(
                 &mut *self.scene,
                 document,
                 cascade,
@@ -161,6 +161,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 layout.size.width,
                 paint_height,
                 counter_snapshots,
+                element.decoration_clip,
             ))
         } else {
             None
@@ -196,6 +197,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 height: paint_height,
                 before_advance,
                 content_advance: generated_content_advance,
+                clip: element.decoration_clip,
             });
         }
         after_pushed
