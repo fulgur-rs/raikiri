@@ -2263,6 +2263,35 @@ fn window_assembly_preserves_limits_in_the_requested_media_context() {
     ));
 }
 
+#[test]
+fn shared_window_rules_apply_media_specific_cascade_limits() {
+    let html = format!(
+        "<style>@media screen {{{}}}</style><table><tr><td>x</table>",
+        "td {color:blue}".repeat(128)
+    );
+    let resources = RenderResources::new();
+    let options = Default::default();
+    let mut limits = RenderLimits::default();
+    limits.max_cascade_candidates_per_element = Some(64);
+    let shell = crate::parse(html.as_bytes(), &options).unwrap();
+    let rules = build_rule_tree_with_limits(&shell, &[], &limits.rule_tree_limits()).unwrap();
+    assert!(matches!(
+        assemble_resolved(
+            &resources,
+            &raikiri_style::MediaContext::screen(),
+            shell,
+            &options,
+            &limits,
+            Some(&rules)
+        ),
+        Err(RenderError::LimitExceeded {
+            kind: LimitKind::CascadeCandidatesPerElement,
+            limit: 64,
+            ..
+        })
+    ));
+}
+
 fn sample_table_html() -> String {
     let rows: String = (0..600)
         .map(|i| format!("<tr><td>row &amp; {i}</td></tr>"))
