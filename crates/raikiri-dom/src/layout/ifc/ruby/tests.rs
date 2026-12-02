@@ -183,12 +183,11 @@ fn base_containers_are_segments_of_their_own() {
 #[test]
 fn inline_content_nested_rubies_and_floats_stay_plain() {
     let mut container = 0;
-    let mut float = 0;
     let fixture = block_fixture("", |doc, root| {
         container = ruby(doc, root);
         let span = element(doc, container, "span", "display:inline");
         doc.append_text(span, "a");
-        float = element(doc, span, "i", "float:left");
+        element(doc, span, "i", "float:left");
         let inner = ruby(doc, container);
         rb(doc, inner, "b");
         rt(doc, inner, "y");
@@ -199,7 +198,8 @@ fn inline_content_nested_rubies_and_floats_stay_plain() {
         describe(&fixture.doc, &fixture.cascade, &plan),
         ["|(aby)|[rt(x)]"]
     );
-    assert_eq!(plan.out_of_flow, [(1, float)]);
+    // The float is anchored where it is in the base, not after the segment.
+    assert!(plan.out_of_flow.is_empty(), "{:?}", plan.out_of_flow);
 }
 
 #[test]
@@ -586,7 +586,7 @@ fn display_contents_wrappers_pass_ruby_parts_to_internal_containers() {
 }
 
 #[test]
-fn out_of_flow_boxes_in_contents_wrappers_keep_their_segment() {
+fn out_of_flow_boxes_in_contents_wrappers_stay_in_their_base() {
     let fixture = block_fixture("line-height:20px", |doc, root| {
         let container = ruby(doc, root);
         let contents = element(doc, container, "span", "display:contents");
@@ -600,14 +600,8 @@ fn out_of_flow_boxes_in_contents_wrappers_keep_their_segment() {
     let container = fixture.doc.nodes[fixture.root].children[0];
     let plan = plan(&fixture.doc, &fixture.cascade, container).expect("plain ruby");
     assert_eq!(plan.segments.len(), 2);
-    // The box is anchored after its own segment, not after the last one.
-    assert_eq!(
-        plan.out_of_flow
-            .iter()
-            .map(|&(index, _)| index)
-            .collect::<Vec<_>>(),
-        [1]
-    );
+    // The box is anchored in its base, not between segments.
+    assert!(plan.out_of_flow.is_empty(), "{:?}", plan.out_of_flow);
 }
 
 #[test]
@@ -1261,10 +1255,8 @@ fn out_of_flow_boxes_are_anchored_between_segments_in_source_order() {
     });
     let container = ids.remove(0);
     let plan = plan(&fixture.doc, &fixture.cascade, container).expect("plain ruby");
-    assert_eq!(
-        plan.out_of_flow,
-        [(0, ids[0]), (1, ids[1]), (2, ids[2]), (2, ids[3])]
-    );
+    // The box in the nested ruby is anchored in the content of that ruby.
+    assert_eq!(plan.out_of_flow, [(0, ids[0]), (1, ids[1]), (2, ids[3])]);
     let runs = runs(fixture);
     assert!(runs.iter().filter(|run| run.1).count() >= 2, "{runs:?}");
 }

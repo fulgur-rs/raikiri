@@ -182,6 +182,7 @@ mod root_canvas_transform;
 mod row_flex_cross_page_fragments;
 mod rtl_paragraph_box_beside_floats;
 mod ruby_generated_content;
+mod ruby_out_of_flow_static_position;
 mod ruby_table_parts;
 mod shrink_to_fit_container_width;
 mod shrink_to_fit_floats_beside;

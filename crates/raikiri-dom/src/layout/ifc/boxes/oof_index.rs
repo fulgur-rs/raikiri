@@ -37,6 +37,12 @@ pub(crate) fn first_anchors(doc: &Document, lines: &IfcLines) -> HashMap<usize, 
                 places.place(index, leading, last.is_none_or(|last| last < at), anchor)
             });
         }
+        for (anchor, odd) in annotation_anchors(line) {
+            anchors.entry(anchor.node.0 as usize).or_insert_with(|| {
+                let (line, position, _) = places.place(index, false, false, anchor);
+                (line, position, Some(odd))
+            });
+        }
     }
     anchors
 }
