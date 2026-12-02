@@ -227,6 +227,9 @@ fn only_box(document: &Document, parent: usize) -> Option<usize> {
 /// aligned to the middle or the bottom keeps that alignment within the fragment, and one aligned to the baseline
 /// starts at its top. A cell that ends past `end` itself, or that has a forced
 /// break of its own, is split and already aligned to its top (see `split`).
+/// With `overflows`, `grown` spans the rows after this one and does not grow:
+/// what follows the break overflows it, the row keeps its height, and only a
+/// cell whose content runs past `end` is left as it is.
 pub(super) fn realign_beside(
     document: &super::super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
@@ -234,6 +237,7 @@ pub(super) fn realign_beside(
     grown: usize,
     end: Option<f32>,
     split_cells: &std::collections::HashSet<usize>,
+    overflows: bool,
 ) -> Vec<CellFragment> {
     // Only a forced break in the cell's own block flow splits the row there.
     if document.context.pagination_on_transposed_axes
@@ -257,7 +261,6 @@ pub(super) fn realign_beside(
                 && node.display() == DisplayValue::TableCell
                 && sibling_renders(document, cell)
                 && !node.used_writing_mode.is_vertical()
-                && node.layout.location.y - grown_y + node.layout.size.height <= end + 0.001
                 && !breaks_inside(document, cascade, cell)
         })
         .filter_map(|cell| {
@@ -269,6 +272,10 @@ pub(super) fn realign_beside(
                 .resolve_or_zero(Some(layout.size.width));
             let shift = layout.padding.top - padding.top;
             let room = shift + layout.padding.bottom - padding.bottom;
+            let held = if overflows { room } else { 0.0 };
+            if top + layout.size.height - held > end + 0.001 {
+                return None;
+            }
             let fragment_room = (room + end - top - layout.size.height).max(0.0);
             let aligned = match document.ifc_layout_node(cell)?.table_vertical_align {
                 VerticalAlign::Middle => fragment_room / 2.0,

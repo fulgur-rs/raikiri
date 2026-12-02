@@ -3566,7 +3566,7 @@ fn get_colspan(doc: &Document, node_id: usize) -> u16 {
         .map_or(1, |v| v.clamp(1, 1000) as u16)
 }
 
-fn get_rowspan(doc: &Document, node_id: usize) -> u16 {
+pub(super) fn get_rowspan(doc: &Document, node_id: usize) -> u16 {
     doc.ifc_layout_node(node_id)
         .expect("table box layout view")
         .attribute("rowspan")
