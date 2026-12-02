@@ -1726,6 +1726,15 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && !document.context.pagination_on_transposed_axes)
                     .then(|| unplaced_line_after_block(document, cascade, node_id))
                     .flatten();
+                // The table cell is no candidate: the first atomic inline of
+                // such a line in a cell takes the break for it.
+                let cell_line_after_block = (inside_table
+                    && inline_level
+                    && !inside_float
+                    && !inside_out_of_flow
+                    && !document.context.pagination_on_transposed_axes)
+                    .then(|| super::cell_line_after_block(document, cascade, node_id))
+                    .flatten();
                 let unbreakable_box = box_is_unbreakable(
                     document,
                     cascade,
@@ -2324,6 +2333,16 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && avoids_break
                     && !side_by_side_ancestor
                     && (!bounded_clipping_ancestor || unbreakable_box);
+                // An empty block in the flow of a table cell grows by the
+                // room of its table's repeated groups where the page breaks
+                // inside it (see `grow_cell_box_across_copies`).
+                let cell_copy_gap_candidate = nested_flow_base
+                    && inside_table
+                    && !inline_level
+                    && is_block_flow_box
+                    && !unbreakable_box
+                    && !is_float
+                    && super::empty_box_in_repeating_table(document, node_id);
                 let nested_float_candidate = (nested_candidate_base && (is_float || clears_float)
                     || cell_clear_base)
                     && can_move_nested;
@@ -2453,6 +2472,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                             && (explicit_page_name.is_none() || inline_level || side_float))
                         || nested_avoid_candidate
                         || nested_float_candidate
+                        || cell_copy_gap_candidate
                         || closing_edges_candidate
                         || flex_margins_candidate
                         || min_height_edges_candidate.is_some()
@@ -2460,6 +2480,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                         || run_tail_candidate
                         || run_break_candidate
                         || line_after_block_candidate
+                        || cell_line_after_block.is_some()
                         || textless_line_candidate
                         || avoided_unit.is_some()
                         || leading_piece.is_some()
@@ -2538,7 +2559,9 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                                     )
                                 }),
                                 deferred_named_break_after,
-                                unplaced_line: unplaced_line.or(line_after_block),
+                                unplaced_line: unplaced_line
+                                    .or(line_after_block)
+                                    .or(cell_line_after_block),
                                 unbreakable: unbreakable_box,
                                 unbreakable_room,
                                 avoided_break_before: avoided_break_passed_on,
