@@ -17,7 +17,12 @@
 //! that is not a child of a ruby container or a base container is an inline
 //! box.
 //!
-//! Content that this mapping does not cover yet (generated content, a
+//! Inline `::before` and `::after` content takes part like the content of
+//! its element: in a ruby base or annotation, or in an inline box there, it
+//! is laid out with the rest of the box, and that of the ruby container is
+//! base-level content of the container (CSS Ruby 1 §2.2).
+//!
+//! Content that this mapping does not cover yet (other generated content, a
 //! `ruby-text-container` that is not a child of a ruby container, atomic
 //! inlines in an inter-character annotation) leaves the container to the
 //! ordinary inline path, which lays its bases and annotations out in the line.
@@ -27,13 +32,16 @@ use super::boxes::{IfcBox, IfcBoxKind};
 use super::error::IfcError;
 use super::first_letter::FirstLetter;
 use super::projection::{
-    GeneratedCounters, anonymous_table_style, box_kind, push_relative_offset, styled,
+    GeneratedCounters, GeneratedImages, anonymous_table_style, box_kind, push_generated,
+    push_relative_offset, styled,
 };
 use super::style;
 use crate::Document;
-use crate::generated_content::is_in_flow_generated_text;
+use crate::generated_content::{
+    computed_for_id, generated_node_id, generated_origin, is_in_flow_generated_text,
+};
 use raikiri_style::property::{
-    DisplayValue, RubyPosition, TextWrapMode, Visibility, WhiteSpaceCollapse,
+    ContentComponent, DisplayValue, RubyPosition, TextWrapMode, Visibility, WhiteSpaceCollapse,
 };
 use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::NodeKind;
@@ -54,7 +62,8 @@ struct Part {
     /// The element whose style the box's text starts from: the element
     /// itself, or the parent of an anonymous box.
     style_owner: usize,
-    /// The DOM children laid out in the box.
+    /// The DOM children laid out in the box. The `::before` and `::after`
+    /// of the ruby container stand among them by their generated node ids.
     children: Vec<usize>,
     /// White space between this box and the next one of its level: intra-
     /// level white space, which gets a column of its own (CSS Ruby 1 §2.3).
@@ -117,12 +126,23 @@ pub(super) struct Sink<'a> {
     pub(super) percent_insets: &'a mut Vec<(usize, style::InlineRelativeInsets)>,
     pub(super) first_letter: &'a mut FirstLetter,
     pub(super) counters: &'a GeneratedCounters,
+    pub(super) images: &'a mut GeneratedImages,
     /// The paragraph root's `direction` is `rtl`.
     pub(super) rtl: bool,
 }
 
-/// Whether `id` is a text node of white space alone.
+/// Whether `id` is the generated node id of a `::before` or `::after`, which
+/// stands for the pseudo-element among the children of a ruby container.
+fn is_generated(id: usize) -> bool {
+    generated_origin(id).is_some()
+}
+
+/// Whether `id` is a text node of white space alone. Generated content is
+/// never intra-level white space.
 fn is_white_space_text(doc: &Document, id: usize) -> bool {
+    if is_generated(id) {
+        return false;
+    }
     let node = &doc.nodes[id];
     node.kind() == NodeKind::Text
         && node
@@ -134,6 +154,9 @@ fn is_white_space_text(doc: &Document, id: usize) -> bool {
 /// comment, white space that a run of table parts drops, or an element
 /// that renders nothing.
 fn is_skipped(doc: &Document, id: usize) -> bool {
+    if is_generated(id) {
+        return false;
+    }
     let node = &doc.nodes[id];
     !node.is_in_document()
         || doc.is_white_space_beside_table_parts(id)
@@ -147,17 +170,39 @@ fn is_skipped(doc: &Document, id: usize) -> bool {
 
 /// Whether `id` is a float or an absolutely positioned box.
 fn is_out_of_flow(doc: &Document, cascade: &CascadeResult, id: usize) -> bool {
-    matches!(
-        box_kind(cascade, doc, id),
-        Some(IfcBoxKind::OutOfFlow | IfcBoxKind::Float)
-    )
+    !is_generated(id)
+        && matches!(
+            box_kind(cascade, doc, id),
+            Some(IfcBoxKind::OutOfFlow | IfcBoxKind::Float)
+        )
+}
+
+/// The `::before` and `::after` of `id` that have content in the line.
+fn generated_content(cascade: &CascadeResult, id: usize) -> impl Iterator<Item = PseudoElem> + '_ {
+    [PseudoElem::Before, PseudoElem::After]
+        .into_iter()
+        .filter(move |&pseudo| is_in_flow_generated_text(cascade, id, pseudo))
 }
 
 /// Whether `id` has `::before` or `::after` content in the line.
 fn has_generated_content(cascade: &CascadeResult, id: usize) -> bool {
-    [PseudoElem::Before, PseudoElem::After]
-        .into_iter()
-        .any(|pseudo| is_in_flow_generated_text(cascade, id, pseudo))
+    generated_content(cascade, id).next().is_some()
+}
+
+/// Whether `id` has `::before` or `::after` content in the line that is not
+/// an inline box of text: a ruby-internal, block-level or atomic box, which
+/// takes a part of its own in the ruby rather than going with the content of
+/// `id`, or an image, which is an atomic inline in the content.
+fn has_unplanned_generated_content(cascade: &CascadeResult, id: usize) -> bool {
+    generated_content(cascade, id).any(|pseudo| {
+        computed_for_id(cascade, generated_node_id(id, pseudo)).is_none_or(|cv| {
+            cv.display != DisplayValue::Inline
+                || cv
+                    .content
+                    .iter()
+                    .any(|part| matches!(part, ContentComponent::Image { .. }))
+        })
+    })
 }
 
 /// How deeply the content of a ruby container may nest elements and ruby
@@ -210,7 +255,7 @@ impl Planner<'_> {
         if nesting > MAX_DEPTH {
             return false;
         }
-        if is_skipped(doc, id) || doc.nodes[id].kind() == NodeKind::Text {
+        if is_generated(id) || is_skipped(doc, id) || doc.nodes[id].kind() == NodeKind::Text {
             return true;
         }
         // A float or absolutely positioned box is anchored where it is in the
@@ -225,7 +270,7 @@ impl Planner<'_> {
         }
         if doc.nodes[id].kind() != NodeKind::Element
             || boxed.is_some()
-            || has_generated_content(cascade, id)
+            || has_unplanned_generated_content(cascade, id)
         {
             return false;
         }
@@ -264,7 +309,7 @@ impl Planner<'_> {
     /// Whether `id` is a ruby base or annotation element with plain content.
     fn is_plain_part(&mut self, id: usize) -> bool {
         box_kind(self.cascade, self.doc, id).is_none()
-            && !has_generated_content(self.cascade, id)
+            && !has_unplanned_generated_content(self.cascade, id)
             && self.doc.nodes[id]
                 .children
                 .iter()
@@ -421,7 +466,8 @@ impl Planner<'_> {
                 self.found.push(child);
                 continue;
             }
-            if doc.nodes[child].kind() == NodeKind::Element
+            if !is_generated(child)
+                && doc.nodes[child].kind() == NodeKind::Element
                 && self.doc.nodes[child].display() == DisplayValue::RubyText
             {
                 if !self.is_plain_part(child) {
@@ -470,7 +516,8 @@ impl Planner<'_> {
                 }
                 continue;
             }
-            if self.doc.nodes[base].kind() == NodeKind::Element
+            if !is_generated(base)
+                && self.doc.nodes[base].kind() == NodeKind::Element
                 && self.doc.nodes[base].display() == DisplayValue::RubyBase
             {
                 if !self.is_plain_part(base) {
@@ -502,6 +549,13 @@ impl Planner<'_> {
 
     fn push_child_content(&mut self, ruby: usize, child: usize) -> Option<()> {
         let (doc, cascade) = (self.doc, self.cascade);
+        // The inline `::before` and `::after` of the container are base-level
+        // content of it, like its text.
+        if is_generated(child) {
+            self.start_base();
+            self.pending.push(child);
+            return Some(());
+        }
         if is_skipped(doc, child) {
             return Some(());
         }
@@ -538,12 +592,12 @@ impl Planner<'_> {
         // of such wrappers.
         // The wrappers are walked recursively, so deeply nested ones leave
         // the container to the ordinary inline path.
-        if internal && is_contents_wrapper(doc, cascade, child) {
+        if is_contents_wrapper(doc, cascade, child) {
             if self.depth + self.wrappers >= MAX_DEPTH {
                 return None;
             }
             self.wrappers += 1;
-            for &id in &doc.nodes[child].children {
+            for id in contents_of(doc, cascade, child) {
                 self.push_child(ruby, id)?;
             }
             self.wrappers -= 1;
@@ -592,7 +646,7 @@ fn flattened_children(doc: &Document, cascade: &CascadeResult, container: usize)
         .collect();
     while let Some(id) = stack.pop() {
         if is_contents_wrapper(doc, cascade, id) {
-            stack.extend(doc.nodes[id].children.iter().rev());
+            stack.extend(contents_of(doc, cascade, id).rev());
         } else {
             children.push(id);
         }
@@ -616,7 +670,7 @@ fn flatten_contents<'a>(
     let mut stack: Vec<usize> = nodes.iter().rev().copied().collect();
     while let Some(id) = stack.pop() {
         if is_contents_wrapper(doc, cascade, id) {
-            stack.extend(doc.nodes[id].children.iter().rev());
+            stack.extend(contents_of(doc, cascade, id).rev());
         } else {
             flat.push(id);
         }
@@ -627,10 +681,28 @@ fn flatten_contents<'a>(
 /// Whether `id` is an element with `display: contents` that its children
 /// replace in a ruby container (CSS Display 3 §2.5), whatever they are.
 fn is_contents_wrapper(doc: &Document, cascade: &CascadeResult, id: usize) -> bool {
-    doc.nodes[id].kind() == NodeKind::Element
+    !is_generated(id)
+        && doc.nodes[id].kind() == NodeKind::Element
         && doc.nodes[id].display() == DisplayValue::Contents
         && box_kind(cascade, doc, id).is_none()
-        && !has_generated_content(cascade, id)
+        && !has_unplanned_generated_content(cascade, id)
+}
+
+/// The content that the `display: contents` element `id` puts in its place:
+/// its children, between its inline `::before` and `::after`, which stand
+/// for themselves by their generated node ids.
+fn contents_of<'a>(
+    doc: &'a Document,
+    cascade: &'a CascadeResult,
+    id: usize,
+) -> impl DoubleEndedIterator<Item = usize> + 'a {
+    let generated = move |pseudo| {
+        is_in_flow_generated_text(cascade, id, pseudo).then(|| generated_node_id(id, pseudo))
+    };
+    generated(PseudoElem::Before)
+        .into_iter()
+        .chain(doc.nodes[id].children.iter().copied())
+        .chain(generated(PseudoElem::After))
 }
 
 /// How the ruby container `ruby` is laid out, or `None` when its content is
@@ -640,7 +712,7 @@ pub(super) fn plan(doc: &Document, cascade: &CascadeResult, ruby: usize) -> Opti
 }
 
 fn plan_at(doc: &Document, cascade: &CascadeResult, ruby: usize, depth: usize) -> Option<Plan> {
-    if has_generated_content(cascade, ruby) || depth > MAX_DEPTH {
+    if has_unplanned_generated_content(cascade, ruby) || depth > MAX_DEPTH {
         return None;
     }
     let mut planner = Planner {
@@ -659,7 +731,9 @@ fn plan_at(doc: &Document, cascade: &CascadeResult, ruby: usize, depth: usize) -
         base_containers: Vec::new(),
         found: Vec::new(),
     };
-    for &child in &doc.nodes[ruby].children {
+    // The container's own inline `::before` and `::after` are base-level
+    // content around its children.
+    for child in contents_of(doc, cascade, ruby) {
         planner.push_child(ruby, child)?;
     }
     planner.close_pending();
@@ -695,7 +769,7 @@ fn texts(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> Vec<usize>
     let mut texts = Vec::new();
     let mut stack: Vec<usize> = nodes.iter().rev().copied().collect();
     while let Some(id) = stack.pop() {
-        if is_skipped(doc, id) || is_out_of_flow(doc, cascade, id) {
+        if is_generated(id) || is_skipped(doc, id) || is_out_of_flow(doc, cascade, id) {
             continue;
         }
         if doc.nodes[id].kind() == NodeKind::Text {
@@ -709,12 +783,48 @@ fn texts(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> Vec<usize>
     texts
 }
 
+/// The texts at the start and the end of the content `nodes`, whose white
+/// space is at an edge of the box. Generated content before the first text,
+/// or after the last one, is the edge instead, and the white space next to
+/// it stays: the `::before` and `::after` of the inline boxes in `nodes`
+/// count as much as those standing in `nodes` by their generated ids.
+fn edge_texts(
+    doc: &Document,
+    cascade: &CascadeResult,
+    nodes: &[usize],
+) -> (Option<usize>, Option<usize>) {
+    let (mut first, mut last, mut started) = (None, None, false);
+    // Iterative: the nesting is not bounded where this is asked.
+    let mut stack: Vec<usize> = nodes.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        if is_generated(id) {
+            started = true;
+            last = None;
+            continue;
+        }
+        if is_skipped(doc, id) || is_out_of_flow(doc, cascade, id) || is_atomic(cascade, doc, id) {
+            continue;
+        }
+        if doc.nodes[id].kind() == NodeKind::Text {
+            if !started {
+                first = Some(id);
+            }
+            started = true;
+            last = Some(id);
+            continue;
+        }
+        stack.extend(contents_of(doc, cascade, id).rev());
+    }
+    (first, last)
+}
+
 /// Whether the content of `nodes` holds an atomic inline in the line.
 fn holds_atomic(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> bool {
     // Iterative: the nesting is not bounded where this is asked.
     let mut stack = nodes.to_vec();
     while let Some(id) = stack.pop() {
-        let renders = !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id);
+        let renders =
+            !is_generated(id) && !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id);
         if renders && is_atomic(cascade, doc, id) {
             return true;
         }
@@ -733,7 +843,7 @@ fn is_inter_character(cascade: &CascadeResult, owner: usize) -> bool {
 
 /// Whether `id` is an atomic inline.
 fn is_atomic(cascade: &CascadeResult, doc: &Document, id: usize) -> bool {
-    box_kind(cascade, doc, id) == Some(IfcBoxKind::Atomic)
+    !is_generated(id) && box_kind(cascade, doc, id) == Some(IfcBoxKind::Atomic)
 }
 
 /// Whether text goes through the paragraph's `::first-letter`.
@@ -873,23 +983,88 @@ impl Content<'_, '_> {
         if let Some(element) = part.element {
             self.record_element(element);
         }
-        let texts = texts(self.doc, self.cascade, &part.children);
-        let first_text = texts.first().copied();
+        let first_text = texts(self.doc, self.cascade, &part.children)
+            .first()
+            .copied();
         // An anonymous box drops the white space at its edges: it is source
         // formatting around the ruby's children (CSS Ruby 1 §2.3).
         let ends = if part.element.is_none() {
-            (first_text, texts.last().copied())
+            edge_texts(self.doc, self.cascade, &part.children)
         } else {
             (None, None)
         };
         let in_line = std::mem::replace(&mut self.in_line, false);
         let previous_owner = std::mem::replace(&mut self.rtc_owner, rtc_owner);
-        let pushed = self.push_nodes(&mut builder, &part.children, ends, letter);
+        let pushed = self.push_part_nodes(&mut builder, part, ends, letter);
         self.rtc_owner = previous_owner;
         self.in_line = in_line;
         pushed?;
         let node = part.element.or(first_text).unwrap_or(text);
         Ok((NodeId(node as u64), RubyContent::from_builder(builder)))
+    }
+
+    /// Push the content of `part`: its nodes, between the generated content
+    /// of its element.
+    fn push_part_nodes(
+        &mut self,
+        builder: &mut ParagraphBuilder,
+        part: &Part,
+        ends: (Option<usize>, Option<usize>),
+        letter: Letter,
+    ) -> Result<(), IfcError> {
+        if let Some(element) = part.element {
+            self.push_generated(builder, element, PseudoElem::Before, letter)?;
+        }
+        self.push_nodes(builder, &part.children, ends, letter)?;
+        match part.element {
+            Some(element) => self.push_generated(builder, element, PseudoElem::After, letter),
+            None => Ok(()),
+        }
+    }
+
+    /// Push the `pseudo` of `element`, when it has content in the line. Its
+    /// text never holds the paragraph's first letter in an annotation.
+    fn push_generated(
+        &mut self,
+        builder: &mut ParagraphBuilder,
+        element: usize,
+        pseudo: PseudoElem,
+        letter: Letter,
+    ) -> Result<(), IfcError> {
+        if !is_in_flow_generated_text(self.cascade, element, pseudo) {
+            return Ok(());
+        }
+        // The pseudo-element's box and text carry its generated id, which
+        // names the container owning an annotation made only of it.
+        self.sink
+            .containers
+            .source(generated_node_id(element, pseudo), self.rtc_owner);
+        let (doc, cascade, fonts) = (self.doc, self.cascade, self.fonts);
+        let Sink {
+            first_letter,
+            counters,
+            text_nowrap,
+            images,
+            ..
+        } = &mut *self.sink;
+        let mut push = |first_letter: &mut FirstLetter| {
+            push_generated(
+                builder,
+                doc,
+                cascade,
+                element,
+                pseudo,
+                fonts,
+                counters,
+                first_letter,
+                text_nowrap,
+                images,
+            )
+        };
+        match letter {
+            Letter::Base => push(first_letter),
+            Letter::Annotation => first_letter.hold(push),
+        }
     }
 
     /// Push the inline content `nodes`. White space that can collapse is
@@ -908,6 +1083,10 @@ impl Content<'_, '_> {
         let mut next = 0;
         while let Some(&id) = nodes.get(next) {
             next += 1;
+            if let Some((element, pseudo)) = generated_origin(id) {
+                self.push_generated(builder, element, pseudo, letter)?;
+                continue;
+            }
             if is_skipped(self.doc, id) {
                 continue;
             }
@@ -971,6 +1150,7 @@ impl Content<'_, '_> {
             self.record_element(id);
             let first = self.first_line_style(id)?;
             self.open_inline(builder, id, (&inline, first.as_ref()), edges, edge_percents);
+            self.push_generated(builder, id, PseudoElem::Before, letter)?;
             // A `<wbr>` is a break opportunity, as in the paragraph outside
             // the ruby.
             if node.tag_name() == Some("wbr") {
@@ -982,6 +1162,7 @@ impl Content<'_, '_> {
                 );
             }
             self.push_nodes(builder, &node.children, ends, letter)?;
+            self.push_generated(builder, id, PseudoElem::After, letter)?;
             builder.close_inline();
         }
         Ok(())
@@ -1455,7 +1636,7 @@ impl Content<'_, '_> {
                 white_space.push(id);
                 continue;
             }
-            if self.doc.nodes[id].display() != DisplayValue::RubyText {
+            if is_generated(id) || self.doc.nodes[id].display() != DisplayValue::RubyText {
                 break;
             }
             if let Some(previous) = run.last_mut() {

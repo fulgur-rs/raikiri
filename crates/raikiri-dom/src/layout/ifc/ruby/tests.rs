@@ -324,9 +324,11 @@ fn content_without_a_ruby_mapping_falls_back() {
 }
 
 #[test]
-fn generated_content_falls_back() {
+fn inline_generated_content_is_planned() {
     for sheet in [
         "ruby::before { content: 'g' }",
+        "ruby::after { content: 'g' }",
+        "rb::before { content: 'g' }",
         "rt::after { content: 'g' }",
     ] {
         let mut container = 0;
@@ -335,7 +337,31 @@ fn generated_content_falls_back() {
             rb(doc, container, "a");
             rt(doc, container, "x");
         });
-        assert!(plan(&fixture.doc, &fixture.cascade, container).is_none());
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_some(),
+            "{sheet}"
+        );
+    }
+}
+
+#[test]
+fn generated_content_that_is_not_an_inline_box_falls_back() {
+    for sheet in [
+        "ruby::before { content: 'g'; display: ruby-base }",
+        "rt::after { content: 'g'; display: block }",
+        "rb::before { content: 'g'; display: inline-block }",
+        "rt::before { content: url(a.png) }",
+    ] {
+        let mut container = 0;
+        let fixture = sheet_fixture(sheet, "", |doc, root| {
+            container = ruby(doc, root);
+            rb(doc, container, "a");
+            rt(doc, container, "x");
+        });
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_none(),
+            "{sheet}"
+        );
     }
 }
 
@@ -360,10 +386,35 @@ fn the_first_letter_continues_after_annotations_in_the_base_text() {
 }
 
 #[test]
+fn generated_content_of_an_annotation_does_not_take_the_first_letter() {
+    let mut text = 0;
+    let fixture = sheet_fixture(
+        "div::first-letter { font-size: 20px } rt::before { content: 'y' }",
+        "",
+        |doc, root| {
+            let container = ruby(doc, root);
+            rb(doc, container, "(");
+            rt(doc, container, "x");
+            text = doc.append_text(root, "AB");
+        },
+    );
+    let runs = runs(fixture);
+    let xs: Vec<f32> = runs
+        .iter()
+        .filter(|run| run.0 == text)
+        .map(|run| run.2.0)
+        .collect();
+    // The annotation's `y` is not base text, so `A` still completes the
+    // first letter at 20px and `B` follows it at 10px.
+    assert_eq!(xs.len(), 2, "{runs:?}");
+    assert_eq!(xs[1] - xs[0], 20.0, "{runs:?}");
+}
+
+#[test]
 fn annotations_of_an_unplanned_ruby_complete_the_first_letter() {
     let mut text = 0;
     let fixture = sheet_fixture(
-        "div::first-letter { font-size: 20px } rt::after { content: 'y' }",
+        "div::first-letter { font-size: 20px } rt::after { content: 'y'; display: inline-block }",
         "",
         |doc, root| {
             let container = ruby(doc, root);
@@ -2138,4 +2189,42 @@ fn a_block_level_box_in_an_inter_character_annotation_falls_back() {
             element(doc, annotation, "div", "display:block");
         }
     ));
+}
+
+#[test]
+fn generated_content_of_a_contents_box_in_a_container_is_content_of_the_container() {
+    // The `::before` of a `display: contents` box takes the box's place
+    // with its children: an anonymous annotation in a text container, an
+    // anonymous base in a base container.
+    for container_tag in ["rtc", "rbc"] {
+        let mut container = 0;
+        let fixture = sheet_fixture("b::before { content: 'g' }", "", |doc, root| {
+            container = ruby(doc, root);
+            if container_tag == "rtc" {
+                rb(doc, container, "a");
+                let rtc = element(doc, container, "rtc", "display:ruby-text-container");
+                let wrapper = element(doc, rtc, "b", "display:contents");
+                rt(doc, wrapper, "x");
+            } else {
+                let rbc = element(doc, container, "rbc", "display:ruby-base-container");
+                let wrapper = element(doc, rbc, "b", "display:contents");
+                rb(doc, wrapper, "a");
+                rt(doc, container, "x");
+            }
+        });
+        let plan = plan(&fixture.doc, &fixture.cascade, container).expect(container_tag);
+        let parts: usize = plan
+            .segments
+            .iter()
+            .map(|segment| {
+                segment.bases.len()
+                    + segment
+                        .levels
+                        .iter()
+                        .map(|level| level.annotations.len())
+                        .sum::<usize>()
+            })
+            .sum();
+        assert_eq!(parts, 3, "{container_tag}");
+    }
 }
