@@ -16,6 +16,13 @@ const ABS: &str = "<span id=x style='position:absolute;width:3px;height:3px'></s
 /// The `(x, y)` of the box with id `x` in `body`, laid out in a relatively
 /// positioned block with `style`.
 fn position(style: &str, body: &str) -> (f32, f32) {
+    let rect = rect(style, body);
+    (rect.0, rect.1)
+}
+
+/// The `(x, y, width, height)` of the box with id `x` in `body`, laid out
+/// in a relatively positioned block with `style`.
+fn rect(style: &str, body: &str) -> (f32, f32, f32, f32) {
     let fonts = FontCollectionBuilder::new()
         .font_bytes(
             "Ahem",
@@ -47,7 +54,7 @@ fn position(style: &str, body: &str) -> (f32, f32) {
         .find(|fragment| dom.attr(fragment.node(), "id") == Some("x"))
         .unwrap_or_else(|| panic!("no box for {body}"))
         .rect();
-    (rect.x, rect.y)
+    (rect.x, rect.y, rect.width, rect.height)
 }
 
 #[test]
@@ -68,6 +75,28 @@ fn box_in_a_base_is_anchored_between_its_text() {
         ),
         // Between two segments, the box stays between them.
         ("<ruby>AA<rt>xx</rt>{abs}BB<rt>yy</rt></ruby>", 28.0),
+        (
+            "<ruby><rb>AA</rb><rt>xx</rt>{abs}<rb>BB</rb><rt>yy</rt></ruby>",
+            28.0,
+        ),
+        // Between two bases of one segment, or after the last one, the box
+        // is at the end of the base before it.
+        (
+            "<ruby><rb>AA</rb>{abs}<rb>BB</rb><rt>xxxx</rt></ruby>",
+            28.0,
+        ),
+        ("<ruby><rb>AA</rb>{abs}BB<rt>xxxx</rt></ruby>", 28.0),
+        ("<ruby><rb>AA</rb>{abs}<rt>xxxx</rt></ruby>", 28.0),
+        ("<ruby><rb>AA</rb>{abs}</ruby>BB", 28.0),
+        (
+            "<ruby><rb>AA</rb>{abs}<rbc><rb>BB</rb></rbc><rtc><rt>xx</rt></rtc></ruby>",
+            28.0,
+        ),
+        // In a base container, among its anonymous base text.
+        (
+            "<ruby><rbc><rb>AA</rb>Q{abs}Q</rbc><rtc><rt>xxxx</rt></rtc></ruby>",
+            38.0,
+        ),
         // In a ruby nested in a base, between the nested bases.
         (
             "<ruby><rb><ruby>a<rt>x</rt>b{abs}c<rt>y</rt></ruby></rb><rt>zzzzzz</rt></ruby>",
@@ -121,4 +150,14 @@ fn box_in_vertical_ruby_is_anchored_along_the_line() {
         let style = "writing-mode: vertical-rl; height: 200px";
         assert_eq!(position(style, body).1, 28.0, "{body}");
     }
+}
+
+#[test]
+fn float_in_an_annotation_is_laid_out_in_the_line_of_the_bases() {
+    // An annotation's line places inline content only: the float is set
+    // aside to the base-level line and keeps its size there.
+    let body = "<ruby><rb>AAAA</rb><rt>xx<span id=x style='float: left; width: 3px; \
+                height: 3px'></span>yy</rt></ruby>BBBB";
+    let (.., width, height) = rect("", body);
+    assert_eq!((width, height), (3.0, 3.0));
 }

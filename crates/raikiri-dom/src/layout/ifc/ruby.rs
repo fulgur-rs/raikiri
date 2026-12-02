@@ -242,10 +242,7 @@ impl Planner<'_> {
                 .children
                 .iter()
                 .all(|&child| self.is_plain_inline_at(child, depth + 1)),
-            DisplayValue::Ruby => match plan_at(doc, cascade, id, nesting + 1) {
-                Some(_) => true,
-                None => false,
-            },
+            DisplayValue::Ruby => plan_at(doc, cascade, id, nesting + 1).is_some(),
             // An annotation outside a ruby container is wrapped in an
             // anonymous ruby container when it is laid out (CSS Ruby 1 §2.2).
             DisplayValue::RubyText => {
@@ -310,10 +307,7 @@ impl Planner<'_> {
 
     fn push_base_part(&mut self, part: Part) {
         self.start_base();
-        let between = std::mem::take(&mut self.between);
-        if let Some(previous) = self.current.bases.last_mut() {
-            previous.tail.extend(between);
-        }
+        self.close_between(true);
         self.current.bases.push(part);
     }
 
@@ -330,8 +324,51 @@ impl Planner<'_> {
     /// Start annotation-level content: white space before it is discarded.
     fn start_annotations(&mut self) {
         self.close_pending();
-        self.between.clear();
+        self.close_between(false);
         self.gap.clear();
+    }
+
+    /// Close what is between the last base and what follows it: its white
+    /// space stays in the line after the base when `keep_space` is set, and
+    /// is discarded otherwise. Its floats and absolutely positioned boxes
+    /// are anchored at the end of the base's content, the nearest place
+    /// that is not between two parts of one ruby segment.
+    fn close_between(&mut self, keep_space: bool) {
+        let (doc, cascade) = (self.doc, self.cascade);
+        let between = std::mem::take(&mut self.between);
+        if let Some(previous) = self.current.bases.last_mut() {
+            for id in between {
+                if is_out_of_flow(doc, cascade, id) {
+                    previous.children.push(id);
+                } else if keep_space {
+                    previous.tail.push(id);
+                }
+            }
+        }
+    }
+
+    /// Hold the float or absolutely positioned box `id` at its place among
+    /// base-level content: in the anonymous base around the content before
+    /// it, or else at the end of the last base. Returns `false` when
+    /// there is no base-level content before it.
+    fn hold_between_bases(&mut self, id: usize) -> bool {
+        if self.annotated {
+            return false;
+        }
+        if self
+            .pending
+            .iter()
+            .any(|&pending| !is_white_space_text(self.doc, pending))
+        {
+            self.pending.push(id);
+            return true;
+        }
+        if self.current.bases.is_empty() {
+            return false;
+        }
+        self.close_pending();
+        self.between.push(id);
+        true
     }
 
     fn push_annotation(&mut self, element: usize) {
@@ -414,6 +451,7 @@ impl Planner<'_> {
     /// Add the bases of the `ruby-base-container` `container`.
     fn push_base_container(&mut self, container: usize) -> Option<()> {
         self.close_pending();
+        self.close_between(false);
         self.base_containers.push(container);
         // A base container is the whole base level of its segment (CSS Ruby
         // 1 §2.3.1): bases before it end their segment, and so does it.
@@ -427,7 +465,9 @@ impl Planner<'_> {
                 continue;
             }
             if is_out_of_flow(self.doc, self.cascade, base) {
-                self.found.push(base);
+                if !self.hold_between_bases(base) {
+                    self.found.push(base);
+                }
                 continue;
             }
             if self.doc.nodes[base].kind() == NodeKind::Element
@@ -444,6 +484,7 @@ impl Planner<'_> {
             }
         }
         self.close_pending();
+        self.close_between(false);
         self.annotated = true;
         Some(())
     }
@@ -479,10 +520,7 @@ impl Planner<'_> {
         // display. It is anchored before the current segment until that
         // segment has content, and after it from then on.
         if is_out_of_flow(doc, cascade, child) {
-            // Between base-level content it is in the anonymous base around
-            // that content.
-            if !self.annotated && self.pending.iter().any(|&id| !is_white_space_text(doc, id)) {
-                self.pending.push(child);
+            if self.hold_between_bases(child) {
                 return Some(());
             }
             let started = !self.current.bases.is_empty()
@@ -625,6 +663,7 @@ fn plan_at(doc: &Document, cascade: &CascadeResult, ruby: usize, depth: usize) -
         planner.push_child(ruby, child)?;
     }
     planner.close_pending();
+    planner.close_between(false);
     let mut segments = planner.segments;
     let current = planner.current;
     if !current.bases.is_empty() || !current.levels.is_empty() {
@@ -717,6 +756,9 @@ struct Content<'a, 'b> {
     fonts: &'a FontCollection,
     limits: &'a Limits,
     sink: &'a mut Sink<'b>,
+    /// Floats and block-level absolutely positioned boxes in annotation
+    /// content, anchored in the base-level line after their segment.
+    hoisted: Vec<usize>,
 }
 
 impl Content<'_, '_> {
@@ -870,7 +912,16 @@ impl Content<'_, '_> {
                 continue;
             }
             if is_out_of_flow(self.doc, self.cascade, id) {
-                self.anchor(builder, id);
+                // An annotation's line places inline content only, so a
+                // float or a box that was block-level is set aside to the
+                // line of the bases.
+                let inline_level = box_kind(self.cascade, self.doc, id) != Some(IfcBoxKind::Float)
+                    && self.doc.nodes[id].display().is_inline_level();
+                if letter == Letter::Annotation && !inline_level {
+                    self.hoisted.push(id);
+                } else {
+                    self.anchor(builder, id);
+                }
                 continue;
             }
             self.sink.containers.source(id, self.rtc_owner);
@@ -1175,6 +1226,7 @@ impl Content<'_, '_> {
                 (bases, levels),
                 self.limits,
             )?;
+            self.anchor_hoisted(builder, letter);
         }
         for &(_, id) in anchors {
             self.anchor(builder, id);
@@ -1216,11 +1268,17 @@ impl Content<'_, '_> {
         {
             return None;
         }
+        // A float or absolutely positioned box beside the nested container
+        // is anchored in the content of the base, which pairing does not lay
+        // out.
+        if base.children.iter().any(|&id| is_out_of_flow(doc, cascade, id)) {
+            return None;
+        }
         let mut content = base
             .children
             .iter()
             .copied()
-            .filter(|&id| !is_skipped(doc, id) && !is_out_of_flow(doc, cascade, id))
+            .filter(|&id| !is_skipped(doc, id))
             // The base drops white space that collapses at its edges (CSS
             // Ruby 1 §2.3), so formatting around the nested container is not
             // content of the base.
@@ -1246,7 +1304,10 @@ impl Content<'_, '_> {
             return None;
         }
         let nested = plan(doc, cascade, inner)?;
+        // The boxes the nested container anchors between its segments have
+        // no place between the columns.
         let columns = nested.base_containers.is_empty()
+            && nested.out_of_flow.is_empty()
             && nested.segments.iter().all(|inner| {
                 inner.gap.is_empty()
                     && !inner.bases.is_empty()
@@ -1347,7 +1408,18 @@ impl Content<'_, '_> {
             self.limits,
         );
         builder.close_inline();
+        self.anchor_hoisted(builder, letter);
         pushed
+    }
+
+    /// Anchor the boxes set aside from annotation content, after the segment
+    /// that held them, when `builder` takes base-level content (`letter`).
+    fn anchor_hoisted(&mut self, builder: &mut ParagraphBuilder, letter: Letter) {
+        if letter == Letter::Base {
+            for id in std::mem::take(&mut self.hoisted) {
+                self.anchor(builder, id);
+            }
+        }
     }
 
     /// `first`, an improperly contained annotation, and the annotations that
@@ -1646,6 +1718,7 @@ pub(super) fn push(
         fonts,
         limits,
         sink,
+        hoisted: Vec::new(),
     }
     .ruby(builder, ruby, plan, root, Letter::Base)
 }
