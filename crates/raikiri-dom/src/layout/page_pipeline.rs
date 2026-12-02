@@ -19808,6 +19808,9 @@ struct SubtreeShifts {
     /// copies of the table's repeated header and footer take on the pages
     /// the row crosses counts toward the height of its cells.
     copy_space_rows: Vec<((usize, usize), f32)>,
+    /// Cells that span rows whose content a forced break made overflow onto
+    /// the next page (see [`SpanningCellBreak::Overflow`]).
+    overflowed_cells: HashSet<usize>,
 }
 
 /// A flex or grid container one of whose items grew because the closing
@@ -21920,7 +21923,8 @@ fn move_box_for_transition(
         // cell overflows onto the next page, and the rows, and the flow
         // after the table, keep their places (Chromium). A box that forces a
         // break after itself too takes the rows on with that break, which
-        // this does not follow.
+        // this does not follow. A break forced after a box there breaks the
+        // rows after the cell's first row instead (Chromium).
         let chain = || {
             document
                 .inclusive_ancestors(node_id)
@@ -21933,16 +21937,15 @@ fn move_box_for_transition(
         .then(|| spanning_cell_of(document, holder))
         .flatten()
         .filter(|&cell| !breaks_after_box_before(document, cascade, cell, holder));
+        let spanning = match overflowing_cell {
+            Some(cell) => Some(SpanningCellBreak::Overflow(cell)),
+            None => (node_delta > 0.0)
+                .then(|| spanning_cell_of(document, holder))
+                .flatten()
+                .map(SpanningCellBreak::AfterFirstRow),
+        };
         moved_in_bounded_ancestor = shift_flow_after(
-            document,
-            cascade,
-            holder,
-            None,
-            overflowing_cell,
-            body_id,
-            node_delta,
-            shifts,
-            flow_page,
+            document, cascade, holder, None, spanning, body_id, node_delta, shifts, flow_page,
         );
     } else if forced_transition
         && node_delta < 0.0
@@ -25080,20 +25083,48 @@ fn shift_block_flow_after(
     )
 }
 
+/// [`shift_block_flow_after`] for text that a break moves down by
+/// `flow_delta`: in a table cell that spans rows, a `forced` break, which a
+/// box before the text forced after itself, breaks the rows after the
+/// cell's first row (see [`SpanningCellBreak::AfterFirstRow`]).
+#[allow(clippy::too_many_arguments)]
+fn shift_flow_after_text(
+    document: &mut super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    node_id: usize,
+    forced: bool,
+    body_id: usize,
+    flow_delta: f32,
+    shifts: &mut SubtreeShifts,
+    flow_page: u32,
+) -> bool {
+    let spanning = forced
+        .then(|| spanning_cell_of(document, node_id))
+        .flatten()
+        .map(SpanningCellBreak::AfterFirstRow);
+    shift_flow_after(
+        document, cascade, node_id, None, spanning, body_id, flow_delta, shifts, flow_page,
+    )
+}
+
 /// [`shift_block_flow_after`] from `node_id`, where the fragment of the row
 /// of a table cell around it on the page the moved content leaves ends
 /// `break_end` below the top of the cell, once that content moved, when
 /// given, rather than where the margin box of `node_id` now starts: the
 /// lines of a paragraph that moved down to there take `node_id` along.
-/// The cell `overflowing_cell`, when given, does not grow with the moved
-/// content: the flow inside it follows, and the flow after it stays.
+/// A forced break inside a cell that spans rows treats the rows as
+/// `spanning` says, when given: with [`SpanningCellBreak::Overflow`] the
+/// cell does not grow with the moved content, the flow inside it follows,
+/// and the flow after it stays; with [`SpanningCellBreak::AfterFirstRow`]
+/// the rows after the cell's first row go down to the top of the page the
+/// moved content starts, whatever that content needs.
 #[allow(clippy::too_many_arguments)]
 fn shift_flow_after(
     document: &mut super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
     node_id: usize,
     break_end: Option<f32>,
-    overflowing_cell: Option<usize>,
+    spanning: Option<SpanningCellBreak>,
     body_id: usize,
     flow_delta: f32,
     shifts: &mut SubtreeShifts,
@@ -25174,7 +25205,17 @@ fn shift_flow_after(
                 } else if !document.nodes[child].in_ifc_subtree() {
                     shift_later_flow_siblings(document, cell, child, flow_delta);
                 }
-                if overflowing_cell == Some(cell) {
+                // Once what a cell holds overflows it, the breaks forced
+                // further on in it break that overflow alone (Chromium).
+                let overflows = match spanning {
+                    Some(SpanningCellBreak::Overflow(id)) => id == cell,
+                    Some(SpanningCellBreak::AfterFirstRow(id)) => {
+                        id == cell && shifts.overflowed_cells.contains(&cell)
+                    }
+                    None => false,
+                };
+                if overflows {
+                    shifts.overflowed_cells.insert(cell);
                     // When the rows the cell spans end on the page the break
                     // leaves, the break ends the fragment of the row it falls
                     // in where the moved box started, and the cells beside
@@ -25233,14 +25274,30 @@ fn shift_flow_after(
                 } else {
                     shifts.box_growth(child)
                 };
-                let passed = moved_content_growth(
-                    document,
-                    cascade,
-                    body_id,
-                    parent,
-                    (child, child_growth),
-                    f32::INFINITY,
-                );
+                let after_first_row = (spanning == Some(SpanningCellBreak::AfterFirstRow(cell)))
+                    .then(|| {
+                        // The rows after the first one go down as far as
+                        // the first row's end is above where the moved box
+                        // now starts, the top of the next page. A first row
+                        // that runs on past that page breaks there instead.
+                        let landing = offset_in_cell(document, cascade, body_id, node_id, cell)
+                            - document.nodes[node_id].layout.margin.top;
+                        let (row, _, _) = cell_row_end(document, cell)?;
+                        let gap = landing + document.nodes[cell].layout.location.y
+                            - document.nodes[row].layout.size.height;
+                        (gap > -0.001).then_some(gap.max(0.0))
+                    })
+                    .flatten();
+                let passed = after_first_row.unwrap_or_else(|| {
+                    moved_content_growth(
+                        document,
+                        cascade,
+                        body_id,
+                        parent,
+                        (child, child_growth),
+                        f32::INFINITY,
+                    )
+                });
                 bounded = true;
                 let row_end = cell_row_end(document, parent);
                 // A row grows as far as its cell that grows most, and an
@@ -25262,10 +25319,14 @@ fn shift_flow_after(
                     .iter()
                     .find(|(id, _)| *id == holder)
                     .map_or(0.0, |&(_, growth)| growth);
-                shifts.grow_row(
-                    holder,
-                    (passed + shifts.float_growth(parent)).max(copy_space),
-                );
+                // The rows after a cell's first row go down from where they
+                // were laid out, whatever moved in the cell before.
+                let float_growth = if after_first_row.is_some() {
+                    0.0
+                } else {
+                    shifts.float_growth(parent)
+                };
+                shifts.grow_row(holder, (passed + float_growth).max(copy_space));
                 let added = shifts.row_growth(holder) - before;
                 // The cells of the row, or of the run of cells outside a
                 // table, and how tall the row is.
@@ -25285,6 +25346,7 @@ fn shift_flow_after(
                 };
                 if first_growth
                     && added > 0.001
+                    && after_first_row.is_none()
                     && let Some((cells, row_height)) = row_cells
                 {
                     // The break ends the row's fragment on this page where
@@ -25559,6 +25621,18 @@ fn spanning_cell_of(document: &super::context::LayoutSession<'_>, node_id: usize
         .then_some(cell)
 }
 
+/// How a break forced inside a table cell that spans rows treats the rows
+/// it spans.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SpanningCellBreak {
+    /// What follows the break overflows the cell onto the next page, and
+    /// the rows keep their places.
+    Overflow(usize),
+    /// The rows break after the first one, which stays whole on the page
+    /// the break leaves: the rows after it start the next page.
+    AfterFirstRow(usize),
+}
+
 /// Whether `node_id` forces a page break after itself, wherever it lies
 /// among its siblings.
 fn forces_break_after_itself(document: &Document, cascade: &CascadeResult, node_id: usize) -> bool {
@@ -25570,8 +25644,9 @@ fn forces_break_after_itself(document: &Document, cascade: &CascadeResult, node_
     )
 }
 
-/// Whether a block-level box in the block flow of `cell` that comes before
-/// `node_id`, and does not hold it, forces a page break after itself.
+/// Whether the content right before `node_id` in the block flow of `cell`
+/// ends with a block-level box that forces a page break after itself, so
+/// that the break before `node_id` is the one that box forces.
 fn breaks_after_box_before(
     document: &super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
@@ -25581,51 +25656,70 @@ fn breaks_after_box_before(
     document
         .inclusive_ancestors(node_id)
         .take_while(|&id| id != cell)
-        .any(|id| {
-            document.parent_of(id).is_some_and(|parent| {
-                document.nodes[parent]
-                    .children
-                    .iter()
-                    .take_while(|&&sibling| sibling != id)
-                    .any(|&sibling| breaks_after_in(document, cascade, sibling))
-            })
+        .find_map(|id| {
+            let children = &document.nodes[document.parent_of(id)?].children;
+            let at = children.iter().position(|&child| child == id)?;
+            children[..at]
+                .iter()
+                .rev()
+                .find(|&&sibling| !passed_over_by_breaks(document, cascade, sibling))
         })
+        .is_some_and(|&before| ends_with_break_after(document, cascade, before))
 }
 
-/// Whether `node_id`, or a box in its block flow, forces a page break after
-/// itself. Inline boxes, floats and positioned boxes break no page of that
-/// flow, and neither do the boxes inside a box that does not stack its
-/// children in block flow.
-fn breaks_after_in(
+/// Whether `node_id` is left out of the flow that page breaks go between:
+/// whitespace, a box without one, a float or a positioned box.
+fn passed_over_by_breaks(
     document: &super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
     node_id: usize,
 ) -> bool {
     let node = &document.nodes[node_id];
-    // A box with `display: contents` lays its children out in its place, and
-    // a block inside an inline box breaks the cell's flow while the inline
-    // box's own break properties do not apply.
-    if node.kind() == NodeKind::Element
-        && matches!(
-            node.display(),
-            DisplayValue::Contents | DisplayValue::Inline
-        )
-    {
-        return node
-            .children
-            .iter()
-            .any(|&child| breaks_after_in(document, cascade, child));
+    match node.kind() {
+        NodeKind::Element => {
+            node.display() == DisplayValue::None
+                || is_out_of_flow_positioned(document, node_id)
+                || is_floating_box_for_pagination(document, cascade, node_id)
+        }
+        kind => {
+            kind != NodeKind::Text
+                || node
+                    .text_content()
+                    .is_none_or(|text| text.chars().all(char::is_whitespace))
+        }
     }
-    node.kind() == NodeKind::Element
-        && is_block_level_flow_box(node.display())
-        && !is_out_of_flow_positioned(document, node_id)
-        && !is_floating_box_for_pagination(document, cascade, node_id)
+}
+
+/// Whether `node_id`, or the last box of its block flow, forces a page
+/// break after itself. Inline boxes break no page of that flow, but a block
+/// inside one does, and the boxes inside a box that does not stack its
+/// children in block flow break none.
+fn ends_with_break_after(
+    document: &super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    node_id: usize,
+) -> bool {
+    let node = &document.nodes[node_id];
+    let last = || {
+        node.children
+            .iter()
+            .rev()
+            .find(|&&child| !passed_over_by_breaks(document, cascade, child))
+            .is_some_and(|&child| ends_with_break_after(document, cascade, child))
+    };
+    if node.kind() != NodeKind::Element {
+        return false;
+    }
+    // A box with `display: contents` lays its children out in its place.
+    if matches!(
+        node.display(),
+        DisplayValue::Contents | DisplayValue::Inline
+    ) {
+        return last();
+    }
+    is_block_level_flow_box(node.display())
         && (forces_break_after_itself(document, cascade, node_id)
-            || stacks_children_in_block_flow(document, node_id)
-                && node
-                    .children
-                    .iter()
-                    .any(|&child| breaks_after_in(document, cascade, child)))
+            || stacks_children_in_block_flow(document, node_id) && last())
 }
 
 /// One step of the walk of [`shift_block_flow_after`] from `child`, which

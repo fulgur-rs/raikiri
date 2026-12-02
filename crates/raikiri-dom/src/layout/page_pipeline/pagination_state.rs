@@ -7735,10 +7735,15 @@ impl PaginationState {
                     }
                     if in_cell_flow {
                         // A root that moved whole is the box that moved.
-                        super::shift_block_flow_after(
+                        // A root that moved whole is the box that moved.
+                        // Text that a break forced after a box moves breaks
+                        // the rows of a cell that spans rows after the
+                        // cell's first row.
+                        super::shift_flow_after_text(
                             document,
                             env.cascade,
                             moved_root.unwrap_or(node_id),
+                            consumes_pending_break,
                             env.body_id,
                             delta,
                             &mut self.subtree_shifts,
