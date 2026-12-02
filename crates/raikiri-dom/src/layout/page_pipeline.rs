@@ -25602,6 +25602,13 @@ fn breaks_after_in(
     node_id: usize,
 ) -> bool {
     let node = &document.nodes[node_id];
+    // A box with `display: contents` lays its children out in its place.
+    if node.kind() == NodeKind::Element && node.display() == DisplayValue::Contents {
+        return node
+            .children
+            .iter()
+            .any(|&child| breaks_after_in(document, cascade, child));
+    }
     node.kind() == NodeKind::Element
         && is_block_level_flow_box(node.display())
         && !is_out_of_flow_positioned(document, node_id)

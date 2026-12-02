@@ -217,5 +217,9 @@ fn breaks_after_boxes_and_in_cells_of_one_row_still_break_the_rows() {
             r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:bottom"><div><div style="break-after:page">S</div></div><div style="break-before:page">V</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">A</td></tr></table><div>Z</div>"#,
             &["S@0,0 X@20,0", "A@20,0 V@0,0 Z@0,30"],
         ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="display:contents"><div style="break-after:page">G</div></div><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0 Y@20,0 Z@0,30"],
+        ),
     ]);
 }
