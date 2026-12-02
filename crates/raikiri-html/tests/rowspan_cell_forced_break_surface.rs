@@ -138,6 +138,14 @@ fn a_break_forced_before_a_box_in_a_cell_spanning_rows_leaves_the_rows_in_place(
             r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="position:absolute;break-after:page"></div><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
             &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
         ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><span style="break-after:page">G</span><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><span><span style="display:inline-block;break-after:page">G</span></span><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
     ]);
 }
 
@@ -222,4 +230,18 @@ fn breaks_after_boxes_and_in_cells_of_one_row_still_break_the_rows() {
             &["G@0,0 X@20,0", "H@0,0 Y@20,0 Z@0,30"],
         ),
     ]);
+}
+
+#[test]
+fn a_break_forced_after_a_block_inside_an_inline_box_still_breaks_the_rows() {
+    // Chromium ends the first page after the first row here, as it does for
+    // any break forced after a box before the moved one. Only that first page
+    // is checked: the later pages follow the general handling of a break
+    // forced after a box in such a cell.
+    for body in [
+        r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><span><div style="break-after:page">G</div></span><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+        r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><span><span><div style="break-after:page">G</div></span></span><div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+    ] {
+        assert_eq!(pages(body)[0], "G@0,0 X@20,0", "{body}");
+    }
 }

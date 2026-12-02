@@ -25602,8 +25602,15 @@ fn breaks_after_in(
     node_id: usize,
 ) -> bool {
     let node = &document.nodes[node_id];
-    // A box with `display: contents` lays its children out in its place.
-    if node.kind() == NodeKind::Element && node.display() == DisplayValue::Contents {
+    // A box with `display: contents` lays its children out in its place, and
+    // a block inside an inline box breaks the cell's flow while the inline
+    // box's own break properties do not apply.
+    if node.kind() == NodeKind::Element
+        && matches!(
+            node.display(),
+            DisplayValue::Contents | DisplayValue::Inline
+        )
+    {
         return node
             .children
             .iter()
