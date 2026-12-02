@@ -96,6 +96,12 @@ if [[ ${#args[@]} -eq 0 ]]; then
 fi
 
 echo "semver-checks: comparing HEAD with ${merge_base:0:12} (merge base with $base)"
+# cargo-semver-checks builds each side in a placeholder crate of its own
+# (edition 2021, so resolver 2), without Cargo.lock: the dependencies resolve
+# afresh to their newest versions, even ones that need a newer rustc than the
+# pinned toolchain. The MSRV-aware resolver picks versions that the running
+# rustc can build instead, as a downstream user on this toolchain would get.
+export CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS="${CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS:-fallback}"
 status=0
 # The version is the same on both sides, which the tool reads as "a major bump
 # is coming" and then skips every lint. `--release-type minor` makes it check
