@@ -1683,11 +1683,14 @@ fn stream_table_windows<S: PageSink>(
         .limits
         .max_document_pages
         .unwrap_or(u32::MAX);
+    let mut initial = None;
     if template_styles && measured.is_ok() && sink.wants_table_sample() && large_table {
         let shell = windows
             .document(0..window_size.get())
             .map_err(ParseError::Io)?;
-        let (_, sample) = render(shell)?;
+        let (document, sample) = render(shell)?;
+        let row_nodes = windows.body_row_nodes(&document);
+        drop(document);
         // All windows contributed to the preferred widths. A table narrower than
         // their sum may wrap even when its first and last pages have uniform rows.
         let table_width = sample.page(0).and_then(|page| {
@@ -1742,11 +1745,14 @@ fn stream_table_windows<S: PageSink>(
                 result.map_err(RenderError::Io)?;
             }
         }
+        // The planner starts at the same measured window. Keep its layout
+        // and body row IDs so a declined sample can reuse the first page breaks.
+        initial = Some((row_nodes, sample));
     }
     windows.discard_glyph_records();
     let mut stage_failed = false;
     let plan = measured.and_then(|()| {
-        windows.plan_pages_with(window_size, render, |layout, pages| {
+        windows.plan_pages_with(window_size, initial, render, |layout, pages| {
             for local in pages {
                 if !staging || needs_replay.get() {
                     break;
