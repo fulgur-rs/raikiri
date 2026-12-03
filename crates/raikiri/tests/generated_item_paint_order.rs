@@ -27,3 +27,30 @@ fn a_generated_item_paints_in_order_modified_document_order() {
     assert_eq!(pixel(&png, 15, 20), [0, 255, 0]);
     assert_eq!(pixel(&png, 45, 20), [0, 255, 0]);
 }
+
+/// The item of a `::before` with a width and an aspect ratio still stretches
+/// across a taller line, and its background fills it.
+#[test]
+fn a_generated_item_with_an_aspect_ratio_stretches() {
+    let html = "<html><head><style>@page { size: 100px 60px } body { margin: 0 } \
+                .f::before { content: \"\"; width: 40px; aspect-ratio: 2; background: blue }\
+                </style></head><body><div class=f style=\"display:flex;height:50px\">\
+                <div style=\"width:10px\"></div></div></body></html>";
+    let png = html_to_png(html.as_bytes()).expect("render");
+    assert_eq!(pixel(&png, 20, 10), [0, 0, 255]);
+    assert_eq!(pixel(&png, 20, 45), [0, 0, 255]);
+    assert_eq!(pixel(&png, 20, 55), [255, 255, 255]);
+}
+
+/// Where it does not stretch, the item is as tall as the ratio makes it.
+#[test]
+fn a_generated_item_takes_the_height_its_aspect_ratio_transfers() {
+    let html = "<html><head><style>@page { size: 100px 60px } body { margin: 0 } \
+                .f::before { content: \"\"; width: 40px; aspect-ratio: 2; background: blue }\
+                </style></head><body><div class=f style=\"display:flex;height:50px;align-items:center\">\
+                <div style=\"width:10px\"></div></div></body></html>";
+    let png = html_to_png(html.as_bytes()).expect("render");
+    assert_eq!(pixel(&png, 20, 25), [0, 0, 255]);
+    assert_eq!(pixel(&png, 20, 12), [255, 255, 255]);
+    assert_eq!(pixel(&png, 20, 38), [255, 255, 255]);
+}

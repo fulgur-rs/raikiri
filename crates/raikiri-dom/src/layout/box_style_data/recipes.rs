@@ -219,9 +219,11 @@ fn copy_item_properties(
         raikiri_style::property::FlexDirectionValue::Row
             | raikiri_style::property::FlexDirectionValue::RowReverse
     );
-    let main_edges = item_edges(cv)[usize::from(row == container.cssom_writing_mode.is_vertical())];
+    let main_horizontal = row != container.cssom_writing_mode.is_vertical();
+    let main_edges = item_edges(cv)[usize::from(!main_horizontal)];
     values.flex_basis =
         item_flex_basis(cv, main_edges).unwrap_or(neutral_initial_values().flex_basis);
+    values.flex_shrink *= content_share(cv, main_horizontal, main_edges);
     let neutral = neutral_initial_values();
     values.width = width.unwrap_or(neutral.width);
     values.min_width = min_width.unwrap_or(neutral.min_width);
@@ -232,7 +234,19 @@ fn copy_item_properties(
     // A scroll container's automatic minimum size is zero (CSS Flexbox 1
     // §4.5), so the item clips its overflow like the box.
     values.overflow = cv.overflow;
-    item_aspect_ratio(values, cv);
+    // A flex item that stretches across the line keeps an automatic cross
+    // size; the size the ratio transfers only holds it open.
+    let align = match cv.align_self {
+        raikiri_style::property::AlignSelfValue::Value(align) => align,
+        _ => container.align_items,
+    };
+    let stretched = container.display.is_flex_container()
+        && matches!(
+            align,
+            raikiri_style::property::SelfAlignmentValue::Normal
+                | raikiri_style::property::SelfAlignmentValue::Stretch
+        );
+    item_aspect_ratio(values, cv, stretched.then_some(main_horizontal));
 }
 
 /// The border-box sizes of the box styled by `cv`, for the item that stands
@@ -317,11 +331,42 @@ fn item_flex_basis(cv: &ComputedValues, edges: Option<f32>) -> Option<FlexBasis>
     })
 }
 
+/// The share of the content box in the border-box flex base size of the box
+/// styled by `cv`, whose padding and border along the main axis are
+/// `edges`. A flex item shrinks by its shrink factor scaled by its inner flex
+/// base size (CSS Flexbox 1 §9.7), which the item, a border box, takes as a
+/// whole, so the factor scales by this share instead.
+fn content_share(cv: &ComputedValues, main_horizontal: bool, edges: Option<f32>) -> f32 {
+    let size = if main_horizontal {
+        &cv.width
+    } else {
+        &cv.height
+    };
+    let basis = match (&cv.flex_basis, size) {
+        (FlexBasis::Px(px), _) | (FlexBasis::Auto, L::Px(px)) => *px,
+        _ => return 1.0,
+    };
+    let edges = edges.unwrap_or(0.0);
+    let content = if cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox {
+        (basis - edges).max(0.0)
+    } else {
+        basis
+    };
+    // A box with no content box to shrink has a scaled factor of zero.
+    content / (content + edges).max(f32::MIN_POSITIVE)
+}
+
 /// Give the item `values` the preferred aspect ratio of the box styled by
 /// `cv` (CSS Box Sizing 4 §5.1): the size the ratio transfers to the other
-/// axis from a length on one axis, so that the box fills it, or else the
-/// ratio itself where the item's border box is the box's content box.
-fn item_aspect_ratio(values: &mut ComputedValues, cv: &ComputedValues) -> Option<()> {
+/// axis from a length on one axis, or else the ratio itself where the item's
+/// border box is the box's content box. `stretched_across` says, for a flex
+/// item that stretches across its line, whether the main axis is
+/// horizontal: the size transferred to the cross axis is then a minimum.
+fn item_aspect_ratio(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    stretched_across: Option<bool>,
+) -> Option<()> {
     let (width, height) = cv.aspect_ratio.ratio?;
     let ratio = Some(width / height).filter(|ratio| ratio.is_finite() && *ratio > 0.0)?;
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
@@ -333,8 +378,20 @@ fn item_aspect_ratio(values: &mut ComputedValues, cv: &ComputedValues) -> Option
     let (horizontal, vertical) = (edges[0]?, edges[1]?);
     let ratio_fits = horizontal == 0.0 && vertical == 0.0;
     match (&cv.width, &cv.height) {
-        (L::Px(width), L::Auto) => values.height = L::Px(width / ratio + vertical),
-        (L::Auto, L::Px(height)) => values.width = L::Px(height * ratio + horizontal),
+        (L::Px(width), L::Auto) => {
+            let height = L::Px(width / ratio + vertical);
+            match stretched_across {
+                Some(true) => values.min_height = height,
+                _ => values.height = height,
+            }
+        }
+        (L::Auto, L::Px(height)) => {
+            let width = L::Px(height * ratio + horizontal);
+            match stretched_across {
+                Some(false) => values.min_width = width,
+                _ => values.width = width,
+            }
+        }
         _ => values.aspect_ratio = [values.aspect_ratio, cv.aspect_ratio][usize::from(ratio_fits)],
     }
     Some(())

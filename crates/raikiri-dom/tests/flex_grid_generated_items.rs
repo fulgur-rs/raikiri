@@ -476,6 +476,29 @@ fn only_rendered_flex_and_grid_containers_have_generated_items() {
 }
 
 #[test]
+fn generated_items_shrink_by_their_content_box() {
+    assert_rows(&[
+        // The shrink factor scales by the content box, not by the padding
+        // around it, so the item gives up 50px and the child 50px.
+        (
+            r#"<style>.f::before{content:"x";width:100px;padding:0 50px}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
+            &[("a", [150.0, 0.0, 50.0, 10.0])],
+            &[("x", [50.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:100px;padding:0 50px}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
+            &[("a", [150.0, 0.0, 50.0, 10.0])],
+            &[("x", [50.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";width:150px;padding:0 25px;box-sizing:border-box}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
+            &[("a", [125.0, 0.0, 75.0, 10.0])],
+            &[("x", [25.0, 8.0])],
+        ),
+    ]);
+}
+
+#[test]
 fn generated_items_keep_overflow_and_aspect_ratio() {
     assert_rows(&[
         // A scroll container's automatic minimum size is zero, so the item
@@ -516,6 +539,15 @@ fn generated_items_keep_overflow_and_aspect_ratio() {
             &[
                 ("f", [0.0, 0.0, 800.0, 20.0]),
                 ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        // Across a column it stretches, held open by the transferred width.
+        (
+            r#"<style>.f::before{content:"";height:20px;aspect-ratio:2}</style><div id=f class=f style="display:flex;flex-direction:column;width:100px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 100.0, 30.0]),
+                ("a", [0.0, 20.0, 100.0, 10.0]),
             ],
             &[],
         ),
