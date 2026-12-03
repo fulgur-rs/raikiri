@@ -297,28 +297,19 @@ fn item_edges(cv: &ComputedValues) -> [Option<f32>; 2] {
 /// border along the main axis are `edges`, where it has one (see
 /// [`item_sizes`]).
 fn item_flex_basis(cv: &ComputedValues, edges: Option<f32>) -> Option<FlexBasis> {
-    if !matches!(
-        cv.flex_basis,
-        FlexBasis::Px(_) | FlexBasis::Percent(_) | FlexBasis::Calc(_)
-    ) {
-        return Some(cv.flex_basis);
-    }
-    let edges = if cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox {
-        0.0
-    } else {
-        edges?
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let edges = || if border_box { Some(0.0) } else { edges };
+    let calc = |percent, px| {
+        FlexBasis::Calc(raikiri_style::property::CalcLengthPercentage { percent, px })
     };
     Some(match cv.flex_basis {
-        FlexBasis::Px(px) => FlexBasis::Px(px + edges),
-        FlexBasis::Percent(percent) if edges == 0.0 => FlexBasis::Percent(percent),
-        FlexBasis::Percent(percent) => {
-            FlexBasis::Calc(raikiri_style::property::CalcLengthPercentage { percent, px: edges })
-        }
-        FlexBasis::Calc(calc) => FlexBasis::Calc(raikiri_style::property::CalcLengthPercentage {
-            percent: calc.percent,
-            px: calc.px + edges,
-        }),
-        other => other,
+        FlexBasis::Px(px) => FlexBasis::Px(px + edges()?),
+        FlexBasis::Percent(percent) => match edges()? {
+            0.0 => FlexBasis::Percent(percent),
+            edges => calc(percent, edges),
+        },
+        FlexBasis::Calc(value) => calc(value.percent, value.px + edges()?),
+        keyword => keyword,
     })
 }
 
