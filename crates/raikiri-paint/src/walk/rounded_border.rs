@@ -13,6 +13,11 @@
 //! one, as Chromium cuts it, and each side paints its part of the curved band
 //! (§5.4). Sides that are painted alike are painted together, so no seam
 //! shows between them.
+//!
+//! A `dashed` or `dotted` side among them is stroked, as Chromium strokes it,
+//! along the centerline of the whole border with its own pattern, and only
+//! its part of the ring is kept. When no inner corner is rounded, Chromium
+//! draws such a border in straight sides instead, and so does the caller.
 
 use super::element_border::{band_color, bands, closed_dash_lengths};
 use super::*;
@@ -54,8 +59,13 @@ pub(super) fn paint_rounded_border_bands(
     {
         return false;
     }
-    let (x0, y0) = (f64::from(abs_x), f64::from(abs_y));
-    let (x1, y1) = (f64::from(abs_x + width), f64::from(abs_y + height));
+    // Chromium paints a border on the edges of the box snapped to whole
+    // pixels.
+    let (x0, y0) = (f64::from(abs_x).round(), f64::from(abs_y).round());
+    let (x1, y1) = (
+        f64::from(abs_x + width).round(),
+        f64::from(abs_y + height).round(),
+    );
     if x1 <= x0 || y1 <= y0 || widths.iter().all(|width| *width <= 0.0) {
         return true;
     }
@@ -155,11 +165,17 @@ fn paint_dashed_side(
     (index, color, dotted): (usize, Color, bool),
     clip: &BezPath,
 ) {
-    use super::rounded_dashes::{
-        ACCURACY, STROKE_BLEED, from_end_of_first_curve, paint_dots, snapped_edges,
-    };
+    use super::rounded_dashes::{ACCURACY, STROKE_BLEED, from_end_of_first_curve, paint_dots};
     use kurbo::{Cap, Shape, Stroke};
-    let edges = snapped_edges(rect);
+    // The edges of the box snapped to whole pixels, as the bands and the side
+    // clips take them.
+    let (abs_x, abs_y, width, height) = rect;
+    let edges = Rect::new(
+        f64::from(abs_x).round(),
+        f64::from(abs_y).round(),
+        f64::from(abs_x + width).round(),
+        f64::from(abs_y + height).round(),
+    );
     let [top, right, bottom, left] = widths;
     let ring = {
         let mut ring = rounded_rect_path(edges.x0, edges.y0, edges.x1, edges.y1, radii);

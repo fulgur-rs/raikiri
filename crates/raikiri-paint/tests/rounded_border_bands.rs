@@ -1,11 +1,12 @@
 //! A border with rounded corners whose sides are not painted alike, or whose
 //! style is drawn in bands (`double`, `groove`, `ridge`, `inset`, `outset`),
-//! or in dashes or dots beside other styles, follows the curves of the corners (CSS Backgrounds 3 §4.2, §5): every band
-//! is a ring between two rounded rectangles, and where two sides that are
-//! painted differently meet, the corner is cut from the outer corner toward
-//! the inner one. The expected pixels are the ones Chromium draws for the
-//! same boxes; `o` marks a pixel on the edge of a curve or a cut, where the
-//! antialiasing of the two renderers differs, and is not checked.
+//! or in dashes or dots beside other styles, follows the curves of the
+//! corners (CSS Backgrounds 3 §4.2, §5): every band is a ring between two
+//! rounded rectangles, and where two sides that are painted differently meet,
+//! the corner is cut from the outer corner toward the inner one. The expected
+//! pixels are the ones Chromium draws for the same boxes; `o` marks a pixel
+//! on the edge of a curve or a cut, where the antialiasing of the two
+//! renderers differs, and is not checked.
 
 use anyrender::{PaintScene, Scene};
 use kurbo::Affine;
@@ -404,10 +405,11 @@ fn a_dashed_side_beside_a_solid_one_follows_the_curve() {
 #[test]
 fn a_dashed_side_too_short_for_two_dashes_is_filled_solid() {
     // An empty box with a 12px dashed green border, a solid red left side and
-    // 12px corners: the centerline is a circle too short for two 24px dashes,
-    // so the dashed sides are filled solid, as in Chromium.
+    // 20px corners: the inner corners stay rounded, but the centerline is a
+    // circle too short for two 24px dashes, so the dashed sides are filled
+    // solid, as in Chromium.
     let pixels = placed(
-        "width:0;height:0;border:12px dashed green;border-left:12px solid red;border-radius:12px",
+        "width:0;height:0;border:12px dashed green;border-left:12px solid red;border-radius:20px",
     );
     assert_rows(
         &pixels,
@@ -661,4 +663,21 @@ fn a_double_side_beside_solid_ones_keeps_to_its_part_of_the_corner() {
             "oo##############################oo......",
         ],
     );
+}
+
+#[test]
+fn a_rounded_border_at_a_fractional_position_is_painted_on_whole_pixels() {
+    // Chromium snaps the edges of a box to whole pixels before it paints the
+    // border, so a box half a pixel off is painted as the box one pixel off:
+    // a uniform solid ring, sides in bands, and dashes beside a solid side.
+    for style in [
+        "border:4px solid green;border-radius:12px",
+        "border:6px double green;border-top-color:red;border-radius:16px",
+        "border:4px dashed green;border-bottom:8px solid red;border-radius:12px",
+    ] {
+        assert!(
+            boxed(&format!("margin:0.5px;{style}")) == boxed(&format!("margin:1px;{style}")),
+            "{style}"
+        );
+    }
 }

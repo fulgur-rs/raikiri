@@ -76,7 +76,7 @@ pub(super) fn paint_rounded_dashed_border(
 
 /// The box at (`abs_x`, `abs_y`) snapped to whole pixels, as the border of a
 /// square box is.
-pub(super) fn snapped_edges((abs_x, abs_y, width, height): (f32, f32, f32, f32)) -> Rect {
+fn snapped_edges((abs_x, abs_y, width, height): (f32, f32, f32, f32)) -> Rect {
     Rect::new(
         f64::from(abs_x).round(),
         f64::from(abs_y).round(),
