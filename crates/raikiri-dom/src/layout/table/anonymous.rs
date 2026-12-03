@@ -988,12 +988,13 @@ impl Document {
         )
     }
 
-    /// The flex or grid items of the `::before` and the `::after` of the
-    /// container `owner`, with their layout views.
-    pub(crate) fn generated_item_nodes(
-        &self,
-        owner: usize,
-    ) -> impl Iterator<Item = (usize, &Node)> {
+    /// The layout-only boxes of the `::before` and the `::after` of `owner`
+    /// (see [`Self::generated_items`]), with internal keys and their layout
+    /// views: the flex or grid items of a flex or grid container, and the
+    /// floats of a block container. Each box is positioned against the border
+    /// box of `owner`.
+    #[doc(hidden)]
+    pub fn generated_item_nodes(&self, owner: usize) -> impl Iterator<Item = (usize, &Node)> {
         self.generated_items(owner)
             .into_iter()
             .flatten()
