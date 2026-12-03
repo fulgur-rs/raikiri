@@ -1025,7 +1025,7 @@ pub struct ComputedValues {
     /// `text-indent`'s `each-line` flag. Inherited, initial `false`.
     pub text_indent_each_line: bool,
     /// `padding`: four-sided box-model padding. **Not inherited**; initial:
-    /// `Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))` (CSS Box 3 §4.1
+    /// `Sides::all(ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0)))` (CSS Box 3 §4.1
     /// <https://www.w3.org/TR/css-box-3/#padding-physical>, initial "0").
     ///
     /// - Physical longhands: [`padding-top`](https://www.w3.org/TR/css-box-3/#propdef-padding-top) /
@@ -1033,9 +1033,11 @@ pub struct ComputedValues {
     /// - Shorthand: [`padding` (§4.2)](https://www.w3.org/TR/css-box-3/#padding-shorthand).
     ///
     /// Grammar: `<length-percentage [0,∞]>`. Non-negativity is enforced when
-    /// parsing (see [`crate::property::PropertyValue::PaddingTop`]). As required
-    /// by "Computed value: a computed `<length-percentage>` value", this uses
-    /// [`ComputedLengthPercentage`] in its `Px` or `Percent` form.
+    /// parsing (see [`crate::property::PropertyValue::PaddingTop`]), except for
+    /// a comparison function, whose result is clamped at used-value time. As
+    /// required by "Computed value: a computed `<length-percentage>` value",
+    /// this uses [`crate::resolve::ComputedPadding`]: a length, a percentage,
+    /// a mixed `calc()`, or a comparison with absolutized length leaves.
     /// **`<percentage>` survives into the computed layer** because its basis
     /// (containing-block width) is known only at the used-value layer (CSS
     /// Cascade 5 §4.5 <https://www.w3.org/TR/css-cascade-5/#used>); in Raikiri,

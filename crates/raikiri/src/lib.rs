@@ -155,8 +155,10 @@ pub use raikiri_dom::Document;
 //
 // - `ComputedLength`                 — `font_size` / `ComputedBorder::width()`
 // - `ComputedLengthPercentage`       — computed length-percentage leaf
-// - `ComputedLengthPercentageOrCalc` — per-side leaf of `padding`; keeps a
+// - `ComputedLengthPercentageOrCalc` — computed length-percentage that keeps a
 //   mixed calc() until used-value time
+// - `ComputedPadding`                — per-side leaf of `padding`; a
+//   `ComputedLengthPercentageOrCalc` or a comparison function
 // - `ComputedLengthPercentageOrAuto` — per-side leaf of `margin`, `width`, `height`
 // - `ComputedLineHeight`             — `line_height`
 // - `ComputedBorder`                 — per-side leaf of `border`
@@ -194,8 +196,8 @@ pub use raikiri_dom::Document;
 //
 // - `Sides<T>` is a layer-agnostic top/right/bottom/left container. It is
 //   parameterized for both specified values (e.g.
-//   `PropertyValue::Padding(Sides<LengthPercentageOrCalc>)`) and computed values (e.g.
-//   `ComputedValues.padding: Sides<ComputedLengthPercentageOrCalc>`). Unlike the
+//   `PropertyValue::Padding(Sides<PaddingValue>)`) and computed values (e.g.
+//   `ComputedValues.padding: Sides<ComputedPadding>`). Unlike the
 //   other three additions, it is not itself a specified-layer type. It closes
 //   the missing-container gap described above.
 // - `LengthOrAuto` is specified-layer data, e.g. the payload of
@@ -256,13 +258,13 @@ pub use raikiri_dom::Document;
 pub use raikiri_style::{
     AtRuleBody, AtRuleRecord, Atom, CascadeLimitKind, CascadeLimits, CascadeOptions, CascadeResult,
     ComputedBorder, ComputedLength, ComputedLengthPercentage, ComputedLengthPercentageOrAuto,
-    ComputedLengthPercentageOrCalc, ComputedLineHeight, ComputedValues, CssColor, CssRule,
-    CssRuleKind, DisplayValue, FontFamilyKind, FontFamilyName, FontSizeKeywordInfo, Length,
-    LengthOrAuto, MediaContext, MediaType, Origin, PageBleed, PageCascadeResult, PageContextQuery,
-    PageInheritance, PageMarginBoxCascadeResult, PageMarginBoxSlot, PageMarks, PageOrientation,
-    PageSize, PageSizeKeyword, PropertyValue, QualifiedRuleRecord, RuleNode, RuleTree,
-    RuleTreeLimits, Sides, cascade_with_media_context, cascade_with_media_context_for_page,
-    cascade_with_options,
+    ComputedLengthPercentageOrCalc, ComputedLineHeight, ComputedPadding, ComputedValues, CssColor,
+    CssRule, CssRuleKind, DisplayValue, FontFamilyKind, FontFamilyName, FontSizeKeywordInfo,
+    Length, LengthOrAuto, MediaContext, MediaType, Origin, PageBleed, PageCascadeResult,
+    PageContextQuery, PageInheritance, PageMarginBoxCascadeResult, PageMarginBoxSlot, PageMarks,
+    PageOrientation, PageSize, PageSizeKeyword, PropertyValue, QualifiedRuleRecord, RuleNode,
+    RuleTree, RuleTreeLimits, Sides, cascade_with_media_context,
+    cascade_with_media_context_for_page, cascade_with_options,
 };
 // `AbsoluteFontSize`, `Border`, `BorderColor`, `BorderStyle`, and
 // `LineHeight` are not exported from the raikiri-style crate root. They are
@@ -274,6 +276,7 @@ pub use raikiri_style::{
 // (`FontSizeKeywordInfo`, re-exported above).
 pub use raikiri_style::property::{
     AbsoluteFontSize, Border, BorderColor, BorderStyle, LengthPercentageOrCalc, LineHeight,
+    PaddingValue,
 };
 pub use raikiri_style::{ConsumerPropertyGrammar, ConsumerPropertyRegistration};
 

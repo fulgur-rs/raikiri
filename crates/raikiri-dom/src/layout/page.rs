@@ -257,9 +257,14 @@ fn page_box_side(
         PaddingValue::Linear(LengthPercentageOrCalc::Calc(calc)) => {
             ComputedLengthPercentageOrCalc::Calc(*calc).resolve(basis)
         }
-        PaddingValue::Math(value) => value
-            .resolve_with(|length| page_length_raw(length, basis))
-            .max(0.0),
+        PaddingValue::Math(value) => {
+            let value = value.resolve_with(|length| page_length_raw(length, basis));
+            if value.is_finite() {
+                value.max(0.0)
+            } else {
+                0.0
+            }
+        }
         _ => 0.0,
     });
     // A page border with an explicit margin encloses the page content box;

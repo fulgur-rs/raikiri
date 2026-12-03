@@ -281,6 +281,9 @@ fn parse_box_size(input: &mut Parser<'_, '_>) -> Option<LengthOrAuto> {
 /// Grammar: `<length-percentage [0,∞]>` (CSS Box 3 §4.1
 /// <https://www.w3.org/TR/css-box-3/#padding-physical>). The specification states verbatim: "Negative
 /// values for padding properties are invalid." A negative value invalidates the declaration.
+/// A comparison function (`min()` / `max()` / `clamp()`) is kept as a [`PaddingValue::Math`]
+/// expression instead; its result is only known against the containing block, where a negative
+/// one clamps to zero (CSS Values 4 §10.12).
 ///
 /// # Implementation note
 ///

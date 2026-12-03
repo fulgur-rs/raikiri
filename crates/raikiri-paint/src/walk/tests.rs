@@ -8903,12 +8903,19 @@ fn painted_comparison_paddings_take_the_used_value_from_layout() {
 #[test]
 fn page_comparison_padding_resolves_against_the_area_edge() {
     let (_document, cascade) = canvas_fixture(
-        Some("@page { margin: 5px; padding-left: max(1em, 10%); padding-top: min(-3px, 10%); }"),
+        Some(
+            "@page { margin: 5px; padding-left: max(1em, 10%); padding-top: min(-3px, 10%);\
+             padding-right: calc(50px + min(-30px, 10%)); padding-bottom: calc(max(3e38px, 1%) + 3e38px) }",
+        ),
         None,
     );
     let area = kurbo::Rect::new(0.0, 0.0, 200.0, 100.0);
-    let (left, top, _, _) = page_padding_widths(&cascade, area);
-    // 10% of the 200px wide area beats 1em; the negative top clamps.
+    let (left, top, right, bottom) = page_padding_widths(&cascade, area);
+    // 10% of the 200px wide area beats 1em; the negative top clamps. The
+    // comparison sees its negative branch before the sum is range-checked,
+    // as page layout does, and an overflowing result counts as zero.
     assert_eq!(left, 20.0);
     assert_eq!(top, 0.0);
+    assert_eq!(right, 20.0);
+    assert_eq!(bottom, 0.0);
 }

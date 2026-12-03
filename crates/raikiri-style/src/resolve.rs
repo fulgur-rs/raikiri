@@ -414,10 +414,18 @@ impl ComputedPadding {
     /// The used value in px against the percentage `basis`, clamped to zero
     /// because `padding-*` does not accept negative values (CSS Values 4
     /// "Range Checking", <https://www.w3.org/TR/css-values-4/#calc-range>).
+    /// A comparison whose branches overflow resolves to zero.
     pub fn resolve(&self, basis: f32) -> f32 {
         match self {
             Self::Linear(value) => value.resolve(basis),
-            Self::Math(math) => math.resolve(basis).max(0.0),
+            Self::Math(math) => {
+                let value = math.resolve(basis);
+                if value.is_finite() {
+                    value.max(0.0)
+                } else {
+                    0.0
+                }
+            }
         }
     }
 }

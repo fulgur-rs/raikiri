@@ -885,7 +885,7 @@ pub(crate) fn inline_edges(
             }
             // As for a comparison margin below, line layout takes only a
             // linear edge, so the percentages resolve against zero.
-            ComputedPadding::Math(math) => return (math.resolve(0.0).max(0.0), 0.0),
+            ComputedPadding::Math(_) => return (value.resolve(0.0), 0.0),
         };
         // A calc() sum can go negative; padding cannot. With a percentage
         // the sum is only known against the basis, where the engine clamps

@@ -294,9 +294,9 @@ pub struct SpecifiedValues {
     pub text_indent_hanging: bool,
     /// `text-indent`'s `each-line` flag staging. Inherited, initial `false`.
     pub text_indent_each_line: bool,
-    /// **Specified** `padding`; phase 3
-    /// (`resolve_non_negative_length_percentage_or_calc`) absolutizes lengths but
-    /// leaves percentages, and calc() sums that contain one, unchanged.
+    /// **Specified** `padding`; phase 3 (`resolve_padding`) absolutizes lengths
+    /// but leaves percentages, and calc() sums or comparisons that contain one,
+    /// unchanged.
     pub padding: Sides<crate::property::PaddingValue>,
     /// **Specified** `margin`; phase 3 (`resolve_margin_length_or_auto`) absolutizes its lengths.
     pub margin: Sides<LengthOrAuto>,

@@ -744,11 +744,20 @@ fn page_padding_widths(cascade: &CascadeResult, area: Rect) -> (f64, f64, f64, f
                 raikiri_style::resolve::ComputedLengthPercentageOrCalc::Calc(*calc)
                     .resolve(basis as f32),
             ),
-            PaddingValue::Math(value) => f64::from(
-                value
-                    .resolve_with(|length| length_to_px(length, basis as f32, 16.0))
-                    .max(0.0),
-            ),
+            // Comparisons see the raw leaves, as page layout does; only the
+            // result is range-checked.
+            PaddingValue::Math(value) => {
+                let value = value.resolve_with(|length| match length {
+                    Length::Px(value) => value,
+                    Length::Percent(value) => basis as f32 * value / 100.0,
+                    length => length_to_px(length, basis as f32, 16.0),
+                });
+                if value.is_finite() {
+                    f64::from(value.max(0.0))
+                } else {
+                    0.0
+                }
+            }
             _ => 0.0,
         },
         _ => 0.0,
