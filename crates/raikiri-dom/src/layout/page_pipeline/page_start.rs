@@ -144,7 +144,14 @@ impl ChildPositions {
         node_id: usize,
         page_start: f32,
     ) -> bool {
-        self.begins_page_below(document, cascade, body_id, node_id, page_start, None, false)
+        self.begins_page_below(
+            document,
+            cascade,
+            body_id,
+            node_id,
+            page_start,
+            PageStartWalk::Edges,
+        )
     }
 
     /// [`Self::begins_page_below_leading_edges`] for a box whose forced break
@@ -159,7 +166,14 @@ impl ChildPositions {
         node_id: usize,
         page_start: f32,
     ) -> bool {
-        self.begins_page_below(document, cascade, body_id, node_id, page_start, None, true)
+        self.begins_page_below(
+            document,
+            cascade,
+            body_id,
+            node_id,
+            page_start,
+            PageStartWalk::FirstLines,
+        )
     }
 
     /// Whether the page that starts at `page_start` holds nothing above
@@ -188,8 +202,7 @@ impl ChildPositions {
             body_id,
             node_id,
             page_start,
-            Some(&stacked),
-            false,
+            PageStartWalk::EmptyStarts(&stacked),
         )
     }
 
@@ -200,8 +213,7 @@ impl ChildPositions {
         body_id: usize,
         node_id: usize,
         page_start: f32,
-        past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
-        through_first_lines: bool,
+        walk: PageStartWalk<'_>,
     ) -> bool {
         let positions = &mut self.positions;
         #[cfg(test)]
@@ -212,8 +224,7 @@ impl ChildPositions {
             body_id,
             node_id,
             page_start,
-            past_empty_starts,
-            through_first_lines,
+            walk,
             |parent, child| {
                 positions
                     .entry(parent)
@@ -456,16 +467,34 @@ fn starts_as_sole_item(
             <= EDGE_TOLERANCE
 }
 
+/// What a walk up from a box to the start of its page passes through besides
+/// the leading edges of the plain blocks around it.
+#[derive(Clone, Copy)]
+enum PageStartWalk<'a> {
+    /// Nothing else.
+    Edges,
+    /// The first line of a row flex container, whose items begin it.
+    FirstLines,
+    /// Empty boxes at the very start of the page, and a flex or grid item
+    /// that starts its container alone, as the function tells for a grid
+    /// and its item.
+    EmptyStarts(&'a dyn Fn(usize, usize) -> bool),
+}
+
 fn begins_page_with_positions(
     document: &Document,
     cascade: &CascadeResult,
     body_id: usize,
     node_id: usize,
     page_start: f32,
-    past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
-    through_first_lines: bool,
+    walk: PageStartWalk<'_>,
     mut child_position: impl FnMut(usize, usize) -> Option<usize>,
 ) -> bool {
+    let (past_empty_starts, through_first_lines) = match walk {
+        PageStartWalk::Edges => (None, false),
+        PageStartWalk::FirstLines => (None, true),
+        PageStartWalk::EmptyStarts(stacked) => (Some(stacked), false),
+    };
     let mut child = node_id;
     // The nearest box at or below `child`: a `display: contents` element has
     // no box of its own.
