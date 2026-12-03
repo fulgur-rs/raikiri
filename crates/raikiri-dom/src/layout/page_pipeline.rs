@@ -9484,20 +9484,22 @@ fn leading_holder(
         cascade,
         body_id,
         node_id,
-        (edges, true),
+        (edges, true, false),
         renders_before_child,
     )
 }
 
 /// The walk of [`leading_holder`]. With `through_rows` false it stops below
 /// every container that lays boxes beside one another, as for a break forced
-/// inside such a row, which waits for the row rather than moving it.
+/// inside such a row, which waits for the row rather than moving it, except
+/// that with `through_first_lines` it passes a row flex container from any
+/// item of its first line (see [`starts_first_flex_line`]).
 fn leading_holder_with(
     document: &Document,
     cascade: &CascadeResult,
     body_id: usize,
     node_id: usize,
-    (edges, through_rows): (bool, bool),
+    (edges, through_rows, through_first_lines): (bool, bool, bool),
     mut renders_before: impl FnMut(&Document, usize, usize) -> bool,
 ) -> (usize, f32) {
     if has_unusual_coordinates(document, node_id) {
@@ -9515,7 +9517,9 @@ fn leading_holder_with(
     {
         // The items of a row sit beside the one that holds the box, not
         // before it.
-        let starts_row = through_rows && starts_single_row(document, cascade, ancestor, box_child);
+        let starts_row = through_rows && starts_single_row(document, cascade, ancestor, box_child)
+            || through_first_lines
+                && starts_first_flex_line(document, cascade, body_id, ancestor, box_child);
         if renders_before(document, ancestor, child) && !starts_row {
             break;
         }
@@ -9587,6 +9591,53 @@ fn starts_single_row(
         && document.layout_parent_of(item) == Some(container)
         && (document.nodes[item].layout.location.y - layout.border.top - layout.padding.top).abs()
             <= 0.01
+}
+
+/// Whether `item` is an item of the row flex container `container` on its
+/// first flex line. Chromium carries a break forced before any item of that
+/// line to the container, so that the line starts the next page below the
+/// container's padding and border. Items on later lines break inside the
+/// container. A column flex container is left out: Chromium breaks there
+/// once before the container and again before the item.
+pub(super) fn starts_first_flex_line(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    container: usize,
+    item: usize,
+) -> bool {
+    let node = &document.nodes[container];
+    let computed = &cascade.computed[container];
+    if !(node.display() == DisplayValue::Flex
+        && matches!(
+            computed.flex_direction,
+            FlexDirectionValue::Row | FlexDirectionValue::RowReverse
+        )
+        && computed.flex_wrap != FlexWrapValue::WrapReverse
+        && matches!(
+            node.position(),
+            PositionValue::Static | PositionValue::Relative
+        )
+        && !node.used_writing_mode.is_vertical()
+        && is_in_flow_flex_child_for_pagination(document, container, item))
+    {
+        return false;
+    }
+    let items: Vec<usize> = document
+        .children_through_contents(container)
+        .into_iter()
+        .filter(|&id| is_in_flow_flex_child_for_pagination(document, container, id))
+        .collect();
+    if computed.flex_wrap == FlexWrapValue::NoWrap {
+        return items.contains(&item);
+    }
+    let first = items
+        .iter()
+        .copied()
+        .min_by_key(|&id| cascade.computed[id].order);
+    first.is_some_and(|first| {
+        flex_line_of(document, cascade, body_id, container, items, item).contains(&first)
+    })
 }
 
 /// The block size of what a box that begins the blocks from its parent up to
@@ -20472,9 +20523,24 @@ fn flex_line_of(
     cascade: &CascadeResult,
     body_id: usize,
     container: usize,
-    mut items: Vec<usize>,
+    items: Vec<usize>,
     item: usize,
 ) -> Vec<usize> {
+    flex_lines(document, cascade, body_id, container, items)
+        .into_iter()
+        .find(|line| line.contains(&item))
+        .unwrap_or_default()
+}
+
+/// The flex lines of the multi-line row flex container `container`, each with
+/// its items of `items` in `order` (see [`flex_line_of`]).
+fn flex_lines(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    container: usize,
+    mut items: Vec<usize>,
+) -> Vec<Vec<usize>> {
     items.sort_by_key(|&id| cascade.computed[id].order);
     let computed = &cascade.computed[container];
     let forward = (computed.flex_direction == FlexDirectionValue::Row)
@@ -20506,9 +20572,48 @@ fn flex_line_of(
     }
     lines.push(line);
     lines
+}
+
+/// Whether `item` is the first item of a flex line after the first one in a
+/// multi-line row flex container, with a break forced after an item of the
+/// line before it or after a box inside one. That break falls before the
+/// line, and so before the border box of `item`, which starts the next page
+/// with its padding and border as a block after the break would (Chromium).
+pub(super) fn starts_flex_line_after_forced_break(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    item: usize,
+) -> bool {
+    let Some(container) = document.layout_parent_of(item) else {
+        return false;
+    };
+    let computed = &cascade.computed[container];
+    if !(document.nodes[container].display() == DisplayValue::Flex
+        && matches!(
+            computed.flex_direction,
+            FlexDirectionValue::Row | FlexDirectionValue::RowReverse
+        )
+        && computed.flex_wrap == FlexWrapValue::Wrap
+        && is_in_flow_flex_child_for_pagination(document, container, item))
+    {
+        return false;
+    }
+    let items: Vec<usize> = document
+        .children_through_contents(container)
         .into_iter()
-        .find(|line| line.contains(&item))
-        .unwrap_or_default()
+        .filter(|&id| is_in_flow_flex_child_for_pagination(document, container, id))
+        .collect();
+    let lines = flex_lines(document, cascade, body_id, container, items);
+    lines
+        .iter()
+        .position(|line| line.first() == Some(&item))
+        .filter(|&index| index > 0)
+        .is_some_and(|index| {
+            lines[index - 1]
+                .iter()
+                .any(|&previous| !no_forced_break_inside_or_after(document, cascade, previous))
+        })
 }
 
 /// Stretches the items of `row` that stretch to the height of their row or

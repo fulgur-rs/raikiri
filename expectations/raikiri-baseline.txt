@@ -2000,6 +2000,10 @@ css/css-break/flexbox/multi-line-row-flex-fragmentation-024.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-061.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-081a-print.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-081b-print.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082a-print.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082b-print.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082c-print.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082d-print.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-083a.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-083b.html
 css/css-break/flexbox/multi-line-row-flex-fragmentation-083c.html
@@ -2416,7 +2420,6 @@ css/css-flexbox/flexbox-baseline-multi-line-horiz-003.html
 css/css-flexbox/flexbox-baseline-multi-line-horiz-004.html
 css/css-flexbox/flexbox-baseline-single-item-001a.html
 css/css-flexbox/flexbox-basic-img-horiz-001.xhtml
-css/css-flexbox/flexbox-break-request-horiz-001b.html
 css/css-flexbox/flexbox-break-request-horiz-002a.html
 css/css-flexbox/flexbox-break-request-horiz-002b.html
 css/css-flexbox/flexbox-break-request-vert-001b.html

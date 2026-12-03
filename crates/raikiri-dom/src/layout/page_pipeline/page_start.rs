@@ -40,7 +40,7 @@ impl ChildPositions {
             cascade,
             body_id,
             node_id,
-            (true, false),
+            (true, false, true),
             |document, parent, child| {
                 self.first_forced_child(document, cascade, parent) != Some(child)
             },
@@ -135,7 +135,22 @@ impl ChildPositions {
         node_id: usize,
         page_start: f32,
     ) -> bool {
-        self.begins_page_below(document, cascade, body_id, node_id, page_start, None)
+        self.begins_page_below(document, cascade, body_id, node_id, page_start, None, false)
+    }
+
+    /// [`Self::begins_page_below_leading_edges`] for a box whose forced break
+    /// a row flex container holds (see [`Self::forced_holder`]): the first
+    /// line of such a container begins it as a first child begins a plain
+    /// block.
+    pub(super) fn begins_page_below_forced_holder_edges(
+        &mut self,
+        document: &Document,
+        cascade: &CascadeResult,
+        body_id: usize,
+        node_id: usize,
+        page_start: f32,
+    ) -> bool {
+        self.begins_page_below(document, cascade, body_id, node_id, page_start, None, true)
     }
 
     /// Whether the page that starts at `page_start` holds nothing above
@@ -165,6 +180,7 @@ impl ChildPositions {
             node_id,
             page_start,
             Some(&stacked),
+            false,
         )
     }
 
@@ -176,6 +192,7 @@ impl ChildPositions {
         node_id: usize,
         page_start: f32,
         past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
+        through_first_lines: bool,
     ) -> bool {
         let positions = &mut self.positions;
         #[cfg(test)]
@@ -187,6 +204,7 @@ impl ChildPositions {
             node_id,
             page_start,
             past_empty_starts,
+            through_first_lines,
             |parent, child| {
                 positions
                     .entry(parent)
@@ -436,6 +454,7 @@ fn begins_page_with_positions(
     node_id: usize,
     page_start: f32,
     past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
+    through_first_lines: bool,
     mut child_position: impl FnMut(usize, usize) -> Option<usize>,
 ) -> bool {
     let mut child = node_id;
@@ -443,6 +462,15 @@ fn begins_page_with_positions(
         && document
             .layout_ancestors(node_id)
             .find_map(|parent| {
+                // The items of the first line of a row flex container lie
+                // beside one another: none of them is before another, and
+                // the line begins the container.
+                if through_first_lines
+                    && super::starts_first_flex_line(document, cascade, body_id, parent, child)
+                {
+                    child = parent;
+                    return None;
+                }
                 let verdict = match before_child(
                     document,
                     cascade,
