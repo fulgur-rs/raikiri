@@ -123,7 +123,7 @@ pub(crate) struct GeneratedBlock {
     /// [`super::projection::BlockIntrinsics`]).
     pub(crate) content_apart: bool,
     /// The box is the `::before` or `::after` of a flex or grid container,
-    /// whose item is the paragraph's root (see [`Self::as_item`]): an `auto`
+    /// whose item is the paragraph's root (see [`Self::into_item`]): an `auto`
     /// height fills the root's definite height.
     fills_root: bool,
 }
@@ -299,7 +299,7 @@ impl GeneratedBlock {
     /// set in the paragraph of the item that stands for it: the item takes
     /// the margins, and the box fills the item, which a stretch or a
     /// flexible length may have sized (CSS Flexbox 1 §9.4, §9.7).
-    pub(crate) fn as_item(mut self, cv: &ComputedValues) -> Self {
+    pub(crate) fn into_item(mut self, cv: &ComputedValues) -> Self {
         // The item takes each size it has a border-box value for, and the
         // box fills it there.
         let taken = crate::layout::box_style_data::recipes::item_sizes(cv);

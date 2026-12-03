@@ -194,7 +194,7 @@ fn copy_item_properties(values: &mut ComputedValues, cv: &ComputedValues) {
     values.order = cv.order;
     values.flex_grow = cv.flex_grow;
     values.flex_shrink = cv.flex_shrink;
-    values.flex_basis = cv.flex_basis.clone();
+    values.flex_basis = cv.flex_basis;
     values.align_self = cv.align_self;
     values.justify_self = cv.justify_self;
     values.grid_row_start = cv.grid_row_start.clone();

@@ -506,7 +506,7 @@ pub(super) fn push_generated(
                 super::generated_blocks::align_physically(&mut options, rtl);
             }
             let block = GeneratedBlock::new(id.0, end, cv, (options, indent), orthogonal);
-            let block = if item { block.as_item(cv) } else { block };
+            let block = if item { block.into_item(cv) } else { block };
             Some(block.on_root_axes(images.writing_mode, images.rtl))
         }
         None => None,
