@@ -513,7 +513,7 @@ fn inline_deferral_rejects_a_node_without_cascaded_values() {
 }
 
 #[test]
-fn only_in_flow_typographic_pseudo_elements_form_opacity_groups() {
+fn laid_out_typographic_pseudo_elements_form_opacity_groups() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let style = doc.append_element(Some(html), "style", Some("display:none"));
@@ -531,7 +531,12 @@ fn only_in_flow_typographic_pseudo_elements_form_opacity_groups() {
         pseudo_opacity_layer(&cascade, id(PseudoElem::Before)),
         Some(0.5)
     );
-    assert_eq!(pseudo_opacity_layer(&cascade, id(PseudoElem::After)), None);
+    // The floated `::after` is the box in the paragraph of a float of its
+    // own, where its opacity composites it.
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(PseudoElem::After)),
+        Some(0.5)
+    );
     assert_eq!(pseudo_opacity_layer(&cascade, id(PseudoElem::Marker)), None);
     assert_eq!(pseudo_opacity_layer(&cascade, p), None);
 }

@@ -1355,6 +1355,7 @@ impl LayoutSession<'_> {
             let contain_natural = contain_intrinsic_natural(&tree.nodes[idx]).filter(|_| empty);
             let is_leaf = contain_natural.is_some()
                 || (tree.nodes[idx].children.is_empty()
+                    && !tree.document.has_generated_items(idx)
                     && !ratio_block
                     && (!matches!(
                         formatting_context,
@@ -3985,6 +3986,7 @@ fn compute_inline_block_shrink_wrap(
     let is_leaf = contain_natural.is_some()
         || (tree.nodes[idx].children.is_empty()
             && !ifc_root
+            && !tree.document.has_generated_items(idx)
             && !matches!(
                 display,
                 DisplayValue::Flex

@@ -214,9 +214,10 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
         let node = &doc.nodes[owner];
         // A replaced element draws no generated content, and nothing under
         // `display: none` is laid out.
+        let flex_or_grid = node.display().is_flex_or_grid_container();
         if !node.is_in_document()
             || node.kind() != NodeKind::Element
-            || !node.display().is_flex_or_grid_container()
+            || !(flex_or_grid || holds_generated_floats(cascade, owner, node.display()))
             || node.is_inline_svg_root()
             || node.is_unrendered_html_element()
             || crate::paint_rules::is_replaced_element(doc, owner)
@@ -230,7 +231,11 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             .into_iter()
             .enumerate()
         {
-            if !crate::generated_content::is_generated_item(cascade, owner, pseudo) {
+            if !(if flex_or_grid {
+                crate::generated_content::is_generated_item(cascade, owner, pseudo)
+            } else {
+                crate::generated_content::is_generated_float(cascade, owner, pseudo)
+            }) {
                 continue;
             }
             // The item is no element of its owner's type, such as a button.
@@ -262,6 +267,25 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             objects.generated_items.insert(owner, keys);
         }
     }
+}
+
+/// Whether the block container `owner`, of layout `display`, may lay out
+/// floated `::before` and `::after` boxes among its block-level children: a
+/// multi-column container places its children in columns of its own.
+fn holds_generated_floats(cascade: &CascadeResult, owner: usize, display: DisplayValue) -> bool {
+    let cv = &cascade.computed[owner];
+    matches!(
+        display,
+        DisplayValue::Block
+            | DisplayValue::FlowRoot
+            | DisplayValue::ListItem
+            | DisplayValue::InlineBlock
+            | DisplayValue::TableCell
+            | DisplayValue::TableCaption
+    ) && matches!(
+        cv.column_count,
+        raikiri_style::property::ColumnCountValue::Auto
+    ) && matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto)
 }
 
 /// The layout node that the anonymous cells in the source box `owner` are
@@ -909,13 +933,37 @@ impl Document {
     }
 
     /// The layout keys of the flex or grid items of the `::before` and the
-    /// `::after` of the container `owner`, where it has them.
+    /// `::after` of the container `owner`, where it has them, or of the
+    /// floated ones of the block container `owner`.
+    ///
+    /// A block container that lays out lines of its own (an IFC root) has no
+    /// such floats among its children: its paragraph holds them.
     pub(crate) fn generated_items(&self, owner: usize) -> [Option<usize>; 2] {
+        let node = &self.nodes[owner];
+        if node.is_ifc_root() && !node.display().is_flex_or_grid_container() {
+            return [None, None];
+        }
         self.table_objects
             .generated_items
             .get(&owner)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Whether `owner` has the layout-only box of a `::before` or an `::after`
+    /// among its children (see [`Self::generated_items`]): a box without
+    /// children of its own is no leaf then.
+    pub(crate) fn has_generated_items(&self, owner: usize) -> bool {
+        self.generated_items(owner) != [None, None]
+    }
+
+    /// Whether the anonymous cell that holds `content` is the layout-only box
+    /// of a `::before` or an `::after` (see [`generated_items`]).
+    pub(crate) fn is_generated_item_content(&self, content: &Content) -> bool {
+        self.table_objects
+            .cell_by_content
+            .get(content)
+            .is_some_and(|&index| self.table_objects.cells[index].item.is_some())
     }
 
     /// Whether the layout key `key` is the flex or grid item of a `::before`
@@ -1065,7 +1113,15 @@ impl Document {
             PseudoElem::After => Content::After(id),
             _ => return false,
         };
-        self.table_objects.cell_by_content.contains_key(&content)
+        self.table_objects
+            .cell_by_content
+            .get(&content)
+            .is_some_and(|&index| {
+                self.table_objects.cells[index].item.is_none()
+                    || self
+                        .generated_items(id)
+                        .contains(&Some(self.nodes.anonymous_cell_key(index)))
+            })
     }
 
     /// Cell areas of a source row or group, relative to its used box.
