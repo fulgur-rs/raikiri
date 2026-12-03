@@ -333,3 +333,60 @@ fn display_contents_generated_content_is_an_anonymous_item() {
         ),
     ]);
 }
+
+#[test]
+fn generated_items_take_percentage_calc_and_keyword_sizes() {
+    assert_rows(&[
+        // A percentage width with padding: the item is 25% of the container
+        // plus the padding.
+        (
+            r#"<style>.f::before{content:"xx";padding:0 5px;width:25%}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 10.0]),
+                ("a", [60.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [5.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"xx";padding:0 5px;width:calc(25% + 10px)}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 10.0]),
+                ("a", [70.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [5.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"xx";padding:0 5px;width:25%;box-sizing:border-box}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 10.0]),
+                ("a", [50.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [5.0, 8.0])],
+        ),
+        // A content keyword sizes the item to the pseudo-element's content.
+        (
+            r#"<style>.f::before{content:"xx yy";padding:0 5px;width:min-content}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 20.0]),
+                ("a", [30.0, 0.0, 10.0, 20.0]),
+            ],
+            &[("xx ", [5.0, 8.0]), ("yy", [5.0, 18.0])],
+        ),
+        // A comparison function stays on the pseudo-element's box.
+        (
+            r#"<style>.f::before{content:"xx yy";padding:0 5px;width:min(50%,30px)}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[("f", [0.0, 0.0, 200.0, 20.0])],
+            &[("xx ", [5.0, 8.0]), ("yy", [5.0, 18.0])],
+        ),
+        // So does a size beside percentage padding; in a column the item is
+        // as wide as the container, which the padding resolves against.
+        (
+            r#"<style>.f::before{content:"xx";padding-top:10%;height:20px}</style><div id=f class=f style="display:flex;flex-direction:column;width:200px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 50.0]),
+                ("a", [0.0, 40.0, 200.0, 10.0]),
+            ],
+            &[("xx", [0.0, 28.0])],
+        ),
+    ]);
+}

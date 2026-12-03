@@ -263,6 +263,19 @@ impl<'a> StyleViews<'a> {
                                 },
                             );
                         }
+                    } else if let LayoutBase::Synthetic(values) = &record.base
+                        && PreparedStyle::from_shared_data(
+                            values.clone(),
+                            record.metadata,
+                            record.prepared.clone(),
+                        )
+                        .is_err()
+                    {
+                        // A recipe that takes a box's calc sizes, such as the
+                        // item of a `::before` or `::after`, binds them here.
+                        let values = values.clone();
+                        let prepared = self.prepare_data(doc, &values);
+                        doc.box_style_data.get_mut(key).unwrap().prepared = prepared;
                     }
                 }
                 None => {

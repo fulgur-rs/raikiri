@@ -236,9 +236,16 @@ pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
     ];
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
     let size = |value: &L, edges: Option<f32>| {
+        // The content of the item is the box, so a content keyword sizes the
+        // item to the box's border box.
+        if matches!(
+            value,
+            L::Auto | L::MinContent | L::MaxContent | L::FitContent
+        ) {
+            return Some(value.clone());
+        }
         let edges = if border_box { 0.0 } else { edges? };
         match value {
-            L::Auto => Some(L::Auto),
             L::Px(px) => Some(L::Px(px + edges)),
             L::Percent(percent) if edges == 0.0 => Some(L::Percent(*percent)),
             L::Percent(percent) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
@@ -357,9 +364,6 @@ pub(crate) fn refresh(
             )
         }
         RecipeKind::GeneratedItem { owner, pseudo } => {
-            let BoxKey::AnonymousCell(_) = key else {
-                panic!("generated item identity")
-            };
             let facts = TableFacts::from_owner(document, cascade, index, owner);
             // A pseudo-element that is gone leaves the item until the
             // layout-only boxes are built again.
