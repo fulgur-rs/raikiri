@@ -132,19 +132,31 @@ pub(super) fn paint_rounded_border_bands(
             scene.pop_layer();
         }
     }
+    // Dashed sides alike share one pattern and are stroked together inside
+    // the union of their parts, so no seam shows where they meet.
+    let mut dashed_groups: Vec<(Color, bool, usize, BezPath)> = Vec::new();
     for index in (0..4).filter(|&index| dashed(index)) {
         let Some(color) = band_color(sides[index], 0, top_left(index), current_color) else {
             continue;
         };
         let color = Color::from_rgba8(color.r, color.g, color.b, color.a);
         let dotted = sides[index].style() == BorderStyle::Dotted;
+        match dashed_groups
+            .iter_mut()
+            .find(|(c, d, first, _)| *c == color && *d == dotted && widths[*first] == widths[index])
+        {
+            Some((_, _, _, clip)) => clip.extend(clips[index].iter()),
+            None => dashed_groups.push((color, dotted, index, clips[index].clone())),
+        }
+    }
+    for (color, dotted, index, clip) in dashed_groups {
         paint_dashed_side(
             scene,
             (abs_x, abs_y, width, height),
             radii,
             widths,
             (index, color, dotted),
-            &clips[index],
+            &clip,
         );
     }
     true
@@ -155,8 +167,9 @@ pub(super) fn paint_rounded_border_bands(
 /// strokes the centerline of the whole border, the rounded rectangle half of
 /// each side's width inside the outer edge, with the pattern that the side's
 /// width fits to the length of that path, and keeps what falls in the side's
-/// part `clip` of the border (see [`super::rounded_dashes`]). A side that
-/// cannot hold two dashes is filled solid.
+/// part `clip` of the border, which may hold the parts of several sides
+/// painted alike (see [`super::rounded_dashes`]). A side that cannot hold two
+/// dashes is filled solid.
 fn paint_dashed_side(
     scene: &mut impl PaintScene,
     rect: (f32, f32, f32, f32),

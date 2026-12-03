@@ -403,11 +403,11 @@ fn a_dashed_side_beside_a_solid_one_follows_the_curve() {
 }
 
 #[test]
-fn a_dashed_side_too_short_for_two_dashes_is_filled_solid() {
+fn a_dashed_side_around_an_empty_box_is_filled_solid() {
     // An empty box with a 12px dashed green border, a solid red left side and
-    // 20px corners: the inner corners stay rounded, but the centerline is a
-    // circle too short for two 24px dashes, so the dashed sides are filled
-    // solid, as in Chromium.
+    // 20px corners: the inner edge is a point with no curve, so the sides are
+    // drawn straight inside the rounded outer edge, each too short for two
+    // 24px dashes and filled solid, as in Chromium.
     let pixels = placed(
         "width:0;height:0;border:12px dashed green;border-left:12px solid red;border-radius:20px",
     );
@@ -428,6 +428,52 @@ fn a_dashed_side_too_short_for_two_dashes_is_filled_solid() {
             "orrrrrrrro#############o",
             "orrrrrrrrro############o",
             "orrrrrrrrrro###########o",
+        ],
+    );
+}
+
+#[test]
+fn dashed_sides_too_short_for_two_dashes_are_filled_together() {
+    // A 3px box with a 12px dashed green border, a solid red left side and
+    // 20px corners: the inner corners stay rounded, but the centerline is too
+    // short for two 24px dashes, so the three dashed sides are filled solid,
+    // together, with no seam where they meet. The pixels around the small
+    // hole in the middle are not checked: Chromium leaves a wider hole there.
+    let pixels = placed(
+        "width:3px;height:3px;border:12px dashed green;border-left:12px solid red;border-radius:20px",
+    );
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            "........ooooooooooo........",
+            "......ooo#########ooo......",
+            "....ooo#############ooo....",
+            "....oo###############oo....",
+            "...oo#################oo...",
+            "..ooro#################oo..",
+            ".oorrro#################oo.",
+            ".orrrrro####oo###########o.",
+            "oorrrrrro#ooooooo########oo",
+            "orrrrrrrrooooooooo########o",
+            "orrrrrrrrrooooooooo#######o",
+            "orrrrrrrrrroooooooo#######o",
+            "orrrrrrrrrrrooooooo#######o",
+            "orrrrrrrrrrro.oooooo######o",
+            "orrrrrrrrrrrooooooo#######o",
+            "orrrrrrrrrroooooooo#######o",
+            "orrrrrrrrrooooooooo#######o",
+            "orrrrrrrrooooooooo########o",
+            "oorrrrrro#ooooooo########oo",
+            ".orrrrro####oo###########o.",
+            ".oorrro#################oo.",
+            "..ooro#################oo..",
+            "...oo#################oo...",
+            "....oo###############oo....",
+            ".....oo#############oo.....",
+            "......ooo#########ooo......",
+            "........ooooooooooo........",
         ],
     );
 }
