@@ -235,6 +235,19 @@ impl PageContentInsets {
     }
 }
 
+/// Used px of an `@page` padding that is a comparison function, against
+/// `basis`. The comparison sees its raw leaf values; only the result is
+/// range-checked, and one that overflows counts as zero.
+#[doc(hidden)]
+pub fn page_comparison_padding(value: &raikiri_style::property::LengthMath, basis: f32) -> f32 {
+    let value = value.resolve_with(|length| page_length_raw(length, basis));
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 fn page_box_side(
     declarations: &std::collections::HashMap<PropertyKey, PropertyValue>,
     padding: PropertyKey,
@@ -257,14 +270,7 @@ fn page_box_side(
         PaddingValue::Linear(LengthPercentageOrCalc::Calc(calc)) => {
             ComputedLengthPercentageOrCalc::Calc(*calc).resolve(basis)
         }
-        PaddingValue::Math(value) => {
-            let value = value.resolve_with(|length| page_length_raw(length, basis));
-            if value.is_finite() {
-                value.max(0.0)
-            } else {
-                0.0
-            }
-        }
+        PaddingValue::Math(value) => page_comparison_padding(value, basis),
         _ => 0.0,
     });
     // A page border with an explicit margin encloses the page content box;

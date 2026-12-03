@@ -1783,7 +1783,8 @@ fn page_comparison_padding_resolves_against_the_page_box() {
     let mut rules = RuleTree::empty();
     rules.add_stylesheet(
         "@page { size: 400px 300px; margin: 0; padding-left: max(1em, 10%);\
-         padding-top: min(-3px, 10%); padding-right: clamp(1px, 1%, 3px) }",
+         padding-top: min(-3px, 10%); padding-right: clamp(1px, 1%, 3px);\
+         padding-bottom: calc(max(3e38px, 1%) + 3e38px) }",
         Origin::Author,
     );
     let cascade = cascade(&doc, &rules).expect("cascade Ok");
@@ -1794,4 +1795,6 @@ fn page_comparison_padding_resolves_against_the_page_box() {
     assert_eq!(insets.left, 40.0);
     assert_eq!(insets.top, 0.0);
     assert_eq!(insets.right, 3.0);
+    // An overflowing result counts as zero.
+    assert_eq!(insets.bottom, 0.0);
 }

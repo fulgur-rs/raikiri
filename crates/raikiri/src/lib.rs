@@ -258,13 +258,13 @@ pub use raikiri_dom::Document;
 pub use raikiri_style::{
     AtRuleBody, AtRuleRecord, Atom, CascadeLimitKind, CascadeLimits, CascadeOptions, CascadeResult,
     ComputedBorder, ComputedLength, ComputedLengthPercentage, ComputedLengthPercentageOrAuto,
-    ComputedLengthPercentageOrCalc, ComputedLineHeight, ComputedPadding, ComputedValues, CssColor,
-    CssRule, CssRuleKind, DisplayValue, FontFamilyKind, FontFamilyName, FontSizeKeywordInfo,
-    Length, LengthOrAuto, MediaContext, MediaType, Origin, PageBleed, PageCascadeResult,
-    PageContextQuery, PageInheritance, PageMarginBoxCascadeResult, PageMarginBoxSlot, PageMarks,
-    PageOrientation, PageSize, PageSizeKeyword, PropertyValue, QualifiedRuleRecord, RuleNode,
-    RuleTree, RuleTreeLimits, Sides, cascade_with_media_context,
-    cascade_with_media_context_for_page, cascade_with_options,
+    ComputedLengthPercentageOrCalc, ComputedLineHeight, ComputedValues, CssColor, CssRule,
+    CssRuleKind, DisplayValue, FontFamilyKind, FontFamilyName, FontSizeKeywordInfo, Length,
+    LengthOrAuto, MediaContext, MediaType, Origin, PageBleed, PageCascadeResult, PageContextQuery,
+    PageInheritance, PageMarginBoxCascadeResult, PageMarginBoxSlot, PageMarks, PageOrientation,
+    PageSize, PageSizeKeyword, PropertyValue, QualifiedRuleRecord, RuleNode, RuleTree,
+    RuleTreeLimits, Sides, cascade_with_media_context, cascade_with_media_context_for_page,
+    cascade_with_options,
 };
 // `AbsoluteFontSize`, `Border`, `BorderColor`, `BorderStyle`, and
 // `LineHeight` are not exported from the raikiri-style crate root. They are
@@ -276,8 +276,10 @@ pub use raikiri_style::{
 // (`FontSizeKeywordInfo`, re-exported above).
 pub use raikiri_style::property::{
     AbsoluteFontSize, Border, BorderColor, BorderStyle, LengthPercentageOrCalc, LineHeight,
-    PaddingValue,
 };
+// The per-side padding types: a linear value or a comparison function.
+pub use raikiri_style::ComputedPadding;
+pub use raikiri_style::property::PaddingValue;
 pub use raikiri_style::{ConsumerPropertyGrammar, ConsumerPropertyRegistration};
 
 // ── url: concrete type for `ParseOptions.base_url: Option<Url>` ────────

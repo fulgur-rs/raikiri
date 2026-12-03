@@ -562,14 +562,14 @@ pub(super) fn parse_border_style_shorthand(
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1.clone(),
-            right: h.clone(),
+            top: v1,
+            right: h,
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h.clone(),
+            right: h,
             bottom: b,
             left: h,
         },
@@ -594,14 +594,14 @@ pub(super) fn parse_border_width_shorthand(input: &mut Parser<'_, '_>) -> Option
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1.clone(),
-            right: h.clone(),
+            top: v1,
+            right: h,
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h.clone(),
+            right: h,
             bottom: b,
             left: h,
         },
@@ -628,14 +628,14 @@ pub(super) fn parse_border_color_shorthand(
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1.clone(),
-            right: h.clone(),
+            top: v1,
+            right: h,
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h.clone(),
+            right: h,
             bottom: b,
             left: h,
         },

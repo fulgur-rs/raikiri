@@ -2962,6 +2962,11 @@ fn comparison_paddings_keep_percentages_and_fold_lengths() {
         panic!("a percentage branch waits for its basis")
     };
     assert_eq!(ComputedPadding::Math(value).resolve(100.0), 0.0);
+    // A result that overflows counts as zero.
+    let ComputedPadding::Math(value) = padding("calc(max(3e38px, 1%) + 3e38px)", None) else {
+        panic!("a percentage branch waits for its basis")
+    };
+    assert_eq!(ComputedPadding::Math(value).resolve(100.0), 0.0);
     // Without a percentage the comparison folds to its non-negative length.
     assert_eq!(
         padding("max(1em, 3px)", None),
