@@ -217,7 +217,7 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
         let flex_or_grid = node.display().is_flex_or_grid_container();
         if !node.is_in_document()
             || node.kind() != NodeKind::Element
-            || !(flex_or_grid || holds_generated_floats(cascade, owner, node.display()))
+            || !(flex_or_grid || holds_generated_floats(node.display()))
             || node.is_inline_svg_root()
             || node.is_unrendered_html_element()
             || crate::paint_rules::is_replaced_element(doc, owner)
@@ -227,6 +227,7 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             continue;
         }
         let mut keys = [None, None];
+        let mut in_columns = None;
         for (slot, pseudo) in [PseudoElem::Before, PseudoElem::After]
             .into_iter()
             .enumerate()
@@ -235,6 +236,7 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
                 crate::generated_content::is_generated_item(cascade, owner, pseudo)
             } else {
                 crate::generated_content::is_generated_float(cascade, owner, pseudo)
+                    && !*in_columns.get_or_insert_with(|| inside_columns(doc, cascade, owner))
             }) {
                 continue;
             }
@@ -245,8 +247,9 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             item.children = Vec::new();
             let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
             // The contents of a `display: contents` pseudo-element form an
-            // anonymous item with the initial `order`.
-            if cv.display != DisplayValue::Contents {
+            // anonymous item with the initial `order`, and `order` places no
+            // float.
+            if flex_or_grid && cv.display != DisplayValue::Contents {
                 item.order = cv.order;
             }
             let index = objects.cells.len();
@@ -269,11 +272,9 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
     }
 }
 
-/// Whether the block container `owner`, of layout `display`, may lay out
-/// floated `::before` and `::after` boxes among its block-level children: a
-/// multi-column container places its children in columns of its own.
-fn holds_generated_floats(cascade: &CascadeResult, owner: usize, display: DisplayValue) -> bool {
-    let cv = &cascade.computed[owner];
+/// Whether a box of layout `display` is a block container, which may lay
+/// out floated `::before` and `::after` boxes among its block-level children.
+fn holds_generated_floats(display: DisplayValue) -> bool {
     matches!(
         display,
         DisplayValue::Block
@@ -282,10 +283,22 @@ fn holds_generated_floats(cascade: &CascadeResult, owner: usize, display: Displa
             | DisplayValue::InlineBlock
             | DisplayValue::TableCell
             | DisplayValue::TableCaption
-    ) && matches!(
-        cv.column_count,
-        raikiri_style::property::ColumnCountValue::Auto
-    ) && matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto)
+    )
+}
+
+/// Whether `owner` is a multi-column container or inside one. Columns place
+/// the block-level boxes of their content by the source tree, which has no
+/// box for a floated `::before` or `::after`, so these keep out of it.
+fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
+    std::iter::once(owner)
+        .chain(doc.ancestors(owner))
+        .filter_map(|id| cascade.computed.get(id))
+        .any(|cv| {
+            !matches!(
+                cv.column_count,
+                raikiri_style::property::ColumnCountValue::Auto
+            ) || !matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto)
+        })
 }
 
 /// The layout node that the anonymous cells in the source box `owner` are

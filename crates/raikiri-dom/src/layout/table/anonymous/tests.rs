@@ -573,6 +573,7 @@ fn a_block_container_lays_out_its_floated_pseudo_elements_unless_it_is_a_paragra
     doc.append_element(Some(owner), "p", Some("display:block"));
     let columns = doc.append_element(Some(0), "div", Some("display:block;column-count:2"));
     doc.set_element_attributes(columns, vec![("id".into(), "columns".into())]);
+    let in_columns = doc.append_element(Some(columns), "div", Some("display:block"));
     doc.mark_in_document_flags();
     let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
     crate::layout::apply_computed_to_style(&mut doc, &computed).unwrap();
@@ -584,8 +585,9 @@ fn a_block_container_lays_out_its_floated_pseudo_elements_unless_it_is_a_paragra
     assert!(doc.is_generated_item_content(&Content::Before(owner)));
     assert!(doc.anonymous_table_pseudo_is_projected(owner, PseudoElem::Before));
     assert!(doc.generated_item_values(before, &computed).is_some());
-    // A multi-column container places its children in columns of its own.
+    // Columns place their content by the source tree.
     assert!(!doc.has_generated_items(columns));
+    assert!(!doc.has_generated_items(in_columns));
     // A paragraph holds its floats in its own lines.
     doc.nodes[owner].flags.insert(NodeFlags::IS_IFC_ROOT);
     assert_eq!(doc.generated_items(owner), [None, None]);

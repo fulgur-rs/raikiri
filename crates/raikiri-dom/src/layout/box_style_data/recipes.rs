@@ -178,11 +178,7 @@ pub(crate) fn generated_item(
     container: &ComputedValues,
 ) -> Recipe {
     let mut values = values(facts.box_facts, DisplayValue::Block);
-    if container.display.is_flex_or_grid_container() {
-        copy_item_properties(&mut values, cv, container);
-    } else {
-        copy_float_properties(&mut values, cv);
-    }
+    copy_generated_box_properties(&mut values, cv, container);
     Recipe {
         kind: RecipeKind::GeneratedItem {
             owner: facts.owner,
@@ -190,6 +186,21 @@ pub(crate) fn generated_item(
         },
         values: Arc::new(values),
         metadata: facts.box_facts.metadata,
+    }
+}
+
+/// Copy the properties that place the box of a `::before` or `::after` among
+/// the children of `container`: those of a flex or grid item, or of a float
+/// in a block container.
+fn copy_generated_box_properties(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) {
+    if container.display.is_flex_or_grid_container() {
+        copy_item_properties(values, cv, container);
+    } else {
+        copy_float_properties(values, cv);
     }
 }
 
@@ -407,14 +418,14 @@ fn item_aspect_ratio(
     Some(())
 }
 
-/// Whether `values` hold the item properties of `cv`.
+/// Whether `values` hold the item or float properties of `cv`.
 fn same_item_properties(
     values: &ComputedValues,
     cv: &ComputedValues,
     container: &ComputedValues,
 ) -> bool {
     let mut copy = values.clone();
-    copy_item_properties(&mut copy, cv, container);
+    copy_generated_box_properties(&mut copy, cv, container);
     copy == *values
 }
 

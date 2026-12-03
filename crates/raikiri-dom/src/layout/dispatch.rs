@@ -599,6 +599,10 @@ pub(crate) struct TaffyChildIter<'a> {
     generated: [Option<usize>; 2],
     /// A child to return after an item of `generated` that comes before it.
     held: Option<usize>,
+    /// The parent is a flex or grid container, whose items `order` places;
+    /// in a block container the box of `::before` comes first and that of
+    /// `::after` last.
+    by_order: bool,
 }
 
 impl<'a> TaffyChildIter<'a> {
@@ -628,6 +632,7 @@ impl<'a> TaffyChildIter<'a> {
                 doc.generated_items(parent)
             },
             held: None,
+            by_order: node.display().is_flex_or_grid_container(),
         }
     }
 
@@ -811,9 +816,15 @@ impl Iterator for TaffyChildIter<'_> {
         // other items by `order`, which sorts those already: the `::before`
         // item comes before the items of the same `order`, the `::after`
         // item after them (CSS Display 3 §3, CSS Flexbox 1 §5.4).
-        let order = child
-            .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
-            .map(|child| doc.nodes[child].order);
+        // In a block container, the float of `::before` comes before every
+        // child and the one of `::after` after them (CSS 2.1 §12.1).
+        let order = if self.by_order {
+            child
+                .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
+                .map(|child| doc.nodes[child].order)
+        } else {
+            child.map(|_| 0)
+        };
         let mut slots = [
             (
                 0,

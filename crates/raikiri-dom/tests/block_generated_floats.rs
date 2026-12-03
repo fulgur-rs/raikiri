@@ -194,6 +194,17 @@ fn a_floated_pseudo_element_is_a_float_among_block_children() {
             ],
             &[],
         ),
+        // `order` does not apply in a block container: the `::before` floats
+        // before the first child and the `::after` after the last.
+        (
+            r#"<style>.w::before{content:"";float:left;width:30px;height:20px;order:1}.w::after{content:"";float:left;width:30px;height:20px;order:-1}</style><div id=w class=w style="display:flow-root"><div id=a style="order:-1"><span id=s>A</span></div><div id=b style="height:30px"></div></div>"#,
+            &[
+                ("w", [0.0, 0.0, 800.0, 60.0]),
+                ("s", [30.0, 0.0, 10.0, 10.0]),
+                ("b", [0.0, 10.0, 800.0, 30.0]),
+            ],
+            &[],
+        ),
         // A right float on the start side of a right-to-left owner.
         (
             r#"<style>.w::before{content:"";float:right;width:30px;height:20px}</style><div id=w class=w style="direction:rtl;display:flow-root"><div id=a><span id=s>A</span></div></div>"#,
