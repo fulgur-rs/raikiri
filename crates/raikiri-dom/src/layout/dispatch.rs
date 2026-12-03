@@ -814,13 +814,20 @@ impl Iterator for TaffyChildIter<'_> {
         let order = child
             .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
             .map(|child| doc.nodes[child].order);
-        for (slot, precedes) in [
+        let mut slots = [
             (
                 0,
                 (|item: i32, other: i32| other >= item) as fn(i32, i32) -> bool,
             ),
             (1, |item: i32, other: i32| other > item),
-        ] {
+        ];
+        // The two items keep their own `order` between them too.
+        if let [Some(before), Some(after)] = self.generated
+            && doc.nodes[after].order < doc.nodes[before].order
+        {
+            slots.reverse();
+        }
+        for (slot, precedes) in slots {
             if let Some(item) = self.generated[slot]
                 && (child.is_none()
                     || order.is_some_and(|other| precedes(doc.nodes[item].order, other)))

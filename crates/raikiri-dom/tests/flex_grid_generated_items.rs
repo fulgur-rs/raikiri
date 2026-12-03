@@ -244,6 +244,18 @@ fn generated_items_follow_order() {
             ],
             &[("x", [0.0, 8.0]), ("y", [20.0, 8.0])],
         ),
+        // The two items keep their own `order` between them, before the
+        // other items and in a container with no other items.
+        (
+            r#"<style>.f::before{content:"x";order:2}.f::after{content:"y";order:1}</style><div id=f class=f style="display:flex"><div id=a style="order:3">A</div></div>"#,
+            &[("a", [20.0, 0.0, 10.0, 10.0])],
+            &[("y", [0.0, 8.0]), ("x", [10.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";order:1}.f::after{content:"y"}</style><div id=f class=f style="display:flex"></div>"#,
+            &[("f", [0.0, 0.0, 800.0, 10.0])],
+            &[("y", [0.0, 8.0]), ("x", [10.0, 8.0])],
+        ),
     ]);
 }
 
