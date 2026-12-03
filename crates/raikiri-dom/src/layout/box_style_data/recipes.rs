@@ -229,6 +229,10 @@ fn copy_item_properties(
     values.height = height.unwrap_or(neutral.height);
     values.min_height = min_height.unwrap_or(neutral.min_height);
     values.max_height = max_height.unwrap_or(neutral.max_height);
+    // A scroll container's automatic minimum size is zero (CSS Flexbox 1
+    // §4.5), so the item clips its overflow like the box.
+    values.overflow = cv.overflow;
+    item_aspect_ratio(values, cv);
 }
 
 /// The border-box sizes of the box styled by `cv`, for the item that stands
@@ -311,6 +315,29 @@ fn item_flex_basis(cv: &ComputedValues, edges: Option<f32>) -> Option<FlexBasis>
         FlexBasis::Calc(value) => calc(value.percent, value.px + edges()?),
         keyword => keyword,
     })
+}
+
+/// Give the item `values` the preferred aspect ratio of the box styled by
+/// `cv` (CSS Box Sizing 4 §5.1): the size the ratio transfers to the other
+/// axis from a length on one axis, so that the box fills it, or else the
+/// ratio itself where the item's border box is the box's content box.
+fn item_aspect_ratio(values: &mut ComputedValues, cv: &ComputedValues) -> Option<()> {
+    let (width, height) = cv.aspect_ratio.ratio?;
+    let ratio = Some(width / height).filter(|ratio| ratio.is_finite() && *ratio > 0.0)?;
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let edges = if border_box {
+        [Some(0.0); 2]
+    } else {
+        item_edges(cv)
+    };
+    let (horizontal, vertical) = (edges[0]?, edges[1]?);
+    let ratio_fits = horizontal == 0.0 && vertical == 0.0;
+    match (&cv.width, &cv.height) {
+        (L::Px(width), L::Auto) => values.height = L::Px(width / ratio + vertical),
+        (L::Auto, L::Px(height)) => values.width = L::Px(height * ratio + horizontal),
+        _ => values.aspect_ratio = [values.aspect_ratio, cv.aspect_ratio][usize::from(ratio_fits)],
+    }
+    Some(())
 }
 
 /// Whether `values` hold the item properties of `cv`.

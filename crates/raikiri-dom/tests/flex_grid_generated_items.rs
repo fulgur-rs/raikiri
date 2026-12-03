@@ -474,3 +474,57 @@ fn only_rendered_flex_and_grid_containers_have_generated_items() {
         assert!(runs.iter().all(|(text, _)| text != "x"), "{body}: {runs:?}");
     }
 }
+
+#[test]
+fn generated_items_keep_overflow_and_aspect_ratio() {
+    assert_rows(&[
+        // A scroll container's automatic minimum size is zero, so the item
+        // shrinks below its content.
+        (
+            r#"<style>.f::before{content:"xxxxxxxx";overflow:hidden}</style><div id=f class=f style="display:flex;width:50px"><div id=a style="flex-shrink:0;width:30px">A</div></div>"#,
+            &[("a", [20.0, 0.0, 30.0, 10.0])],
+            &[("xxxxxxxx", [0.0, 8.0])],
+        ),
+        // The ratio transfers a width to the height, and a height to the
+        // width, through the content box.
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2}</style><div id=f class=f style="display:flex;align-items:flex-start"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;padding:0 5px}</style><div id=f class=f style="display:flex;align-items:flex-start"><div id=a style="height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;box-sizing:border-box;padding:0 5px}</style><div id=f class=f style="display:flex;align-items:flex-start"><div id=a style="height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [40.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";height:20px;aspect-ratio:2;padding:0 5px}</style><div id=f class=f style="display:flex;align-items:flex-start"><div id=a style="height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        // Without a length, the item takes the ratio itself: stretched to the
+        // column's width, it is half as tall.
+        (
+            r#"<style>.f::before{content:"";aspect-ratio:2}</style><div id=f class=f style="display:flex;flex-direction:column;width:40px"><div id=a style="height:5px">A</div></div>"#,
+            &[("f", [0.0, 0.0, 40.0, 25.0]), ("a", [0.0, 20.0, 40.0, 5.0])],
+            &[],
+        ),
+    ]);
+}
