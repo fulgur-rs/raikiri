@@ -779,7 +779,8 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
 fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
     // The box breaks across the columns, and the clip of each of its pieces,
     // and of those of the wrappers it is in, reaches out to its edges:
-    // Chromium paints it from x=2 and x=62 on every page.
+    // Chromium paints it from x=2 and x=62 on every page. The clips of all
+    // pages are compared together.
     let two_pages = [(0, 40), (2, 40), (60, 100), (62, 100)];
     let right = [(0, 45), (60, 105)];
     for (body, pages, expected) in [
@@ -814,6 +815,16 @@ fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
              <div style='height:400px;background:green'></div></div></div></div>",
             2,
             &two_pages[..],
+        ),
+        // Starting in a later column than the wrappers it is in.
+        (
+            "<div style='margin-left:10px'><div><div style='height:400px'></div>\
+             <div style='margin-left:-8px'><div style='height:400px;background:green'>\
+             </div></div></div></div>",
+            3,
+            // The box before it, with no negative margin, keeps the clips
+            // of the outer wrapper's column.
+            &[(0, 40), (2, 40), (10, 40), (60, 100), (62, 100), (70, 100)][..],
         ),
         // A box that a negative right margin moves past its wrapper's right
         // edge shows whole too: Chromium paints it to x=44 and x=104.
@@ -852,23 +863,18 @@ fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
             panic!("layout must complete")
         };
         assert_eq!(result.page_count(), pages, "{body}");
-        for index in 0..result.page_count() {
-            let mut clips: Vec<(i32, i32)> = result
-                .page(index)
-                .unwrap()
-                .paint_order()
-                .iter()
-                .filter_map(|event| match event {
-                    PaintEvent::PushClip(clip, ClipKind::Fragmentainer) if clip.clip_x => Some((
-                        clip.rect.x.round() as i32,
-                        (clip.rect.x + clip.rect.width).round() as i32,
-                    )),
-                    _ => None,
-                })
-                .collect();
-            clips.sort_unstable();
-            clips.dedup();
-            assert_eq!(clips, expected, "{body}");
-        }
+        let mut clips: Vec<(i32, i32)> = (0..result.page_count())
+            .flat_map(|index| result.page(index).unwrap().paint_order().to_vec())
+            .filter_map(|event| match event {
+                PaintEvent::PushClip(clip, ClipKind::Fragmentainer) if clip.clip_x => Some((
+                    clip.rect.x.round() as i32,
+                    (clip.rect.x + clip.rect.width).round() as i32,
+                )),
+                _ => None,
+            })
+            .collect();
+        clips.sort_unstable();
+        clips.dedup();
+        assert_eq!(clips, expected, "{body}");
     }
 }

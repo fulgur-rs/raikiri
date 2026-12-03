@@ -248,17 +248,47 @@ pub(super) fn rendered_elements<'a>(
 /// clip of a piece of a wrapper reaches to them, as they show past its edges
 /// (Chromium).
 pub(super) fn inline_reach(tree: &LayoutSession<'_>, node: usize) -> (f32, f32) {
+    let layout = tree.nodes[node].layout;
+    // The stream may already have moved a block in a wrapper along the
+    // columns, so such a block stands where its margins and the wrapper's
+    // direction put it in the wrapper's content box, in its own column.
+    let wrapper = is_stream_block(tree, node, true);
+    let rtl = style_of(tree, node).direction().is_rtl();
+    let content_width = layout.size.width
+        - layout.border.left
+        - layout.border.right
+        - layout.padding.left
+        - layout.padding.right;
     rendered_elements(tree, node)
         .filter(|&child| !is_absolute_box(&tree.nodes[child]))
         .map(|child| {
-            let x = tree.nodes[child].layout.location.x;
+            let x = if wrapper && is_block_in_flow(tree, child) {
+                let width = tree.nodes[child].layout.size.width;
+                layout.border.left
+                    + layout.padding.left
+                    + offset_in(tree, child, rtl, content_width, width)
+            } else {
+                tree.nodes[child].layout.location.x
+            };
             let (left, right) = inline_reach(tree, child);
             (x + left, x + right)
         })
-        .fold(
-            (0.0, tree.nodes[node].layout.size.width),
-            |(left, right), (l, r)| (left.min(l), right.max(r)),
-        )
+        .fold((0.0, layout.size.width), |(left, right), (l, r)| {
+            (left.min(l), right.max(r))
+        })
+}
+
+/// Whether `child` is a block-level box in the block flow of its parent,
+/// which its margins place along the parent's content box.
+fn is_block_in_flow(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let display = layout_node(tree, child).display();
+    [
+        DisplayValue::Block,
+        DisplayValue::FlowRoot,
+        DisplayValue::ListItem,
+    ]
+    .contains(&display)
+        && !style_of(tree, child).float().is_floated()
 }
 
 /// Whether `child` is an element in the document that renders a box.
