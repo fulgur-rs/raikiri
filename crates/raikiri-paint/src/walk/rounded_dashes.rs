@@ -15,7 +15,7 @@ use super::*;
 use kurbo::{Cap, Circle, ParamCurve, ParamCurveArclen, PathEl, Shape, Stroke};
 
 /// The accuracy of the arc lengths, in px.
-const ACCURACY: f64 = 1.0e-3;
+pub(super) const ACCURACY: f64 = 1.0e-3;
 
 /// The tolerance with which the circle of a round dot is flattened to curves.
 const DOT_TOLERANCE: f64 = 0.1;
@@ -23,7 +23,7 @@ const DOT_TOLERANCE: f64 = 0.1;
 /// How much wider than the border the stroke of the dashes is, in px: a pixel
 /// on each side, so that the edges of the dashes are antialiased by the clip
 /// alone.
-const STROKE_BLEED: f64 = 2.0;
+pub(super) const STROKE_BLEED: f64 = 2.0;
 
 /// Paint the dashed or dotted border of `thickness` that is inside the rounded
 /// outer edge of the box at (`abs_x`, `abs_y`), where all four sides share the
@@ -133,7 +133,7 @@ fn border_ring(edges: Rect, radii: [[f64; 2]; 4], thickness: f64) -> BezPath {
 /// that curve ends: a rounded rectangle then starts on its top edge, where the
 /// upper-left corner ends, and still runs clockwise. A path that starts with a
 /// straight line is returned as it is.
-fn from_end_of_first_curve(path: &BezPath) -> BezPath {
+pub(super) fn from_end_of_first_curve(path: &BezPath) -> BezPath {
     let elements = path.elements();
     let tail = elements.get(1..).unwrap_or_default();
     let curves = tail
@@ -165,7 +165,7 @@ fn from_end_of_first_curve(path: &BezPath) -> BezPath {
 
 /// Paint the round dots of a dotted border wider than 3px, one every dash and
 /// gap along `path` from its start, as one fill.
-fn paint_dots(
+pub(super) fn paint_dots(
     scene: &mut impl PaintScene,
     path: &BezPath,
     dashes: Dashes,

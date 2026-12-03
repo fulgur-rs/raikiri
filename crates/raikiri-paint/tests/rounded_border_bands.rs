@@ -1,11 +1,12 @@
 //! A border with rounded corners whose sides are not painted alike, or whose
 //! style is drawn in bands (`double`, `groove`, `ridge`, `inset`, `outset`),
-//! follows the curves of the corners (CSS Backgrounds 3 §4.2, §5): every band
-//! is a ring between two rounded rectangles, and where two sides that are
-//! painted differently meet, the corner is cut from the outer corner toward
-//! the inner one. The expected pixels are the ones Chromium draws for the
-//! same boxes; `o` marks a pixel on the edge of a curve or a cut, where the
-//! antialiasing of the two renderers differs, and is not checked.
+//! or in dashes or dots beside other styles, follows the curves of the
+//! corners (CSS Backgrounds 3 §4.2, §5): every band is a ring between two
+//! rounded rectangles, and where two sides that are painted differently meet,
+//! the corner is cut from the outer corner toward the inner one. The expected
+//! pixels are the ones Chromium draws for the same boxes; `o` marks a pixel
+//! on the edge of a curve or a cut, where the antialiasing of the two
+//! renderers differs, and is not checked.
 
 use anyrender::{PaintScene, Scene};
 use kurbo::Affine;
@@ -20,10 +21,16 @@ const HEIGHT: usize = 90;
 /// Paint a box of 100 × 50 content pixels at (10, 10) with `style` on a
 /// 140×90 page without margins and return the RGBA pixels.
 fn boxed(style: &str) -> Vec<u8> {
+    placed(&format!("width:100px;height:50px;{style}"))
+}
+
+/// Paint a box at (10, 10) with `style` on a 140×90 page without margins and
+/// return the RGBA pixels.
+fn placed(style: &str) -> Vec<u8> {
     let resources = RenderResources::new();
     let html = format!(
         "<!doctype html><style>@page{{size:{WIDTH}px {HEIGHT}px;margin:0}}body{{margin:0}}</style>\
-         <div style='position:absolute;left:10px;top:10px;width:100px;height:50px;{style}'></div>"
+         <div style='position:absolute;left:10px;top:10px;{style}'></div>"
     );
     let doc = parse_html_with_resources(html.as_bytes(), &resources).unwrap();
     let LayoutStatus::Completed(result) = layout(
@@ -346,16 +353,215 @@ fn a_side_wider_than_half_the_box_keeps_its_whole_width() {
 }
 
 #[test]
-fn mixed_sides_with_a_dashed_one_stay_inside_the_rounded_outer_edge() {
-    // A 4px dashed green border with an 8px solid red bottom and 12px corners
-    // keeps straight strips, but nothing is painted outside the curve of the
-    // upper-left corner.
+fn a_dashed_side_beside_a_solid_one_follows_the_curve() {
+    // A 4px dashed green border with an 8px solid red bottom and 12px
+    // corners: the dashes run along the curve of the upper-left corner, and
+    // the left side meets the bottom one along the cut of the lower corner.
     let pixels = boxed("border:4px dashed green;border-bottom:8px solid red;border-radius:12px");
-    assert_rows(&pixels, 10, 10, &["....", "...", "..", "."]);
-    assert_eq!(
-        mark(&pixels, 60, 68),
-        'r',
-        "the bottom side is still painted"
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            ".......o...o########....",
+            ".....ooo...o########....",
+            "....oo#o...o########....",
+            "..ooo##oo..o########....",
+            "..ooo###o..o............",
+            ".oo##oooo...............",
+            ".o###oo.................",
+            "oo###o..................",
+            "oooooo..................",
+            "..ooo...................",
+            "........................",
+            "........................",
+            "oooo....................",
+            "####....................",
+        ],
+    );
+    assert_rows(
+        &pixels,
+        10,
+        58,
+        &[
+            "........................",
+            "oooo....................",
+            "o###o...................",
+            "o###oo..................",
+            "o###ooo.................",
+            "o###orrooooo............",
+            "oo#orrrrrrrrrrrrrrrrrrrr",
+            ".o#orrrrrrrrrrrrrrrrrrrr",
+            ".oorrrrrrrrrrrrrrrrrrrrr",
+            "..oorrrrrrrrrrrrrrrrrrrr",
+            "...oorrrrrrrrrrrrrrrrrrr",
+            "....oorrrrrrrrrrrrrrrrrr",
+            ".....ooorrrrrrrrrrrrrrrr",
+            ".......ooooorrrrrrrrrrrr",
+        ],
+    );
+}
+
+#[test]
+fn a_dashed_side_around_an_empty_box_is_filled_solid() {
+    // An empty box with a 12px dashed green border, a solid red left side and
+    // 20px corners: the inner edge is a point with no curve, so the sides are
+    // drawn straight inside the rounded outer edge, each too short for two
+    // 24px dashes and filled solid, as in Chromium.
+    let pixels = placed(
+        "width:0;height:0;border:12px dashed green;border-left:12px solid red;border-radius:20px",
+    );
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            ".......oooooooooo.......",
+            ".....ooo########ooo.....",
+            "....oo############oo....",
+            "...oo##############oo...",
+            "..ooo###############oo..",
+            ".oorro###############oo.",
+            ".orrrro###############o.",
+            "oorrrrro##############oo",
+            "orrrrrrro##############o",
+            "orrrrrrrro#############o",
+            "orrrrrrrrro############o",
+            "orrrrrrrrrro###########o",
+        ],
+    );
+}
+
+#[test]
+fn dashed_sides_too_short_for_two_dashes_are_filled_together() {
+    // A 3px box with a 12px dashed green border, a solid red left side and
+    // 20px corners: the inner corners stay rounded, but the centerline is too
+    // short for two 24px dashes, so the three dashed sides are filled solid,
+    // together, with no seam where they meet. The pixels around the small
+    // hole in the middle are not checked: Chromium leaves a wider hole there.
+    let pixels = placed(
+        "width:3px;height:3px;border:12px dashed green;border-left:12px solid red;border-radius:20px",
+    );
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            "........ooooooooooo........",
+            "......ooo#########ooo......",
+            "....ooo#############ooo....",
+            "....oo###############oo....",
+            "...oo#################oo...",
+            "..ooro#################oo..",
+            ".oorrro#################oo.",
+            ".orrrrro####oo###########o.",
+            "oorrrrrro#ooooooo########oo",
+            "orrrrrrrrooooooooo########o",
+            "orrrrrrrrrooooooooo#######o",
+            "orrrrrrrrrroooooooo#######o",
+            "orrrrrrrrrrrooooooo#######o",
+            "orrrrrrrrrrro.oooooo######o",
+            "orrrrrrrrrrrooooooo#######o",
+            "orrrrrrrrrroooooooo#######o",
+            "orrrrrrrrrooooooooo#######o",
+            "orrrrrrrrooooooooo########o",
+            "oorrrrrro#ooooooo########oo",
+            ".orrrrro####oo###########o.",
+            ".oorrro#################oo.",
+            "..ooro#################oo..",
+            "...oo#################oo...",
+            "....oo###############oo....",
+            ".....oo#############oo.....",
+            "......ooo#########ooo......",
+            "........ooooooooooo........",
+        ],
+    );
+}
+
+#[test]
+fn a_transparent_dashed_side_leaves_the_border_unpainted() {
+    // A transparent 4px dashed border with a solid red bottom and 12px
+    // corners: only the bottom side is painted, curving up into its corners.
+    let pixels =
+        boxed("border:4px dashed transparent;border-bottom:4px solid red;border-radius:12px");
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            "....................",
+            "....................",
+            "....................",
+        ],
+    );
+    assert_rows(
+        &pixels,
+        10,
+        61,
+        &[
+            "......o.......................",
+            ".....oooo.....................",
+            "....orrroooo..................",
+            "...oorrrrrrrrrrrrrrrrrrrrrrrrr",
+            "....oorrrrrrrrrrrrrrrrrrrrrrrr",
+            ".....ooorrrrrrrrrrrrrrrrrrrrrr",
+            ".......ooooorrrrrrrrrrrrrrrrrr",
+        ],
+    );
+}
+
+#[test]
+fn dotted_sides_beside_a_solid_one_place_dots_along_the_curve() {
+    // A 6px dotted blue border with a solid red left side and 16px corners:
+    // the solid side bends around the upper-left corner up to the cut, and
+    // the dots of the top and right sides keep to the curve of the
+    // upper-right corner.
+    let pixels = boxed("border:6px dotted blue;border-left:6px solid red;border-radius:16px");
+    assert_rows(
+        &pixels,
+        10,
+        10,
+        &[
+            ".............oooooo.....",
+            "............oobbbbo.....",
+            "............oobbbbo.....",
+            "............oobbbbo.....",
+            "....o.......oobbbbo.....",
+            "...ooooo.....oooooo.....",
+            "..oorrooo...............",
+            "..orrrroo...............",
+            ".oorrrrro...............",
+            ".orrrrrro...............",
+            "oorrrrroo...............",
+            "orrrrroo................",
+            "orrrrro.................",
+            "orrrrro.................",
+            "orrrrro.................",
+            "orrrrro.................",
+            "rrrrrr..................",
+        ],
+    );
+    assert_rows(
+        &pixels,
+        100,
+        10,
+        &[
+            "o........ooo..............",
+            "oo.....oooboo.............",
+            "bo.....obbbboo............",
+            "bo.....obbbbbo............",
+            "oo.....obbbbbo............",
+            "o......oobbboo............",
+            "........ooooo.............",
+            "..........................",
+            "..........................",
+            "................ooooo.....",
+            "...............oobbboo....",
+            "...............obbbbbo....",
+            "...............obbbbbo....",
+            "...............oobbboo....",
+            "................ooooo.....",
+        ],
     );
 }
 
@@ -503,4 +709,21 @@ fn a_double_side_beside_solid_ones_keeps_to_its_part_of_the_corner() {
             "oo##############################oo......",
         ],
     );
+}
+
+#[test]
+fn a_rounded_border_at_a_fractional_position_is_painted_on_whole_pixels() {
+    // Chromium snaps the edges of a box to whole pixels before it paints the
+    // border, so a box half a pixel off is painted as the box one pixel off:
+    // a uniform solid ring, sides in bands, and dashes beside a solid side.
+    for style in [
+        "border:4px solid green;border-radius:12px",
+        "border:6px double green;border-top-color:red;border-radius:16px",
+        "border:4px dashed green;border-bottom:8px solid red;border-radius:12px",
+    ] {
+        assert!(
+            boxed(&format!("margin:0.5px;{style}")) == boxed(&format!("margin:1px;{style}")),
+            "{style}"
+        );
+    }
 }

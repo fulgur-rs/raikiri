@@ -3728,8 +3728,9 @@ pub(crate) fn paint_element_border_rounded(
     };
     let rect = (abs_x, abs_y, width, height);
     if !(uniform_width && uniform_style && uniform_color) {
-        // When any side is drawn in dashes or dots, every side keeps its
-        // straight strip, cut to the rounded outer edge.
+        // When a side is drawn in dashes or dots and no inner corner is
+        // rounded, every side keeps its straight strip, cut to the rounded
+        // outer edge.
         if !rounded_border::paint_rounded_border_bands(scene, rect, radii, border, current_color) {
             within_rounded_outer_edge(scene, rect, radii, |scene| {
                 paint_element_border(scene, width, height, abs_x, abs_y, border, current_color);
@@ -3762,8 +3763,9 @@ pub(crate) fn paint_element_border_rounded(
 }
 
 /// Fill the ring that a border of `stroke_width` makes inside the rounded
-/// outer edge of the box at `(abs_x, abs_y)` of size `(width, height)`, and
-/// then the square corners of the ring that have no radius.
+/// outer edge of the box at `(abs_x, abs_y)` of size `(width, height)`,
+/// snapped to whole pixels, and then the square corners of the ring that have
+/// no radius.
 fn fill_rounded_border_ring(
     scene: &mut impl PaintScene,
     (abs_x, abs_y, width, height): (f32, f32, f32, f32),
@@ -3771,6 +3773,19 @@ fn fill_rounded_border_ring(
     stroke_width: f64,
     color: Color,
 ) {
+    // Chromium paints a border on the edges of the box snapped to whole
+    // pixels.
+    let (left, top) = ((abs_x as f64).round(), (abs_y as f64).round());
+    let (right, bottom) = (
+        ((abs_x + width) as f64).round(),
+        ((abs_y + height) as f64).round(),
+    );
+    let (abs_x, abs_y, width, height) = (
+        left as f32,
+        top as f32,
+        (right - left) as f32,
+        (bottom - top) as f32,
+    );
     let outer = rounded_rect_path(
         abs_x as f64,
         abs_y as f64,
