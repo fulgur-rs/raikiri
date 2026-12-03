@@ -200,7 +200,7 @@ RAIKIRI-1468 rechecked the six exact comparisons below at WPT commit
 `97ea26e26a2aac3eec7e770650b25e7049ed4a4e`. All remain XFAIL in Raikiri,
 with no XPASS or ERROR. Chromium 151.0.7922.34 and 152.0.7977.82 also
 mismatch every unmodified reference. This review did not rerun Chromium 153.
-RAIKIRI-1470 tracks the next review by 2026-12-05, or earlier when the pin
+RAIKIRI-1470 tracks the next review, or an earlier one when the pin
 or upstream tests change. The original added dates are preserved.
 
 In the table, `trim` means
@@ -224,6 +224,17 @@ omits the first-letter styling after Unicode spaces that Chromium applies.
 Chromium's mismatch supports keeping these pinned-reference exceptions;
 it does not prove that every Raikiri pixel difference has the same cause.
 None of these results qualifies for promotion to the pass baseline.
+
+### Recheck, 2026-12-03
+
+RAIKIRI-1470 reran the six comparisons at the same WPT commit on Raikiri
+main `f670a62`: all six are still XFAIL with the same pixel counts as in the
+table above, with no XPASS or ERROR. Chromium 158.0.8127.36 (Playwright,
+loopback HTTP, 800 by 600 at device scale 1, `document.fonts.ready` and two
+animation frames before each full screenshot, no failed requests) also
+mismatches every unmodified reference: 2877 pixels for the three horizontal
+`trim` comparisons, 2627 for the two vertical ones and 12031 for `letter`.
+The next review is due by 2027-02-05.
 
 For the Chromium comparison, serve the unmodified pinned checkout over
 loopback HTTP, use an 800 by 600 viewport at device scale 1 and screen media,
