@@ -886,22 +886,22 @@ pub(crate) fn inline_edges(
             (px, percent)
         }
     };
-    let margin = |value: &LengthOrAuto| {
-        Ok(match value {
-            LengthOrAuto::Px(value) => (*value, 0.0),
-            LengthOrAuto::Percent(percent) => (0.0, percent / 100.0),
-            LengthOrAuto::Calc(calc) => (calc.px, calc.percent / 100.0),
-            LengthOrAuto::Math(_) => {
-                return Err(unsupported("comparison margin is not represented by shodo"));
-            }
-            // `auto` inline margins are zero (CSS 2.1 §10.3.1).
-            LengthOrAuto::Auto
-            | LengthOrAuto::MinContent
-            | LengthOrAuto::MaxContent
-            | LengthOrAuto::FitContent
-            | LengthOrAuto::FitContentOf(_)
-            | LengthOrAuto::Stretch => (0.0, 0.0),
-        })
+    let margin = |value: &LengthOrAuto| match value {
+        LengthOrAuto::Px(value) => (*value, 0.0),
+        LengthOrAuto::Percent(percent) => (0.0, percent / 100.0),
+        LengthOrAuto::Calc(calc) => (calc.px, calc.percent / 100.0),
+        // Line layout resolves only a linear `px + percent` edge against
+        // the containing block, which a comparison is not. Resolve its
+        // percentages against zero, as for a cyclic percentage
+        // (CSS Sizing 3 §5.2.1), so the branches without one still count.
+        LengthOrAuto::Math(math) => (math.resolve(0.0), 0.0),
+        // `auto` inline margins are zero (CSS 2.1 §10.3.1).
+        LengthOrAuto::Auto
+        | LengthOrAuto::MinContent
+        | LengthOrAuto::MaxContent
+        | LengthOrAuto::FitContent
+        | LengthOrAuto::FitContentOf(_)
+        | LengthOrAuto::Stretch => (0.0, 0.0),
     };
     let writing_mode = match cv.cssom_writing_mode {
         p::WritingMode::HorizontalTb => WritingMode::HorizontalTb,
@@ -971,10 +971,10 @@ pub(crate) fn inline_edges(
         ))
     };
     let (margin_px, margin_percent) = sides(
-        margin(&cv.margin.top)?,
-        margin(&cv.margin.right)?,
-        margin(&cv.margin.bottom)?,
-        margin(&cv.margin.left)?,
+        margin(&cv.margin.top),
+        margin(&cv.margin.right),
+        margin(&cv.margin.bottom),
+        margin(&cv.margin.left),
     )?;
     let (padding_px, padding_percent) = sides(
         padding(cv.padding.top),

@@ -48,6 +48,7 @@ mod column_forced_breaks_balance;
 mod column_reverse_page_fragments;
 mod column_wrapper_room;
 mod column_wrapper_widths;
+mod comparison_margins;
 mod constrained_ancestor_paragraph_tests;
 mod contain_intrinsic_size;
 mod contain_layout_baseline;

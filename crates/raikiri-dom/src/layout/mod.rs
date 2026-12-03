@@ -84,6 +84,7 @@ pub(crate) use compact_length::{
     resolve_dimension, resolve_length_percentage, resolve_length_percentage_auto,
 };
 use multicol::*;
+pub(crate) use page::used_computed_length_percentage_or_auto;
 pub(crate) use page::used_style_length_percentage;
 use page::*;
 use page_pipeline::*;

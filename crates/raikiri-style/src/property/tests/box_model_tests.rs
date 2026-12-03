@@ -1017,6 +1017,27 @@ fn margin_right_parse_auto() {
 }
 
 #[test]
+fn margin_side_keeps_a_comparison_that_mixes_lengths_and_percentages() {
+    // CSS Values 4 §10.2: `min()` / `max()` / `clamp()` are valid wherever a
+    // `<length-percentage>` is, and the percentage branches wait for the
+    // containing block.
+    for value in [
+        "max(3px, 5%)",
+        "clamp(1px, 10%, 30px)",
+        "min(-3px, -5%)",
+        "calc(max(1px, 5%) * 2)",
+    ] {
+        let mut input = cssparser::ParserInput::new(value);
+        let side =
+            crate::property::parse::parse_margin_side(&mut cssparser::Parser::new(&mut input));
+        assert!(
+            matches!(side, Some(LengthOrAuto::Math(_))),
+            "{value}: {side:?}"
+        );
+    }
+}
+
+#[test]
 fn margin_bottom_parse_percentage() {
     // Verification 3-c: `margin-bottom: 50%` → MarginBottom(Length(Percent(50))).
     assert_eq!(
