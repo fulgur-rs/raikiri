@@ -599,7 +599,7 @@ fn a_running_element_keeps_room_for_a_comparison_bottom_margin() {
         let style = doc.append_element(Some(0), "style", None::<&str>);
         doc.append_text(
             style,
-            &format!(".hdr {{ position: running(hdr); height: 10px; margin-bottom: {margin} }}"),
+            format!(".hdr {{ position: running(hdr); height: 10px; margin-bottom: {margin} }}"),
         );
         let body = doc.append_element(Some(0), "body", None::<&str>);
         let head = doc.append_element(Some(body), "div", None::<&str>);
