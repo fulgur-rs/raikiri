@@ -709,6 +709,41 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
         true,
         15,
     );
+    // Negative margins, and those that `calc()` makes depend on the width of
+    // the column, move the wrapper along it too.
+    pages_of(&wrapped("margin-left:-5px", boxes(20, 40, "")), false, -5);
+    pages_of(&wrapped("margin-right:-5px", boxes(20, 40, "")), false, 0);
+    pages_of(
+        &wrapped("margin-left:calc(2px + 5%)", boxes(20, 40, "")),
+        false,
+        4,
+    );
+    pages_of(
+        &wrapped("margin-left:calc(2px - 10%)", boxes(20, 40, "")),
+        false,
+        -2,
+    );
+    pages_of(
+        &wrapped(
+            "margin-left:5px",
+            wrapped("margin-left:calc(20% - 1px)", boxes(20, 40, "")),
+        ),
+        false,
+        11,
+    );
+    pages_of(
+        &wrapped(
+            "margin-left:5px",
+            wrapped("margin-left:-3px", boxes(20, 40, "")),
+        ),
+        false,
+        2,
+    );
+    pages_of(
+        &wrapped("margin-right:calc(2px + 5%)", boxes(20, 40, "")),
+        true,
+        0,
+    );
     pages_of(
         &wrapped(
             "margin-left:5px;border-left:2px solid;width:25px;padding-right:3px",

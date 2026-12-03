@@ -880,17 +880,18 @@ fn balance_all_stops_balancing_rows_once_its_probes_use_up_the_budget() {
 }
 
 #[test]
-fn a_wrapper_enters_the_stream_only_with_inline_margins_that_are_never_negative() {
+fn a_wrapper_enters_the_stream_with_any_inline_margins_but_not_block_ones_below_zero() {
     for (css, enters) in [
         ("", true),
         ("margin-left:5px", true),
         ("margin:0 auto;width:30px", true),
         ("margin-right:10%", true),
-        ("margin-left:-5px", false),
-        ("margin-right:-10%", false),
-        // A `calc()` can be negative for some widths and not for others.
-        ("margin-left:calc(5px - 20%)", false),
-        ("margin-left:calc(5px + 20%)", false),
+        ("margin-left:-5px", true),
+        ("margin-right:-10%", true),
+        ("margin-left:calc(5px - 20%)", true),
+        ("margin-left:calc(5px + 20%)", true),
+        ("margin-top:-5px", false),
+        ("margin-bottom:calc(5px - 20%)", false),
     ] {
         let mut doc = crate::Document::new();
         let html = doc.append_element(Some(0), "html", None::<&str>);
