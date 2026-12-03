@@ -530,14 +530,27 @@ fn page_windows_preserve_body_row_coordinates_after_each_break() {
     for lookahead in [14, 23] {
         let assemble =
             |shell| crate::document_parse::assemble_document(shell, &options, &limits, None, None);
+        let initial = (lookahead == 23).then(|| {
+            let doc = assemble(windows.document(0..lookahead).unwrap()).unwrap();
+            (windows.body_row_nodes(&doc), pages(&doc).0)
+        });
+        let sampled = usize::from(initial.is_some());
+        let mut rendered = 0;
         let plan = windows
-            .plan_pages(std::num::NonZeroUsize::new(lookahead).unwrap(), |shell| {
-                let doc = assemble(shell)?;
-                let (layout, _) = pages(&doc);
-                Ok((doc, layout))
-            })
+            .plan_pages_with(
+                std::num::NonZeroUsize::new(lookahead).unwrap(),
+                initial,
+                |shell| {
+                    rendered += 1;
+                    let doc = assemble(shell)?;
+                    let (layout, _) = pages(&doc);
+                    Ok((doc, layout))
+                },
+                |_, _| Ok(()),
+            )
             .unwrap()
             .unwrap();
+        assert_eq!(rendered + sampled, plan.len());
         let mut actual = Vec::new();
         let total = plan.iter().map(|window| window.pages.len() as u32).sum();
         for window in plan {
@@ -895,7 +908,8 @@ fn page_prefix_rejects_displaced_rows_and_misaligned_continuations() {
     .unwrap() else {
         panic!("layout aborted")
     };
-    let row = doc.dom().get_node(windows.group).unwrap().children[0];
+    let rows = windows.body_row_nodes(&doc);
+    let row = rows[0];
     let mut rect = layout
         .page(0)
         .unwrap()
@@ -905,23 +919,23 @@ fn page_prefix_rejects_displaced_rows_and_misaligned_continuations() {
         .rect();
     assert!(
         windows
-            .page_prefix(0..2, &doc, &layout, 0, 0, &mut vec![rect])
+            .page_prefix(0..2, &rows, &layout, 0, 0, &mut vec![rect])
             .is_some()
     );
     rect.y += 0.25;
     assert!(
         windows
-            .page_prefix(0..2, &doc, &layout, 0, 0, &mut vec![rect])
+            .page_prefix(0..2, &rows, &layout, 0, 0, &mut vec![rect])
             .is_none()
     );
     assert!(
         windows
-            .page_prefix(0..2, &doc, &layout, 1, 0, &mut Vec::new())
+            .page_prefix(0..2, &rows, &layout, 1, 0, &mut Vec::new())
             .is_none()
     );
     assert!(
         windows
-            .page_prefix(0..1, &doc, &layout, 0, 0, &mut Vec::new())
+            .page_prefix(0..1, &rows, &layout, 0, 0, &mut Vec::new())
             .is_none()
     );
 }

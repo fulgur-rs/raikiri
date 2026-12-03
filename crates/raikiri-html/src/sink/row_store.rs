@@ -619,12 +619,13 @@ impl TableWindows {
             raikiri_traits::RenderError,
         >,
     ) -> Result<Option<Vec<PlannedTableWindow>>, raikiri_traits::RenderError> {
-        self.plan_pages_with(lookahead, layout, |_, _| Ok(()))
+        self.plan_pages_with(lookahead, None, layout, |_, _| Ok(()))
     }
 
     pub(crate) fn plan_pages_with(
         &mut self,
         lookahead: std::num::NonZeroUsize,
+        mut initial: Option<(Vec<usize>, crate::DocumentLayout)>,
         mut layout: impl FnMut(
             crate::types::UncascadedDocument,
         ) -> Result<
@@ -651,13 +652,19 @@ impl TableWindows {
                 first_new + read_ahead
             };
             let rows = start..end;
-            let shell = self
-                .document(rows.clone())
-                .map_err(raikiri_traits::ParseError::Io)?;
-            let (document, result) = layout(shell)?;
+            let (row_nodes, result) = match initial.take() {
+                Some(sample) => sample,
+                None => {
+                    let shell = self
+                        .document(rows.clone())
+                        .map_err(raikiri_traits::ParseError::Io)?;
+                    let (document, result) = layout(shell)?;
+                    (self.body_row_nodes(&document), result)
+                }
+            };
             let Some((complete_pages, guard, next)) = self.page_prefix(
                 rows.clone(),
-                &document,
+                &row_nodes,
                 &result,
                 first_new,
                 skip,
@@ -685,25 +692,27 @@ impl TableWindows {
         Ok(Some(plan))
     }
 
+    pub(crate) fn body_row_nodes(&self, document: &crate::HtmlDocument) -> Vec<usize> {
+        let dom = document.dom();
+        dom.get_node(self.group)
+            .into_iter()
+            .flat_map(|group| &group.children)
+            .copied()
+            .filter(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("tr"))
+            .collect()
+    }
+
     // Return the complete page count, preceding page start and next output row. The
     // last page of a nonfinal window can still change as more rows arrive.
     fn page_prefix(
         &self,
         range: Range<usize>,
-        document: &crate::HtmlDocument,
+        rows: &[usize],
         layout: &crate::DocumentLayout,
         first_new: usize,
         skip: usize,
         overlap: &mut Vec<raikiri_traits::PaintRect>,
     ) -> Option<(usize, usize, usize)> {
-        let dom = document.dom();
-        let rows: Vec<_> = dom
-            .get_node(self.group)?
-            .children
-            .iter()
-            .copied()
-            .filter(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("tr"))
-            .collect();
         if rows.len() != range.len() {
             return None;
         }
