@@ -918,6 +918,33 @@ fn a_wrapper_enters_the_stream_with_any_inline_margins_but_not_block_ones_below_
     }
 }
 
+#[test]
+fn the_reach_of_a_wrapper_takes_blocks_from_their_margins_and_floats_where_they_stand() {
+    let mut doc = crate::Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:100px;columns:2"),
+    );
+    let wrapper = doc.append_element(Some(container), "div", Some("display:block"));
+    let block = doc.append_element(Some(wrapper), "div", Some("display:block;margin-left:-8px"));
+    let float = doc.append_element(Some(block), "div", Some("float:left;width:5px"));
+    doc.mark_in_document_flags();
+    let reach = crate::layout::test_support::with_bridged_session(&mut doc, |session| {
+        session.nodes[wrapper].layout.size.width = 40.0;
+        // A column already moved the block along: its margin still places it.
+        session.nodes[block].layout.location.x = 52.0;
+        session.nodes[block].layout.size.width = 48.0;
+        // A float stands where the layout put it.
+        session.nodes[float].layout.location.x = -3.0;
+        session.nodes[float].layout.size.width = 5.0;
+        super::inline_reach(session, wrapper)
+    });
+    assert_eq!(reach, (-11.0, 40.0));
+}
+
 mod absolute_parent_tests;
 mod parent_column_tests;
 
