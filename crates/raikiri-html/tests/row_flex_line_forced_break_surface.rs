@@ -155,13 +155,20 @@ fn a_break_the_container_already_starts_a_page_for_opens_no_other() {
 fn a_break_forced_after_a_line_moves_the_first_item_of_the_next_line_whole() {
     // After an item of the line, and after an item of a nested container
     // that is the line: the item that starts the next line starts the next
-    // page with its border, and leaves nothing of itself on the first.
-    let rows: [(String, &[(u32, char, i32)]); 2] = [
+    // page with its border, and leaves nothing of itself on the first. A
+    // break after the last box inside an item is the break after the item.
+    let rows: [(String, &[(u32, char, i32)]); 3] = [
         (
             format!(
                 "<div style='display:flex;flex-wrap:wrap'><div style='width:100%;break-after:page'>D</div><div id=c style='width:100%;{BORDER}'>H</div></div>"
             ),
             &[(0, 'D', 5), (1, 'H', 15)],
+        ),
+        (
+            format!(
+                "<div style='display:flex;flex-wrap:wrap'><div style='width:100%'><div>D</div><div style='break-after:page'>E</div></div><div id=c style='width:100%;{BORDER}'>H</div></div>"
+            ),
+            &[(0, 'D', 5), (0, 'E', 35), (1, 'H', 15)],
         ),
         (
             format!(
