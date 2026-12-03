@@ -778,9 +778,10 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
 #[test]
 fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
     // The box breaks across the columns, and the clip of each of its pieces,
-    // and of those of the wrappers it is in, reaches back to its left edge:
+    // and of those of the wrappers it is in, reaches out to its edges:
     // Chromium paints it from x=2 and x=62 on every page.
     let two_pages = [(0, 40), (2, 40), (60, 100), (62, 100)];
+    let right = [(0, 45), (60, 105)];
     for (body, pages, expected) in [
         // On one page.
         (
@@ -813,6 +814,26 @@ fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
              <div style='height:400px;background:green'></div></div></div></div>",
             2,
             &two_pages[..],
+        ),
+        // A box that a negative right margin moves past its wrapper's right
+        // edge shows whole too: Chromium paints it to x=44 and x=104.
+        (
+            "<div style='margin-right:10px'><div style='margin-right:-15px'>\
+             <div style='height:120px;background:green'></div></div></div>",
+            1,
+            &right[..],
+        ),
+        (
+            "<div style='margin-right:10px'><div style='margin-right:-15px'>\
+             <div style='height:400px;background:green'></div></div></div>",
+            2,
+            &right[..],
+        ),
+        (
+            "<div style='margin-right:10px'><div><div style='margin-right:-15px'>\
+             <div style='height:400px;background:green'></div></div></div></div>",
+            2,
+            &right[..],
         ),
     ] {
         let html = format!(

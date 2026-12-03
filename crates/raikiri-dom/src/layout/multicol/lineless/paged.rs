@@ -292,13 +292,14 @@ pub(in crate::layout::multicol) fn paginate(
         let flex = refills_on_pages(tree, child, size.height);
         let sliced = own.len() > 1 && (flex || slices_decorations(tree, child));
         let offset = super::inline_offset(tree, child, context, size.width);
-        // A wrapper shows the boxes in it that a negative margin moves before
-        // it.
-        let reach = if leaf_pieces[order].is_some() {
-            (offset + super::reach_before(tree, child)).min(0.0)
+        // A wrapper shows the boxes in it that a negative margin moves past
+        // its edges.
+        let (before, after) = if leaf_pieces[order].is_some() {
+            super::inline_reach(tree, child)
         } else {
-            offset.min(0.0)
+            (0.0, size.width)
         };
+        let reach = (offset + before).min(0.0);
         // The pieces of a wrapper that slices its decorations show what its
         // boxes take of each column, with the margins a break cuts.
         let consumed: Vec<f32> = match &leaf_pieces[order] {
@@ -346,7 +347,7 @@ pub(in crate::layout::multicol) fn paginate(
                 clip: (own.len() > 1).then_some(FragmentRect {
                     x: x + reach,
                     y: top,
-                    width: (offset + size.width).max(context.column_width) - reach,
+                    width: (offset + after).max(context.column_width) - reach,
                     height: heights[row],
                 }),
                 index,
@@ -548,7 +549,8 @@ fn push_inside(
         + wrapper.padding.left
         + super::offset_in(tree, node, rtl, content_width, size.width);
     let sliced = own.len() > 1 && slices_decorations(tree, node);
-    let reach = (x + super::reach_before(tree, node)).min(0.0);
+    let (before, after) = super::inline_reach(tree, node);
+    let reach = (x + before).min(0.0);
     let first_parent = parent.pieces.first()?;
     // The node stands as far down the wrapper as its first piece starts below
     // the wrapper's, in the flow of the container, and as far right as the
@@ -580,11 +582,11 @@ fn push_inside(
             ),
             // The clip reaches from the column start, or from the box or one
             // in it where a negative margin moves them before that, to the
-            // column end, or to the box end past that.
+            // column end, or to the end of the box or one in it past that.
             clip: (own.len() > 1).then_some(FragmentRect {
                 x: reach,
                 y: shift - parent_piece.top,
-                width: (x + size.width).max(frame.context.column_width) - reach,
+                width: (x + after).max(frame.context.column_width) - reach,
                 height: frame.heights[piece.column / frame.columns],
             }),
             index,

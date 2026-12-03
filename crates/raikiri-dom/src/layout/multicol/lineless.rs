@@ -242,15 +242,23 @@ pub(super) fn rendered_elements<'a>(
         .filter(|&child| is_rendered_element(tree, child))
 }
 
-/// How far the boxes in the flow of `node`, at any depth, reach left of it,
-/// as a distance at or below zero: a negative margin moves a box there. The
-/// clip of a piece of a wrapper reaches back to them, as they show past its
-/// edge (Chromium).
-pub(super) fn reach_before(tree: &LayoutSession<'_>, node: usize) -> f32 {
+/// How far the boxes in the flow of `node`, at any depth, reach inline in
+/// its space: from at or before its left edge, where a negative margin moves
+/// one before it, to at or past its right edge, where one moves past it. The
+/// clip of a piece of a wrapper reaches to them, as they show past its edges
+/// (Chromium).
+pub(super) fn inline_reach(tree: &LayoutSession<'_>, node: usize) -> (f32, f32) {
     rendered_elements(tree, node)
         .filter(|&child| !is_absolute_box(&tree.nodes[child]))
-        .map(|child| tree.nodes[child].layout.location.x + reach_before(tree, child))
-        .fold(0.0, f32::min)
+        .map(|child| {
+            let x = tree.nodes[child].layout.location.x;
+            let (left, right) = inline_reach(tree, child);
+            (x + left, x + right)
+        })
+        .fold(
+            (0.0, tree.nodes[node].layout.size.width),
+            |(left, right), (l, r)| (left.min(l), right.max(r)),
+        )
 }
 
 /// Whether `child` is an element in the document that renders a box.
@@ -3117,7 +3125,8 @@ fn push_wrapped_wrapper(
     let mut layout = tree.nodes[wrapper].layout;
     let x = layout.location.x;
     let size = layout.size;
-    let reach = (x + reach_before(tree, wrapper)).min(0.0);
+    let (before, after) = inline_reach(tree, wrapper);
+    let reach = (x + before).min(0.0);
     layout.location = Point {
         x: x + context.column_offset_x(first.column) - context.column_offset_x(parent_first.column),
         y: first.top - parent_first.top,
@@ -3152,7 +3161,7 @@ fn push_wrapped_wrapper(
                 FragmentRect {
                     x: x_offset + reach,
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width) - reach,
+                    width: (x + after).max(context.column_width) - reach,
                     height: column_height,
                 }
                 .into(),
@@ -4413,7 +4422,7 @@ pub(super) fn layout(
                 layout.border.left + overflows[order].right,
             )
         } else if wrapped[order].is_some() {
-            (reach_before(tree, child), 0.0)
+            inline_reach(tree, child)
         } else {
             (0.0, 0.0)
         };
