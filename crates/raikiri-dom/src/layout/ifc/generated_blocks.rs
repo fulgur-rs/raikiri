@@ -122,6 +122,10 @@ pub(crate) struct GeneratedBlock {
     /// which is measured apart for the paragraph's intrinsic widths (see
     /// [`super::projection::BlockIntrinsics`]).
     pub(crate) content_apart: bool,
+    /// The box is the `::before` or `::after` of a flex or grid container,
+    /// whose item is the paragraph's root (see [`Self::into_item`]): an `auto`
+    /// height fills the root's definite height.
+    fills_root: bool,
 }
 
 /// `sides` on the axes of a vertical root: `top` and `bottom` become the
@@ -200,6 +204,7 @@ impl GeneratedBlock {
             floats_from_end: false,
             of_root: None,
             content_apart: false,
+            fills_root: false,
         }
     }
 
@@ -290,13 +295,54 @@ impl GeneratedBlock {
         }
     }
 
+    /// The box as the `::before` or `::after` of a flex or grid container,
+    /// set in the paragraph of the item that stands for it: the item takes
+    /// the margins, and the box fills the item, which a stretch or a
+    /// flexible length may have sized (CSS Flexbox 1 §9.4, §9.7).
+    pub(crate) fn into_item(mut self, cv: &ComputedValues) -> Self {
+        // The item takes each size it has a border-box value for, and the
+        // box fills it there.
+        let taken = crate::layout::box_style_data::recipes::item_sizes(cv);
+        for (size, taken) in [
+            &mut self.width,
+            &mut self.min_width,
+            &mut self.max_width,
+            &mut self.height,
+            &mut self.min_height,
+            &mut self.max_height,
+        ]
+        .into_iter()
+        .zip(taken)
+        {
+            if taken.is_some() {
+                *size = ComputedLengthPercentageOrAuto::Auto;
+            }
+        }
+        self.margin = Sides {
+            top: ComputedLengthPercentageOrAuto::Px(0.0),
+            right: ComputedLengthPercentageOrAuto::Px(0.0),
+            bottom: ComputedLengthPercentageOrAuto::Px(0.0),
+            left: ComputedLengthPercentageOrAuto::Px(0.0),
+        };
+        self.formatting_root = true;
+        self.fills_root = true;
+        self
+    }
+
     /// The content-box height of the box whose content is `content` tall,
     /// with `edges` of padding and border above and below. A percentage
     /// height counts only against the definite `definite_height` of the
     /// containing block (CSS 2.1 10.5).
     fn used_height(&self, content: f32, edges: f32, definite_height: Option<f32>) -> f32 {
         let sizes = [&self.height, &self.min_height, &self.max_height];
-        let content = self.auto_size(self.contained.1, self.contain_intrinsic.1, content);
+        let content = match definite_height {
+            Some(height)
+                if self.fills_root && self.height == ComputedLengthPercentageOrAuto::Auto =>
+            {
+                (height - edges).max(0.0)
+            }
+            _ => self.auto_size(self.contained.1, self.contain_intrinsic.1, content),
+        };
         self.used_size(sizes, content, edges, definite_height)
     }
 

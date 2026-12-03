@@ -594,6 +594,11 @@ pub(crate) struct TaffyChildIter<'a> {
     wraps_text_runs: bool,
     current: core::slice::Iter<'a, usize>,
     stack: Vec<core::slice::Iter<'a, usize>>,
+    /// The flex or grid items of the container's own `::before` and
+    /// `::after`, until they are returned.
+    generated: [Option<usize>; 2],
+    /// A child to return after an item of `generated` that comes before it.
+    held: Option<usize>,
 }
 
 impl<'a> TaffyChildIter<'a> {
@@ -617,6 +622,12 @@ impl<'a> TaffyChildIter<'a> {
                 node.layout_children().iter()
             },
             stack: Vec::new(),
+            generated: if hidden {
+                [None, None]
+            } else {
+                doc.generated_items(parent)
+            },
+            held: None,
         }
     }
 
@@ -791,6 +802,49 @@ impl Iterator for TaffyChildIter<'_> {
     /// The arena index of the child.
     type Item = usize;
     fn next(&mut self) -> Option<Self::Item> {
+        let doc = self.doc;
+        let child = match self.held.take() {
+            Some(child) => Some(child),
+            None => self.next_child(),
+        };
+        // The items of `::before` and `::after` take their places among the
+        // other items by `order`, which sorts those already: the `::before`
+        // item comes before the items of the same `order`, the `::after`
+        // item after them (CSS Display 3 §3, CSS Flexbox 1 §5.4).
+        let order = child
+            .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
+            .map(|child| doc.nodes[child].order);
+        let mut slots = [
+            (
+                0,
+                (|item: i32, other: i32| other >= item) as fn(i32, i32) -> bool,
+            ),
+            (1, |item: i32, other: i32| other > item),
+        ];
+        // The two items keep their own `order` between them too.
+        if let [Some(before), Some(after)] = self.generated
+            && doc.nodes[after].order < doc.nodes[before].order
+        {
+            slots.reverse();
+        }
+        for (slot, precedes) in slots {
+            if let Some(item) = self.generated[slot]
+                && (child.is_none()
+                    || order.is_some_and(|other| precedes(doc.nodes[item].order, other)))
+            {
+                self.generated[slot] = None;
+                self.held = child;
+                return Some(item);
+            }
+        }
+        child
+    }
+}
+
+impl TaffyChildIter<'_> {
+    /// The next child, before the items of `::before` and `::after` are put
+    /// among them.
+    fn next_child(&mut self) -> Option<usize> {
         let doc = self.doc;
         loop {
             let Some(&child) = self.current.next() else {
@@ -2121,10 +2175,14 @@ fn compute_ifc_root(
         + ifc_edge(style.padding.bottom, parent_inline_size)
         + ifc_edge(style.border.bottom, parent_inline_size);
     let border_box = style.box_sizing == BoxSizing::BorderBox;
+    // The item of a `::before` or `::after` takes the height it is given as
+    // definite: the box it holds fills it, also when the height comes from
+    // the ratio of the flexed width (CSS Sizing 4 §5.1).
+    let fills_given_height = tree.is_generated_item(idx);
     measure.definite_height = inputs
         .known_dimensions
         .height
-        .filter(|_| inputs.known_dimensions_are_definite.height)
+        .filter(|_| inputs.known_dimensions_are_definite.height || fills_given_height)
         .map(|height| (height - border_box_insets).max(0.0))
         .or_else(|| {
             if style.size.height.is_auto()
@@ -2228,6 +2286,16 @@ fn compute_ifc_root(
         } else {
             height
         };
+        // The box an item of a `::before` or `::after` holds fills the
+        // height the ratio gives, so it is laid out again at that height.
+        if inputs.run_mode == RunMode::PerformLayout && tree.is_generated_item(idx) {
+            let mut settled = inputs;
+            settled.known_dimensions = Size {
+                width: Some(output.size.width),
+                height: Some(output.size.height),
+            };
+            return compute_ifc_root(tree, node_id, settled, None);
+        }
     }
     if auto_vertical_block_size && let Some(measured_size) = measured_size {
         // `compute_leaf_layout` retains Taffy's intrinsic auto-width probe as

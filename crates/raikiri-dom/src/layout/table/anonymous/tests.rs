@@ -531,3 +531,31 @@ fn deep_overlay_contents_metadata_is_linear_and_keeps_source_children() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn generated_item_values_name_only_the_items_of_visible_pseudo_elements() {
+    let mut doc = Document::new();
+    let sheet = doc.append_element(Some(0), "style", Some("display:none"));
+    doc.append_text(
+        sheet,
+        "#flex::before{content:'X';order:3}#flex::after{content:'Y';display:contents}",
+    );
+    let flex = doc.append_element(Some(0), "div", Some("display:flex"));
+    doc.set_element_attributes(flex, vec![("id".into(), "flex".into())]);
+    let child = doc.append_element(Some(flex), "div", Some("display:block"));
+    doc.mark_in_document_flags();
+    let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    crate::layout::apply_computed_to_style(&mut doc, &computed).unwrap();
+    let [Some(before), Some(after)] = doc.generated_items(flex) else {
+        panic!("both pseudo-elements are items");
+    };
+    assert_eq!(
+        doc.generated_item_values(before, &computed)
+            .map(|values| values.order),
+        Some(3)
+    );
+    // A `display: contents` pseudo-element has no box of its own to sort.
+    assert!(doc.generated_item_values(after, &computed).is_none());
+    // A source box is no generated item.
+    assert!(doc.generated_item_values(child, &computed).is_none());
+}

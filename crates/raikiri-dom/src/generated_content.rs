@@ -193,6 +193,49 @@ pub fn is_in_flow_generated_text(
     element: usize,
     pseudo: PseudoElem,
 ) -> bool {
+    in_flow_generated(cascade, element, pseudo, false)
+}
+
+/// Whether the `::before` or `::after` of the flex or grid container
+/// `element` is one of its items: as [`is_in_flow_generated_text`], except
+/// that `float` does not apply to a flex or grid item (CSS Flexbox 1 §3, CSS
+/// Grid 1 §6).
+pub(crate) fn is_generated_item(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+) -> bool {
+    matches!(pseudo, PseudoElem::Before | PseudoElem::After)
+        && in_flow_generated(cascade, element, pseudo, true)
+}
+
+/// Whether layout lays out the content of the `pseudo` of `element`: as
+/// [`is_generated_item`] for a flex or grid container, else as
+/// [`is_in_flow_generated_text`].
+#[doc(hidden)]
+pub fn is_laid_out_generated_content(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+) -> bool {
+    if cascade.computed[element]
+        .display
+        .is_flex_or_grid_container()
+    {
+        is_generated_item(cascade, element, pseudo)
+    } else {
+        is_in_flow_generated_text(cascade, element, pseudo)
+    }
+}
+
+/// [`is_in_flow_generated_text`], with a floated box counted in flow when
+/// `ignore_float`.
+fn in_flow_generated(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+    ignore_float: bool,
+) -> bool {
     if pseudo == PseudoElem::Marker {
         if !inside_marker_in_flow(cascade, element) {
             return false;
@@ -219,7 +262,7 @@ pub fn is_in_flow_generated_text(
         return false;
     };
     cv.display != DisplayValue::None
-        && cv.float == FloatValue::None
+        && (ignore_float || cv.float == FloatValue::None)
         && matches!(
             cv.position,
             PositionValue::Static | PositionValue::Relative | PositionValue::Sticky

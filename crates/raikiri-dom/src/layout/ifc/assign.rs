@@ -603,7 +603,7 @@ fn collect_candidates(
 }
 
 /// Which nodes are descendants of an element with `display: none`.
-fn inside_hidden_subtrees(doc: &Document) -> Vec<bool> {
+pub(crate) fn inside_hidden_subtrees(doc: &Document) -> Vec<bool> {
     let mut inside = vec![false; doc.nodes.len()];
     let mut stack = vec![(doc.root, false)];
     while let Some((id, hidden)) = stack.pop() {

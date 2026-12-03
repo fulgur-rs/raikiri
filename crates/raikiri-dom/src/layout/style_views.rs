@@ -263,6 +263,33 @@ impl<'a> StyleViews<'a> {
                                 },
                             );
                         }
+                    } else if let LayoutBase::Synthetic(values) = &record.base
+                        && PreparedStyle::from_shared_data(
+                            values.clone(),
+                            record.metadata,
+                            record.prepared.clone(),
+                        )
+                        .is_err()
+                    {
+                        // A recipe that takes a box's calc sizes, such as the
+                        // item of a `::before` or `::after`, binds them here.
+                        let values = values.clone();
+                        let prepared = self.prepare_data(doc, &values);
+                        let record = doc.box_style_data.get_mut(key).unwrap();
+                        let (recipe, metadata) = (record.recipe, record.metadata);
+                        let pass = std::mem::take(&mut record.pass);
+                        // Replacing through the store retires the previous binding data.
+                        doc.box_style_data.insert(
+                            key,
+                            BoxStyleData {
+                                base: LayoutBase::Synthetic(values),
+                                recipe,
+                                metadata,
+                                pass,
+                                prepared,
+                                stamp: doc.box_style_data.stamp(),
+                            },
+                        );
                     }
                 }
                 None => {

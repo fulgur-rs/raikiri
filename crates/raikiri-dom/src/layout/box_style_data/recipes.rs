@@ -1,14 +1,29 @@
 use raikiri_layout_style::StyleMetadata;
 use raikiri_layout_style::values::{Direction as LayoutDirection, Display};
 use raikiri_style::property::{BorderCollapseValue, CaptionSideValue, Direction, DisplayValue};
-use raikiri_style::{ComputedBorderSpacing, ComputedLengthPercentageOrAuto as L, ComputedValues};
+use raikiri_style::{
+    ComputedBorderSpacing, ComputedFlexBasis as FlexBasis, ComputedLengthPercentageOrAuto as L,
+    ComputedValues,
+};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RecipeKind {
-    InitialContainingBlock { width: f32, height: f32 },
-    AnonymousTable { owner: usize },
-    AnonymousCell { owner: usize },
+    InitialContainingBlock {
+        width: f32,
+        height: f32,
+    },
+    AnonymousTable {
+        owner: usize,
+    },
+    AnonymousCell {
+        owner: usize,
+    },
+    /// The flex or grid item of the `::before` or `::after` of `owner`.
+    GeneratedItem {
+        owner: usize,
+        pseudo: raikiri_style::PseudoElem,
+    },
     Contents,
     Spanner,
     NeutralSource,
@@ -150,6 +165,235 @@ pub(crate) fn anonymous_cell(facts: TableFacts) -> Recipe {
     )
 }
 
+/// The flex or grid item of the `pseudo` of `facts.owner`: a block with the
+/// properties that place an item, the margins and the border-box sizes (see
+/// [`item_sizes`]), from the pseudo-element's style `cv`. Its other
+/// properties go to the block-level box in its paragraph, which fills it.
+/// `container` is the style of the flex or grid container, whose main axis
+/// the item's `flex-basis` is measured along.
+pub(crate) fn generated_item(
+    facts: TableFacts,
+    pseudo: raikiri_style::PseudoElem,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) -> Recipe {
+    let mut values = values(facts.box_facts, DisplayValue::Block);
+    copy_item_properties(&mut values, cv, container);
+    Recipe {
+        kind: RecipeKind::GeneratedItem {
+            owner: facts.owner,
+            pseudo,
+        },
+        values: Arc::new(values),
+        metadata: facts.box_facts.metadata,
+    }
+}
+
+/// Copy the properties that place a flex or grid item in its container.
+///
+/// A `display: contents` pseudo-element has no box, so its contents form an
+/// anonymous item that keeps the initial values.
+fn copy_item_properties(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) {
+    if cv.display == DisplayValue::Contents {
+        return;
+    }
+    values.order = cv.order;
+    values.flex_grow = cv.flex_grow;
+    values.flex_shrink = cv.flex_shrink;
+    values.align_self = cv.align_self;
+    values.justify_self = cv.justify_self;
+    values.grid_row_start = cv.grid_row_start.clone();
+    values.grid_row_end = cv.grid_row_end.clone();
+    values.grid_column_start = cv.grid_column_start.clone();
+    values.grid_column_end = cv.grid_column_end.clone();
+    values.margin = cv.margin.clone();
+    values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
+    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(cv);
+    // A row runs along the container's inline axis, a column across it.
+    let row = matches!(
+        container.flex_direction,
+        raikiri_style::property::FlexDirectionValue::Row
+            | raikiri_style::property::FlexDirectionValue::RowReverse
+    );
+    let main_horizontal = row != container.cssom_writing_mode.is_vertical();
+    let main_edges = item_edges(cv)[usize::from(!main_horizontal)];
+    values.flex_basis =
+        item_flex_basis(cv, main_edges).unwrap_or(neutral_initial_values().flex_basis);
+    let neutral = neutral_initial_values();
+    values.width = width.unwrap_or(neutral.width);
+    values.min_width = min_width.unwrap_or(neutral.min_width);
+    values.max_width = max_width.unwrap_or(neutral.max_width);
+    values.height = height.unwrap_or(neutral.height);
+    values.min_height = min_height.unwrap_or(neutral.min_height);
+    values.max_height = max_height.unwrap_or(neutral.max_height);
+    // A scroll container's automatic minimum size is zero (CSS Flexbox 1
+    // §4.5), so the item clips its overflow like the box.
+    values.overflow = cv.overflow;
+    // A flex item that stretches across the line keeps an automatic cross
+    // size; the size the ratio transfers only holds it open.
+    let align = match cv.align_self {
+        raikiri_style::property::AlignSelfValue::Value(align) => align,
+        _ => container.align_items,
+    };
+    let stretched = container.display.is_flex_container()
+        && matches!(
+            align,
+            raikiri_style::property::SelfAlignmentValue::Normal
+                | raikiri_style::property::SelfAlignmentValue::Stretch
+        );
+    item_aspect_ratio(values, cv, stretched.then_some(main_horizontal));
+}
+
+/// The border-box sizes of the box styled by `cv`, for the item that stands
+/// for it, as `[width, min-width, max-width, height, min-height,
+/// max-height]`: each one that has a border-box value here, which the item
+/// takes in place of the box. A length, a percentage, or `auto`, with
+/// padding of lengths, has one; a size the box keeps resolves against the
+/// item instead of the container.
+pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
+    let edges = item_edges(cv);
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let size = |value: &L, edges: Option<f32>| {
+        // The content of the item is the box, so a content keyword sizes the
+        // item to the box's border box.
+        if matches!(
+            value,
+            L::Auto | L::MinContent | L::MaxContent | L::FitContent
+        ) {
+            return Some(value.clone());
+        }
+        let edges = if border_box { 0.0 } else { edges? };
+        match value {
+            L::Px(px) => Some(L::Px(px + edges)),
+            L::Percent(percent) if edges == 0.0 => Some(L::Percent(*percent)),
+            L::Percent(percent) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
+                percent: *percent,
+                px: edges,
+            })),
+            L::Calc(calc) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
+                percent: calc.percent,
+                px: calc.px + edges,
+            })),
+            _ => None,
+        }
+    };
+    [
+        size(&cv.width, edges[0]),
+        size(&cv.min_width, edges[0]),
+        size(&cv.max_width, edges[0]),
+        size(&cv.height, edges[1]),
+        size(&cv.min_height, edges[1]),
+        size(&cv.max_height, edges[1]),
+    ]
+}
+
+/// The horizontal and the vertical padding and border of the box styled by
+/// `cv`, where its padding is of lengths.
+fn item_edges(cv: &ComputedValues) -> [Option<f32>; 2] {
+    use raikiri_style::ComputedLengthPercentageOrCalc as P;
+    let padding = |sides: [&P; 2]| {
+        sides.iter().try_fold(0.0, |sum, side| match side {
+            P::Px(px) => Some(sum + px),
+            _ => None,
+        })
+    };
+    let border = &cv.border;
+    [
+        padding([&cv.padding.left, &cv.padding.right])
+            .map(|px| px + border.left.width().px() + border.right.width().px()),
+        padding([&cv.padding.top, &cv.padding.bottom])
+            .map(|px| px + border.top.width().px() + border.bottom.width().px()),
+    ]
+}
+
+/// The border-box `flex-basis` of the box styled by `cv`, whose padding and
+/// border along the main axis are `edges`, where it has one (see
+/// [`item_sizes`]).
+fn item_flex_basis(cv: &ComputedValues, edges: Option<f32>) -> Option<FlexBasis> {
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let edges = || if border_box { Some(0.0) } else { edges };
+    let calc = |percent, px| {
+        FlexBasis::Calc(raikiri_style::property::CalcLengthPercentage { percent, px })
+    };
+    Some(match cv.flex_basis {
+        FlexBasis::Px(px) => FlexBasis::Px(px + edges()?),
+        FlexBasis::Percent(percent) => match edges()? {
+            0.0 => FlexBasis::Percent(percent),
+            edges => calc(percent, edges),
+        },
+        FlexBasis::Calc(value) => calc(value.percent, value.px + edges()?),
+        keyword => keyword,
+    })
+}
+
+/// Raise the minimum size `minimum` to `size` px, unless it is a
+/// percentage or a keyword the item resolves on its own.
+fn raise_minimum(minimum: &mut L, size: f32) {
+    let current = match minimum {
+        L::Px(px) => *px,
+        L::Auto => 0.0,
+        _ => return,
+    };
+    *minimum = L::Px(current.max(size));
+}
+
+/// Give the item `values` the preferred aspect ratio of the box styled by
+/// `cv` (CSS Box Sizing 4 §5.1): the ratio itself where the item's border
+/// box is the box the ratio applies to, so that the other axis follows the
+/// size the item flexes or stretches to; else the size the ratio transfers
+/// to the other axis from a length on one axis, through the content box.
+/// `stretched_across` says, for a flex item that stretches across its line,
+/// whether the main axis is horizontal: the size transferred to the cross
+/// axis is then a minimum.
+fn item_aspect_ratio(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    stretched_across: Option<bool>,
+) -> Option<()> {
+    let (width, height) = cv.aspect_ratio.ratio?;
+    let ratio = Some(width / height).filter(|ratio| ratio.is_finite() && *ratio > 0.0)?;
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let edges = if border_box {
+        [Some(0.0); 2]
+    } else {
+        item_edges(cv)
+    };
+    let (horizontal, vertical) = (edges[0]?, edges[1]?);
+    if horizontal == 0.0 && vertical == 0.0 {
+        values.aspect_ratio = cv.aspect_ratio;
+        return Some(());
+    }
+    if let (L::Px(width), L::Auto) = (&cv.width, &cv.height) {
+        let height = width / ratio + vertical;
+        match stretched_across {
+            Some(true) => raise_minimum(&mut values.min_height, height),
+            _ => values.height = L::Px(height),
+        }
+    } else if let (L::Auto, L::Px(height)) = (&cv.width, &cv.height) {
+        let width = height * ratio + horizontal;
+        match stretched_across {
+            Some(false) => raise_minimum(&mut values.min_width, width),
+            _ => values.width = L::Px(width),
+        }
+    }
+    Some(())
+}
+
+/// Whether `values` hold the item properties of `cv`.
+fn same_item_properties(
+    values: &ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) -> bool {
+    let mut copy = values.clone();
+    copy_item_properties(&mut copy, cv, container);
+    copy == *values
+}
+
 pub(crate) fn contents(facts: BoxFacts) -> Recipe {
     Recipe {
         kind: RecipeKind::Contents,
@@ -194,6 +438,8 @@ pub(crate) fn refresh(
     let super::LayoutBase::Synthetic(values) = &record.base else {
         panic!("recipe input belongs to a synthetic base")
     };
+    // The pseudo-element style a generated item is made from.
+    let mut item_values = None;
     let (kind, facts, table_facts) = match old_kind {
         RecipeKind::InitialContainingBlock { .. } => {
             assert_eq!(key, BoxKey::InitialContainingBlock);
@@ -234,6 +480,19 @@ pub(crate) fn refresh(
                 facts.box_facts,
                 Some(facts),
             )
+        }
+        RecipeKind::GeneratedItem { owner, pseudo } => {
+            let facts = TableFacts::from_owner(document, cascade, index, owner);
+            // A pseudo-element that is gone leaves the item until the
+            // layout-only boxes are built again.
+            item_values = Some((
+                facts,
+                &**cascade
+                    .pseudo
+                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+                &cascade.computed[owner],
+            ));
+            (old_kind, facts.box_facts, None)
         }
         RecipeKind::Contents | RecipeKind::Spanner => {
             let BoxKey::Source(source) = key else {
@@ -298,6 +557,7 @@ pub(crate) fn refresh(
         _ => true,
     };
     if old_kind == kind
+        && item_values.is_none_or(|(_, cv, container)| same_item_properties(values, cv, container))
         && values.direction == direction
         && same_table
         && same_dimensions
@@ -314,6 +574,10 @@ pub(crate) fn refresh(
         }
         RecipeKind::AnonymousTable { .. } => anonymous_table(table_facts.unwrap()),
         RecipeKind::AnonymousCell { .. } => anonymous_cell(table_facts.unwrap()),
+        RecipeKind::GeneratedItem { pseudo, .. } => {
+            let (facts, cv, container) = item_values.unwrap();
+            generated_item(facts, pseudo, cv, container)
+        }
         RecipeKind::Contents => contents(facts),
         RecipeKind::Spanner => spanner(facts),
         RecipeKind::NeutralSource => neutral_source(facts),

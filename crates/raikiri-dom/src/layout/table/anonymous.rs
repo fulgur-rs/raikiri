@@ -32,6 +32,10 @@ impl Content {
 pub(crate) struct AnonymousCell {
     pub(crate) owner: usize,
     pub(crate) content: Vec<Content>,
+    /// `Some(pseudo)` when the box is no table cell but the flex or grid
+    /// item of the `::before` or `::after` of `owner`, a flex or grid
+    /// container (see [`generated_items`]).
+    pub(crate) item: Option<PseudoElem>,
 }
 
 /// An anonymous table around a run of rows and row groups whose parent is
@@ -71,6 +75,9 @@ pub(crate) struct TableObjects {
     /// The white space that an inline-level run of parts drops.
     white_space_beside_parts: HashSet<usize>,
     cells_by_owner: HashMap<usize, Vec<usize>>,
+    /// The layout keys of the flex or grid items of the `::before` and
+    /// `::after` of each flex or grid container that has them.
+    generated_items: HashMap<usize, [Option<usize>; 2]>,
     cell_by_content: HashMap<Content, usize>,
     content_by_owner: HashMap<usize, Vec<Content>>,
     overlay_contents_by_owner: HashMap<usize, Vec<usize>>,
@@ -192,6 +199,71 @@ fn children(
     out
 }
 
+/// Give each in-flow `::before` and `::after` of a flex or grid container a
+/// layout-only box of its own among the container's items.
+///
+/// The generated box of a flex or grid container is a child of the
+/// container like any other (CSS 2.1 §12.1), and so one of its items, which
+/// is blockified (CSS Flexbox 1 §4, CSS Grid 1 §6, CSS Display 3 §2.7). The
+/// layout-only box is the item: it takes the pseudo-element's item
+/// properties, and its paragraph holds the pseudo-element as a block-level
+/// box with the rest of its style (see `push_generated`).
+fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    let mut hidden = None;
+    for owner in 0..doc.nodes.len() {
+        let node = &doc.nodes[owner];
+        // A replaced element draws no generated content, and nothing under
+        // `display: none` is laid out.
+        if !node.is_in_document()
+            || node.kind() != NodeKind::Element
+            || !node.display().is_flex_or_grid_container()
+            || node.is_inline_svg_root()
+            || node.is_unrendered_html_element()
+            || crate::paint_rules::is_replaced_element(doc, owner)
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
+        {
+            continue;
+        }
+        let mut keys = [None, None];
+        for (slot, pseudo) in [PseudoElem::Before, PseudoElem::After]
+            .into_iter()
+            .enumerate()
+        {
+            if !crate::generated_content::is_generated_item(cascade, owner, pseudo) {
+                continue;
+            }
+            // The item is no element of its owner's type, such as a button.
+            let mut item = anonymous_prototype(doc, owner);
+            item.data = Node::new_element("div".into(), None).data;
+            item.set_display(DisplayValue::Block);
+            item.children = Vec::new();
+            let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
+            // The contents of a `display: contents` pseudo-element form an
+            // anonymous item with the initial `order`.
+            if cv.display != DisplayValue::Contents {
+                item.order = cv.order;
+            }
+            let index = objects.cells.len();
+            let content = match pseudo {
+                PseudoElem::Before => Content::Before(owner),
+                _ => Content::After(owner),
+            };
+            objects.cell_by_content.insert(content, index);
+            objects.cells.push(AnonymousCell {
+                owner,
+                content: vec![content],
+                item: Some(pseudo),
+            });
+            objects.cell_nodes.push(item);
+            keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
+        }
+        if keys != [None, None] {
+            objects.generated_items.insert(owner, keys);
+        }
+    }
+}
+
 /// The layout node that the anonymous cells in the source box `owner` are
 /// copied from.
 fn anonymous_prototype(doc: &Document, owner: usize) -> Node {
@@ -263,7 +335,11 @@ fn anonymous_cell(
     for &entry in &content {
         objects.cell_by_content.insert(entry, index);
     }
-    objects.cells.push(AnonymousCell { owner, content });
+    objects.cells.push(AnonymousCell {
+        owner,
+        content,
+        item: None,
+    });
     objects.cell_nodes.push(node);
     key
 }
@@ -759,6 +835,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
             }
         }
     }
+    generated_items(doc, cascade, &mut objects);
     objects.tables = tables;
     doc.set_anonymous_cells(std::mem::take(&mut objects.cell_nodes));
     doc.table_objects = objects;
@@ -774,11 +851,20 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     }
     for index in 0..doc.table_objects.cells.len() {
         let key = doc.nodes.anonymous_cell_key(index);
-        let owner = doc.table_objects.cells[index].owner;
+        let cell = &doc.table_objects.cells[index];
+        let (owner, item) = (cell.owner, cell.item);
         let facts = crate::layout::box_style_data::recipes::TableFacts::from_owner(
             doc, cascade, key, owner,
         );
-        let recipe = crate::layout::box_style_data::recipes::anonymous_cell(facts);
+        let recipe = match item {
+            Some(pseudo) => crate::layout::box_style_data::recipes::generated_item(
+                facts,
+                pseudo,
+                &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)],
+                &cascade.computed[owner],
+            ),
+            None => crate::layout::box_style_data::recipes::anonymous_cell(facts),
+        };
         doc.box_style_data
             .publish_recipe(BoxKey::AnonymousCell(index), recipe);
     }
@@ -820,6 +906,68 @@ impl Document {
                     Content::After(id) => (id, Some(PseudoElem::After)),
                 }),
         )
+    }
+
+    /// The layout keys of the flex or grid items of the `::before` and the
+    /// `::after` of the container `owner`, where it has them.
+    pub(crate) fn generated_items(&self, owner: usize) -> [Option<usize>; 2] {
+        self.table_objects
+            .generated_items
+            .get(&owner)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Whether the layout key `key` is the flex or grid item of a `::before`
+    /// or an `::after`.
+    pub(crate) fn is_generated_item(&self, key: usize) -> bool {
+        matches!(
+            self.nodes.box_key(key),
+            Some(BoxKey::AnonymousCell(index)) if self.table_objects.cells[index].item.is_some()
+        )
+    }
+
+    /// The flex or grid items of the `::before` and the `::after` of the
+    /// container `owner`, with their layout views.
+    pub(crate) fn generated_item_nodes(
+        &self,
+        owner: usize,
+    ) -> impl Iterator<Item = (usize, &Node)> {
+        self.generated_items(owner)
+            .into_iter()
+            .flatten()
+            .map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The computed values of the `::before` or `::after` whose flex or grid
+    /// item is the layout key `key`, if `key` is one.
+    pub(crate) fn generated_item_values<'a>(
+        &self,
+        key: usize,
+        cascade: &'a CascadeResult,
+    ) -> Option<&'a raikiri_style::ComputedValues> {
+        let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key) else {
+            return None;
+        };
+        let cell = &self.table_objects.cells[index];
+        cascade
+            .pseudo
+            .get(&(
+                raikiri_style::StyleNodeId::new(cell.owner as u64),
+                cell.item?,
+            ))
+            .map(|values| &**values)
+            .filter(|values| values.display != DisplayValue::Contents)
+    }
+
+    /// `children`, the children of `owner` that paint, with the flex or grid
+    /// items of its `::before` and `::after` before and after them.
+    #[doc(hidden)]
+    pub fn with_generated_items(&self, owner: usize, mut children: Vec<usize>) -> Vec<usize> {
+        let [before, after] = self.generated_items(owner);
+        children.splice(0..0, before);
+        children.extend(after);
+        children
     }
 
     /// The layout key of the anonymous cell that wraps the source box `id`,

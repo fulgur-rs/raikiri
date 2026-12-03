@@ -412,7 +412,16 @@ pub(super) fn push_generated(
     text_nowrap: &mut HashMap<u64, bool>,
     images: &mut GeneratedImages,
 ) -> Result<(), IfcError> {
-    if !is_in_flow_generated_text(cascade, element, pseudo) {
+    // The `::before` or `::after` of a flex or grid container is an item,
+    // blockified (CSS Display 3 §2.7): it is the block-level box in the
+    // paragraph of a layout-only item of its own (see
+    // `layout::table::anonymous::generated_items`).
+    let item = doc.nodes[element].display().is_flex_or_grid_container();
+    if !(if item {
+        crate::generated_content::is_generated_item(cascade, element, pseudo)
+    } else {
+        is_in_flow_generated_text(cascade, element, pseudo)
+    }) {
         return Ok(());
     }
     let (cv, text, pieces) = if pseudo == PseudoElem::Marker {
@@ -462,10 +471,14 @@ pub(super) fn push_generated(
     let has_images = pieces
         .iter()
         .any(|piece| matches!(piece, GeneratedPiece::Image(_)));
-    let atomic = pseudo != PseudoElem::Marker && cv.display.is_atomic_inline_level();
+    // A `display: contents` pseudo-element has no box: its contents are
+    // inline content of the anonymous item.
+    let item = item && pseudo != PseudoElem::Marker && cv.display != DisplayValue::Contents;
+    let atomic = !item && pseudo != PseudoElem::Marker && cv.display.is_atomic_inline_level();
     let id = NodeId(generated_node_id(element, pseudo) as u64);
     let inline_level = pseudo == PseudoElem::Marker
-        || (cv.display.is_inline_level() || matches!(cv.display, DisplayValue::Contents));
+        || (!item
+            && (cv.display.is_inline_level() || matches!(cv.display, DisplayValue::Contents)));
     // A writing mode other than its box parent's makes the box an orthogonal
     // flow (CSS Writing Modes 4 §7.3). A `display: contents` element has no
     // box, so the box parent is its own.
@@ -492,10 +505,9 @@ pub(super) fn push_generated(
             if rtl != images.rtl {
                 super::generated_blocks::align_physically(&mut options, rtl);
             }
-            Some(
-                GeneratedBlock::new(id.0, end, cv, (options, indent), orthogonal)
-                    .on_root_axes(images.writing_mode, images.rtl),
-            )
+            let block = GeneratedBlock::new(id.0, end, cv, (options, indent), orthogonal);
+            let block = if item { block.into_item(cv) } else { block };
+            Some(block.on_root_axes(images.writing_mode, images.rtl))
         }
         None => None,
     };

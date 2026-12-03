@@ -346,7 +346,7 @@ fn flex_static_boxes_use_the_positioned_paint_bucket() {
     let flex = document.append_element(Some(document.root_index()), "div", Some("display:flex"));
     let rules = build_rule_tree(&document);
     let cascade = cascade(&document, &rules).expect("cascade Ok");
-    assert_eq!(paint_order_key(&cascade, flex), (2, 0));
+    assert_eq!(computed_paint_order_key(&cascade.computed[flex]), (2, 0));
 }
 
 #[test]

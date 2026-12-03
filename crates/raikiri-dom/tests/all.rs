@@ -67,6 +67,7 @@ mod flex_automatic_minimum_width;
 mod flex_basis_calc;
 mod flex_cross_auto_margin;
 mod flex_cross_overflow;
+mod flex_grid_generated_items;
 mod flex_item_contribution;
 mod flex_keyword_width_intrinsic;
 mod flex_line_stretch_limits;
