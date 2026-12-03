@@ -476,29 +476,6 @@ fn only_rendered_flex_and_grid_containers_have_generated_items() {
 }
 
 #[test]
-fn generated_items_shrink_by_their_content_box() {
-    assert_rows(&[
-        // The shrink factor scales by the content box, not by the padding
-        // around it, so the item gives up 50px and the child 50px.
-        (
-            r#"<style>.f::before{content:"x";width:100px;padding:0 50px}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
-            &[("a", [150.0, 0.0, 50.0, 10.0])],
-            &[("x", [50.0, 8.0])],
-        ),
-        (
-            r#"<style>.f::before{content:"x";flex-basis:100px;padding:0 50px}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
-            &[("a", [150.0, 0.0, 50.0, 10.0])],
-            &[("x", [50.0, 8.0])],
-        ),
-        (
-            r#"<style>.f::before{content:"x";width:150px;padding:0 25px;box-sizing:border-box}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:100px">A</div></div>"#,
-            &[("a", [125.0, 0.0, 75.0, 10.0])],
-            &[("x", [25.0, 8.0])],
-        ),
-    ]);
-}
-
-#[test]
 fn generated_items_keep_overflow_and_aspect_ratio() {
     assert_rows(&[
         // A scroll container's automatic minimum size is zero, so the item
@@ -548,6 +525,23 @@ fn generated_items_keep_overflow_and_aspect_ratio() {
             &[
                 ("f", [0.0, 0.0, 100.0, 30.0]),
                 ("a", [0.0, 20.0, 100.0, 10.0]),
+            ],
+            &[],
+        ),
+        // An authored minimum larger than the transferred size holds.
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;min-height:60px}</style><div id=f class=f style="display:flex"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 60.0]),
+                ("a", [40.0, 0.0, 10.0, 60.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;min-height:50%}</style><div id=f class=f style="display:flex;height:50px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 50.0]),
+                ("a", [40.0, 0.0, 10.0, 50.0]),
             ],
             &[],
         ),
