@@ -3728,8 +3728,9 @@ pub(crate) fn paint_element_border_rounded(
     };
     let rect = (abs_x, abs_y, width, height);
     if !(uniform_width && uniform_style && uniform_color) {
-        // When any side is drawn in dashes or dots, every side keeps its
-        // straight strip, cut to the rounded outer edge.
+        // When a side is drawn in dashes or dots and no inner corner is
+        // rounded, every side keeps its straight strip, cut to the rounded
+        // outer edge.
         if !rounded_border::paint_rounded_border_bands(scene, rect, radii, border, current_color) {
             within_rounded_outer_edge(scene, rect, radii, |scene| {
                 paint_element_border(scene, width, height, abs_x, abs_y, border, current_color);
