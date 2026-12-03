@@ -363,6 +363,24 @@ fn display_contents_generated_content_has_no_box() {
             ],
             &[("A", [0.0, 8.0]), ("xx", [10.0, 8.0])],
         ),
+        // Nor do they make a line of blank content: the block stays empty
+        // and the margins around it collapse through it.
+        (
+            r#"<div id=p style="margin-bottom:20px">P</div><style>.f::before{content:"";display:contents;padding:0 5px}</style><div id=f class=f></div><div id=b style="margin-top:20px">B</div>"#,
+            &[
+                ("f", [0.0, 30.0, 800.0, 0.0]),
+                ("b", [0.0, 30.0, 800.0, 10.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<div id=p style="margin-bottom:20px">P</div><style>.f::before{content:" ";display:contents;margin:0 5px;border-left:3px solid red}</style><div id=f class=f></div><div id=b style="margin-top:20px">B</div>"#,
+            &[
+                ("f", [0.0, 30.0, 800.0, 0.0]),
+                ("b", [0.0, 30.0, 800.0, 10.0]),
+            ],
+            &[],
+        ),
     ]);
 }
 

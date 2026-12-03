@@ -300,8 +300,9 @@ pub(crate) fn is_collapsed_white_space(text: &str, collapse: WhiteSpaceCollapse)
 }
 
 /// Whether the `pseudo` of `element` is an in-flow inline box with no margin,
-/// border or padding whose `content` is only strings that `blank` accepts
-/// under the box's `white-space-collapse`.
+/// border or padding, or a `display: contents` pseudo-element, whose
+/// `content` is only strings that `blank` accepts under the box's
+/// `white-space-collapse`.
 fn is_inline_generated_text_of_blanks(
     cascade: &CascadeResult,
     element: usize,
@@ -319,16 +320,19 @@ fn is_inline_generated_text_of_blanks(
                         matches!(part, ContentComponent::Literal(text)
                             if blank(text, cv.effective_white_space_collapse))
                     })
-                    && cv.padding == Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
-                    && cv.margin == Sides::all(ComputedLengthPercentageOrAuto::Px(0.0))
-                    && [
-                        &cv.border.top,
-                        &cv.border.right,
-                        &cv.border.bottom,
-                        &cv.border.left,
-                    ]
-                    .iter()
-                    .all(|side| side.width().0 == 0.0)
+                    // A `display: contents` pseudo-element has no box, so
+                    // its margins, borders and padding do not apply.
+                    && (cv.display == DisplayValue::Contents
+                        || cv.padding == Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+                            && cv.margin == Sides::all(ComputedLengthPercentageOrAuto::Px(0.0))
+                            && [
+                                &cv.border.top,
+                                &cv.border.right,
+                                &cv.border.bottom,
+                                &cv.border.left,
+                            ]
+                            .iter()
+                            .all(|side| side.width().0 == 0.0))
             })
 }
 

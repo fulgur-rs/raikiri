@@ -74,3 +74,17 @@ fn a_generated_item_fills_the_height_of_its_aspect_ratio() {
         assert_eq!(pixel(&png, x, y + 15), [255, 255, 255], "{container}");
     }
 }
+
+/// A `display: contents` `::after` has no box, so neither its background
+/// nor its border is painted around its text.
+#[test]
+fn display_contents_generated_content_paints_no_box() {
+    let html = "<html><head><style>@page { size: 100px 60px } body { margin: 0 } \
+                .f::after { content: \"xx\"; color: white; display: contents; padding: 10px; \
+                border: 5px solid blue; background: blue }</style></head><body>\
+                <div class=f style=\"height:40px\"></div></body></html>";
+    let png = html_to_png(html.as_bytes()).expect("render");
+    for (x, y) in [(2, 2), (10, 10), (30, 20)] {
+        assert_eq!(pixel(&png, x, y), [255, 255, 255], "({x}, {y})");
+    }
+}

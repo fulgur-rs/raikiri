@@ -562,7 +562,12 @@ impl<'a> LinePaint<'a, '_> {
                 piece_transform *= turn;
                 paint.turn(group, piece, turn);
             }
-            if raikiri_dom::paint_rules::hides_own_box(cv) {
+            // A `display: contents` `::before` or `::after` has no box to
+            // paint (CSS Display 3 §2.5).
+            if raikiri_dom::paint_rules::hides_own_box(cv)
+                || (generated_origin(piece.node).is_some()
+                    && cv.display == raikiri_style::DisplayValue::Contents)
+            {
                 continue;
             }
             crate::walk::paint_inline_box(
