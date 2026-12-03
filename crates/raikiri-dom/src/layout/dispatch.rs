@@ -594,6 +594,11 @@ pub(crate) struct TaffyChildIter<'a> {
     wraps_text_runs: bool,
     current: core::slice::Iter<'a, usize>,
     stack: Vec<core::slice::Iter<'a, usize>>,
+    /// The flex or grid items of the container's own `::before` and
+    /// `::after`, until they are returned.
+    generated: [Option<usize>; 2],
+    /// A child to return after an item of `generated` that comes before it.
+    held: Option<usize>,
 }
 
 impl<'a> TaffyChildIter<'a> {
@@ -617,6 +622,12 @@ impl<'a> TaffyChildIter<'a> {
                 node.layout_children().iter()
             },
             stack: Vec::new(),
+            generated: if hidden {
+                [None, None]
+            } else {
+                doc.generated_items(parent)
+            },
+            held: None,
         }
     }
 
@@ -791,6 +802,42 @@ impl Iterator for TaffyChildIter<'_> {
     /// The arena index of the child.
     type Item = usize;
     fn next(&mut self) -> Option<Self::Item> {
+        let doc = self.doc;
+        let child = match self.held.take() {
+            Some(child) => Some(child),
+            None => self.next_child(),
+        };
+        // The items of `::before` and `::after` take their places among the
+        // other items by `order`, which sorts those already: the `::before`
+        // item comes before the items of the same `order`, the `::after`
+        // item after them (CSS Display 3 §3, CSS Flexbox 1 §5.4).
+        let order = child
+            .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
+            .map(|child| doc.nodes[child].order);
+        for (slot, precedes) in [
+            (
+                0,
+                (|item: i32, other: i32| other >= item) as fn(i32, i32) -> bool,
+            ),
+            (1, |item: i32, other: i32| other > item),
+        ] {
+            if let Some(item) = self.generated[slot]
+                && (child.is_none()
+                    || order.is_some_and(|other| precedes(doc.nodes[item].order, other)))
+            {
+                self.generated[slot] = None;
+                self.held = child;
+                return Some(item);
+            }
+        }
+        child
+    }
+}
+
+impl TaffyChildIter<'_> {
+    /// The next child, before the items of `::before` and `::after` are put
+    /// among them.
+    fn next_child(&mut self) -> Option<usize> {
         let doc = self.doc;
         loop {
             let Some(&child) = self.current.next() else {

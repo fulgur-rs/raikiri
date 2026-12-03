@@ -1257,9 +1257,14 @@ fn laid_out_in_lines(
     node_id: usize,
     pseudo: raikiri_style::PseudoElem,
 ) -> bool {
-    document.get_node(node_id).is_some_and(|node| {
-        node.is_ifc_root() || document.anonymous_table_pseudo_is_projected(node_id, pseudo)
-    }) && raikiri_dom::generated_content::is_in_flow_generated_text(cascade, node_id, pseudo)
+    // A pseudo-element that an anonymous table cell or a flex or grid item
+    // holds is laid out there, a floated one of a flex or grid container
+    // included.
+    document.anonymous_table_pseudo_is_projected(node_id, pseudo)
+        || (document
+            .get_node(node_id)
+            .is_some_and(|node| node.is_ifc_root())
+            && raikiri_dom::generated_content::is_in_flow_generated_text(cascade, node_id, pseudo))
 }
 
 fn generated_pseudo_text_advance(

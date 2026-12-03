@@ -209,7 +209,12 @@ pub(super) fn first_item_is_unbreakable(
         .iter()
         .min_by_key(|row| row.start)
         .is_some_and(|row| {
-            avoids_page_break_inside(cascade.computed[row.item].break_inside)
+            // The item of a `::before` or `::after` has no computed style of
+            // its own, and avoids no break.
+            cascade
+                .computed
+                .get(row.item)
+                .is_some_and(|cv| avoids_page_break_inside(cv.break_inside))
                 || is_monolithic_for_pagination_with_transposed_axes(
                     document, cascade, row.item, false,
                 )

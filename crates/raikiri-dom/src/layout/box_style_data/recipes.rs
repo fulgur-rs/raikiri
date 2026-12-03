@@ -6,9 +6,21 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RecipeKind {
-    InitialContainingBlock { width: f32, height: f32 },
-    AnonymousTable { owner: usize },
-    AnonymousCell { owner: usize },
+    InitialContainingBlock {
+        width: f32,
+        height: f32,
+    },
+    AnonymousTable {
+        owner: usize,
+    },
+    AnonymousCell {
+        owner: usize,
+    },
+    /// The flex or grid item of the `::before` or `::after` of `owner`.
+    GeneratedItem {
+        owner: usize,
+        pseudo: raikiri_style::PseudoElem,
+    },
     Contents,
     Spanner,
     NeutralSource,
@@ -150,6 +162,107 @@ pub(crate) fn anonymous_cell(facts: TableFacts) -> Recipe {
     )
 }
 
+/// The flex or grid item of the `pseudo` of `facts.owner`: a block with the
+/// properties that place an item, the margins and the border-box sizes (see
+/// [`item_sizes`]), from the pseudo-element's style `cv`. Its other
+/// properties go to the block-level box in its paragraph, which fills it.
+pub(crate) fn generated_item(
+    facts: TableFacts,
+    pseudo: raikiri_style::PseudoElem,
+    cv: &ComputedValues,
+) -> Recipe {
+    let mut values = values(facts.box_facts, DisplayValue::Block);
+    copy_item_properties(&mut values, cv);
+    Recipe {
+        kind: RecipeKind::GeneratedItem {
+            owner: facts.owner,
+            pseudo,
+        },
+        values: Arc::new(values),
+        metadata: facts.box_facts.metadata,
+    }
+}
+
+/// Copy the properties that place a flex or grid item in its container.
+fn copy_item_properties(values: &mut ComputedValues, cv: &ComputedValues) {
+    values.order = cv.order;
+    values.flex_grow = cv.flex_grow;
+    values.flex_shrink = cv.flex_shrink;
+    values.flex_basis = cv.flex_basis.clone();
+    values.align_self = cv.align_self;
+    values.justify_self = cv.justify_self;
+    values.grid_row_start = cv.grid_row_start.clone();
+    values.grid_row_end = cv.grid_row_end.clone();
+    values.grid_column_start = cv.grid_column_start.clone();
+    values.grid_column_end = cv.grid_column_end.clone();
+    values.margin = cv.margin.clone();
+    values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
+    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(cv);
+    let neutral = neutral_initial_values();
+    values.width = width.unwrap_or(neutral.width);
+    values.min_width = min_width.unwrap_or(neutral.min_width);
+    values.max_width = max_width.unwrap_or(neutral.max_width);
+    values.height = height.unwrap_or(neutral.height);
+    values.min_height = min_height.unwrap_or(neutral.min_height);
+    values.max_height = max_height.unwrap_or(neutral.max_height);
+}
+
+/// The border-box sizes of the box styled by `cv`, for the item that stands
+/// for it, as `[width, min-width, max-width, height, min-height,
+/// max-height]`: each one that has a border-box value here, which the item
+/// takes in place of the box. A length, a percentage, or `auto`, with
+/// padding of lengths, has one; a size the box keeps resolves against the
+/// item instead of the container.
+pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
+    use raikiri_style::ComputedLengthPercentageOrCalc as P;
+    let padding = |sides: [&P; 2]| {
+        sides.iter().try_fold(0.0, |sum, side| match side {
+            P::Px(px) => Some(sum + px),
+            _ => None,
+        })
+    };
+    let border = &cv.border;
+    let edges = [
+        padding([&cv.padding.left, &cv.padding.right])
+            .map(|px| px + border.left.width().px() + border.right.width().px()),
+        padding([&cv.padding.top, &cv.padding.bottom])
+            .map(|px| px + border.top.width().px() + border.bottom.width().px()),
+    ];
+    let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
+    let size = |value: &L, edges: Option<f32>| {
+        let edges = if border_box { 0.0 } else { edges? };
+        match value {
+            L::Auto => Some(L::Auto),
+            L::Px(px) => Some(L::Px(px + edges)),
+            L::Percent(percent) if edges == 0.0 => Some(L::Percent(*percent)),
+            L::Percent(percent) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
+                percent: *percent,
+                px: edges,
+            })),
+            L::Calc(calc) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
+                percent: calc.percent,
+                px: calc.px + edges,
+            })),
+            _ => None,
+        }
+    };
+    [
+        size(&cv.width, edges[0]),
+        size(&cv.min_width, edges[0]),
+        size(&cv.max_width, edges[0]),
+        size(&cv.height, edges[1]),
+        size(&cv.min_height, edges[1]),
+        size(&cv.max_height, edges[1]),
+    ]
+}
+
+/// Whether `values` hold the item properties of `cv`.
+fn same_item_properties(values: &ComputedValues, cv: &ComputedValues) -> bool {
+    let mut copy = values.clone();
+    copy_item_properties(&mut copy, cv);
+    copy == *values
+}
+
 pub(crate) fn contents(facts: BoxFacts) -> Recipe {
     Recipe {
         kind: RecipeKind::Contents,
@@ -194,6 +307,8 @@ pub(crate) fn refresh(
     let super::LayoutBase::Synthetic(values) = &record.base else {
         panic!("recipe input belongs to a synthetic base")
     };
+    // The pseudo-element style a generated item is made from.
+    let mut item_values = None;
     let (kind, facts, table_facts) = match old_kind {
         RecipeKind::InitialContainingBlock { .. } => {
             assert_eq!(key, BoxKey::InitialContainingBlock);
@@ -234,6 +349,20 @@ pub(crate) fn refresh(
                 facts.box_facts,
                 Some(facts),
             )
+        }
+        RecipeKind::GeneratedItem { owner, pseudo } => {
+            let BoxKey::AnonymousCell(_) = key else {
+                panic!("generated item identity")
+            };
+            let facts = TableFacts::from_owner(document, cascade, index, owner);
+            // A pseudo-element that is gone leaves the item until the
+            // layout-only boxes are built again.
+            item_values = Some(
+                cascade
+                    .pseudo
+                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+            );
+            (old_kind, facts.box_facts, Some(facts))
         }
         RecipeKind::Contents | RecipeKind::Spanner => {
             let BoxKey::Source(source) = key else {
@@ -298,6 +427,7 @@ pub(crate) fn refresh(
         _ => true,
     };
     if old_kind == kind
+        && item_values.is_none_or(|cv| same_item_properties(values, cv))
         && values.direction == direction
         && same_table
         && same_dimensions
@@ -314,6 +444,9 @@ pub(crate) fn refresh(
         }
         RecipeKind::AnonymousTable { .. } => anonymous_table(table_facts.unwrap()),
         RecipeKind::AnonymousCell { .. } => anonymous_cell(table_facts.unwrap()),
+        RecipeKind::GeneratedItem { pseudo, .. } => {
+            generated_item(table_facts.unwrap(), pseudo, item_values.unwrap())
+        }
         RecipeKind::Contents => contents(facts),
         RecipeKind::Spanner => spanner(facts),
         RecipeKind::NeutralSource => neutral_source(facts),

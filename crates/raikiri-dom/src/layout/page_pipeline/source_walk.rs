@@ -442,8 +442,9 @@ impl<'a> SourceWalk<'a> {
         })
     }
 
-    /// Enter the paragraphs a node is the root of: the node itself, and the
-    /// anonymous table cells it owns.
+    /// Enter the paragraphs a node is the root of: the node itself, the
+    /// anonymous table cells it owns, and the items of its `::before` and
+    /// `::after` when it is a flex or grid container.
     fn enter_paragraph_roots(
         &mut self,
         placed: &PlacedBox<'_>,
@@ -454,7 +455,8 @@ impl<'a> SourceWalk<'a> {
         let document = self.document;
         let roots = std::iter::once((placed.id, placed.node))
             .filter(|(_, node)| node.is_ifc_root())
-            .chain(document.anonymous_table_cells(placed.id));
+            .chain(document.anonymous_table_cells(placed.id))
+            .chain(document.generated_item_nodes(placed.id));
         for (root_id, root_node) in roots {
             let column = self.paragraph_column(root_node, visit);
             let root_layout = root_node.layout;
