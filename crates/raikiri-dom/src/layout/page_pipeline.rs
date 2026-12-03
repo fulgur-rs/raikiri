@@ -9519,7 +9519,8 @@ fn leading_holder_with(
         // before it.
         let starts_row = through_rows && starts_single_row(document, cascade, ancestor, box_child)
             || through_first_lines
-                && starts_first_flex_line(document, cascade, body_id, ancestor, box_child);
+                && starts_first_flex_line(document, cascade, body_id, ancestor, box_child)
+                && starts_at_content_top(document, ancestor, box_child);
         if renders_before(document, ancestor, child) && !starts_row {
             break;
         }
@@ -9583,14 +9584,19 @@ fn starts_single_row(
         DisplayValue::Grid => node.grid_column_count > 1,
         _ => false,
     };
-    let layout = &node.layout;
     row && matches!(
         node.position(),
         PositionValue::Static | PositionValue::Relative
     ) && !node.used_writing_mode.is_vertical()
         && document.layout_parent_of(item) == Some(container)
-        && (document.nodes[item].layout.location.y - layout.border.top - layout.padding.top).abs()
-            <= 0.01
+        && starts_at_content_top(document, container, item)
+}
+
+/// Whether the border box of `item`, a child of `container`, starts at the
+/// top of the content box of `container`.
+fn starts_at_content_top(document: &Document, container: usize, item: usize) -> bool {
+    let layout = &document.nodes[container].layout;
+    (document.nodes[item].layout.location.y - layout.border.top - layout.padding.top).abs() <= 0.01
 }
 
 /// Whether `item` is an item of the row flex container `container` on its
