@@ -801,6 +801,19 @@ fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
             2,
             &two_pages[..],
         ),
+        // Deeper inside, past a wrapper with no margin of its own.
+        (
+            "<div style='margin-left:10px'><div><div style='margin-left:-8px'>\
+             <div style='height:120px;background:green'></div></div></div></div>",
+            1,
+            &[(2, 40), (62, 100)][..],
+        ),
+        (
+            "<div style='margin-left:10px'><div><div style='margin-left:-8px'>\
+             <div style='height:400px;background:green'></div></div></div></div>",
+            2,
+            &two_pages[..],
+        ),
     ] {
         let html = format!(
             "<!doctype html><style>@page{{size:180px 160px;margin:0}}body{{margin:0}}\

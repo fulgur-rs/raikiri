@@ -242,6 +242,17 @@ pub(super) fn rendered_elements<'a>(
         .filter(|&child| is_rendered_element(tree, child))
 }
 
+/// How far the boxes in the flow of `node`, at any depth, reach left of it,
+/// as a distance at or below zero: a negative margin moves a box there. The
+/// clip of a piece of a wrapper reaches back to them, as they show past its
+/// edge (Chromium).
+pub(super) fn reach_before(tree: &LayoutSession<'_>, node: usize) -> f32 {
+    rendered_elements(tree, node)
+        .filter(|&child| !is_absolute_box(&tree.nodes[child]))
+        .map(|child| tree.nodes[child].layout.location.x + reach_before(tree, child))
+        .fold(0.0, f32::min)
+}
+
 /// Whether `child` is an element in the document that renders a box.
 fn is_rendered_element(tree: &LayoutSession<'_>, child: usize) -> bool {
     let node = layout_node(tree, child);
@@ -1577,20 +1588,6 @@ enum WrappedBlockChild {
 }
 
 impl WrappedBlockTree {
-    /// How far the boxes of the wrapper reach left of it, as a distance at or
-    /// below zero: a negative margin of a box inside moves it there.
-    fn reach_before(&self, tree: &LayoutSession<'_>) -> f32 {
-        self.children
-            .iter()
-            .map(|child| match child {
-                WrappedBlockChild::Leaf(leaf) => tree.nodes[*leaf].layout.location.x,
-                WrappedBlockChild::Wrapper(wrapper) => {
-                    tree.nodes[wrapper.node].layout.location.x + wrapper.reach_before(tree)
-                }
-            })
-            .fold(0.0, f32::min)
-    }
-
     fn leaf_ids(&self) -> Vec<usize> {
         let mut leaves = Vec::with_capacity(self.leaf_count);
         self.append_leaf_ids(&mut leaves);
@@ -3120,6 +3117,7 @@ fn push_wrapped_wrapper(
     let mut layout = tree.nodes[wrapper].layout;
     let x = layout.location.x;
     let size = layout.size;
+    let reach = (x + reach_before(tree, wrapper)).min(0.0);
     layout.location = Point {
         x: x + context.column_offset_x(first.column) - context.column_offset_x(parent_first.column),
         y: first.top - parent_first.top,
@@ -3147,14 +3145,14 @@ fn push_wrapped_wrapper(
                 width: size.width,
                 height: piece.height,
             },
-            // The clip reaches from the column start, or from the wrapper
-            // where a negative margin moves it before that, to the column
-            // end, or to the wrapper end past that.
+            // The clip reaches from the column start, or from the wrapper or
+            // a box in it where a negative margin moves them before that, to
+            // the column end, or to the wrapper end past that.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: x_offset + x.min(0.0),
+                    x: x_offset + reach,
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width) - x.min(0.0),
+                    width: (x + size.width).max(context.column_width) - reach,
                     height: column_height,
                 }
                 .into(),
@@ -4414,8 +4412,8 @@ pub(super) fn layout(
                 (layout.border.left + overflows[order].left).min(0.0),
                 layout.border.left + overflows[order].right,
             )
-        } else if let Some(wrapped_tree) = &wrapped[order] {
-            (wrapped_tree.reach_before(tree), 0.0)
+        } else if wrapped[order].is_some() {
+            (reach_before(tree, child), 0.0)
         } else {
             (0.0, 0.0)
         };
