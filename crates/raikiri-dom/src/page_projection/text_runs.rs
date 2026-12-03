@@ -1915,7 +1915,7 @@ impl Document {
 
     /// The ids of the `::before` and `::after` pseudo-elements whose content
     /// is on the lines of one page: their text, their images and their
-    /// inline boxes, and the paragraphs they establish. It reads the lines
+    /// inline boxes. It reads the lines
     /// [`Document::page_text_runs`] places on the page without positioning
     /// their glyphs.
     pub(crate) fn page_generated_sources(
@@ -1950,9 +1950,6 @@ impl Document {
             };
             for &index in indices.into_iter().flatten().filter(shown) {
                 let root = &projection.text_roots[index];
-                if let Some(pseudo) = before_or_after(root.node) {
-                    sources.insert(pseudo);
-                }
                 let (Some(positioned), Some(selection)) = (
                     projection.text_index.view(self, cascade, root),
                     projection.text_index.lines(position, index),
