@@ -155,6 +155,17 @@ fn generated_content_before_the_first_assignment_keeps_start_from_picking_it() {
             inside_box.to_string(),
             "V:A1",
         ),
+        // The first letter of the box comes from its `::before`.
+        (
+            ".c::before{content:'x'}.c::first-letter{color:red}".to_string(),
+            inside_box.to_string(),
+            "V:",
+        ),
+        (
+            ".c::before{content:'x';display:block}.c::first-letter{color:red}".to_string(),
+            inside_box.to_string(),
+            "V:",
+        ),
         // Controls: nothing generated, or generated content that is not rendered.
         (String::new(), format!("{wrapper}{tail}"), "V:A1"),
         (

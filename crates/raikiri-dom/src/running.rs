@@ -157,7 +157,7 @@ impl RunningIndex {
                 NodeData::Text(text) => !text.text_content.as_str().trim().is_empty(),
                 _ => true,
             })
-            .map(|record| (rendered_key(record.node()), (0, 0)))
+            .map(|record| (record.node(), (0, 0)))
             .collect();
         Self::from_rendered_pages(document, cascade, &rendered_pages)
     }
@@ -328,19 +328,6 @@ impl Pool {
             // to `first`.
             _ => on_page.next().map(|placement| placement.node).or(entry),
         }
-    }
-}
-
-/// The key under which the pages of rendered content are recorded: the node
-/// itself, except that everything the `::before` of an element renders (its
-/// text, each image) is recorded under the id of that `::before`, and the same
-/// for its `::after`, so that [`preorder`] can place it.
-fn rendered_key(node: usize) -> usize {
-    match generated_origin(node) {
-        Some((owner, pseudo @ (PseudoElem::Before | PseudoElem::After))) => {
-            generated_node_id(owner, pseudo)
-        }
-        _ => node,
     }
 }
 

@@ -1935,8 +1935,20 @@ impl Document {
         let mut sources = HashSet::new();
         let projection = &self.page_projection;
         for &position in projection.text_index.positions(page_index) {
+            let page = &projection.pages[position];
             let indices = projection.text_roots_by_page.get(position);
-            for &index in indices.into_iter().flatten() {
+            // A paragraph of a repeated table header that this page does not
+            // show has no lines here, as in `page_text_runs`.
+            let shown = |index: &&usize| {
+                let source = text_source(self, projection.text_roots[**index].node);
+                !matches!(
+                    self.table_objects
+                        .headers
+                        .shift(source, page.content_origin_y),
+                    Some(None)
+                )
+            };
+            for &index in indices.into_iter().flatten().filter(shown) {
                 let root = &projection.text_roots[index];
                 if let Some(pseudo) = before_or_after(root.node) {
                     sources.insert(pseudo);

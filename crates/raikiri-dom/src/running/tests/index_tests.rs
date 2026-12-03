@@ -12,6 +12,9 @@ fn literal_index(
     // Positions before this one lie inside a `display: none` subtree.
     let mut hidden_until = 0;
     for (position, &(node, subtree_end)) in order.iter().enumerate() {
+        if crate::generated_content::generated_origin(node).is_some() {
+            continue;
+        }
         let computed = &cascade.computed[node];
         let in_hidden_subtree = position < hidden_until;
         if computed.display == DisplayValue::None {
