@@ -1840,6 +1840,17 @@ fn pseudo_turn(
     Some(super::paint_transform::box_transform(cv, rect))
 }
 
+/// The id of the `::before` or `::after` that the generated node `node`
+/// belongs to, or `None` for any other node.
+fn before_or_after(node: usize) -> Option<usize> {
+    match generated_origin(node)? {
+        (owner, pseudo @ (PseudoElem::Before | PseudoElem::After)) => {
+            Some(crate::generated_content::generated_node_id(owner, pseudo))
+        }
+        _ => None,
+    }
+}
+
 /// The node whose table-header repeat moves the runs of text root `node`.
 pub(super) fn text_source(document: &Document, node: usize) -> usize {
     generated_origin(node).map_or_else(|| document.ifc_source_owner(node), |(owner, _)| owner)
@@ -1900,6 +1911,50 @@ impl Document {
             }
         }
         runs
+    }
+
+    /// The ids of the `::before` and `::after` pseudo-elements whose content
+    /// is on the lines of one page: their text, their images and their
+    /// inline boxes, and the paragraphs they establish. It reads the lines
+    /// [`Document::page_text_runs`] places on the page without positioning
+    /// their glyphs.
+    pub(crate) fn page_generated_sources(
+        &self,
+        cascade: &CascadeResult,
+        page_index: u32,
+    ) -> HashSet<usize> {
+        fn collect(line: &shodo::Line, out: &mut HashSet<usize>) {
+            let boxes = line.fragments().filter_map(|fragment| match fragment {
+                shodo::Fragment::Atomic(atomic) => Some(atomic.node.0 as usize),
+                shodo::Fragment::InlineBox(inline) => Some(inline.node.0 as usize),
+                _ => None,
+            });
+            let text = crate::layout::ifc::text_lines::glyph_owners(line);
+            out.extend(boxes.chain(text).filter_map(before_or_after));
+        }
+        let mut sources = HashSet::new();
+        let projection = &self.page_projection;
+        for &position in projection.text_index.positions(page_index) {
+            let indices = projection.text_roots_by_page.get(position);
+            for &index in indices.into_iter().flatten() {
+                let root = &projection.text_roots[index];
+                if let Some(pseudo) = before_or_after(root.node) {
+                    sources.insert(pseudo);
+                }
+                let (Some(positioned), Some(selection)) = (
+                    projection.text_index.view(self, cascade, root),
+                    projection.text_index.lines(position, index),
+                ) else {
+                    continue;
+                };
+                for line in selection.indices(&positioned) {
+                    if let Some(line) = positioned.line_at(line) {
+                        collect(line.line, &mut sources);
+                    }
+                }
+            }
+        }
+        sources
     }
 
     /// The paragraphs whose runs [`Document::page_text_runs`] leaves out, each

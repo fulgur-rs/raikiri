@@ -8,7 +8,7 @@ fn literal_index(
     rendered_pages: &HashMap<usize, (u32, u32)>,
 ) -> RunningIndex {
     let mut index = RunningIndex::default();
-    let order = preorder(document);
+    let order = preorder(document, rendered_pages);
     // Positions before this one lie inside a `display: none` subtree.
     let mut hidden_until = 0;
     for (position, &(node, subtree_end)) in order.iter().enumerate() {
@@ -184,7 +184,7 @@ fn arbitrary_nested_trees_and_nonmonotonic_pages_match_literal_builder() {
         let cascade =
             raikiri_style::cascade(&document, &raikiri_style::build_rule_tree(&document)).unwrap();
         let mut rendered = HashMap::new();
-        for (id, _) in preorder(&document) {
+        for (id, _) in preorder(&document, &HashMap::new()) {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             if case % 10 != 0 && random & 3 != 0 {
                 let first = (random >> 32) % 10;
