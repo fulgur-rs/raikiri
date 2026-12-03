@@ -118,9 +118,9 @@ fn serialize_length_or_auto_formats_relative_calc_terms_in_canonical_order() {
 #[test]
 fn serialize_value_covers_simple_length_variants() {
     assert_eq!(
-        serialize_value(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(10.0)
-        ))),
+        serialize_value(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(10.0)).into()
+        )),
         Some("10px".to_owned())
     );
     assert_eq!(
@@ -250,34 +250,34 @@ fn serialize_value_excludes_width_height_min_max_variants() {
 fn serialize_value_collapses_sides_by_css_box_model_rules() {
     assert_eq!(
         serialize_value(&PropertyValue::Padding(Box::new(Sides::all(
-            LengthPercentageOrCalc::Length(Length::Px(10.0))
+            LengthPercentageOrCalc::Length(Length::Px(10.0)).into()
         )))),
         Some("10px".to_owned())
     );
     assert_eq!(
         serialize_value(&PropertyValue::Padding(Box::new(Sides {
-            top: LengthPercentageOrCalc::Length(Length::Px(1.0)),
-            right: LengthPercentageOrCalc::Length(Length::Px(2.0)),
-            bottom: LengthPercentageOrCalc::Length(Length::Px(1.0)),
-            left: LengthPercentageOrCalc::Length(Length::Px(2.0)),
+            top: LengthPercentageOrCalc::Length(Length::Px(1.0)).into(),
+            right: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
+            bottom: LengthPercentageOrCalc::Length(Length::Px(1.0)).into(),
+            left: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
         }))),
         Some("1px 2px".to_owned())
     );
     assert_eq!(
         serialize_value(&PropertyValue::Padding(Box::new(Sides {
-            top: LengthPercentageOrCalc::Length(Length::Px(1.0)),
-            right: LengthPercentageOrCalc::Length(Length::Px(2.0)),
-            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)),
-            left: LengthPercentageOrCalc::Length(Length::Px(2.0)),
+            top: LengthPercentageOrCalc::Length(Length::Px(1.0)).into(),
+            right: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
+            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)).into(),
+            left: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
         }))),
         Some("1px 2px 3px".to_owned())
     );
     assert_eq!(
         serialize_value(&PropertyValue::Padding(Box::new(Sides {
-            top: LengthPercentageOrCalc::Length(Length::Px(1.0)),
-            right: LengthPercentageOrCalc::Length(Length::Px(2.0)),
-            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)),
-            left: LengthPercentageOrCalc::Length(Length::Px(4.0)),
+            top: LengthPercentageOrCalc::Length(Length::Px(1.0)).into(),
+            right: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
+            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)).into(),
+            left: LengthPercentageOrCalc::Length(Length::Px(4.0)).into(),
         }))),
         Some("1px 2px 3px 4px".to_owned())
     );
@@ -287,15 +287,15 @@ fn serialize_value_collapses_sides_by_css_box_model_rules() {
 fn serialize_value_collapses_start_end_pairs() {
     assert_eq!(
         serialize_value(&PropertyValue::PaddingInline(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(5.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(5.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(5.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(5.0)).into(),
         })),
         Some("5px".to_owned())
     );
     assert_eq!(
         serialize_value(&PropertyValue::PaddingInline(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(5.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(10.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(5.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(10.0)).into(),
         })),
         Some("5px 10px".to_owned())
     );
@@ -1034,4 +1034,24 @@ fn svg_presentation_values_serialize_to_their_validated_text() {
         let value = parse_value(property, &mut parser).expect(source);
         assert_eq!(serialize_value(&value).as_deref(), Some(expected));
     }
+}
+
+#[test]
+fn serialize_value_writes_comparison_paddings() {
+    let mut input = cssparser::ParserInput::new("max(3px, 5%)");
+    let math = crate::property::LengthMath::parse(&mut cssparser::Parser::new(&mut input))
+        .expect("a comparison");
+    let side = PaddingValue::Math(math);
+    assert_eq!(
+        serialize_value(&PropertyValue::PaddingLeft(side.clone())).as_deref(),
+        Some("max(3px, 5%)")
+    );
+    assert_eq!(
+        serialize_value(&PropertyValue::Padding(Box::new(Sides::all(side.clone())))).as_deref(),
+        Some("max(3px, 5%)")
+    );
+    assert_eq!(
+        serialize_value(&PropertyValue::PaddingInline(StartEnd::both(side))).as_deref(),
+        Some("max(3px, 5%)")
+    );
 }

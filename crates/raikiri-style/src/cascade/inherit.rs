@@ -2861,11 +2861,17 @@ fn box_defaulting_value(
             LengthOrAuto::Length(Length::Px(0.0))
         }
     };
-    let padding = |parent: ComputedLengthPercentageOrCalc| {
-        if inherit {
-            crate::resolve::lift_length_percentage_or_calc(parent)
-        } else {
-            LengthPercentageOrCalc::Length(Length::Px(0.0))
+    let padding = |parent: &crate::resolve::ComputedPadding| -> crate::property::PaddingValue {
+        if !inherit {
+            return LengthPercentageOrCalc::Length(Length::Px(0.0)).into();
+        }
+        match parent {
+            crate::resolve::ComputedPadding::Linear(value) => {
+                crate::resolve::lift_length_percentage_or_calc(*value).into()
+            }
+            crate::resolve::ComputedPadding::Math(value) => crate::property::PaddingValue::Math(
+                crate::property::LengthMath::from_computed(value),
+            ),
         }
     };
     let size_or_offset = |parent: ComputedLengthPercentageOrAuto| {
@@ -2885,12 +2891,12 @@ fn box_defaulting_value(
             PropertyValue::MarginBottom(margin(inherited.margin.bottom.clone()))
         }
         PropertyKey::MarginLeft => PropertyValue::MarginLeft(margin(inherited.margin.left.clone())),
-        PropertyKey::PaddingTop => PropertyValue::PaddingTop(padding(inherited.padding.top)),
-        PropertyKey::PaddingRight => PropertyValue::PaddingRight(padding(inherited.padding.right)),
+        PropertyKey::PaddingTop => PropertyValue::PaddingTop(padding(&inherited.padding.top)),
+        PropertyKey::PaddingRight => PropertyValue::PaddingRight(padding(&inherited.padding.right)),
         PropertyKey::PaddingBottom => {
-            PropertyValue::PaddingBottom(padding(inherited.padding.bottom))
+            PropertyValue::PaddingBottom(padding(&inherited.padding.bottom))
         }
-        PropertyKey::PaddingLeft => PropertyValue::PaddingLeft(padding(inherited.padding.left)),
+        PropertyKey::PaddingLeft => PropertyValue::PaddingLeft(padding(&inherited.padding.left)),
         PropertyKey::Top => PropertyValue::Top(size_or_offset(inherited.top.clone())),
         PropertyKey::Right => PropertyValue::Right(size_or_offset(inherited.right.clone())),
         PropertyKey::Bottom => PropertyValue::Bottom(size_or_offset(inherited.bottom.clone())),

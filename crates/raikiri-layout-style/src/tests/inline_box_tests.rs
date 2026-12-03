@@ -15,10 +15,10 @@ fn inline_box_normalization_uses_source_axes_before_query_projection() {
     cv.margin.right = L::Px(2.0);
     cv.margin.bottom = L::Px(3.0);
     cv.margin.left = L::Px(4.0);
-    cv.padding.top = P::Px(1.0);
-    cv.padding.right = P::Px(2.0);
-    cv.padding.bottom = P::Px(3.0);
-    cv.padding.left = P::Px(4.0);
+    cv.padding.top = P::Px(1.0).into();
+    cv.padding.right = P::Px(2.0).into();
+    cv.padding.bottom = P::Px(3.0).into();
+    cv.padding.left = P::Px(4.0).into();
     let mut border = raikiri_style::SpecifiedValues::initial().border.left;
     border.width = Length::Px(5.0);
     border.style = BorderStyle::Solid;

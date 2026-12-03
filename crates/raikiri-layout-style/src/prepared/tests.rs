@@ -17,10 +17,10 @@ fn scalar_fixture() -> ComputedValues {
     c.margin.right = L::Calc(expression(8.0));
     c.margin.bottom = L::Calc(expression(9.0));
     c.margin.left = L::Calc(expression(10.0));
-    c.padding.top = P::Calc(expression(11.0));
-    c.padding.right = P::Calc(expression(12.0));
-    c.padding.bottom = P::Calc(expression(13.0));
-    c.padding.left = P::Calc(expression(14.0));
+    c.padding.top = P::Calc(expression(11.0)).into();
+    c.padding.right = P::Calc(expression(12.0)).into();
+    c.padding.bottom = P::Calc(expression(13.0)).into();
+    c.padding.left = P::Calc(expression(14.0)).into();
     c.top = L::Calc(expression(15.0));
     c.right = L::Calc(expression(16.0));
     c.bottom = L::Calc(expression(17.0));

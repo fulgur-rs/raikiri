@@ -149,10 +149,10 @@ fn cellpadding_uses_the_nearest_html_table_and_preserves_author_padding() {
         let result = cascade(&doc, &build_rule_tree(&doc)).unwrap();
         let cv = &result.computed[cell];
         for side in [
-            cv.padding.top,
-            cv.padding.right,
-            cv.padding.bottom,
-            cv.padding.left,
+            cv.padding.top.clone(),
+            cv.padding.right.clone(),
+            cv.padding.bottom.clone(),
+            cv.padding.left.clone(),
         ] {
             assert_eq!(side, Padding::Px(expected).into(), "{attribute:?}");
         }

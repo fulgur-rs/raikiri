@@ -128,10 +128,22 @@ fn var_in_padding_inline_shorthand_preserves_later_longhand_cascade() {
         "div",
         Some("--space: 10px; padding-inline: var(--space); padding-left: 20px"),
     );
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(20.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(20.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
@@ -144,10 +156,22 @@ fn var_in_padding_block_shorthand_preserves_later_longhand_cascade() {
         "div",
         Some("--space: 10px; padding-block: var(--space); padding-top: 20px"),
     );
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(20.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(20.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
@@ -165,7 +189,10 @@ fn var_in_padding_inline_start_longhand_preserves_cascade() {
         "div",
         Some("--space: 7px; padding-inline-start: var(--space)"),
     );
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(7.0));
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(7.0).into()
+    );
 }
 
 #[test]
@@ -1554,8 +1581,14 @@ fn important_var_in_logical_shorthand_resolves() {
         "p",
         None,
     );
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(3.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(3.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(3.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(3.0).into()
+    );
 }
 
 #[test]
@@ -1595,8 +1628,14 @@ fn var_after_another_component_keeps_the_separator() {
     assert_eq!(cv.margin.left, ComputedLengthPercentageOrAuto::Px(2.0));
 
     let cv = cascade_doc("", "p", Some("--gap: 5px; padding: 0 var(--gap) 3px"));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(3.0));
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(3.0).into()
+    );
 }
 
 #[test]
@@ -2175,7 +2214,7 @@ fn shorthand_cache_keeps_sources_and_properties_separate() {
             "padding",
             "var(--a)",
             PropertyKey::PaddingRight,
-            PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(4.0))),
+            PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(4.0)).into()),
         ),
         (
             "margin",
@@ -3127,15 +3166,15 @@ fn mixed_calc_margin_and_padding_keep_the_percentage_until_used_time() {
         "div",
         Some("font-size: 20px; padding: calc(1em - 30px) calc(10% + 2em)"),
     );
-    assert_eq!(cv.padding.top, Lpc::Px(0.0));
-    assert_eq!(cv.padding.right, Lpc::Calc(calc(10.0, 40.0)));
+    assert_eq!(cv.padding.top, Lpc::Px(0.0).into());
+    assert_eq!(cv.padding.right, Lpc::Calc(calc(10.0, 40.0)).into());
 
     let cv = cascade_doc(
         "",
         "div",
         Some("--p: 4px; padding-top: calc(var(--p) * 2 + 5%)"),
     );
-    assert_eq!(cv.padding.top, Lpc::Calc(calc(5.0, 8.0)));
+    assert_eq!(cv.padding.top, Lpc::Calc(calc(5.0, 8.0)).into());
 
     let cv = cascade_doc("", "div", Some("border-image-width: calc(10% + 1px) 2"));
     assert_eq!(

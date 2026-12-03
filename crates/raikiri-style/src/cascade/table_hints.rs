@@ -58,10 +58,10 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
                         .and_then(parse_non_negative_integer)
                 }) {
                     let px = LengthPercentageOrCalc::Length(Length::Px(padding as f32));
-                    push(PropertyValue::PaddingTop(px))?;
-                    push(PropertyValue::PaddingRight(px))?;
-                    push(PropertyValue::PaddingBottom(px))?;
-                    push(PropertyValue::PaddingLeft(px))?;
+                    push(PropertyValue::PaddingTop(px.into()))?;
+                    push(PropertyValue::PaddingRight(px.into()))?;
+                    push(PropertyValue::PaddingBottom(px.into()))?;
+                    push(PropertyValue::PaddingLeft(px.into()))?;
                 }
                 // A nested table without a valid hint does not borrow the outer table's hint.
                 break;

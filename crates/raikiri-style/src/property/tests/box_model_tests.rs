@@ -241,9 +241,9 @@ fn padding_sides(
 fn padding_top_parses_px() {
     assert_eq!(
         parse("10px", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(10.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(10.0)).into()
+        ))
     );
 }
 
@@ -252,9 +252,9 @@ fn padding_right_parses_percentage() {
     // Spec grammar `<length-percentage>` accepts `%`.
     assert_eq!(
         parse("5%", "padding-right"),
-        Some(PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(
-            Length::Percent(5.0)
-        )))
+        Some(PropertyValue::PaddingRight(
+            LengthPercentageOrCalc::Length(Length::Percent(5.0)).into()
+        ))
     );
 }
 
@@ -263,7 +263,7 @@ fn padding_bottom_parses_em() {
     assert_eq!(
         parse("1em", "padding-bottom"),
         Some(PropertyValue::PaddingBottom(
-            LengthPercentageOrCalc::Length(Length::Em(1.0))
+            LengthPercentageOrCalc::Length(Length::Em(1.0)).into()
         ))
     );
 }
@@ -272,9 +272,9 @@ fn padding_bottom_parses_em() {
 fn padding_left_parses_pt() {
     assert_eq!(
         parse("12pt", "padding-left"),
-        Some(PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(
-            Length::Pt(12.0)
-        )))
+        Some(PropertyValue::PaddingLeft(
+            LengthPercentageOrCalc::Length(Length::Pt(12.0)).into()
+        ))
     );
 }
 
@@ -286,7 +286,7 @@ fn padding_shorthand_one_value_all_sides() {
     assert_eq!(
         parse("10px", "padding"),
         Some(PropertyValue::Padding(Box::new(Sides::all(
-            LengthPercentageOrCalc::Length(px10)
+            LengthPercentageOrCalc::Length(px10).into()
         ))))
     );
 }
@@ -298,9 +298,9 @@ fn padding_shorthand_two_values_top_bottom_left_right() {
     let px20 = Length::Px(20.0);
     assert_eq!(
         parse("10px 20px", "padding"),
-        Some(PropertyValue::Padding(Box::new(padding_sides(
-            px10, px20, px10, px20
-        ))))
+        Some(PropertyValue::Padding(Box::new(
+            padding_sides(px10, px20, px10, px20).map(Into::into)
+        )))
     );
 }
 
@@ -312,9 +312,9 @@ fn padding_shorthand_three_values_top_horizontal_bottom() {
     let px30 = Length::Px(30.0);
     assert_eq!(
         parse("10px 20px 30px", "padding"),
-        Some(PropertyValue::Padding(Box::new(padding_sides(
-            px10, px20, px30, px20
-        ))))
+        Some(PropertyValue::Padding(Box::new(
+            padding_sides(px10, px20, px30, px20).map(Into::into)
+        )))
     );
 }
 
@@ -323,12 +323,15 @@ fn padding_shorthand_four_values_clockwise() {
     // 4 values → top / right / bottom / left (clockwise from top)
     assert_eq!(
         parse("10px 20px 30px 40px", "padding"),
-        Some(PropertyValue::Padding(Box::new(padding_sides(
-            Length::Px(10.0),
-            Length::Px(20.0),
-            Length::Px(30.0),
-            Length::Px(40.0),
-        ))))
+        Some(PropertyValue::Padding(Box::new(
+            (padding_sides(
+                Length::Px(10.0),
+                Length::Px(20.0),
+                Length::Px(30.0),
+                Length::Px(40.0),
+            ))
+            .map(Into::into)
+        )))
     );
 }
 
@@ -338,12 +341,15 @@ fn padding_shorthand_mixed_units() {
     // mixed units are also valid (padding: 10px 5% 1em 12pt).
     assert_eq!(
         parse("10px 5% 1em 12pt", "padding"),
-        Some(PropertyValue::Padding(Box::new(padding_sides(
-            Length::Px(10.0),
-            Length::Percent(5.0),
-            Length::Em(1.0),
-            Length::Pt(12.0),
-        ))))
+        Some(PropertyValue::Padding(Box::new(
+            (padding_sides(
+                Length::Px(10.0),
+                Length::Percent(5.0),
+                Length::Em(1.0),
+                Length::Pt(12.0),
+            ))
+            .map(Into::into)
+        )))
     );
 }
 
@@ -385,15 +391,15 @@ fn padding_top_accepts_zero() {
     // the CSS Values 3 §5 unitless-zero clause, then passes the nonnegative filter.
     assert_eq!(
         parse("0px", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(0.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
+        ))
     );
     assert_eq!(
         parse("0", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(0.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
+        ))
     );
 }
 
@@ -471,15 +477,15 @@ fn padding_top_accepts_lh() {
     // CSS Values 4 §6.1.1 `lh`/`rlh`.
     assert_eq!(
         parse("5lh", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Lh(5.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Lh(5.0)).into()
+        ))
     );
     assert_eq!(
         parse("1rlh", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rlh(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rlh(1.0)).into()
+        ))
     );
 }
 
@@ -487,9 +493,9 @@ fn padding_top_accepts_lh() {
 fn padding_top_accepts_ch() {
     assert_eq!(
         parse("2ch", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ch(2.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ch(2.0)).into()
+        ))
     );
 }
 
@@ -497,9 +503,9 @@ fn padding_top_accepts_ch() {
 fn padding_top_accepts_cm() {
     assert_eq!(
         parse("2cm", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Cm(2.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Cm(2.0)).into()
+        ))
     );
 }
 
@@ -533,39 +539,39 @@ fn padding_top_rejects_negative_lh() {
 fn padding_top_accepts_remaining_additional_units() {
     assert_eq!(
         parse("1rex", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rex(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rex(1.0)).into()
+        ))
     );
     assert_eq!(
         parse("1rch", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rch(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rch(1.0)).into()
+        ))
     );
     assert_eq!(
         parse("1ic", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ic(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ic(1.0)).into()
+        ))
     );
     assert_eq!(
         parse("1ric", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ric(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ric(1.0)).into()
+        ))
     );
     assert_eq!(
         parse("1mm", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Mm(1.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Mm(1.0)).into()
+        ))
     );
     assert_eq!(
         parse("40Q", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Q(40.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Q(40.0)).into()
+        ))
     );
 }
 
@@ -575,25 +581,25 @@ fn padding_key_maps_to_padding_property_keys() {
     // Each of five discriminants (four longhands and one shorthand) returns its own PropertyKey.
     // Verify discriminant integrity for cascade winner selection.
     assert_eq!(
-        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(0.0))).key(),
+        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()).key(),
         PropertyKey::PaddingTop
     );
     assert_eq!(
-        PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(0.0))).key(),
+        PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()).key(),
         PropertyKey::PaddingRight
     );
     assert_eq!(
-        PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Px(0.0))).key(),
+        PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()).key(),
         PropertyKey::PaddingBottom
     );
     assert_eq!(
-        PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Px(0.0))).key(),
+        PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()).key(),
         PropertyKey::PaddingLeft
     );
     assert_eq!(
-        PropertyValue::Padding(Box::new(Sides::all(LengthPercentageOrCalc::Length(
-            Length::Px(0.0)
-        ))))
+        PropertyValue::Padding(Box::new(Sides::all(
+            LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
+        )))
         .key(),
         PropertyKey::Padding
     );
@@ -630,14 +636,14 @@ fn padding_case_insensitive_unit() {
     // CSS spec: unit identifiers are ASCII case-insensitive.
     assert_eq!(
         parse("10PX", "padding-top"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(10.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(10.0)).into()
+        ))
     );
     assert_eq!(
         parse("2EM", "padding-bottom"),
         Some(PropertyValue::PaddingBottom(
-            LengthPercentageOrCalc::Length(Length::Em(2.0))
+            LengthPercentageOrCalc::Length(Length::Em(2.0)).into()
         ))
     );
 }
@@ -1386,9 +1392,9 @@ fn margin_block_end_parses_to_margin_bottom() {
 fn padding_inline_start_parses_to_padding_left() {
     assert_eq!(
         parse("5px", "padding-inline-start"),
-        Some(PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(
-            Length::Px(5.0)
-        )))
+        Some(PropertyValue::PaddingLeft(
+            LengthPercentageOrCalc::Length(Length::Px(5.0)).into()
+        ))
     );
 }
 
@@ -1396,9 +1402,9 @@ fn padding_inline_start_parses_to_padding_left() {
 fn padding_inline_end_parses_to_padding_right() {
     assert_eq!(
         parse("5%", "padding-inline-end"),
-        Some(PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(
-            Length::Percent(5.0)
-        )))
+        Some(PropertyValue::PaddingRight(
+            LengthPercentageOrCalc::Length(Length::Percent(5.0)).into()
+        ))
     );
 }
 
@@ -1406,9 +1412,9 @@ fn padding_inline_end_parses_to_padding_right() {
 fn padding_block_start_parses_to_padding_top() {
     assert_eq!(
         parse("5px", "padding-block-start"),
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Px(5.0)
-        )))
+        Some(PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Px(5.0)).into()
+        ))
     );
 }
 
@@ -1417,7 +1423,7 @@ fn padding_block_end_parses_to_padding_bottom() {
     assert_eq!(
         parse("5px", "padding-block-end"),
         Some(PropertyValue::PaddingBottom(
-            LengthPercentageOrCalc::Length(Length::Px(5.0))
+            LengthPercentageOrCalc::Length(Length::Px(5.0)).into()
         ))
     );
 }
@@ -1471,7 +1477,7 @@ fn padding_inline_shorthand_one_value_spreads_to_start_and_end() {
     assert_eq!(
         parse("12px", "padding-inline"),
         Some(PropertyValue::PaddingInline(StartEnd::both(
-            LengthPercentageOrCalc::Length(Length::Px(12.0))
+            LengthPercentageOrCalc::Length(Length::Px(12.0)).into()
         )))
     );
 }
@@ -1481,8 +1487,8 @@ fn padding_inline_shorthand_two_value() {
     assert_eq!(
         parse("5px 10px", "padding-inline"),
         Some(PropertyValue::PaddingInline(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(5.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(10.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(5.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(10.0)).into(),
         }))
     );
 }
@@ -1492,8 +1498,8 @@ fn padding_block_shorthand_two_value() {
     assert_eq!(
         parse("5px 10px", "padding-block"),
         Some(PropertyValue::PaddingBlock(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(5.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(10.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(5.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(10.0)).into(),
         }))
     );
 }
@@ -1514,7 +1520,7 @@ fn padding_inline_shorthand_rejects_negative_component() {
     assert_eq!(
         parse("10px -5px", "padding-inline"),
         Some(PropertyValue::PaddingInline(StartEnd::both(
-            LengthPercentageOrCalc::Length(Length::Px(10.0))
+            LengthPercentageOrCalc::Length(Length::Px(10.0)).into()
         )))
     );
     let decls = crate::rule::parse_declaration_block(&mut Parser::new(&mut ParserInput::new(
@@ -1565,16 +1571,16 @@ fn logical_margin_padding_keys_map_to_their_physical_counterparts() {
         PropertyKey::MarginBlock
     );
     assert_eq!(
-        PropertyValue::PaddingInline(StartEnd::both(LengthPercentageOrCalc::Length(Length::Px(
-            1.0
-        ))))
+        PropertyValue::PaddingInline(StartEnd::both(
+            LengthPercentageOrCalc::Length(Length::Px(1.0)).into()
+        ))
         .key(),
         PropertyKey::PaddingInline
     );
     assert_eq!(
-        PropertyValue::PaddingBlock(StartEnd::both(LengthPercentageOrCalc::Length(Length::Px(
-            1.0
-        ))))
+        PropertyValue::PaddingBlock(StartEnd::both(
+            LengthPercentageOrCalc::Length(Length::Px(1.0)).into()
+        ))
         .key(),
         PropertyKey::PaddingBlock
     );
@@ -4170,11 +4176,11 @@ fn padding_calc_folds_and_clamps_to_the_non_negative_range() {
     };
     assert_eq!(
         side("calc(2px - 5px)"),
-        LengthPercentageOrCalc::Length(Length::Px(0.0))
+        LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
     );
     assert_eq!(
         side("calc(5% - 10%)"),
-        LengthPercentageOrCalc::Length(Length::Percent(0.0))
+        LengthPercentageOrCalc::Length(Length::Percent(0.0)).into()
     );
     assert_eq!(
         side("calc(10% - 5px)"),
@@ -4182,10 +4188,11 @@ fn padding_calc_folds_and_clamps_to_the_non_negative_range() {
             percent: 10.0,
             px: -5.0,
         })
+        .into()
     );
     assert!(matches!(
         side("calc(10% + 1em)"),
-        LengthPercentageOrCalc::RelativeCalc(_)
+        PaddingValue::Linear(LengthPercentageOrCalc::RelativeCalc(_))
     ));
 }
 
@@ -4489,4 +4496,46 @@ fn comparison_lengths_serialize_without_freezing_relative_or_percentage_leaves()
     let restored =
         crate::property::LengthMath::parse(&mut cssparser::Parser::new(&mut input)).unwrap();
     assert_eq!(value, restored);
+}
+
+#[test]
+fn padding_sides_keep_a_comparison_that_mixes_lengths_and_percentages() {
+    // CSS Values 4 §10.2: the percentage branches wait for the containing
+    // block, and a negative result clamps once it is known.
+    for (property, value) in [
+        ("padding-left", "max(3px, 5%)"),
+        ("padding-top", "clamp(1px, 10%, 30px)"),
+        ("padding-inline-start", "min(-3px, 5%)"),
+        ("padding-block-end", "calc(max(1px, 5%) + 2px)"),
+    ] {
+        let parsed = parse_grammar(value, property);
+        let Some(
+            PropertyValue::PaddingLeft(side)
+            | PropertyValue::PaddingTop(side)
+            | PropertyValue::PaddingBottom(side),
+        ) = &parsed
+        else {
+            panic!("{property}: {value}: {parsed:?}")
+        };
+        assert!(
+            matches!(side, PaddingValue::Math(_)),
+            "{property}: {value}: {side:?}"
+        );
+    }
+    let Some(PropertyValue::Padding(sides)) = parse_grammar("max(3px, 5%) 1px", "padding") else {
+        panic!("padding shorthand keeps the comparison")
+    };
+    assert!(matches!(sides.top, PaddingValue::Math(_)));
+    assert_eq!(
+        sides.right,
+        LengthPercentageOrCalc::Length(Length::Px(1.0)).into()
+    );
+    assert!(matches!(sides.bottom, PaddingValue::Math(_)));
+    let Some(PropertyValue::PaddingInline(pair)) =
+        parse_grammar("max(3px, 5%) min(40px, 20%)", "padding-inline")
+    else {
+        panic!("padding-inline keeps both comparisons")
+    };
+    assert!(matches!(pair.start, PaddingValue::Math(_)));
+    assert!(matches!(pair.end, PaddingValue::Math(_)));
 }

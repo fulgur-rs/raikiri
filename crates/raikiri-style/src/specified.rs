@@ -294,10 +294,10 @@ pub struct SpecifiedValues {
     pub text_indent_hanging: bool,
     /// `text-indent`'s `each-line` flag staging. Inherited, initial `false`.
     pub text_indent_each_line: bool,
-    /// **Specified** `padding`; phase 3
-    /// (`resolve_non_negative_length_percentage_or_calc`) absolutizes lengths but
-    /// leaves percentages, and calc() sums that contain one, unchanged.
-    pub padding: Sides<LengthPercentageOrCalc>,
+    /// **Specified** `padding`; phase 3 (`resolve_padding`) absolutizes lengths
+    /// but leaves percentages, and calc() sums or comparisons that contain one,
+    /// unchanged.
+    pub padding: Sides<crate::property::PaddingValue>,
     /// **Specified** `margin`; phase 3 (`resolve_margin_length_or_auto`) absolutizes its lengths.
     pub margin: Sides<LengthOrAuto>,
     /// **Specified** `border`; phase 3 (`resolve_border`) absolutizes its width and applies
@@ -983,7 +983,7 @@ impl SpecifiedValues {
             text_indent: TextIndentLength::Length(Length::Px(0.0)),
             text_indent_hanging: false,
             text_indent_each_line: false,
-            padding: Sides::all(LengthPercentageOrCalc::Length(Length::Px(0.0))),
+            padding: Sides::all(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()),
             margin: Sides::all(LengthOrAuto::Length(Length::Px(0.0))),
             // CSS Backgrounds 3 §3.3 / §3.2 / §3.1: width=medium (3px) / style=none /
             // color=currentcolor. Style gating reduces the width to 0px in the computed layer
@@ -1459,7 +1459,7 @@ impl SpecifiedValues {
             string_set: empty_string_set_entries(),
             running_templates: Vec::new(),
             position: PositionValue::Static,
-            padding: Sides::all(LengthPercentageOrCalc::Length(Length::Px(0.0))),
+            padding: Sides::all(LengthPercentageOrCalc::Length(Length::Px(0.0)).into()),
             margin: Sides::all(LengthOrAuto::Length(Length::Px(0.0))),
             border: Sides::all(INITIAL_BORDER),
             border_width_is_computed: [false; 5],
@@ -2452,9 +2452,9 @@ impl SpecifiedValues {
             // Flags pass through untouched (no absolutization needed).
             text_indent_hanging: self.text_indent_hanging,
             text_indent_each_line: self.text_indent_each_line,
-            padding: self.padding.map(|l| {
-                resolve_non_negative_length_percentage_or_calc(l, font_size, own_line_height, ctx)
-            }),
+            padding: self
+                .padding
+                .map(|l| crate::resolve::resolve_padding(&l, font_size, own_line_height, ctx)),
             // Although `margin` shares a type with `width` and `height`, it has a different
             // fallback when `Lh` / `Rlh` cannot be resolved (see Finding A in the
             // `resolve_margin_length_or_auto` docs).

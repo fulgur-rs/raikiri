@@ -4981,8 +4981,9 @@ fn makes_line_content(document: &Document, id: usize) -> bool {
 fn has_inline_side_edges(cascade: &CascadeResult, id: usize) -> bool {
     use raikiri_style::resolve::{ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc};
     let style = &cascade.computed[id];
-    let padding =
-        |side: &ComputedLengthPercentageOrCalc| *side != ComputedLengthPercentageOrCalc::Px(0.0);
+    let padding = |side: &raikiri_style::ComputedPadding| {
+        *side != raikiri_style::ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
+    };
     let margin =
         |side: &ComputedLengthPercentageOrAuto| *side != ComputedLengthPercentageOrAuto::Px(0.0);
     padding(&style.padding.left)

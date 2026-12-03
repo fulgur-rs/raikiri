@@ -179,9 +179,12 @@ fn padding_maps_like_margin() {
     let tree = build_rule_tree(&doc);
     let result = cascade(&doc, &tree).expect("cascade Ok");
     let padding = &result.computed[root].padding;
-    assert_eq!(padding.top, ComputedLengthPercentageOrCalc::Px(1.0));
-    assert_eq!(padding.left, ComputedLengthPercentageOrCalc::Px(2.0));
-    assert_eq!(padding.right, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(padding.top, ComputedLengthPercentageOrCalc::Px(1.0).into());
+    assert_eq!(padding.left, ComputedLengthPercentageOrCalc::Px(2.0).into());
+    assert_eq!(
+        padding.right,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]

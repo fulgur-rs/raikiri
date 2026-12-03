@@ -485,8 +485,14 @@ pub fn sized_as_border_box(c: &raikiri_style::ComputedValues, replaced: bool) ->
     let side_borders = c.border.left.width().px() > 0.0 || c.border.right.width().px() > 0.0;
     let vertical_clean = c.border.top.width().px() == 0.0
         && c.border.bottom.width().px() == 0.0
-        && matches!(c.padding.top, P::Px(0.0) | P::Percent(0.0))
-        && matches!(c.padding.bottom, P::Px(0.0) | P::Percent(0.0));
+        && matches!(
+            c.padding.top,
+            raikiri_style::ComputedPadding::Linear(P::Px(0.0) | P::Percent(0.0))
+        )
+        && matches!(
+            c.padding.bottom,
+            raikiri_style::ComputedPadding::Linear(P::Px(0.0) | P::Percent(0.0))
+        );
     let width_bounds_neutral = matches!(c.min_width, L::Auto | L::Px(0.0) | L::Percent(0.0))
         && matches!(c.max_width, L::Auto)
         && !matches!(

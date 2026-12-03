@@ -1277,6 +1277,24 @@ pub enum LengthPercentageOrCalc {
     RelativeCalc(RelativeCalcLengthPercentage),
 }
 
+/// Specified value of a `padding-*` side: a [`LengthPercentageOrCalc`], or a
+/// comparison function (`min()`, `max()`, `clamp()`) kept as an expression
+/// until its percentage basis is known.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaddingValue {
+    /// A length, percentage or linear `calc()`.
+    Linear(LengthPercentageOrCalc),
+    /// A comparison function.
+    Math(std::sync::Arc<super::LengthMath>),
+}
+
+impl From<LengthPercentageOrCalc> for PaddingValue {
+    fn from(value: LengthPercentageOrCalc) -> Self {
+        Self::Linear(value)
+    }
+}
+
 impl From<Length> for LengthPercentageOrCalc {
     fn from(length: Length) -> Self {
         Self::Length(length)
@@ -11048,13 +11066,13 @@ pub enum PropertyValue {
     /// dropping the declaration). Because the grammar does not include `auto`, the
     /// Dimension / Percentage arms of `parse_length_value` reject it naturally
     /// through fall-through.
-    PaddingTop(LengthPercentageOrCalc),
+    PaddingTop(PaddingValue),
     /// `padding-right: <length-percentage [0,∞]>` — same grammar as [`Self::PaddingTop`].
-    PaddingRight(LengthPercentageOrCalc),
+    PaddingRight(PaddingValue),
     /// `padding-bottom: <length-percentage [0,∞]>` — same grammar as [`Self::PaddingTop`].
-    PaddingBottom(LengthPercentageOrCalc),
+    PaddingBottom(PaddingValue),
     /// `padding-left: <length-percentage [0,∞]>` — same grammar as [`Self::PaddingTop`].
-    PaddingLeft(LengthPercentageOrCalc),
+    PaddingLeft(PaddingValue),
     /// `padding: <'padding-top'>{1,4}` shorthand — non-inherited, initial:
     /// `Sides::all(Length::Px(0.0))`. CSS Box 3 §4.2
     /// <https://www.w3.org/TR/css-box-3/#padding-shorthand>.
@@ -11084,7 +11102,7 @@ pub enum PropertyValue {
     /// the canonical documentation for [`crate::cascade::apply_value`] and
     /// [`crate::rule::expand_shorthand_into`]).
     /// Consider migrating to the margin-style parse-time expansion model (follow-up task).
-    Padding(Box<Sides<LengthPercentageOrCalc>>),
+    Padding(Box<Sides<PaddingValue>>),
     /// `padding-inline: <'padding-top'>{1,2}` shorthand — CSS Logical
     /// Properties and Values 1 §4.4 "Flow-Relative Padding: the
     /// padding-block-start, padding-block-end, padding-inline-start,
@@ -11131,13 +11149,13 @@ pub enum PropertyValue {
     /// does reach
     /// [`crate::cascade::apply_value`], that behavior is **not a safety net**
     /// (the same framing as the `Padding`/`Margin` arms).
-    PaddingInline(StartEnd<LengthPercentageOrCalc>),
+    PaddingInline(StartEnd<PaddingValue>),
     /// `padding-block: <'padding-top'>{1,2}` shorthand — the same grammar,
     /// expansion, and physical-mapping rationale as [`Self::PaddingInline`]
     /// (the [`Self::PaddingInline`] docs are canonical), but for the block
     /// axis. CSS Logical Properties and Values 1 §4.4
     /// <https://www.w3.org/TR/css-logical-1/#propdef-padding-block>.
-    PaddingBlock(StartEnd<LengthPercentageOrCalc>),
+    PaddingBlock(StartEnd<PaddingValue>),
     /// `margin-top: <length-percentage> | auto` — non-inherited, initial: 0
     /// (CSS Box 3 §3.1 <https://www.w3.org/TR/css-box-3/#margin-physical>).
     MarginTop(LengthOrAuto),

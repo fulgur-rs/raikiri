@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::property::LengthPercentageOrCalc;
 use crate::property::parse_value;
 use crate::property::{
     BORDER_IMAGE_OUTSET_INITIAL, BORDER_IMAGE_WIDTH_INITIAL, BackgroundImage, BorderColor,
@@ -838,19 +839,19 @@ fn padding_shorthand_expands_into_four_longhand_declarations() {
     assert_eq!(decls.len(), 4, "shorthand must expand to 4 longhand decls");
     assert_eq!(
         decls[0].value,
-        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(10.0)))
+        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(10.0)).into())
     );
     assert_eq!(
         decls[1].value,
-        PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(20.0)))
+        PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(20.0)).into())
     );
     assert_eq!(
         decls[2].value,
-        PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Px(10.0)))
+        PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Px(10.0)).into())
     );
     assert_eq!(
         decls[3].value,
-        PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Px(20.0)))
+        PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Px(20.0)).into())
     );
 }
 
@@ -872,7 +873,7 @@ fn padding_longhand_declaration_not_expanded() {
     assert_eq!(decls.len(), 1);
     assert_eq!(
         decls[0].value,
-        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(10.0)))
+        PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(10.0)).into())
     );
 }
 

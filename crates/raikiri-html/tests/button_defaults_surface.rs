@@ -108,12 +108,12 @@ fn button_defaults_reset_inherited_font_and_supply_used_box_styles() {
     assert_eq!(cv.font_weight, 400.0);
     assert_eq!(cv.line_height, ComputedLineHeight::Normal);
     for (padding, expected) in [
-        (cv.padding.top, 1.0),
-        (cv.padding.right, 6.0),
-        (cv.padding.bottom, 1.0),
-        (cv.padding.left, 6.0),
+        (cv.padding.top.clone(), 1.0),
+        (cv.padding.right.clone(), 6.0),
+        (cv.padding.bottom.clone(), 1.0),
+        (cv.padding.left.clone(), 6.0),
     ] {
-        assert_eq!(padding, P::Px(expected));
+        assert_eq!(padding, P::Px(expected).into());
     }
     for border in [
         cv.border.top,

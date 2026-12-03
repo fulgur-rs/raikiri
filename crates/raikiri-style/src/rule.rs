@@ -20,10 +20,10 @@ use crate::property::{
     FontKerning, FontLanguageOverride, FontOpticalSizing, FontShorthand, FontShorthandSize,
     FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures, FontVariantNumeric,
     FontVariantPosition, FontVariationSettings, GapShorthand, GridAreaShorthand, GridAutoFlowValue,
-    GridLineShorthand, GridShorthand, Length, LengthOrAuto, LengthPercentageOrCalc, Outline,
-    OverflowXY, PlaceContentShorthand, PlaceItemsShorthand, PlaceSelfShorthand, PropertyKey,
-    PropertyValue, Sides, StartEnd, TextDecorationShorthand, TextEmphasisShorthand,
-    consume_deferred_value, initial_grid_auto_track_list, parse_consumer_text_value,
+    GridLineShorthand, GridShorthand, Length, LengthOrAuto, Outline, OverflowXY,
+    PlaceContentShorthand, PlaceItemsShorthand, PlaceSelfShorthand, PropertyKey, PropertyValue,
+    Sides, StartEnd, TextDecorationShorthand, TextEmphasisShorthand, consume_deferred_value,
+    initial_grid_auto_track_list, parse_consumer_text_value,
 };
 
 /// One property declaration = value + `!important` flag.
@@ -811,7 +811,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         }
         PropertyValue::Margin(ref sides) => expand_margin((**sides).clone(), push_longhand),
         PropertyValue::MarginInherit => expand_margin_inherit(push_longhand),
-        PropertyValue::Padding(ref sides) => expand_padding(**sides, push_longhand),
+        PropertyValue::Padding(ref sides) => expand_padding((**sides).clone(), push_longhand),
         PropertyValue::MarginInline(ref pair) => {
             expand_margin_inline(pair.clone(), logical_longhand(d.important, &mut push, LogicalAxis::Inline))
         }
@@ -825,11 +825,11 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         PropertyValue::InsetBlock(ref pair) => {
             expand_inset_block(pair.clone(), logical_longhand(d.important, &mut push, LogicalAxis::Block))
         }
-        PropertyValue::PaddingInline(pair) => {
-            expand_padding_inline(pair, logical_longhand(d.important, &mut push, LogicalAxis::Inline))
+        PropertyValue::PaddingInline(ref pair) => {
+            expand_padding_inline(pair.clone(), logical_longhand(d.important, &mut push, LogicalAxis::Inline))
         }
-        PropertyValue::PaddingBlock(pair) => {
-            expand_padding_block(pair, logical_longhand(d.important, &mut push, LogicalAxis::Block))
+        PropertyValue::PaddingBlock(ref pair) => {
+            expand_padding_block(pair.clone(), logical_longhand(d.important, &mut push, LogicalAxis::Block))
         }
         PropertyValue::Border(sides) => expand_border(sides, push_longhand),
         PropertyValue::BorderCssWide(kw) => expand_border_css_wide(kw, push_longhand),
@@ -1426,7 +1426,7 @@ pub(crate) fn expand_margin_inherit(mut push: impl FnMut(PropertyValue)) {
 /// Cold helper that expands the `padding` shorthand into four longhands.
 #[inline(never)]
 pub(crate) fn expand_padding(
-    sides: Sides<LengthPercentageOrCalc>,
+    sides: Sides<crate::property::PaddingValue>,
     mut push: impl FnMut(PropertyValue),
 ) {
     push(PropertyValue::PaddingTop(sides.top));
@@ -1605,7 +1605,7 @@ pub(crate) fn expand_inset_block(
 /// sibling.
 #[inline(never)]
 pub(crate) fn expand_padding_inline(
-    pair: StartEnd<LengthPercentageOrCalc>,
+    pair: StartEnd<crate::property::PaddingValue>,
     mut push: impl FnMut(PropertyValue),
 ) {
     push(PropertyValue::PaddingLeft(pair.start));
@@ -1617,7 +1617,7 @@ pub(crate) fn expand_padding_inline(
 /// sibling.
 #[inline(never)]
 pub(crate) fn expand_padding_block(
-    pair: StartEnd<LengthPercentageOrCalc>,
+    pair: StartEnd<crate::property::PaddingValue>,
     mut push: impl FnMut(PropertyValue),
 ) {
     push(PropertyValue::PaddingTop(pair.start));

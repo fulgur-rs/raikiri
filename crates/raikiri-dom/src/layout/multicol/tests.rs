@@ -6208,6 +6208,7 @@ fn authored_box_reads_what_the_style_view_reads() {
             "div",
             "writing-mode:vertical-rl;height:max-content;border-top:4px solid",
         ),
+        ("div", "padding:max(3px, 10%) min(40px, 20%)"),
     ];
     for (tag, css) in cases {
         let mut doc = Document::new();

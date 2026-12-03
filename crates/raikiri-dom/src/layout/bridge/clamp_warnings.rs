@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::layout::sanitize::sanitize_taffy;
+use raikiri_style::ComputedPadding;
 
 /// Reports `value` of the property `site` if clamping changes it.
 fn check(value: f32, site: &'static str, diag: &mut Vec<LayoutWarn>) {
@@ -75,17 +76,20 @@ pub(super) fn report_non_finite_sizes(
         check_length_percentage_or_auto(margin, "margin", diag);
     }
     for padding in [
-        cv.padding.top,
-        cv.padding.right,
-        cv.padding.bottom,
-        cv.padding.left,
+        &cv.padding.top,
+        &cv.padding.right,
+        &cv.padding.bottom,
+        &cv.padding.left,
     ] {
         match padding {
-            ComputedLengthPercentageOrCalc::Px(px) => check(px, "padding", diag),
-            ComputedLengthPercentageOrCalc::Percent(percent) => {
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px)) => {
+                check(*px, "padding", diag)
+            }
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
                 check(percent / 100.0, "padding", diag);
             }
-            ComputedLengthPercentageOrCalc::Calc(_) => {}
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(_))
+            | ComputedPadding::Math(_) => {}
         }
     }
     for (value, site) in [

@@ -2,6 +2,7 @@ use super::box_tree::{BoxParentScope, BoxTree};
 use super::*;
 use crate::node::FormattingContext;
 use raikiri_layout_style::values::Position;
+use raikiri_style::property::PaddingValue;
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -234,6 +235,19 @@ impl PageContentInsets {
     }
 }
 
+/// Used px of an `@page` padding that is a comparison function, against
+/// `basis`. The comparison sees its raw leaf values; only the result is
+/// range-checked, and one that overflows counts as zero.
+#[doc(hidden)]
+pub fn page_comparison_padding(value: &raikiri_style::property::LengthMath, basis: f32) -> f32 {
+    let value = value.resolve_with(|length| page_length_raw(length, basis));
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 fn page_box_side(
     declarations: &std::collections::HashMap<PropertyKey, PropertyValue>,
     padding: PropertyKey,
@@ -248,12 +262,15 @@ fn page_box_side(
         _ => None,
     };
     let padding = value.map_or(0.0, |value| match value {
-        LengthPercentageOrCalc::Length(length) => page_length_to_px(*length, basis),
+        PaddingValue::Linear(LengthPercentageOrCalc::Length(length)) => {
+            page_length_to_px(*length, basis)
+        }
         // Page-context absolutization folds font-relative terms, leaving a
         // percentage with an absolute offset.
-        LengthPercentageOrCalc::Calc(calc) => {
+        PaddingValue::Linear(LengthPercentageOrCalc::Calc(calc)) => {
             ComputedLengthPercentageOrCalc::Calc(*calc).resolve(basis)
         }
+        PaddingValue::Math(value) => page_comparison_padding(value, basis),
         _ => 0.0,
     });
     // A page border with an explicit margin encloses the page content box;

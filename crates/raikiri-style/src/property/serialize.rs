@@ -91,7 +91,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         PropertyValue::PaddingTop(l)
         | PropertyValue::PaddingRight(l)
         | PropertyValue::PaddingBottom(l)
-        | PropertyValue::PaddingLeft(l) => Some(serialize_length_percentage_or_calc(l)),
+        | PropertyValue::PaddingLeft(l) => Some(serialize_padding_value(l)),
         PropertyValue::FontSize(l)
         | PropertyValue::BorderTopWidth(l)
         | PropertyValue::BorderRightWidth(l)
@@ -177,16 +177,14 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::MarginBottom(v)
         | PropertyValue::MarginLeft(v) => Some(serialize_length_or_auto(v)),
 
-        PropertyValue::Padding(sides) => {
-            Some(serialize_sides(sides, serialize_length_percentage_or_calc))
-        }
+        PropertyValue::Padding(sides) => Some(serialize_sides(sides, serialize_padding_value)),
         PropertyValue::BorderWidth(sides) => Some(serialize_sides(sides, serialize_length)),
         PropertyValue::Margin(sides) => Some(serialize_sides(sides, serialize_length_or_auto)),
         PropertyValue::Inset(sides) => Some(serialize_sides(sides, serialize_length_or_auto)),
 
-        PropertyValue::PaddingInline(pair) | PropertyValue::PaddingBlock(pair) => Some(
-            serialize_start_end(pair, serialize_length_percentage_or_calc),
-        ),
+        PropertyValue::PaddingInline(pair) | PropertyValue::PaddingBlock(pair) => {
+            Some(serialize_start_end(pair, serialize_padding_value))
+        }
         PropertyValue::MarginInline(pair)
         | PropertyValue::MarginBlock(pair)
         | PropertyValue::InsetInline(pair)
@@ -990,6 +988,14 @@ pub(crate) fn serialize_length_or_auto(value: &LengthOrAuto) -> String {
                 serialize_length_percentage_or_calc(limit)
             )
         }
+    }
+}
+
+/// Serializes a [`PaddingValue`] back to CSS text.
+pub(crate) fn serialize_padding_value(value: &PaddingValue) -> String {
+    match value {
+        PaddingValue::Linear(value) => serialize_length_percentage_or_calc(value),
+        PaddingValue::Math(value) => value.to_css(),
     }
 }
 

@@ -9,10 +9,10 @@ use crate::property::{
     BorderStyle, BoxShadowItem, ColumnWidthValue, ColumnsShorthand, CssPosition, CssPositionOffset,
     FlexBasisValue, FlexShorthand, FontShorthand, FontShorthandSize, GapShorthand, GridShorthand,
     GridTemplateTracks, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, Outline, OutlineColor, OutlineStyle, OverflowXY, PropertyValue, Sides,
-    TextDecorationInset, TextDecorationShorthand, TextDecorationThickness, TextIndentLength,
-    TextIndentValue, TextShadowItem, TextShadowLength, TextUnderlineOffset, TransformFunction,
-    resolve_overflow,
+    LengthPercentageOrCalc, Outline, OutlineColor, OutlineStyle, OverflowXY, PaddingValue,
+    PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand, TextDecorationThickness,
+    TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength, TextUnderlineOffset,
+    TransformFunction, resolve_overflow,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedLength, ComputedLengthPercentage,
@@ -59,6 +59,23 @@ impl PageLengthBasis<'_> {
             self.own_line_height,
             self.ctx,
         ))
+    }
+    /// A `padding-*` side — same mapping as [`Self::lpc`], with a comparison
+    /// function kept as one.
+    fn padding(self, specified: PaddingValue) -> PaddingValue {
+        match crate::resolve::resolve_padding(
+            &specified,
+            self.font_size,
+            self.own_line_height,
+            self.ctx,
+        ) {
+            crate::resolve::ComputedPadding::Linear(value) => {
+                PaddingValue::Linear(lift_length_percentage_or_calc(value))
+            }
+            crate::resolve::ComputedPadding::Math(value) => {
+                PaddingValue::Math(crate::property::LengthMath::from_computed(&value))
+            }
+        }
     }
     /// `<length-percentage>` that may be a mixed `calc()` and may be
     /// negative — same mapping as [`Self::lpc`] without its clamp.
@@ -745,21 +762,21 @@ pub(super) fn absolutize_in_page_context(
             })
         }
         // ── padding ───────────────────────────────────────────────────────
-        PropertyValue::PaddingTop(v) => PropertyValue::PaddingTop(basis.lpc(v)),
-        PropertyValue::PaddingRight(v) => PropertyValue::PaddingRight(basis.lpc(v)),
-        PropertyValue::PaddingBottom(v) => PropertyValue::PaddingBottom(basis.lpc(v)),
-        PropertyValue::PaddingLeft(v) => PropertyValue::PaddingLeft(basis.lpc(v)),
+        PropertyValue::PaddingTop(v) => PropertyValue::PaddingTop(basis.padding(v)),
+        PropertyValue::PaddingRight(v) => PropertyValue::PaddingRight(basis.padding(v)),
+        PropertyValue::PaddingBottom(v) => PropertyValue::PaddingBottom(basis.padding(v)),
+        PropertyValue::PaddingLeft(v) => PropertyValue::PaddingLeft(basis.padding(v)),
         // Shorthand fall-throughs: unreachable through `cascade_page` (shorthands are
         // expanded first) but kept as real arms, not `unreachable!`, so the cascade
         // stays panic-free for direct callers.
         PropertyValue::Padding(sides) => {
-            PropertyValue::Padding(Box::new(sides.map(|l| basis.lpc(l))))
+            PropertyValue::Padding(Box::new(sides.map(|l| basis.padding(l))))
         }
         PropertyValue::PaddingInline(pair) => {
-            PropertyValue::PaddingInline(pair.map(|l| basis.lpc(l)))
+            PropertyValue::PaddingInline(pair.map(|l| basis.padding(l)))
         }
         PropertyValue::PaddingBlock(pair) => {
-            PropertyValue::PaddingBlock(pair.map(|l| basis.lpc(l)))
+            PropertyValue::PaddingBlock(pair.map(|l| basis.padding(l)))
         }
         // ── margin ────────────────────────────────────────────────────────
         PropertyValue::MarginTop(v) => PropertyValue::MarginTop(basis.margin_lpa(v)),

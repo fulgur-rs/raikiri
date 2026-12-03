@@ -48,8 +48,8 @@ fn px(value: f32) -> Computed {
     Computed::Px(value)
 }
 
-fn padding_px(value: f32) -> ComputedLengthPercentageOrCalc {
-    ComputedLengthPercentageOrCalc::Px(value)
+fn padding_px(value: f32) -> crate::resolve::ComputedPadding {
+    ComputedLengthPercentageOrCalc::Px(value).into()
 }
 
 /// The margins of `values` as `[top, right, bottom, left]`.
@@ -59,8 +59,8 @@ fn margins(values: &ComputedValues) -> [Computed; 4] {
 }
 
 /// The paddings of `values` as `[top, right, bottom, left]`.
-fn paddings(values: &ComputedValues) -> [ComputedLengthPercentageOrCalc; 4] {
-    let p = values.padding;
+fn paddings(values: &ComputedValues) -> [crate::resolve::ComputedPadding; 4] {
+    let p = values.padding.clone();
     [p.top, p.right, p.bottom, p.left]
 }
 
@@ -195,7 +195,11 @@ fn initial_and_unset_give_the_initial_values() {
             [const { Computed::Px(0.0) }; 4],
             "{keyword}"
         );
-        assert_eq!(paddings(&child), [padding_px(0.0); 4], "{keyword}");
+        assert_eq!(
+            paddings(&child),
+            std::array::from_fn::<_, 4, _>(|_| padding_px(0.0)),
+            "{keyword}"
+        );
         assert_eq!(sizes(&child), [const { Computed::Auto }; 6], "{keyword}");
         assert_eq!(offsets(&child), [const { Computed::Auto }; 4], "{keyword}");
     }
@@ -247,7 +251,10 @@ fn shorthands_set_every_longhand_in_order_of_appearance() {
         "{WEAKER} #target {{ margin: initial; padding: unset; inset: initial }}"
     ));
     assert_eq!(margins(&initial), [const { Computed::Px(0.0) }; 4]);
-    assert_eq!(paddings(&initial), [padding_px(0.0); 4]);
+    assert_eq!(
+        paddings(&initial),
+        std::array::from_fn::<_, 4, _>(|_| padding_px(0.0))
+    );
     assert_eq!(offsets(&initial), [const { Computed::Auto }; 4]);
 
     // A longhand after the shorthand wins its side, and the shorthand wins
@@ -406,7 +413,10 @@ fn substituted_keywords_apply_to_longhands_of_a_shorthand() {
          width: var(--missing, inherit); height: var(--missing, initial) }}"
     ));
     assert_eq!(margins(&values), [px(10.0), px(20.0), px(30.0), px(40.0)]);
-    assert_eq!(paddings(&values), [padding_px(0.0); 4]);
+    assert_eq!(
+        paddings(&values),
+        std::array::from_fn::<_, 4, _>(|_| padding_px(0.0))
+    );
     assert_eq!(values.left, Computed::Auto);
     assert_eq!(values.right, Computed::Percent(10.0));
     assert_eq!(values.top, px(7.0));

@@ -647,9 +647,9 @@ fn taffy_block_layout_does_not_hang_on_nonfinite_computed_geometry() {
             let values = &mut cascade.computed[node];
             values.width = Auto::Px(f32::INFINITY);
             values.height = Auto::Px(f32::NAN);
-            values.padding.left = ComputedLengthPercentageOrCalc::Px(f32::NAN);
-            values.padding.right = ComputedLengthPercentageOrCalc::Percent(f32::INFINITY);
-            values.padding.top = ComputedLengthPercentageOrCalc::Px(f32::NEG_INFINITY);
+            values.padding.left = ComputedLengthPercentageOrCalc::Px(f32::NAN).into();
+            values.padding.right = ComputedLengthPercentageOrCalc::Percent(f32::INFINITY).into();
+            values.padding.top = ComputedLengthPercentageOrCalc::Px(f32::NEG_INFINITY).into();
             values.margin.left = Auto::Px(f32::INFINITY);
             values.margin.right = Auto::Px(f32::NEG_INFINITY);
             values.margin.top = Auto::Px(f32::NAN);

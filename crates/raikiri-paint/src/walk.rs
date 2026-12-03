@@ -29,7 +29,7 @@ use raikiri_style::property::{
     AnglePercentage, BackgroundImage, BackgroundLayerSpec, Border, BorderColor, BorderStyle,
     ConicGradient, CssColor, CssPosition, CssPositionOffset, DisplayValue, Gradient,
     GradientStopColor, HueInterpolationMethod, ImageDensity, Length, LengthPercentageOrCalc,
-    MixColorSpace, ObjectFit, OutlineColor, OutlineStyle, PositionValue, PropertyKey,
+    MixColorSpace, ObjectFit, OutlineColor, OutlineStyle, PaddingValue, PositionValue, PropertyKey,
     PropertyValue, Sides, TextShadowColor, UnboundedColor, VerticalAlign, VisualBox,
 };
 use raikiri_style::{
@@ -734,16 +734,20 @@ fn page_padding_widths(cascade: &CascadeResult, area: Rect) -> (f64, f64, f64, f
         Some(PropertyValue::PaddingTop(value))
         | Some(PropertyValue::PaddingRight(value))
         | Some(PropertyValue::PaddingBottom(value))
-        | Some(PropertyValue::PaddingLeft(value)) => match *value {
-            LengthPercentageOrCalc::Length(length) => {
-                length_to_px(length, basis as f32, 16.0) as f64
+        | Some(PropertyValue::PaddingLeft(value)) => match value {
+            PaddingValue::Linear(LengthPercentageOrCalc::Length(length)) => {
+                length_to_px(*length, basis as f32, 16.0) as f64
             }
             // Page-context absolutization folds font-relative terms, leaving a
             // percentage with an absolute offset.
-            LengthPercentageOrCalc::Calc(calc) => f64::from(
-                raikiri_style::resolve::ComputedLengthPercentageOrCalc::Calc(calc)
+            PaddingValue::Linear(LengthPercentageOrCalc::Calc(calc)) => f64::from(
+                raikiri_style::resolve::ComputedLengthPercentageOrCalc::Calc(*calc)
                     .resolve(basis as f32),
             ),
+            // Resolve as page layout does, so the background matches it.
+            PaddingValue::Math(value) => {
+                f64::from(raikiri_dom::page_comparison_padding(value, basis as f32))
+            }
             _ => 0.0,
         },
         _ => 0.0,
@@ -2409,12 +2413,14 @@ fn used_padding_for_paint(cv: &raikiri_style::ComputedValues, layout: &BoxLayout
         return layout.padding;
     }
     let reference = layout.size.width;
-    let choose = |value: raikiri_style::resolve::ComputedLengthPercentageOrCalc, used: f32| {
-        // A calc() sum resolves its percentage against the containing block,
-        // which layout already did; take its used value.
+    let choose = |value: &raikiri_style::ComputedPadding, used: f32| {
+        // A calc() sum or a comparison resolves its percentage against the
+        // containing block, which layout already did; take its used value.
         if matches!(
             value,
-            raikiri_style::resolve::ComputedLengthPercentageOrCalc::Calc(_)
+            raikiri_style::ComputedPadding::Linear(
+                raikiri_style::resolve::ComputedLengthPercentageOrCalc::Calc(_)
+            ) | raikiri_style::ComputedPadding::Math(_)
         ) {
             used
         } else {
@@ -2422,10 +2428,10 @@ fn used_padding_for_paint(cv: &raikiri_style::ComputedValues, layout: &BoxLayout
         }
     };
     Edges {
-        top: choose(cv.padding.top, layout.padding.top),
-        right: choose(cv.padding.right, layout.padding.right),
-        bottom: choose(cv.padding.bottom, layout.padding.bottom),
-        left: choose(cv.padding.left, layout.padding.left),
+        top: choose(&cv.padding.top, layout.padding.top),
+        right: choose(&cv.padding.right, layout.padding.right),
+        bottom: choose(&cv.padding.bottom, layout.padding.bottom),
+        left: choose(&cv.padding.left, layout.padding.left),
     }
 }
 
@@ -2445,14 +2451,14 @@ fn background_padding_for_paint(
     if cv.display != DisplayValue::TableCell {
         return used;
     }
-    let own = |value: raikiri_style::resolve::ComputedLengthPercentageOrCalc, used: f32| {
+    let own = |value: &raikiri_style::ComputedPadding, used: f32| {
         value.resolve(layout.size.width).min(used)
     };
     Edges {
-        top: own(cv.padding.top, used.top),
-        right: own(cv.padding.right, used.right),
-        bottom: own(cv.padding.bottom, used.bottom),
-        left: own(cv.padding.left, used.left),
+        top: own(&cv.padding.top, used.top),
+        right: own(&cv.padding.right, used.right),
+        bottom: own(&cv.padding.bottom, used.bottom),
+        left: own(&cv.padding.left, used.left),
     }
 }
 

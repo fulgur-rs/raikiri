@@ -50,6 +50,7 @@ mod column_reverse_page_fragments;
 mod column_wrapper_room;
 mod column_wrapper_widths;
 mod comparison_margins;
+mod comparison_paddings;
 mod constrained_ancestor_paragraph_tests;
 mod contain_intrinsic_size;
 mod contain_layout_baseline;

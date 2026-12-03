@@ -136,7 +136,7 @@ pub fn check_report(result: &CascadeResult, pages: usize, rows: usize) {
         count(&|cv| {
             cv.border.left.width().px() == 1.0
                 && cv.border.left.color == BorderColor::Resolved(RULE)
-                && cv.padding.left == ComputedLengthPercentageOrCalc::Px(4.0)
+                && cv.padding.left == ComputedLengthPercentageOrCalc::Px(4.0).into()
         }),
         pages * (6 + 6 * rows + 3),
         "cells with the var() border and padding"

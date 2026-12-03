@@ -1376,14 +1376,14 @@ fn margin_box_spec(
         &style.margin.left,
     ]
     .map(|value| matches!(value, ComputedLengthPercentageOrAuto::Auto));
-    let padding_px = |value: raikiri_style::ComputedLengthPercentageOrCalc| {
+    let padding_px = |value: &raikiri_style::ComputedPadding| {
         finite_or_zero(value.resolve(width_basis)).max(0.0)
     };
     let padding = [
-        padding_px(style.padding.top),
-        padding_px(style.padding.right),
-        padding_px(style.padding.bottom),
-        padding_px(style.padding.left),
+        padding_px(&style.padding.top),
+        padding_px(&style.padding.right),
+        padding_px(&style.padding.bottom),
+        padding_px(&style.padding.left),
     ];
     let background = (style.background_color.a != 0).then_some(style.background_color);
     let background_layers = margin_box_background_layers(&style);

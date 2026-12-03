@@ -306,6 +306,7 @@ raikiri_style::ComputedLengthPercentageOrCalc
 raikiri_style::ComputedLengthPercentageOrNormal
 raikiri_style::ComputedLetterSpacing
 raikiri_style::ComputedLineHeight
+raikiri_style::ComputedPadding
 raikiri_style::ComputedTabSize
 raikiri_style::ComputedTextDecorationInset
 raikiri_style::ComputedTextDecorationThickness

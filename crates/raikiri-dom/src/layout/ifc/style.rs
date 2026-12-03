@@ -10,7 +10,8 @@ use crate::node::BoxPropertiesRef;
 use raikiri_style::property::{self as p, FontFamilyKind, FontFamilyName};
 use raikiri_style::{
     ComputedLengthPercentageOrAuto as LengthOrAuto, ComputedLengthPercentageOrCalc,
-    ComputedLetterSpacing, ComputedLineHeight, ComputedTabSize, ComputedTextIndent, ComputedValues,
+    ComputedLetterSpacing, ComputedLineHeight, ComputedPadding, ComputedTabSize,
+    ComputedTextIndent, ComputedValues,
 };
 use shodo::font::FontCollection;
 use shodo::geometry::WritingMode;
@@ -871,11 +872,20 @@ pub(crate) fn inline_edges(
     _fonts: &FontCollection,
 ) -> Result<(InlineEdges, InlineEdgePercents), IfcError> {
     let unsupported = |reason: &'static str| IfcError::Unsupported { node, reason };
-    let padding = |value: ComputedLengthPercentageOrCalc| {
+    let padding = |value: &ComputedPadding| {
         let (px, percent) = match value {
-            ComputedLengthPercentageOrCalc::Px(value) => return (value, 0.0),
-            ComputedLengthPercentageOrCalc::Percent(percent) => (0.0, percent / 100.0),
-            ComputedLengthPercentageOrCalc::Calc(calc) => (calc.px, calc.percent / 100.0),
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(value)) => {
+                return (*value, 0.0);
+            }
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
+                (0.0, percent / 100.0)
+            }
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => {
+                (calc.px, calc.percent / 100.0)
+            }
+            // As for a comparison margin below, line layout takes only a
+            // linear edge, so the percentages resolve against zero.
+            ComputedPadding::Math(_) => return (value.resolve(0.0), 0.0),
         };
         // A calc() sum can go negative; padding cannot. With a percentage
         // the sum is only known against the basis, where the engine clamps
@@ -977,10 +987,10 @@ pub(crate) fn inline_edges(
         margin(&cv.margin.left),
     )?;
     let (padding_px, padding_percent) = sides(
-        padding(cv.padding.top),
-        padding(cv.padding.right),
-        padding(cv.padding.bottom),
-        padding(cv.padding.left),
+        padding(&cv.padding.top),
+        padding(&cv.padding.right),
+        padding(&cv.padding.bottom),
+        padding(&cv.padding.left),
     )?;
     Ok((
         InlineEdges {
