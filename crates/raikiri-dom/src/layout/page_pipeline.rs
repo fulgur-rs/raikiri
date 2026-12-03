@@ -25668,7 +25668,9 @@ fn breaks_after_box_before(
 }
 
 /// Whether `node_id` is left out of the flow that page breaks go between:
-/// whitespace, a box without one, a float or a positioned box.
+/// whitespace, a box without one, a float or a positioned box, or a box with
+/// `display: contents` that holds nothing else. An empty inline box still
+/// stands between two breaks (Chromium).
 fn passed_over_by_breaks(
     document: &super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
@@ -25680,6 +25682,11 @@ fn passed_over_by_breaks(
             node.display() == DisplayValue::None
                 || is_out_of_flow_positioned(document, node_id)
                 || is_floating_box_for_pagination(document, cascade, node_id)
+                || node.display() == DisplayValue::Contents
+                    && node
+                        .children
+                        .iter()
+                        .all(|&child| passed_over_by_breaks(document, cascade, child))
         }
         kind => {
             kind != NodeKind::Text

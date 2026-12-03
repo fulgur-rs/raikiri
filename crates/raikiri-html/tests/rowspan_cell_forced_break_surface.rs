@@ -336,3 +336,19 @@ fn a_break_forced_before_a_box_away_from_an_earlier_break_after_overflows_the_ce
         ),
     ]);
 }
+
+#[test]
+fn a_break_forced_after_a_box_and_before_the_next_breaks_the_rows_once() {
+    // An empty box with `display: contents` between them leaves them one
+    // break.
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="break-before:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 I@0,30 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="display:contents"></div><div style="break-before:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 I@0,30 Z@0,60"],
+        ),
+    ]);
+}
