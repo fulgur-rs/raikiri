@@ -10,8 +10,8 @@
 //! second column starts at x=60.
 
 use raikiri_html::{
-    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
-    parse_html_with_resources,
+    ClipKind, FontCollectionBuilder, LayoutOptions, LayoutStatus, PaintEvent, RenderResources,
+    layout, parse_html_with_resources,
 };
 use raikiri_traits::{LayoutConfig, PageDefaults};
 
@@ -709,6 +709,41 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
         true,
         15,
     );
+    // Negative margins, and those that `calc()` makes depend on the width of
+    // the column, move the wrapper along it too.
+    pages_of(&wrapped("margin-left:-5px", boxes(20, 40, "")), false, -5);
+    pages_of(&wrapped("margin-right:-5px", boxes(20, 40, "")), false, 0);
+    pages_of(
+        &wrapped("margin-left:calc(2px + 5%)", boxes(20, 40, "")),
+        false,
+        4,
+    );
+    pages_of(
+        &wrapped("margin-left:calc(2px - 10%)", boxes(20, 40, "")),
+        false,
+        -2,
+    );
+    pages_of(
+        &wrapped(
+            "margin-left:5px",
+            wrapped("margin-left:calc(20% - 1px)", boxes(20, 40, "")),
+        ),
+        false,
+        11,
+    );
+    pages_of(
+        &wrapped(
+            "margin-left:5px",
+            wrapped("margin-left:-3px", boxes(20, 40, "")),
+        ),
+        false,
+        2,
+    );
+    pages_of(
+        &wrapped("margin-right:calc(2px + 5%)", boxes(20, 40, "")),
+        true,
+        0,
+    );
     pages_of(
         &wrapped(
             "margin-left:5px;border-left:2px solid;width:25px;padding-right:3px",
@@ -738,4 +773,108 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
         )),
         ["c=15,0 d=15,40 a=75,0 b=75,40"]
     );
+}
+
+#[test]
+fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
+    // The box breaks across the columns, and the clip of each of its pieces,
+    // and of those of the wrappers it is in, reaches out to its edges:
+    // Chromium paints it from x=2 and x=62 on every page. The clips of all
+    // pages are compared together.
+    let two_pages = [(0, 40), (2, 40), (60, 100), (62, 100)];
+    let right = [(0, 45), (60, 105)];
+    for (body, pages, expected) in [
+        // On one page.
+        (
+            "<div style='margin-left:10px'><div style='margin-left:-8px'>\
+             <div style='height:120px;background:green'></div></div></div>",
+            1,
+            &[(2, 40), (62, 100)][..],
+        ),
+        (
+            "<div style='margin-left:10px'><div style='margin-left:-8px'>\
+             <div style='height:400px;background:green'></div></div></div>",
+            2,
+            &two_pages[..],
+        ),
+        (
+            "<div style='margin-left:10px'>\
+             <div style='margin-left:-8px;height:400px;background:green'></div></div>",
+            2,
+            &two_pages[..],
+        ),
+        // Deeper inside, past a wrapper with no margin of its own.
+        (
+            "<div style='margin-left:10px'><div><div style='margin-left:-8px'>\
+             <div style='height:120px;background:green'></div></div></div></div>",
+            1,
+            &[(2, 40), (62, 100)][..],
+        ),
+        (
+            "<div style='margin-left:10px'><div><div style='margin-left:-8px'>\
+             <div style='height:400px;background:green'></div></div></div></div>",
+            2,
+            &two_pages[..],
+        ),
+        // Starting in a later column than the wrappers it is in.
+        (
+            "<div style='margin-left:10px'><div><div style='height:400px'></div>\
+             <div style='margin-left:-8px'><div style='height:400px;background:green'>\
+             </div></div></div></div>",
+            3,
+            // The box before it, with no negative margin, keeps the clips
+            // of the outer wrapper's column.
+            &[(0, 40), (2, 40), (10, 40), (60, 100), (62, 100), (70, 100)][..],
+        ),
+        // A box that a negative right margin moves past its wrapper's right
+        // edge shows whole too: Chromium paints it to x=44 and x=104.
+        (
+            "<div style='margin-right:10px'><div style='margin-right:-15px'>\
+             <div style='height:120px;background:green'></div></div></div>",
+            1,
+            &right[..],
+        ),
+        (
+            "<div style='margin-right:10px'><div style='margin-right:-15px'>\
+             <div style='height:400px;background:green'></div></div></div>",
+            2,
+            &right[..],
+        ),
+        (
+            "<div style='margin-right:10px'><div><div style='margin-right:-15px'>\
+             <div style='height:400px;background:green'></div></div></div></div>",
+            2,
+            &right[..],
+        ),
+    ] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:180px 160px;margin:0}}body{{margin:0}}\
+             .mc{{width:100px;column-count:2;column-gap:20px}}</style>\
+             <div class=mc>{body}</div>"
+        );
+        let document = parse_html_with_resources(html.as_bytes(), &RenderResources::new()).unwrap();
+        let LayoutStatus::Completed(result) = layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap() else {
+            panic!("layout must complete")
+        };
+        assert_eq!(result.page_count(), pages, "{body}");
+        let mut clips: Vec<(i32, i32)> = (0..result.page_count())
+            .flat_map(|index| result.page(index).unwrap().paint_order().to_vec())
+            .filter_map(|event| match event {
+                PaintEvent::PushClip(clip, ClipKind::Fragmentainer) if clip.clip_x => Some((
+                    clip.rect.x.round() as i32,
+                    (clip.rect.x + clip.rect.width).round() as i32,
+                )),
+                _ => None,
+            })
+            .collect();
+        clips.sort_unstable();
+        clips.dedup();
+        assert_eq!(clips, expected, "{body}");
+    }
 }

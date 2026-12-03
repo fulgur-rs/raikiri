@@ -14,7 +14,7 @@ use crate::fragment::{FragmentRect, LayoutFragment, MulticolGroup};
 use crate::layout::context::LayoutSession;
 use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
 use raikiri_layout_geometry::{Edges, Point};
-use raikiri_layout_style::values::{ExpandedLengthPercentage, ExpandedLengthPercentageAuto};
+use raikiri_layout_style::values::ExpandedLengthPercentage;
 use raikiri_style::property::{BorderCollapseValue, BreakInside, VerticalAlign};
 use std::collections::HashMap;
 
@@ -242,6 +242,55 @@ pub(super) fn rendered_elements<'a>(
         .filter(|&child| is_rendered_element(tree, child))
 }
 
+/// How far the boxes in the flow of `node`, at any depth, reach inline in
+/// its space: from at or before its left edge, where a negative margin moves
+/// one before it, to at or past its right edge, where one moves past it. The
+/// clip of a piece of a wrapper reaches to them, as they show past its edges
+/// (Chromium).
+pub(super) fn inline_reach(tree: &LayoutSession<'_>, node: usize) -> (f32, f32) {
+    let layout = tree.nodes[node].layout;
+    // The stream may already have moved a block in a wrapper along the
+    // columns, so such a block stands where its margins and the wrapper's
+    // direction put it in the wrapper's content box, in its own column.
+    let wrapper = is_stream_block(tree, node, true);
+    let rtl = style_of(tree, node).direction().is_rtl();
+    let content_width = layout.size.width
+        - layout.border.left
+        - layout.border.right
+        - layout.padding.left
+        - layout.padding.right;
+    rendered_elements(tree, node)
+        .filter(|&child| !is_absolute_box(&tree.nodes[child]))
+        .map(|child| {
+            let x = if wrapper && is_block_in_flow(tree, child) {
+                let width = tree.nodes[child].layout.size.width;
+                layout.border.left
+                    + layout.padding.left
+                    + offset_in(tree, child, rtl, content_width, width)
+            } else {
+                tree.nodes[child].layout.location.x
+            };
+            let (left, right) = inline_reach(tree, child);
+            (x + left, x + right)
+        })
+        .fold((0.0, layout.size.width), |(left, right), (l, r)| {
+            (left.min(l), right.max(r))
+        })
+}
+
+/// Whether `child` is a block-level box in the block flow of its parent,
+/// which its margins place along the parent's content box.
+fn is_block_in_flow(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let display = layout_node(tree, child).display();
+    [
+        DisplayValue::Block,
+        DisplayValue::FlowRoot,
+        DisplayValue::ListItem,
+    ]
+    .contains(&display)
+        && !style_of(tree, child).float().is_floated()
+}
+
 /// Whether `child` is an element in the document that renders a box.
 fn is_rendered_element(tree: &LayoutSession<'_>, child: usize) -> bool {
     let node = layout_node(tree, child);
@@ -326,27 +375,12 @@ fn is_empty_block_with_inline_margins(tree: &LayoutSession<'_>, child: usize) ->
 }
 
 /// Whether `child` is a wrapper the stream can place, leaving aside its
-/// insets and what it holds. Its margins on the left or right only move it
-/// along its column: the stream places it past them, at the top level with
-/// [`inline_offset`] and inside another wrapper where the layout of that
-/// wrapper puts it. They are not negative, as the clips of the pieces of a
-/// box inside a wrapper start at the wrapper's left edge.
+/// insets and what it holds. Its margins on the left or right, negative or
+/// not, only move it along its column: the stream places it past them, at
+/// the top level with [`inline_offset`] and inside another wrapper where the
+/// layout of that wrapper puts it.
 fn is_plain_wrapper_ignoring_insets(tree: &LayoutSession<'_>, child: usize) -> bool {
-    let style = style_of(tree, child);
-    let margin = style.margin();
-    // A `calc()` margin can be negative for some widths of the containing
-    // block and not for others, so a wrapper with one keeps the other
-    // strategies.
-    let not_negative = |value: LengthPercentageAuto| match value.expand() {
-        ExpandedLengthPercentageAuto::Length(px) | ExpandedLengthPercentageAuto::Percent(px) => {
-            px >= 0.0
-        }
-        ExpandedLengthPercentageAuto::Auto => true,
-        ExpandedLengthPercentageAuto::Calc(_) => false,
-    };
-    block_margins_beside_inline(&style).is_some()
-        && not_negative(margin.left)
-        && not_negative(margin.right)
+    block_margins_beside_inline(&style_of(tree, child)).is_some()
         && is_stream_block(tree, child, true)
 }
 
@@ -3121,6 +3155,8 @@ fn push_wrapped_wrapper(
     let mut layout = tree.nodes[wrapper].layout;
     let x = layout.location.x;
     let size = layout.size;
+    let (before, after) = inline_reach(tree, wrapper);
+    let reach = (x + before).min(0.0);
     layout.location = Point {
         x: x + context.column_offset_x(first.column) - context.column_offset_x(parent_first.column),
         y: first.top - parent_first.top,
@@ -3148,11 +3184,14 @@ fn push_wrapped_wrapper(
                 width: size.width,
                 height: piece.height,
             },
+            // The clip reaches from the column start, or from the wrapper or
+            // a box in it where a negative margin moves them before that, to
+            // the column end, or to the wrapper end past that.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: x_offset,
+                    x: x_offset + reach,
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width),
+                    width: (x + after).max(context.column_width) - reach,
                     height: column_height,
                 }
                 .into(),
@@ -3232,11 +3271,13 @@ fn push_wrapped_block(
                 sliced.then_some((taken, size.height)),
             ),
             // A box that stays in one column is not cut.
+            // A negative margin moves the clip before the column start with
+            // the box.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: 0.0,
+                    x: x.min(0.0),
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width),
+                    width: (x + size.width).max(context.column_width) - x.min(0.0),
                     height: sliced_piece_clip_height(sliced, pieces, index, column_height),
                 }
                 .into(),
@@ -4403,11 +4444,15 @@ pub(super) fn layout(
         // What a flex container holds paints with it, so the clip of a piece
         // admits what reaches past the box inline, as the clips of the
         // absolutely positioned boxes of other children do.
+        // So does that of a wrapper, whose boxes a negative margin moves
+        // before it.
         let (held_left, held_right) = if flex {
             (
                 (layout.border.left + overflows[order].left).min(0.0),
                 layout.border.left + overflows[order].right,
             )
+        } else if wrapped[order].is_some() {
+            inline_reach(tree, child)
         } else {
             (0.0, 0.0)
         };
