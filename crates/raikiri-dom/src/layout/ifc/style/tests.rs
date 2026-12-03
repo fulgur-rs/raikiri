@@ -1165,11 +1165,15 @@ fn inline_relative_insets_prefer_the_start_side_of_a_vertical_containing_block()
 }
 
 #[test]
-fn programmatic_comparison_margins_are_explicitly_rejected_by_affine_inline_edges() {
+fn comparison_margins_resolve_their_percentages_against_zero_in_inline_edges() {
+    // Line layout takes only a linear `px + percent` edge, so a comparison
+    // keeps its branches without a percentage and drops the others.
     let mut values = ComputedValues::initial();
     values.margin.left = crate::layout::test_support::compared_length("max(10px, 5%)");
-    assert!(matches!(
-        inline_edges(&values, 0, &fonts()),
-        Err(IfcError::Unsupported { .. })
-    ));
+    values.margin.right = crate::layout::test_support::compared_length("min(10px, 5%)");
+    let (edges, percents) = inline_edges(&values, 0, &fonts()).expect("edges");
+    assert_eq!(edges.margin.inline_start, 10.0);
+    assert_eq!(edges.margin.inline_end, 0.0);
+    assert_eq!(percents.margin.inline_start, 0.0);
+    assert_eq!(percents.margin.inline_end, 0.0);
 }

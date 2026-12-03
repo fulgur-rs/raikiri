@@ -51,6 +51,12 @@ pub(crate) fn parse_margin_side(input: &mut Parser<'_, '_>) -> Option<LengthOrAu
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Some(LengthOrAuto::Auto);
     }
+    // A comparison (`min()` / `max()` / `clamp()`) that mixes lengths and
+    // percentages keeps its branches until the containing block's inline
+    // size picks the winner (CSS Values 4 §10.2).
+    if let Some(value) = crate::property::LengthMath::parse(input) {
+        return Some(LengthOrAuto::Math(value));
+    }
     // A mixed-unit `calc()` reaches this parser only after substitution or
     // simplification failed to fold it to one dimension; keep its terms.
     if let Some(calc) = crate::cascade::parse_relative_calc_function(input) {

@@ -22,9 +22,7 @@ use raikiri_style::computed::ComputedValues;
 use raikiri_style::property::{
     BreakBetween, ContentComponent, DisplayValue, FloatValue, PositionValue, StringFetchMode,
 };
-use raikiri_style::{
-    CascadeResult, ComputedLengthPercentageOrAuto, CounterStyleRegistry, PageCascadeResult,
-};
+use raikiri_style::{CascadeResult, CounterStyleRegistry, PageCascadeResult};
 use raikiri_traits::{LayoutError, NodeId, PageBox, PaintRect};
 use smol_str::SmolStr;
 
@@ -508,12 +506,11 @@ pub fn layout_running_element(
     document.project_pages_with_control(&cascade, page_box, pages, &geometries, &control)?;
 
     // Margin percentages refer to the containing block's width.
-    let margin_bottom = match cascade.computed[index].margin.bottom {
-        ComputedLengthPercentageOrAuto::Px(px) => px,
-        ComputedLengthPercentageOrAuto::Percent(percent) => percent / 100.0 * width,
-        ComputedLengthPercentageOrAuto::Calc(calc) => calc.px + calc.percent / 100.0 * width,
-        _ => 0.0,
-    }
+    let margin_bottom = crate::layout::used_computed_length_percentage_or_auto(
+        &cascade.computed[index].margin.bottom,
+        width,
+    )
+    .unwrap_or(0.0)
     .max(0.0);
     let height = document
         .page_fragments(0)

@@ -593,6 +593,31 @@ fn a_running_element_lays_out_alone_at_the_given_width() {
 }
 
 #[test]
+fn a_running_element_keeps_room_for_a_comparison_bottom_margin() {
+    let height = |margin: &str| {
+        let mut doc = Document::new();
+        let style = doc.append_element(Some(0), "style", None::<&str>);
+        doc.append_text(
+            style,
+            format!(".hdr {{ position: running(hdr); height: 10px; margin-bottom: {margin} }}"),
+        );
+        let body = doc.append_element(Some(0), "body", None::<&str>);
+        let head = doc.append_element(Some(body), "div", None::<&str>);
+        doc.set_element_attributes(head, vec![(SmolStr::new("class"), SmolStr::new("hdr"))]);
+        doc.mark_in_document_flags();
+        let rules = raikiri_style::build_rule_tree(&doc);
+        let cascade = raikiri_style::cascade(&doc, &rules).expect("cascade Ok");
+        layout_running_element(&doc, &cascade, NodeId(head as u64), 200.0)
+            .expect("layout")
+            .expect("running element")
+            .height
+    };
+    // The margin percentage refers to the 200px containing block.
+    assert_eq!(height("max(4px, 5%)"), height("10px"));
+    assert_eq!(height("min(4px, 5%)"), height("4px"));
+}
+
+#[test]
 fn a_node_outside_the_document_has_an_empty_string_value() {
     let doc = Document::new();
     assert_eq!(element_string_value(&doc, 9999), "");

@@ -196,6 +196,7 @@ fn page_margin_length(value: &LengthOrAuto, basis: f32) -> f32 {
             let px = if px.is_finite() { *px } else { 0.0 };
             px + basis * percent / 100.0
         }
+        LengthOrAuto::Math(value) => value.resolve_with(|length| page_length_raw(length, basis)),
         _ => 0.0,
     };
     if value.is_finite() { value } else { 0.0 }

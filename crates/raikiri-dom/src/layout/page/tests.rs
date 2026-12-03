@@ -1694,6 +1694,30 @@ fn page_calc_margin_sanitization_and_comparison_overflow_keep_geometry_finite() 
 }
 
 #[test]
+fn page_comparison_margins_resolve_against_their_page_axis() {
+    let mut doc = Document::new();
+    doc.append_element(Some(0), "html", None::<&str>);
+    let mut rules = raikiri_style::RuleTree::empty();
+    rules.add_stylesheet(
+        "@page {size:500px 400px; margin:2cm; margin:max(10px, 5%) min(30px, 10%) clamp(1px, 1%, 3px) max(1cm, 1%)}",
+        raikiri_style::Origin::Author,
+    );
+    let cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 500.0;
+    page.height = 400.0;
+    let margins = page_margins(&cascade, page);
+    assert_eq!(margins.top, 20.0);
+    assert_eq!(margins.right, 30.0);
+    assert_eq!(margins.bottom, 3.0);
+    assert!(
+        (margins.left - 96.0 / 2.54).abs() < 1e-3,
+        "{}",
+        margins.left
+    );
+}
+
+#[test]
 fn resolved_grid_row_ranges_are_discarded_when_order_or_tree_changes() {
     use raikiri_style::{build_rule_tree, cascade};
     use raikiri_traits::PageBox;
