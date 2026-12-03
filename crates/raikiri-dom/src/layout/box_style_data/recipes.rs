@@ -342,11 +342,13 @@ fn raise_minimum(minimum: &mut L, size: f32) {
 }
 
 /// Give the item `values` the preferred aspect ratio of the box styled by
-/// `cv` (CSS Box Sizing 4 §5.1): the size the ratio transfers to the other
-/// axis from a length on one axis, or else the ratio itself where the item's
-/// border box is the box's content box. `stretched_across` says, for a flex
-/// item that stretches across its line, whether the main axis is
-/// horizontal: the size transferred to the cross axis is then a minimum.
+/// `cv` (CSS Box Sizing 4 §5.1): the ratio itself where the item's border
+/// box is the box the ratio applies to, so that the other axis follows the
+/// size the item flexes or stretches to; else the size the ratio transfers
+/// to the other axis from a length on one axis, through the content box.
+/// `stretched_across` says, for a flex item that stretches across its line,
+/// whether the main axis is horizontal: the size transferred to the cross
+/// axis is then a minimum.
 fn item_aspect_ratio(
     values: &mut ComputedValues,
     cv: &ComputedValues,
@@ -361,23 +363,22 @@ fn item_aspect_ratio(
         item_edges(cv)
     };
     let (horizontal, vertical) = (edges[0]?, edges[1]?);
-    let ratio_fits = horizontal == 0.0 && vertical == 0.0;
-    match (&cv.width, &cv.height) {
-        (L::Px(width), L::Auto) => {
-            let height = width / ratio + vertical;
-            match stretched_across {
-                Some(true) => raise_minimum(&mut values.min_height, height),
-                _ => values.height = L::Px(height),
-            }
+    if horizontal == 0.0 && vertical == 0.0 {
+        values.aspect_ratio = cv.aspect_ratio;
+        return Some(());
+    }
+    if let (L::Px(width), L::Auto) = (&cv.width, &cv.height) {
+        let height = width / ratio + vertical;
+        match stretched_across {
+            Some(true) => raise_minimum(&mut values.min_height, height),
+            _ => values.height = L::Px(height),
         }
-        (L::Auto, L::Px(height)) => {
-            let width = height * ratio + horizontal;
-            match stretched_across {
-                Some(false) => raise_minimum(&mut values.min_width, width),
-                _ => values.width = L::Px(width),
-            }
+    } else if let (L::Auto, L::Px(height)) = (&cv.width, &cv.height) {
+        let width = height * ratio + horizontal;
+        match stretched_across {
+            Some(false) => raise_minimum(&mut values.min_width, width),
+            _ => values.width = L::Px(width),
         }
-        _ => values.aspect_ratio = [values.aspect_ratio, cv.aspect_ratio][usize::from(ratio_fits)],
     }
     Some(())
 }

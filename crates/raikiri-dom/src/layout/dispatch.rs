@@ -2175,10 +2175,14 @@ fn compute_ifc_root(
         + ifc_edge(style.padding.bottom, parent_inline_size)
         + ifc_edge(style.border.bottom, parent_inline_size);
     let border_box = style.box_sizing == BoxSizing::BorderBox;
+    // The item of a `::before` or `::after` takes the height it is given as
+    // definite: the box it holds fills it, also when the height comes from
+    // the ratio of the flexed width (CSS Sizing 4 §5.1).
+    let fills_given_height = tree.is_generated_item(idx);
     measure.definite_height = inputs
         .known_dimensions
         .height
-        .filter(|_| inputs.known_dimensions_are_definite.height)
+        .filter(|_| inputs.known_dimensions_are_definite.height || fills_given_height)
         .map(|height| (height - border_box_insets).max(0.0))
         .or_else(|| {
             if style.size.height.is_auto()
@@ -2282,6 +2286,16 @@ fn compute_ifc_root(
         } else {
             height
         };
+        // The box an item of a `::before` or `::after` holds fills the
+        // height the ratio gives, so it is laid out again at that height.
+        if inputs.run_mode == RunMode::PerformLayout && tree.is_generated_item(idx) {
+            let mut settled = inputs;
+            settled.known_dimensions = Size {
+                width: Some(output.size.width),
+                height: Some(output.size.height),
+            };
+            return compute_ifc_root(tree, node_id, settled, None);
+        }
     }
     if auto_vertical_block_size && let Some(measured_size) = measured_size {
         // `compute_leaf_layout` retains Taffy's intrinsic auto-width probe as

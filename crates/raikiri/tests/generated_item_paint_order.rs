@@ -54,3 +54,23 @@ fn a_generated_item_takes_the_height_its_aspect_ratio_transfers() {
     assert_eq!(pixel(&png, 20, 12), [255, 255, 255]);
     assert_eq!(pixel(&png, 20, 38), [255, 255, 255]);
 }
+
+/// The item's box fills the height the ratio gives the width the item flexes
+/// to, and the height a grid item's ratio gives.
+#[test]
+fn a_generated_item_fills_the_height_of_its_aspect_ratio() {
+    for (container, (x, y)) in [
+        ("display:flex;align-items:flex-start;width:100px", (70, 35)),
+        ("display:grid;grid-template-columns:100px", (35, 15)),
+    ] {
+        let html = format!(
+            "<html><head><style>@page {{ size: 100px 60px }} body {{ margin: 0 }} \
+             .f::before {{ content: \"\"; width: 40px; aspect-ratio: 2; flex-grow: 1; \
+             background: blue }}</style></head><body><div class=f style=\"{container}\">\
+             </div></body></html>"
+        );
+        let png = html_to_png(html.as_bytes()).expect("render");
+        assert_eq!(pixel(&png, x, y), [0, 0, 255], "{container}");
+        assert_eq!(pixel(&png, x, y + 15), [255, 255, 255], "{container}");
+    }
+}

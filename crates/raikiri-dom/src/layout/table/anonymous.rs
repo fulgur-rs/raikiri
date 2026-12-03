@@ -918,6 +918,15 @@ impl Document {
             .unwrap_or_default()
     }
 
+    /// Whether the layout key `key` is the flex or grid item of a `::before`
+    /// or an `::after`.
+    pub(crate) fn is_generated_item(&self, key: usize) -> bool {
+        matches!(
+            self.nodes.box_key(key),
+            Some(BoxKey::AnonymousCell(index)) if self.table_objects.cells[index].item.is_some()
+        )
+    }
+
     /// The flex or grid items of the `::before` and the `::after` of the
     /// container `owner`, with their layout views.
     pub(crate) fn generated_item_nodes(

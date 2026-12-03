@@ -545,6 +545,80 @@ fn generated_items_keep_overflow_and_aspect_ratio() {
             ],
             &[],
         ),
+        // With edges in the way, the transferred size holds a stretching
+        // item open and raises a smaller authored minimum.
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;padding:0 5px}</style><div id=f class=f style="display:flex"><div id=a style="width:10px;height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;padding:0 5px;min-height:60px}</style><div id=f class=f style="display:flex"><div id=a style="width:10px;height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 60.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;padding:0 5px;min-height:50%}</style><div id=f class=f style="display:flex;height:50px"><div id=a style="width:10px;height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 50.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";height:20px;aspect-ratio:2;padding:5px 0}</style><div id=f class=f style="display:flex;flex-direction:column;width:20px"><div id=a style="width:10px;height:5px">A</div></div>"#,
+            &[("f", [0.0, 0.0, 20.0, 35.0]), ("a", [0.0, 30.0, 10.0, 5.0])],
+            &[],
+        ),
+        // With both sizes stated, the ratio has nothing to give.
+        (
+            r#"<style>.f::before{content:"";width:40px;height:30px;aspect-ratio:2;padding:0 5px}</style><div id=f class=f style="display:flex;align-items:flex-start"><div id=a style="width:10px;height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 30.0]),
+                ("a", [50.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        // Without edges, the item carries the ratio itself, so the height
+        // follows the width it flexes to, stretched or not.
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;flex-grow:1}</style><div id=f class=f style="display:flex;align-items:flex-start;width:200px"><div id=a style="width:10px;height:5px;flex-shrink:0">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 95.0]),
+                ("a", [190.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2;flex-grow:1}</style><div id=f class=f style="display:flex;width:200px"><div id=a style="width:10px;height:5px;flex-shrink:0">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 95.0]),
+                ("a", [190.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:300px;aspect-ratio:2}</style><div id=f class=f style="display:flex;align-items:flex-start;width:200px"><div id=a style="width:10px;height:5px;flex-shrink:0">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 95.0]),
+                ("a", [190.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"";width:40px;aspect-ratio:2}</style><div id=f class=f style="display:grid;grid-template-columns:100px 10px"><div id=a style="height:5px">A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [100.0, 0.0, 10.0, 5.0]),
+            ],
+            &[],
+        ),
         // Without a length, the item takes the ratio itself: stretched to the
         // column's width, it is half as tall.
         (
