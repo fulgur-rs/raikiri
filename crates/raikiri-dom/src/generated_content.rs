@@ -213,7 +213,7 @@ pub(crate) fn is_generated_item(
 /// box with content that floats and is not absolutely positioned (CSS 2.1
 /// §9.7). Its owner lays it out as a layout-only box among its children
 /// when the owner holds block-level children only (see
-/// `layout::table::anonymous::generated_items`).
+/// `generated_items` in [`crate::layout::table::anonymous`]).
 pub(crate) fn is_generated_float(
     cascade: &CascadeResult,
     element: usize,

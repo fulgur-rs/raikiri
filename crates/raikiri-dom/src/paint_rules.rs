@@ -636,7 +636,7 @@ pub fn element_opacity_layer(document: &Document, id: usize, cv: &ComputedValues
 /// paragraph and form no group there, nor does a floated `::first-letter`. A
 /// floated `::before` or `::after` is the block-level box in the paragraph
 /// of a float of its own, where it has one (see
-/// `layout::table::anonymous::generated_items`).
+/// `generated_items` in [`crate::layout::table::anonymous`]).
 pub fn pseudo_opacity_layer(cascade: &CascadeResult, id: usize) -> Option<f32> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
     if !matches!(

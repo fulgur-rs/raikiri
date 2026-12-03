@@ -374,7 +374,7 @@ pub(super) struct GeneratedImages {
     /// measured apart; `None` when the content stays in the paragraph.
     block_contents: Option<(Limits, Vec<BlockContent<ParagraphBuilder>>)>,
     /// The paragraph is the one of the layout-only box of a floated
-    /// `::before` or `::after` (see `layout::table::anonymous::generated_items`).
+    /// `::before` or `::after` (see `generated_items` in [`crate::layout::table::anonymous`]).
     float_box: bool,
 }
 
