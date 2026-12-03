@@ -518,14 +518,14 @@ pub(super) fn push_generated(
         block.content_apart = !empty && !orthogonal;
         block
     });
-    let (edges, edge_percents) = if inline_level
-        && pseudo != PseudoElem::Marker
-        && (!empty || cv.display != DisplayValue::Contents)
-    {
-        style::inline_edges(cv, element, fonts)?
-    } else {
-        Default::default()
-    };
+    // A `display: contents` pseudo-element has no box, so its margins,
+    // borders and padding do not apply (CSS Display 3 §2.5).
+    let (edges, edge_percents) =
+        if inline_level && pseudo != PseudoElem::Marker && cv.display != DisplayValue::Contents {
+            style::inline_edges(cv, element, fonts)?
+        } else {
+            Default::default()
+        };
     // Block-axis decoration alone does not make an empty inline create a line.
     let has_edges = [
         edges.margin,
