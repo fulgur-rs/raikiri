@@ -125,8 +125,24 @@ fn resolver_backed_png_render_prepares_inside_marker_images() {
             "<style>p::before{content:url(marker.png)}</style><p>body</p>",
             false,
         ),
+        // A floated pseudo-element is laid out in a float of its own; an
+        // absolutely positioned one is drawn over its element.
         (
             "<style>p::before{content:url(https://images.test/marker.png);float:left}</style><p>body</p>",
+            true,
+        ),
+        (
+            "<style>p::before{content:url(https://images.test/marker.png);position:absolute}</style><p>body</p>",
+            false,
+        ),
+        // The `::before` of a flex container is an item.
+        (
+            "<style>p::before{content:url(https://images.test/marker.png)}</style><p style='display:flex'>body</p>",
+            true,
+        ),
+        // Columns lay out no generated float.
+        (
+            "<style>p::before{content:url(https://images.test/marker.png);float:left}</style><p style='columns:2'>body</p>",
             false,
         ),
         // Elements in a `display: none` subtree generate no boxes.

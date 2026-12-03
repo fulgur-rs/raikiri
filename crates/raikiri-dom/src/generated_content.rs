@@ -211,8 +211,8 @@ pub(crate) fn is_generated_item(
 
 /// Whether the `::before` or `::after` of `element` is a float: a rendered
 /// box with content that floats and is not absolutely positioned (CSS 2.1
-/// §9.7). Its owner lays it out as a layout-only box among its children
-/// when the owner holds block-level children only (see
+/// §9.7). A block container lays it out as a layout-only box among its
+/// children, or as a float of its paragraph when it lays out lines (see
 /// `generated_items` in [`crate::layout::table::anonymous`]).
 pub(crate) fn is_generated_float(
     cascade: &CascadeResult,
@@ -413,8 +413,9 @@ pub(crate) fn is_line_making_generated_text(
 }
 
 /// Whether layout can place the images of the `::before` or `::after` of
-/// `element`: the pseudo-element is in-flow generated content (see
-/// [`is_in_flow_generated_text`]) and its element generates boxes, being in
+/// `element`: layout lays the pseudo-element out (see
+/// [`is_laid_out_generated_content`]), a float only where its element gives
+/// it a box, and its element generates boxes, being in
 /// the document with neither itself nor an ancestor `display: none`
 /// (CSS Display 3 §2.5). Preparing or prefetching images that no box shows
 /// would only spend resources that visible images need.
@@ -425,11 +426,25 @@ pub fn content_images_are_placed(
     element: usize,
     pseudo: PseudoElem,
 ) -> bool {
-    if !is_in_flow_generated_text(cascade, element, pseudo)
-        || !document
-            .get_node(element)
-            .is_some_and(|node| node.is_in_document())
+    if !document
+        .get_node(element)
+        .is_some_and(|node| node.is_in_document())
     {
+        return false;
+    }
+    let laid_out = if cascade.computed[element]
+        .display
+        .is_flex_or_grid_container()
+    {
+        is_generated_item(cascade, element, pseudo)
+    } else {
+        is_in_flow_generated_text(cascade, element, pseudo)
+            || (is_generated_float(cascade, element, pseudo)
+                && crate::layout::table::anonymous::lays_out_generated_floats(
+                    document, cascade, element,
+                ))
+    };
+    if !laid_out {
         return false;
     }
     !document.inclusive_ancestors(element).any(|id| {

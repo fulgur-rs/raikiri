@@ -3479,9 +3479,10 @@ impl Document {
             .collect();
         pseudos.sort_by_key(|&(element, after, _, _)| (element, after));
         for (element, after, pseudo, cv) in pseudos {
-            // Floated and out-of-flow pseudo-elements are not laid out in
-            // lines, and those of elements in `display: none` subtrees are
-            // not laid out at all, so their images are not prepared.
+            // Out-of-flow pseudo-elements and the floated ones that get no
+            // float box are not laid out in lines, and those of elements in
+            // `display: none` subtrees are not laid out at all, so their
+            // images are not prepared.
             if !crate::generated_content::content_images_are_placed(self, cascade, element, pseudo)
             {
                 continue;

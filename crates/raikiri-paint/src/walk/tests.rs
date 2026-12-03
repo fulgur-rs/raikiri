@@ -6059,7 +6059,7 @@ fn the_text_after_a_generated_before_starts_after_its_advance() {
 fn a_generated_run_is_measured_with_the_document_font() {
     let (document, cascade, _, div) = generated_scene(
         // Out-of-flow pseudo-elements stay overlays measured by the painter.
-        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; float: left }"#,
+        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
         |doc, div| {
             doc.append_text(div, "x");
         },

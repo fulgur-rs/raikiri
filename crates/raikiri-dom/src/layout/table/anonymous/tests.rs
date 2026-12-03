@@ -588,9 +588,8 @@ fn a_block_container_lays_out_its_floated_pseudo_elements_unless_it_is_a_paragra
     // Columns place their content by the source tree.
     assert!(!doc.has_generated_items(columns));
     assert!(!doc.has_generated_items(in_columns));
-    // A paragraph holds its floats in its own lines.
-    doc.nodes[owner].flags.insert(NodeFlags::IS_IFC_ROOT);
-    assert_eq!(doc.generated_items(owner), [None, None]);
-    assert!(!doc.has_generated_items(owner));
-    assert!(!doc.anonymous_table_pseudo_is_projected(owner, PseudoElem::Before));
+    // The float of a paragraph is a float of its lines.
+    assert_eq!(doc.generated_float(owner, PseudoElem::Before), Some(before));
+    assert_eq!(doc.generated_float(owner, PseudoElem::After), None);
+    assert_eq!(doc.generated_float(owner, PseudoElem::Marker), None);
 }

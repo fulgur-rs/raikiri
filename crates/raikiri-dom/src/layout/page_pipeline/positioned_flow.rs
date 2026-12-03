@@ -107,6 +107,27 @@ pub(super) struct HeightFollowers {
 }
 
 impl HeightFollowers {
+    /// The place of the box `key` in document order. The float of a
+    /// `::before` comes right after its element, before the element's
+    /// children, and that of an `::after` right after the element's last
+    /// descendant.
+    fn order(&self, document: &Document, key: usize) -> (usize, u8) {
+        if let Some(&order) = self.source_order.get(key) {
+            return (order, 0);
+        }
+        let (owner, pseudo) = document
+            .anonymous_cell_content(key)
+            .and_then(|mut content| content.next())
+            .unwrap_or((0, None));
+        let mut last = owner;
+        if pseudo == Some(raikiri_style::PseudoElem::After) {
+            while let Some(&child) = document.nodes[last].children.last() {
+                last = child;
+            }
+        }
+        (self.source_order[last], 1)
+    }
+
     pub(super) fn new(document: &Document) -> Self {
         // Containing-block ownership need not match the DOM parent.
         let mut owners: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -367,7 +388,9 @@ pub(super) fn keep(
     while let Some(event) = pending.pop() {
         match event {
             Event::Box(node) => {
-                if document.nodes[node].is_display_none() {
+                // The layout-only float of a `::before` or `::after` moves
+                // as one box.
+                if document.nodes[node].is_display_none() || !document.is_source_node(node) {
                     continue;
                 }
                 if document.nodes[node].generates_no_box() {
@@ -428,7 +451,7 @@ pub(super) fn keep(
                         .filter(|item| item.kind == IfcBoxKind::Float)
                         .map(|item| item.node)
                         .collect::<Vec<_>>();
-                    floats.sort_by_key(|&float| followers.source_order[float]);
+                    floats.sort_by_key(|&float| followers.order(document, float));
                     let mut floats = floats.into_iter().peekable();
                     let mut events = Vec::new();
                     let mut start = 0;
@@ -437,7 +460,7 @@ pub(super) fn keep(
                             events.push(Event::Lines(node, start..after));
                         }
                         while let Some(float) = floats.next_if(|&float| {
-                            followers.source_order[float] < followers.source_order[block]
+                            followers.order(document, float) < followers.order(document, block)
                         }) {
                             events.push(Event::Box(float));
                         }
