@@ -209,6 +209,25 @@ pub(crate) fn is_generated_item(
         && in_flow_generated(cascade, element, pseudo, true)
 }
 
+/// Whether layout lays out the content of the `pseudo` of `element`: as
+/// [`is_generated_item`] for a flex or grid container, else as
+/// [`is_in_flow_generated_text`].
+#[doc(hidden)]
+pub fn is_laid_out_generated_content(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+) -> bool {
+    if cascade.computed[element]
+        .display
+        .is_flex_or_grid_container()
+    {
+        is_generated_item(cascade, element, pseudo)
+    } else {
+        is_in_flow_generated_text(cascade, element, pseudo)
+    }
+}
+
 /// [`is_in_flow_generated_text`], with a floated box counted in flow when
 /// `ignore_float`.
 fn in_flow_generated(

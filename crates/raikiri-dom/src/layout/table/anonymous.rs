@@ -209,12 +209,19 @@ fn children(
 /// properties, and its paragraph holds the pseudo-element as a block-level
 /// box with the rest of its style (see `push_generated`).
 fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    let mut hidden = None;
     for owner in 0..doc.nodes.len() {
         let node = &doc.nodes[owner];
+        // A replaced element draws no generated content, and nothing under
+        // `display: none` is laid out.
         if !node.is_in_document()
             || node.kind() != NodeKind::Element
             || !node.display().is_flex_or_grid_container()
             || node.is_inline_svg_root()
+            || node.is_unrendered_html_element()
+            || crate::paint_rules::is_replaced_element(doc, owner)
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
         {
             continue;
         }
@@ -226,7 +233,9 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             if !crate::generated_content::is_generated_item(cascade, owner, pseudo) {
                 continue;
             }
+            // The item is no element of its owner's type, such as a button.
             let mut item = anonymous_prototype(doc, owner);
+            item.data = Node::new_element("div".into(), None).data;
             item.set_display(DisplayValue::Block);
             item.children = Vec::new();
             let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
@@ -852,6 +861,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
                 facts,
                 pseudo,
                 &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)],
+                &cascade.computed[owner],
             ),
             None => crate::layout::box_style_data::recipes::anonymous_cell(facts),
         };

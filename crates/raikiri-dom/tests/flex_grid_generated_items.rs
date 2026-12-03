@@ -390,3 +390,75 @@ fn generated_items_take_percentage_calc_and_keyword_sizes() {
         ),
     ]);
 }
+
+#[test]
+fn generated_items_take_a_border_box_flex_basis() {
+    assert_rows(&[
+        // The padding along the main axis adds to `flex-basis`.
+        (
+            r#"<style>.f::before{content:"x";flex-basis:100px;padding:0 10px;flex-shrink:0}</style><div id=f class=f style="display:flex"><div id=a>A</div></div>"#,
+            &[("a", [120.0, 0.0, 10.0, 10.0])],
+            &[("x", [10.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:30px;padding:5px 0;border-top:2px solid red}</style><div id=f class=f style="display:flex;flex-direction:column"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 52.0]),
+                ("a", [0.0, 42.0, 800.0, 10.0]),
+            ],
+            &[("x", [0.0, 15.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:30px;padding:0 5px}</style><div id=f class=f style="display:flex;width:200px;writing-mode:vertical-lr;height:100px"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 200.0, 100.0]),
+                ("a", [0.0, 30.0, 200.0, 10.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:25%;padding:0 5px}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[("a", [60.0, 0.0, 10.0, 10.0])],
+            &[("x", [5.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:25%}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[("a", [50.0, 0.0, 10.0, 10.0])],
+            &[("x", [0.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:calc(10% + 5px);padding:0 5px}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[("a", [35.0, 0.0, 10.0, 10.0])],
+            &[("x", [5.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"x";flex-basis:40px;padding:0 5px;box-sizing:border-box}</style><div id=f class=f style="display:flex;width:200px"><div id=a>A</div></div>"#,
+            &[("a", [40.0, 0.0, 10.0, 10.0])],
+            &[("x", [5.0, 8.0])],
+        ),
+    ]);
+}
+
+#[test]
+fn only_rendered_flex_and_grid_containers_have_generated_items() {
+    assert_rows(&[
+        // The item of a button's `::before` is no button of its own.
+        (
+            r#"<style>.f::before{content:"x"}</style><button id=f class=f style="display:flex;padding:0;border:0;font:inherit"><span id=a>A</span></button>"#,
+            &[
+                ("f", [0.0, 0.0, 20.0, 10.0]),
+                ("a", [10.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("x", [0.0, 8.0])],
+        ),
+    ]);
+    // A replaced element, and a container under `display: none`, have no
+    // generated content to lay out.
+    for body in [
+        r#"<style>.f::before{content:"x"}</style><img class=f style="display:flex;width:60px;height:40px"><div id=a>A</div>"#,
+        r#"<style>.f::before{content:"x"}</style><div style="display:none"><div class=f style="display:grid">B</div></div><div id=a>A</div>"#,
+    ] {
+        let (_, runs) = laid_out(body);
+        assert!(runs.iter().all(|(text, _)| text != "x"), "{body}: {runs:?}");
+    }
+}

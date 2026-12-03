@@ -679,7 +679,7 @@ impl<'a> RenderResources<'a> {
                     pseudo,
                     raikiri_style::PseudoElem::Before | raikiri_style::PseudoElem::After
                 ) && usize::try_from(node.0).is_ok_and(|element| {
-                    raikiri_dom::generated_content::is_in_flow_generated_text(
+                    raikiri_dom::generated_content::is_laid_out_generated_content(
                         cascade, element, *pseudo,
                     )
                 })

@@ -275,7 +275,21 @@ impl<'a> StyleViews<'a> {
                         // item of a `::before` or `::after`, binds them here.
                         let values = values.clone();
                         let prepared = self.prepare_data(doc, &values);
-                        doc.box_style_data.get_mut(key).unwrap().prepared = prepared;
+                        let record = doc.box_style_data.get_mut(key).unwrap();
+                        let (recipe, metadata) = (record.recipe, record.metadata);
+                        let pass = std::mem::take(&mut record.pass);
+                        // Replacing through the store retires the previous binding data.
+                        doc.box_style_data.insert(
+                            key,
+                            BoxStyleData {
+                                base: LayoutBase::Synthetic(values),
+                                recipe,
+                                metadata,
+                                pass,
+                                prepared,
+                                stamp: doc.box_style_data.stamp(),
+                            },
+                        );
                     }
                 }
                 None => {
