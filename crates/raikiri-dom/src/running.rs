@@ -22,13 +22,15 @@ use raikiri_style::computed::ComputedValues;
 use raikiri_style::property::{
     BreakBetween, ContentComponent, DisplayValue, FloatValue, PositionValue, StringFetchMode,
 };
-use raikiri_style::{CascadeResult, CounterStyleRegistry, PageCascadeResult};
+use raikiri_style::{CascadeResult, CounterStyleRegistry, PageCascadeResult, PseudoElem};
 use raikiri_traits::{LayoutError, NodeId, PageBox, PaintRect};
 use smol_str::SmolStr;
 
 use crate::document::Document;
 use crate::generated_content::CounterSnapshotLookup;
-use crate::generated_content::{content_components_to_text_with_quotes, element_counters};
+use crate::generated_content::{
+    content_components_to_text_with_quotes, element_counters, generated_node_id, generated_origin,
+};
 use crate::layout::{
     PageContentInsets, PageLayoutControl, PageMargins, PageSlice, layout_pages_with_options,
     page_content_insets_for_page, page_margins_for_page,
@@ -100,6 +102,22 @@ impl RunningIndex {
             return Self::default();
         }
         let mut rendered_pages = HashMap::<usize, (u32, u32)>::new();
+        let mut record = |node: usize, page: u32| {
+            rendered_pages
+                .entry(node)
+                .and_modify(|(first, last)| {
+                    *first = (*first).min(page);
+                    *last = (*last).max(page);
+                })
+                .or_insert((page, page));
+        };
+        // Page fragments are boxes and text nodes of the document; the
+        // content of a `::before` or `::after` is found on the lines of the
+        // page instead.
+        let has_generated = cascade
+            .pseudo
+            .keys()
+            .any(|(_, pseudo)| matches!(pseudo, PseudoElem::Before | PseudoElem::After));
         let mut excluded_by_layout = HashMap::new();
         for (projected, page) in pages {
             let excluded = excluded_by_layout
@@ -109,13 +127,12 @@ impl RunningIndex {
                 if excluded.contains(&(fragment.node().0 as usize)) {
                     continue;
                 }
-                rendered_pages
-                    .entry(fragment.node().0 as usize)
-                    .and_modify(|(first, last)| {
-                        *first = (*first).min(page);
-                        *last = (*last).max(page);
-                    })
-                    .or_insert((page, page));
+                record(fragment.node().0 as usize, page);
+            }
+            if has_generated {
+                for pseudo in projected.page_generated_sources(cascade, page) {
+                    record(pseudo, page);
+                }
             }
         }
         Self::from_rendered_pages(document, cascade, &rendered_pages)
@@ -172,11 +189,16 @@ impl RunningIndex {
     ) -> Self {
         let mut work = crate::running_index_diagnostics::RunningIndexWork::default();
         let mut index = Self::default();
-        let order = preorder(document);
+        let order = preorder(document, rendered_pages);
         let mut neighbors = RenderedNeighbors::new(&order, rendered_pages);
         // Positions before this one lie inside a `display: none` subtree.
         let mut hidden_until = 0;
         for (position, &(node, subtree_end)) in order.iter().enumerate() {
+            // The content of a `::before` or `::after` is placed among the
+            // nodes, as rendered content, but sets nothing.
+            if generated_origin(node).is_some() {
+                continue;
+            }
             let computed = &cascade.computed[node];
             let in_hidden_subtree = position < hidden_until;
             if computed.display == DisplayValue::None {
@@ -311,7 +333,29 @@ impl Pool {
 
 /// In-document nodes in document order, each with the position just past
 /// its subtree.
-fn preorder(document: &Document) -> Vec<(usize, usize)> {
+///
+/// The `::before` and `::after` of an element that rendered something (it has
+/// pages in `rendered_pages`) are entries of their own: the `::before` comes
+/// right after the element and before its children, the `::after` after its
+/// last child and before the element's subtree ends. They are not nodes of the
+/// document; their ids are those of [`generated_node_id`].
+fn preorder(
+    document: &Document,
+    rendered_pages: &HashMap<usize, (u32, u32)>,
+) -> Vec<(usize, usize)> {
+    let mut before = std::collections::HashSet::new();
+    let mut after = std::collections::HashSet::new();
+    for &key in rendered_pages.keys() {
+        match generated_origin(key) {
+            Some((owner, PseudoElem::Before)) => {
+                before.insert(owner);
+            }
+            Some((owner, PseudoElem::After)) => {
+                after.insert(owner);
+            }
+            _ => {}
+        }
+    }
     let mut order = Vec::new();
     // (node, index in `order` once entered); a node is closed after its
     // children by a second visit.
@@ -320,6 +364,9 @@ fn preorder(document: &Document) -> Vec<(usize, usize)> {
     while let Some((id, closing)) = stack.pop() {
         if closing {
             let start = open.pop().unwrap_or_default();
+            if after.contains(&id) {
+                order.push((generated_node_id(id, PseudoElem::After), order.len() + 1));
+            }
             let end = order.len();
             if let Some(entry) = order.get_mut(start) {
                 *entry = (id, end);
@@ -332,6 +379,9 @@ fn preorder(document: &Document) -> Vec<(usize, usize)> {
         }
         open.push(order.len());
         order.push((id, order.len() + 1));
+        if before.contains(&id) {
+            order.push((generated_node_id(id, PseudoElem::Before), order.len() + 1));
+        }
         stack.push((id, true));
         for &child in node.children.iter().rev() {
             stack.push((child, false));
