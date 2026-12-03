@@ -320,7 +320,7 @@ fn float_does_not_apply_to_generated_items() {
 }
 
 #[test]
-fn display_contents_generated_content_is_an_anonymous_item() {
+fn display_contents_generated_content_has_no_box() {
     assert_rows(&[
         // The pseudo-element has no box: its text is an anonymous item with
         // the initial `order`, `flex-grow` and size.
@@ -342,6 +342,26 @@ fn display_contents_generated_content_is_an_anonymous_item() {
                 ("b", [50.0, 0.0, 50.0, 10.0]),
             ],
             &[("xx", [0.0, 18.0])],
+        ),
+        // Without a box, its margins, borders and padding do not apply, in
+        // an item or in block flow (CSS Display 3 §2.5).
+        (
+            r#"<style>.f::before{content:"xx";display:contents;padding:0 7px}</style><div id=f class=f style="display:flex"><div id=a>A</div></div>"#,
+            &[("a", [20.0, 0.0, 10.0, 10.0])],
+            &[("xx", [0.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::before{content:"xx";display:contents;margin-left:30px;background:red}</style><div class=f><span id=a>A</span></div>"#,
+            &[("a", [20.0, 0.0, 10.0, 10.0])],
+            &[("xx", [0.0, 8.0]), ("A", [20.0, 8.0])],
+        ),
+        (
+            r#"<style>.f::after{content:"xx";display:contents;margin-left:30px;padding-top:20px;border:2px solid red}</style><div class=f><span id=a>A</span></div><div id=b>B</div>"#,
+            &[
+                ("a", [0.0, 0.0, 10.0, 10.0]),
+                ("b", [0.0, 10.0, 800.0, 10.0]),
+            ],
+            &[("A", [0.0, 8.0]), ("xx", [10.0, 8.0])],
         ),
     ]);
 }
