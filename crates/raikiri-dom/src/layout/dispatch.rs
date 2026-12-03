@@ -626,7 +626,11 @@ impl<'a> TaffyChildIter<'a> {
                 node.layout_children().iter()
             },
             stack: Vec::new(),
-            generated: if hidden {
+            // The paragraph of a block container that lays out lines holds
+            // the floats of its `::before` and `::after`.
+            generated: if hidden
+                || (node.is_ifc_root() && !node.display().is_flex_or_grid_container())
+            {
                 [None, None]
             } else {
                 doc.generated_items(parent)

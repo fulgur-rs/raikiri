@@ -413,3 +413,91 @@ fn generated_floats_take_ratios_and_images() {
         ),
     ]);
 }
+
+/// The glyph runs of every page of the document that holds `body`, with the
+/// index of their page.
+fn paged_runs(body: &str) -> Vec<(usize, String, [f32; 2])> {
+    let html = format!(
+        "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
+         body {{ margin: 0; font: 10px/10px Ahem }}</style>{body}"
+    );
+    let fonts = FontCollectionBuilder::new()
+        .font_bytes("Ahem", AHEM.to_vec())
+        .build()
+        .expect("fonts");
+    let resources = RenderResources::new().fonts(fonts);
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let status = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout");
+    let LayoutStatus::Completed(result) = status else {
+        panic!("expected a complete layout");
+    };
+    result
+        .pages()
+        .enumerate()
+        .flat_map(|(index, page)| {
+            page.text_runs()
+                .iter()
+                .map(|run| (index, run.text.to_owned(), [run.origin.0, run.origin.1]))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_generated_float_moves_with_the_line_a_page_break_pushes() {
+    let runs = paged_runs(
+        "<style>.w::before{content:\"yy\";float:left} .w::after{content:\"xx\";float:right}</style>\
+         <div style=\"height:595px\"></div><div class=w>AAA</div>",
+    );
+    assert!(
+        runs.iter().any(|(page, text, origin)| *page == 1
+            && text == "xx"
+            && (origin[0] - 780.0).abs() <= 0.5
+            && (origin[1] - 8.0).abs() <= 0.5),
+        "{runs:?}"
+    );
+}
+
+#[test]
+fn generated_floats_of_a_positioned_paragraph_with_blocks_are_paginated() {
+    let runs = paged_runs(
+        "<style>.w::before{content:\"bb\";float:left} \
+         .w::after{content:\"aa\";float:right}</style>\
+         <div style=\"position:absolute;top:0;width:200px\"><div class=w>\
+         <span>text<div style=\"height:700px\">block</div>more</span></div></div>",
+    );
+    for text in ["bb", "aa", "text", "more"] {
+        assert!(
+            runs.iter().any(|(_, run, _)| run == text),
+            "{text}: {runs:?}"
+        );
+    }
+}
+
+#[test]
+fn a_generated_float_on_a_later_line_moves_with_it_to_the_next_page() {
+    let runs = paged_runs(
+        "<style>.w::before{content:\"yy\";float:left} .w::after{content:\"xx\";float:right}</style>\
+         <div style=\"height:585px\"></div><div class=w style=\"width:60px;orphans:1;widows:1\">AAA <span>BBB</span></div>",
+    );
+    assert!(
+        runs.iter().any(|(page, text, origin)| *page == 0
+            && text == "yy"
+            && origin[0].abs() <= 0.5
+            && (origin[1] - 593.0).abs() <= 0.5),
+        "{runs:?}"
+    );
+    assert!(
+        runs.iter().any(|(page, text, origin)| *page == 1
+            && text == "xx"
+            && (origin[0] - 40.0).abs() <= 0.5
+            && (origin[1] - 8.0).abs() <= 0.5),
+        "{runs:?}"
+    );
+}

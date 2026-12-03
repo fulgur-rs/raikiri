@@ -286,10 +286,31 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
     )
 }
 
+/// Whether `owner` gives its floated `::before` and `::after` boxes of
+/// their own (see [`generated_items`]), as far as its style goes. It reads
+/// the computed `display`, as images are prepared before layout gives the
+/// boxes their used display.
+pub(crate) fn lays_out_generated_floats(
+    doc: &Document,
+    cascade: &CascadeResult,
+    owner: usize,
+) -> bool {
+    let node = &doc.nodes[owner];
+    node.kind() == NodeKind::Element
+        && cascade
+            .computed
+            .get(owner)
+            .is_some_and(|cv| holds_generated_floats(cv.display))
+        && !node.is_inline_svg_root()
+        && !node.is_unrendered_html_element()
+        && !crate::paint_rules::is_replaced_element(doc, owner)
+        && !inside_columns(doc, cascade, owner)
+}
+
 /// Whether `owner` is a multi-column container or inside one. Columns place
 /// the block-level boxes of their content by the source tree, which has no
 /// box for a floated `::before` or `::after`, so these keep out of it.
-pub(crate) fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
+fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     std::iter::once(owner)
         .chain(doc.ancestors(owner))
         .filter_map(|id| cascade.computed.get(id))
@@ -959,13 +980,11 @@ impl Document {
             .unwrap_or_default()
     }
 
-    /// The layout key of the float of the floated `pseudo` of the block
-    /// container `owner`, if it has one. Where `owner` lays out lines of its
-    /// own, the float is a float of its paragraph.
+    /// The layout key of the float of the floated `pseudo` of `owner`, a
+    /// block container that is no flex or grid container, if it has one.
+    /// Where `owner` lays out lines of its own, the float is a float of its
+    /// paragraph.
     pub(crate) fn generated_float(&self, owner: usize, pseudo: PseudoElem) -> Option<usize> {
-        if self.nodes[owner].display().is_flex_or_grid_container() {
-            return None;
-        }
         let [before, after] = self.generated_items(owner);
         match pseudo {
             PseudoElem::Before => before,
