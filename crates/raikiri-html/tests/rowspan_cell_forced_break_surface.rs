@@ -4,8 +4,9 @@
 //! cell spans and the flow after the table keep their places. The cells
 //! beside it in the row the break falls in align within the part of that row
 //! above the break when the rows end on that page. A break forced after a
-//! box, a break in a cell of one row, and a break before the first box of the
-//! cell still break the rows.
+//! box breaks the rows after the cell's first row instead, unless what the
+//! cell holds overflows it already; a break in a cell of one row and a break
+//! before the first box of the cell still break the rows.
 //!
 //! The positions are the ones Chromium prints for the same documents
 //! (`page.pdf` with 100px square pages). Each 20px Ahem glyph is shown as
@@ -244,4 +245,110 @@ fn a_break_forced_after_a_block_inside_an_inline_box_still_breaks_the_rows() {
     ] {
         assert_eq!(pages(body)[0], "G@0,0 X@20,0", "{body}");
     }
+}
+
+#[test]
+fn a_break_forced_after_a_box_in_a_cell_spanning_rows_breaks_the_rows_after_its_first() {
+    // The first row stays whole on the page the break leaves, wherever in
+    // the cell the break falls, and the rows after it start the next page
+    // with their heights, while what follows the break in the cell starts
+    // that page too.
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div>H<div>I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0 I@0,30 Y@20,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div>H<div>I</div><div>J</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0 I@0,30 J@0,60 Y@20,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div>H<div>I</div></td><td style="padding:0;vertical-align:top">X<br>X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 X@20,30", "H@0,0 I@0,30 Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="break-after:page">H</div>I</td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 H@0,30 X@20,0", "I@0,0 Y@20,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div>H</div><div>I</div><div>J</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0",
+                "B@20,0 C@20,40 H@0,0 I@0,30 J@0,60",
+                "Z@0,0",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div><div>J</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 H@0,30 I@0,60",
+                "B@20,0 C@20,40 J@0,0",
+                "Z@0,0",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div>H</div></td><td style="padding:0;vertical-align:top">A<br>A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 A@20,30 G@0,0", "B@20,0 C@20,30 H@0,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div><div>J</div></td><td style="padding:0;vertical-align:top">A<br>A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 A@20,30 G@0,0 H@0,30 I@0,60",
+                "B@20,0 C@20,30 J@0,0 Z@0,60",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div><div>J</div><div>K</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 H@0,30 I@0,60",
+                "B@20,0 C@20,50 J@0,0 K@0,30",
+                "Z@0,0",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn a_break_forced_in_content_that_overflows_a_cell_spanning_rows_leaves_the_rows() {
+    assert_pages(&[(
+        r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="break-before:page"><div style="break-after:page">H</div></div>I</td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+        &["G@0,0 X@20,0 Y@20,53", "H@0,0 Z@0,0", "I@0,0"],
+    )]);
+}
+
+#[test]
+fn a_break_forced_before_a_box_away_from_an_earlier_break_after_overflows_the_cell() {
+    // The break forced after the first box breaks the rows; the one forced
+    // before a later box, with content between them, leaves the rows where
+    // that first break put them.
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="break-after:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "H@0,0", "B@20,0 C@20,30 I@0,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div>H<div style="break-before:page">I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 Z@0,60", "I@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div>H</div><div style="break-before:page">I</div><div>J</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,40 H@0,0", "I@0,0 J@0,30 Z@0,0"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_break_forced_after_a_box_and_before_the_next_breaks_the_rows_once() {
+    // An empty box with `display: contents` between them leaves them one
+    // break.
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="break-before:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 I@0,30 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="display:contents"></div><div style="break-before:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 I@0,30 Z@0,60"],
+        ),
+    ]);
 }
