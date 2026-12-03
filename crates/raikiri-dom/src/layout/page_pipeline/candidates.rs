@@ -1092,6 +1092,9 @@ pub(super) struct CandidateCollector<'a, 'doc, 'c> {
     /// Whether some box forces a break after itself, so that a box after one
     /// may take it.
     forces_break_after: bool,
+    /// For each row flex container seen, the items that start a flex line
+    /// after a line that a forced break ends.
+    flex_line_breaks: HashMap<usize, Vec<usize>>,
     /// Where the edges of the blocks collected begin below their content.
     edges_breaks: Vec<EdgesBreak>,
     /// For each parent, the last in-flow block among the children seen so
@@ -1172,6 +1175,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 .computed
                 .iter()
                 .any(|computed| computed.break_after.may_force_page_break()),
+            flex_line_breaks: HashMap::new(),
             edges_breaks: Vec::new(),
             pending_bottoms: HashMap::new(),
             preceding_bottoms: HashMap::new(),
@@ -1840,16 +1844,30 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                         node_id,
                         document.context.pagination_on_transposed_axes,
                     );
+                // So does the first item of a flex line after a break forced
+                // in the line before it.
                 let after_forced_break = self.forces_break_after
                     && (in_any_flow || in_static_positioned_flow || in_float_flow)
-                    && is_plain_block_box(document, node_id)
                     && !direct_body_child
-                    && frame
-                        .previous_box
-                        .or_else(|| super::spanner_before(document, cascade, node_id))
-                        .is_some_and(|previous| {
-                            page_edge_constraint(document, cascade, previous, false).0
-                        });
+                    && (is_plain_block_box(document, node_id)
+                        && frame
+                            .previous_box
+                            .or_else(|| super::spanner_before(document, cascade, node_id))
+                            .is_some_and(|previous| {
+                                page_edge_constraint(document, cascade, previous, false).0
+                            })
+                        || (is_plain_block_box(document, node_id)
+                            || is_plain_container_box(document, node_id))
+                            && document.layout_parent_of(node_id).is_some_and(|container| {
+                                self.flex_line_breaks
+                                    .entry(container)
+                                    .or_insert_with(|| {
+                                        super::flex_lines_after_forced_breaks(
+                                            document, cascade, body_id, container,
+                                        )
+                                    })
+                                    .contains(&node_id)
+                            }));
                 // A flex container, grid or table is a box that can end a block
                 // too, and move to the next page for the edges it ends.
                 let in_flow_container =

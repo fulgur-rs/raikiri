@@ -40,7 +40,7 @@ impl ChildPositions {
             cascade,
             body_id,
             node_id,
-            (true, false),
+            (true, false, true),
             |document, parent, child| {
                 self.first_forced_child(document, cascade, parent) != Some(child)
             },
@@ -99,20 +99,29 @@ impl ChildPositions {
         node_id: usize,
     ) -> Option<usize> {
         let mut parent = node_id;
-        while let Some(child) = self.first_forced_child(document, cascade, parent) {
-            if super::forces_page_break(document, cascade, child, true) {
+        for _ in 0..128 {
+            let first = self.first_forced_child(document, cascade, parent)?;
+            // Every item on the first line of a row flex container begins it
+            // (see `starts_first_flex_line`).
+            let line = super::first_flex_line_items(document, cascade, body_id, parent)
+                .unwrap_or_else(|| vec![first]);
+            if let Some(&child) = line
+                .iter()
+                .find(|&&child| super::forces_page_break(document, cascade, child, true))
+            {
                 return self
                     .forced_holder(document, cascade, body_id, child)
                     .filter(|&(holder, _)| holder == node_id)
                     .map(|_| child);
             }
-            if document.nodes[child].kind() != NodeKind::Element
-                || !(is_plain_block_box(document, child)
-                    || document.nodes[child].display() == DisplayValue::Contents)
+            if document.nodes[first].kind() != NodeKind::Element
+                || !(is_plain_block_box(document, first)
+                    || document.nodes[first].display() == DisplayValue::Contents
+                    || super::is_paged_row_flex(document, cascade, first))
             {
                 return None;
             }
-            parent = child;
+            parent = first;
         }
         None
     }
@@ -135,7 +144,36 @@ impl ChildPositions {
         node_id: usize,
         page_start: f32,
     ) -> bool {
-        self.begins_page_below(document, cascade, body_id, node_id, page_start, None)
+        self.begins_page_below(
+            document,
+            cascade,
+            body_id,
+            node_id,
+            page_start,
+            PageStartWalk::Edges,
+        )
+    }
+
+    /// [`Self::begins_page_below_leading_edges`] for a box whose forced break
+    /// a row flex container holds (see [`Self::forced_holder`]): the first
+    /// line of such a container begins it as a first child begins a plain
+    /// block.
+    pub(super) fn begins_page_below_forced_holder_edges(
+        &mut self,
+        document: &Document,
+        cascade: &CascadeResult,
+        body_id: usize,
+        node_id: usize,
+        page_start: f32,
+    ) -> bool {
+        self.begins_page_below(
+            document,
+            cascade,
+            body_id,
+            node_id,
+            page_start,
+            PageStartWalk::FirstLines,
+        )
     }
 
     /// Whether the page that starts at `page_start` holds nothing above
@@ -164,7 +202,7 @@ impl ChildPositions {
             body_id,
             node_id,
             page_start,
-            Some(&stacked),
+            PageStartWalk::EmptyStarts(&stacked),
         )
     }
 
@@ -175,7 +213,7 @@ impl ChildPositions {
         body_id: usize,
         node_id: usize,
         page_start: f32,
-        past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
+        walk: PageStartWalk<'_>,
     ) -> bool {
         let positions = &mut self.positions;
         #[cfg(test)]
@@ -186,7 +224,7 @@ impl ChildPositions {
             body_id,
             node_id,
             page_start,
-            past_empty_starts,
+            walk,
             |parent, child| {
                 positions
                     .entry(parent)
@@ -429,20 +467,54 @@ fn starts_as_sole_item(
             <= EDGE_TOLERANCE
 }
 
+/// What a walk up from a box to the start of its page passes through besides
+/// the leading edges of the plain blocks around it.
+#[derive(Clone, Copy)]
+enum PageStartWalk<'a> {
+    /// Nothing else.
+    Edges,
+    /// The first line of a row flex container, whose items begin it.
+    FirstLines,
+    /// Empty boxes at the very start of the page, and a flex or grid item
+    /// that starts its container alone, as the function tells for a grid
+    /// and its item.
+    EmptyStarts(&'a dyn Fn(usize, usize) -> bool),
+}
+
 fn begins_page_with_positions(
     document: &Document,
     cascade: &CascadeResult,
     body_id: usize,
     node_id: usize,
     page_start: f32,
-    past_empty_starts: Option<&dyn Fn(usize, usize) -> bool>,
+    walk: PageStartWalk<'_>,
     mut child_position: impl FnMut(usize, usize) -> Option<usize>,
 ) -> bool {
+    let (past_empty_starts, through_first_lines) = match walk {
+        PageStartWalk::Edges => (None, false),
+        PageStartWalk::FirstLines => (None, true),
+        PageStartWalk::EmptyStarts(stacked) => (Some(stacked), false),
+    };
     let mut child = node_id;
+    // The nearest box at or below `child`: a `display: contents` element has
+    // no box of its own.
+    let mut box_child = node_id;
     !has_unusual_coordinates(document, node_id)
         && document
             .layout_ancestors(node_id)
             .find_map(|parent| {
+                // The items of the first line of a row flex container lie
+                // beside one another: none of them is before another, and
+                // the line begins the container.
+                let first_line = through_first_lines
+                    && super::starts_first_flex_line(document, cascade, body_id, parent, box_child);
+                if document.nodes[parent].display() != DisplayValue::Contents {
+                    box_child = parent;
+                }
+                if first_line {
+                    child = parent;
+                    return None;
+                }
                 let verdict = match before_child(
                     document,
                     cascade,

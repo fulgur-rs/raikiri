@@ -3722,7 +3722,7 @@ impl PaginationState {
                 // box, not above it.
                 owner_margin_box_y <= page_start + 0.001
                     && (holder_line.is_some()
-                        || self.child_positions.begins_page_below_leading_edges(
+                        || self.child_positions.begins_page_below_forced_holder_edges(
                             document, cascade, body_id, node_id, page_start,
                         ))
             } else {

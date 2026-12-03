@@ -15671,12 +15671,14 @@ fn a_forced_break_on_a_wrapped_row_flex_item_moves_same_line_siblings() {
     let slices = layout_pages(&mut doc, &computed, page).expect("pagination");
     assert_eq!(slices.len(), 2);
     let positions = [first, breaking, next_line].map(|id| absolute_rect(&doc, id));
+    // The break before an item of the first line falls before the container,
+    // so the next line follows the first on the next page (Chromium).
     assert_eq!(
         positions,
         [
             (0.0, 100.0, 50.0, 20.0),
             (50.0, 100.0, 50.0, 20.0),
-            (0.0, 30.0, 50.0, 20.0)
+            (0.0, 120.0, 50.0, 20.0)
         ]
     );
 }
