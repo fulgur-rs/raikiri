@@ -20657,13 +20657,14 @@ fn ends_with_forced_page_break(
             .last()
             .is_some_and(|line| line.iter().any(|&item| ends_with(item)))
     } else {
-        matches!(
-            document.nodes[id].display(),
-            DisplayValue::Block
-                | DisplayValue::FlowRoot
-                | DisplayValue::ListItem
-                | DisplayValue::Contents
-        ) && !renders_edge_pseudo(cascade, id, false)
+        let flows = [
+            DisplayValue::Block,
+            DisplayValue::FlowRoot,
+            DisplayValue::ListItem,
+            DisplayValue::Contents,
+        ];
+        flows.contains(&document.nodes[id].display())
+            && !renders_edge_pseudo(cascade, id, false)
             && page_edge_child(document, cascade, id, false, 0)
                 .ok()
                 .flatten()
