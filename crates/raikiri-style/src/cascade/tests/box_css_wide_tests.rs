@@ -349,7 +349,7 @@ fn revert_rolls_back_the_origin() {
          #target { margin: revert; padding-left: revert; width: revert; top: revert }",
     );
     assert_eq!(margins(&values), [const { Computed::Px(5.0) }; 4]);
-    assert_eq!(values.padding.left, padding_px(6.0).into());
+    assert_eq!(values.padding.left, padding_px(6.0));
     assert_eq!(values.width, px(50.0));
     assert_eq!(values.top, px(4.0));
     // Nothing underneath: the initial value, even though the parent has
@@ -374,7 +374,7 @@ fn revert_layer_rolls_back_the_layer() {
                               height: revert-layer; bottom: revert-layer } }",
     );
     assert_eq!(margins(&values), [const { Computed::Px(5.0) }; 4]);
-    assert_eq!(values.padding.top, padding_px(6.0).into());
+    assert_eq!(values.padding.top, padding_px(6.0));
     assert_eq!(values.height, px(40.0));
     assert_eq!(values.bottom, px(4.0));
 }
