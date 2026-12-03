@@ -471,7 +471,9 @@ pub(super) fn push_generated(
     let has_images = pieces
         .iter()
         .any(|piece| matches!(piece, GeneratedPiece::Image(_)));
-    let item = item && pseudo != PseudoElem::Marker;
+    // A `display: contents` pseudo-element has no box: its contents are
+    // inline content of the anonymous item.
+    let item = item && pseudo != PseudoElem::Marker && cv.display != DisplayValue::Contents;
     let atomic = !item && pseudo != PseudoElem::Marker && cv.display.is_atomic_inline_level();
     let id = NodeId(generated_node_id(element, pseudo) as u64);
     let inline_level = pseudo == PseudoElem::Marker

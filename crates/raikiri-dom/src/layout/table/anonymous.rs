@@ -229,8 +229,12 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             let mut item = anonymous_prototype(doc, owner);
             item.set_display(DisplayValue::Block);
             item.children = Vec::new();
-            item.order =
-                cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)].order;
+            let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
+            // The contents of a `display: contents` pseudo-element form an
+            // anonymous item with the initial `order`.
+            if cv.display != DisplayValue::Contents {
+                item.order = cv.order;
+            }
             let index = objects.cells.len();
             let content = match pseudo {
                 PseudoElem::Before => Content::Before(owner),
@@ -914,6 +918,27 @@ impl Document {
             .into_iter()
             .flatten()
             .map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The computed values of the `::before` or `::after` whose flex or grid
+    /// item is the layout key `key`, if `key` is one.
+    pub(crate) fn generated_item_values<'a>(
+        &self,
+        key: usize,
+        cascade: &'a CascadeResult,
+    ) -> Option<&'a raikiri_style::ComputedValues> {
+        let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key) else {
+            return None;
+        };
+        let cell = &self.table_objects.cells[index];
+        cascade
+            .pseudo
+            .get(&(
+                raikiri_style::StyleNodeId::new(cell.owner as u64),
+                cell.item?,
+            ))
+            .map(|values| &**values)
+            .filter(|values| values.display != DisplayValue::Contents)
     }
 
     /// `children`, the children of `owner` that paint, with the flex or grid

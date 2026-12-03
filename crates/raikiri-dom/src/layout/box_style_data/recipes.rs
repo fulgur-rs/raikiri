@@ -184,7 +184,13 @@ pub(crate) fn generated_item(
 }
 
 /// Copy the properties that place a flex or grid item in its container.
+///
+/// A `display: contents` pseudo-element has no box, so its contents form an
+/// anonymous item that keeps the initial values.
 fn copy_item_properties(values: &mut ComputedValues, cv: &ComputedValues) {
+    if cv.display == DisplayValue::Contents {
+        return;
+    }
     values.order = cv.order;
     values.flex_grow = cv.flex_grow;
     values.flex_shrink = cv.flex_shrink;

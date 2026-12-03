@@ -2276,6 +2276,24 @@ pub fn sort_paint_children(
     children.sort_by_key(|&child| paint_child_key(child, parent_display, cascade));
 }
 
+/// [`sort_paint_children`] for the children of a box in `document`, where
+/// the flex or grid item of a `::before` or `::after` sorts by the
+/// pseudo-element's own `order` and `z-index`.
+pub fn sort_document_paint_children(
+    document: &Document,
+    children: &mut [usize],
+    parent_display: DisplayValue,
+    cascade: &CascadeResult,
+) {
+    children.sort_by_key(|&child| {
+        let computed = cascade
+            .computed
+            .get(child)
+            .or_else(|| document.generated_item_values(child, cascade));
+        computed_paint_child_key(computed, parent_display)
+    });
+}
+
 /// The key [`sort_paint_children`] sorts a child by: its stacking bucket and
 /// z-index, then floats after other boxes of the same level, then the flex or
 /// grid `order`, or for a table's child, header and footer groups after the
@@ -2287,13 +2305,22 @@ pub(crate) fn paint_child_key(
     parent_display: DisplayValue,
     cascade: &CascadeResult,
 ) -> PaintChildKey {
+    computed_paint_child_key(cascade.computed.get(child), parent_display)
+}
+
+/// [`paint_child_key`] for a child with computed values `computed`, or none
+/// for an anonymous box.
+fn computed_paint_child_key(
+    computed: Option<&ComputedValues>,
+    parent_display: DisplayValue,
+) -> PaintChildKey {
     let order_sensitive_container = parent_display.is_flex_or_grid_container();
     // Direct abspos/fixed children are not flex/grid items: paint them as if
     // their order were zero, while in-flow (including relative) items use the
     // computed `order` value. Stacking buckets stay primary.
     // Anonymous paragraph keys are outside the source DOM arena. Their
     // non-inherited position, float and order use initial values.
-    let Some(computed) = cascade.computed.get(child) else {
+    let Some(computed) = computed else {
         return ((1, 0), 0, 0);
     };
     let stack = if order_sensitive_container && matches!(computed.position, PositionValue::Static) {
@@ -2304,10 +2331,10 @@ pub(crate) fn paint_child_key(
             ZIndexValue::Auto => (1, 0),
             ZIndexValue::Integer(value) if value < 0 => (0, value),
             ZIndexValue::Integer(value) => (2, value),
-            _ => paint_order_key(cascade, child), // cov:ignore: defensive fallback for future non-exhaustive z-index variants.
+            _ => computed_paint_order_key(computed), // cov:ignore: defensive fallback for future non-exhaustive z-index variants.
         }
     } else {
-        paint_order_key(cascade, child)
+        computed_paint_order_key(computed)
     };
     let order = if order_sensitive_container
         && !matches!(
@@ -2359,10 +2386,6 @@ pub(crate) fn stacking_context_key(cv: &ComputedValues) -> PaintChildKey {
         PositionValue::Static => STACKING_CONTEXT_PAINT_KEY,
         _ => (computed_paint_order_key(cv), 0, 0),
     }
-}
-
-fn paint_order_key(cascade: &CascadeResult, node_id: usize) -> (u8, i32) {
-    computed_paint_order_key(&cascade.computed[node_id])
 }
 
 fn computed_paint_order_key(computed: &ComputedValues) -> (u8, i32) {

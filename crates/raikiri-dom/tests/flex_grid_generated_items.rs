@@ -306,3 +306,30 @@ fn float_does_not_apply_to_generated_items() {
         ),
     ]);
 }
+
+#[test]
+fn display_contents_generated_content_is_an_anonymous_item() {
+    assert_rows(&[
+        // The pseudo-element has no box: its text is an anonymous item with
+        // the initial `order`, `flex-grow` and size.
+        (
+            r#"<style>.f::before{content:"xx";display:contents;width:100px;order:5;flex-grow:1}</style><div id=f class=f style="display:flex"><div id=a>A</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 10.0]),
+                ("a", [20.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [0.0, 8.0])],
+        ),
+        // Nor does its grid placement apply: the anonymous item is placed
+        // automatically after the other items.
+        (
+            r#"<style>.f::after{content:"xx";display:contents;order:-1;grid-column:2}</style><div id=f class=f style="display:grid;grid-template-columns:50px 50px"><div id=a>A</div><div id=b>B</div></div>"#,
+            &[
+                ("f", [0.0, 0.0, 800.0, 20.0]),
+                ("a", [0.0, 0.0, 50.0, 10.0]),
+                ("b", [50.0, 0.0, 50.0, 10.0]),
+            ],
+            &[("xx", [0.0, 18.0])],
+        ),
+    ]);
+}
