@@ -570,10 +570,13 @@ fn push_inside(
                 },
                 sliced.then_some((taken, size.height)),
             ),
+            // The clip reaches from the column start, or from the box where a
+            // negative margin moves it before that, to the column end, or to
+            // the box end past that.
             clip: (own.len() > 1).then_some(FragmentRect {
-                x: 0.0,
+                x: x.min(0.0),
                 y: shift - parent_piece.top,
-                width: (x + size.width).max(frame.context.column_width),
+                width: (x + size.width).max(frame.context.column_width) - x.min(0.0),
                 height: frame.heights[piece.column / frame.columns],
             }),
             index,

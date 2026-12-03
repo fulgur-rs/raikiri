@@ -10,8 +10,8 @@
 //! second column starts at x=60.
 
 use raikiri_html::{
-    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
-    parse_html_with_resources,
+    ClipKind, FontCollectionBuilder, LayoutOptions, LayoutStatus, PaintEvent, RenderResources,
+    layout, parse_html_with_resources,
 };
 use raikiri_traits::{LayoutConfig, PageDefaults};
 
@@ -773,4 +773,68 @@ fn a_wrapper_with_inline_margins_fills_each_page_in_column_order() {
         )),
         ["c=15,0 d=15,40 a=75,0 b=75,40"]
     );
+}
+
+#[test]
+fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
+    // The box breaks across the columns, and the clip of each of its pieces,
+    // and of those of the wrappers it is in, reaches back to its left edge:
+    // Chromium paints it from x=2 and x=62 on every page.
+    let two_pages = [(0, 40), (2, 40), (60, 100), (62, 100)];
+    for (body, pages, expected) in [
+        // On one page.
+        (
+            "<div style='margin-left:10px'><div style='margin-left:-8px'>\
+             <div style='height:120px;background:green'></div></div></div>",
+            1,
+            &[(2, 40), (62, 100)][..],
+        ),
+        (
+            "<div style='margin-left:10px'><div style='margin-left:-8px'>\
+             <div style='height:400px;background:green'></div></div></div>",
+            2,
+            &two_pages[..],
+        ),
+        (
+            "<div style='margin-left:10px'>\
+             <div style='margin-left:-8px;height:400px;background:green'></div></div>",
+            2,
+            &two_pages[..],
+        ),
+    ] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:180px 160px;margin:0}}body{{margin:0}}\
+             .mc{{width:100px;column-count:2;column-gap:20px}}</style>\
+             <div class=mc>{body}</div>"
+        );
+        let document = parse_html_with_resources(html.as_bytes(), &RenderResources::new()).unwrap();
+        let LayoutStatus::Completed(result) = layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap() else {
+            panic!("layout must complete")
+        };
+        assert_eq!(result.page_count(), pages, "{body}");
+        for index in 0..result.page_count() {
+            let mut clips: Vec<(i32, i32)> = result
+                .page(index)
+                .unwrap()
+                .paint_order()
+                .iter()
+                .filter_map(|event| match event {
+                    PaintEvent::PushClip(clip, ClipKind::Fragmentainer) if clip.clip_x => Some((
+                        clip.rect.x.round() as i32,
+                        (clip.rect.x + clip.rect.width).round() as i32,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            clips.sort_unstable();
+            clips.dedup();
+            assert_eq!(clips, expected, "{body}");
+        }
+    }
 }

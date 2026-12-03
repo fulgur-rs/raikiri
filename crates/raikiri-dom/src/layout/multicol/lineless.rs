@@ -1577,6 +1577,20 @@ enum WrappedBlockChild {
 }
 
 impl WrappedBlockTree {
+    /// How far the boxes of the wrapper reach left of it, as a distance at or
+    /// below zero: a negative margin of a box inside moves it there.
+    fn reach_before(&self, tree: &LayoutSession<'_>) -> f32 {
+        self.children
+            .iter()
+            .map(|child| match child {
+                WrappedBlockChild::Leaf(leaf) => tree.nodes[*leaf].layout.location.x,
+                WrappedBlockChild::Wrapper(wrapper) => {
+                    tree.nodes[wrapper.node].layout.location.x + wrapper.reach_before(tree)
+                }
+            })
+            .fold(0.0, f32::min)
+    }
+
     fn leaf_ids(&self) -> Vec<usize> {
         let mut leaves = Vec::with_capacity(self.leaf_count);
         self.append_leaf_ids(&mut leaves);
@@ -3133,11 +3147,14 @@ fn push_wrapped_wrapper(
                 width: size.width,
                 height: piece.height,
             },
+            // The clip reaches from the column start, or from the wrapper
+            // where a negative margin moves it before that, to the column
+            // end, or to the wrapper end past that.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: x_offset,
+                    x: x_offset + x.min(0.0),
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width),
+                    width: (x + size.width).max(context.column_width) - x.min(0.0),
                     height: column_height,
                 }
                 .into(),
@@ -3217,11 +3234,13 @@ fn push_wrapped_block(
                 sliced.then_some((taken, size.height)),
             ),
             // A box that stays in one column is not cut.
+            // A negative margin moves the clip before the column start with
+            // the box.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: 0.0,
+                    x: x.min(0.0),
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width),
+                    width: (x + size.width).max(context.column_width) - x.min(0.0),
                     height: sliced_piece_clip_height(sliced, pieces, index, column_height),
                 }
                 .into(),
@@ -4388,11 +4407,15 @@ pub(super) fn layout(
         // What a flex container holds paints with it, so the clip of a piece
         // admits what reaches past the box inline, as the clips of the
         // absolutely positioned boxes of other children do.
+        // So does that of a wrapper, whose boxes a negative margin moves
+        // before it.
         let (held_left, held_right) = if flex {
             (
                 (layout.border.left + overflows[order].left).min(0.0),
                 layout.border.left + overflows[order].right,
             )
+        } else if let Some(wrapped_tree) = &wrapped[order] {
+            (wrapped_tree.reach_before(tree), 0.0)
         } else {
             (0.0, 0.0)
         };
