@@ -51,3 +51,19 @@ fn a_floated_pseudo_element_composites_with_its_opacity() {
     );
     assert_eq!(pixel(&png, 85, 5), [255, 255, 255]);
 }
+
+#[test]
+fn a_floated_pseudo_element_of_a_paragraph_paints_where_its_lines_wrap_around_it() {
+    let png = render(
+        ".w::before { content: \"\"; float: left; width: 30px; height: 20px; \
+         background: blue; opacity: 0.5 }",
+        "<div class=w style=\"background:lime\">\
+         <span style=\"display:inline-block;width:20px;height:10px;background:red\"></span></div>",
+    );
+    // The float takes the line start; the inline block sits after it.
+    let [r, g, b] = pixel(&png, 10, 5);
+    assert_eq!(r, 0);
+    assert!((120..=135).contains(&b) && g > 100, "{g} {b}");
+    assert_eq!(pixel(&png, 40, 5), [255, 0, 0]);
+    assert_eq!(pixel(&png, 60, 5), [0, 255, 0]);
+}

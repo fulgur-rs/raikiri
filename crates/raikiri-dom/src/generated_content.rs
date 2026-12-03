@@ -209,17 +209,28 @@ pub(crate) fn is_generated_item(
         && in_flow_generated(cascade, element, pseudo, true)
 }
 
-/// Whether the `::before` or `::after` of `element` is a float: a rendered
-/// box with content that floats and is not absolutely positioned (CSS 2.1
-/// §9.7). Its owner lays it out as a layout-only box among its children
-/// when the owner holds block-level children only (see
-/// `generated_items` in [`crate::layout::table::anonymous`]).
+/// Whether the `::before` or `::after` of `element`, a block container, is
+/// a float: a rendered box with content that floats and is not absolutely
+/// positioned (CSS 2.1 §9.7). Its owner lays it out as a layout-only box
+/// among its children, or as a float of its paragraph when the owner lays
+/// out lines (see `generated_items` in [`crate::layout::table::anonymous`]).
 pub(crate) fn is_generated_float(
     cascade: &CascadeResult,
     element: usize,
     pseudo: PseudoElem,
 ) -> bool {
     matches!(pseudo, PseudoElem::Before | PseudoElem::After)
+        && cascade.computed.get(element).is_some_and(|cv| {
+            matches!(
+                cv.display,
+                DisplayValue::Block
+                    | DisplayValue::FlowRoot
+                    | DisplayValue::ListItem
+                    | DisplayValue::InlineBlock
+                    | DisplayValue::TableCell
+                    | DisplayValue::TableCaption
+            )
+        })
         && cascade
             .pseudo
             .get(&(StyleNodeId::new(element as u64), pseudo))
@@ -413,8 +424,8 @@ pub(crate) fn is_line_making_generated_text(
 }
 
 /// Whether layout can place the images of the `::before` or `::after` of
-/// `element`: the pseudo-element is in-flow generated content (see
-/// [`is_in_flow_generated_text`]) and its element generates boxes, being in
+/// `element`: layout lays the pseudo-element out (see
+/// [`is_laid_out_generated_content`]) and its element generates boxes, being in
 /// the document with neither itself nor an ancestor `display: none`
 /// (CSS Display 3 §2.5). Preparing or prefetching images that no box shows
 /// would only spend resources that visible images need.
@@ -425,10 +436,14 @@ pub fn content_images_are_placed(
     element: usize,
     pseudo: PseudoElem,
 ) -> bool {
-    if !is_in_flow_generated_text(cascade, element, pseudo)
+    if !is_laid_out_generated_content(cascade, element, pseudo)
         || !document
             .get_node(element)
             .is_some_and(|node| node.is_in_document())
+        // Columns lay out no float of a `::before` or `::after`.
+        || (!is_in_flow_generated_text(cascade, element, pseudo)
+            && is_generated_float(cascade, element, pseudo)
+            && crate::layout::table::anonymous::inside_columns(document, cascade, element))
     {
         return false;
     }

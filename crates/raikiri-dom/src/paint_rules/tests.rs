@@ -513,32 +513,45 @@ fn inline_deferral_rejects_a_node_without_cascaded_values() {
 }
 
 #[test]
-fn laid_out_typographic_pseudo_elements_form_opacity_groups() {
+fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let style = doc.append_element(Some(html), "style", Some("display:none"));
     doc.append_text(
         style,
         "p::before{content:'a';opacity:.5} p::after{content:'b';opacity:.5;float:left} \
-         p::marker{opacity:.5}",
+         p::marker{opacity:.5} q::before{content:'c';opacity:.5;position:absolute} \
+         q::first-letter{opacity:.5;float:left}",
     );
     let body = doc.append_element(Some(html), "body", Some("display:block"));
     let p = doc.append_element(Some(body), "p", Some("display:list-item"));
+    let q = doc.append_element(Some(body), "q", Some("display:block"));
     doc.mark_in_document_flags();
     let cascade = cascaded(&doc);
-    let id = |pseudo| crate::generated_content::generated_node_id(p, pseudo);
+    let id = |element, pseudo| crate::generated_content::generated_node_id(element, pseudo);
     assert_eq!(
-        pseudo_opacity_layer(&cascade, id(PseudoElem::Before)),
+        pseudo_opacity_layer(&cascade, id(p, PseudoElem::Before)),
         Some(0.5)
     );
-    // The floated `::after` is the box in the paragraph of a float of its
-    // own, where its opacity composites it.
+    // A floated `::after` is in the paragraph of its float.
     assert_eq!(
-        pseudo_opacity_layer(&cascade, id(PseudoElem::After)),
+        pseudo_opacity_layer(&cascade, id(p, PseudoElem::After)),
         Some(0.5)
     );
-    assert_eq!(pseudo_opacity_layer(&cascade, id(PseudoElem::Marker)), None);
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(p, PseudoElem::Marker)),
+        None
+    );
     assert_eq!(pseudo_opacity_layer(&cascade, p), None);
+    // Positioned pseudo-elements and floated letters are not in a paragraph.
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(q, PseudoElem::Before)),
+        None
+    );
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(q, PseudoElem::FirstLetter)),
+        None
+    );
 }
 
 #[test]

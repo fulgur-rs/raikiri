@@ -289,7 +289,7 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
 /// Whether `owner` is a multi-column container or inside one. Columns place
 /// the block-level boxes of their content by the source tree, which has no
 /// box for a floated `::before` or `::after`, so these keep out of it.
-fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
+pub(crate) fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     std::iter::once(owner)
         .chain(doc.ancestors(owner))
         .filter_map(|id| cascade.computed.get(id))
@@ -949,18 +949,29 @@ impl Document {
     /// `::after` of the container `owner`, where it has them, or of the
     /// floated ones of the block container `owner`.
     ///
-    /// A block container that lays out lines of its own (an IFC root) has no
-    /// such floats among its children: its paragraph holds them.
+    /// A block container that lays out lines of its own (an IFC root) lays
+    /// these floats out in its paragraph (see [`Self::generated_float`]).
     pub(crate) fn generated_items(&self, owner: usize) -> [Option<usize>; 2] {
-        let node = &self.nodes[owner];
-        if node.is_ifc_root() && !node.display().is_flex_or_grid_container() {
-            return [None, None];
-        }
         self.table_objects
             .generated_items
             .get(&owner)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The layout key of the float of the floated `pseudo` of the block
+    /// container `owner`, if it has one. Where `owner` lays out lines of its
+    /// own, the float is a float of its paragraph.
+    pub(crate) fn generated_float(&self, owner: usize, pseudo: PseudoElem) -> Option<usize> {
+        if self.nodes[owner].display().is_flex_or_grid_container() {
+            return None;
+        }
+        let [before, after] = self.generated_items(owner);
+        match pseudo {
+            PseudoElem::Before => before,
+            PseudoElem::After => after,
+            _ => None,
+        }
     }
 
     /// Whether `owner` has the layout-only box of a `::before` or an `::after`

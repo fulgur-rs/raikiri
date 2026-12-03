@@ -376,6 +376,21 @@ pub(super) struct GeneratedImages {
     /// The paragraph is the one of the layout-only box of a floated
     /// `::before` or `::after` (see `generated_items` in [`crate::layout::table::anonymous`]).
     float_box: bool,
+    /// The paragraph is that of a layout-only box, whose content its
+    /// owner's is.
+    anonymous: bool,
+    /// The floats of floated `::before` and `::after` boxes in the
+    /// paragraph, not yet among its boxes.
+    floats: Vec<usize>,
+}
+
+/// Put the floats of floated `::before` and `::after` boxes that
+/// [`push_generated`] took into the paragraph among its boxes.
+fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) {
+    boxes.extend(images.floats.drain(..).map(|node| IfcBox {
+        node,
+        kind: IfcBoxKind::Float,
+    }));
 }
 
 /// The atomic size of an image of `width` by `height` CSS pixels, its
@@ -400,8 +415,10 @@ fn image_atomic_size(
 /// was not prepared represents nothing. A block-level pseudo-element is a
 /// block box between the lines, marked by a start and an end token around its
 /// content (see [`super::generated_blocks`]); even an empty one keeps its
-/// height and edges. Floated and out-of-flow pseudo-elements are not part of
-/// the paragraph; the painter draws them as overlays.
+/// height and edges. The float of a floated pseudo-element of a block
+/// container is a float of the paragraph (see [`take_generated_floats`]);
+/// other floated and out-of-flow pseudo-elements are not part of the
+/// paragraph, and the painter draws them as overlays.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_generated(
     builder: &mut ParagraphBuilder,
@@ -422,6 +439,16 @@ pub(super) fn push_generated(
     // A floated one of a block container is likewise the block-level box in
     // the paragraph of a layout-only float of its own.
     let item = doc.nodes[element].display().is_flex_or_grid_container() || images.float_box;
+    // The paragraph of a block container that lays out lines holds the
+    // float of its floated `::before` or `::after` as a float of its own.
+    if !item
+        && !images.anonymous
+        && let Some(float) = doc.generated_float(element, pseudo)
+    {
+        builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
+        images.floats.push(float);
+        return Ok(());
+    }
     if !(if item {
         crate::generated_content::is_generated_item(cascade, element, pseudo)
     } else {
@@ -1362,6 +1389,8 @@ fn project_children_builder_as(
                     if doc.is_generated_item_content(content)
             )
         }) && !root_node.display().is_flex_or_grid_container(),
+        anonymous: anonymous_children.is_some(),
+        floats: Vec::new(),
     };
     let marker_atomic = if anonymous_children.is_some() {
         None
@@ -1422,6 +1451,7 @@ fn project_children_builder_as(
             &mut text_nowrap,
             &mut generated_images,
         )?;
+        take_generated_floats(&mut generated_images, &mut boxes);
         None
     };
     // A ruby container that lays out its own content (a flex item, an
@@ -1452,6 +1482,7 @@ fn project_children_builder_as(
             &mut text_nowrap,
             &mut generated_images,
         )?;
+        take_generated_floats(&mut generated_images, &mut boxes);
     }
 
     if let Some(plan) = &root_plan {
@@ -1531,6 +1562,7 @@ fn project_children_builder_as(
                     &mut text_nowrap,
                     &mut generated_images,
                 )?;
+                take_generated_floats(&mut generated_images, &mut boxes);
                 continue;
             }
             Step::After(id) => {
@@ -1546,6 +1578,7 @@ fn project_children_builder_as(
                     &mut text_nowrap,
                     &mut generated_images,
                 )?;
+                take_generated_floats(&mut generated_images, &mut boxes);
                 continue;
             }
             Step::Enter(id) => id,
@@ -1687,6 +1720,7 @@ fn project_children_builder_as(
                         &mut text_nowrap,
                         &mut generated_images,
                     )?;
+                    take_generated_floats(&mut generated_images, &mut boxes);
                     stack.push(Step::After(id));
                     stack.extend(node.children.iter().rev().map(|&child| Step::Enter(child)));
                     continue;
@@ -1858,6 +1892,7 @@ fn project_children_builder_as(
                         &mut text_nowrap,
                         &mut generated_images,
                     )?;
+                    take_generated_floats(&mut generated_images, &mut boxes);
                     if tag == "wbr" {
                         builder.push_text(
                             TextSource::Generated {
@@ -1895,6 +1930,7 @@ fn project_children_builder_as(
             &mut text_nowrap,
             &mut generated_images,
         )?;
+        take_generated_floats(&mut generated_images, &mut boxes);
     }
     // The outside marker of a list item sits on the item's first line even
     // when nothing else makes one, so an item that holds no line content is
