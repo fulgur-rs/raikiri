@@ -992,6 +992,7 @@ css/css-flexbox/flexbox_flex-natural-mixed-basis.html
 css/css-flexbox/flexbox_flex-natural.html
 css/css-flexbox/flexbox_flex-none.html
 css/css-flexbox/flexbox_generated-flex.html
+css/css-flexbox/flexbox_generated.html
 css/css-flexbox/flexbox_justifycontent-end-rtl.html
 css/css-flexbox/flexbox_justifycontent-end.html
 css/css-flexbox/flexbox_justifycontent-start-rtl.html

@@ -178,7 +178,7 @@ pub(crate) fn generated_item(
     container: &ComputedValues,
 ) -> Recipe {
     let mut values = values(facts.box_facts, DisplayValue::Block);
-    copy_item_properties(&mut values, cv, container);
+    copy_generated_box_properties(&mut values, cv, container);
     Recipe {
         kind: RecipeKind::GeneratedItem {
             owner: facts.owner,
@@ -187,6 +187,41 @@ pub(crate) fn generated_item(
         values: Arc::new(values),
         metadata: facts.box_facts.metadata,
     }
+}
+
+/// Copy the properties that place the box of a `::before` or `::after` among
+/// the children of `container`: those of a flex or grid item, or of a float
+/// in a block container.
+fn copy_generated_box_properties(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) {
+    if container.display.is_flex_or_grid_container() {
+        copy_item_properties(values, cv, container);
+    } else {
+        copy_float_properties(values, cv);
+    }
+}
+
+/// Copy the properties that place a floated `::before` or `::after` of a
+/// block container among the container's children: the box floats and
+/// clears as the pseudo-element does, with its margins and border-box sizes
+/// (CSS 2.1 §9.5), and the block-level box it holds fills it.
+fn copy_float_properties(values: &mut ComputedValues, cv: &ComputedValues) {
+    values.float = cv.float;
+    values.clear = cv.clear;
+    values.margin = cv.margin.clone();
+    values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
+    let neutral = neutral_initial_values();
+    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(cv);
+    values.width = width.unwrap_or(neutral.width);
+    values.min_width = min_width.unwrap_or(neutral.min_width);
+    values.max_width = max_width.unwrap_or(neutral.max_width);
+    values.height = height.unwrap_or(neutral.height);
+    values.min_height = min_height.unwrap_or(neutral.min_height);
+    values.max_height = max_height.unwrap_or(neutral.max_height);
+    item_aspect_ratio(values, cv, None);
 }
 
 /// Copy the properties that place a flex or grid item in its container.
@@ -383,14 +418,14 @@ fn item_aspect_ratio(
     Some(())
 }
 
-/// Whether `values` hold the item properties of `cv`.
+/// Whether `values` hold the item or float properties of `cv`.
 fn same_item_properties(
     values: &ComputedValues,
     cv: &ComputedValues,
     container: &ComputedValues,
 ) -> bool {
     let mut copy = values.clone();
-    copy_item_properties(&mut copy, cv, container);
+    copy_generated_box_properties(&mut copy, cv, container);
     copy == *values
 }
 

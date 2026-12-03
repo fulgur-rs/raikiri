@@ -373,6 +373,9 @@ pub(super) struct GeneratedImages {
     /// block-level pseudo-elements, which are left out of the paragraph and
     /// measured apart; `None` when the content stays in the paragraph.
     block_contents: Option<(Limits, Vec<BlockContent<ParagraphBuilder>>)>,
+    /// The paragraph is the one of the layout-only box of a floated
+    /// `::before` or `::after` (see `generated_items` in [`crate::layout::table::anonymous`]).
+    float_box: bool,
 }
 
 /// The atomic size of an image of `width` by `height` CSS pixels, its
@@ -416,7 +419,9 @@ pub(super) fn push_generated(
     // blockified (CSS Display 3 §2.7): it is the block-level box in the
     // paragraph of a layout-only item of its own (see
     // `layout::table::anonymous::generated_items`).
-    let item = doc.nodes[element].display().is_flex_or_grid_container();
+    // A floated one of a block container is likewise the block-level box in
+    // the paragraph of a layout-only float of its own.
+    let item = doc.nodes[element].display().is_flex_or_grid_container() || images.float_box;
     if !(if item {
         crate::generated_content::is_generated_item(cascade, element, pseudo)
     } else {
@@ -1349,6 +1354,14 @@ fn project_children_builder_as(
         percent_insets: Vec::new(),
         rtl: root_cv.direction == Direction::Rtl,
         block_contents: blocks_apart.then(|| (limits.clone(), Vec::new())),
+        float_box: anonymous_children.is_some_and(|children| {
+            matches!(
+                children,
+                [content @ (crate::layout::table::anonymous::Content::Before(_)
+                    | crate::layout::table::anonymous::Content::After(_))]
+                    if doc.is_generated_item_content(content)
+            )
+        }) && !root_node.display().is_flex_or_grid_container(),
     };
     let marker_atomic = if anonymous_children.is_some() {
         None

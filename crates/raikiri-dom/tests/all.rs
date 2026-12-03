@@ -28,6 +28,7 @@ mod avoided_run_breaks_inside_first_box;
 mod avoided_run_closing_edges_lines;
 mod avoided_run_paragraph_breaks;
 mod bfc_root_next_to_float;
+mod block_generated_floats;
 mod block_pseudo_first_letter;
 mod block_whitespace_margins;
 mod body_margin_collapse;

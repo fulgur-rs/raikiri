@@ -209,9 +209,27 @@ pub(crate) fn is_generated_item(
         && in_flow_generated(cascade, element, pseudo, true)
 }
 
+/// Whether the `::before` or `::after` of `element` is a float: a rendered
+/// box with content that floats and is not absolutely positioned (CSS 2.1
+/// §9.7). Its owner lays it out as a layout-only box among its children
+/// when the owner holds block-level children only (see
+/// `generated_items` in [`crate::layout::table::anonymous`]).
+pub(crate) fn is_generated_float(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+) -> bool {
+    matches!(pseudo, PseudoElem::Before | PseudoElem::After)
+        && cascade
+            .pseudo
+            .get(&(StyleNodeId::new(element as u64), pseudo))
+            .is_some_and(|cv| cv.float != FloatValue::None && cv.display != DisplayValue::Contents)
+        && in_flow_generated(cascade, element, pseudo, true)
+}
+
 /// Whether layout lays out the content of the `pseudo` of `element`: as
 /// [`is_generated_item`] for a flex or grid container, else as
-/// [`is_in_flow_generated_text`].
+/// [`is_in_flow_generated_text`] or [`is_generated_float`].
 #[doc(hidden)]
 pub fn is_laid_out_generated_content(
     cascade: &CascadeResult,
@@ -225,6 +243,7 @@ pub fn is_laid_out_generated_content(
         is_generated_item(cascade, element, pseudo)
     } else {
         is_in_flow_generated_text(cascade, element, pseudo)
+            || is_generated_float(cascade, element, pseudo)
     }
 }
 
