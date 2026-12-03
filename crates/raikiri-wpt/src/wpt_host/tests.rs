@@ -1416,6 +1416,48 @@ fn generated_boxes_in_a_paragraph_extend_the_scroll_size_and_area() {
 }
 
 #[test]
+fn generated_floats_and_items_extend_the_scroll_size_and_area() {
+    // The `::after` of a block container with block children floats among
+    // them below the first child; the one of a flex container is its item.
+    // The one of a table is a block in an anonymous cell. Chromium gives
+    // each box a scroll height that reaches the bottom of the pseudo-element.
+    for (container, after, height) in [
+        ("", "float:left;width:10px;height:2500px", 2520),
+        ("display:flex;", "width:10px;height:2500px", 2500),
+        (
+            "display:table;width:100px;",
+            "display:block;height:2500px",
+            2520,
+        ),
+    ] {
+        let (_dir, mut rt) = runtime(&format!(
+            "<style>body{{margin:0;line-height:20px}}\
+             #box::after{{content:'';{after}}}</style>\
+             <div id='box' style='{container}height:100px;overflow:hidden'><div>t</div></div>"
+        ));
+        let metrics = text(
+            &mut rt,
+            "String(document.getElementById('box').scrollHeight)",
+        );
+        assert_eq!(metrics, height.to_string(), "{container}");
+    }
+}
+
+#[test]
+fn a_generated_float_that_overflows_to_the_start_adds_no_scroll_size() {
+    let (_dir, mut rt) = runtime(
+        "<style>body{margin:0}\
+         #box::before{content:'';float:right;width:2000px;height:10px}</style>\
+         <div id='box' style='width:100px;height:100px;overflow:hidden'></div>",
+    );
+    let metrics = text(
+        &mut rt,
+        "var box = document.getElementById('box'); box.scrollWidth + ' ' + box.scrollHeight",
+    );
+    assert_eq!(metrics, "100 100");
+}
+
+#[test]
 fn a_transformed_generated_box_extends_the_scroll_size_where_it_is_drawn() {
     let style = "<style>body{margin:0;line-height:20px}\
          #box::before{content:'x';display:inline-block;TRANSFORM}</style>\

@@ -863,9 +863,13 @@ fn compute_scroll_content_extents(
 /// out, by originating element, in the coordinates of [`border_box_of`]. A
 /// box split across lines has one rectangle per piece. A box with a
 /// transform of its own reports the bounds it is drawn at, and one with a
-/// singular transform reports nothing. Floated and
-/// absolutely positioned generated boxes are not laid out in a paragraph and
-/// have no box to report.
+/// singular transform reports nothing. Besides the paragraph of an element,
+/// the paragraphs of the boxes it owns that are not DOM nodes are read: its
+/// anonymous table cells, and the boxes of a `::before` or `::after` that is
+/// a flex or grid item or a float among block children. Each such box sits
+/// in the border box of the element. Absolutely positioned generated boxes,
+/// and the floats of an element whose own paragraph holds its lines, have no
+/// layout box to report.
 fn collect_generated_boxes(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
@@ -873,50 +877,69 @@ fn collect_generated_boxes(
 ) -> HashMap<usize, Vec<DomRect>> {
     let mut boxes: HashMap<usize, Vec<DomRect>> = HashMap::new();
     for index in 0..document.node_count() {
-        let root = document.get_node(index).filter(|node| node.is_ifc_root());
-        let Some((node, border_box)) = root.zip(border_box_of(scene, index)) else {
+        let Some(owner_box) = border_box_of(scene, index) else {
             continue;
         };
-        let layout = node.layout();
-        let origin = (
-            border_box.left + f64::from(layout.border.left + layout.padding.left),
-            border_box.top + f64::from(layout.border.top + layout.padding.top),
-        );
-        let inline = node.ifc_inline_boxes().unwrap_or_default();
-        let blocks = node.ifc_generated_block_pieces();
-        let pieces = inline
-            .iter()
-            .map(|piece| (piece.node, piece.border_box))
-            .chain(blocks.iter().map(|piece| (piece.node, piece.border_box)));
-        for (id, piece) in pieces {
-            let Some((owner, raikiri_style::PseudoElem::Before | raikiri_style::PseudoElem::After)) =
-                raikiri_dom::generated_content::generated_origin(id)
-            else {
-                continue;
-            };
-            let left = origin.0 + f64::from(piece.x);
-            let top = origin.1 + f64::from(piece.y);
-            let area = rect(
-                left,
-                top,
-                left + f64::from(piece.width),
-                top + f64::from(piece.height),
+        let own = document
+            .get_node(index)
+            .filter(|node| node.is_ifc_root())
+            .map(|node| (node, (owner_box.left, owner_box.top)));
+        let items = document
+            .anonymous_table_cells(index)
+            .chain(document.generated_item_nodes(index))
+            .map(|(_, node)| {
+                let location = node.layout().location;
+                let corner = (
+                    owner_box.left + f64::from(location.x),
+                    owner_box.top + f64::from(location.y),
+                );
+                (node, corner)
+            });
+        // Each paragraph root with the top left corner of its border box.
+        for (node, corner) in own.into_iter().chain(items) {
+            let layout = node.layout();
+            let origin = (
+                corner.0 + f64::from(layout.border.left + layout.padding.left),
+                corner.1 + f64::from(layout.border.top + layout.padding.top),
             );
-            // A transformable pseudo-element turns about its own box; a
-            // singular transform paints nothing of it.
-            let paint_rect = raikiri_traits::PaintRect::new(
-                area.left as f32,
-                area.top as f32,
-                area.width as f32,
-                area.height as f32,
-            );
-            let area = match raikiri_dom::paint_rules::pseudo_box_transform(cascade, id, paint_rect)
-            {
-                None => area,
-                Some(None) => continue,
-                Some(Some(transform)) => transform_rect(transform, area),
-            };
-            boxes.entry(owner).or_default().push(area);
+            let inline = node.ifc_inline_boxes().unwrap_or_default();
+            let blocks = node.ifc_generated_block_pieces();
+            let pieces = inline
+                .iter()
+                .map(|piece| (piece.node, piece.border_box))
+                .chain(blocks.iter().map(|piece| (piece.node, piece.border_box)));
+            for (id, piece) in pieces {
+                let Some((
+                    owner,
+                    raikiri_style::PseudoElem::Before | raikiri_style::PseudoElem::After,
+                )) = raikiri_dom::generated_content::generated_origin(id)
+                else {
+                    continue;
+                };
+                let left = origin.0 + f64::from(piece.x);
+                let top = origin.1 + f64::from(piece.y);
+                let area = rect(
+                    left,
+                    top,
+                    left + f64::from(piece.width),
+                    top + f64::from(piece.height),
+                );
+                // A transformable pseudo-element turns about its own box; a
+                // singular transform paints nothing of it.
+                let paint_rect = raikiri_traits::PaintRect::new(
+                    area.left as f32,
+                    area.top as f32,
+                    area.width as f32,
+                    area.height as f32,
+                );
+                let area =
+                    match raikiri_dom::paint_rules::pseudo_box_transform(cascade, id, paint_rect) {
+                        None => area,
+                        Some(None) => continue,
+                        Some(Some(transform)) => transform_rect(transform, area),
+                    };
+                boxes.entry(owner).or_default().push(area);
+            }
         }
     }
     boxes
