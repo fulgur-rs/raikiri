@@ -38,7 +38,7 @@ fn lay_out(body: &str) -> DocumentLayout {
 
 /// The page, glyph and glyph top of every glyph of `body`, and the number of
 /// pages.
-fn glyph_tops(body: &str) -> (Vec<(u32, char, i32)>, u32) {
+fn glyph_tops(body: &str) -> (Vec<Glyph>, u32) {
     let result = lay_out(body);
     let mut tops = Vec::new();
     for index in 0..result.page_count() {
@@ -69,13 +69,16 @@ fn box_pages(body: &str) -> Vec<u32> {
 
 const BORDER: &str = "border-top:10px solid";
 
+/// A page, a glyph on it, and the top of the glyph.
+type Glyph = (u32, char, i32);
+
 #[test]
 fn a_break_forced_before_an_item_of_the_first_line_falls_before_the_container() {
     // The first or a later item of a single line, an item of the first of
     // several lines, and the first item of a nested container that begins
     // the item of the outer one: the line starts the next page below the
     // border of each container around it.
-    let rows: [(String, &[(u32, char, i32)]); 4] = [
+    let rows: [(String, &[Glyph]); 4] = [
         (
             format!(
                 "<div>A</div><div style='display:flex;{BORDER}'><div style='break-before:page;width:40px'>D</div><div>E</div></div>"
@@ -125,7 +128,7 @@ fn a_break_the_container_already_starts_a_page_for_opens_no_other() {
     // The container starts the document, or a page that a break before it,
     // or after the box before it, opens: the break before its item is the
     // same break.
-    let rows: [(String, &[(u32, char, i32)], u32); 3] = [
+    let rows: [(String, &[Glyph], u32); 3] = [
         (
             "<div style='display:flex;flex-wrap:wrap'><div style='width:50%;break-before:page'>D</div></div><div>Z</div>".to_string(),
             &[(0, 'D', 5), (0, 'Z', 35)],
@@ -157,7 +160,7 @@ fn a_break_forced_after_a_line_moves_the_first_item_of_the_next_line_whole() {
     // that is the line: the item that starts the next line starts the next
     // page with its border, and leaves nothing of itself on the first. A
     // break after the last box inside an item is the break after the item.
-    let rows: [(String, &[(u32, char, i32)]); 3] = [
+    let rows: [(String, &[Glyph]); 3] = [
         (
             format!(
                 "<div style='display:flex;flex-wrap:wrap'><div style='width:100%;break-after:page'>D</div><div id=c style='width:100%;{BORDER}'>H</div></div>"
@@ -188,7 +191,7 @@ fn only_a_page_break_that_ends_a_line_falls_before_the_next() {
     // A column break after an item is no page break, and a page break after
     // a box in the middle of an item splits that item: the next line follows
     // the rest of the item on the page the break opens.
-    let rows: [(String, &[(u32, char, i32)]); 2] = [
+    let rows: [(String, &[Glyph]); 2] = [
         (
             format!(
                 "<div style='break-after:page'>Q</div><div style='display:flex;flex-wrap:wrap'><div style='width:100%;break-after:column'>D</div><div id=c style='width:100%;{BORDER}'>H</div></div>"
@@ -213,7 +216,7 @@ fn an_item_in_a_box_with_no_box_of_its_own_and_a_container_margin_break_alike() 
     // An item inside a `display: contents` element is an item of the line,
     // and the margin above the container goes with it to the next page, as
     // for a break before the first item.
-    let rows: [(String, &[(u32, char, i32)]); 3] = [
+    let rows: [(String, &[Glyph]); 3] = [
         (
             format!(
                 "<div>A</div><div style='display:flex;{BORDER}'><div style='width:40px'>D</div><span style='display:contents'><div style='break-before:page'>E</div></span></div>"
