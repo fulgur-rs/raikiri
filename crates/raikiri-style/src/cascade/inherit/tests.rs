@@ -1485,7 +1485,7 @@ fn box_property_em_resolves_against_own_computed_font_size() {
     assert_eq!(cv.font_size, ComputedLength(20.0));
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into)
     );
     assert_eq!(cv.margin.left, ComputedLengthPercentageOrAuto::Px(30.0));
     assert_eq!(cv.border.top.width, ComputedLength(10.0));
@@ -1520,7 +1520,7 @@ fn rem_on_root_element_box_property_uses_own_font_size() {
     assert_eq!(cv.font_size, ComputedLength(20.0));
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into)
     );
 }
 
@@ -1535,7 +1535,7 @@ fn lh_resolves_against_own_computed_line_height() {
     );
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(48.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(48.0)).map(Into::into)
     ); // 1.5 * 32
 }
 
@@ -1545,7 +1545,7 @@ fn lh_falls_back_to_zero_when_own_line_height_is_normal() {
     assert_eq!(cv.line_height, ComputedLineHeight::Normal);
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)).map(Into::into)
     );
 }
 
@@ -1586,13 +1586,13 @@ fn rlh_on_root_element_matches_child_root_line_height_basis() {
     );
     assert_eq!(
         r.computed[html].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)),
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into),
     );
     // child's `1rlh` uses the *same* 40px basis, not its own (100px,
     // Number(5) → 500px) line-height.
     assert_eq!(
         r.computed[p].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)),
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into),
         "rlh must be the same tree-global constant on the root and on a descendant"
     );
 }
@@ -1603,7 +1603,7 @@ fn rlh_falls_back_to_zero_when_root_line_height_is_normal() {
     assert_eq!(root.line_height, ComputedLineHeight::Normal);
     assert_eq!(
         child.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)),
+        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)).map(Into::into),
     );
 }
 
@@ -1707,7 +1707,7 @@ fn ch_uses_parent_advance_for_font_size_and_own_advance_for_later_values() {
     );
     assert_eq!(
         style.padding.left,
-        ComputedLengthPercentageOrCalc::Px(325.0)
+        ComputedLengthPercentageOrCalc::Px(325.0).into()
     );
 }
 
@@ -1782,7 +1782,7 @@ fn lh_uses_the_measured_normal_line_height() {
     assert_eq!(cv.normal_line_height, Some(ComputedLength(25.0)));
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(25.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(25.0)).map(Into::into)
     );
     assert_eq!(
         cv.margin.top,
@@ -1807,7 +1807,7 @@ fn rlh_and_parent_lh_use_the_measured_normal_line_height() {
     // The root's `normal` line is 20px.
     assert_eq!(
         r.computed[html].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0)).map(Into::into)
     );
     // `font-size` and `line-height` read `lh` from the parent.
     assert_eq!(r.computed[p].font_size, ComputedLength(20.0));
@@ -1817,7 +1817,7 @@ fn rlh_and_parent_lh_use_the_measured_normal_line_height() {
     );
     assert_eq!(
         r.computed[p].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0)).map(Into::into)
     );
 }
 
@@ -1936,7 +1936,7 @@ fn normal_line_height_is_measured_only_where_the_font_changes() {
         .expect("::before");
     assert_eq!(
         pseudo.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into)
     );
 }
 
@@ -2132,7 +2132,7 @@ fn non_element_node_under_document_does_not_establish_rem_context() {
     assert_eq!(r.computed[html].font_size, ComputedLength(20.0));
     assert_eq!(
         r.computed[child].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0)).map(Into::into)
     );
 }
 
@@ -2146,7 +2146,7 @@ fn rem_ignores_intermediate_font_sizes() {
     let r = cascade(&doc, &tree).expect("cascade Ok");
     assert_eq!(
         r.computed[leaf].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0)),
+        Sides::all(ComputedLengthPercentageOrCalc::Px(20.0)).map(Into::into),
         "rem は root element (20px) 基準 — 直近の親 (40px) ではない"
     );
 }
@@ -2464,7 +2464,10 @@ fn pt_is_absolutized_at_cascade() {
         ComputedValues::initial().font_size,
         "initial と一致する期待値は parse 側の drop を検出できない"
     );
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(12.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(12.0).into()
+    );
 }
 
 #[test]
@@ -2503,7 +2506,7 @@ fn absolutization_is_independent_of_declaration_order() {
     let b = cascade_doc("", "div", Some("padding: 2em; font-size: 20px"));
     assert_eq!(
         a.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(40.0)).map(Into::into)
     );
     assert_eq!(a.padding, b.padding);
     assert_eq!(a.font_size, b.font_size);
@@ -4050,7 +4053,7 @@ fn text_indent_inheritance_contrasts_with_padding_non_inheritance() {
     assert_eq!(r.computed[p].text_indent, ComputedTextIndent::Px(15.0));
     assert_eq!(
         r.computed[p].padding.top,
-        ComputedLengthPercentageOrCalc::Px(15.0)
+        ComputedLengthPercentageOrCalc::Px(15.0).into()
     );
     // cov:ignore: panic-message literal only executed on assertion
     // failure, which doesn't happen while this test passes.
@@ -4063,7 +4066,7 @@ fn text_indent_inheritance_contrasts_with_padding_non_inheritance() {
     // failure, which doesn't happen while this test passes.
     assert_eq!(
         r.computed[span].padding.top,
-        ComputedLengthPercentageOrCalc::Px(0.0),
+        ComputedLengthPercentageOrCalc::Px(0.0).into(),
         "padding-top must NOT inherit (CSS Box 3 §4.1 Inherited: no) — initial 0"
     );
 }
@@ -8275,12 +8278,13 @@ fn padding_shorthand_wired_through_cascade_from_inline_style() {
     let cv = cascade_doc("", "div", Some("padding: 10px 5%"));
     assert_eq!(
         cv.padding,
-        Sides {
+        (Sides {
             top: ComputedLengthPercentageOrCalc::Px(10.0),
             right: ComputedLengthPercentageOrCalc::Percent(5.0),
             bottom: ComputedLengthPercentageOrCalc::Px(10.0),
             left: ComputedLengthPercentageOrCalc::Percent(5.0),
-        }
+        })
+        .map(Into::into)
     );
 }
 
@@ -8295,12 +8299,13 @@ fn padding_longhand_wired_through_cascade_from_inline_style() {
     );
     assert_eq!(
         cv.padding,
-        Sides {
+        (Sides {
             top: ComputedLengthPercentageOrCalc::Px(1.0),
             right: ComputedLengthPercentageOrCalc::Px(2.0),
             bottom: ComputedLengthPercentageOrCalc::Px(3.0),
             left: ComputedLengthPercentageOrCalc::Px(4.0),
-        }
+        })
+        .map(Into::into)
     );
 }
 
@@ -8319,17 +8324,18 @@ fn padding_is_non_inherited_child_starts_from_initial_zero() {
     // The parent has values expanded from the shorthand.
     assert_eq!(
         r.computed[div].padding,
-        Sides {
+        (Sides {
             top: ComputedLengthPercentageOrCalc::Px(10.0),
             right: ComputedLengthPercentageOrCalc::Percent(5.0),
             bottom: ComputedLengthPercentageOrCalc::Px(10.0),
             left: ComputedLengthPercentageOrCalc::Percent(5.0),
-        }
+        })
+        .map(Into::into)
     );
     // The child retains initial Sides::all(0px) via inherit_from; no inheritance.
     assert_eq!(
         r.computed[span].padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)).map(Into::into)
     );
 }
 
@@ -8343,7 +8349,7 @@ fn padding_negative_declaration_dropped_at_cascade() {
     // Negative value → declaration dropped → no padding override → initial 0.
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)).map(Into::into)
     );
 }
 
@@ -8356,10 +8362,22 @@ fn padding_shorthand_then_longhand_longhand_wins() {
     // top=5, others=10 (independent of property-key order; spec-correct).
     // This uses the parse-time expansion model already implemented for margin.
     let cv = cascade_doc("", "div", Some("padding: 10px; padding-top: 5px"));
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(10.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
 }
 
 #[test]
@@ -8369,10 +8387,22 @@ fn padding_longhand_then_shorthand_shorthand_wins() {
     // declaration wins in reverse order, `padding-top: 5px; padding: 10px;`.
     // All sides become 10px: the later shorthand also overrides top.
     let cv = cascade_doc("", "div", Some("padding-top: 5px; padding: 10px"));
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(10.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
 }
 
 #[test]
@@ -8488,11 +8518,23 @@ fn padding_inline_longhand_wired_through_cascade() {
         "div",
         Some("padding-inline-start: 5px; padding-inline-end: 10px"),
     );
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(10.0));
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
     // untouched block axis stays at initial (0).
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
@@ -8502,10 +8544,22 @@ fn padding_block_longhand_wired_through_cascade() {
         "div",
         Some("padding-block-start: 5px; padding-block-end: 10px"),
     );
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
@@ -8540,26 +8594,56 @@ fn padding_inline_shorthand_one_value_wired_through_cascade() {
     // Values 1 §4.4 "If only one value is given, it applies to both the
     // start and end edges").
     let cv = cascade_doc("", "div", Some("padding-inline: 12px"));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(12.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(12.0));
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(12.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(12.0).into()
+    );
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
 fn padding_inline_shorthand_two_value_wired_through_cascade() {
     let cv = cascade_doc("", "div", Some("padding-inline: 5px 10px"));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(10.0));
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
 }
 
 #[test]
 fn padding_block_shorthand_two_value_wired_through_cascade() {
     let cv = cascade_doc("", "div", Some("padding-block: 5px 10px"));
-    assert_eq!(cv.padding.top, ComputedLengthPercentageOrCalc::Px(5.0));
-    assert_eq!(cv.padding.bottom, ComputedLengthPercentageOrCalc::Px(10.0));
-    assert_eq!(cv.padding.left, ComputedLengthPercentageOrCalc::Px(0.0));
-    assert_eq!(cv.padding.right, ComputedLengthPercentageOrCalc::Px(0.0));
+    assert_eq!(
+        cv.padding.top,
+        ComputedLengthPercentageOrCalc::Px(5.0).into()
+    );
+    assert_eq!(
+        cv.padding.bottom,
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        cv.padding.left,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        cv.padding.right,
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
 }
 
 #[test]
@@ -8771,8 +8855,11 @@ fn apply_value_direct_padding_shorthand_direct_assign() {
         bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)),
         left: LengthPercentageOrCalc::Length(Length::Px(4.0)),
     };
-    apply_value(PropertyValue::Padding(Box::new(sides)), &mut cv);
-    assert_eq!(cv.padding, sides);
+    apply_value(
+        PropertyValue::Padding(Box::new(sides.map(Into::into))),
+        &mut cv,
+    );
+    assert_eq!(cv.padding, sides.map(Into::into));
 }
 
 #[test]
@@ -9213,16 +9300,16 @@ fn apply_value_direct_padding_inline_shorthand_fall_through() {
         start: LengthPercentageOrCalc::Length(Length::Px(5.0)),
         end: LengthPercentageOrCalc::Length(Length::Px(6.0)),
     };
-    apply_value(PropertyValue::PaddingInline(pair), &mut cv);
-    assert_eq!(cv.padding.left, pair.start);
-    assert_eq!(cv.padding.right, pair.end);
+    apply_value(PropertyValue::PaddingInline(pair.map(Into::into)), &mut cv);
+    assert_eq!(cv.padding.left, pair.start.into());
+    assert_eq!(cv.padding.right, pair.end.into());
     assert_eq!(
         cv.padding.top,
-        LengthPercentageOrCalc::Length(Length::Px(0.0))
+        LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
     );
     assert_eq!(
         cv.padding.bottom,
-        LengthPercentageOrCalc::Length(Length::Px(0.0))
+        LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
     );
 }
 
@@ -9234,16 +9321,16 @@ fn apply_value_direct_padding_block_shorthand_fall_through() {
         start: LengthPercentageOrCalc::Length(Length::Px(7.0)),
         end: LengthPercentageOrCalc::Length(Length::Px(8.0)),
     };
-    apply_value(PropertyValue::PaddingBlock(pair), &mut cv);
-    assert_eq!(cv.padding.top, pair.start);
-    assert_eq!(cv.padding.bottom, pair.end);
+    apply_value(PropertyValue::PaddingBlock(pair.map(Into::into)), &mut cv);
+    assert_eq!(cv.padding.top, pair.start.into());
+    assert_eq!(cv.padding.bottom, pair.end.into());
     assert_eq!(
         cv.padding.left,
-        LengthPercentageOrCalc::Length(Length::Px(0.0))
+        LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
     );
     assert_eq!(
         cv.padding.right,
-        LengthPercentageOrCalc::Length(Length::Px(0.0))
+        LengthPercentageOrCalc::Length(Length::Px(0.0)).into()
     );
 }
 
@@ -14251,4 +14338,21 @@ fn a_legend_in_an_inter_character_ruby_is_not_an_annotation() {
         r.computed[legend].margin.top,
         ComputedLengthPercentageOrAuto::Px(0.0)
     );
+}
+
+#[test]
+fn inherited_comparison_paddings_keep_absolute_font_terms_and_defer_percentages() {
+    let mut doc = TestDoc::new();
+    let parent = doc.push_element(0, "div", Some("font-size:20px; padding-left:max(1em, 5%)"));
+    let inherited = doc.push_element(parent, "div", Some("font-size:10px; padding-left:inherit"));
+    let reset = doc.push_element(parent, "div", Some("padding-left:initial"));
+    let tree = build_rule_tree(&doc);
+    let result = cascade(&doc, &tree).unwrap();
+    let crate::resolve::ComputedPadding::Math(value) = &result.computed[inherited].padding.left
+    else {
+        panic!("comparison must survive inheritance")
+    };
+    assert_eq!(value.resolve(100.0), 20.0);
+    assert_eq!(value.resolve(1000.0), 50.0);
+    assert_eq!(result.computed[reset].padding.left.resolve(1000.0), 0.0);
 }

@@ -397,11 +397,11 @@ fn first_line_options_measure_normal_and_take_the_viewport() {
     .unwrap();
     let px = crate::resolve::ComputedLengthPercentageOrCalc::Px;
     let normal = &result.normal.computed[span];
-    assert_eq!(normal.padding.left, px(25.0));
-    assert_eq!(normal.padding.right, px(100.0));
+    assert_eq!(normal.padding.left, px(25.0).into());
+    assert_eq!(normal.padding.right, px(100.0).into());
     let first = result.first_line.unwrap().computed[span].clone().unwrap();
-    assert_eq!(first.padding.left, px(50.0));
-    assert_eq!(first.padding.right, px(100.0));
+    assert_eq!(first.padding.left, px(50.0).into());
+    assert_eq!(first.padding.right, px(100.0).into());
 }
 
 fn color(r: u8, g: u8, b: u8) -> CssColor {

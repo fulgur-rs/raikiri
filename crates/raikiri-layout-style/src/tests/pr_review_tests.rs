@@ -38,10 +38,10 @@ fn sideways_lr_reverses_direction_without_reversing_edges_twice() {
     cv.margin.right = L::Px(2.0);
     cv.margin.bottom = L::Px(3.0);
     cv.margin.left = L::Px(4.0);
-    cv.padding.top = P::Px(1.0);
-    cv.padding.right = P::Px(2.0);
-    cv.padding.bottom = P::Px(3.0);
-    cv.padding.left = P::Px(4.0);
+    cv.padding.top = P::Px(1.0).into();
+    cv.padding.right = P::Px(2.0).into();
+    cv.padding.bottom = P::Px(3.0).into();
+    cv.padding.left = P::Px(4.0).into();
     cv.top = L::Px(1.0);
     cv.right = L::Px(2.0);
     cv.bottom = L::Px(3.0);

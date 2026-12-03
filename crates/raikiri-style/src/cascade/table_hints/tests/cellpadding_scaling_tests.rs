@@ -115,7 +115,7 @@ fn long_cellpadding_is_read_once_per_table_independent_of_cell_count() {
             for &cell in &cells {
                 assert_eq!(
                     result.computed[cell].padding.left,
-                    ComputedLengthPercentageOrCalc::Px(expected)
+                    ComputedLengthPercentageOrCalc::Px(expected).into()
                 );
             }
             assert_eq!(dom.reads.get(), 1, "cell count: {count}");
@@ -127,7 +127,7 @@ fn long_cellpadding_is_read_once_per_table_independent_of_cell_count() {
             for &cell in &cells {
                 assert_eq!(
                     result.computed[cell].padding.left,
-                    ComputedLengthPercentageOrCalc::Px(5.0)
+                    ComputedLengthPercentageOrCalc::Px(5.0).into()
                 );
             }
         }

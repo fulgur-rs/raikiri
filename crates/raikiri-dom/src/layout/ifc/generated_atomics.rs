@@ -8,9 +8,7 @@
 
 use super::generated_blocks::length_or_auto;
 use raikiri_style::property::{BoxSizing, Sides};
-use raikiri_style::{
-    ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc, ComputedValues,
-};
+use raikiri_style::{ComputedLengthPercentageOrAuto, ComputedValues};
 use shodo::geometry::WritingMode;
 
 /// The box geometry of one empty atomic `::before` or `::after`, as
@@ -21,7 +19,7 @@ pub(crate) struct GeneratedAtomic {
     /// The inline engine's id of the pseudo-element.
     pub(crate) id: u64,
     margin: Sides<ComputedLengthPercentageOrAuto>,
-    padding: Sides<ComputedLengthPercentageOrCalc>,
+    padding: Sides<raikiri_style::ComputedPadding>,
     /// Border widths in px, by side.
     border: Sides<f32>,
     width: [ComputedLengthPercentageOrAuto; 3],
@@ -36,7 +34,7 @@ impl GeneratedAtomic {
         Self {
             id,
             margin: cv.margin.clone(),
-            padding: cv.padding,
+            padding: cv.padding.clone(),
             border: Sides {
                 top: cv.border.top.width().px(),
                 right: cv.border.right.width().px(),
@@ -56,12 +54,12 @@ impl GeneratedAtomic {
     /// Padding plus border in px on each physical side. Percentages refer to
     /// the paragraph's width `basis` and count as zero without one.
     pub(crate) fn edges(&self, basis: Option<f32>) -> Sides<f32> {
-        let padding = |value: ComputedLengthPercentageOrCalc| value.resolve(basis.unwrap_or(0.0));
+        let padding = |value: &raikiri_style::ComputedPadding| value.resolve(basis.unwrap_or(0.0));
         Sides {
-            top: padding(self.padding.top) + self.border.top,
-            right: padding(self.padding.right) + self.border.right,
-            bottom: padding(self.padding.bottom) + self.border.bottom,
-            left: padding(self.padding.left) + self.border.left,
+            top: padding(&self.padding.top) + self.border.top,
+            right: padding(&self.padding.right) + self.border.right,
+            bottom: padding(&self.padding.bottom) + self.border.bottom,
+            left: padding(&self.padding.left) + self.border.left,
         }
     }
 

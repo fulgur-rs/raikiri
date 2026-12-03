@@ -2,6 +2,7 @@ use super::box_tree::{BoxParentScope, BoxTree};
 use super::*;
 use crate::node::FormattingContext;
 use raikiri_layout_style::values::Position;
+use raikiri_style::property::PaddingValue;
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -248,12 +249,17 @@ fn page_box_side(
         _ => None,
     };
     let padding = value.map_or(0.0, |value| match value {
-        LengthPercentageOrCalc::Length(length) => page_length_to_px(*length, basis),
+        PaddingValue::Linear(LengthPercentageOrCalc::Length(length)) => {
+            page_length_to_px(*length, basis)
+        }
         // Page-context absolutization folds font-relative terms, leaving a
         // percentage with an absolute offset.
-        LengthPercentageOrCalc::Calc(calc) => {
+        PaddingValue::Linear(LengthPercentageOrCalc::Calc(calc)) => {
             ComputedLengthPercentageOrCalc::Calc(*calc).resolve(basis)
         }
+        PaddingValue::Math(value) => value
+            .resolve_with(|length| page_length_raw(length, basis))
+            .max(0.0),
         _ => 0.0,
     });
     // A page border with an explicit margin encloses the page content box;

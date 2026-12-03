@@ -2356,9 +2356,9 @@ fn has_edge_across_the_line(tree: &LayoutSession<'_>, node: usize) -> bool {
         return false;
     }
     let cv = &tree.style_views.cascade().computed[node];
-    let padded = |padding: raikiri_style::ComputedLengthPercentageOrCalc| !matches!(padding, raikiri_style::ComputedLengthPercentageOrCalc::Px(px) if px == 0.0);
-    padded(cv.padding.top)
-        || padded(cv.padding.bottom)
+    let padded = |padding: &raikiri_style::ComputedPadding| !matches!(padding, raikiri_style::ComputedPadding::Linear(raikiri_style::ComputedLengthPercentageOrCalc::Px(px)) if *px == 0.0);
+    padded(&cv.padding.top)
+        || padded(&cv.padding.bottom)
         || cv.border.top.width().px() != 0.0
         || cv.border.bottom.width().px() != 0.0
 }

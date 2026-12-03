@@ -176,7 +176,7 @@ fn initial_values_match_spec() {
     // CSS Box 3 §4.1: the initial padding is 0 on all four sides.
     assert_eq!(
         cv.padding,
-        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+        Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)).map(Into::into)
     );
     // CSS Box 3 §3.1: the initial margin is 0 on each side.
     assert_eq!(
@@ -332,7 +332,7 @@ fn non_initial_parent() -> ComputedValues {
         text_indent: ComputedTextIndent::Px(9.0),
         text_indent_hanging: false,
         text_indent_each_line: false,
-        padding: Sides::all(ComputedLengthPercentageOrCalc::Px(7.0)),
+        padding: Sides::all(ComputedLengthPercentageOrCalc::Px(7.0).into()),
         margin: Sides::all(ComputedLengthPercentageOrAuto::Px(12.0)),
         border: Sides::all(ComputedBorder {
             width: ComputedLength(5.0),

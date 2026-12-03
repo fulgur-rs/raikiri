@@ -301,8 +301,15 @@ fn parse_box_size(input: &mut Parser<'_, '_>) -> Option<LengthOrAuto> {
 /// An older description of their asymmetry no longer applies: font-size once accepted only px lengths,
 /// while padding accepted all five `<length-percentage>` variants. Support for font-relative units
 /// removed that difference.
-pub(super) fn parse_padding_side(input: &mut Parser<'_, '_>) -> Option<LengthPercentageOrCalc> {
-    parse_non_negative_length_percentage_or_calc(input)
+pub(super) fn parse_padding_side(input: &mut Parser<'_, '_>) -> Option<PaddingValue> {
+    // A comparison (`min()` / `max()` / `clamp()`) that mixes lengths and
+    // percentages keeps its branches until the containing block's inline
+    // size picks the winner (CSS Values 4 §10.2). A negative result clamps
+    // to zero at used-value time (CSS Values 4 §10.12 "Range Checking").
+    if let Some(value) = crate::property::LengthMath::parse(input) {
+        return Some(PaddingValue::Math(value));
+    }
+    parse_non_negative_length_percentage_or_calc(input).map(PaddingValue::Linear)
 }
 
 /// Parse a `<length-percentage [0,∞]>`, the grammar of a padding side and of the limit of
@@ -340,9 +347,7 @@ fn parse_non_negative_length_percentage_or_calc(
 /// - With no values, the first `parse_padding_side` returns `None`, which propagates to the whole parse.
 /// - [`parse_padding_side`] enforces each value's nonnegative constraint. For `padding: 10px -5px`,
 ///   the second value returns `None` and the whole declaration is dropped.
-pub(super) fn parse_padding_shorthand(
-    input: &mut Parser<'_, '_>,
-) -> Option<Sides<LengthPercentageOrCalc>> {
+pub(super) fn parse_padding_shorthand(input: &mut Parser<'_, '_>) -> Option<Sides<PaddingValue>> {
     // The first value is required. Without it, the 0-value form violates the grammar.
     let v1 = parse_padding_side(input)?;
     // Values 2–4 are optional and parsed with successive `try_parse` calls. Each failed call rewinds,
@@ -354,14 +359,14 @@ pub(super) fn parse_padding_shorthand(
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1,
-            right: h,
+            top: v1.clone(),
+            right: h.clone(),
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h,
+            right: h.clone(),
             bottom: b,
             left: h,
         },
@@ -379,7 +384,7 @@ pub(super) fn parse_padding_shorthand(
 /// wrapper.
 pub(super) fn parse_padding_side_res<'i>(
     input: &mut Parser<'i, '_>,
-) -> Result<LengthPercentageOrCalc, ParseError<'i, ()>> {
+) -> Result<PaddingValue, ParseError<'i, ()>> {
     parse_padding_side(input).ok_or_else(|| input.new_custom_error(()))
 }
 
@@ -402,7 +407,7 @@ pub(super) fn parse_padding_side_res<'i>(
 /// `expect_exhausted` and drops the declaration. See "Robustness" in [`parse_padding_shorthand`].
 pub(super) fn parse_padding_logical_shorthand(
     input: &mut Parser<'_, '_>,
-) -> Option<StartEnd<LengthPercentageOrCalc>> {
+) -> Option<StartEnd<PaddingValue>> {
     let start = parse_padding_side(input)?;
     let end = input.try_parse(parse_padding_side_res).ok();
     Some(match end {
@@ -554,14 +559,14 @@ pub(super) fn parse_border_style_shorthand(
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1,
-            right: h,
+            top: v1.clone(),
+            right: h.clone(),
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h,
+            right: h.clone(),
             bottom: b,
             left: h,
         },
@@ -586,14 +591,14 @@ pub(super) fn parse_border_width_shorthand(input: &mut Parser<'_, '_>) -> Option
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1,
-            right: h,
+            top: v1.clone(),
+            right: h.clone(),
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h,
+            right: h.clone(),
             bottom: b,
             left: h,
         },
@@ -620,14 +625,14 @@ pub(super) fn parse_border_color_shorthand(
     let sides = match (v2, v3, v4) {
         (None, _, _) => Sides::all(v1),
         (Some(h), None, _) => Sides {
-            top: v1,
-            right: h,
+            top: v1.clone(),
+            right: h.clone(),
             bottom: v1,
             left: h,
         },
         (Some(h), Some(b), None) => Sides {
             top: v1,
-            right: h,
+            right: h.clone(),
             bottom: b,
             left: h,
         },

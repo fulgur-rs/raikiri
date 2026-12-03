@@ -76,8 +76,8 @@ impl<'a> AuthoredBox<'a> {
         let border = |width: raikiri_style::ComputedLength| {
             inset(sanitize_taffy(width.px(), "border-width", &mut Vec::new()))
         };
-        padding(cv.padding.left)
-            + padding(cv.padding.right)
+        padding(&cv.padding.left)
+            + padding(&cv.padding.right)
             + border(cv.border.left.width())
             + border(cv.border.right.width())
     }
@@ -132,13 +132,21 @@ fn inset(resolved: f32) -> f32 {
     }
 }
 
-fn padding_edge(value: ComputedLengthPercentageOrCalc, basis: f32) -> f32 {
+fn padding_edge(value: &raikiri_style::ComputedPadding, basis: f32) -> f32 {
+    use raikiri_style::ComputedPadding;
     inset(match value {
-        ComputedLengthPercentageOrCalc::Px(px) => sanitize_taffy(px, "padding", &mut Vec::new()),
-        ComputedLengthPercentageOrCalc::Percent(percent) => {
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px)) => {
+            sanitize_taffy(*px, "padding", &mut Vec::new())
+        }
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
             basis * sanitize_taffy(percent / 100.0, "padding", &mut Vec::new())
         }
-        ComputedLengthPercentageOrCalc::Calc(calc) => resolve_calc(calc, basis),
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => {
+            resolve_calc(*calc, basis)
+        }
+        ComputedPadding::Math(_) => {
+            sanitize_taffy(value.resolve(basis), "padding", &mut Vec::new())
+        }
     })
 }
 

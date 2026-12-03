@@ -178,8 +178,13 @@ fn is_plain_wrapper(doc: &Document, cascade: &CascadeResult, id: usize) -> bool 
         ComputedLengthPercentageOrAuto::Px(px) => *px == 0.0,
         _ => false,
     };
-    let padding_is_zero =
-        |padding| matches!(padding, ComputedLengthPercentageOrCalc::Px(px) if px == 0.0);
+    let padding_is_zero = |padding: &raikiri_style::ComputedPadding| {
+        matches!(
+            padding,
+            raikiri_style::ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px))
+                if *px == 0.0
+        )
+    };
     // An inline box that holds a block is split around it (CSS 2, 9.2.1.1),
     // so one with no edges, background or effect leaves nothing of its own
     // either.
@@ -201,10 +206,10 @@ fn is_plain_wrapper(doc: &Document, cascade: &CascadeResult, id: usize) -> bool 
         .into_iter()
         .all(margin_is_zero_or_auto)
         && [
-            cv.padding.top,
-            cv.padding.right,
-            cv.padding.bottom,
-            cv.padding.left,
+            &cv.padding.top,
+            &cv.padding.right,
+            &cv.padding.bottom,
+            &cv.padding.left,
         ]
         .into_iter()
         .all(padding_is_zero)

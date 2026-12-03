@@ -17,8 +17,7 @@ use raikiri_style::property::{
     Sides,
 };
 use raikiri_style::{
-    ComputedColumnWidth, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
-    ComputedTextIndent, ComputedValues,
+    ComputedColumnWidth, ComputedLengthPercentageOrAuto, ComputedTextIndent, ComputedValues,
 };
 use shodo::geometry::WritingMode;
 use shodo::style::LineOptions;
@@ -77,7 +76,7 @@ pub(crate) struct GeneratedBlock {
     /// Id of the end token.
     pub(crate) end: u64,
     margin: Sides<ComputedLengthPercentageOrAuto>,
-    padding: Sides<ComputedLengthPercentageOrCalc>,
+    padding: Sides<raikiri_style::ComputedPadding>,
     /// Border widths in px, by side.
     border: Sides<f32>,
     width: ComputedLengthPercentageOrAuto,
@@ -168,7 +167,7 @@ impl GeneratedBlock {
             start,
             end,
             margin: cv.margin.clone(),
-            padding: cv.padding,
+            padding: cv.padding.clone(),
             border: Sides {
                 top: cv.border.top.width().px(),
                 right: cv.border.right.width().px(),

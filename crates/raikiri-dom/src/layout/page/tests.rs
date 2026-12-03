@@ -1771,3 +1771,27 @@ fn first_page_name_skips_preserved_white_space_among_table_parts_before_layout()
 
     assert_eq!(first_page_name(&doc, &cascade).as_deref(), Some("a"));
 }
+
+#[test]
+fn page_comparison_padding_resolves_against_the_page_box() {
+    use raikiri_style::{Origin, RuleTree, cascade};
+    use raikiri_traits::PageBox;
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let _body = doc.append_element(Some(html), "body", None::<&str>);
+    let mut rules = RuleTree::empty();
+    rules.add_stylesheet(
+        "@page { size: 400px 300px; margin: 0; padding-left: max(1em, 10%);\
+         padding-top: min(-3px, 10%); padding-right: clamp(1px, 1%, 3px) }",
+        Origin::Author,
+    );
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let page = PageBox::from_page_size(cascade.page.size());
+    let insets = page_content_insets(&cascade, page);
+    // 10% of the 400px page width beats 1em; the negative top clamps to
+    // zero; 1% of 400px is clamped to 3px.
+    assert_eq!(insets.left, 40.0);
+    assert_eq!(insets.top, 0.0);
+    assert_eq!(insets.right, 3.0);
+}

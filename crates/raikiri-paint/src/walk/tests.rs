@@ -8879,3 +8879,36 @@ fn an_image_set_background_infers_its_color_from_the_chosen_url() {
         })
     );
 }
+
+#[test]
+fn painted_comparison_paddings_take_the_used_value_from_layout() {
+    // 10% of the 200px containing block beats 3px.
+    let scene = transform_markup_scene(
+        "<body style='margin:0'><div style='width:200px'><div style='width:20px;height:20px;padding-left:max(3px, 10%);background:green;background-clip:content-box'></div></div>",
+    );
+    let fill = scene
+        .commands
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => Some(fill),
+            _ => None,
+        })
+        .expect("content-box background");
+    let rect = kurbo::Shape::bounding_box(&fill.shape);
+    assert_eq!(fill.transform * rect.origin(), Point::new(20.0, 0.0));
+    assert_eq!(rect.size(), kurbo::Size::new(20.0, 20.0));
+}
+
+#[test]
+fn page_comparison_padding_resolves_against_the_area_edge() {
+    let (_document, cascade) = canvas_fixture(
+        Some("@page { margin: 5px; padding-left: max(1em, 10%); padding-top: min(-3px, 10%); }"),
+        None,
+    );
+    let area = kurbo::Rect::new(0.0, 0.0, 200.0, 100.0);
+    let (left, top, _, _) = page_padding_widths(&cascade, area);
+    // 10% of the 200px wide area beats 1em; the negative top clamps.
+    assert_eq!(left, 20.0);
+    assert_eq!(top, 0.0);
+}

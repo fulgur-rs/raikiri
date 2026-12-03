@@ -399,6 +399,41 @@ impl ComputedLengthPercentageOrCalc {
     }
 }
 
+/// Computed value of a `padding-*` side: a [`ComputedLengthPercentageOrCalc`],
+/// or a comparison function (`min()`, `max()`, `clamp()`) whose percentage
+/// leaves resolve together against the used basis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ComputedPadding {
+    /// A length, percentage or linear `calc()`.
+    Linear(ComputedLengthPercentageOrCalc),
+    /// A comparison function with absolutized length leaves.
+    Math(std::sync::Arc<crate::property::ComputedLengthMath>),
+}
+
+impl ComputedPadding {
+    /// The used value in px against the percentage `basis`, clamped to zero
+    /// because `padding-*` does not accept negative values (CSS Values 4
+    /// "Range Checking", <https://www.w3.org/TR/css-values-4/#calc-range>).
+    pub fn resolve(&self, basis: f32) -> f32 {
+        match self {
+            Self::Linear(value) => value.resolve(basis),
+            Self::Math(math) => math.resolve(basis).max(0.0),
+        }
+    }
+}
+
+impl From<ComputedLengthPercentage> for ComputedPadding {
+    fn from(value: ComputedLengthPercentage) -> Self {
+        Self::Linear(value.into())
+    }
+}
+
+impl From<ComputedLengthPercentageOrCalc> for ComputedPadding {
+    fn from(value: ComputedLengthPercentageOrCalc) -> Self {
+        Self::Linear(value)
+    }
+}
+
 impl From<ComputedLengthPercentage> for ComputedLengthPercentageOrCalc {
     fn from(value: ComputedLengthPercentage) -> Self {
         match value {
@@ -2895,22 +2930,7 @@ pub fn resolve_length_percentage_or_auto(
                 .unwrap_or(ComputedLengthPercentageOrAuto::Auto)
         }
         LengthOrAuto::Math(value) => {
-            let value = value.absolutize(|length| {
-                if matches!(length, Length::Lh(_)) && own_line_height.is_none()
-                    || matches!(length, Length::Rlh(_)) && ctx.root_line_height.is_none()
-                {
-                    return None;
-                }
-                let value = match resolve_length_percentage(length, font_size, own_line_height, ctx)
-                {
-                    ComputedLengthPercentage::Px(px) => CalcLengthPercentage { px, percent: 0.0 },
-                    ComputedLengthPercentage::Percent(percent) => {
-                        CalcLengthPercentage { px: 0.0, percent }
-                    }
-                };
-                (value.px.is_finite() && value.percent.is_finite()).then_some(value)
-            });
-            match value {
+            match absolutize_length_math(&value, font_size, own_line_height, ctx) {
                 Some(value) if !value.has_percentage() => {
                     ComputedLengthPercentageOrAuto::Px(value.resolve(0.0))
                 }
@@ -3717,6 +3737,61 @@ pub fn resolve_non_negative_length_percentage_or_calc(
             ComputedLengthPercentageOrCalc::Percent(percent.max(0.0))
         }
         calc @ ComputedLengthPercentageOrCalc::Calc(_) => calc,
+    }
+}
+
+/// Absolutize the length leaves of a comparison function, keeping its
+/// percentages for used-value time. `None` when a leaf has no basis (`lh`
+/// without a line height) or does not stay finite.
+fn absolutize_length_math(
+    value: &crate::property::LengthMath,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> Option<std::sync::Arc<crate::property::ComputedLengthMath>> {
+    value.absolutize(|length| {
+        if matches!(length, Length::Lh(_)) && own_line_height.is_none()
+            || matches!(length, Length::Rlh(_)) && ctx.root_line_height.is_none()
+        {
+            return None;
+        }
+        let value = match resolve_length_percentage(length, font_size, own_line_height, ctx) {
+            ComputedLengthPercentage::Px(px) => CalcLengthPercentage { px, percent: 0.0 },
+            ComputedLengthPercentage::Percent(percent) => CalcLengthPercentage { px: 0.0, percent },
+        };
+        (value.px.is_finite() && value.percent.is_finite()).then_some(value)
+    })
+}
+
+/// Absolutize a specified `padding-*` side.
+///
+/// A linear value resolves as in
+/// [`resolve_non_negative_length_percentage_or_calc`]. A comparison function
+/// without a percentage folds to its non-negative length now; one with a
+/// percentage keeps its branches, and its consumer clamps the result once the
+/// basis is known (CSS Values 4 "Range Checking",
+/// <https://www.w3.org/TR/css-values-4/#calc-range>). A leaf without a basis
+/// falls back to the initial `0`.
+#[doc(hidden)]
+pub fn resolve_padding(
+    specified: &crate::property::PaddingValue,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> ComputedPadding {
+    match specified {
+        crate::property::PaddingValue::Linear(value) => ComputedPadding::Linear(
+            resolve_non_negative_length_percentage_or_calc(*value, font_size, own_line_height, ctx),
+        ),
+        crate::property::PaddingValue::Math(value) => {
+            match absolutize_length_math(value, font_size, own_line_height, ctx) {
+                Some(value) if value.has_percentage() => ComputedPadding::Math(value),
+                Some(value) => ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(
+                    value.resolve(0.0).max(0.0),
+                )),
+                None => ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0)),
+            }
+        }
     }
 }
 

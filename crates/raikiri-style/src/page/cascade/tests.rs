@@ -20,7 +20,6 @@
 
 use super::*;
 use crate::computed::{ContentSizeKeyword, INITIAL_FONT_SIZE_PX};
-use crate::property::LengthPercentageOrCalc;
 use crate::property::{
     AlignSelfValue, BackgroundAttachment, BackgroundImage, BackgroundLayerSpec, BackgroundRepeat,
     BackgroundRepeatKeyword, BackgroundShorthand, BackgroundSize, Border, BorderCollapseValue,
@@ -55,6 +54,7 @@ use crate::property::{
     VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WordBreak,
     WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue,
 };
+use crate::property::{LengthPercentageOrCalc, PaddingValue};
 use crate::resolve::{ComputedLength, ComputedLineHeight};
 use crate::resolve::{ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc};
 use crate::ruletree::build_rule_tree;
@@ -1456,9 +1456,9 @@ fn cascade_page_undeclared_font_size_stays_absent_but_follows_the_monospace_medi
         );
         assert_eq!(
             result.declarations().get(&PropertyKey::PaddingTop),
-            Some(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-                Length::Px(13.0)
-            ))),
+            Some(&PropertyValue::PaddingTop(
+                LengthPercentageOrCalc::Length(Length::Px(13.0)).into()
+            )),
             "{decls}"
         );
     }
@@ -2302,7 +2302,9 @@ fn cascade_page_drops_invalid_deferred_value_at_computed_time() {
 
 fn padding_top_of(result: &PageCascadeResult) -> Option<Length> {
     match result.declarations().get(&PropertyKey::PaddingTop) {
-        Some(PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(l))) => Some(*l),
+        Some(PropertyValue::PaddingTop(PaddingValue::Linear(LengthPercentageOrCalc::Length(
+            l,
+        )))) => Some(*l),
         _ => None,
     }
 }
@@ -3285,7 +3287,7 @@ fn cascade_page_all_box_properties_are_absolutized() {
     assert_eq!(
         result.declarations().get(&PropertyKey::PaddingRight),
         Some(&PropertyValue::PaddingRight(
-            LengthPercentageOrCalc::Length(Length::Px(16.0))
+            LengthPercentageOrCalc::Length(Length::Px(16.0)).into()
         )),
     );
     assert_eq!(
@@ -3587,7 +3589,7 @@ fn absolutize_in_page_context_shorthand_fall_throughs() {
     assert_eq!(
         absolutize_in_page_context(
             ResolvedAgainstInherited::for_test(PropertyValue::Padding(Box::new(Sides::all(
-                LengthPercentageOrCalc::Length(Length::Em(2.0))
+                LengthPercentageOrCalc::Length(Length::Em(2.0)).into()
             )))),
             fs,
             None,
@@ -3595,9 +3597,9 @@ fn absolutize_in_page_context_shorthand_fall_throughs() {
             PageStyleGates::new(styles, BorderStyle::Solid, OutlineStyle::None),
             OverflowXY::both(OverflowValue::Visible),
         ),
-        PropertyValue::Padding(Box::new(Sides::all(LengthPercentageOrCalc::Length(
-            Length::Px(40.0)
-        )))),
+        PropertyValue::Padding(Box::new(Sides::all(
+            LengthPercentageOrCalc::Length(Length::Px(40.0)).into()
+        ))),
     );
     assert_eq!(
         absolutize_in_page_context(
@@ -4005,8 +4007,8 @@ fn absolutize_in_page_context_logical_shorthand_fall_throughs() {
     assert_eq!(
         absolutize_in_page_context(
             ResolvedAgainstInherited::for_test(PropertyValue::PaddingInline(StartEnd {
-                start: LengthPercentageOrCalc::Length(Length::Em(2.0)),
-                end: LengthPercentageOrCalc::Length(Length::Em(3.0)),
+                start: LengthPercentageOrCalc::Length(Length::Em(2.0)).into(),
+                end: LengthPercentageOrCalc::Length(Length::Em(3.0)).into(),
             })),
             fs,
             None,
@@ -4015,15 +4017,15 @@ fn absolutize_in_page_context_logical_shorthand_fall_throughs() {
             OverflowXY::both(OverflowValue::Visible),
         ),
         PropertyValue::PaddingInline(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(40.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(60.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(40.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(60.0)).into(),
         }),
     );
     assert_eq!(
         absolutize_in_page_context(
             ResolvedAgainstInherited::for_test(PropertyValue::PaddingBlock(StartEnd {
-                start: LengthPercentageOrCalc::Length(Length::Em(1.0)),
-                end: LengthPercentageOrCalc::Length(Length::Em(4.0)),
+                start: LengthPercentageOrCalc::Length(Length::Em(1.0)).into(),
+                end: LengthPercentageOrCalc::Length(Length::Em(4.0)).into(),
             })),
             fs,
             None,
@@ -4032,8 +4034,8 @@ fn absolutize_in_page_context_logical_shorthand_fall_throughs() {
             OverflowXY::both(OverflowValue::Visible),
         ),
         PropertyValue::PaddingBlock(StartEnd {
-            start: LengthPercentageOrCalc::Length(Length::Px(20.0)),
-            end: LengthPercentageOrCalc::Length(Length::Px(80.0)),
+            start: LengthPercentageOrCalc::Length(Length::Px(20.0)).into(),
+            end: LengthPercentageOrCalc::Length(Length::Px(80.0)).into(),
         }),
     );
     // `margin-inline`/`margin-block` additionally check that `auto` survives
@@ -4801,18 +4803,18 @@ property_key_samples! {
         hanging: false,
         each_line: false,
     }),
-    PaddingTop => PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Em(2.0))),
-    PaddingRight => PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Em(2.0))),
-    PaddingBottom => PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Em(2.0))),
-    PaddingLeft => PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Em(2.0))),
-    Padding => PropertyValue::Padding(Box::new(Sides::all(LengthPercentageOrCalc::Length(Length::Em(2.0))))),
+    PaddingTop => PropertyValue::PaddingTop(PaddingValue::Linear(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
+    PaddingRight => PropertyValue::PaddingRight(PaddingValue::Linear(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
+    PaddingBottom => PropertyValue::PaddingBottom(PaddingValue::Linear(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
+    PaddingLeft => PropertyValue::PaddingLeft(PaddingValue::Linear(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
+    Padding => PropertyValue::Padding(Box::new(Sides::all(LengthPercentageOrCalc::Length(Length::Em(2.0)).into()))),
     // `PaddingInline`/`PaddingBlock` — same worst-case unit (`Em`) as
     // `Padding` above, placed right after it to match `PropertyKey`'s
     // own declaration order (`property.rs`'s "shorthand key comes after
     // the longhands it can compete with" placement, `PropertyKey` doc's
     // "declaration order is load-bearing" section).
-    PaddingInline => PropertyValue::PaddingInline(StartEnd::both(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
-    PaddingBlock => PropertyValue::PaddingBlock(StartEnd::both(LengthPercentageOrCalc::Length(Length::Em(2.0)))),
+    PaddingInline => PropertyValue::PaddingInline(StartEnd::both(LengthPercentageOrCalc::Length(Length::Em(2.0)).into())),
+    PaddingBlock => PropertyValue::PaddingBlock(StartEnd::both(LengthPercentageOrCalc::Length(Length::Em(2.0)).into())),
     MarginTop => PropertyValue::MarginTop(LengthOrAuto::Length(Length::Rem(2.0))),
     MarginRight => PropertyValue::MarginRight(LengthOrAuto::Length(Length::Rem(2.0))),
     MarginBottom => PropertyValue::MarginBottom(LengthOrAuto::Length(Length::Rem(2.0))),
@@ -6201,6 +6203,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             LengthOrAuto::Length(l) => length(l),
         }
     }
+    fn padding(l: PaddingValue) -> Option<&'static str> {
+        match l {
+            PaddingValue::Linear(l) => length_percentage_or_calc(l),
+            PaddingValue::Math(_) => Some("PaddingValue::Math"),
+        }
+    }
     fn length_percentage_or_calc(l: LengthPercentageOrCalc) -> Option<&'static str> {
         match l {
             LengthPercentageOrCalc::Calc(_) => Some("calc()"),
@@ -6529,7 +6537,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             PropertyValue::PaddingTop(l)
             | PropertyValue::PaddingRight(l)
             | PropertyValue::PaddingBottom(l)
-            | PropertyValue::PaddingLeft(l) => length_percentage_or_calc(*l),
+            | PropertyValue::PaddingLeft(l) => padding(l.clone()),
             PropertyValue::BorderTopWidth(l)
             | PropertyValue::BorderRightWidth(l)
             | PropertyValue::BorderBottomWidth(l)
@@ -6558,10 +6566,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             | PropertyValue::InlineSize(l)
             | PropertyValue::BlockSize(l) => length_or_auto((*l).clone()),
             PropertyValue::TextUnderlineOffset(value) => text_underline_offset(*value),
-            PropertyValue::Padding(s) => sides(**s, length_percentage_or_calc),
+            PropertyValue::Padding(s) => sides((**s).clone(), padding),
             PropertyValue::Margin(s) => sides((**s).clone(), length_or_auto),
             PropertyValue::PaddingInline(p) | PropertyValue::PaddingBlock(p) => {
-                start_end(*p, length_percentage_or_calc)
+                start_end(p.clone(), padding)
             }
             PropertyValue::MarginInline(p)
             | PropertyValue::MarginBlock(p)
@@ -7169,9 +7177,9 @@ fn percentage_is_specified_layer_residue_on_font_size_and_line_height() {
     );
     // Contrast: `%` remains a computed value for box properties (CSS Values 4 §5.5.1 default).
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Percent(50.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Percent(50.0)).into()
+        )),
         None,
     );
 }
@@ -7504,82 +7512,82 @@ fn additional_length_units_are_specified_layer_residue() {
     // failure, which would leave that formatting code permanently
     // uncovered by an all-passing loop.
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ex(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ex(1.0)).into()
+        )),
         Some("Length::Ex"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rex(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rex(1.0)).into()
+        )),
         Some("Length::Rex"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ch(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ch(1.0)).into()
+        )),
         Some("Length::Ch"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rch(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rch(1.0)).into()
+        )),
         Some("Length::Rch"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ic(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ic(1.0)).into()
+        )),
         Some("Length::Ic"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Ric(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Ric(1.0)).into()
+        )),
         Some("Length::Ric"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Cm(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Cm(1.0)).into()
+        )),
         Some("Length::Cm"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Mm(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Mm(1.0)).into()
+        )),
         Some("Length::Mm"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Q(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Q(1.0)).into()
+        )),
         Some("Length::Q"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::In(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::In(1.0)).into()
+        )),
         Some("Length::In"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Pc(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Pc(1.0)).into()
+        )),
         Some("Length::Pc"),
     );
     // `lh` / `rlh` units.
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Lh(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Lh(1.0)).into()
+        )),
         Some("Length::Lh"),
     );
     assert_eq!(
-        specified_layer_residue(&PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(
-            Length::Rlh(1.0)
-        ))),
+        specified_layer_residue(&PropertyValue::PaddingTop(
+            LengthPercentageOrCalc::Length(Length::Rlh(1.0)).into()
+        )),
         Some("Length::Rlh"),
     );
 }
@@ -8101,10 +8109,18 @@ fn margin_px(result: &PageCascadeResult, key: PropertyKey) -> Option<f32> {
 fn padding_px(result: &PageCascadeResult, key: PropertyKey) -> Option<f32> {
     match result.declarations().get(&key) {
         Some(
-            PropertyValue::PaddingTop(LengthPercentageOrCalc::Length(Length::Px(v)))
-            | PropertyValue::PaddingRight(LengthPercentageOrCalc::Length(Length::Px(v)))
-            | PropertyValue::PaddingBottom(LengthPercentageOrCalc::Length(Length::Px(v)))
-            | PropertyValue::PaddingLeft(LengthPercentageOrCalc::Length(Length::Px(v))),
+            PropertyValue::PaddingTop(PaddingValue::Linear(LengthPercentageOrCalc::Length(
+                Length::Px(v),
+            )))
+            | PropertyValue::PaddingRight(PaddingValue::Linear(LengthPercentageOrCalc::Length(
+                Length::Px(v),
+            )))
+            | PropertyValue::PaddingBottom(PaddingValue::Linear(LengthPercentageOrCalc::Length(
+                Length::Px(v),
+            )))
+            | PropertyValue::PaddingLeft(PaddingValue::Linear(LengthPercentageOrCalc::Length(
+                Length::Px(v),
+            ))),
         ) => Some(*v),
         _ => None,
     }
@@ -8151,10 +8167,10 @@ fn post_parse_page_padding_shorthand_before_longhand_lets_longhand_win() {
         "@page { padding-left: 99px; padding-top: 10px }",
         0,
         PropertyValue::Padding(Box::new(Sides {
-            top: LengthPercentageOrCalc::Length(Length::Px(1.0)),
-            right: LengthPercentageOrCalc::Length(Length::Px(2.0)),
-            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)),
-            left: LengthPercentageOrCalc::Length(Length::Px(4.0)),
+            top: LengthPercentageOrCalc::Length(Length::Px(1.0)).into(),
+            right: LengthPercentageOrCalc::Length(Length::Px(2.0)).into(),
+            bottom: LengthPercentageOrCalc::Length(Length::Px(3.0)).into(),
+            left: LengthPercentageOrCalc::Length(Length::Px(4.0)).into(),
         })),
     );
     assert_eq!(padding_px(&result, PropertyKey::PaddingTop), Some(10.0));

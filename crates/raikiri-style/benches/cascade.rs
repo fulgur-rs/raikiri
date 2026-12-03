@@ -992,13 +992,14 @@ fn workload(n_rules: usize, n_elems: usize, wrapped: bool) -> (BenchDoc, RuleTre
             );
         }
         for (name, got) in [
-            ("padding-top", cv.padding.top),
-            ("padding-right", cv.padding.right),
-            ("padding-bottom", cv.padding.bottom),
-            ("padding-left", cv.padding.left),
+            ("padding-top", cv.padding.top.clone()),
+            ("padding-right", cv.padding.right.clone()),
+            ("padding-bottom", cv.padding.bottom.clone()),
+            ("padding-left", cv.padding.left.clone()),
         ] {
             assert_eq!(
-                got, want_padding,
+                got,
+                want_padding.into(),
                 "element at node {idx}: {name} does not carry the winning \
                  rule's value"
             );
@@ -1095,7 +1096,8 @@ fn combinator_chain_workload(selector_depth: usize, doc_depth: usize) -> (BenchD
                  not carry the winning rule's value"
             );
             assert_eq!(
-                cv.padding.top, want_padding,
+                cv.padding.top,
+                want_padding.into(),
                 "div at chain position {i} of {doc_depth}: padding-top does \
                  not carry the winning rule's value"
             );
@@ -1201,7 +1203,7 @@ fn mixed_combinator_workload(n_articles: usize) -> (BenchDoc, RuleTree, u64) {
         );
         assert_eq!(
             cv.padding.top,
-            want_padding,
+            want_padding.into(),
             "div under article level {} of {n_articles}: padding-top does \
              not carry the winning rule's value",
             level + 1,
@@ -1261,7 +1263,8 @@ fn check_wide_div(
             "{what} div at node {div_id}: margin-top does not carry the winning rule's value",
         );
         assert_eq!(
-            cv.padding.top, want_padding,
+            cv.padding.top,
+            want_padding.into(),
             "{what} div at node {div_id}: padding-top does not carry the winning rule's value",
         );
     } else {
@@ -1592,7 +1595,8 @@ fn first_child_chain_workload(depth: usize) -> (BenchDoc, RuleTree, u64) {
             "div at chain position {i} of {depth}: margin-top does not carry the winning rule's value",
         );
         assert_eq!(
-            cv.padding.top, want_padding,
+            cv.padding.top,
+            want_padding.into(),
             "div at chain position {i} of {depth}: padding-top does not carry the winning rule's value",
         );
     }

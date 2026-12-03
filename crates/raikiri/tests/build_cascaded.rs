@@ -404,7 +404,7 @@ fn umbrella_re_exports_cover_sides_and_specified_payload_types() {
     // `LengthPercentageOrCalc` are re-exported and can be constructed directly
     // without a struct-literal restriction.
     let _specified_padding: PropertyValue = PropertyValue::Padding(Box::new(Sides::all(
-        LengthPercentageOrCalc::Length(Length::Px(4.0)),
+        LengthPercentageOrCalc::Length(Length::Px(4.0)).into(),
     )));
 
     // `Margin(Sides<LengthOrAuto>)`: LengthOrAuto is also constructible directly.
@@ -451,8 +451,7 @@ fn umbrella_re_exports_cover_computed_sides_container_fields() {
     // computed.rs). Verify typed access to those three fields using real
     // cascade output after the later `Sides` addition.
     use raikiri::{
-        ComputedBorder, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
-        ParseOptions, Sides, build_cascaded, parse,
+        ComputedBorder, ComputedLengthPercentageOrAuto, ParseOptions, Sides, build_cascaded, parse,
     };
 
     let opts = ParseOptions::new();
@@ -461,7 +460,7 @@ fn umbrella_re_exports_cover_computed_sides_container_fields() {
     let p_id = find_by_tag(&doc.dom, "p").expect("<p> exists");
     let computed = &result.computed[p_id.0 as usize];
 
-    let _padding: Sides<ComputedLengthPercentageOrCalc> = computed.padding;
+    let _padding: &Sides<raikiri_style::ComputedPadding> = &computed.padding;
     let _margin: &Sides<ComputedLengthPercentageOrAuto> = &computed.margin;
     let _border: Sides<ComputedBorder> = computed.border;
 }

@@ -127,7 +127,7 @@ fn edge_resolution_is_not_repeated_and_axes_are_projected() {
     let mut cv = ComputedValues::initial();
     cv.width = L::Px(20.0);
     cv.height = L::Px(40.0);
-    cv.padding.top = raikiri_style::ComputedLengthPercentageOrCalc::Percent(10.0);
+    cv.padding.top = raikiri_style::ComputedLengthPercentageOrCalc::Percent(10.0).into();
     let p = PreparedStyle::new(&cv, StyleMetadata::default(), &[]).unwrap();
     let overrides =
         [

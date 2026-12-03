@@ -163,7 +163,7 @@ fn all_getters_and_iterator_clones_allocate_nothing() {
     let payload = Arc::new(AlignedCalc::new(expr, true));
     let mut cv = ComputedValues::initial();
     cv.width = L::Calc(expr);
-    cv.padding.top = P::Calc(expr);
+    cv.padding.top = P::Calc(expr).into();
     cv.grid_column_start = GridLineValue::Named(name.clone());
     cv.grid_row_end = GridLineValue::SpanNamed(name.clone(), 2);
     cv.grid_template_columns = ComputedGridTemplateTracks::List(Arc::new(ComputedGridTrackList {

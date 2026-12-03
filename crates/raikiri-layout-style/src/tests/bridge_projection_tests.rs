@@ -141,7 +141,7 @@ fn block_transpose_reads_sizing_overrides_on_the_swapped_axes() {
 #[test]
 fn block_item_basis_resolves_only_output_vertical_edges() {
     let mut cv = ComputedValues::initial();
-    cv.padding = Sides::all(raikiri_style::ComputedLengthPercentageOrCalc::Percent(10.0));
+    cv.padding = Sides::all(raikiri_style::ComputedLengthPercentageOrCalc::Percent(10.0).into());
     let prepared = PreparedStyle::prepare(&cv, StyleMetadata::default());
     let plain = LayoutStyleView::new(&prepared, ViewContext::default(), &[], &[]);
     for projection in [
@@ -205,10 +205,11 @@ fn block_basis_preserves_existing_resolved_edges_and_calc_owners() {
     cv.padding.top = P::Calc(CalcLengthPercentage {
         px: 2.0,
         percent: 10.0,
-    });
-    cv.padding.right = P::Percent(20.0);
-    cv.padding.bottom = P::Px(7.0);
-    cv.padding.left = P::Percent(30.0);
+    })
+    .into();
+    cv.padding.right = P::Percent(20.0).into();
+    cv.padding.bottom = P::Px(7.0).into();
+    cv.padding.left = P::Percent(30.0).into();
     let prepared = PreparedStyle::prepare(&cv, StyleMetadata::default());
     let view = LayoutStyleView::new(
         &prepared,

@@ -124,7 +124,7 @@ pub use resolve::{
     ComputedGridTrackRepeat, ComputedGridTrackSize, ComputedLength, ComputedLengthPercentage,
     ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
     ComputedLengthPercentageOrNormal, ComputedLetterSpacing, ComputedLineHeight, ComputedOutline,
-    ComputedTabSize, ComputedTextDecorationInset, ComputedTextDecorationThickness,
+    ComputedPadding, ComputedTabSize, ComputedTextDecorationInset, ComputedTextDecorationThickness,
     ComputedTextIndent, ComputedTextShadow, ComputedTextUnderlineOffset, ComputedTransformFunction,
     ComputedWordSpacing, NormalLineHeight, NormalLineHeightSource, ResolveContext,
     lift_border_spacing, lift_font_size, lift_length_or_normal, lift_length_percentage,

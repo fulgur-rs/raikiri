@@ -40,11 +40,12 @@ macro_rules! scalar_properties {
     };
 }
 
-fn scalar_padding(value: P) -> L {
+fn scalar_padding(value: &raikiri_style::ComputedPadding) -> L {
     match value {
-        P::Px(v) => L::Px(v),
-        P::Percent(v) => L::Percent(v),
-        P::Calc(v) => L::Calc(v),
+        raikiri_style::ComputedPadding::Linear(P::Px(v)) => L::Px(*v),
+        raikiri_style::ComputedPadding::Linear(P::Percent(v)) => L::Percent(*v),
+        raikiri_style::ComputedPadding::Linear(P::Calc(v)) => L::Calc(*v),
+        raikiri_style::ComputedPadding::Math(v) => L::Math(v.clone()),
     }
 }
 
@@ -69,10 +70,10 @@ scalar_properties! {
     MarginRight => Borrowed(&c.margin.right),
     MarginBottom => Borrowed(&c.margin.bottom),
     MarginLeft => Borrowed(&c.margin.left),
-    PaddingTop => Owned(scalar_padding(c.padding.top)),
-    PaddingRight => Owned(scalar_padding(c.padding.right)),
-    PaddingBottom => Owned(scalar_padding(c.padding.bottom)),
-    PaddingLeft => Owned(scalar_padding(c.padding.left)),
+    PaddingTop => Owned(scalar_padding(&c.padding.top)),
+    PaddingRight => Owned(scalar_padding(&c.padding.right)),
+    PaddingBottom => Owned(scalar_padding(&c.padding.bottom)),
+    PaddingLeft => Owned(scalar_padding(&c.padding.left)),
     BorderTop => Owned(L::Px(c.border.top.width().px())),
     BorderRight => Owned(L::Px(c.border.right.width().px())),
     BorderBottom => Owned(L::Px(c.border.bottom.width().px())),

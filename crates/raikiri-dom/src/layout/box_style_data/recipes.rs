@@ -294,10 +294,10 @@ pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
 /// The horizontal and the vertical padding and border of the box styled by
 /// `cv`, where its padding is of lengths.
 fn item_edges(cv: &ComputedValues) -> [Option<f32>; 2] {
-    use raikiri_style::ComputedLengthPercentageOrCalc as P;
-    let padding = |sides: [&P; 2]| {
+    use raikiri_style::{ComputedLengthPercentageOrCalc as P, ComputedPadding};
+    let padding = |sides: [&ComputedPadding; 2]| {
         sides.iter().try_fold(0.0, |sum, side| match side {
-            P::Px(px) => Some(sum + px),
+            ComputedPadding::Linear(P::Px(px)) => Some(sum + px),
             _ => None,
         })
     };

@@ -193,7 +193,7 @@ fn scalar_calc_slots_resolve_values_with_the_right_range() {
     cv.min_width = L::Calc(expr);
     cv.left = L::Calc(expr);
     cv.margin.top = L::Calc(expr);
-    cv.padding.top = P::Calc(expr);
+    cv.padding.top = P::Calc(expr).into();
     cv.flex_basis = F::Calc(expr);
     cv.column_gap = N::Calc(expr);
     cv.row_gap = N::Percent(25.0);

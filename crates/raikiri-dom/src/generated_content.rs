@@ -323,7 +323,7 @@ fn is_inline_generated_text_of_blanks(
                     // A `display: contents` pseudo-element has no box, so
                     // its margins, borders and padding do not apply.
                     && (cv.display == DisplayValue::Contents
-                        || cv.padding == Sides::all(ComputedLengthPercentageOrCalc::Px(0.0))
+                        || cv.padding == Sides::all(ComputedLengthPercentageOrCalc::Px(0.0).into())
                             && cv.margin == Sides::all(ComputedLengthPercentageOrAuto::Px(0.0))
                             && [
                                 &cv.border.top,

@@ -1914,13 +1914,14 @@ fn initial_length_fields_absolutize_to_spec_initials() {
 
     assert_eq!(
         initial.padding,
-        Sides::all(crate::property::LengthPercentageOrCalc::Length(Length::Px(
+        (Sides::all(crate::property::LengthPercentageOrCalc::Length(Length::Px(
             0.0
-        )))
+        ))))
+        .map(Into::into)
     );
     assert_eq!(
-        resolve_non_negative_length_percentage_or_calc(initial.padding.top, fs, None, &CTX),
-        ComputedLengthPercentageOrCalc::Px(0.0),
+        resolve_padding(&initial.padding.top, fs, None, &CTX),
+        ComputedLengthPercentageOrCalc::Px(0.0).into(),
     );
     assert_eq!(
         initial.text_indent,
@@ -2935,4 +2936,48 @@ fn lifting_comparison_background_sizes_keeps_absolute_leaves_and_branches() {
     };
     assert_eq!(expression.resolve(100.0), 15.0);
     assert_eq!(expression.resolve(1000.0), 30.0);
+}
+
+#[test]
+fn comparison_paddings_keep_percentages_and_fold_lengths() {
+    let padding = |source: &str, own_line_height: Option<ComputedLength>| {
+        let mut input = cssparser::ParserInput::new(source);
+        let specified =
+            crate::property::LengthMath::parse(&mut cssparser::Parser::new(&mut input)).unwrap();
+        resolve_padding(
+            &crate::property::PaddingValue::Math(specified),
+            ComputedLength(10.0),
+            own_line_height,
+            &CTX,
+        )
+    };
+    let ComputedPadding::Math(value) = padding("max(1em, 5%)", None) else {
+        panic!("a percentage branch waits for its basis")
+    };
+    assert_eq!(value.resolve(100.0), 10.0);
+    assert_eq!(value.resolve(1000.0), 50.0);
+    assert_eq!(ComputedPadding::Math(value.clone()).resolve(1000.0), 50.0);
+    // A negative winner clamps to zero once the basis is known.
+    let ComputedPadding::Math(value) = padding("min(-3px, 5%)", None) else {
+        panic!("a percentage branch waits for its basis")
+    };
+    assert_eq!(ComputedPadding::Math(value).resolve(100.0), 0.0);
+    // Without a percentage the comparison folds to its non-negative length.
+    assert_eq!(
+        padding("max(1em, 3px)", None),
+        ComputedLengthPercentageOrCalc::Px(10.0).into()
+    );
+    assert_eq!(
+        padding("min(-1em, -3px)", None),
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    // An `lh` leaf without a line height falls back to the initial zero.
+    assert_eq!(
+        padding("min(1lh, 5%)", None),
+        ComputedLengthPercentageOrCalc::Px(0.0).into()
+    );
+    assert_eq!(
+        padding("max(1lh, 3px)", Some(ComputedLength(20.0))),
+        ComputedLengthPercentageOrCalc::Px(20.0).into()
+    );
 }

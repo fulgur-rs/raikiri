@@ -1040,7 +1040,7 @@ pub struct ComputedValues {
     /// (containing-block width) is known only at the used-value layer (CSS
     /// Cascade 5 §4.5 <https://www.w3.org/TR/css-cascade-5/#used>); in Raikiri,
     /// this is delegated to Taffy.
-    pub padding: Sides<ComputedLengthPercentageOrCalc>,
+    pub padding: Sides<crate::resolve::ComputedPadding>,
     /// `margin`: four-sided box-model margin (top / right / bottom / left).
     /// **Not inherited**; initial: `0` on each side
     /// (`Sides::all(ComputedLengthPercentageOrAuto::Px(0.0))`).
@@ -2293,7 +2293,7 @@ impl ComputedValues {
             text_indent_hanging: false,
             text_indent_each_line: false,
             // CSS Box 3 §4.1: initial padding is 0 on all four sides.
-            padding: Sides::all(ComputedLengthPercentageOrCalc::Px(0.0)),
+            padding: Sides::all(ComputedLengthPercentageOrCalc::Px(0.0).into()),
             // CSS Box 3 §3.1: the physical margin-* properties initially have
             // value `0`, spread to all four sides by `Sides::all(0)`.
             margin: Sides::all(ComputedLengthPercentageOrAuto::Px(0.0)),
