@@ -9599,16 +9599,63 @@ fn starts_single_row(
 /// container's padding and border. Items on later lines break inside the
 /// container. A column flex container is left out: Chromium breaks there
 /// once before the container and again before the item.
-pub(super) fn starts_first_flex_line(
+fn starts_first_flex_line(
     document: &Document,
     cascade: &CascadeResult,
     body_id: usize,
     container: usize,
     item: usize,
 ) -> bool {
+    is_in_flow_flex_child_for_pagination(document, container, item)
+        && first_flex_line_items(document, cascade, body_id, container)
+            .is_some_and(|line| line.contains(&item))
+}
+
+/// The items on the first flex line of `container`, in `order`, when it is a
+/// row flex container whose lines run down the page (see
+/// [`is_paged_row_flex`]).
+fn first_flex_line_items(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    container: usize,
+) -> Option<Vec<usize>> {
+    is_paged_row_flex(document, cascade, container)
+        .then(|| {
+            paged_flex_lines(document, cascade, body_id, container)
+                .into_iter()
+                .next()
+        })
+        .flatten()
+}
+
+/// The flex lines of the row flex container `container`, each with its
+/// in-flow items in `order`: a container that does not wrap has one.
+fn paged_flex_lines(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    container: usize,
+) -> Vec<Vec<usize>> {
+    let items = document
+        .children_through_contents(container)
+        .into_iter()
+        .filter(|&id| is_in_flow_flex_child_for_pagination(document, container, id))
+        .collect();
+    if cascade.computed[container].flex_wrap == FlexWrapValue::NoWrap {
+        vec![items]
+    } else {
+        flex_lines(document, cascade, body_id, container, items)
+    }
+}
+
+/// Whether `container` is a horizontal row flex container, static or
+/// relatively positioned, whose lines follow one another down the page:
+/// `wrap-reverse` stacks them upwards.
+fn is_paged_row_flex(document: &Document, cascade: &CascadeResult, container: usize) -> bool {
     let node = &document.nodes[container];
     let computed = &cascade.computed[container];
-    if !(node.display() == DisplayValue::Flex
+    node.display() == DisplayValue::Flex
         && matches!(
             computed.flex_direction,
             FlexDirectionValue::Row | FlexDirectionValue::RowReverse
@@ -9619,25 +9666,6 @@ pub(super) fn starts_first_flex_line(
             PositionValue::Static | PositionValue::Relative
         )
         && !node.used_writing_mode.is_vertical()
-        && is_in_flow_flex_child_for_pagination(document, container, item))
-    {
-        return false;
-    }
-    let items: Vec<usize> = document
-        .children_through_contents(container)
-        .into_iter()
-        .filter(|&id| is_in_flow_flex_child_for_pagination(document, container, id))
-        .collect();
-    if computed.flex_wrap == FlexWrapValue::NoWrap {
-        return items.contains(&item);
-    }
-    let first = items
-        .iter()
-        .copied()
-        .min_by_key(|&id| cascade.computed[id].order);
-    first.is_some_and(|first| {
-        flex_line_of(document, cascade, body_id, container, items, item).contains(&first)
-    })
 }
 
 /// The block size of what a box that begins the blocks from its parent up to
@@ -20574,46 +20602,69 @@ fn flex_lines(
     lines
 }
 
-/// Whether `item` is the first item of a flex line after the first one in a
-/// multi-line row flex container, with a break forced after an item of the
-/// line before it or after a box inside one. That break falls before the
-/// line, and so before the border box of `item`, which starts the next page
-/// with its padding and border as a block after the break would (Chromium).
-pub(super) fn starts_flex_line_after_forced_break(
+/// The items of the multi-line row flex container `container` that start a
+/// flex line after a line that a forced break ends (see
+/// [`ends_with_forced_page_break`]). That break falls before the line, and
+/// so before the border box of such an item, which starts the next page with
+/// its padding and border as a block after the break does (Chromium).
+fn flex_lines_after_forced_breaks(
     document: &Document,
     cascade: &CascadeResult,
     body_id: usize,
-    item: usize,
-) -> bool {
-    let Some(container) = document.layout_parent_of(item) else {
-        return false;
-    };
-    let computed = &cascade.computed[container];
-    if !(document.nodes[container].display() == DisplayValue::Flex
-        && matches!(
-            computed.flex_direction,
-            FlexDirectionValue::Row | FlexDirectionValue::RowReverse
-        )
-        && computed.flex_wrap == FlexWrapValue::Wrap
-        && is_in_flow_flex_child_for_pagination(document, container, item))
+    container: usize,
+) -> Vec<usize> {
+    if !(is_paged_row_flex(document, cascade, container)
+        && cascade.computed[container].flex_wrap == FlexWrapValue::Wrap)
     {
-        return false;
+        return Vec::new();
     }
-    let items: Vec<usize> = document
-        .children_through_contents(container)
-        .into_iter()
-        .filter(|&id| is_in_flow_flex_child_for_pagination(document, container, id))
-        .collect();
-    let lines = flex_lines(document, cascade, body_id, container, items);
-    lines
-        .iter()
-        .position(|line| line.first() == Some(&item))
-        .filter(|&index| index > 0)
-        .is_some_and(|index| {
-            lines[index - 1]
+    paged_flex_lines(document, cascade, body_id, container)
+        .windows(2)
+        .filter(|pair| {
+            pair[0]
                 .iter()
-                .any(|&previous| !no_forced_break_inside_or_after(document, cascade, previous))
+                .any(|&item| ends_with_forced_page_break(document, cascade, body_id, item, 0))
         })
+        .filter_map(|pair| pair[1].first().copied())
+        .collect()
+}
+
+/// Whether a page break is forced after `id`, or after the box at its end: the
+/// last box in the flow of a block, or an item on the last line of a row flex
+/// container, whose break after itself is the break after the box around it
+/// (CSS Fragmentation 3 §4.1). A break forced after a box before the end splits
+/// the box instead.
+fn ends_with_forced_page_break(
+    document: &Document,
+    cascade: &CascadeResult,
+    body_id: usize,
+    id: usize,
+    depth: usize,
+) -> bool {
+    let ends_with = |child: usize| {
+        depth < 128 && ends_with_forced_page_break(document, cascade, body_id, child, depth + 1)
+    };
+    if forces_page_break(document, cascade, id, false) {
+        true
+    } else if is_paged_row_flex(document, cascade, id) {
+        paged_flex_lines(document, cascade, body_id, id)
+            .last()
+            .is_some_and(|line| line.iter().any(|&item| ends_with(item)))
+    } else {
+        matches!(
+            document.nodes[id].display(),
+            DisplayValue::Block
+                | DisplayValue::FlowRoot
+                | DisplayValue::ListItem
+                | DisplayValue::Contents
+        ) && !renders_edge_pseudo(cascade, id, false)
+            && page_edge_child(document, cascade, id, false, 0)
+                .ok()
+                .flatten()
+                .is_some_and(|child| {
+                    document.nodes[child].kind() == NodeKind::Element && ends_with(child)
+                })
+    }
 }
 
 /// Stretches the items of `row` that stretch to the height of their row or

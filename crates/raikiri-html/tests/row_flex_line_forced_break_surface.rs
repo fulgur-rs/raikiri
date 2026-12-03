@@ -175,3 +175,58 @@ fn a_break_forced_after_a_line_moves_the_first_item_of_the_next_line_whole() {
         assert_eq!(box_pages(&body), vec![1], "{body}");
     }
 }
+
+#[test]
+fn only_a_page_break_that_ends_a_line_falls_before_the_next() {
+    // A column break after an item is no page break, and a page break after
+    // a box in the middle of an item splits that item: the next line follows
+    // the rest of the item on the page the break opens.
+    let rows: [(String, &[(u32, char, i32)]); 2] = [
+        (
+            format!(
+                "<div style='break-after:page'>Q</div><div style='display:flex;flex-wrap:wrap'><div style='width:100%;break-after:column'>D</div><div id=c style='width:100%;{BORDER}'>H</div></div>"
+            ),
+            &[(0, 'Q', 5), (1, 'D', 5), (1, 'H', 45)],
+        ),
+        (
+            format!(
+                "<div style='display:flex;flex-wrap:wrap'><div style='width:100%'><div style='break-after:page'>D</div><div>E</div></div><div id=c style='width:100%;{BORDER}'>H</div></div>"
+            ),
+            &[(0, 'D', 5), (1, 'E', 5), (1, 'H', 45)],
+        ),
+    ];
+    for (body, expected) in rows {
+        assert_eq!(glyph_tops(&body), (expected.to_vec(), 2), "{body}");
+        assert_eq!(box_pages(&body), vec![1], "{body}");
+    }
+}
+
+#[test]
+fn an_item_in_a_box_with_no_box_of_its_own_and_a_container_margin_break_alike() {
+    // An item inside a `display: contents` element is an item of the line,
+    // and the margin above the container goes with it to the next page, as
+    // for a break before the first item.
+    let rows: [(String, &[(u32, char, i32)]); 3] = [
+        (
+            format!(
+                "<div>A</div><div style='display:flex;{BORDER}'><div style='width:40px'>D</div><span style='display:contents'><div style='break-before:page'>E</div></span></div>"
+            ),
+            &[(0, 'A', 5), (1, 'D', 15), (1, 'E', 15)],
+        ),
+        (
+            format!(
+                "<div>A</div><div style='display:flex;margin-top:20px;{BORDER}'><div style='width:40px'>D</div><div style='break-before:page'>E</div></div>"
+            ),
+            &[(0, 'A', 5), (1, 'D', 35), (1, 'E', 35)],
+        ),
+        (
+            format!(
+                "<div>A</div><div style='display:flex;margin-top:20px;{BORDER}'><div style='width:40px;break-before:page'>D</div><div>E</div></div>"
+            ),
+            &[(0, 'A', 5), (1, 'D', 35), (1, 'E', 35)],
+        ),
+    ];
+    for (body, expected) in rows {
+        assert_eq!(glyph_tops(&body), (expected.to_vec(), 2), "{body}");
+    }
+}

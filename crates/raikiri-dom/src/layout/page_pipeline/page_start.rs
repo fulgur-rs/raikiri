@@ -99,20 +99,29 @@ impl ChildPositions {
         node_id: usize,
     ) -> Option<usize> {
         let mut parent = node_id;
-        while let Some(child) = self.first_forced_child(document, cascade, parent) {
-            if super::forces_page_break(document, cascade, child, true) {
+        for _ in 0..128 {
+            let first = self.first_forced_child(document, cascade, parent)?;
+            // Every item on the first line of a row flex container begins it
+            // (see `starts_first_flex_line`).
+            let line = super::first_flex_line_items(document, cascade, body_id, parent)
+                .unwrap_or_else(|| vec![first]);
+            if let Some(&child) = line
+                .iter()
+                .find(|&&child| super::forces_page_break(document, cascade, child, true))
+            {
                 return self
                     .forced_holder(document, cascade, body_id, child)
                     .filter(|&(holder, _)| holder == node_id)
                     .map(|_| child);
             }
-            if document.nodes[child].kind() != NodeKind::Element
-                || !(is_plain_block_box(document, child)
-                    || document.nodes[child].display() == DisplayValue::Contents)
+            if document.nodes[first].kind() != NodeKind::Element
+                || !(is_plain_block_box(document, first)
+                    || document.nodes[first].display() == DisplayValue::Contents
+                    || super::is_paged_row_flex(document, cascade, first))
             {
                 return None;
             }
-            parent = child;
+            parent = first;
         }
         None
     }
@@ -458,6 +467,9 @@ fn begins_page_with_positions(
     mut child_position: impl FnMut(usize, usize) -> Option<usize>,
 ) -> bool {
     let mut child = node_id;
+    // The nearest box at or below `child`: a `display: contents` element has
+    // no box of its own.
+    let mut box_child = node_id;
     !has_unusual_coordinates(document, node_id)
         && document
             .layout_ancestors(node_id)
@@ -465,9 +477,12 @@ fn begins_page_with_positions(
                 // The items of the first line of a row flex container lie
                 // beside one another: none of them is before another, and
                 // the line begins the container.
-                if through_first_lines
-                    && super::starts_first_flex_line(document, cascade, body_id, parent, child)
-                {
+                let first_line = through_first_lines
+                    && super::starts_first_flex_line(document, cascade, body_id, parent, box_child);
+                if document.nodes[parent].display() != DisplayValue::Contents {
+                    box_child = parent;
+                }
+                if first_line {
                     child = parent;
                     return None;
                 }
