@@ -264,11 +264,6 @@ pub struct MeasuredTableCell {
 }
 
 impl MeasuredTableCell {
-    /// Measured advance of the single-line glyph run, in CSS pixels.
-    pub fn advance(&self) -> f32 {
-        self.advance
-    }
-
     /// Maximum size of an encoded record, in bytes.
     pub const MAX_RECORD_BYTES: usize = MAX_RECORD;
 

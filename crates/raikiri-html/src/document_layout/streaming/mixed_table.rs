@@ -58,72 +58,39 @@ pub(super) fn stage(
                 .map_err(ParseError::Io)?
             {
                 let (lo, hi) = range.into_inner();
-                if let Some((start, end)) = groups.last_mut()
-                    && lo - *end <= 6 * middle
-                {
-                    *end = hi;
-                    if hi - *start > window_size {
-                        return Ok(None);
-                    }
-                } else if groups.len() < window_size {
-                    groups.push((lo, hi));
-                } else {
+                if !record_group(&mut groups, lo, hi, 6 * middle, window_size) {
                     return Ok(None);
                 }
             }
         }
-        if groups.is_empty() || middle == 0 {
+        let Some(span) = template_span(&groups, total, middle, window_size) else {
             return Ok(None);
-        }
-
-        // A wrapping row anywhere in the initial sample can change its middle
-        // pages. Take the template from a full measured span of fitting rows.
-        let template_rows = (4 * middle + 1).min(window_size);
-        let mut template_start = 0;
-        for &(start, end) in &groups {
-            if start - template_start >= template_rows {
-                break;
-            }
-            template_start = end + 1;
-        }
-        if total - template_start < template_rows {
-            return Ok(None);
-        }
+        };
         let alternate;
-        let template = if template_start == 0 && ending_sample(sample, total).is_some() {
+        let template = if span.start == 0 && ending_sample(sample, total).is_some() {
             sample
         } else {
-            alternate = render(
-                windows
-                    .document(template_start..template_start + template_rows)
-                    .map_err(ParseError::Io)?,
-            )?
-            .1;
+            alternate = render(windows.document(span).map_err(ParseError::Io)?)?.1;
             &alternate
         };
-        if template.pages().len() < 3 {
+        let Some((_, first, _, _)) = ending_sample(template, total) else {
             return Ok(None);
-        }
+        };
         let middle = body_rows(template.page_at(1));
-        let first = body_rows(template.page_at(0));
-        if middle == 0 {
-            return Ok(None);
-        }
         let mut emitted = 0u32;
         let mut range_start = 0;
         let mut range_ordinal = 0;
         let group_count = groups.len();
         for (group_index, (first_exception, last_exception)) in groups.into_iter().enumerate() {
             let first_rows = if group_index == 0 { first } else { middle };
-            let cut = if first_exception > range_start + first_rows + 2 * middle {
-                range_start
-                    + first_rows
-                    + ((first_exception - range_start - first_rows) / middle
-                        - usize::from(group_count <= 2))
-                        * middle
-            } else if group_index == 0 {
-                0
-            } else {
+            let Some(cut) = prefix_end(
+                group_index,
+                group_count,
+                range_start,
+                first_exception,
+                first_rows,
+                middle,
+            ) else {
                 return Ok(None);
             };
             let guard = cut.saturating_sub(middle);
@@ -154,22 +121,25 @@ pub(super) fn stage(
                     .fragments()
                     .filter_map(|f| nodes.binary_search(&(f.node().0 as usize)).ok())
             };
-            if complete <= skip {
-                return Ok(None);
-            }
             let next = if end == total {
                 total
             } else {
-                guard + positions(complete).min().unwrap_or(0)
+                guard
+                    + central
+                        .pages()
+                        .len()
+                        .checked_sub(1)
+                        .and_then(|last| positions(last).min())
+                        .unwrap_or(0)
             };
-            if !(next > last_exception
+            if !(complete > skip
+                && next > last_exception
                 && positions(skip).min().is_some_and(|n| guard + n == cut)
                 && positions(complete - 1)
                     .max()
                     .is_some_and(|n| guard + n + 1 == next)
                 && (skip == 0 || positions(0).max().is_some_and(|n| guard + n + 1 == cut))
-                && ending_sample(template, total).is_some()
-                && body_rows(template.page_at(1)) == middle
+                && template.pages().all(|p| p.margin_boxes().is_empty())
                 && central.pages().all(|p| p.margin_boxes().is_empty())
                 && emitted as usize + prefix_pages + complete - skip
                     + if group_index + 1 == group_count {
@@ -182,17 +152,12 @@ pub(super) fn stage(
                 return Ok(None);
             }
 
-            if !template.pages().all(|p| p.margin_boxes().is_empty()) {
-                return Ok(None);
-            }
             let suffix_pages = (total - next).div_ceil(middle);
             let final_group = group_index + 1 == group_count;
             let ending = if final_group && next < total {
                 let last = (total - next - 1) % middle + 1;
-                let normal_first = body_rows(template.page_at(0));
-                let Some(start) = total.checked_sub(last + normal_first) else {
-                    return Ok(None);
-                };
+                let normal_first = first;
+                let start = total.saturating_sub(last + normal_first);
                 let ending = render(windows.document(start..total).map_err(ParseError::Io)?)?.1;
                 (ending.pages().len() == 2
                     && body_rows(ending.page_at(0)) == normal_first
@@ -286,3 +251,67 @@ pub(super) fn stage(
     }
     result
 }
+
+fn record_group(
+    groups: &mut Vec<(usize, usize)>,
+    lo: usize,
+    hi: usize,
+    gap: usize,
+    budget: usize,
+) -> bool {
+    if let Some((start, end)) = groups.last_mut()
+        && lo - *end <= gap
+    {
+        *end = hi;
+        return hi - *start <= budget;
+    }
+    if groups.len() == budget {
+        return false;
+    }
+    groups.push((lo, hi));
+    true
+}
+
+// Find a full measured span of fitting rows, so wrapping elsewhere in the
+// initial sample cannot change the template's middle pages.
+fn template_span(
+    groups: &[(usize, usize)],
+    total: usize,
+    middle: usize,
+    window_size: usize,
+) -> Option<std::ops::Range<usize>> {
+    if groups.is_empty() || middle == 0 {
+        return None;
+    }
+    let rows = (4 * middle + 1).min(window_size);
+    let mut start = 0;
+    for &(first, last) in groups {
+        if first - start >= rows {
+            break;
+        }
+        start = last + 1;
+    }
+    (total - start >= rows).then_some(start..start + rows)
+}
+
+fn prefix_end(
+    group_index: usize,
+    group_count: usize,
+    start: usize,
+    exception: usize,
+    first: usize,
+    middle: usize,
+) -> Option<usize> {
+    if exception > start + first + 2 * middle {
+        Some(
+            start
+                + first
+                + ((exception - start - first) / middle - usize::from(group_count <= 2)) * middle,
+        )
+    } else {
+        (group_index == 0).then_some(0)
+    }
+}
+
+#[cfg(test)]
+mod tests;

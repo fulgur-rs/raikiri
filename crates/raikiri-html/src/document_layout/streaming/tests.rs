@@ -32,6 +32,10 @@ struct Record {
     inspect_sample: bool,
     mixed_ranges: Vec<(bool, bool, usize)>,
     accept_ranges: bool,
+    abort_on_range_request: Option<AbortController>,
+    abort_after_range: Option<AbortController>,
+    decline_prefix: bool,
+    wrong_range_count: Option<bool>,
     abort_before_sample: Option<AbortController>,
     complete_sample_count: Option<u32>,
     sample_rows: usize,
@@ -98,6 +102,9 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample_ranges(&self) -> bool {
+        if let Some(controller) = &self.abort_on_range_request {
+            controller.abort();
+        }
         self.accept_ranges
     }
 
@@ -115,6 +122,9 @@ impl PageSink for &mut Record {
             let count = rows.row_count();
             self.mixed_ranges
                 .push((rows.starts_table(), rows.ends_table(), count));
+            if rows.starts_table() && self.decline_prefix {
+                return Ok(None);
+            }
             if rows.ends_table() && self.fail_on_page.is_some() {
                 return Err(std::io::Error::other("range failed"));
             }
@@ -130,7 +140,12 @@ impl PageSink for &mut Record {
                 count.div_ceil(middle)
             };
             self.staged.extend((0..pages).map(|i| i as u32));
-            return Ok(Some(pages as u32));
+            if let Some(controller) = &self.abort_after_range {
+                controller.abort();
+            }
+            return Ok(Some(
+                pages as u32 + u32::from(self.wrong_range_count == Some(rows.ends_table())),
+            ));
         }
         assert!(
             Shared::default()
@@ -2617,13 +2632,15 @@ fn a_shorter_ending_window_declines_the_sample_before_staging() {
     assert_eq!(summary.page_count as usize, sink.pages.len());
 }
 
-#[test]
-fn mixed_ranges_roll_back_when_the_final_range_fails() {
-    let rows: String = (0..3000)
+fn mixed_range_fixture(
+    count: usize,
+    wrapped: impl Fn(usize) -> bool,
+) -> (String, RenderResources<'static>) {
+    let rows: String = (0..count)
         .map(|i| {
             format!(
                 "<tr><td>{i}</td><td>{}</td><td>{i}</td></tr>",
-                if matches!(i, 450 | 1600 | 2400) {
+                if wrapped(i) {
                     "word ".repeat(150)
                 } else {
                     format!("row {i}")
@@ -2642,7 +2659,12 @@ fn mixed_ranges_roll_back_when_the_final_range_fails() {
         )
         .build()
         .unwrap();
-    let resources = RenderResources::new().fonts(fonts);
+    (html, RenderResources::new().fonts(fonts))
+}
+#[test]
+fn mixed_ranges_roll_back_when_the_final_range_fails() {
+    let (html, resources) = mixed_range_fixture(3000, |i| matches!(i, 450 | 1600 | 2400));
+
     for fail in [false, true] {
         let mut sink = Record {
             inspect_sample: true,
@@ -2680,6 +2702,134 @@ fn mixed_ranges_roll_back_when_the_final_range_fails() {
             assert_eq!(
                 completed(result.unwrap()).page_count as usize,
                 sink.staged.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn boundary_rows_and_declined_sample_ranges_preserve_delivery() {
+    assert!(!Shared::default().wants_table_sample_ranges());
+    for (positions, expected) in [
+        (vec![0], vec![(false, true)]),
+        (vec![1099], vec![(true, false)]),
+        (vec![200, 800], vec![(false, false), (false, true)]),
+    ] {
+        let (html, resources) = mixed_range_fixture(1100, |i| positions.contains(&i));
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        stream.feed(html.as_bytes()).unwrap();
+        let summary = completed(stream.finish().unwrap());
+        assert_eq!(
+            sink.mixed_ranges
+                .iter()
+                .map(|r| (r.0, r.1))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(summary.page_count as usize, sink.staged.len());
+    }
+    let (html, resources) = mixed_range_fixture(1200, |i| i == 650);
+    for (decline, wrong, stage_before) in [
+        (true, None, Some(u32::MAX)),
+        (false, Some(false), Some(u32::MAX)),
+        (false, Some(true), Some(u32::MAX)),
+        (false, None, None),
+    ] {
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            decline_prefix: decline,
+            wrong_range_count: wrong,
+            glyph_budget: 32 << 20,
+            stage_before,
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        stream.feed(html.as_bytes()).unwrap();
+        let summary = completed(stream.finish().unwrap());
+        assert!(!sink.mixed_ranges.is_empty());
+        assert_eq!(
+            summary.page_count as usize,
+            sink.pages.len() + sink.staged.len()
+        );
+    }
+}
+
+#[test]
+fn mixed_ranges_cancel_before_scan_and_after_staging_the_prefix() {
+    let (html, resources) = mixed_range_fixture(1200, |i| i == 650);
+    for at_request in [true, false] {
+        let controller = AbortController::new();
+        let config = LayoutConfig::builder()
+            .signal(Some(controller.signal.clone()))
+            .build();
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            ..Default::default()
+        };
+        if at_request {
+            sink.abort_on_range_request = Some(controller);
+        } else {
+            sink.abort_after_range = Some(controller);
+        }
+        let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
+        stream.feed(html.as_bytes()).unwrap();
+        assert!(matches!(stream.finish().unwrap(), StreamStatus::Aborted));
+        assert_eq!(sink.mixed_ranges.is_empty(), at_request);
+        assert!(sink.staged.is_empty());
+        assert!(!sink.finished);
+    }
+}
+
+#[test]
+fn densely_wrapping_rows_and_page_limits_decline_range_staging() {
+    for (count, gap, limit) in [(1100, 100, None), (650, 160, None), (1200, 650, Some(10))] {
+        let (html, resources) = mixed_range_fixture(count, |i| i % gap == 50);
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = limit;
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
+        stream.feed(html.as_bytes()).unwrap();
+        let result = stream.finish();
+        assert!(sink.mixed_ranges.is_empty());
+        if limit.is_some() {
+            assert!(matches!(
+                result,
+                Err(RenderError::LimitExceeded {
+                    kind: LimitKind::Pages,
+                    ..
+                })
+            ));
+        } else {
+            assert_eq!(
+                completed(result.unwrap()).page_count as usize,
+                sink.staged.len() + sink.pages.len()
             );
         }
     }
