@@ -2619,11 +2619,11 @@ fn a_shorter_ending_window_declines_the_sample_before_staging() {
 
 #[test]
 fn mixed_ranges_roll_back_when_the_final_range_fails() {
-    let rows: String = (0..2200)
+    let rows: String = (0..3000)
         .map(|i| {
             format!(
                 "<tr><td>{i}</td><td>{}</td><td>{i}</td></tr>",
-                if matches!(i, 800 | 1600) {
+                if matches!(i, 450 | 1600 | 2400) {
                     "word ".repeat(150)
                 } else {
                     format!("row {i}")
@@ -2664,7 +2664,12 @@ fn mixed_ranges_roll_back_when_the_final_range_fails() {
         let result = stream.finish();
         assert!(matches!(
             sink.mixed_ranges.as_slice(),
-            [(true, false, _), (false, false, _), (false, true, _)]
+            [
+                (true, false, _),
+                (false, false, _),
+                (false, false, _),
+                (false, true, _)
+            ]
         ));
         assert!(sink.offered_table_pages > 0);
         if fail {

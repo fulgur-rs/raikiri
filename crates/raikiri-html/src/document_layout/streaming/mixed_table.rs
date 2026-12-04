@@ -29,10 +29,10 @@ pub(super) fn stage(
     let result = (|| {
         let total = windows.len();
         let middle = body_rows(sample.page_at(1));
-        let first = body_rows(sample.page_at(0));
         let mut ordinal = 0;
         // Each gap must cover replay, lookahead and at least one reusable page.
-        // Bound speculative work for tables with many scattered wrapping rows.
+        // Keep at most one pair of row offsets per row of the window budget.
+        // Document layouts are rendered sequentially and released between groups.
         let mut groups: Vec<(usize, usize)> = Vec::new();
         let page = sample.page_at(1);
         let dom = page.dom();
@@ -65,7 +65,7 @@ pub(super) fn stage(
                     if hi - *start > window_size {
                         return Ok(None);
                     }
-                } else if groups.len() < 2 {
+                } else if groups.len() < window_size {
                     groups.push((lo, hi));
                 } else {
                     return Ok(None);
@@ -76,20 +76,39 @@ pub(super) fn stage(
             return Ok(None);
         }
 
-        let starts_near_head = groups[0].0 <= first + 2 * middle;
-        let tail_clear = total - groups.last().unwrap().1 > window_size;
-        let template_tail;
-        let template = if starts_near_head && tail_clear {
-            template_tail = render(
+        // A wrapping row anywhere in the initial sample can change its middle
+        // pages. Take the template from a full measured span of fitting rows.
+        let template_rows = (4 * middle + 1).min(window_size);
+        let mut template_start = 0;
+        for &(start, end) in &groups {
+            if start - template_start >= template_rows {
+                break;
+            }
+            template_start = end + 1;
+        }
+        if total - template_start < template_rows {
+            return Ok(None);
+        }
+        let alternate;
+        let template = if template_start == 0 && ending_sample(sample, total).is_some() {
+            sample
+        } else {
+            alternate = render(
                 windows
-                    .document(total - window_size..total)
+                    .document(template_start..template_start + template_rows)
                     .map_err(ParseError::Io)?,
             )?
             .1;
-            &template_tail
-        } else {
-            sample
+            &alternate
         };
+        if template.pages().len() < 3 {
+            return Ok(None);
+        }
+        let middle = body_rows(template.page_at(1));
+        let first = body_rows(template.page_at(0));
+        if middle == 0 {
+            return Ok(None);
+        }
         let mut emitted = 0u32;
         let mut range_start = 0;
         let mut range_ordinal = 0;
@@ -99,7 +118,9 @@ pub(super) fn stage(
             let cut = if first_exception > range_start + first_rows + 2 * middle {
                 range_start
                     + first_rows
-                    + ((first_exception - range_start - first_rows) / middle - 1) * middle
+                    + ((first_exception - range_start - first_rows) / middle
+                        - usize::from(group_count <= 2))
+                        * middle
             } else if group_index == 0 {
                 0
             } else {
@@ -107,7 +128,9 @@ pub(super) fn stage(
             };
             let guard = cut.saturating_sub(middle);
             let end = last_exception
-                .saturating_add(if group_count > 1 {
+                .saturating_add(if group_count > 2 {
+                    middle + 1
+                } else if group_count > 1 {
                     2 * middle
                 } else {
                     4 * middle
