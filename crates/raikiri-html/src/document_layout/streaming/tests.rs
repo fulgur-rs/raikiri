@@ -30,6 +30,8 @@ struct Record {
     expected_document: Option<crate::HtmlDocument>,
     offered_table_pages: usize,
     inspect_sample: bool,
+    mixed_ranges: Vec<(bool, bool, usize)>,
+    accept_ranges: bool,
     abort_before_sample: Option<AbortController>,
     complete_sample_count: Option<u32>,
     sample_rows: usize,
@@ -95,6 +97,10 @@ impl PageSink for &mut Record {
         self.inspect_sample
     }
 
+    fn wants_table_sample_ranges(&self) -> bool {
+        self.accept_ranges
+    }
+
     fn table_glyph_record_budget(&self) -> u64 {
         self.glyph_budget
     }
@@ -105,6 +111,27 @@ impl PageSink for &mut Record {
         ending: &DocumentLayout,
         rows: &mut TableTextRows<'_>,
     ) -> std::io::Result<Option<u32>> {
+        if self.accept_ranges {
+            let count = rows.row_count();
+            self.mixed_ranges
+                .push((rows.starts_table(), rows.ends_table(), count));
+            if !rows.starts_table() && self.fail_on_page.is_some() {
+                return Err(std::io::Error::other("range failed"));
+            }
+            let mut read = 0;
+            while read < count {
+                read += rows.read_batch()?.len();
+            }
+            assert_eq!(read, count);
+            let middle = body_rows(sample.page_at(1));
+            let pages = if rows.starts_table() {
+                1 + (count - body_rows(sample.page_at(0))).div_ceil(middle)
+            } else {
+                count.div_ceil(middle)
+            };
+            self.staged.extend((0..pages).map(|i| i as u32));
+            return Ok(Some(pages as u32));
+        }
         assert!(
             Shared::default()
                 .stage_table_sample(sample, ending, rows)?
@@ -2588,4 +2615,67 @@ fn a_shorter_ending_window_declines_the_sample_before_staging() {
     assert_eq!(sink.discarded, 0);
     assert_eq!(sink.pages, batch_pages(&html));
     assert_eq!(summary.page_count as usize, sink.pages.len());
+}
+
+#[test]
+fn mixed_ranges_roll_back_when_the_final_range_fails() {
+    let rows: String = (0..1400)
+        .map(|i| {
+            format!(
+                "<tr><td>{i}</td><td>{}</td><td>{i}</td></tr>",
+                if i == 800 {
+                    "word ".repeat(150)
+                } else {
+                    format!("row {i}")
+                }
+            )
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>body{{font-family:Ahem;font-size:10px}}table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid;padding:2px}}</style><!--{}--><table><thead><tr><th>X</th><th>X</th><th>X</th></tr></thead><tbody>{rows}</tbody></table>",
+        " ".repeat(55000)
+    );
+    let fonts = crate::FontCollectionBuilder::new()
+        .font_bytes(
+            "Ahem",
+            include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf").as_slice(),
+        )
+        .build()
+        .unwrap();
+    let resources = RenderResources::new().fonts(fonts);
+    for fail in [false, true] {
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            fail_on_page: fail.then_some(u32::MAX),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let result = stream.finish();
+        assert!(matches!(
+            sink.mixed_ranges.as_slice(),
+            [(true, false, _), (false, true, _)]
+        ));
+        assert!(sink.offered_table_pages > 0);
+        if fail {
+            assert!(matches!(result, Err(RenderError::Io(_))));
+            assert!(sink.staged.is_empty());
+            assert!(sink.discarded > 0);
+        } else {
+            assert_eq!(
+                completed(result.unwrap()).page_count as usize,
+                sink.staged.len()
+            );
+        }
+    }
 }
