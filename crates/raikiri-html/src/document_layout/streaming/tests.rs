@@ -115,7 +115,7 @@ impl PageSink for &mut Record {
             let count = rows.row_count();
             self.mixed_ranges
                 .push((rows.starts_table(), rows.ends_table(), count));
-            if !rows.starts_table() && self.fail_on_page.is_some() {
+            if rows.ends_table() && self.fail_on_page.is_some() {
                 return Err(std::io::Error::other("range failed"));
             }
             let mut read = 0;
@@ -2619,11 +2619,11 @@ fn a_shorter_ending_window_declines_the_sample_before_staging() {
 
 #[test]
 fn mixed_ranges_roll_back_when_the_final_range_fails() {
-    let rows: String = (0..1400)
+    let rows: String = (0..2200)
         .map(|i| {
             format!(
                 "<tr><td>{i}</td><td>{}</td><td>{i}</td></tr>",
-                if i == 800 {
+                if matches!(i, 800 | 1600) {
                     "word ".repeat(150)
                 } else {
                     format!("row {i}")
@@ -2664,7 +2664,7 @@ fn mixed_ranges_roll_back_when_the_final_range_fails() {
         let result = stream.finish();
         assert!(matches!(
             sink.mixed_ranges.as_slice(),
-            [(true, false, _), (false, true, _)]
+            [(true, false, _), (false, false, _), (false, true, _)]
         ));
         assert!(sink.offered_table_pages > 0);
         if fail {
