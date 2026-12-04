@@ -734,9 +734,19 @@ impl TableWindows {
             if index + 1 == complete {
                 guard = before;
             }
+            let mut first_fragment = true;
             for fragment in page.fragments() {
                 let id = fragment.node().0 as usize;
                 if let Ok(position) = rows.binary_search(&id) {
+                    // A row can continue onto the next page within this window.
+                    // Keep the replay page and both overlap boundaries unsplit.
+                    let interior = index > skip && index + 1 < complete;
+                    if std::mem::take(&mut first_fragment)
+                        && interior
+                        && position.checked_add(1) == Some(next)
+                    {
+                        continue;
+                    }
                     if position != next {
                         return None;
                     }
