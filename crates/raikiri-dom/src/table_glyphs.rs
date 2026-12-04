@@ -195,7 +195,7 @@ fn valid_advance(advance: f32) -> bool {
     advance.is_finite() && advance >= 0.0
 }
 
-fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
+fn validated_advance(record: &[u8], text: &str, mut visit: impl FnMut(Glyph)) -> Option<f32> {
     let glyph_start = HEADER + text.len();
     if record.len() != record_len(text)
         || record[28] as usize != text.len()
@@ -205,7 +205,6 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
     }
     let word = |i| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
     let metric = |i| f32::from_bits(word(i));
-    let mut glyphs = Vec::with_capacity((record.len() - glyph_start) / GLYPH_BYTES);
     let mut pen = 0.;
     for (i, (start, ch)) in text.char_indices().enumerate() {
         let offset = glyph_start + i * GLYPH_BYTES;
@@ -213,7 +212,7 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
         if !valid_advance(advance) {
             return None;
         }
-        glyphs.push(Glyph {
+        visit(Glyph {
             id: word(offset),
             advance,
             x_offset: 0.,
@@ -226,6 +225,14 @@ fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
     if !advance.is_finite() || pen != advance {
         return None;
     }
+    Some(advance)
+}
+
+fn decode(record: &[u8], text: &str) -> Option<MeasuredTableCell> {
+    let mut glyphs = Vec::with_capacity(text.chars().count());
+    let advance = validated_advance(record, text, |glyph| glyphs.push(glyph))?;
+    let word = |i| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
+    let metric = |i| f32::from_bits(word(i));
     Some(MeasuredTableCell {
         text: text.into(),
         face: FontId::from_blob_index(u64::from_le_bytes(record[..8].try_into().unwrap()), word(8)),
@@ -268,6 +275,21 @@ impl MeasuredTableCell {
     /// Decode a record for the given cell text. For eligible text, the callback
     /// receives the exact record-sized buffer and returns whether it filled it.
     pub fn from_record(text: &str, read: impl FnOnce(&mut [u8]) -> bool) -> Option<Self> {
+        Self::read_record(text, read, decode)
+    }
+
+    /// Read the validated single-line advance without allocating text or glyphs.
+    pub fn advance_from_record(text: &str, read: impl FnOnce(&mut [u8]) -> bool) -> Option<f32> {
+        Self::read_record(text, read, |record, text| {
+            validated_advance(record, text, |_| {})
+        })
+    }
+
+    fn read_record<T>(
+        text: &str,
+        read: impl FnOnce(&mut [u8]) -> bool,
+        decode: impl FnOnce(&[u8], &str) -> Option<T>,
+    ) -> Option<T> {
         if !eligible_text(text) {
             return None;
         }

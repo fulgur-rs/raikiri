@@ -499,6 +499,44 @@ impl TableWindows {
         Ok(rows)
     }
 
+    pub(crate) fn rows_exceeding_widths(
+        &mut self,
+        range: Range<usize>,
+        widths: &[f32],
+        ordinal: &mut usize,
+    ) -> io::Result<Option<std::ops::RangeInclusive<usize>>> {
+        let mut exceptions = None;
+        let mut row = range.start;
+        self.rows.visit_rows(range, |_, mut stored| {
+            let mut fits = true;
+            let mut count = 0;
+            while let Some(cell) = stored.next_cell()? {
+                if fits {
+                    fits = widths.get(count).is_some_and(|width| {
+                        self.glyphs
+                            .as_mut()
+                            .and_then(|store| {
+                                raikiri_dom::MeasuredTableCell::advance_from_record(
+                                    cell.text,
+                                    |bytes| store.read(*ordinal, bytes),
+                                )
+                            })
+                            .is_some_and(|advance| advance <= *width)
+                    });
+                }
+                count += 1;
+                *ordinal += 1;
+            }
+            if !fits || count != widths.len() {
+                let first = *exceptions.get_or_insert(row..=row).start();
+                exceptions = Some(first..=row);
+            }
+            row += 1;
+            Ok(())
+        })?;
+        Ok(exceptions)
+    }
+
     pub(crate) fn measured_cell(
         &mut self,
         cell: &crate::TableTextCell,

@@ -51,21 +51,14 @@ pub(super) fn stage(
             if signal.is_some_and(|s| s.is_aborted()) {
                 return Ok(None);
             }
-            let batch = windows
-                .read_text_rows(start..(start + 128).min(total), &mut ordinal)
-                .map_err(ParseError::Io)?;
-            for (j, row) in batch.iter().enumerate() {
-                if row.len() != widths.len()
-                    || row
-                        .iter()
-                        .zip(&widths)
-                        .any(|(c, w)| windows.measured_cell(c).is_none_or(|m| m.advance() > *w))
-                {
-                    let first_exception = *exception.get_or_insert(start + j);
-                    last_exception = start + j;
-                    if last_exception - first_exception > window_size {
-                        return Ok(None);
-                    }
+            if let Some(range) = windows
+                .rows_exceeding_widths(start..(start + 128).min(total), &widths, &mut ordinal)
+                .map_err(ParseError::Io)?
+            {
+                let first = *exception.get_or_insert(*range.start());
+                last_exception = *range.end();
+                if last_exception - first > window_size {
+                    return Ok(None);
                 }
             }
         }
@@ -179,7 +172,6 @@ pub(super) fn stage(
             return Ok(None);
         }
 
-        let mut ordinal = rows.next_cell;
         for j in skip..complete {
             if signal.is_some_and(|s| s.is_aborted()) {
                 return Ok(None);
@@ -194,16 +186,14 @@ pub(super) fn stage(
         }
 
         let suffix = if let Some(ending) = ending {
-            for start in (cut..next).step_by(128) {
-                windows
-                    .read_text_rows(start..(start + 128).min(next), &mut ordinal)
-                    .map_err(ParseError::Io)?;
-            }
+            // The scan verified the column count for every row after the final
+            // exception. Their cell ordinals form a suffix of the scanned cells.
+            let suffix_ordinal = ordinal - (total - next) * widths.len();
             let mut rows = TableTextRows {
                 windows,
                 signal,
                 next,
-                next_cell: ordinal,
+                next_cell: suffix_ordinal,
                 start: next,
                 end: total,
             };
