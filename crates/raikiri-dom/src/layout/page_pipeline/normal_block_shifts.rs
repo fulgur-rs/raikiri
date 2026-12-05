@@ -1,6 +1,7 @@
 //! Deferred local translations and content extents during block pagination.
 
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BinaryHeap;
 
 #[cfg(test)]
 thread_local! {
@@ -248,11 +249,11 @@ impl Parent {
 /// Phase-local indexes; layout keys need not be dense source-node indices.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NormalBlockShifts {
-    parents: HashMap<usize, Parent>,
-    positions: HashMap<usize, (usize, usize)>,
-    dirty: HashSet<usize>,
+    parents: FxHashMap<usize, Parent>,
+    positions: FxHashMap<usize, (usize, usize)>,
+    dirty: FxHashSet<usize>,
     dirty_order: BinaryHeap<(usize, usize)>,
-    depths: HashMap<usize, usize>,
+    depths: Vec<usize>,
     maximum_input: f64,
     absolute_deltas: f64,
     quantum_exponent: Option<i32>,
@@ -346,7 +347,7 @@ impl NormalBlockShifts {
     pub(crate) fn mark_dirty(&mut self, node: usize) {
         if self.dirty.insert(node) {
             self.dirty_order
-                .push((self.depths.get(&node).copied().unwrap_or(0), node));
+                .push((self.depths.get(node).copied().unwrap_or(0), node));
         }
     }
 
@@ -390,6 +391,9 @@ impl NormalBlockShifts {
     }
 
     pub(crate) fn local_y(&self, node: usize, raw: f32) -> f32 {
+        if self.absolute_deltas == 0.0 {
+            return raw;
+        }
         let Some(&(parent, index)) = self.positions.get(&node) else {
             return raw;
         };
@@ -486,6 +490,9 @@ impl crate::Document {
         let Some(state) = self.normal_block_shifts.take() else {
             return;
         };
+        if state.absolute_deltas == 0.0 {
+            return;
+        }
         for &node in state.positions.keys() {
             let delta = state.pending(node);
             if delta != 0.0 {
@@ -512,7 +519,7 @@ pub(super) fn begin(document: &mut LayoutSession<'_>, cascade: &CascadeResult, b
     }
     debug_assert!(document.normal_block_shifts.is_none());
     let mut arithmetic = NormalBlockShifts::default();
-    let mut depths = HashMap::new();
+    let mut depths = vec![usize::MAX; document.nodes.len()];
     let mut pending: Vec<_> = document
         .nodes
         .iter()
@@ -521,7 +528,7 @@ pub(super) fn begin(document: &mut LayoutSession<'_>, cascade: &CascadeResult, b
         .map(|(id, _)| (id, 0))
         .collect();
     while let Some((node, depth)) = pending.pop() {
-        if depths.insert(node, depth).is_some() {
+        if std::mem::replace(&mut depths[node], depth) != usize::MAX {
             continue; // cov:ignore: defensive duplicate-node guard for the source-tree invariant.
         }
         let layout = &document.nodes[node].layout;
@@ -540,7 +547,7 @@ pub(super) fn begin(document: &mut LayoutSession<'_>, cascade: &CascadeResult, b
         .iter()
         .enumerate()
         .filter(|(id, _)| super::moves_later_siblings(document, *id))
-        .map(|(id, _)| (depths[&id], id))
+        .map(|(id, _)| (depths[id], id))
         .collect();
     parents.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
     arithmetic.depths = depths;
@@ -694,7 +701,7 @@ pub(super) fn refresh(
     let Some(state) = document.normal_block_shifts.as_ref() else {
         return;
     };
-    let depth = state.depths.get(&parent).copied().unwrap_or(0);
+    let depth = state.depths.get(parent).copied().unwrap_or(0);
     while let Some(node) = document
         .normal_block_shifts
         .as_mut()

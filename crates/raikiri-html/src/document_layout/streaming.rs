@@ -49,6 +49,7 @@ use resume::{can_resume, inside_subtrees, resume_point};
 
 #[cfg(feature = "streaming-diagnostics")]
 mod diagnostics;
+mod mixed_table;
 mod resume;
 #[cfg(feature = "streaming-diagnostics")]
 pub use diagnostics::StreamingDiagnostics;
@@ -74,12 +75,24 @@ pub struct TableTextRows<'a> {
     signal: Option<&'a raikiri_traits::AbortSignal>,
     next: usize,
     next_cell: usize,
+    start: usize,
+    end: usize,
 }
 
 impl TableTextRows<'_> {
-    /// Total number of body rows in the input.
+    /// Number of body rows supplied to this sample call.
     pub fn row_count(&self) -> usize {
-        self.windows.len()
+        self.end - self.start
+    }
+
+    /// Whether this sample range starts at the first body row of the table.
+    pub fn starts_table(&self) -> bool {
+        self.start == 0
+    }
+
+    /// Whether this sample range ends at the last body row of the table.
+    pub fn ends_table(&self) -> bool {
+        self.end == self.windows.len()
     }
 
     /// Read glyphs retained during column measurement for a cell from this table.
@@ -98,7 +111,7 @@ impl TableTextRows<'_> {
                 "table read aborted",
             ));
         }
-        let end = self.next.saturating_add(128).min(self.row_count());
+        let end = self.next.saturating_add(128).min(self.end);
         let rows = self
             .windows
             .read_text_rows(self.next..end, &mut self.next_cell)?;
@@ -139,6 +152,18 @@ pub trait PageSink {
         false
     }
 
+    /// Opt into mixing sampled row ranges with tentative pages from full layout.
+    /// Each sample call consumes only the supplied range and returns the number
+    /// of pages it appended. After earlier staged pages, use the repeated
+    /// header geometry for the first page of a continuation. All pages from
+    /// all ranges must be reversible together if a later range declines.
+    /// When the range ends before the table, the ending sample is the same
+    /// layout as the initial sample. Use its regular interior page for the
+    /// end of that range.
+    fn wants_table_sample_ranges(&self) -> bool {
+        false
+    }
+
     /// Maximum temporary bytes per document for measured glyphs and their index.
     /// Column measurement uses this budget before the sink is asked whether
     /// it wants a sample. Sinks that can already rule out using measured cells
@@ -150,7 +175,7 @@ pub trait PageSink {
         0
     }
 
-    /// Try to stage the complete input using a sample with the measured
+    /// Try to stage the supplied rows using a sample with the measured
     /// column widths. Decline if the later rows cannot use its layout.
     /// Check each row against the sampled geometry, including line wrapping.
     /// Returning a page count accepts the input only after consuming all rows.
@@ -1699,6 +1724,30 @@ fn stream_table_windows<S: PageSink>(
                 .find(|fragment| dom.local_name(fragment.node()) == Some("table"))
                 .map(|fragment| fragment.rect().width)
         });
+        if glyph_budget > 0
+            && sink.wants_table_sample_ranges()
+            && !needs_replay.get()
+            && sample.pages().len() >= 3
+            && sample.pages().all(|p| p.margin_boxes().is_empty())
+            && windows
+                .preferred_width()
+                .zip(table_width)
+                .is_some_and(|(a, b)| a > b)
+        {
+            let options = mixed_table::MixedTableOptions {
+                window_size: window_size.get(),
+                page_limit,
+                signal: config.signal.as_ref(),
+                needs_replay: &needs_replay,
+            };
+            let result = mixed_table::stage(windows, sink, &sample, options, render);
+            if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
+                return Ok(StreamStatus::Aborted);
+            }
+            if let Some(count) = result? {
+                return Ok(StreamStatus::Completed(Some(count)));
+            }
+        }
         if !needs_replay.get()
             && windows
                 .preferred_width()
@@ -1721,6 +1770,8 @@ fn stream_table_windows<S: PageSink>(
                 && body_rows(ending.page_at(1)) == last
             {
                 let mut rows = TableTextRows {
+                    start: 0,
+                    end: windows.len(),
                     windows,
                     signal: config.signal.as_ref(),
                     next: 0,

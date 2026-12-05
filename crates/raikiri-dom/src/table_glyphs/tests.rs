@@ -201,6 +201,13 @@ fn malformed_glyph_advances_decline_a_record() {
     for advance in [-1.0_f32, 1.0, f32::NAN, f32::INFINITY] {
         record[start..].copy_from_slice(&advance.to_le_bytes());
         assert!(decode(&record, "x").is_none());
+        assert!(
+            MeasuredTableCell::advance_from_record("x", |buffer| {
+                buffer.copy_from_slice(&record);
+                true
+            })
+            .is_none()
+        );
     }
 }
 
