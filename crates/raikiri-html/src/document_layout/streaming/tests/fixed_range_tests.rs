@@ -1,0 +1,198 @@
+use super::*;
+
+/// The batch renderer supplies the independent oracle for this test sink.
+struct CheckedRanges<'a> {
+    batch: &'a DocumentLayout,
+    validate: bool,
+    staged: u32,
+    accepted_ranges: usize,
+    discarded: u32,
+    delivered: u32,
+    sample_rows: Vec<usize>,
+}
+
+fn cells(page: Page<'_>) -> Vec<(NodeId, raikiri_traits::PaintRect)> {
+    let dom = page.dom();
+    page.fragments()
+        .filter(|f| dom.local_name(f.node()) == Some("td"))
+        .map(|f| (f.node(), f.rect()))
+        .collect()
+}
+
+impl CheckedRanges<'_> {
+    fn check_rendered_page(&self, page: StreamPage<'_>) {
+        let actual = page.page();
+        let expected = self.batch.page_at(page.index() as usize);
+        assert!(
+            expected
+                .fragments()
+                .map(|f| (f.node(), f.rect()))
+                .eq(actual.fragments().map(|f| (f.node(), f.rect())))
+        );
+        assert_eq!(painted_line_roots(expected), painted_line_roots(actual));
+    }
+}
+
+impl PageSink for &mut CheckedRanges<'_> {
+    type Output = StreamSummary;
+    fn page(&mut self, page: StreamPage<'_>, _: Vec<ConsumerPropertyEvent>) -> std::io::Result<()> {
+        assert_eq!(page.index(), self.delivered);
+        self.check_rendered_page(page);
+        self.delivered += 1;
+        Ok(())
+    }
+    fn accepts_fixed_table_pages(&self) -> bool {
+        true
+    }
+    fn validates_fixed_table_sample_ranges(&self) -> bool {
+        self.validate
+    }
+    fn stage_table_page(&mut self, page: StreamPage<'_>) -> std::io::Result<bool> {
+        assert_eq!(page.index(), self.staged);
+        self.check_rendered_page(page);
+        self.staged += 1;
+        Ok(true)
+    }
+    fn stage_table_sample(
+        &mut self,
+        sample: &DocumentLayout,
+        ending: &DocumentLayout,
+        rows: &mut TableTextRows<'_>,
+    ) -> std::io::Result<Option<u32>> {
+        assert!(self.validate);
+        self.sample_rows.push(sample.pages().map(body_rows).sum());
+        let mut input = Vec::new();
+        while input.len() < rows.row_count() {
+            input.extend(rows.read_batch()?);
+        }
+        let middle = body_rows(sample.page_at(1));
+        let mut remaining = input.as_slice();
+        let mut pages = 0;
+        while !remaining.is_empty() {
+            let template = if rows.starts_table() && pages == 0 {
+                sample.page_at(0)
+            } else if rows.ends_table() && remaining.len() <= middle {
+                ending.page_at(ending.pages().len() - 1)
+            } else {
+                sample.page_at(1)
+            };
+            let Some(batch) = self.batch.page(self.staged + pages) else {
+                return Ok(None);
+            };
+            let Some((page_rows, rest)) = remaining.split_at_checked(body_rows(template)) else {
+                return Ok(None);
+            };
+            let template_cells = cells(template);
+            let batch_cells = cells(batch);
+            let actual: Vec<_> = page_rows.iter().flatten().collect();
+            if page_rows.is_empty()
+                || actual.len() != batch_cells.len()
+                || actual.len() != template_cells.len()
+            {
+                return Ok(None);
+            }
+            for ((cell, (id, batch_rect)), (template_id, template_rect)) in
+                actual.into_iter().zip(batch_cells).zip(template_cells)
+            {
+                // The reference shaped the actual source text with its computed style.
+                if cell.cell != id
+                    || batch_rect != template_rect
+                    || cell.node.and_then(|n| batch.dom().text(n)) != Some(cell.text.as_str())
+                    || batch.computed(id).map(|v| v.font_size)
+                        != template.computed(template_id).map(|v| v.font_size)
+                {
+                    return Ok(None);
+                }
+            }
+            pages += 1;
+            remaining = rest;
+        }
+        self.staged += pages;
+        self.accepted_ranges += 1;
+        Ok(Some(pages))
+    }
+    fn discard_staged_table_pages(&mut self) {
+        self.discarded += self.staged;
+        self.staged = 0;
+    }
+    fn finish(self, summary: StreamSummary) -> std::io::Result<Self::Output> {
+        Ok(summary)
+    }
+}
+
+fn exercise(
+    page_height: usize,
+    exceptional: bool,
+    late_wrap: bool,
+    validate: bool,
+) -> (Vec<usize>, usize, u32) {
+    let rows: String = (0..1400)
+        .map(|i| {
+            let text = if exceptional && i == 600 {
+                "long word ".repeat(7)
+            } else if late_wrap && i == 1250 {
+                "very wide words within 32".into()
+            } else {
+                "ok".into()
+            };
+            format!("<tr><td>{i}</td><td>{text}</td></tr>")
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:300px {page_height}px;margin:0}}body{{margin:0;font-size:12px}}table{{width:120px;table-layout:fixed;border-spacing:0}}td{{height:16px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID<th>Value</thead><tbody>{rows}</tbody></table>",
+        " ".repeat(55000)
+    );
+    let batch = batch_layout(&html);
+    let mut sink = CheckedRanges {
+        batch: &batch,
+        validate,
+        staged: 0,
+        accepted_ranges: 0,
+        discarded: 0,
+        delivered: 0,
+        sample_rows: vec![],
+    };
+    let resources = RenderResources::new();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut sink,
+    );
+    for chunk in html.as_bytes().chunks(8192) {
+        stream.feed(chunk).unwrap();
+    }
+    let result = completed(stream.finish().unwrap());
+    assert_eq!(result.page_count, batch.page_count());
+    assert_eq!(sink.staged + sink.delivered, batch.page_count());
+    (sink.sample_rows, sink.accepted_ranges, sink.discarded)
+}
+
+#[test]
+fn validated_fixed_ranges_use_the_small_or_expanded_sample() {
+    for (height, size) in [(300, 144), (1650, 512)] {
+        let (samples, accepted, discarded) = exercise(height, true, false, true);
+        assert_eq!(samples, [size, size]);
+        assert_eq!(accepted, 2);
+        assert_eq!(discarded, 0);
+    }
+}
+
+#[test]
+fn a_short_wrapping_replacement_declines_and_replays_all_fixed_pages() {
+    let (samples, accepted, discarded) = exercise(300, true, true, true);
+    assert_eq!(samples, [144, 144]);
+    assert_eq!(accepted, 1);
+    assert!(discarded > 0);
+}
+
+#[test]
+fn fixed_ranges_require_opt_in_an_exception_and_an_interior_sample_page() {
+    assert!(!Shared::default().validates_fixed_table_sample_ranges());
+    for (height, exceptional, validate) in
+        [(300, true, false), (300, false, true), (12000, true, true)]
+    {
+        let result = exercise(height, exceptional, false, validate);
+        assert_eq!(result, (vec![], 0, 0));
+    }
+}

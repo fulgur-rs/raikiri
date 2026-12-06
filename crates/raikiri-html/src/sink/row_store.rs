@@ -535,11 +535,12 @@ impl TableWindows {
         Ok(rows)
     }
 
-    pub(crate) fn rows_exceeding_widths(
+    pub(crate) fn candidate_wrapping_rows(
         &mut self,
         range: Range<usize>,
         widths: &[f32],
         ordinal: &mut usize,
+        fixed_ranges: bool,
     ) -> io::Result<Option<std::ops::RangeInclusive<usize>>> {
         let mut exceptions = None;
         let mut row = range.start;
@@ -549,6 +550,11 @@ impl TableWindows {
             while let Some(cell) = stored.next_cell()? {
                 if fits {
                     fits = widths.get(count).is_some_and(|width| {
+                        if fixed_ranges {
+                            // Predict cheap candidates only. The opted-in sink shapes
+                            // every replacement and checks the page before accepting.
+                            return cell.text.is_ascii() && cell.text.len() <= 32;
+                        }
                         self.glyphs
                             .as_mut()
                             .and_then(|store| {
