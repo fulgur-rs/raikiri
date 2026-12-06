@@ -97,6 +97,8 @@ fn finish_reports_a_buffered_disk_write_failure() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let reader = File::open(file.path()).unwrap();
     let mut store = RowStore {
+        min_body_columns: usize::MAX,
+        max_body_columns: 0,
         file: BufWriter::new(reader),
         ends: vec![0],
         at_end: true,
@@ -695,7 +697,10 @@ fn selectors_that_depend_on_rows_outside_a_window_require_replay() {
             .0
             .unwrap();
         assert_eq!(
-            windows.permits_window_styles(&[], &limits).unwrap().0,
+            windows
+                .window_columns(&[], &limits, false)
+                .unwrap()
+                .is_some(),
             expected,
             "{selector}"
         );
@@ -739,7 +744,10 @@ fn page_context_and_stateful_declarations_require_document_layout() {
             .0
             .unwrap();
         assert_eq!(
-            windows.permits_window_styles(&[], &limits).unwrap().0,
+            windows
+                .window_columns(&[], &limits, false)
+                .unwrap()
+                .is_some(),
             expected,
             "{css}"
         );
@@ -1011,7 +1019,7 @@ fn table_style_eligibility_propagates_the_selector_budget() {
         .0
         .unwrap();
     assert!(matches!(
-        windows.permits_window_styles(&[], &limits),
+        windows.window_columns(&[], &limits, false),
         Err(raikiri_traits::RenderError::LimitExceeded {
             kind: raikiri_traits::LimitKind::StyleSelectors,
             limit: 0,
@@ -1130,8 +1138,10 @@ fn page_templates_only_reuse_geometry_with_supported_size_rules() {
             .0
             .unwrap();
         assert_eq!(
-            windows.permits_window_styles(&[], &limits).unwrap(),
-            (true, reusable),
+            windows.window_columns(&[], &limits, false).unwrap(),
+            Some(WindowColumns::Measure {
+                templates: reusable
+            }),
             "{css}"
         );
     }
@@ -1147,4 +1157,115 @@ fn glyph_sources_keep_only_the_budgeted_prefix_but_count_every_cell() {
     assert_eq!(window.ids, [100, 101]);
     assert_eq!(window.count, 10);
     assert_eq!(store.source_limit(1 + window.count), 0);
+}
+
+#[test]
+fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_columns() {
+    for (style, header, body, expected) in [
+        (
+            "table{width:200px;table-layout:fixed;border-collapse:collapse}td{border:10px solid}",
+            "<thead><tr><th>x<th>y</thead>",
+            "<tr><td>1<tr><td>2<td>3",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}table{table-layout:auto}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}table.special{width:100px}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:0px;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}",
+            "<thead><tr><th>x<tr><th>y</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed;height:3000px}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}tbody{break-inside:avoid}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}@page{@bottom-center{content:'footer'}}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}body{margin:1px}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}",
+            "<thead><tr><th>x<th>y</thead>",
+            "<tr><td>1<td>2",
+            true,
+        ),
+        (
+            "table{width:100%;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:auto;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}",
+            "",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1<tr><td>1<td>2",
+            false,
+        ),
+        (
+            "table{width:200px;table-layout:fixed}@media print{table{width:auto}}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+    ] {
+        let limits = Default::default();
+        let mut input = TableInput::new(&limits).unwrap();
+        let html = format!("<style>{style}</style><table>{header}<tbody>{body}</table>");
+        assert!(input.feed(html.as_bytes()).unwrap());
+        let windows = input
+            .finish_windows(&Default::default())
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(
+            windows.window_columns(&[], &limits, true).unwrap() == Some(WindowColumns::Fixed),
+            expected,
+            "{html}"
+        );
+    }
 }

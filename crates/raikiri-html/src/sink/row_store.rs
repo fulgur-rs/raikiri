@@ -10,6 +10,8 @@ use std::ops::Range;
 pub(super) struct RowStore {
     file: BufWriter<File>,
     ends: Vec<u64>,
+    min_body_columns: usize,
+    max_body_columns: usize,
     at_end: bool,
     closed: Vec<usize>,
     retained_source_ids: Vec<usize>,
@@ -78,6 +80,8 @@ impl RowStore {
         Ok(Self {
             file: BufWriter::new(tempfile::tempfile()?),
             ends: vec![0],
+            min_body_columns: usize::MAX,
+            max_body_columns: 0,
             at_end: true,
             closed: Vec::new(),
             retained_source_ids: Vec::new(),
@@ -210,7 +214,8 @@ impl super::RaikiriTreeSink {
                 return None;
             }
             let mut bytes = Vec::new();
-            for &cell in &document.get_node(row)?.children {
+            let cells = &document.get_node(row)?.children;
+            for &cell in cells {
                 if !html_tag(cell, "td") || has_attrs(cell) {
                     return None;
                 }
@@ -232,14 +237,16 @@ impl super::RaikiriTreeSink {
                 let len = (bytes.len() - start) as u64;
                 bytes[length_at..start].copy_from_slice(&len.to_le_bytes());
             }
-            Some(bytes)
+            Some((bytes, cells.len()))
         };
         let row_id = row;
         match serialize() {
-            Some(row) => {
+            Some((row, columns)) => {
                 if let Err(error) = store.append(&row) {
                     *state = RowCapture::Failed(error);
                 } else {
+                    store.min_body_columns = store.min_body_columns.min(columns);
+                    store.max_body_columns = store.max_body_columns.max(columns);
                     store.row_source_ids.push(store.source_id(row_id));
                     store.closed.push(row_id);
                 }
@@ -376,6 +383,12 @@ pub(crate) struct PlannedTableWindow {
     pub(crate) pages: Range<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowColumns {
+    Measure { templates: bool },
+    Fixed,
+}
+
 pub(crate) struct TableWindows {
     shell: crate::types::UncascadedDocument,
     rows: RowStore,
@@ -447,14 +460,44 @@ impl TableWindows {
         )?)
     }
 
-    pub(crate) fn permits_window_styles(
+    pub(crate) fn window_columns(
         &self,
         registrations: &[crate::ConsumerPropertyRegistration],
         limits: &raikiri_traits::RenderLimits,
-    ) -> Result<(bool, bool), raikiri_traits::RenderError> {
+        accepts_fixed: bool,
+    ) -> Result<Option<WindowColumns>, raikiri_traits::RenderError> {
         let tree = self.measurement_rules(registrations, limits)?;
-        let windows = tree.permits_table_window_styles();
-        Ok((windows, windows && tree.permits_table_page_templates()))
+        if tree.permits_table_window_styles() {
+            return Ok(Some(WindowColumns::Measure {
+                templates: tree.permits_table_page_templates(),
+            }));
+        }
+        Ok(
+            (accepts_fixed && self.has_fixed_header() && tree.permits_fixed_table_windows())
+                .then_some(WindowColumns::Fixed),
+        )
+    }
+
+    fn has_fixed_header(&self) -> bool {
+        let dom = &self.shell.dom;
+        let mut headers = dom
+            .preorder(self.table())
+            .filter_map(|id| dom.get_node(id))
+            .filter(|node| node.tag_name() == Some("tr"));
+        let Some(header) = headers.next() else {
+            return false;
+        };
+        let cells = header
+            .children
+            .iter()
+            .filter_map(|id| dom.get_node(*id))
+            .filter(|node| matches!(node.tag_name(), Some("td" | "th")))
+            .count();
+        // Collapsed-border overlaps can depend on a cell missing from this window.
+        headers.next().is_none()
+            && cells > 0
+            && self.rows.min_body_columns == self.rows.max_body_columns
+            && cells >= self.rows.max_body_columns
     }
 
     pub(crate) fn preferred_width(&self) -> Option<f32> {
@@ -499,11 +542,12 @@ impl TableWindows {
         Ok(rows)
     }
 
-    pub(crate) fn rows_exceeding_widths(
+    pub(crate) fn candidate_wrapping_rows(
         &mut self,
         range: Range<usize>,
         widths: &[f32],
         ordinal: &mut usize,
+        fixed_ranges: bool,
     ) -> io::Result<Option<std::ops::RangeInclusive<usize>>> {
         let mut exceptions = None;
         let mut row = range.start;
@@ -513,6 +557,11 @@ impl TableWindows {
             while let Some(cell) = stored.next_cell()? {
                 if fits {
                     fits = widths.get(count).is_some_and(|width| {
+                        if fixed_ranges {
+                            // Predict cheap candidates only. The opted-in sink shapes
+                            // every replacement and checks the page before accepting.
+                            return cell.text.is_ascii() && cell.text.len() <= 32;
+                        }
                         self.glyphs
                             .as_mut()
                             .and_then(|store| {

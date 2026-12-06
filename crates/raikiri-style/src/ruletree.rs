@@ -367,6 +367,15 @@ struct DerivedViews {
     layered_registries: Option<(FontFaceRegistry, CounterStyleRegistry)>,
 }
 
+fn selects_only_tags(rule: &StyleRule, tags: &[&str]) -> bool {
+    use selectors::parser::Component;
+    rule.selectors.slice().iter().all(|selector| {
+        let mut parts = selector.iter_raw_match_order();
+        matches!(parts.next(), Some(Component::LocalName(name)) if tags.contains(&name.lower_name.0.as_str()))
+            && parts.next().is_none()
+    })
+}
+
 impl RuleTree {
     /// Whether a style rule's selector can stop or start matching an element
     /// once more of the document after it is parsed.
@@ -388,6 +397,44 @@ impl RuleTree {
     /// Screen author and user rules for dependencies on sibling rows or
     /// document-wide page state before laying out separate table windows.
     pub fn permits_table_window_styles(&self) -> bool {
+        self.permits_window_styles(false)
+    }
+
+    /// Whether every applicable table has a definite fixed width across page windows.
+    /// Only unconditional type selectors may provide the fixed layout and pixel width.
+    /// Geometry that can depend on the height of the complete row group requires replay.
+    pub fn permits_fixed_table_windows(&self) -> bool {
+        use crate::property::{Length, LengthOrAuto, PropertyKey, PropertyValue, TableLayoutValue};
+
+        let mut fixed = false;
+        let mut definite = false;
+        for (rule, conditional) in self
+            .style_rules
+            .iter()
+            .map(|rule| (rule, false))
+            .chain(self.media_rules.iter().map(|media| (&media.rule, true)))
+            .filter(|(rule, _)| rule.origin != Origin::UserAgent)
+        {
+            for decl in &rule.declarations {
+                if !matches!(decl.key, PropertyKey::Width | PropertyKey::TableLayout) {
+                    continue;
+                }
+                if conditional || !selects_only_tags(rule, &["table"]) {
+                    return false;
+                }
+                match decl.value() {
+                    PropertyValue::Width(LengthOrAuto::Length(Length::Px(px))) if *px > 0.0 => {
+                        definite = true
+                    }
+                    PropertyValue::TableLayout(TableLayoutValue::Fixed) => fixed = true,
+                    _ => return false,
+                }
+            }
+        }
+        fixed && definite && self.permits_window_styles(true) && self.permits_page_geometry(true)
+    }
+
+    fn permits_window_styles(&self, fixed: bool) -> bool {
         use crate::property::{ContentComponent, PropertyKey, PropertyValue};
         use selectors::parser::{Combinator, Component};
 
@@ -448,6 +495,9 @@ impl RuleTree {
                 .filter(|rule| rule.origin != Origin::UserAgent)
                 .all(|rule| {
                     let local_values = rule.declarations.iter().all(|decl| {
+                        if fixed && decl.key == PropertyKey::TableLayout {
+                            return true;
+                        }
                         // The border shorthand resets border-image as well as the four edges.
                         if let PropertyValue::BorderImageSource(image) = decl.value() {
                             return matches!(image, crate::property::BackgroundImage::None);
@@ -505,25 +555,47 @@ impl RuleTree {
     /// Additional restrictions for reusing page geometry across table windows.
     /// Call after checking [`Self::permits_table_window_styles`].
     pub fn permits_table_page_templates(&self) -> bool {
-        use crate::property::PropertyKey::*;
-        use selectors::parser::Component;
-        self.page_rules.iter().all(|rule| rule.margin_box_rules.is_empty())
-            && self.style_rules.iter().chain(self.media_rules.iter().map(|media| &media.rule))
+        self.permits_page_geometry(false)
+    }
+
+    fn permits_page_geometry(&self, allow_zero_body_margin: bool) -> bool {
+        use crate::property::{Length, LengthOrAuto, PropertyKey::*, PropertyValue};
+
+        self.page_rules
+            .iter()
+            .all(|rule| rule.margin_box_rules.is_empty())
+            && self
+                .style_rules
+                .iter()
+                .chain(self.media_rules.iter().map(|media| &media.rule))
                 .filter(|rule| rule.origin != Origin::UserAgent)
-                .all(|rule| rule.declarations.iter().all(|decl| {
-                    let tags: &[&str] = match decl.key {
-                        Height | PaddingTop | PaddingBottom | PaddingLeft | PaddingRight => &["td", "th"],
-                        Width => &["table", "td", "th"],
-                        BreakInside => &["tr"],
-                        MarginTop | MarginLeft | MarginRight | MarginBottom => return false,
-                        _ => return true,
-                    };
-                    rule.selectors.slice().iter().all(|selector| {
-                        let mut components = selector.iter_raw_match_order();
-                        matches!(components.next(), Some(Component::LocalName(name)) if tags.contains(&name.lower_name.0.as_str()))
-                            && components.next().is_none()
+                .all(|rule| {
+                    rule.declarations.iter().all(|decl| {
+                        let tags: &[&str] = match decl.key {
+                            Height | PaddingTop | PaddingBottom | PaddingLeft | PaddingRight => {
+                                &["td", "th"]
+                            }
+                            Width => &["table", "td", "th"],
+                            BreakInside => &["tr"],
+                            MarginTop | MarginLeft | MarginRight | MarginBottom => {
+                                let is_zero = matches!(
+                                    decl.value(),
+                                    PropertyValue::MarginTop(v)
+                                    | PropertyValue::MarginRight(v)
+                                    | PropertyValue::MarginBottom(v)
+                                    | PropertyValue::MarginLeft(v)
+                                        if matches!(v, LengthOrAuto::Length(Length::Px(0.0)))
+                                );
+                                if !allow_zero_body_margin || !is_zero {
+                                    return false;
+                                }
+                                &["body"]
+                            }
+                            _ => return true,
+                        };
+                        selects_only_tags(rule, tags)
                     })
-                }))
+                })
     }
 
     pub(crate) fn layer_order(&self, context: &MediaContext) -> LayerOrder<'_> {

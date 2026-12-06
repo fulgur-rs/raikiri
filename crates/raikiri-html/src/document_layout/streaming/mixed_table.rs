@@ -7,6 +7,7 @@ use crate::sink::row_store::TableWindows;
 
 pub(super) struct MixedTableOptions<'a> {
     pub(super) window_size: usize,
+    pub(super) fixed_ranges: bool,
     pub(super) page_limit: u32,
     pub(super) signal: Option<&'a raikiri_traits::AbortSignal>,
     pub(super) needs_replay: &'a std::cell::Cell<bool>,
@@ -21,6 +22,7 @@ pub(super) fn stage(
 ) -> Result<Option<u32>, RenderError> {
     let MixedTableOptions {
         window_size,
+        fixed_ranges,
         page_limit,
         signal,
         needs_replay,
@@ -54,7 +56,12 @@ pub(super) fn stage(
                 return Ok(None);
             }
             if let Some(range) = windows
-                .rows_exceeding_widths(start..(start + 128).min(total), &widths, &mut ordinal)
+                .candidate_wrapping_rows(
+                    start..(start + 128).min(total),
+                    &widths,
+                    &mut ordinal,
+                    fixed_ranges,
+                )
                 .map_err(ParseError::Io)?
             {
                 let (lo, hi) = range.into_inner();
@@ -239,7 +246,6 @@ pub(super) fn stage(
             };
             if let Some(n) = suffix
                 && n as usize == suffix_pages
-                && !signal.is_some_and(|s| s.is_aborted())
             {
                 return Ok(Some(count + n));
             }

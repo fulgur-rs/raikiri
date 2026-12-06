@@ -147,6 +147,27 @@ pub trait PageSink {
         Ok(false)
     }
 
+    /// Opt into laying out definite-width fixed tables in windows. Return true
+    /// when the sink expects to accept every page through
+    /// [`PageSink::stage_table_page`] and can discard them together on replay.
+    /// A sink may still decline or return an error during staging.
+    fn accepts_fixed_table_pages(&self) -> bool {
+        false
+    }
+
+    /// Opt into validating fixed-width row ranges in [`PageSink::stage_table_sample`].
+    /// This also requires [`PageSink::accepts_fixed_table_pages`]. Fixed tables
+    /// supply source text without measured glyph records. A candidate range
+    /// is only a prediction. Shape every replacement cell's actual text using
+    /// its applicable font and text layout style. Verify its column, usable
+    /// width, wrapping, and row height against the supplied page layouts,
+    /// including the first, continuation, repeated-header and ending geometry.
+    /// If any cell or page cannot be verified, decline the range. All earlier
+    /// tentative output must be reversible through [`PageSink::discard_staged_table_pages`].
+    fn validates_fixed_table_sample_ranges(&self) -> bool {
+        false
+    }
+
     /// Whether the sink can stage a whole plain table from a layout sample.
     fn wants_table_sample(&self) -> bool {
         false
@@ -175,8 +196,8 @@ pub trait PageSink {
         0
     }
 
-    /// Try to stage the supplied rows using a sample with the measured
-    /// column widths. Decline if the later rows cannot use its layout.
+    /// Try to stage the supplied rows at the column widths of the sample.
+    /// Decline if the later rows cannot use its layout.
     /// Check each row against the sampled geometry, including line wrapping.
     /// Returning a page count accepts the input only after consuming all rows.
     fn stage_table_sample(
@@ -1608,13 +1629,17 @@ fn stream_table_windows<S: PageSink>(
     window_size: std::num::NonZeroUsize,
     sink: &mut S,
 ) -> Result<StreamStatus<Option<u32>>, RenderError> {
-    let (window_styles, template_styles) = windows.permits_window_styles(
+    use crate::sink::row_store::WindowColumns;
+
+    let Some(columns) = windows.window_columns(
         settings.consumer_properties,
         &settings.resources.parse_limits(),
-    )?;
-    if !window_styles {
+        sink.accepts_fixed_table_pages(),
+    )?
+    else {
         return Ok(StreamStatus::Completed(None));
-    }
+    };
+    let template_styles = matches!(columns, WindowColumns::Measure { templates: true });
     #[cfg(feature = "streaming-diagnostics")]
     settings.diagnostics.update(|mut stats| {
         stats.table_styles += 1;
@@ -1666,6 +1691,14 @@ fn stream_table_windows<S: PageSink>(
     // Measurement windows differ only in body rows. Their stylesheet sources,
     // origins and insertion order all come from the same document shell.
     let measured = (|| {
+        if columns == WindowColumns::Fixed {
+            #[cfg(feature = "streaming-diagnostics")]
+            settings.diagnostics.update(|mut stats| {
+                stats.fixed_table_rows_without_column_measurement += windows.len();
+                stats
+            });
+            return Ok(());
+        }
         let rules = windows.measurement_rules(&[], &limits)?;
         let separate_layout_rules = if registrations.is_empty()
             && limits.rule_tree_limits() == config.limits.rule_tree_limits()
@@ -1709,32 +1742,49 @@ fn stream_table_windows<S: PageSink>(
         .max_document_pages
         .unwrap_or(u32::MAX);
     let mut initial = None;
-    if template_styles && measured.is_ok() && sink.wants_table_sample() && large_table {
-        let shell = windows
-            .document(0..window_size.get())
-            .map_err(ParseError::Io)?;
-        let (document, sample) = render(shell)?;
+    let fixed_ranges =
+        columns == WindowColumns::Fixed && sink.validates_fixed_table_sample_ranges();
+    if ((template_styles && measured.is_ok() && sink.wants_table_sample()) || fixed_ranges)
+        && large_table
+    {
+        // Start with enough rows for several common page sizes. A denser page
+        // can need a full window to establish its repeated-header geometry.
+        let mut sample_rows = if fixed_ranges {
+            window_size.get().min(144)
+        } else {
+            window_size.get()
+        };
+        let shell = windows.document(0..sample_rows).map_err(ParseError::Io)?;
+        let (mut document, mut sample) = render(shell)?;
+        if sample_rows < window_size.get() && sample.pages().len() < 3 && !needs_replay.get() {
+            drop(document);
+            drop(sample);
+            sample_rows = window_size.get();
+            (document, sample) = render(windows.document(0..sample_rows).map_err(ParseError::Io)?)?;
+        }
         let row_nodes = windows.body_row_nodes(&document);
         drop(document);
-        // All windows contributed to the preferred widths. A table narrower than
-        // their sum may wrap even when its first and last pages have uniform rows.
+        // An auto-layout table narrower than its measured preferred width
+        // may wrap even when its first and last pages have uniform rows.
         let table_width = sample.page(0).and_then(|page| {
             let dom = page.dom();
             page.fragments()
                 .find(|fragment| dom.local_name(fragment.node()) == Some("table"))
                 .map(|fragment| fragment.rect().width)
         });
-        if glyph_budget > 0
+        let measured_ranges = glyph_budget > 0
             && sink.wants_table_sample_ranges()
-            && !needs_replay.get()
-            && sample.pages().len() >= 3
-            && sample.pages().all(|p| p.margin_boxes().is_empty())
             && windows
                 .preferred_width()
                 .zip(table_width)
-                .is_some_and(|(a, b)| a > b)
+                .is_some_and(|(a, b)| a > b);
+        if (fixed_ranges || measured_ranges)
+            && !needs_replay.get()
+            && sample.pages().len() >= 3
+            && sample.pages().all(|p| p.margin_boxes().is_empty())
         {
             let options = mixed_table::MixedTableOptions {
+                fixed_ranges,
                 window_size: window_size.get(),
                 page_limit,
                 signal: config.signal.as_ref(),
@@ -1742,6 +1792,9 @@ fn stream_table_windows<S: PageSink>(
             };
             let result = mixed_table::stage(windows, sink, &sample, options, render);
             if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
+                if matches!(result, Ok(Some(_))) {
+                    sink.discard_staged_table_pages();
+                }
                 return Ok(StreamStatus::Aborted);
             }
             if let Some(count) = result? {
@@ -1796,9 +1849,10 @@ fn stream_table_windows<S: PageSink>(
                 result.map_err(RenderError::Io)?;
             }
         }
-        // The planner starts at the same measured window. Keep its layout
-        // and body row IDs so a declined sample can reuse the first page breaks.
-        initial = Some((row_nodes, sample));
+        // The planner assumes its first layout contains the full lookahead.
+        if sample_rows == window_size.get() {
+            initial = Some((row_nodes, sample));
+        }
     }
     windows.discard_glyph_records();
     let mut stage_failed = false;
