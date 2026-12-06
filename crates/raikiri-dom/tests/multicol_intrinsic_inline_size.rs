@@ -3,8 +3,8 @@
 //! columns repeat the sizes of the content, `column-count` times with the
 //! gaps between them; with `column-width` the min-content size is the
 //! smaller of that width and the content's, and the max-content size is
-//! that width for one column, or the larger of it and the content's for
-//! each of the `column-count` columns. A vertical multicol container gives
+//! that width when `column-count` is `auto`, or the larger of it and the
+//! content's for each of the `column-count` columns. A vertical multicol container gives
 //! these sizes along its height, which a vertical flex or grid container,
 //! a vertical block that holds it and an intrinsic `height` read.
 //!
@@ -163,7 +163,8 @@ fn a_vertical_block_fits_its_height_to_the_multicol_box_it_holds() {
 /// smaller of the column width and the longest word, and the max-content
 /// width repeats the larger of the column width and the content's width.
 /// The count is cut to the columns of at least the column width that fit,
-/// so a container no wider than one column has a single column.
+/// so a container no wider than one column has a single column. With
+/// `column-count: auto` the max-content width is the column width alone.
 #[test]
 fn a_column_width_with_a_count_sizes_and_counts_columns_like_chromium() {
     let cases = [
