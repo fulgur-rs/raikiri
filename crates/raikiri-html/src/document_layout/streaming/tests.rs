@@ -2774,9 +2774,9 @@ fn boundary_rows_and_declined_sample_ranges_preserve_delivery() {
 }
 
 #[test]
-fn mixed_ranges_cancel_before_scan_and_after_staging_the_prefix() {
-    let (html, resources) = mixed_range_fixture(1200, |i| i == 650);
-    for at_request in [true, false] {
+fn mixed_ranges_cancel_before_scan_and_after_staging_a_prefix_or_suffix() {
+    for (wrapped, at_request) in [(650, true), (650, false), (0, false)] {
+        let (html, resources) = mixed_range_fixture(1200, |i| i == wrapped);
         let controller = AbortController::new();
         let config = LayoutConfig::builder()
             .signal(Some(controller.signal.clone()))
@@ -2797,6 +2797,10 @@ fn mixed_ranges_cancel_before_scan_and_after_staging_the_prefix() {
         stream.feed(html.as_bytes()).unwrap();
         assert!(matches!(stream.finish().unwrap(), StreamStatus::Aborted));
         assert_eq!(sink.mixed_ranges.is_empty(), at_request);
+        if !at_request {
+            assert_eq!(sink.mixed_ranges.last().unwrap().1, wrapped == 0);
+            assert!(sink.discarded > 0);
+        }
         assert!(sink.staged.is_empty());
         assert!(!sink.finished);
     }

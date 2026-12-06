@@ -10,6 +10,7 @@ use std::ops::Range;
 pub(super) struct RowStore {
     file: BufWriter<File>,
     ends: Vec<u64>,
+    min_body_columns: usize,
     max_body_columns: usize,
     at_end: bool,
     closed: Vec<usize>,
@@ -79,6 +80,7 @@ impl RowStore {
         Ok(Self {
             file: BufWriter::new(tempfile::tempfile()?),
             ends: vec![0],
+            min_body_columns: usize::MAX,
             max_body_columns: 0,
             at_end: true,
             closed: Vec::new(),
@@ -243,6 +245,7 @@ impl super::RaikiriTreeSink {
                 if let Err(error) = store.append(&row) {
                     *state = RowCapture::Failed(error);
                 } else {
+                    store.min_body_columns = store.min_body_columns.min(columns);
                     store.max_body_columns = store.max_body_columns.max(columns);
                     store.row_source_ids.push(store.source_id(row_id));
                     store.closed.push(row_id);
@@ -490,7 +493,11 @@ impl TableWindows {
             .filter_map(|id| dom.get_node(*id))
             .filter(|node| matches!(node.tag_name(), Some("td" | "th")))
             .count();
-        headers.next().is_none() && cells > 0 && cells >= self.rows.max_body_columns
+        // Collapsed-border overlaps can depend on a cell missing from this window.
+        headers.next().is_none()
+            && cells > 0
+            && self.rows.min_body_columns == self.rows.max_body_columns
+            && cells >= self.rows.max_body_columns
     }
 
     pub(crate) fn preferred_width(&self) -> Option<f32> {

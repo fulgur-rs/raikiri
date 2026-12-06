@@ -578,16 +578,15 @@ impl RuleTree {
                             Width => &["table", "td", "th"],
                             BreakInside => &["tr"],
                             MarginTop | MarginLeft | MarginRight | MarginBottom => {
-                                let value = match decl.value() {
+                                let is_zero = matches!(
+                                    decl.value(),
                                     PropertyValue::MarginTop(v)
                                     | PropertyValue::MarginRight(v)
                                     | PropertyValue::MarginBottom(v)
-                                    | PropertyValue::MarginLeft(v) => v,
-                                    _ => return false,
-                                };
-                                if !allow_zero_body_margin
-                                    || !matches!(value, LengthOrAuto::Length(Length::Px(0.0)))
-                                {
+                                    | PropertyValue::MarginLeft(v)
+                                        if matches!(v, LengthOrAuto::Length(Length::Px(0.0)))
+                                );
+                                if !allow_zero_body_margin || !is_zero {
                                     return false;
                                 }
                                 &["body"]

@@ -97,6 +97,7 @@ fn finish_reports_a_buffered_disk_write_failure() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let reader = File::open(file.path()).unwrap();
     let mut store = RowStore {
+        min_body_columns: usize::MAX,
         max_body_columns: 0,
         file: BufWriter::new(reader),
         ends: vec![0],
@@ -1161,6 +1162,12 @@ fn glyph_sources_keep_only_the_budgeted_prefix_but_count_every_cell() {
 #[test]
 fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_columns() {
     for (style, header, body, expected) in [
+        (
+            "table{width:200px;table-layout:fixed;border-collapse:collapse}td{border:10px solid}",
+            "<thead><tr><th>x<th>y</thead>",
+            "<tr><td>1<tr><td>2<td>3",
+            false,
+        ),
         (
             "table{width:200px;table-layout:fixed}table{table-layout:auto}",
             "<thead><tr><th>x</thead>",

@@ -246,7 +246,6 @@ pub(super) fn stage(
             };
             if let Some(n) = suffix
                 && n as usize == suffix_pages
-                && !signal.is_some_and(|s| s.is_aborted())
             {
                 return Ok(Some(count + n));
             }
