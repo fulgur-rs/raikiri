@@ -2834,3 +2834,112 @@ fn densely_wrapping_rows_and_page_limits_decline_range_staging() {
         }
     }
 }
+
+#[test]
+fn fixed_table_windows_preserve_geometry_and_use_header_columns() {
+    let mut rows = String::new();
+    for row in 0..650 {
+        let text = if row == 520 {
+            "long cell ".repeat(18)
+        } else {
+            format!("entry {row}")
+        };
+        rows.push_str(&format!("<tr><td>{row}</td><td>{text}</td></tr>"));
+    }
+    let html = format!(
+        "<!doctype html><style>@page{{size:320px 420px;margin:0}}body{{margin:0}}table{{border-spacing:0;width:220px;table-layout:fixed}}td{{height:20px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID</th><th>Description</th></tr></thead><tbody>{rows}</tbody></table>",
+        " ".repeat(55000)
+    );
+    let reference = batch_layout(&html);
+    struct FixedSink<'a> {
+        reference: &'a DocumentLayout,
+        opt_in: bool,
+        accept: u32,
+        staged: u32,
+        delivered: u32,
+        discarded: u32,
+    }
+    impl FixedSink<'_> {
+        fn check_page(&self, page: StreamPage<'_>) {
+            let expected = self.reference.page_at(page.index() as usize);
+            let actual = page.page();
+            assert!(
+                expected
+                    .fragments()
+                    .map(|f| (f.node(), f.rect()))
+                    .eq(actual.fragments().map(|f| (f.node(), f.rect())))
+            );
+            assert_eq!(painted_line_roots(expected), painted_line_roots(actual));
+        }
+    }
+    impl PageSink for &mut FixedSink<'_> {
+        type Output = StreamSummary;
+        fn page(
+            &mut self,
+            page: StreamPage<'_>,
+            _: Vec<ConsumerPropertyEvent>,
+        ) -> std::io::Result<()> {
+            assert_eq!(page.index(), self.delivered);
+            self.check_page(page);
+            self.delivered += 1;
+            Ok(())
+        }
+        fn accepts_fixed_table_pages(&self) -> bool {
+            self.opt_in
+        }
+        fn stage_table_page(&mut self, page: StreamPage<'_>) -> std::io::Result<bool> {
+            assert!(self.opt_in);
+            if page.index() == self.accept {
+                return Ok(false);
+            }
+            assert_eq!(page.index(), self.staged);
+            self.check_page(page);
+            self.staged += 1;
+            Ok(true)
+        }
+        fn discard_staged_table_pages(&mut self) {
+            self.discarded += self.staged;
+            self.staged = 0;
+        }
+        fn finish(self, summary: StreamSummary) -> std::io::Result<Self::Output> {
+            Ok(summary)
+        }
+    }
+    let pages = reference.page_count();
+    for (opt_in, accept, staged, discarded) in [
+        (false, u32::MAX, 0, 0),
+        (true, u32::MAX, pages, 0),
+        (true, 2, 0, 2),
+    ] {
+        let mut sink = FixedSink {
+            reference: &reference,
+            opt_in,
+            accept,
+            staged: 0,
+            delivered: 0,
+            discarded: 0,
+        };
+        let resources = RenderResources::new();
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        for bytes in html.as_bytes().chunks(4096) {
+            stream.feed(bytes).unwrap();
+        }
+        let summary = completed(stream.finish().unwrap());
+        assert_eq!(summary.page_count, pages);
+        assert_eq!(sink.staged, staged);
+        assert_eq!(sink.delivered, pages - staged);
+        assert_eq!(sink.discarded, discarded);
+        #[cfg(feature = "streaming-diagnostics")]
+        assert_eq!(
+            summary
+                .diagnostics
+                .fixed_table_rows_without_column_measurement,
+            if opt_in { 650 } else { 0 }
+        );
+    }
+}

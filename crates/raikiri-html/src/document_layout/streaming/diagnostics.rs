@@ -18,6 +18,8 @@ pub struct StreamingDiagnostics {
     pub table_styles: u32,
     /// Accepted tables with a complete pagination plan.
     pub table_plans: u32,
+    /// Number of body rows whose fixed columns required no window measurement.
+    pub fixed_table_rows_without_column_measurement: usize,
     /// Wall time spent restoring and laying out windows to measure columns.
     pub table_measure_time: std::time::Duration,
     /// Wall time spent validating page boundaries, including any tentative painting.

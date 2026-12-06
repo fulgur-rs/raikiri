@@ -147,6 +147,14 @@ pub trait PageSink {
         Ok(false)
     }
 
+    /// Opt into laying out definite-width fixed tables in windows. Return true
+    /// when the sink expects to accept every page through
+    /// [`PageSink::stage_table_page`] and can discard them together on replay.
+    /// A sink may still decline or return an error during staging.
+    fn accepts_fixed_table_pages(&self) -> bool {
+        false
+    }
+
     /// Whether the sink can stage a whole plain table from a layout sample.
     fn wants_table_sample(&self) -> bool {
         false
@@ -1608,13 +1616,17 @@ fn stream_table_windows<S: PageSink>(
     window_size: std::num::NonZeroUsize,
     sink: &mut S,
 ) -> Result<StreamStatus<Option<u32>>, RenderError> {
-    let (window_styles, template_styles) = windows.permits_window_styles(
+    use crate::sink::row_store::WindowColumns;
+
+    let Some(columns) = windows.window_columns(
         settings.consumer_properties,
         &settings.resources.parse_limits(),
-    )?;
-    if !window_styles {
+        sink.accepts_fixed_table_pages(),
+    )?
+    else {
         return Ok(StreamStatus::Completed(None));
-    }
+    };
+    let template_styles = matches!(columns, WindowColumns::Measure { templates: true });
     #[cfg(feature = "streaming-diagnostics")]
     settings.diagnostics.update(|mut stats| {
         stats.table_styles += 1;
@@ -1666,6 +1678,14 @@ fn stream_table_windows<S: PageSink>(
     // Measurement windows differ only in body rows. Their stylesheet sources,
     // origins and insertion order all come from the same document shell.
     let measured = (|| {
+        if columns == WindowColumns::Fixed {
+            #[cfg(feature = "streaming-diagnostics")]
+            settings.diagnostics.update(|mut stats| {
+                stats.fixed_table_rows_without_column_measurement += windows.len();
+                stats
+            });
+            return Ok(());
+        }
         let rules = windows.measurement_rules(&[], &limits)?;
         let separate_layout_rules = if registrations.is_empty()
             && limits.rule_tree_limits() == config.limits.rule_tree_limits()
