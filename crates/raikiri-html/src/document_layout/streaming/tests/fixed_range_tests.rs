@@ -241,3 +241,19 @@ fn repeated_narrow_text_can_reuse_the_sample_despite_the_width_estimate() {
         (vec![144], 1, 0)
     );
 }
+
+#[test]
+fn a_multibyte_sample_falls_back_to_rendered_pages() {
+    assert_eq!(
+        exercise_text(300, false, None, true, "商品"),
+        (vec![], 0, 0)
+    );
+}
+
+#[test]
+fn measured_narrow_letters_keep_a_different_value_in_the_same_range() {
+    assert_eq!(
+        exercise_text(300, false, Some("iiiiiiiiiiil"), true, "iiiiiiiiiiii"),
+        (vec![144], 1, 0)
+    );
+}

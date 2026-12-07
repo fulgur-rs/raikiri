@@ -1778,6 +1778,7 @@ fn stream_table_windows<S: PageSink>(
                 .preferred_width()
                 .zip(table_width)
                 .is_some_and(|(a, b)| a > b);
+        let mut uniform_fixed = false;
         if (fixed_ranges || measured_ranges)
             && !needs_replay.get()
             && sample.pages().len() >= 3
@@ -1792,22 +1793,27 @@ fn stream_table_windows<S: PageSink>(
             };
             let result = mixed_table::stage(windows, sink, &sample, options, render);
             if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
-                if matches!(result, Ok(Some(_))) {
+                if matches!(result, Ok(mixed_table::RangeResult::Completed(_))) {
                     sink.discard_staged_table_pages();
                 }
                 return Ok(StreamStatus::Aborted);
             }
-            if let Some(count) = result? {
-                return Ok(StreamStatus::Completed(Some(count)));
+            match result? {
+                mixed_table::RangeResult::Completed(count) => {
+                    return Ok(StreamStatus::Completed(Some(count)));
+                }
+                mixed_table::RangeResult::Uniform => uniform_fixed = true,
+                mixed_table::RangeResult::Declined => {}
             }
         }
         if !needs_replay.get()
-            && windows
-                .preferred_width()
-                .zip(table_width)
-                .is_some_and(|(preferred, available)| preferred <= available)
+            && (uniform_fixed
+                || (windows
+                    .preferred_width()
+                    .zip(table_width)
+                    .is_some_and(|(preferred, available)| preferred <= available)
+                    && sample.pages().map(body_rows).sum::<usize>() == window_size.get()))
             && sample.pages().all(|page| page.margin_boxes().is_empty())
-            && sample.pages().map(body_rows).sum::<usize>() == window_size.get()
             && let Some((start, first, last, expected_pages)) =
                 ending_sample(&sample, windows.len())
             && expected_pages <= page_limit

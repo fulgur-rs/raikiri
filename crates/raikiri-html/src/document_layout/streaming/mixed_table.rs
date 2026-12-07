@@ -13,13 +13,19 @@ pub(super) struct MixedTableOptions<'a> {
     pub(super) needs_replay: &'a std::cell::Cell<bool>,
 }
 
+pub(super) enum RangeResult {
+    Completed(u32),
+    Uniform,
+    Declined,
+}
+
 pub(super) fn stage(
     windows: &mut TableWindows,
     sink: &mut impl PageSink,
     sample: &DocumentLayout,
     options: MixedTableOptions<'_>,
     render: impl Fn(UncascadedDocument) -> Result<(HtmlDocument, DocumentLayout), RenderError>,
-) -> Result<Option<u32>, RenderError> {
+) -> Result<RangeResult, RenderError> {
     let MixedTableOptions {
         window_size,
         fixed_ranges,
@@ -28,6 +34,7 @@ pub(super) fn stage(
         needs_replay,
     } = options;
     let mut attempted = false;
+    let mut uniform = false;
     let result = (|| {
         let total = windows.len();
         let middle = body_rows(sample.page_at(1));
@@ -45,41 +52,33 @@ pub(super) fn stage(
                     && dom.parent(f.node()).and_then(|p| dom.local_name(p)) == Some("tbody")
             })
             .map(|f| f.node());
-        let mut columns: Vec<_> = Vec::new();
         let mut sample_nodes = rustc_hash::FxHashMap::default();
-        for cell in page
+        let mut columns: Vec<_> = page
             .fragments()
             .filter(|f| dom.local_name(f.node()) == Some("td") && dom.parent(f.node()) == row)
-        {
-            let (Some(rect), Some(style)) = (cell.content_rect(), page.computed(cell.node()))
-            else {
-                return Ok(None);
-            };
-            let node = dom.children(cell.node()).next();
-            if fixed_ranges && let Some(node) = node {
-                sample_nodes.insert(node, columns.len());
-            }
-            columns.push(SampleColumn {
-                width: rect.width,
-                font_size: style.font_size.px(),
-                text: node.and_then(|n| dom.text(n)),
-                advances: None,
-            });
-        }
-        if !sample_nodes.is_empty() {
+            .enumerate()
+            .map(|(index, cell)| {
+                let node = dom.children(cell.node()).next();
+                if fixed_ranges && let Some(node) = node {
+                    sample_nodes.insert(crate::RunSource::Text(node), index);
+                }
+                Some(SampleColumn {
+                    width: cell.content_rect()?.width,
+                    font_size: page.computed(cell.node())?.font_size.px(),
+                    text: node.and_then(|n| dom.text(n)),
+                    advances: None,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        if !columns.is_empty() && !sample_nodes.is_empty() {
             for run in page.text_runs() {
-                let crate::RunSource::Text(node) = run.source else {
-                    continue;
-                };
-                let Some(&index) = sample_nodes.get(&node) else {
+                let Some(&index) = sample_nodes.get(&run.source) else {
                     continue;
                 };
                 let column = &mut columns[index];
                 for glyph in run.glyphs {
-                    let Some([byte]) = run.text.as_bytes().get(glyph.text_range) else {
-                        continue;
-                    };
-                    if byte.is_ascii() {
+                    if let Some([byte @ 0..=127]) = run.text.as_bytes().get(glyph.text_range) {
                         let advances = column
                             .advances
                             .get_or_insert_with(|| Box::new([column.font_size * 0.5; 128]));
@@ -109,34 +108,8 @@ pub(super) fn stage(
             }
         }
         if fixed_ranges && groups.is_empty() {
-            let Some((start, first, last, expected)) = ending_sample(sample, total) else {
-                return Ok(None);
-            };
-            if expected > page_limit {
-                return Ok(None);
-            }
-            let ending = render(windows.document(start..total).map_err(ParseError::Io)?)?.1;
-            if needs_replay.get()
-                || ending.pages().len() != 2
-                || body_rows(ending.page_at(0)) != first
-                || body_rows(ending.page_at(1)) != last
-                || ending.pages().any(|p| !p.margin_boxes().is_empty())
-            {
-                return Ok(None);
-            }
-            let mut rows = TableTextRows {
-                windows,
-                signal,
-                next: 0,
-                next_cell: 0,
-                start: 0,
-                end: total,
-            };
-            attempted = true;
-            let count = sink
-                .stage_table_sample(sample, &ending, &mut rows)
-                .map_err(RenderError::Io)?;
-            return Ok((count == Some(expected) && rows.next == total).then_some(expected));
+            uniform = true;
+            return Ok(None);
         }
         let Some(span) = template_span(&groups, total, middle, window_size) else {
             return Ok(None);
@@ -315,7 +288,11 @@ pub(super) fn stage(
     if attempted && !matches!(result, Ok(Some(_))) {
         sink.discard_staged_table_pages();
     }
-    result
+    result.map(|count| match count {
+        Some(count) => RangeResult::Completed(count),
+        None if uniform => RangeResult::Uniform,
+        None => RangeResult::Declined,
+    })
 }
 
 fn record_group(
