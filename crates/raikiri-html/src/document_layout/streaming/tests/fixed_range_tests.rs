@@ -76,7 +76,7 @@ impl PageSink for &mut CheckedRanges<'_> {
             } else {
                 sample.page_at(1)
             };
-            let Some(batch) = self.batch.page(self.staged + pages) else {
+            let Some(batch) = self.batch.page(self.staged) else {
                 return Ok(None);
             };
             let Some((page_rows, rest)) = remaining.split_at_checked(body_rows(template)) else {
@@ -104,10 +104,10 @@ impl PageSink for &mut CheckedRanges<'_> {
                     return Ok(None);
                 }
             }
+            self.staged += 1;
             pages += 1;
             remaining = rest;
         }
-        self.staged += pages;
         self.accepted_ranges += 1;
         Ok(Some(pages))
     }
@@ -126,14 +126,30 @@ fn exercise(
     late_wrap: bool,
     validate: bool,
 ) -> (Vec<usize>, usize, u32) {
+    exercise_text(
+        page_height,
+        exceptional,
+        late_wrap.then_some("WWW WWWWW"),
+        validate,
+        "ok",
+    )
+}
+
+fn exercise_text(
+    page_height: usize,
+    exceptional: bool,
+    late_text: Option<&str>,
+    validate: bool,
+    ordinary: &str,
+) -> (Vec<usize>, usize, u32) {
     let rows: String = (0..1400)
         .map(|i| {
             let text = if exceptional && i == 600 {
                 "long word ".repeat(7)
-            } else if late_wrap && i == 1250 {
-                "very wide words within 32".into()
+            } else if i == 1250 {
+                late_text.unwrap_or(ordinary).into()
             } else {
-                "ok".into()
+                ordinary.into()
             };
             format!("<tr><td>{i}</td><td>{text}</td></tr>")
         })
@@ -187,12 +203,41 @@ fn a_short_wrapping_replacement_declines_and_replays_all_fixed_pages() {
 }
 
 #[test]
-fn fixed_ranges_require_opt_in_an_exception_and_an_interior_sample_page() {
+fn fixed_ranges_require_opt_in_and_an_interior_sample_page() {
     assert!(!Shared::default().validates_fixed_table_sample_ranges());
     for (height, exceptional, validate) in
-        [(300, true, false), (300, false, true), (12000, true, true)]
+        [(300, true, false), (300, false, false), (12000, true, true)]
     {
         let result = exercise(height, exceptional, false, validate);
         assert_eq!(result, (vec![], 0, 0));
     }
+}
+
+#[test]
+fn a_uniform_fixed_table_reuses_one_validated_range() {
+    assert_eq!(exercise(300, false, false, true), (vec![144], 1, 0));
+}
+
+#[test]
+fn a_late_short_wrap_discards_pages_from_the_unfinished_range() {
+    let (samples, accepted, discarded) = exercise(300, false, true, true);
+    assert_eq!(samples, [144]);
+    assert_eq!(accepted, 0);
+    assert!(discarded > 0);
+}
+
+#[test]
+fn a_predicted_late_wrap_keeps_both_validated_ranges() {
+    assert_eq!(
+        exercise_text(300, false, Some("wide wide wide wide"), true, "ok"),
+        (vec![144, 144], 2, 0)
+    );
+}
+
+#[test]
+fn repeated_narrow_text_can_reuse_the_sample_despite_the_width_estimate() {
+    assert_eq!(
+        exercise_text(300, false, None, true, "iiiiiiiiiiii"),
+        (vec![144], 1, 0)
+    );
 }
