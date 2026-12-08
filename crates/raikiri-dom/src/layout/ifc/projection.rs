@@ -649,7 +649,9 @@ pub(super) fn push_generated(
         } else {
             first_letter.start_block();
         }
-        builder.push_block_in_inline(NodeId(block.start));
+        // The lines of the box are its own: they take its strut (CSS 2.1
+        // §10.8.1), not the paragraph's, up to its end token.
+        builder.push_block_in_inline_with_strut(NodeId(block.start), &inline_style);
         images.blocks.push(block.clone());
     }
     // A box whose content is measured apart keeps only its tokens here. Its
@@ -988,17 +990,15 @@ impl ProjectedBuilder {
         cx: &mut LayoutContext,
         fonts: &FontCollection,
     ) -> Result<ProjectedIfc, IfcError> {
-        // The text shows a float or an absolutely positioned box as the same
-        // character as an atomic inline, and the override cannot tell them
-        // apart, so a paragraph that has one keeps the Unicode opportunities.
-        let kinds = || self.meta.boxes.iter().map(|inline_box| inline_box.kind);
         let has_atomic = self.meta.marker_atomic.is_some()
             || !self.meta.generated_atomics.is_empty()
             || !self.meta.generated_boxes.is_empty()
-            || kinds().any(|kind| kind == IfcBoxKind::Atomic);
-        let has_out_of_flow =
-            kinds().any(|kind| matches!(kind, IfcBoxKind::Float | IfcBoxKind::OutOfFlow));
-        if has_atomic && !has_out_of_flow {
+            || self
+                .meta
+                .boxes
+                .iter()
+                .any(|inline_box| inline_box.kind == IfcBoxKind::Atomic);
+        if has_atomic {
             self.paragraph
                 .with_line_break_override(super::atomic_breaks::around_atomics);
         }
@@ -1009,13 +1009,13 @@ impl ProjectedBuilder {
                     mut paragraph,
                     contents,
                 } = *apart;
-                if has_atomic && !has_out_of_flow {
+                if has_atomic {
                     paragraph.with_line_break_override(super::atomic_breaks::around_atomics);
                 }
                 let contents = contents
                     .into_iter()
                     .map(|mut content| {
-                        if content.has_images && !has_out_of_flow {
+                        if content.has_images {
                             content
                                 .paragraph
                                 .with_line_break_override(super::atomic_breaks::around_atomics);

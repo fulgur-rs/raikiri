@@ -216,3 +216,23 @@ fn an_out_of_flow_box_beside_text_does_not_open_a_break_in_it() {
         assert_eq!(rect[3], 2.0 * TEXT_LINE, "{style}");
     }
 }
+
+#[test]
+fn an_out_of_flow_box_in_the_paragraph_keeps_the_opportunities_of_its_images() {
+    for style in ["position: absolute", "float: left"] {
+        // The box elsewhere in the paragraph changes nothing.
+        let body = format!(
+            "<div style='width: 0'><span style='{style}'></span>\
+             <img id=a>&nbsp;<img id=c></div>"
+        );
+        assert_eq!(top_of(&body, "a"), 8.0, "{style}");
+        assert_eq!(top_of(&body, "c"), 8.0 + IMAGE_LINE + TEXT_LINE, "{style}");
+        // Between the image and the colon the box is transparent: the colon
+        // still goes to a line of its own.
+        assert_eq!(
+            container_height(&format!("<img><span style='{style}'></span>:")),
+            IMAGE_LINE + TEXT_LINE,
+            "{style}"
+        );
+    }
+}
