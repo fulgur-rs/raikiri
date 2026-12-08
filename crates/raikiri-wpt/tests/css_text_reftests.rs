@@ -604,8 +604,9 @@ fn boundary_shaping_unpinned_exact_passes() {
 #[ignore = "requires the sparse WPT checkout from scripts/wpt/fetch.sh"]
 fn text_encoding_unpinned_diagnostics() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/wpt");
-    // These are diagnostics, not baselines: the residual non-zero values keep
-    // the cross-node shaping gaps visible without accepting them as matches.
+    // These are diagnostics, not baselines: a non-zero value keeps a residual
+    // cross-node shaping gap visible without accepting it as a match. Every
+    // candidate matches exactly now.
     let candidates = [
         ("css/css-text/text-encoding/shaping-join-001.html", 0),
         ("css/css-text/text-encoding/shaping-join-002.html", 0),
@@ -614,7 +615,7 @@ fn text_encoding_unpinned_diagnostics() {
         ("css/css-text/text-encoding/shaping-no-join-002.html", 0),
         ("css/css-text/text-encoding/shaping-no-join-003.html", 0),
         ("css/css-text/text-encoding/shaping-tatweel-001.html", 0),
-        ("css/css-text/text-encoding/shaping-tatweel-002.html", 4796),
+        ("css/css-text/text-encoding/shaping-tatweel-002.html", 0),
         ("css/css-text/text-encoding/shaping-tatweel-003.html", 0),
     ];
     let mut config = ReftestConfig::default();

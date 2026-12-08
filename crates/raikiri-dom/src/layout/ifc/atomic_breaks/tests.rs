@@ -2,11 +2,7 @@ use super::*;
 use SoftBreakOpportunity::{Allowed, Emergency, Hyphen, Prohibited};
 
 fn decide(text: &str, offset: usize, standard: SoftBreakOpportunity) -> LineBreakOverride {
-    around_atomics(LineBreakContext {
-        text,
-        offset,
-        standard,
-    })
+    around_atomics(LineBreakContext::new(text, offset, standard))
 }
 
 /// The decision after an atomic inline that Unicode would not break before
@@ -158,6 +154,36 @@ fn a_forced_break_next_to_an_atomic_is_left_to_the_standard_rules() {
             before_atomic(c),
             LineBreakOverride::UseStandard,
             "before, {c:?}"
+        );
+    }
+}
+
+#[test]
+fn an_out_of_flow_box_is_transparent_next_to_an_atomic() {
+    let len = OBJECT.len_utf8();
+    // An atomic, then a float or an absolutely positioned box, then a
+    // character that Unicode keeps with the object: the float is skipped and
+    // the atomic still gets its opportunity, on both sides of the float.
+    let text = format!("{OBJECT}{OBJECT}:");
+    let floats = [len];
+    for offset in [len, 2 * len] {
+        let context = LineBreakContext::new(&text, offset, Prohibited).with_out_of_flow(&floats);
+        assert_eq!(
+            around_atomics(context),
+            LineBreakOverride::Allow,
+            "{offset}"
+        );
+    }
+    // An out-of-flow box alone is no atomic: its neighbours keep the
+    // standard rules.
+    let text = format!("a{OBJECT}:");
+    let floats = [1];
+    for offset in [1, 1 + len] {
+        let context = LineBreakContext::new(&text, offset, Prohibited).with_out_of_flow(&floats);
+        assert_eq!(
+            around_atomics(context),
+            LineBreakOverride::UseStandard,
+            "{offset}"
         );
     }
 }

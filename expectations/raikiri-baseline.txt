@@ -4958,7 +4958,6 @@ css/css-sizing/intrinsic-percent-replaced-009.html
 # Pass once the harness loads `@font-face` sources written as `url(/fonts/...)` from the checkout, so the document's face replaces the bundled family of the same name; KEEP in audit-vacuous-passes.
 css/CSS2/visudet/content-height-004.html
 css/css-fonts/first-available-font-002.html
-css/css-fonts/font-face-unicode-range-nbsp.html
 css/css-fonts/font-synthesis-08.html
 
 # --- margin box sizes by size keywords and a fixed side box (WPT pin 97ea26e2, EXACT, Linux, 2026-10-19) ---
@@ -5615,3 +5614,12 @@ css/css-ruby/ruby-layout-internal-boxes.html
 # --- Nested ruby pairing (WPT pin 97ea26e2, EXACT, Linux, 2026-12-02) ---
 # A ruby container that is the whole base of an outer segment extends the outer pairing (CSS Ruby 1 section 2.4): its segments become columns, its annotations keep the level next to the bases, and the outer annotation spans every column, as in the tabular markup of the reference. Before the change the nested segments were spaced apart inside one base and their annotations kept their natural width, 340 px off the reference. KEEP in two audit-vacuous-passes runs.
 css/css-ruby/nested-ruby-pairing-001.html
+
+# --- primary font from the first face that covers U+0020, and fixed line-height lines with fallback faces (WPT pin 97ea26e2, EXACT, Linux, 2026-12-08) ---
+# Pass once the inline engine takes the first available font from the first face whose unicode-range includes U+0020 (CSS Fonts 4 section 5.1), and a line with a fixed line-height takes its leading from that primary font, not from the fallback faces its glyphs use.
+css/CSS2/visudet/line-height-201.html
+css/css-fonts/first-available-font-003.html
+css/css-fonts/first-available-font-004.html
+css/css-fonts/first-available-font-005.html
+css/css-fonts/first-available-font-006.html
+css/css-fonts/first-available-font-007.html

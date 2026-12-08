@@ -28,19 +28,26 @@ const OBJECT: char = '\u{FFFC}';
 /// neighbours are the characters beyond them.
 ///
 /// The text of a paragraph shows an out-of-flow box (a float or an absolutely
-/// positioned box) as the same character as an atomic inline, so a paragraph
-/// that has one must not use this: the box is transparent to line breaking.
+/// positioned box) as the same character as an atomic inline, but the box is
+/// transparent to line breaking (CSS Text 3 §5.1): it is skipped like a bidi
+/// control, and is never the atomic either.
 pub(super) fn around_atomics(context: LineBreakContext<'_>) -> LineBreakOverride {
     if context.standard != SoftBreakOpportunity::Prohibited {
         return LineBreakOverride::UseStandard;
     }
     let controls = CodePointSetData::new::<BidiControl>();
-    let is_character = |c: &char| !controls.contains(*c);
+    let is_character =
+        |&(at, c): &(usize, char)| !controls.contains(c) && !context.is_out_of_flow(at);
     let before = context.text[..context.offset]
-        .chars()
+        .char_indices()
         .rev()
-        .find(is_character);
-    let after = context.text[context.offset..].chars().find(is_character);
+        .find(is_character)
+        .map(|(_, c)| c);
+    let after = context.text[context.offset..]
+        .char_indices()
+        .map(|(at, c)| (context.offset + at, c))
+        .find(is_character)
+        .map(|(_, c)| c);
     let neighbour = match (before, after) {
         (Some(OBJECT), Some(other)) | (Some(other), Some(OBJECT)) => other,
         _ => return LineBreakOverride::UseStandard,

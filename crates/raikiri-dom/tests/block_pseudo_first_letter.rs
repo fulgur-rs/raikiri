@@ -232,3 +232,20 @@ fn a_block_before_after_an_empty_inline_still_holds_the_first_letter() {
         ),
     ]);
 }
+
+#[test]
+fn the_lines_of_a_block_pseudo_take_its_own_strut() {
+    // The pseudo-element's font is larger than the paragraph's, but its
+    // line-height is the inherited 10px: its lines are 20px high, not the
+    // 23px that the paragraph's strut would add to them.
+    assert_rows(&[
+        (
+            r#"<style>#s::before{content:"xxxxxxxx";display:block;font-size:20px}</style><div id=s style="float:left">a</div>"#,
+            &[("s", [0.0, 0.0, 160.0, 20.0])],
+        ),
+        (
+            r#"<style>#s::before{content:"xx";display:block;font-size:20px}</style><div id=s></div>"#,
+            &[("s", [0.0, 0.0, 800.0, 10.0])],
+        ),
+    ]);
+}
