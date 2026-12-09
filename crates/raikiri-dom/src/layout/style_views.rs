@@ -605,14 +605,14 @@ impl LayoutSession<'_> {
             context.carried_min_width = carried.width;
             context.carried_min_height = carried.height;
         }
-        if view.aspect_ratio().is_some()
-            && matches!(
-                role,
-                ReadRole::FlexContainer
-                    | ReadRole::GridContainer
-                    | ReadRole::BlockItem
-                    | ReadRole::Oof
-            )
+        // Cheapest test first: this runs for every style query, and
+        // `aspect_ratio` resolves the stated sizes, while a box that states
+        // no ratio, which most boxes are, has none to give.
+        if matches!(
+            role,
+            ReadRole::FlexContainer | ReadRole::GridContainer | ReadRole::BlockItem | ReadRole::Oof
+        ) && view.stated_aspect_ratio().is_some()
+            && view.aspect_ratio().is_some()
         {
             context.ratio_edge_min_width = self.ratio_edge_width(idx);
         }
@@ -1290,22 +1290,30 @@ impl LayoutSession<'_> {
         idx: usize,
         item: raikiri_layout_style::LayoutStyleView<'_>,
     ) -> [bool; 2] {
-        let row = self
-            .taffy_parent_of(idx)
-            .is_some_and(|container| self.physical_style(container).flex_direction_is_row());
-        let (size, min, max) = (item.size(), item.min_size(), item.max_size());
-        if !row
-            || self.container_is_vertical(idx)
+        // Every flex item query runs this, and most items state no ratio:
+        // rule them out before resolving any size or looking up the container.
+        if item.stated_aspect_ratio().is_none()
             || self.nodes[idx].used_writing_mode.is_vertical()
             || self.nodes[idx].size_containment.width
             || self.nodes[idx].size_containment.height
-            || crate::paint_rules::is_replaced_element(self.document, idx)
-            || item.aspect_ratio().is_none()
-            || !size.width.is_auto()
-            || !size.height.is_auto()
         {
             return [false; 2];
         }
+        let row = self
+            .taffy_parent_of(idx)
+            .is_some_and(|container| self.physical_style(container).flex_direction_is_row());
+        if !row
+            || self.container_is_vertical(idx)
+            || crate::paint_rules::is_replaced_element(self.document, idx)
+            || item.aspect_ratio().is_none()
+        {
+            return [false; 2];
+        }
+        let size = item.size();
+        if !size.width.is_auto() || !size.height.is_auto() {
+            return [false; 2];
+        }
+        let (min, max) = (item.min_size(), item.max_size());
         let height = !max.width.is_auto()
             && max.height.is_auto()
             && min.height.is_auto()
