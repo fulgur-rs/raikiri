@@ -7,6 +7,27 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
+pub(crate) struct SampleColumn<'a> {
+    pub(crate) width: f32,
+    pub(crate) font_size: f32,
+    pub(crate) text: Option<&'a str>,
+    pub(crate) advances: Option<Box<[f32; 128]>>,
+}
+
+impl SampleColumn<'_> {
+    fn predicts_single_line(&self, text: &str) -> bool {
+        if text.len() > 32 || !text.is_ascii() {
+            return false;
+        }
+        let fallback = self.font_size * 0.5;
+        text.len() as f32 * fallback <= self.width
+            || self.text == Some(text)
+            || self.advances.as_ref().is_some_and(|advances| {
+                text.bytes().map(|b| advances[usize::from(b)]).sum::<f32>() <= self.width
+            })
+    }
+}
+
 pub(super) struct RowStore {
     file: BufWriter<File>,
     ends: Vec<u64>,
@@ -545,7 +566,7 @@ impl TableWindows {
     pub(crate) fn candidate_wrapping_rows(
         &mut self,
         range: Range<usize>,
-        widths: &[f32],
+        columns: &[SampleColumn<'_>],
         ordinal: &mut usize,
         fixed_ranges: bool,
     ) -> io::Result<Option<std::ops::RangeInclusive<usize>>> {
@@ -556,11 +577,11 @@ impl TableWindows {
             let mut count = 0;
             while let Some(cell) = stored.next_cell()? {
                 if fits {
-                    fits = widths.get(count).is_some_and(|width| {
+                    fits = columns.get(count).is_some_and(|column| {
                         if fixed_ranges {
                             // Predict cheap candidates only. The opted-in sink shapes
                             // every replacement and checks the page before accepting.
-                            return cell.text.is_ascii() && cell.text.len() <= 32;
+                            return column.predicts_single_line(cell.text);
                         }
                         self.glyphs
                             .as_mut()
@@ -570,13 +591,13 @@ impl TableWindows {
                                     |bytes| store.read(*ordinal, bytes),
                                 )
                             })
-                            .is_some_and(|advance| advance <= *width)
+                            .is_some_and(|advance| advance <= column.width)
                     });
                 }
                 count += 1;
                 *ordinal += 1;
             }
-            if !fits || count != widths.len() {
+            if !fits || count != columns.len() {
                 let first = *exceptions.get_or_insert(row..=row).start();
                 exceptions = Some(first..=row);
             }

@@ -3,7 +3,7 @@ use super::{
     DocumentLayout, HtmlDocument, PageSink, ParseError, RenderError, StreamPage, TableTextRows,
     UncascadedDocument, body_rows, ending_sample,
 };
-use crate::sink::row_store::TableWindows;
+use crate::sink::row_store::{SampleColumn, TableWindows};
 
 pub(super) struct MixedTableOptions<'a> {
     pub(super) window_size: usize,
@@ -13,13 +13,19 @@ pub(super) struct MixedTableOptions<'a> {
     pub(super) needs_replay: &'a std::cell::Cell<bool>,
 }
 
+pub(super) enum RangeResult {
+    Completed(u32),
+    Uniform,
+    Declined,
+}
+
 pub(super) fn stage(
     windows: &mut TableWindows,
     sink: &mut impl PageSink,
     sample: &DocumentLayout,
     options: MixedTableOptions<'_>,
     render: impl Fn(UncascadedDocument) -> Result<(HtmlDocument, DocumentLayout), RenderError>,
-) -> Result<Option<u32>, RenderError> {
+) -> Result<RangeResult, RenderError> {
     let MixedTableOptions {
         window_size,
         fixed_ranges,
@@ -28,6 +34,7 @@ pub(super) fn stage(
         needs_replay,
     } = options;
     let mut attempted = false;
+    let mut uniform = false;
     let result = (|| {
         let total = windows.len();
         let middle = body_rows(sample.page_at(1));
@@ -45,11 +52,41 @@ pub(super) fn stage(
                     && dom.parent(f.node()).and_then(|p| dom.local_name(p)) == Some("tbody")
             })
             .map(|f| f.node());
-        let widths: Vec<_> = page
+        let mut sample_nodes = rustc_hash::FxHashMap::default();
+        let mut columns: Vec<_> = page
             .fragments()
             .filter(|f| dom.local_name(f.node()) == Some("td") && dom.parent(f.node()) == row)
-            .filter_map(|f| Some(f.content_rect()?.width))
-            .collect();
+            .enumerate()
+            .map(|(index, cell)| {
+                let node = dom.children(cell.node()).next();
+                if fixed_ranges && let Some(node) = node {
+                    sample_nodes.insert(crate::RunSource::Text(node), index);
+                }
+                Some(SampleColumn {
+                    width: cell.content_rect()?.width,
+                    font_size: page.computed(cell.node())?.font_size.px(),
+                    text: node.and_then(|n| dom.text(n)),
+                    advances: None,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        if !columns.is_empty() && !sample_nodes.is_empty() {
+            for run in page.text_runs() {
+                let Some(&index) = sample_nodes.get(&run.source) else {
+                    continue;
+                };
+                let column = &mut columns[index];
+                for glyph in run.glyphs {
+                    if let Some([byte @ 0..=127]) = run.text.as_bytes().get(glyph.text_range) {
+                        let advances = column
+                            .advances
+                            .get_or_insert_with(|| Box::new([column.font_size * 0.5; 128]));
+                        advances[usize::from(*byte)] = glyph.advance;
+                    }
+                }
+            }
+        }
 
         for start in (0..total).step_by(128) {
             if signal.is_some_and(|s| s.is_aborted()) {
@@ -58,7 +95,7 @@ pub(super) fn stage(
             if let Some(range) = windows
                 .candidate_wrapping_rows(
                     start..(start + 128).min(total),
-                    &widths,
+                    &columns,
                     &mut ordinal,
                     fixed_ranges,
                 )
@@ -69,6 +106,10 @@ pub(super) fn stage(
                     return Ok(None);
                 }
             }
+        }
+        if fixed_ranges && groups.is_empty() {
+            uniform = true;
+            return Ok(None);
         }
         let Some(span) = template_span(&groups, total, middle, window_size) else {
             return Ok(None);
@@ -101,15 +142,7 @@ pub(super) fn stage(
                 return Ok(None);
             };
             let guard = cut.saturating_sub(middle);
-            let end = last_exception
-                .saturating_add(if group_count > 2 {
-                    middle + 1
-                } else if group_count > 1 {
-                    2 * middle
-                } else {
-                    4 * middle
-                })
-                .min(total);
+            let end = last_exception.saturating_add(middle + 1).min(total);
             let skip = usize::from(cut != 0);
             let prefix_pages = if cut == range_start {
                 0
@@ -229,7 +262,7 @@ pub(super) fn stage(
             let suffix = if let Some(ending) = ending {
                 // The scan verified the column count for every row after the final
                 // exception. Their cell ordinals form a suffix of the scanned cells.
-                let suffix_ordinal = ordinal - (total - next) * widths.len();
+                let suffix_ordinal = ordinal - (total - next) * columns.len();
                 let mut rows = TableTextRows {
                     windows,
                     signal,
@@ -255,7 +288,11 @@ pub(super) fn stage(
     if attempted && !matches!(result, Ok(Some(_))) {
         sink.discard_staged_table_pages();
     }
-    result
+    result.map(|count| match count {
+        Some(count) => RangeResult::Completed(count),
+        None if uniform => RangeResult::Uniform,
+        None => RangeResult::Declined,
+    })
 }
 
 fn record_group(
