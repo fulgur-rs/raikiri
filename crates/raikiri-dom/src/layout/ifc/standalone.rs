@@ -536,9 +536,25 @@ impl Shaped {
 
 /// The advance of `text` laid out alone in `inline`, the style of a run of a
 /// paragraph that runs in `writing_mode`, with its blanks kept, and the
-/// ascent of the first font the style selects, as a distance. `None` when
-/// the text does not lay out.
+/// ascent of the first font the style selects, as a distance. The ascent is
+/// the font's own, over its alphabetic baseline, in a vertical paragraph as
+/// well. `None` when the text does not lay out.
 pub(crate) fn measure_run(
+    fonts: &FontCollection,
+    inline: &InlineStyle,
+    writing_mode: WritingMode,
+    text: &str,
+) -> Option<(f32, f32)> {
+    let (advance, ascent) = measure_run_in(fonts, inline, writing_mode, text)?;
+    if writing_mode == WritingMode::HorizontalTb {
+        return Some((advance, ascent));
+    }
+    let (_, ascent) = measure_run_in(fonts, inline, WritingMode::HorizontalTb, text)?;
+    Some((advance, ascent))
+}
+
+/// [`measure_run`] with the ascent measured on the lines of `writing_mode`.
+fn measure_run_in(
     fonts: &FontCollection,
     inline: &InlineStyle,
     writing_mode: WritingMode,

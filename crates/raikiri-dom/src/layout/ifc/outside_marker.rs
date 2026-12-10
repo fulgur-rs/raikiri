@@ -51,7 +51,10 @@ pub(crate) fn height_in(
 }
 
 /// Whether `owner` has an outside marker in horizontal flow whose leading
-/// this module places.
+/// this module places. A box of a vertical writing mode laid out on swapped
+/// axes reads as horizontal in the style it is laid out with, so the writing
+/// mode it is used with is checked as well: there the marker adds nothing to
+/// the block size of the first line.
 fn takes_part(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     crate::generated_content::marker_is_enabled(cascade, owner)
         && !crate::generated_content::inside_marker_in_flow(cascade, owner)
@@ -59,7 +62,7 @@ fn takes_part(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
         && doc
             .nodes
             .get(owner)
-            .is_none_or(|node| node.multicol.is_none())
+            .is_none_or(|node| node.multicol.is_none() && !node.used_writing_mode.is_vertical())
 }
 
 /// The text the marker of `owner`, whose values are `marker`, shows, so that

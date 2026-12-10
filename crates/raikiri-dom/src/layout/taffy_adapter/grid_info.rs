@@ -85,6 +85,13 @@ impl GridInfo {
             })
     }
 
+    /// How far the rows reach, from the start of the first to the end of the
+    /// last, gaps included; `None` without rows.
+    pub(crate) fn row_extent(&self) -> Option<f32> {
+        let rows = &self.grid()?.rows.positions;
+        Some(rows.last()?.end - rows.first()?.start)
+    }
+
     /// How many rows the grid has before, in and after its explicit grid.
     pub(crate) fn row_counts(&self) -> GridRowCounts {
         let rows = self.grid().map(|grid| &grid.rows);

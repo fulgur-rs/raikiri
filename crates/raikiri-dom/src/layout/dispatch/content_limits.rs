@@ -487,10 +487,12 @@ fn vertical_inline_bounds(
 /// its items onto lines down its inline axis. `inputs` are those the
 /// container is measured with; its percentage padding refers to their width.
 ///
-/// `None` where an item is not measured on its own: under size containment,
-/// when the container has a ratio, or when an item takes a size from the
-/// container (a percentage or `stretch` size, a ratio) or lays out on
-/// horizontal axes, whose lines break at a room the container gives it.
+/// Each item is measured on its own, as browsers measure it for this size: a
+/// size or limit that refers to the container counts as `auto`, since the
+/// container's size is what the measure decides, and an item on horizontal
+/// axes takes the height its lines have at its own width. `None` under size
+/// containment or when the container has a ratio, which leave the items out
+/// of its size.
 fn tallest_item_inline_size(
     tree: &mut LayoutSession<'_>,
     node_id: NodeId,
@@ -511,12 +513,6 @@ fn tallest_item_inline_size(
             !tree.nodes[child].is_display_none() && !is_oof_box(tree, child)
         })
         .collect();
-    if items
-        .iter()
-        .any(|&item| item_follows_container(tree, usize::from(item)))
-    {
-        return None;
-    }
     let basis = inputs.parent_size.width;
     let style = tree.physical_style(idx);
     let padding = style.padding().resolve_or_zero(basis);
@@ -555,37 +551,6 @@ fn tallest_item_inline_size(
     Some(tallest + edges)
 }
 
-/// Whether the item `idx` of a vertical wrapping column takes a size from its
-/// container or lays out on horizontal axes (see [`tallest_item_inline_size`]).
-fn item_follows_container(tree: &LayoutSession<'_>, idx: usize) -> bool {
-    let style = tree.physical_style(idx);
-    let relative = |size: Dimension| {
-        matches!(
-            size.expand(),
-            ExpandedDimension::Percent(_)
-                | ExpandedDimension::Calc(_)
-                | ExpandedDimension::FitContentPercent(_)
-                | ExpandedDimension::FitContentCalc(_)
-                | ExpandedDimension::Stretch
-        )
-    };
-    let relative_limit = |limit: LengthPercentageAuto| {
-        matches!(
-            limit.expand(),
-            ExpandedLengthPercentageAuto::Percent(_) | ExpandedLengthPercentageAuto::Calc(_)
-        )
-    };
-    let size = style.size();
-    let (min, max) = (style.min_size(), style.max_size());
-    !tree.has_vertical_writing_mode(idx)
-        || style.stated_aspect_ratio().is_some()
-        || relative(size.width)
-        || relative(size.height)
-        || [min.width, min.height, max.width, max.height]
-            .into_iter()
-            .any(relative_limit)
-}
-
 /// The border-box widths the keyword `min-width` and `max-width` of the
 /// vertical box `node_id` stand for: along its block axis every intrinsic
 /// keyword is its automatic width at the height `inputs` give it, and
@@ -597,6 +562,21 @@ fn vertical_block_bounds(
     inputs: &LayoutInput,
 ) -> Bounds {
     let idx = usize::from(node_id);
+    if (!limits.min.width.is_auto() || !limits.max.width.is_auto())
+        && let Some(extent) = wrapped_column_extent(tree, idx, inputs)
+    {
+        let bound = |tree: &LayoutSession<'_>, size: Dimension| {
+            if is_stretch(size) {
+                stretch_width(tree, idx, inputs)
+            } else {
+                (!size.is_auto()).then_some(extent)
+            }
+        };
+        return Bounds {
+            min: bound(tree, limits.min.width),
+            max: bound(tree, limits.max.width),
+        };
+    }
     // Browsers measure an intrinsic keyword along the block axis of a flex
     // container whose main axis is its inline axis at the block size it
     // states, which the line stretches to fill, and so leave such a container
@@ -640,13 +620,20 @@ fn vertical_block_bounds(
                     .push((idx, height));
             }
             use LengthProperty::*;
-            let width = probe(
+            let mut entries = neutral_size_overrides(&[Width, MinWidth, MaxWidth]);
+            let room = repetition_room(
                 tree,
-                node_id,
-                key,
-                along,
-                neutral_size_overrides(&[Width, MinWidth, MaxWidth]),
-            );
+                idx,
+                false,
+                inputs.parent_size.width,
+                inputs.parent_size.width,
+            )
+            .map(|(entry, room)| {
+                entries.push(entry);
+                room
+            });
+            let width = probe(tree, node_id, key, along, entries);
+            let width = past_repetition_room(tree, idx, false, inputs, width, room);
             if percentage_height_basis.is_some() {
                 tree.context.content_limit_percentage_height_bases.pop();
             }
@@ -707,11 +694,8 @@ fn definite_size_limits(
             AlignContentKeyword::Normal | AlignContentKeyword::Stretch
         );
         let rows_stretch = maximum && aligned && {
-            let report = crate::layout::taffy_adapter::algorithms::grid_report(
-                tree,
-                NodeId::from(idx),
-                *inputs,
-            );
+            let report =
+                grid_report_on_own_axes(tree, idx, with_stated_size(tree, idx, height, *inputs));
             let spanned = report
                 .items()
                 .map(|lines| usize::from(lines.row_start) - 1..usize::from(lines.row_end) - 1)
@@ -776,6 +760,170 @@ fn definite_size_limits(
         outer + edges
     });
     (line, true)
+}
+
+/// The report of the grid algorithm for the grid container `idx`, run on the
+/// axes of its own writing mode as its layout runs, for `inputs` on physical
+/// axes.
+fn grid_report_on_own_axes(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    inputs: LayoutInput,
+) -> crate::layout::taffy_adapter::GridInfo {
+    use crate::layout::taffy_adapter::algorithms::grid_report;
+    if !resolves_on_vertical_axes(tree, idx) {
+        return grid_report(tree, NodeId::from(idx), inputs);
+    }
+    let mut report = None;
+    tree.compute_on_own_axes(NodeId::from(idx), inputs, |tree, node_id, inputs| {
+        report = Some(grid_report(tree, node_id, inputs));
+        LayoutOutput::HIDDEN
+    });
+    report.expect("the grid algorithm ran on its own axes")
+}
+
+/// `inputs` with the size that the rows of the grid container `idx` repeat
+/// to fill along its physical height (`height`) or width known, when they
+/// leave it unknown (see [`repetition_room`]), so that the rows repeat as
+/// often as in its layout.
+fn with_stated_size(
+    tree: &LayoutSession<'_>,
+    idx: usize,
+    height: bool,
+    mut inputs: LayoutInput,
+) -> LayoutInput {
+    let basis = if height {
+        inputs.parent_size.height
+    } else {
+        inputs.parent_size.width
+    };
+    let Some((_, room)) = repetition_room(tree, idx, height, basis, inputs.parent_size.width)
+    else {
+        return inputs;
+    };
+    let (known, definite) = if height {
+        (
+            &mut inputs.known_dimensions.height,
+            &mut inputs.known_dimensions_are_definite.height,
+        )
+    } else {
+        (
+            &mut inputs.known_dimensions.width,
+            &mut inputs.known_dimensions_are_definite.width,
+        )
+    };
+    if known.is_none() {
+        *known = Some(room);
+        *definite = true;
+    }
+    inputs
+}
+
+/// The size along the physical height (`height`) or width of the grid
+/// container `idx` whose rows repeat to fill its block size, which a measure
+/// of its content takes as its maximum in place of its sizes, so that the
+/// rows repeat as often as in its layout: the override, and the size as a
+/// border-box size.
+///
+/// How many times `repeat(auto-fill, ...)` or `repeat(auto-fit, ...)` repeats
+/// follows the definite size of the container within its definite minimum
+/// and maximum, or else its definite maximum size (CSS Grid 1 §7.2.3.2), and
+/// browsers count the repetitions so before they measure the content for an
+/// intrinsic keyword: `height: 100px; max-height: min-content` keeps ten rows
+/// of `repeat(auto-fill, 10px)`, and so 100px. `basis` is what a percentage
+/// size resolves against, and `parent_width` what percentage padding does.
+fn repetition_room(
+    tree: &LayoutSession<'_>,
+    idx: usize,
+    height: bool,
+    basis: Option<f32>,
+    parent_width: Option<f32>,
+) -> Option<(OwnedPropertyOverride, f32)> {
+    if tree.nodes[idx].layout_display() != Display::Grid {
+        return None;
+    }
+    let style = tree.physical_style(idx);
+    // The rows run along the physical width of a vertical grid.
+    if height == resolves_on_vertical_axes(tree, idx)
+        || !crate::layout::taffy_adapter::RowSizing::repeat_to_fill(&style)
+    {
+        return None;
+    }
+    let (size, minimum, maximum) = if height {
+        (
+            style.size().height,
+            style.min_size().height,
+            style.max_size().height,
+        )
+    } else {
+        (
+            style.size().width,
+            style.min_size().width,
+            style.max_size().width,
+        )
+    };
+    let maximum = maximum.maybe_resolve(basis);
+    let room = match size.maybe_resolve(basis) {
+        Some(size) => {
+            let size = maximum.map_or(size, |maximum| size.min(maximum));
+            minimum
+                .maybe_resolve(basis)
+                .map_or(size, |minimum| size.max(minimum))
+        }
+        None => maximum?,
+    }
+    .max(0.0);
+    let edges = if style.box_sizing() == BoxSizing::ContentBox {
+        let edges = (style.padding().resolve_or_zero(parent_width)
+            + style.border().resolve_or_zero(parent_width))
+        .sum_axes();
+        if height { edges.height } else { edges.width }
+    } else {
+        0.0
+    };
+    let property = if height {
+        LengthProperty::MaxHeight
+    } else {
+        LengthProperty::MaxWidth
+    };
+    Some((px_length(property, room), room + edges))
+}
+
+/// `measured`, the border-box size along the physical height (`height`) or
+/// width of the grid container `idx` that a measure capped at `room` (see
+/// [`repetition_room`]) found, or the size its rows reach at that room when
+/// the cap may have cut them: rows past the repeated ones, as implicit rows
+/// that items are placed in, still count.
+fn past_repetition_room(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    height: bool,
+    inputs: &LayoutInput,
+    measured: f32,
+    room: Option<f32>,
+) -> f32 {
+    let Some(room) = room.filter(|&room| measured >= room - 0.01) else {
+        return measured;
+    };
+    let mut at_room = *inputs;
+    at_room.run_mode = RunMode::ComputeSize;
+    if height {
+        at_room.known_dimensions.height = Some(room);
+        at_room.known_dimensions_are_definite.height = true;
+    } else {
+        at_room.known_dimensions.width = Some(room);
+        at_room.known_dimensions_are_definite.width = true;
+    }
+    let report = grid_report_on_own_axes(tree, idx, at_room);
+    let style = tree.physical_style(idx);
+    let parent_width = inputs.parent_size.width;
+    let edges = (style.padding().resolve_or_zero(parent_width)
+        + style.border().resolve_or_zero(parent_width))
+    .sum_axes();
+    let edges = if height { edges.height } else { edges.width };
+    report
+        .row_extent()
+        .map_or(measured, |extent| measured.max(extent + edges))
 }
 
 /// Whether the flex or grid container `idx` has a size along its physical
@@ -4270,6 +4418,19 @@ fn height_bounds(
 ) -> Bounds {
     let idx = usize::from(node_id);
     let stretch = stretch_limit_height(tree, idx, inputs);
+    if let Some(extent) = wrapped_column_extent(tree, idx, inputs) {
+        let bound = |size: Dimension| {
+            if is_stretch(size) {
+                stretch
+            } else {
+                (!size.is_auto()).then_some(extent)
+            }
+        };
+        return Bounds {
+            min: bound(limits.min.height),
+            max: bound(limits.max.height),
+        };
+    }
     // A flex container whose main axis is horizontal, or a grid container
     // against a keyword maximum, keeps a stated height, as along the block
     // axis of a vertical box (see `vertical_block_bounds`).
@@ -4299,6 +4460,132 @@ fn height_bounds(
         min: bound(limits.min.height, false),
         max: bound(limits.max.height, true),
     }
+}
+
+/// The border-box block size that the intrinsic keywords of the flex
+/// container `idx` stand for when it wraps its items onto columns down a
+/// block size that does not come from its content: the longest of the columns
+/// that size makes, each as long as the outer hypothetical block sizes of its
+/// items and the gaps between them, as laid out at the size `inputs`, on
+/// physical axes, give it.
+///
+/// Browsers measure the keywords of such a container at the block size it
+/// has, so a column of items broken at `height: 5px` is as tall as its
+/// tallest item, and one that a stated `height: 200px` holds in one column as
+/// tall as its items together. An item is counted at the size its flex basis
+/// and its limits give it, before the column grows or shrinks it. A
+/// container under size containment counts no item. `None` for any other box.
+fn wrapped_column_extent(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    inputs: &LayoutInput,
+) -> Option<f32> {
+    if tree.nodes[idx].layout_display() != Display::Flex {
+        return None;
+    }
+    // The block axis of a vertical container runs along its physical width.
+    let vertical = resolves_on_vertical_axes(tree, idx);
+    let style = tree.physical_style(idx);
+    if style.flex_direction_is_row()
+        || !style.flex_wraps()
+        || !has_definite_size(tree, idx, !vertical)
+    {
+        return None;
+    }
+    let edges = (style.padding().resolve_or_zero(inputs.parent_size.width)
+        + style.border().resolve_or_zero(inputs.parent_size.width))
+    .sum_axes();
+    let edges = if vertical { edges.width } else { edges.height };
+    let containment = tree.nodes[idx].size_containment;
+    if containment.width && containment.height
+        || if vertical {
+            containment.width
+        } else {
+            containment.height
+        }
+    {
+        return Some(edges);
+    }
+    let items = tree
+        .child_ids(NodeId::from(idx))
+        .map(usize::from)
+        .filter(|&child| !tree.nodes[child].is_display_none() && !is_oof_box(tree, child))
+        .collect::<Vec<_>>();
+    // Without growing or shrinking, each item keeps its hypothetical size in
+    // the column the algorithm breaks it into.
+    let rigid = items
+        .iter()
+        .map(|&item| tree.nodes.box_key(item).expect("live flex item"))
+        .flat_map(|key| {
+            [
+                (key, OwnedPropertyOverride::flex_grow(0.0)),
+                (key, OwnedPropertyOverride::flex_shrink(0.0)),
+            ]
+        })
+        .collect::<Vec<_>>();
+    // The layouts are on the axes the algorithm runs on, those of the
+    // container's own writing mode: the columns run down their height.
+    let layouts = tree.with_overrides(rigid, |tree| {
+        flex_item_layouts_on_own_axes(tree, idx, *inputs)
+    });
+    // The items of one column overlap across the columns, whatever they are
+    // aligned to there; the columns do not overlap one another.
+    let mut spans = layouts
+        .iter()
+        .filter(|(child, _)| items.contains(child))
+        .map(|(_, layout)| {
+            let across = (
+                layout.location.x - layout.margin.left,
+                layout.location.x + layout.size.width + layout.margin.right,
+            );
+            let along = (
+                layout.location.y - layout.margin.top,
+                layout.location.y + layout.size.height + layout.margin.bottom,
+            );
+            (across, along)
+        })
+        .collect::<Vec<_>>();
+    spans.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+    let mut longest = 0.0_f32;
+    let mut column: Option<((f32, f32), (f32, f32))> = None;
+    for (across, along) in spans {
+        column = Some(match column {
+            Some((reach, extent)) if across.0 < reach.1 - 0.01 => (
+                (reach.0, reach.1.max(across.1)),
+                (extent.0.min(along.0), extent.1.max(along.1)),
+            ),
+            done => {
+                if let Some((_, extent)) = done {
+                    longest = longest.max(extent.1 - extent.0);
+                }
+                (across, along)
+            }
+        });
+    }
+    if let Some((_, extent)) = column {
+        longest = longest.max(extent.1 - extent.0);
+    }
+    Some(longest + edges)
+}
+
+/// The layouts the flex algorithm gives the items of the flex container
+/// `idx`, run on the axes of its own writing mode as its layout runs, for
+/// `inputs` on physical axes. The layouts are on the algorithm's axes.
+fn flex_item_layouts_on_own_axes(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    inputs: LayoutInput,
+) -> Vec<(usize, raikiri_layout_geometry::BoxLayout)> {
+    use crate::layout::taffy_adapter::algorithms::flex_item_layouts;
+    if !resolves_on_vertical_axes(tree, idx) {
+        return flex_item_layouts(tree, NodeId::from(idx), inputs);
+    }
+    let mut layouts = Vec::new();
+    tree.compute_on_own_axes(NodeId::from(idx), inputs, |tree, node_id, inputs| {
+        layouts = flex_item_layouts(tree, node_id, inputs);
+        LayoutOutput::HIDDEN
+    });
+    layouts
 }
 
 /// The automatic border-box height of `node_id` at the width `inputs` give it,
@@ -4360,7 +4647,19 @@ fn automatic_height(
     if flex_grid_container {
         entries.extend(width.overrides(true, width_adjustment));
     }
+    let room = repetition_room(
+        tree,
+        idx,
+        true,
+        inputs.parent_size.height,
+        inputs.parent_size.width,
+    )
+    .map(|(entry, room)| {
+        entries.push(entry);
+        room
+    });
     let height = probe(tree, node_id, key, along, entries);
+    let height = past_repetition_room(tree, idx, true, inputs, height, room);
     if percentage_height_basis.is_some() {
         tree.context.content_limit_percentage_height_bases.pop();
     }
