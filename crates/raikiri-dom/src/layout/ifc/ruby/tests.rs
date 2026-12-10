@@ -345,10 +345,30 @@ fn inline_generated_content_is_planned() {
 }
 
 #[test]
-fn generated_content_that_is_not_an_inline_box_falls_back() {
+fn generated_content_that_no_ruby_box_takes_falls_back() {
+    for sheet in [
+        "rt::after { content: 'g'; display: block }",
+        "rb::before { content: 'g'; display: ruby-text }",
+        "rt::before { content: 'g'; display: ruby-base }",
+    ] {
+        let mut container = 0;
+        let fixture = sheet_fixture(sheet, "", |doc, root| {
+            container = ruby(doc, root);
+            rb(doc, container, "a");
+            rt(doc, container, "x");
+        });
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_none(),
+            "{sheet}"
+        );
+    }
+}
+
+#[test]
+fn ruby_internal_atomic_and_image_generated_content_is_planned() {
     for sheet in [
         "ruby::before { content: 'g'; display: ruby-base }",
-        "rt::after { content: 'g'; display: block }",
+        "ruby::after { content: 'g'; display: ruby-text }",
         "rb::before { content: 'g'; display: inline-block }",
         "rt::before { content: url(a.png) }",
     ] {
@@ -359,7 +379,7 @@ fn generated_content_that_is_not_an_inline_box_falls_back() {
             rt(doc, container, "x");
         });
         assert!(
-            plan(&fixture.doc, &fixture.cascade, container).is_none(),
+            plan(&fixture.doc, &fixture.cascade, container).is_some(),
             "{sheet}"
         );
     }
