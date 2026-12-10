@@ -4,8 +4,8 @@ use raikiri_layout_geometry::Size;
 use raikiri_style::{
     ComputedFlexBasis,
     property::{
-        AlignSelfValue, ContentAlignmentValue as C, FlexDirectionValue as D, FlexWrapValue as W,
-        PositionValue, SelfAlignmentValue as A, SelfPosition as P,
+        AlignSelfValue, ContentAlignmentValue as C, ContentPosition as CP, FlexDirectionValue as D,
+        FlexWrapValue as W, PositionValue, SelfAlignmentValue as A, SelfPosition as P, WritingMode,
     },
 };
 
@@ -22,6 +22,11 @@ pub(crate) fn content(value: C) -> values::AlignContent {
         C::End => values::AlignContent::END,
         C::FlexStart => values::AlignContent::FLEX_START,
         C::FlexEnd => values::AlignContent::FLEX_END,
+        // Only a caller that knows the container can tell which edge is the
+        // line-left one (see `line_relative_content`); read without it,
+        // `left` and `right` are the edges of a left-to-right container.
+        C::Left => values::AlignContent::START,
+        C::Right => values::AlignContent::END,
         C::Safe(position) => values::AlignContent {
             safety: values::AlignmentSafety::Safe,
             ..content(position.alignment())
@@ -84,6 +89,28 @@ pub fn line_relative(value: A, rtl: bool) -> A {
         A::Unsafe(position) => A::Unsafe(resolve(position)),
         A::Left => resolve(P::Left).alignment(),
         A::Right => resolve(P::Right).alignment(),
+        other => other,
+    }
+}
+/// The content alignment `value` with `left` and `right` resolved to `start`
+/// or `end` (CSS Box Alignment 3 §5.1). `left_is_end` tells whether the left
+/// edge the keywords name is the end of the axis; `None` stands for an axis
+/// with no left edge, along which both keywords behave as `start`.
+// spec: https://www.w3.org/TR/css-align-3/#valdef-justify-content-left
+#[doc(hidden)]
+#[must_use]
+pub fn line_relative_content(value: C, left_is_end: Option<bool>) -> C {
+    let resolve = |position| match (position, left_is_end) {
+        (CP::Left | CP::Right, None) => CP::Start,
+        (CP::Left, Some(true)) | (CP::Right, Some(false)) => CP::End,
+        (CP::Left | CP::Right, Some(_)) => CP::Start,
+        (other, _) => other,
+    };
+    match value {
+        C::Safe(position) => C::Safe(resolve(position)),
+        C::Unsafe(position) => C::Unsafe(resolve(position)),
+        C::Left => resolve(CP::Left).alignment(),
+        C::Right => resolve(CP::Right).alignment(),
         other => other,
     }
 }
@@ -177,7 +204,24 @@ impl LayoutStyleView<'_> {
     /// How a container distributes free space along its main axis.
     #[inline]
     pub fn justify_content(&self) -> values::AlignContent {
-        content(self.prepared.values.justify_content)
+        let c = &*self.prepared.values;
+        let left_is_end =
+            if !self.flags().contains(StyleFlags::FLEX) || self.flex_direction_is_row() {
+                // Grid and row flex containers justify along their inline axis,
+                // where `left` and `right` are the line-left and line-right edges.
+                Some(self.line_left_is_inline_end())
+            } else if self.uses_vertical_direction() {
+                // The block axis of a column flex container in a vertical writing
+                // mode is horizontal, and the keywords name its physical edges, as
+                // in Chromium.
+                Some(!matches!(
+                    c.cssom_writing_mode,
+                    WritingMode::VerticalLr | WritingMode::SidewaysLr
+                ))
+            } else {
+                None
+            };
+        content(line_relative_content(c.justify_content, left_is_end))
     }
     /// The default cross-axis alignment of the items of a container.
     #[inline]

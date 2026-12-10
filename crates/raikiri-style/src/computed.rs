@@ -1513,9 +1513,9 @@ pub struct ComputedValues {
     ///
     /// [`PropertyKey::OverflowWrap`]: crate::property::PropertyKey::OverflowWrap
     pub overflow_wrap: OverflowWrap,
-    /// Renderer-facing absolute fallback for `letter-spacing`. This preserves
-    /// the existing layout contract; percentage and calc values use zero here
-    /// until text layout consumes [`Self::letter_spacing_computed`].
+    /// Used `letter-spacing` in CSS px for text layout: the
+    /// [`Self::letter_spacing_computed`] value with its percentage resolved
+    /// against this element's own font size (CSS Text 4 §8.2).
     pub letter_spacing: ComputedLength,
     /// Computed `letter-spacing` value retained for inheritance and CSSOM
     /// serialization. This carries percentages and mixed length-percentage

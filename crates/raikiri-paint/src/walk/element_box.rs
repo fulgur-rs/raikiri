@@ -346,6 +346,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let paint_border_radius = paintable_border_radius(
             &cv.border_radius,
             (has_border || cv.background_color.a > 0 || cv.has_background_image())
+                && raikiri_dom::paint_rules::border_radius_applies(cv)
                 && !raikiri_dom::has_applied_transform(document, node_id, cv)
                 && cv.filter.is_empty(),
         );

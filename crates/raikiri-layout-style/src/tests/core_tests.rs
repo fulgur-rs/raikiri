@@ -474,3 +474,15 @@ fn late_padding_changes_only_its_projected_edge_of_resolved_padding() {
         );
     }
 }
+
+#[test]
+fn content_reads_unresolved_left_and_right_as_the_edges_of_a_left_to_right_container() {
+    assert_eq!(
+        crate::flex::content(ContentAlignmentValue::Left),
+        values::AlignContent::START
+    );
+    assert_eq!(
+        crate::flex::content(ContentAlignmentValue::Right),
+        values::AlignContent::END
+    );
+}

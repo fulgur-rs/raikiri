@@ -72,7 +72,7 @@ impl LayoutStyleView<'_> {
         c.direction == Direction::Rtl && !upright
     }
     #[inline]
-    fn uses_vertical_direction(&self) -> bool {
+    pub(crate) fn uses_vertical_direction(&self) -> bool {
         self.vertical() || self.flags().contains(StyleFlags::SOURCE_VERTICAL_DIRECTION)
     }
     /// The used inline direction of the box.

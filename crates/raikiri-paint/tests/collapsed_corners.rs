@@ -270,3 +270,29 @@ fn a_junction_keeps_the_current_color_of_the_cell_that_paints_it() {
     );
     assert_eq!(junctions(&pixels, 3, 3), ["RRG", "RRG", "BBY"]);
 }
+
+#[test]
+fn a_collapsing_table_ignores_its_border_radius() {
+    // `border-radius` does not apply to a table in the collapsing border
+    // model (CSS Backgrounds 3 §5.1): the inner corner of its border stays
+    // square, as the cell's own radius already does, and no rounded inner
+    // edge bleeds into the cell.
+    let pixels = raster_table(
+        "border:4px solid green;border-radius:5px",
+        "<tr><td style='border:4px solid green;border-radius:10px'></td></tr>",
+    );
+    assert_eq!(junctions(&pixels, 2, 2), ["GG", "GG"]);
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    assert_eq!(pixel(0, 0), [0, 128, 0]);
+    assert_eq!(pixel(4, 4), [255, 255, 255]);
+    // Nor does its overflow clip round the corners of its cells.
+    let pixels = raster_table(
+        "border-radius:20px;overflow:hidden",
+        "<tr><td style='background:red'></td><td style='background:red'></td></tr>",
+    );
+    let index = (SIZE + 1) * 4;
+    assert_eq!(pixels[index..index + 3], [255, 0, 0]);
+}

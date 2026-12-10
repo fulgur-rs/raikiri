@@ -2245,13 +2245,18 @@ impl SpecifiedValues {
         let column_width = resolve_column_width(self.column_width, font_size, own_line_height, ctx);
         let letter_spacing_computed =
             resolve_letter_spacing(self.letter_spacing, font_size, own_line_height, ctx);
-        let letter_spacing = match self.letter_spacing {
-            LetterSpacingValue::Normal => ComputedLength::ZERO,
-            LetterSpacingValue::Length(length) => {
-                resolve_length(length, font_size, own_line_height, ctx)
+        // A percentage is of the font size of the text the spacing applies
+        // to (CSS Text 4 §8.2), and an inherited percentage stays one until
+        // here, so this element's own font size resolves it.
+        let letter_spacing = ComputedLength(match letter_spacing_computed {
+            crate::resolve::ComputedLetterSpacing::Px(px) => px,
+            crate::resolve::ComputedLetterSpacing::Percent(percent) => {
+                percent / 100.0 * font_size.px()
             }
-            LetterSpacingValue::Calc(_) => ComputedLength::ZERO,
-        };
+            crate::resolve::ComputedLetterSpacing::Calc(calc) => {
+                calc.px + calc.percent / 100.0 * font_size.px()
+            }
+        });
         let word_spacing_computed =
             resolve_word_spacing(self.word_spacing, font_size, own_line_height, ctx);
         let word_spacing = match self.word_spacing {

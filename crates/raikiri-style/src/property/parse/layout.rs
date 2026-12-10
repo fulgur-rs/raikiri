@@ -290,25 +290,36 @@ pub(crate) fn parse_flex_flow(input: &mut Parser<'_, '_>) -> Option<FlexFlow> {
     })
 }
 
-/// Parser for `justify-content`, and for `align-content` after
-/// [`parse_align_content`] has tried its baseline values:
-/// `normal | <content-distribution> | <overflow-position>? <content-position>`;
-/// see the scope carving in the [`ContentAlignmentValue`] docs. An
+/// Parser for `justify-content`:
+/// `normal | <content-distribution> |
+/// <overflow-position>? [ <content-position> | left | right ]`; see the
+/// scope carving in the [`ContentAlignmentValue`] docs. An
 /// `<overflow-position>` qualifies a position only, so `safe space-between`,
-/// `safe stretch` and `safe normal` are invalid, and so are `<baseline-position>`
-/// and the `left`/`right` values specific to justify-content.
+/// `safe stretch` and `safe normal` are invalid, and so is
+/// `<baseline-position>`.
 pub(super) fn parse_content_alignment(input: &mut Parser<'_, '_>) -> Option<ContentAlignmentValue> {
+    parse_axis_content_alignment(input, true)
+}
+
+/// The grammar that `justify-content` shares with `align-content` once
+/// [`parse_align_content`] has tried its baseline values; only the inline
+/// (justify) axis takes `left` and `right` (CSS Box Alignment 3 §5.1).
+fn parse_axis_content_alignment(
+    input: &mut Parser<'_, '_>,
+    inline_axis: bool,
+) -> Option<ContentAlignmentValue> {
     let overflow = parse_overflow_position(input);
     let ident = input.expect_ident().ok()?;
-    let Some(safe) = overflow else {
-        return ContentAlignmentValue::from_css_ident(ident);
+    let value = match overflow {
+        None => ContentAlignmentValue::from_css_ident(ident)?,
+        Some(true) => ContentAlignmentValue::Safe(ContentPosition::from_css_ident(ident)?),
+        Some(false) => ContentAlignmentValue::Unsafe(ContentPosition::from_css_ident(ident)?),
     };
-    let position = ContentPosition::from_css_ident(ident)?;
-    Some(if safe {
-        ContentAlignmentValue::Safe(position)
-    } else {
-        ContentAlignmentValue::Unsafe(position)
-    })
+    let line_relative = matches!(
+        value.position(),
+        Some(ContentPosition::Left | ContentPosition::Right)
+    );
+    (inline_axis || !line_relative).then_some(value)
 }
 
 /// Parser for `align-content`, which also accepts `baseline` and
@@ -322,7 +333,7 @@ pub(super) fn parse_align_content(input: &mut Parser<'_, '_>) -> Option<ContentA
     if baseline.is_ok() {
         return Some(ContentAlignmentValue::Baseline);
     }
-    parse_content_alignment(input)
+    parse_axis_content_alignment(input, false)
 }
 
 /// The `Result` form of [`parse_content_alignment`], following the wrapper
