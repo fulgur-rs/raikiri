@@ -205,8 +205,6 @@ fn page_margins_that_outgrow_the_root_font_keep_the_first_page_context() {
     let ComputedLengthPercentageOrAuto::Px(width) = size_of(&out, "a").0 else {
         panic!("width")
     };
-    assert!(
-        (width - font_size * 10.0).abs() < 0.01,
-        "{width} vs {font_size}"
-    );
+    assert!((width - 150.4).abs() < 0.01, "{width}");
+    assert!((font_size - 15.04).abs() < 0.01, "{font_size}");
 }

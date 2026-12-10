@@ -108,19 +108,28 @@ impl Run<'_, '_> {
         // page area its page context gives, with that context inheriting from
         // the new root, while the page area keeps moving less on each pass.
         // The probe runs again on every pass, because viewport lengths can
-        // change which box starts the document. When the page area settles,
-        // stops getting closer or runs out of passes, the element cascade
-        // runs once more in the exact page area of the context it keeps.
+        // change which box starts the document. When the page area settles or
+        // runs out of passes, the element cascade runs once more in the exact
+        // page area of the context it keeps. When the passes stop getting
+        // closer, the context before the last pass is kept: the element
+        // cascade ran in its page area.
         let mut previous_gap = f32::INFINITY;
+        let mut previous_context = (first_cascade.page.clone(), page_box);
         for pass in (1..=MAX_PAGE_AREA_PASSES).take_while(|_| !(self.is_aborted)()) {
             let page_area = page_area_size(&first_cascade.page, self.defaults);
             let gap = page_area_gap(cascade_options.viewport.unwrap_or_default(), page_area);
             if gap == 0.0 {
                 break;
             }
+            if gap >= previous_gap {
+                // The passes stopped getting closer. The element cascade ran
+                // in the page area of the previous page context, so keep it.
+                (first_cascade.page, page_box) = previous_context;
+                break;
+            }
             cascade_options.viewport = Some(page_area);
             let mut element_cascade = self.element_cascade(&cascade_options, &first_query)?;
-            if gap <= PAGE_AREA_TOLERANCE || gap >= previous_gap || pass == MAX_PAGE_AREA_PASSES {
+            if gap <= PAGE_AREA_TOLERANCE || pass == MAX_PAGE_AREA_PASSES {
                 element_cascade.replace_page(first_cascade.page.clone());
                 first_cascade = element_cascade;
                 // Marker images without full intrinsic dimensions are sized
@@ -129,6 +138,7 @@ impl Run<'_, '_> {
                 break;
             }
             previous_gap = gap;
+            previous_context = (first_cascade.page.clone(), page_box);
             let probed = self.probe_first_page_context(
                 &mut dom,
                 resume,
