@@ -4537,13 +4537,19 @@ fn wrapped_column_extent(
     });
     // A column is as long as its items and the gaps between them, whatever
     // space the column distributes between them or to their auto margins.
-    let mut columns: Vec<(f32, f32, usize)> = Vec::new();
+    // Aligned to the start of their column, the items of one column share
+    // its start edge across the columns, on the left or on the right as the
+    // cross axis runs; no item of another column has that edge.
+    let mut columns: Vec<((f32, f32), f32, usize)> = Vec::new();
     for ((_, layout), (_, before_auto, after_auto)) in layouts
         .iter()
         .zip(&outer.margins)
         .filter(|((child, _), _)| items.contains(child))
     {
-        let start = layout.location.x - layout.margin.left;
+        let across = (
+            layout.location.x - layout.margin.left,
+            layout.location.x + layout.size.width + layout.margin.right,
+        );
         let length = layout.size.height
             + if *before_auto { 0.0 } else { layout.margin.top }
             + if *after_auto {
@@ -4551,15 +4557,15 @@ fn wrapped_column_extent(
             } else {
                 layout.margin.bottom
             };
-        match columns
-            .iter_mut()
-            .find(|column| (column.0 - start).abs() < 0.01)
-        {
-            Some(column) => {
-                column.1 += length;
-                column.2 += 1;
+        match columns.iter_mut().find(|(reach, _, _)| {
+            (reach.0 - across.0).abs() < 0.01 || (reach.1 - across.1).abs() < 0.01
+        }) {
+            Some((reach, total, count)) => {
+                *reach = (reach.0.min(across.0), reach.1.max(across.1));
+                *total += length;
+                *count += 1;
             }
-            None => columns.push((start, length, 1)),
+            None => columns.push((across, length, 1)),
         }
     }
     let longest = columns
