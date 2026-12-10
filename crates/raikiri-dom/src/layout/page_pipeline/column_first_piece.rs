@@ -48,6 +48,10 @@ fn piece(
             ContentAlignmentValue::Normal
                 | ContentAlignmentValue::Start
                 | ContentAlignmentValue::FlexStart
+                // Along the block axis of a column, `left` and `right`
+                // behave as `start`.
+                | ContentAlignmentValue::Left
+                | ContentAlignmentValue::Right
         )
         || !height_follows_content(document, parent)
         || document.block_axis(parent).aspect_ratio().is_some()

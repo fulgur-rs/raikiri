@@ -1367,14 +1367,31 @@ fn align_content_parses_the_content_distributions_justify_content_does() {
 }
 
 #[test]
-fn content_alignment_rejects_left_right_and_last_baseline() {
-    // scope carving: `left`/`right` (justify-content-specific extension)
-    // lack corresponding taffy variants, and `last baseline` is not accepted
-    // by Chromium either, so they remain unsupported (see the
+fn content_alignment_rejects_last_baseline() {
+    // Chromium does not accept `last baseline` either (see the
     // `ContentAlignmentValue` doc).
-    assert_eq!(parse("left", "justify-content"), None);
-    assert_eq!(parse("right", "justify-content"), None);
     assert_eq!(parse("last baseline", "align-content"), None);
+}
+
+#[test]
+fn only_justify_content_takes_left_and_right() {
+    for (css, expected) in [
+        ("left", ContentAlignmentValue::Left),
+        ("RIGHT", ContentAlignmentValue::Right),
+        (
+            "safe left",
+            ContentAlignmentValue::Safe(ContentPosition::Left),
+        ),
+        (
+            "unsafe right",
+            ContentAlignmentValue::Unsafe(ContentPosition::Right),
+        ),
+    ] {
+        assert_eq!(content_alignments(css), [Some(expected), None], "{css:?}");
+    }
+    // `place-content` reads its first value as `align-content`.
+    assert_eq!(parse_entire("left", "place-content"), None);
+    assert!(parse_entire("center left", "place-content").is_some());
 }
 
 #[test]
@@ -1448,7 +1465,12 @@ fn every_content_alignment_parses_back_from_its_spelling() {
     for value in values {
         let css = value.as_css_str();
         assert!(seen.insert(css), "{css:?} spells two values");
-        assert_eq!(content_alignments(css), [Some(value); 2], "{css:?}");
+        let line_relative = matches!(
+            value.position(),
+            Some(ContentPosition::Left | ContentPosition::Right)
+        );
+        let align = (!line_relative).then_some(value);
+        assert_eq!(content_alignments(css), [Some(value), align], "{css:?}");
     }
 }
 
@@ -1462,7 +1484,6 @@ fn a_content_overflow_position_qualifies_a_position_only() {
         "unsafe space-between",
         "safe space-around",
         "unsafe space-evenly",
-        "safe left",
         "safe baseline",
         "safe safe center",
         "safe unsafe center",

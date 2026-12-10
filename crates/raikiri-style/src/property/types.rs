@@ -3970,12 +3970,14 @@ pub struct FlexFlow {
 ///   branch only for `align-content`) is not implemented, and Chromium does
 ///   not accept it either. `baseline` and `first baseline` are
 ///   [`Self::Baseline`].
-/// - **(a) spec-invalid for this pair**: `justify-content`'s separate
-///   `left`/`right` extension (`<content-position> | left | right`, keywords
-///   relative to writing mode) is not implemented; taffy has no matching variant.
+/// - `justify-content` alone also takes `left` and `right`
+///   (`<overflow-position>? [ <content-position> | left | right ]`, CSS Box
+///   Alignment 3 §5.1): [`Self::Left`], [`Self::Right`], and
+///   [`ContentPosition::Left`] or [`ContentPosition::Right`] under
+///   `safe`/`unsafe`. `align-content` rejects them.
 ///
-/// Following this crate's rule against inventing values, both cases
-/// **silently drop** the entire declaration on parse failure.
+/// Following this crate's rule against inventing values, an unsupported
+/// value **silently drops** the entire declaration on parse failure.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentAlignmentValue {
@@ -4006,6 +4008,11 @@ pub enum ContentAlignmentValue {
     FlexStart,
     /// `flex-end` — `<content-position>`.
     FlexEnd,
+    /// `left`, which only `justify-content` takes; see
+    /// [`ContentPosition::Left`].
+    Left,
+    /// `right`; see [`ContentPosition::Right`].
+    Right,
     /// `safe <content-position>`: when the content overflows the alignment
     /// container, it is aligned to `start` instead of the position, so that
     /// nothing is lost beyond the start edge (CSS Box Alignment 3 §4.4,
@@ -4038,16 +4045,22 @@ impl ContentAlignmentValue {
             Self::End => ContentPosition::End.as_css_str(),
             Self::FlexStart => ContentPosition::FlexStart.as_css_str(),
             Self::FlexEnd => ContentPosition::FlexEnd.as_css_str(),
+            Self::Left => ContentPosition::Left.as_css_str(),
+            Self::Right => ContentPosition::Right.as_css_str(),
             Self::Safe(ContentPosition::Center) => "safe center",
             Self::Safe(ContentPosition::Start) => "safe start",
             Self::Safe(ContentPosition::End) => "safe end",
             Self::Safe(ContentPosition::FlexStart) => "safe flex-start",
             Self::Safe(ContentPosition::FlexEnd) => "safe flex-end",
+            Self::Safe(ContentPosition::Left) => "safe left",
+            Self::Safe(ContentPosition::Right) => "safe right",
             Self::Unsafe(ContentPosition::Center) => "unsafe center",
             Self::Unsafe(ContentPosition::Start) => "unsafe start",
             Self::Unsafe(ContentPosition::End) => "unsafe end",
             Self::Unsafe(ContentPosition::FlexStart) => "unsafe flex-start",
             Self::Unsafe(ContentPosition::FlexEnd) => "unsafe flex-end",
+            Self::Unsafe(ContentPosition::Left) => "unsafe left",
+            Self::Unsafe(ContentPosition::Right) => "unsafe right",
             Self::Baseline => "baseline",
         }
     }
@@ -4062,6 +4075,29 @@ impl ContentAlignmentValue {
             "space-evenly" => Some(Self::SpaceEvenly),
             "space-around" => Some(Self::SpaceAround),
             _ => ContentPosition::from_css_ident(ident).map(ContentPosition::alignment),
+        }
+    }
+
+    /// The `<content-position>` (or `left`/`right`) of the value, whether or
+    /// not an `<overflow-position>` keyword qualifies it. `None` for `normal`,
+    /// the `<content-distribution>` values and `baseline`.
+    #[must_use]
+    pub const fn position(self) -> Option<ContentPosition> {
+        match self {
+            Self::Center => Some(ContentPosition::Center),
+            Self::Start => Some(ContentPosition::Start),
+            Self::End => Some(ContentPosition::End),
+            Self::FlexStart => Some(ContentPosition::FlexStart),
+            Self::FlexEnd => Some(ContentPosition::FlexEnd),
+            Self::Left => Some(ContentPosition::Left),
+            Self::Right => Some(ContentPosition::Right),
+            Self::Safe(position) | Self::Unsafe(position) => Some(position),
+            Self::Normal
+            | Self::Stretch
+            | Self::SpaceBetween
+            | Self::SpaceEvenly
+            | Self::SpaceAround
+            | Self::Baseline => None,
         }
     }
 }
@@ -4082,6 +4118,14 @@ pub enum ContentPosition {
     FlexStart,
     /// `flex-end`.
     FlexEnd,
+    /// `left`, which only `justify-content` takes: the line-left edge of the
+    /// alignment container (CSS Box Alignment 3 §5.1). Along an axis that is
+    /// not parallel to the inline axis, it behaves as `start`; layout
+    /// resolves it to `start` or `end`.
+    Left,
+    /// `right`: the line-right edge of the alignment container (see
+    /// [`Self::Left`]).
+    Right,
 }
 
 css_keywords!(ContentPosition {
@@ -4090,6 +4134,8 @@ css_keywords!(ContentPosition {
     End => "end",
     FlexStart => "flex-start",
     FlexEnd => "flex-end",
+    Left => "left",
+    Right => "right",
 });
 
 impl ContentPosition {
@@ -4103,6 +4149,8 @@ impl ContentPosition {
             Self::End => ContentAlignmentValue::End,
             Self::FlexStart => ContentAlignmentValue::FlexStart,
             Self::FlexEnd => ContentAlignmentValue::FlexEnd,
+            Self::Left => ContentAlignmentValue::Left,
+            Self::Right => ContentAlignmentValue::Right,
         }
     }
 }

@@ -7,6 +7,14 @@
 //! position the content fits in is aligned as written, and `place-content` sets
 //! both longhands. The floats of a block container move with its content.
 //!
+//! `justify-content: left` and `right` (CSS Box Alignment 3 §5.1) pack the
+//! items of a grid or row flex container against its line-left and
+//! line-right edges whatever its direction, and behave as `start` along the block
+//! axis of a column flex container in a horizontal writing mode. In a
+//! vertical writing mode, where that axis is horizontal, they name its
+//! physical left and right edges, as in Chromium. `align-content` rejects
+//! them.
+//!
 //! The expected border boxes are the ones Chromium computes for the same
 //! markup in an 800px by 600px viewport, with the body margin of 8px.
 
@@ -227,4 +235,73 @@ cases! {
     block_unsafe_center_moves_floats_of_a_plain_block_up:
         r#"<div style="margin-top:100px;align-content:unsafe center;height:30px;width:50px"><div id=t style="float:left;width:10px;height:40px"></div><div id=n style="height:20px"></div></div><div id=s style="height:10px"></div>"# =>
         [("t", (8.0, 95.0, 10.0, 40.0)), ("n", (8.0, 95.0, 50.0, 20.0)), ("s", (8.0, 130.0, 784.0, 10.0))];
+}
+
+cases! {
+    line_relative_row_left:
+        r#"<div style="display:flex;width:200px;height:20px;justify-content:left"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (8.0, 8.0, 20.0, 20.0)), ("b", (28.0, 8.0, 30.0, 20.0))];
+    line_relative_rowrev_left:
+        r#"<div style="display:flex;flex-direction:row-reverse;width:200px;height:20px;justify-content:left"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (38.0, 8.0, 20.0, 20.0)), ("b", (8.0, 8.0, 30.0, 20.0))];
+    line_relative_row_right:
+        r#"<div style="display:flex;width:200px;height:20px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (158.0, 8.0, 20.0, 20.0)), ("b", (178.0, 8.0, 30.0, 20.0))];
+    line_relative_rtl_left:
+        r#"<div dir=rtl style="display:flex;width:200px;height:20px;justify-content:left"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (38.0, 8.0, 20.0, 20.0)), ("b", (8.0, 8.0, 30.0, 20.0))];
+    line_relative_rtl_rowrev_right:
+        r#"<div dir=rtl style="display:flex;flex-direction:row-reverse;width:200px;height:20px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (158.0, 8.0, 20.0, 20.0)), ("b", (178.0, 8.0, 30.0, 20.0))];
+    line_relative_col_right:
+        r#"<div style="display:flex;flex-direction:column;width:50px;height:200px;justify-content:right"><div id=a style="height:20px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (8.0, 8.0, 50.0, 20.0)), ("b", (8.0, 28.0, 50.0, 30.0))];
+    line_relative_colrev_left:
+        r#"<div style="display:flex;flex-direction:column-reverse;width:50px;height:200px;justify-content:left"><div id=a style="height:20px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (8.0, 38.0, 50.0, 20.0)), ("b", (8.0, 8.0, 50.0, 30.0))];
+    line_relative_vrl_right:
+        r#"<div style="writing-mode:vertical-rl;display:flex;width:50px;height:200px;justify-content:right"><div id=a style="height:20px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (8.0, 158.0, 50.0, 20.0)), ("b", (8.0, 178.0, 50.0, 30.0))];
+    line_relative_vrl_rtl_left:
+        r#"<div dir=rtl style="writing-mode:vertical-rl;display:flex;width:50px;height:200px;justify-content:left"><div id=a style="height:20px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (8.0, 38.0, 50.0, 20.0)), ("b", (8.0, 8.0, 50.0, 30.0))];
+    line_relative_grid_rtl_right:
+        r#"<div dir=rtl style="display:grid;grid-template-columns:20px 30px;width:200px;height:20px;justify-content:right"><div id=a></div><div id=b></div></div>"# =>
+        [("a", (188.0, 8.0, 20.0, 20.0)), ("b", (158.0, 8.0, 30.0, 20.0))];
+    line_relative_safe_right:
+        r#"<div style="display:flex;width:40px;height:20px;justify-content:safe right"><div id=a style="width:30px;flex:none"></div><div id=b style="width:30px;flex:none"></div></div>"# =>
+        [("a", (8.0, 8.0, 30.0, 20.0)), ("b", (38.0, 8.0, 30.0, 20.0))];
+    line_relative_unsafe_right:
+        r#"<div style="display:flex;width:40px;height:20px;justify-content:unsafe right"><div id=a style="width:30px;flex:none"></div><div id=b style="width:30px;flex:none"></div></div>"# =>
+        [("a", (-12.0, 8.0, 30.0, 20.0)), ("b", (18.0, 8.0, 30.0, 20.0))];
+    line_relative_place_content:
+        r#"<div style="display:flex;width:200px;height:20px;place-content:center right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (158.0, 8.0, 20.0, 20.0)), ("b", (178.0, 8.0, 30.0, 20.0))];
+    line_relative_align_left_invalid:
+        r#"<div style="display:flex;flex-wrap:wrap;width:200px;height:100px;align-content:end;align-content:left"><div id=a style="width:20px;height:10px"></div><div id=b style="width:30px;height:10px"></div></div>"# =>
+        [("a", (8.0, 98.0, 20.0, 10.0)), ("b", (28.0, 98.0, 30.0, 10.0))];
+    line_relative_vrl_col_right:
+        r#"<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;width:200px;height:50px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (188.0, 8.0, 20.0, 50.0)), ("b", (158.0, 8.0, 30.0, 50.0))];
+    line_relative_vrl_col_left:
+        r#"<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;width:200px;height:50px;justify-content:left"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (38.0, 8.0, 20.0, 50.0)), ("b", (8.0, 8.0, 30.0, 50.0))];
+    line_relative_vlr_col_right:
+        r#"<div style="writing-mode:vertical-lr;display:flex;flex-direction:column;width:200px;height:50px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (158.0, 8.0, 20.0, 50.0)), ("b", (178.0, 8.0, 30.0, 50.0))];
+    line_relative_slr_col_right:
+        r#"<div style="writing-mode:sideways-lr;display:flex;flex-direction:column;width:200px;height:50px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (158.0, 8.0, 20.0, 50.0)), ("b", (178.0, 8.0, 30.0, 50.0))];
+    line_relative_vrl_colrev_left:
+        r#"<div style="writing-mode:vertical-rl;display:flex;flex-direction:column-reverse;width:200px;height:50px;justify-content:left"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (8.0, 8.0, 20.0, 50.0)), ("b", (28.0, 8.0, 30.0, 50.0))];
+    line_relative_vrl_rtl_col_right:
+        r#"<div dir=rtl style="writing-mode:vertical-rl;display:flex;flex-direction:column;width:200px;height:50px;justify-content:right"><div id=a style="width:20px"></div><div id=b style="width:30px"></div></div>"# =>
+        [("a", (188.0, 8.0, 20.0, 50.0)), ("b", (158.0, 8.0, 30.0, 50.0))];
+    line_relative_htb_col_right_safe:
+        r#"<div style="display:flex;flex-direction:column;width:50px;height:200px;justify-content:safe right"><div id=a style="height:20px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (8.0, 8.0, 50.0, 20.0)), ("b", (8.0, 28.0, 50.0, 30.0))];
+    line_relative_vrl_row_left_abs:
+        r#"<div style="writing-mode:vertical-rl;display:flex;width:50px;height:200px;justify-content:left;position:relative"><div id=a style="position:absolute;height:20px;width:10px"></div><div id=b style="height:30px"></div></div>"# =>
+        [("a", (48.0, 8.0, 10.0, 20.0)), ("b", (8.0, 8.0, 50.0, 30.0))];
 }
