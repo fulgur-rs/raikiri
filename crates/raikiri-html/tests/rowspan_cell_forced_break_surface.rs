@@ -443,6 +443,14 @@ fn a_box_forcing_breaks_before_and_after_itself_in_a_cell_spanning_rows_overflow
             r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div><div style="break-before:page">H</div>h</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
             &["G@0,0 X@20,0", "H@0,0 Y@20,0 Z@0,45 h@0,30"],
         ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"> </div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<span><div style="break-before:page">H</div></span><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,45", "H@0,0 I@0,30 Z@0,0"],
+        ),
     ]);
 }
 
@@ -476,6 +484,14 @@ fn a_break_forced_in_a_cell_spanning_rows_of_a_table_with_a_repeated_header_or_f
         (
             r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div>H</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
             &["A@20,30 G@0,30 T@0,0", "B@20,0 C@20,30 H@0,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=2 style="padding:0;vertical-align:top">G<div style="break-before:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr><tr><td style="padding:0;vertical-align:top">A</td><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td><td style="padding:0;vertical-align:top">D</td></tr><tr><td style="padding:0;vertical-align:top">E</td><td style="padding:0;vertical-align:top">F</td></tr></table><div>Z</div>"#,
+            &[
+                "G@0,30 T@0,0 X@20,30 Y@20,60",
+                "A@0,0 B@20,0 C@0,30 D@20,30 E@0,60 F@20,60 H@0,0",
+                "Z@0,0",
+            ],
         ),
     ]);
 }
@@ -520,4 +536,15 @@ fn a_break_forced_after_a_box_breaks_the_rows_of_a_table_crossing_the_page_end()
             ],
         ),
     ]);
+}
+
+#[test]
+fn a_break_forced_at_the_end_of_a_cell_after_deeply_nested_boxes_breaks_the_rows() {
+    let nested = format!("{}K{}", "<div>".repeat(130), "</div>".repeat(130));
+    assert_pages(&[(
+        &format!(
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">{nested}<div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#
+        ),
+        &["I@0,30 K@0,0 X@20,0", "Y@20,0 Z@0,30"],
+    )]);
 }
