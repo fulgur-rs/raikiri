@@ -989,6 +989,25 @@ impl Content<'_, '_> {
         styled(self.doc, self.cascade, &values, id, self.fonts).map(Some)
     }
 
+    /// The style the `pseudo` of `element`, whose generated node id is `id`,
+    /// has on the first line, when a `::first-line` reaches it, recorded for
+    /// the paint of the line.
+    fn generated_first_line_style(
+        &mut self,
+        id: usize,
+        element: usize,
+        pseudo: PseudoElem,
+    ) -> Result<Option<InlineStyle>, IfcError> {
+        let Some(first_line) = self.sink.first_letter.first_line.as_mut() else {
+            return Ok(None);
+        };
+        let Some(values) = first_line.generated(self.doc, self.cascade, element, pseudo) else {
+            return Ok(None);
+        };
+        first_line.note_generated(id, values.clone());
+        styled(self.doc, self.cascade, &values, element, self.fonts).map(Some)
+    }
+
     /// Open the inline box of the element `id`, with `first`, the style it
     /// has on the first line when a `::first-line` reaches it.
     fn open_inline(
@@ -1031,18 +1050,17 @@ impl Content<'_, '_> {
     /// style of `owner`.
     fn paragraph(&mut self, owner: usize) -> Result<shodo::style::ParagraphStyle, IfcError> {
         // A generated box starts from its own style; its element stands for
-        // it where the style refers to the document, and on the first line.
-        let (cv, owner) = match generated_origin(owner) {
-            Some((element, _)) => (
-                computed_for_id(self.cascade, owner).unwrap_or(&self.cascade.computed[element]),
-                element,
-            ),
-            None => (&self.cascade.computed[owner], owner),
-        };
-        let root = styled(self.doc, self.cascade, cv, owner, self.fonts)?; // cov:ignore: inline_style rejects only keywords added to its style enums after it was written.
+        // it where the style refers to the document.
+        let origin = generated_origin(owner);
+        let element = origin.map_or(owner, |(element, _)| element);
+        let cv = computed_for_id(self.cascade, owner).unwrap_or(&self.cascade.computed[element]);
+        let root = styled(self.doc, self.cascade, cv, element, self.fonts)?; // cov:ignore: inline_style rejects only keywords added to its style enums after it was written.
         // On the first line the text starts from the values `owner` has
         // there (CSS Pseudo 4 §2.1.2).
-        let first_line = self.first_line_style(owner)?;
+        let first_line = match origin {
+            Some((element, pseudo)) => self.generated_first_line_style(owner, element, pseudo)?,
+            None => self.first_line_style(owner)?,
+        };
         // The content's own `direction` and `unicode-bidi` give its base
         // direction.
         Ok(shodo::style::ParagraphStyle {
@@ -1086,7 +1104,12 @@ impl Content<'_, '_> {
         self.rtc_owner = previous_owner;
         self.in_line = in_line;
         pushed?;
-        let node = part.element.or(first_text).unwrap_or(text);
+        // A generated box is named after its pseudo-element.
+        let node = part
+            .element
+            .or(part.generated.then_some(part.style_owner))
+            .or(first_text)
+            .unwrap_or(text);
         Ok((NodeId(node as u64), RubyContent::from_builder(builder)))
     }
 
@@ -1102,7 +1125,12 @@ impl Content<'_, '_> {
         if let Some(element) = part.element {
             self.push_generated(builder, element, PseudoElem::Before, letter)?;
         }
-        self.push_nodes(builder, &part.children, ends, letter)?;
+        // The box of a generated part is the pseudo-element's own: its
+        // content goes in without another inline box.
+        self.sink.images.ruby_part = part.generated;
+        let pushed = self.push_nodes(builder, &part.children, ends, letter);
+        self.sink.images.ruby_part = false;
+        pushed?;
         if let Some(element) = part.element {
             self.push_generated(builder, element, PseudoElem::After, letter)?;
         }
@@ -1874,9 +1902,11 @@ impl Content<'_, '_> {
         let mut annotations = Vec::with_capacity(level.annotations.len());
         for (index, part) in level.annotations.iter().enumerate() {
             let (node, content) = self.part(part, Letter::Annotation, text, level.container)?;
-            self.sink
-                .containers
-                .root(node.0 as usize, level.container, part.element.is_some());
+            self.sink.containers.root(
+                node.0 as usize,
+                level.container,
+                part.element.is_some() || part.generated,
+            );
             annotations.push(shodo::RubyAnnotation {
                 node,
                 content,

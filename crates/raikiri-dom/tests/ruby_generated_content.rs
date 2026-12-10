@@ -264,6 +264,33 @@ fn generated_boxes_in_ruby_content_match_the_same_boxes_as_elements() {
             format!("<span>aaaa<span style='{block}'></span></span><span id=b>x</span>"),
         ),
         (
+            "<style>div::first-letter{font-size:20px}\
+             ruby::after{display:ruby-text;content:'x';font-size:5px}</style>\
+             <ruby>(</ruby>a<span id=b>bc</span>"
+                .to_owned(),
+            "<style>div::first-letter{font-size:20px}</style>\
+             <ruby>(<rt>x</rt></ruby>a<span id=b>bc</span>"
+                .to_owned(),
+        ),
+        (
+            "<style>div::first-letter{font-size:20px}\
+             rtc::after{display:ruby-text;content:'x'}</style>\
+             <ruby>(<rtc></rtc></ruby>a<span id=b>bc</span>"
+                .to_owned(),
+            "<style>div::first-letter{font-size:20px}</style>\
+             <ruby>(<rtc><rt>x</rt></rtc></ruby>a<span id=b>bc</span>"
+                .to_owned(),
+        ),
+        (
+            "<style>div::first-line{font-size:20px}\
+             ruby::after{display:ruby-text;content:'bb';font-size:5px}</style>\
+             <ruby>aaaa</ruby><span id=b>x</span>"
+                .to_owned(),
+            "<style>div::first-line{font-size:20px}</style>\
+             <ruby>aaaa<rt style='font-size:5px'>bb</rt></ruby><span id=b>x</span>"
+                .to_owned(),
+        ),
+        (
             "<style>ruby::after{display:ruby-text;content:'bb';visibility:hidden}</style>\
              <ruby>aaaa</ruby><span id=b>x</span>"
                 .to_owned(),

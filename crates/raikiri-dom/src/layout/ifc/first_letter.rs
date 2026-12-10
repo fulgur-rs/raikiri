@@ -235,6 +235,13 @@ impl FirstLetter {
                     ) else {
                         continue; // cov:ignore: in-flow generated text requires a retained pseudo style and nonempty content, so generated_text always returns Some.
                     };
+                    // A generated annotation of a ruby laid out as ruby sits
+                    // beside the base text too.
+                    if cv.display == DisplayValue::RubyText
+                        && is_planned_generated_annotation(doc, cascade, id, &mut planned)
+                    {
+                        continue;
+                    }
                     if value.is_empty()
                         && (cv.display.is_inline_flow() || cv.display == DisplayValue::Contents)
                     {
@@ -858,6 +865,24 @@ impl PredecessorCache {
 
 /// Whether the ruby annotation `id` is laid out beside its base, i.e. its
 /// nearest ruby container is planned as ruby rather than projected inline.
+/// Whether a `::before` or `::after` of `element` with `display: ruby-text`
+/// is an annotation of a ruby laid out as ruby: `element` is that ruby
+/// container, or is inside it.
+fn is_planned_generated_annotation(
+    doc: &Document,
+    cascade: &CascadeResult,
+    element: usize,
+    planned: &mut std::collections::HashMap<usize, bool>,
+) -> bool {
+    if doc.nodes[element].display().is_ruby_container() {
+        *planned
+            .entry(element)
+            .or_insert_with(|| super::ruby::plan(doc, cascade, element).is_some())
+    } else {
+        is_planned_annotation(doc, cascade, element, planned)
+    }
+}
+
 fn is_planned_annotation(
     doc: &Document,
     cascade: &CascadeResult,
