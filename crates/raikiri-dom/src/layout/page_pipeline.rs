@@ -4757,17 +4757,8 @@ fn breaks_before_inside(
         }
         let display = node.display();
         if matches!(display, DisplayValue::Contents | DisplayValue::Inline) {
-            // An inline box stands between two breaks, empty or not; a box
-            // with `display: contents` lays its children out in its place.
-            if display == DisplayValue::Inline
-                && node
-                    .children
-                    .iter()
-                    .all(|&inner| passed_over_by_breaks(document, cascade, inner))
-            {
-                after_break = false;
-                continue;
-            }
+            // A box with `display: contents`, or an inline box, lays the
+            // boxes inside it out in the flow around it.
             if breaks_before_inside(document, cascade, child, after_break, depth + 1)? {
                 return Ok(true);
             }

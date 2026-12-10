@@ -451,6 +451,18 @@ fn a_box_forcing_breaks_before_and_after_itself_in_a_cell_spanning_rows_overflow
             r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<span><div style="break-before:page">H</div></span><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
             &["G@0,0 X@20,0 Y@20,45", "H@0,0 I@0,30 Z@0,0"],
         ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div>K</div><div></div><span style="display:inline-block">i</span><span><span style="display:inline-block">j</span></span><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["I@0,60 K@0,0 X@40,0 i@0,30 j@20,30", "Y@40,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><span style="display:inline-block">i</span><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,45 i@0,0", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,30", "H@0,0"],
+        ),
     ]);
 }
 
