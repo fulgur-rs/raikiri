@@ -4474,7 +4474,8 @@ fn height_bounds(
 /// tallest item, and one that a stated `height: 200px` holds in one column as
 /// tall as its items together. An item is counted at the size its flex basis
 /// and its limits give it, before the column grows or shrinks it. A
-/// container under size containment counts no item. `None` for any other box.
+/// container under size containment counts no item. `None` for any other box,
+/// and for one with an aspect ratio, whose keywords its ratio resolves.
 fn wrapped_column_extent(
     tree: &mut LayoutSession<'_>,
     idx: usize,
@@ -4488,6 +4489,7 @@ fn wrapped_column_extent(
     let style = tree.physical_style(idx);
     if style.flex_direction_is_row()
         || !style.flex_wraps()
+        || style.stated_aspect_ratio().is_some()
         || !has_definite_size(tree, idx, !vertical)
     {
         return None;
