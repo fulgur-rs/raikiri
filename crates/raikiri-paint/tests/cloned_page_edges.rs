@@ -304,3 +304,40 @@ fn a_cloned_block_of_a_set_height_that_fits_its_page_paints_as_one_box() {
         );
     }
 }
+
+#[test]
+fn an_empty_cloned_block_of_a_set_height_grows_by_its_edges_at_each_break() {
+    // Chromium repeats the border at the break and moves the rest of the
+    // 300px content box on, so the box ends 12px lower.
+    const YELLOW: [u8; 3] = [255, 255, 0];
+    for style in ["height:300px", "min-height:300px"] {
+        assert_eq!(
+            runs_per_page(&format!(
+                "<div class=b style='{style}'></div>\
+                 <div style='height:20px;background:yellow'></div>"
+            )),
+            [
+                vec![(0, BLUE), (6, GRAY), (194, RED)],
+                vec![
+                    (0, BLUE),
+                    (6, GRAY),
+                    (118, RED),
+                    (124, YELLOW),
+                    (144, WHITE)
+                ],
+            ],
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_block_of_a_set_height_in_a_cloned_block_goes_on_below_the_repeated_edges() {
+    assert_eq!(
+        runs_per_page("<div class=b><div style='height:300px'></div></div>"),
+        [
+            vec![(0, BLUE), (6, GRAY), (194, RED)],
+            vec![(0, BLUE), (6, GRAY), (118, RED), (124, WHITE)],
+        ]
+    );
+}

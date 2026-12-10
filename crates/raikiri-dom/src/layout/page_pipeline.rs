@@ -13311,6 +13311,72 @@ fn holds_no_content(document: &Document, node_id: usize) -> bool {
         })
 }
 
+/// Whether `node_id` is an empty block (see [`holds_no_content`]) of plain
+/// block flow, where a page break inside it repeats the edges of the boxes
+/// that clone their decorations, itself included, and its height grows by
+/// them (see `PaginationState::grow_box_across_cloned_edges`): a box that is
+/// not replaced and that does not avoid breaks inside it, in a chain of
+/// in-flow block containers up to the root that neither float, clip their
+/// overflow, nor lay out columns, flex, grid or table boxes.
+pub(crate) fn empty_block_in_plain_flow(
+    document: &Document,
+    cascade: &CascadeResult,
+    node_id: usize,
+) -> bool {
+    let plain = |id: usize| {
+        let node = &document.nodes[id];
+        cascade.computed.get(id).is_some_and(|cv| {
+            matches!(
+                node.display(),
+                DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem
+            ) && !matches!(
+                node.position(),
+                PositionValue::Absolute | PositionValue::Fixed
+            ) && matches!(cv.float, FloatValue::None)
+                && !node.is_multicol_container()
+                && !crate::paint_rules::clips_overflow(cv)
+        })
+    };
+    holds_no_content(document, node_id)
+        && !is_replaced_for_pagination(document, node_id)
+        && matches!(
+            cascade.computed[node_id].break_inside,
+            raikiri_style::property::BreakInside::Auto
+        )
+        && document
+            .inclusive_ancestors(node_id)
+            .filter(|&id| document.nodes[id].tag_name().is_some())
+            .all(plain)
+}
+
+/// The room that page breaks inside the empty block `node_id` repeat, when
+/// it is one of plain block flow (see [`empty_block_in_plain_flow`]) and they
+/// repeat any: the closing padding and border of the boxes around it that
+/// clone their decorations, which end each page above the page end, and all
+/// the edges, around it and its own when it clones its decorations, that
+/// each break adds.
+pub(super) fn empty_box_cloned_edges(
+    document: &super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    node_id: usize,
+) -> Option<(f32, f32)> {
+    let node = &document.nodes[node_id];
+    if node.layout.size.height <= 0.0 || !empty_block_in_plain_flow(document, cascade, node_id) {
+        return None;
+    }
+    let (outer_top, outer_bottom) = document
+        .layout_parent_of(node_id)
+        .map_or((0.0, 0.0), |parent| cloned_block_insets(document, parent));
+    let own = if node.clones_box_decorations && !node.size_containment.height {
+        let layout = node.layout;
+        layout.border.top + layout.padding.top + layout.border.bottom + layout.padding.bottom
+    } else {
+        0.0
+    };
+    let gap = outer_top + outer_bottom + own;
+    (gap > 0.0).then_some((outer_bottom, gap))
+}
+
 /// Whether the empty block `node_id` (see [`holds_no_content`]) lies in the
 /// block flow of a table cell whose table has a header or footer group, whose
 /// copies may take room where the page breaks inside the block (see

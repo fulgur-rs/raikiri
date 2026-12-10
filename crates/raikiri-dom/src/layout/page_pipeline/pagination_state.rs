@@ -1569,9 +1569,21 @@ impl PaginationState {
             (&page_break, &position),
         );
         let across_copies = across_copies?;
+        let across_clones = match across_copies {
+            Some(_) => Ok(None),
+            None => self.grow_box_across_cloned_edges(
+                document,
+                env,
+                candidate,
+                entry,
+                (&page_break, &position),
+            ),
+        };
+        let across_clones = across_clones?;
         let grown = self
             .move_first_grid_row(document, env, candidate, entry, position.effective_y)
-            .or(across_copies);
+            .or(across_copies)
+            .or(across_clones);
         let BoxPosition {
             mut effective_y,
             starts_after_forced_break,
@@ -7373,6 +7385,85 @@ impl PaginationState {
         if let Some((holder, before)) = growth {
             self.grow_last_row_by(document, origins, (row, node_id), holder, before);
         }
+        let mut grown = candidate.clone();
+        grown.height = document.nodes[node_id].layout.size.height;
+        Ok(Some(grown))
+    }
+
+    /// Grows the empty box `candidate` by the padding and border that the
+    /// page breaks inside it repeat: its own, when it clones its decorations,
+    /// and those of the boxes around it that clone theirs (CSS Fragmentation
+    /// 3, section 5.4). The box keeps its whole content height for the pages
+    /// it reaches, as in Chromium, so each break moves its end, and the flow
+    /// after it, down by the repeated edges. A box whose content sets its
+    /// height leaves that room with its lines instead (see
+    /// `cloned_block_insets`). Returns the box with its grown height, when it
+    /// grew.
+    fn grow_box_across_cloned_edges(
+        &mut self,
+        document: &mut LayoutSession<'_>,
+        env: &FlowEnv<'_>,
+        candidate: &PageCandidate,
+        entry: &CandidateEntry,
+        (page_break, position): (&BoxBreak, &BoxPosition),
+    ) -> Result<Option<PageCandidate>, Halt> {
+        let node_id = candidate.node_id;
+        if candidate.context.is_float_descendant()
+            || candidate.context.is_out_of_flow_descendant()
+            || candidate.context.is_table_row()
+            || !is_block_flow_box(document, env.cascade, candidate)
+            || page_break.overflow.unbreakable
+            || super::box_is_unbreakable(
+                document,
+                env.cascade,
+                node_id,
+                document.context.pagination_on_transposed_axes,
+            )
+        {
+            return Ok(None);
+        }
+        let Some((outer_bottom, gap)) =
+            super::empty_box_cloned_edges(document, env.cascade, node_id)
+        else {
+            return Ok(None);
+        };
+        let origins = env.page_origins;
+        let top = position.effective_y - page_break.relative_offset;
+        let mut bottom = top + document.nodes[node_id].layout.size.height;
+        let mut page = origins.page_index_for_y(top + 0.001);
+        let mut grown = 0.0;
+        loop {
+            let next = page.saturating_add(1);
+            // The page closes with the edges of the boxes around this one.
+            let cut = origins.origin(next) - outer_bottom;
+            // Edges that fill the next page leave no room for the box there.
+            if top >= cut - 0.001 || bottom <= cut + 0.001 || gap >= origins.step_at(next) - 0.001 {
+                break;
+            }
+            bottom += gap;
+            grown += gap;
+            reach_page(env.control, next)?;
+            page = next;
+        }
+        if grown <= 0.001 {
+            return Ok(None);
+        }
+        let old_height = document.nodes[node_id].layout.size.height;
+        document.nodes[node_id].layout.size.height += grown;
+        document.mark_pagination_extent_dirty(node_id);
+        // The lines and boxes after the box in a paragraph that lays it out
+        // among its lines follow its end.
+        super::follow_grown_ifc_block(document, node_id, old_height, grown);
+        super::shift_block_flow_after(
+            document,
+            env.cascade,
+            node_id,
+            env.body_id,
+            grown,
+            &mut self.subtree_shifts,
+            entry.page_before_candidate,
+        );
+        self.flow_shift += grown;
         let mut grown = candidate.clone();
         grown.height = document.nodes[node_id].layout.size.height;
         Ok(Some(grown))

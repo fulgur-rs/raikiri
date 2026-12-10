@@ -2361,6 +2361,14 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     && !unbreakable_box
                     && !is_float
                     && super::empty_box_in_repeating_table(document, node_id);
+                // An empty block whose breaks repeat the edges of cloned
+                // boxes grows by them (see `grow_box_across_cloned_edges`).
+                let cloned_edges_candidate = nested_flow_base
+                    && !inline_level
+                    && is_block_flow_box
+                    && !unbreakable_box
+                    && !is_float
+                    && super::empty_box_cloned_edges(document, cascade, node_id).is_some();
                 let nested_float_candidate = (nested_candidate_base && (is_float || clears_float)
                     || cell_clear_base)
                     && can_move_nested;
@@ -2491,6 +2499,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                         || nested_avoid_candidate
                         || nested_float_candidate
                         || cell_copy_gap_candidate
+                        || cloned_edges_candidate
                         || closing_edges_candidate
                         || flex_margins_candidate
                         || min_height_edges_candidate.is_some()

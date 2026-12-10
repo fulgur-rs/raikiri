@@ -596,6 +596,22 @@ pub fn border_radius_applies(cv: &ComputedValues) -> bool {
         && matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable))
 }
 
+/// Whether the box of the element `id` repeats its padding and border at the
+/// page breaks inside it as an empty box of plain block flow that clones its
+/// decorations, whatever its height: layout grows such a box by its repeated
+/// edges at each break (CSS Fragmentation 3, section 5.4). A size-contained
+/// box does not.
+pub fn repeats_cloned_edges_of_empty_box(
+    document: &Document,
+    cascade: &CascadeResult,
+    id: usize,
+) -> bool {
+    let node = &document.nodes[id];
+    node.clones_box_decorations
+        && !node.height_is_size_contained()
+        && crate::layout::empty_block_in_plain_flow(document, cascade, id)
+}
+
 /// Whether the element has a box of its own to paint: its background,
 /// borders and outline. A `display: contents` element has none (CSS
 /// Display 3 §2.5), even where layout keeps a node for its contents.
