@@ -5623,3 +5623,23 @@ css/css-fonts/first-available-font-004.html
 css/css-fonts/first-available-font-005.html
 css/css-fonts/first-available-font-006.html
 css/css-fonts/first-available-font-007.html
+
+# --- justify-content: left / right (WPT pin 97ea26e2, EXACT, Linux, 2026-12-10) ---
+# Pass once justify-content takes left and right (CSS Box Alignment 3 section 5.1): the line-left and line-right edges along the inline axis, the physical edges of the horizontal main axis of a column flex container in a vertical writing mode, and start along the block axis of a column flex container in a horizontal one. KEEP in audit-vacuous-passes.
+css/css-flexbox/flexbox-justify-content-horiz-001a.xhtml
+css/css-flexbox/flexbox-justify-content-horiz-001b.xhtml
+css/css-flexbox/flexbox-justify-content-horiz-003.xhtml
+css/css-flexbox/flexbox-justify-content-horiz-005.xhtml
+css/css-flexbox/flexbox-justify-content-horiz-006.xhtml
+css/css-flexbox/flexbox-justify-content-vert-006.xhtml
+css/css-flexbox/flexbox-justify-content-wmvert-001.xhtml
+css/css-flexbox/flexbox_justifycontent-left-001.html
+css/css-flexbox/flexbox_justifycontent-left-002.html
+css/css-flexbox/flexbox_justifycontent-right-001.html
+css/css-flexbox/flexbox_justifycontent-right-002.html
+css/css-flexbox/justify-content-sideways-001.html
+
+# --- letter-spacing percentages (WPT pin 97ea26e2, EXACT, Linux, 2026-12-10) ---
+# Pass once a percentage or calc() letter-spacing is used as the share of the font size of the text it spaces (CSS Text 4 section 8.2), the font size of each element an inherited percentage reaches. KEEP in audit-vacuous-passes.
+css/CSS2/css1/c542-letter-sp-001.xht
+css/css-text/letter-spacing/letter-spacing-percent-001.html
