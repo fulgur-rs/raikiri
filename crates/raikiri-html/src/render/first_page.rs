@@ -14,6 +14,24 @@ use raikiri_style::{
 };
 use raikiri_traits::{PageBox, RenderError, RenderWarning, ResourceKind, WarningKind};
 
+/// How many times the element cascade may run again in the page area its
+/// page context gives.
+///
+/// A document whose page area moves by a fraction of the change in its root
+/// font size gets geometrically closer on each pass; this bounds the passes
+/// of one that gets closer slowly.
+const MAX_PAGE_AREA_PASSES: u32 = 8;
+
+/// How far the page area may be from the viewport the element cascade ran in
+/// for the two to count as settled: 1/64 px, the layout unit of the common
+/// engines.
+const PAGE_AREA_TOLERANCE: f32 = 1.0 / 64.0;
+
+/// The larger of the differences in width and height of two page areas.
+fn page_area_gap(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs())
+}
+
 /// What the first page leaves for the layout that follows it.
 pub(super) struct FirstPage {
     /// The document, with its fonts, before any layout.
@@ -36,7 +54,6 @@ impl Run<'_, '_> {
         &self,
         resume: Option<&ResumePoint>,
     ) -> Result<FirstPage, RenderError> {
-        let media_context = &self.config.media_context;
         let base_url = self.base_url;
         // Resolve the first page context before layout so `:first` and the first
         // resolved `@page size` participate in the initial fragmentainer.
@@ -54,50 +71,109 @@ impl Run<'_, '_> {
         }
         let font_report =
             enable_inline_engine(&mut dom, self.resources, self.font_faces, self.font_loader);
-        let cascade_options = self.element_cascade_options(&dom, &first_query);
-        let mut first_cascade = self.element_cascade(&cascade_options, &first_query)?;
-        // The first class-A box can select a named page. Resolve that name before
-        // the initial layout so a named `:first` page is not flattened to the
-        // anonymous page geometry. Only the page context depends on the name.
-        // A resumed layout takes the first page's name from the earlier layout.
+        let mut cascade_options = self.element_cascade_options(&dom, &first_query);
+        let mut preloads = ImagePreloads::default();
+        let mut element_cascade = self.element_cascade(&cascade_options, &first_query)?;
+        // The first class-A box can select a named page. Resolve that name
+        // before the initial layout so a named `:first` page is not flattened
+        // to the anonymous page geometry. Only the page context depends on the
+        // name. A resumed layout takes the first page's name from the earlier
+        // layout.
         let first_name = match resume {
             Some(resume) => resume.page_names.first().cloned().flatten(),
-            None => first_page_name(&self.doc.uncascaded.dom, &first_cascade),
+            None => first_page_name(&self.doc.uncascaded.dom, &element_cascade),
         };
         if let Some(name) = first_name {
             first_query.page_name = Some(Atom::from(name.as_str()));
-            let page =
-                cascade_page_for_query(self.tree, &first_cascade, media_context, &first_query);
-            first_cascade.replace_page(page);
+            let page = cascade_page_for_query(
+                self.tree,
+                &element_cascade,
+                &self.config.media_context,
+                &first_query,
+            );
+            element_cascade.replace_page(page);
         }
-        let page_box = page_box_for_page(&first_cascade.page, self.defaults);
-
-        let mut preloads = ImagePreloads::default();
-        self.prepare_marker_images(&mut dom, &first_cascade, &mut preloads);
-        // A resumed layout already knows the first page's name, which the probe
-        // would look for in content the layout skips.
-        let (first_cascade, page_box) = if resume.is_some() {
-            (first_cascade, page_box)
-        } else {
-            self.probe_initial_page_context(&mut dom, &mut first_query, first_cascade, page_box)?
-        };
-        let mut first = FirstPage {
+        let probed = self.probe_first_page_context(
+            &mut dom,
+            resume,
+            &mut first_query,
+            element_cascade,
+            &mut preloads,
+        );
+        let (mut first_cascade, mut page_box) = probed?;
+        // The page area of the first page is the viewport of the element
+        // cascade (CSS Paged Media 3 §3), and the page context inherits from
+        // the root element, so a root font size in viewport units and page
+        // margins in `em` depend on each other. Run the element cascade in the
+        // page area its page context gives, with that context inheriting from
+        // the new root, while the page area keeps moving less on each pass.
+        // The probe runs again on every pass, because viewport lengths can
+        // change which box starts the document. When the page area settles,
+        // stops getting closer or runs out of passes, the element cascade
+        // runs once more in the exact page area of the context it keeps.
+        let mut previous_gap = f32::INFINITY;
+        for pass in (1..=MAX_PAGE_AREA_PASSES).take_while(|_| !(self.is_aborted)()) {
+            let page_area = page_area_size(&first_cascade.page, self.defaults);
+            let gap = page_area_gap(cascade_options.viewport.unwrap_or_default(), page_area);
+            if gap == 0.0 {
+                break;
+            }
+            cascade_options.viewport = Some(page_area);
+            let mut element_cascade = self.element_cascade(&cascade_options, &first_query)?;
+            if gap <= PAGE_AREA_TOLERANCE || gap >= previous_gap || pass == MAX_PAGE_AREA_PASSES {
+                element_cascade.replace_page(first_cascade.page.clone());
+                first_cascade = element_cascade;
+                // Marker images without full intrinsic dimensions are sized
+                // from the marker's font, which can be viewport-relative.
+                self.prepare_marker_images(&mut dom, &first_cascade, &mut preloads);
+                break;
+            }
+            previous_gap = gap;
+            let probed = self.probe_first_page_context(
+                &mut dom,
+                resume,
+                &mut first_query,
+                element_cascade,
+                &mut preloads,
+            );
+            (first_cascade, page_box) = probed?;
+        }
+        self.warn_about_skipped_fonts(font_report.skipped);
+        Ok(FirstPage {
             dom,
             cascade_options,
             first_cascade,
             page_box,
             preloads,
-        };
-        self.cascade_in_page_area(&mut first, &first_query)?;
-        self.warn_about_skipped_fonts(font_report.skipped);
-        Ok(first)
+        })
+    }
+
+    /// Return `element_cascade`, with the page context of the first page, and
+    /// the first page's page box.
+    ///
+    /// Flex and grid placement can change which box starts the document, so
+    /// the page context is probed with a layout of the first page. A resumed
+    /// layout does not probe: it already knows the first page's name and the
+    /// probe would look for it in content the layout skips.
+    fn probe_first_page_context(
+        &self,
+        dom: &mut raikiri_dom::Document,
+        resume: Option<&ResumePoint>,
+        first_query: &mut PageContextQuery,
+        element_cascade: CascadeResult,
+        preloads: &mut ImagePreloads,
+    ) -> Result<(CascadeResult, PageBox), RenderError> {
+        let page_box = page_box_for_page(&element_cascade.page, self.defaults);
+        self.prepare_marker_images(dom, &element_cascade, preloads);
+        if resume.is_some() {
+            Ok((element_cascade, page_box))
+        } else {
+            self.probe_initial_page_context(dom, first_query, element_cascade, page_box)
+        }
     }
 
     /// Probe the document for the first page's name and page context, and
     /// give `dom` the paragraphs the probe laid out.
-    ///
-    /// A resumed layout does not probe: it already knows the first page's name
-    /// and the probe would look for it in content the layout skips.
     fn probe_initial_page_context(
         &self,
         dom: &mut raikiri_dom::Document,
@@ -127,31 +203,6 @@ impl Run<'_, '_> {
         ))
     }
 
-    /// Run the element cascade again when the first page's page area is not
-    /// the viewport it ran in.
-    ///
-    /// A named first page, or page lengths relative to the root's font, can
-    /// give the first page another page area than the provisional one. The
-    /// element cascade is then run again in that viewport; the page context
-    /// it already resolved is kept.
-    fn cascade_in_page_area(
-        &self,
-        first: &mut FirstPage,
-        first_query: &PageContextQuery,
-    ) -> Result<(), RenderError> {
-        let page_area = page_area_size(&first.first_cascade.page, self.defaults);
-        if first.cascade_options.viewport != Some(page_area) {
-            first.cascade_options.viewport = Some(page_area);
-            let page = first.first_cascade.page.clone();
-            first.first_cascade = self.element_cascade(&first.cascade_options, first_query)?;
-            first.first_cascade.replace_page(page);
-            // Marker images without full intrinsic dimensions are sized from
-            // the marker's font, which can be viewport-relative.
-            self.prepare_marker_images(&mut first.dom, &first.first_cascade, &mut first.preloads);
-        }
-        Ok(())
-    }
-
     /// Warn about each `@font-face` family in `skipped`, which had no usable
     /// source.
     fn warn_about_skipped_fonts(&self, skipped: Vec<String>) {
@@ -176,7 +227,7 @@ impl Run<'_, '_> {
     /// The viewport-percentage lengths need the first page's page area before
     /// the element cascade, whose root the page context inherits from. Take it
     /// from the page context inheriting initial values; the root's styles only
-    /// matter to font-relative page lengths, which [`Self::cascade_in_page_area`] checks
+    /// matter to font-relative page lengths, which [`Self::first_page`] checks
     /// again once the page context is resolved.
     fn element_cascade_options(
         &self,
