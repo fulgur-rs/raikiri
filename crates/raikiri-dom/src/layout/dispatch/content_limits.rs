@@ -4512,7 +4512,8 @@ fn wrapped_column_extent(
         .filter(|&child| !tree.nodes[child].is_display_none() && !is_oof_box(tree, child))
         .collect::<Vec<_>>();
     // Without growing or shrinking, each item keeps its hypothetical size in
-    // the column the algorithm breaks it into.
+    // the column the algorithm breaks it into. Aligned to the start of its
+    // column, the margin box of each item starts where its column does.
     let rigid = items
         .iter()
         .map(|&item| tree.nodes.box_key(item).expect("live flex item"))
@@ -4520,72 +4521,106 @@ fn wrapped_column_extent(
             [
                 (key, OwnedPropertyOverride::flex_grow(0.0)),
                 (key, OwnedPropertyOverride::flex_shrink(0.0)),
+                (
+                    key,
+                    OwnedPropertyOverride::align_self(Some(
+                        raikiri_layout_style::values::AlignSelf::FLEX_START,
+                    )),
+                ),
             ]
         })
         .collect::<Vec<_>>();
     // The layouts are on the axes the algorithm runs on, those of the
     // container's own writing mode: the columns run down their height.
-    let layouts = tree.with_overrides(rigid, |tree| {
-        flex_item_layouts_on_own_axes(tree, idx, *inputs)
+    let (layouts, outer) = tree.with_overrides(rigid, |tree| {
+        flex_item_layouts_on_own_axes(tree, idx, *inputs, edges)
     });
-    // The items of one column overlap across the columns, whatever they are
-    // aligned to there; the columns do not overlap one another.
-    let mut spans = layouts
+    // A column is as long as its items and the gaps between them, whatever
+    // space the column distributes between them or to their auto margins.
+    let mut columns: Vec<(f32, f32, usize)> = Vec::new();
+    for ((_, layout), (_, before_auto, after_auto)) in layouts
         .iter()
-        .filter(|(child, _)| items.contains(child))
-        .map(|(_, layout)| {
-            let across = (
-                layout.location.x - layout.margin.left,
-                layout.location.x + layout.size.width + layout.margin.right,
-            );
-            let along = (
-                layout.location.y - layout.margin.top,
-                layout.location.y + layout.size.height + layout.margin.bottom,
-            );
-            (across, along)
-        })
-        .collect::<Vec<_>>();
-    spans.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
-    let mut longest = 0.0_f32;
-    let mut column: Option<((f32, f32), (f32, f32))> = None;
-    for (across, along) in spans {
-        column = Some(match column {
-            Some((reach, extent)) if across.0 < reach.1 - 0.01 => (
-                (reach.0, reach.1.max(across.1)),
-                (extent.0.min(along.0), extent.1.max(along.1)),
-            ),
-            done => {
-                if let Some((_, extent)) = done {
-                    longest = longest.max(extent.1 - extent.0);
-                }
-                (across, along)
+        .zip(&outer.margins)
+        .filter(|((child, _), _)| items.contains(child))
+    {
+        let start = layout.location.x - layout.margin.left;
+        let length = layout.size.height
+            + if *before_auto { 0.0 } else { layout.margin.top }
+            + if *after_auto {
+                0.0
+            } else {
+                layout.margin.bottom
+            };
+        match columns
+            .iter_mut()
+            .find(|column| (column.0 - start).abs() < 0.01)
+        {
+            Some(column) => {
+                column.1 += length;
+                column.2 += 1;
             }
-        });
+            None => columns.push((start, length, 1)),
+        }
     }
-    if let Some((_, extent)) = column {
-        longest = longest.max(extent.1 - extent.0);
-    }
+    let longest = columns
+        .iter()
+        .map(|&(_, length, count)| length + outer.gap * (count - 1) as f32)
+        .fold(0.0_f32, f32::max);
     Some(longest + edges)
+}
+
+/// The main-axis facts of a flex container's items that its item layouts do
+/// not keep: the gap between items along a column, and for each item whether
+/// its margin before and after it along the column is `auto`.
+struct ColumnFacts {
+    gap: f32,
+    margins: Vec<(usize, bool, bool)>,
 }
 
 /// The layouts the flex algorithm gives the items of the flex container
 /// `idx`, run on the axes of its own writing mode as its layout runs, for
-/// `inputs` on physical axes. The layouts are on the algorithm's axes.
+/// `inputs` on physical axes, with the facts along its columns read on the
+/// same axes. `edges` is its padding and border along its columns. The
+/// layouts are on the algorithm's axes.
 fn flex_item_layouts_on_own_axes(
     tree: &mut LayoutSession<'_>,
     idx: usize,
     inputs: LayoutInput,
-) -> Vec<(usize, raikiri_layout_geometry::BoxLayout)> {
+    edges: f32,
+) -> (
+    Vec<(usize, raikiri_layout_geometry::BoxLayout)>,
+    ColumnFacts,
+) {
     use crate::layout::taffy_adapter::algorithms::flex_item_layouts;
+    let run = |tree: &mut LayoutSession<'_>, node_id: NodeId, inputs: LayoutInput| {
+        let layouts = flex_item_layouts(tree, node_id, inputs);
+        let room = inputs
+            .known_dimensions
+            .height
+            .map(|size| (size - edges).max(0.0));
+        let gap = tree
+            .query_style(idx, ReadRole::FlexContainer)
+            .gap()
+            .height
+            .resolve_or_zero(room);
+        let margins = layouts
+            .iter()
+            .map(|&(child, _)| {
+                let margin = tree.query_style(child, ReadRole::FlexItem).margin();
+                (child, margin.top.is_auto(), margin.bottom.is_auto())
+            })
+            .collect();
+        (layouts, ColumnFacts { gap, margins })
+    };
     if !resolves_on_vertical_axes(tree, idx) {
-        return flex_item_layouts(tree, NodeId::from(idx), inputs);
+        return run(tree, NodeId::from(idx), inputs);
     }
-    let mut layouts = Vec::new();
+    let mut result = None;
     tree.compute_on_own_axes(NodeId::from(idx), inputs, |tree, node_id, inputs| {
-        layouts = flex_item_layouts(tree, node_id, inputs);
+        result = Some(run(tree, node_id, inputs));
         LayoutOutput::HIDDEN
     });
-    layouts
+    result.expect("the algorithm runs on its own axes")
 }
 
 /// The automatic border-box height of `node_id` at the width `inputs` give it,
