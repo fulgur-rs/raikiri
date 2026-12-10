@@ -1001,11 +1001,14 @@ impl Content<'_, '_> {
         let Some(first_line) = self.sink.first_letter.first_line.as_mut() else {
             return Ok(None);
         };
-        let Some(values) = first_line.generated(self.doc, self.cascade, element, pseudo) else {
-            return Ok(None);
-        };
-        first_line.note_generated(id, values.clone());
-        styled(self.doc, self.cascade, &values, element, self.fonts).map(Some)
+        let (doc, cascade, fonts) = (self.doc, self.cascade, self.fonts);
+        first_line
+            .generated(doc, cascade, element, pseudo)
+            .map(|values| {
+                first_line.note_generated(id, values.clone());
+                styled(doc, cascade, &values, element, fonts)
+            })
+            .transpose()
     }
 
     /// Open the inline box of the element `id`, with `first`, the style it

@@ -350,6 +350,9 @@ fn generated_content_that_no_ruby_box_takes_falls_back() {
         "rt::after { content: 'g'; display: block }",
         "rb::before { content: 'g'; display: ruby-text }",
         "rt::before { content: 'g'; display: ruby-base }",
+        "ruby { ruby-position: inter-character } rt::before { content: url(a.png) }",
+        "ruby { ruby-position: inter-character } \
+         ruby::after { content: url(a.png); display: ruby-text }",
     ] {
         let mut container = 0;
         let fixture = sheet_fixture(sheet, "", |doc, root| {
