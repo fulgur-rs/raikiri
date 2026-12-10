@@ -374,6 +374,7 @@ fn ruby_internal_atomic_and_image_generated_content_is_planned() {
         "ruby::after { content: 'g'; display: ruby-text }",
         "rb::before { content: 'g'; display: inline-block }",
         "rt::before { content: url(a.png) }",
+        "ruby { ruby-position: inter-character } rt::before { content: 'g' }",
     ] {
         let mut container = 0;
         let fixture = sheet_fixture(sheet, "", |doc, root| {
