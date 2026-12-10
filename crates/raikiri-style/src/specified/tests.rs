@@ -795,10 +795,13 @@ fn inherit_from_preserves_word_spacing_percent_and_mixed_calc() {
 
 #[test]
 fn inherit_from_preserves_letter_spacing_percent_and_mixed_calc() {
+    // The used length resolves the percentage against the child's own
+    // font size, the 16px initial one here.
     let cases = [
         (
             ComputedLetterSpacing::Percent(110.0),
             LetterSpacingValue::Length(Length::Percent(110.0)),
+            17.6,
         ),
         (
             ComputedLetterSpacing::Calc(crate::property::CalcLengthPercentage {
@@ -811,9 +814,10 @@ fn inherit_from_preserves_letter_spacing_percent_and_mixed_calc() {
                 em: 0.0,
                 ch: 0.0,
             }),
+            7.6,
         ),
     ];
-    for (computed_value, specified_value) in cases {
+    for (computed_value, specified_value, used) in cases {
         let parent = ComputedValues {
             letter_spacing_computed: computed_value,
             ..ComputedValues::initial()
@@ -822,7 +826,11 @@ fn inherit_from_preserves_letter_spacing_percent_and_mixed_calc() {
         assert_eq!(child.letter_spacing, specified_value);
         let finalized = child.finalize(&parent, &CTX);
         assert_eq!(finalized.letter_spacing_computed, computed_value);
-        assert_eq!(finalized.letter_spacing, ComputedLength::ZERO);
+        assert!(
+            (finalized.letter_spacing.px() - used).abs() < 1e-4,
+            "{computed_value:?} gives {:?}",
+            finalized.letter_spacing
+        );
     }
 }
 
