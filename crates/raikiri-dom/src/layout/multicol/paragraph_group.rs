@@ -615,7 +615,8 @@ fn is_wrapped_leaf(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// Whether `id`, inside a wrapper, can join the flow of the columns: white
 /// space, a paragraph of lines alone, with no padding or border above or
 /// below them, that spans no columns, a sized box of lines, or a sized box
-/// with no lines (see [`is_wrapped_leaf`]).
+/// with no lines (see [`is_wrapped_leaf`]). The page stream also takes an
+/// empty box with no height (see [`takes_no_room`]).
 fn is_wrapped_box(tree: &LayoutSession<'_>, id: usize) -> bool {
     wrapped_box(tree, id, false)
 }
@@ -627,7 +628,7 @@ fn wrapped_box(tree: &LayoutSession<'_>, id: usize, edges: bool) -> bool {
     if node.kind() == NodeKind::Text {
         return node.ifc.is_none();
     }
-    if is_wrapped_leaf(tree, id) || takes_no_room(tree, id) {
+    if is_wrapped_leaf(tree, id) || edges && takes_no_room(tree, id) {
         return true;
     }
     node.ifc.is_some()
@@ -659,7 +660,7 @@ fn takes_no_room(tree: &LayoutSession<'_>, id: usize) -> bool {
     node.layout.size.height == 0.0
         && node.ifc.is_none()
         && (lineless::is_margin_only_block(tree, id)
-            || lineless::is_sized_leaf(tree, id)
+            || is_wrapped_leaf(tree, id)
             || starts_own_context_without_room(node)
                 && lineless::is_plain_box_apart_from_display(tree, id, false)
                 && lineless::rendered_elements(tree, id).next().is_none()
@@ -1789,10 +1790,13 @@ fn collect(
                 let overflow = style_of(tree, child).overflow();
                 overflow.x == Overflow::Visible && overflow.y == Overflow::Visible
             };
-        // An empty `flow-root`, flex or grid container starts a formatting
-        // context of its own, so its margins do not collapse through it (CSS
-        // 2, 8.3.1): it stands in the flow as a box with no height.
+        // In the page stream, an empty `flow-root`, flex or grid container
+        // starts a formatting context of its own, so its margins do not
+        // collapse through it (CSS 2, 8.3.1): it stands in the flow as a box
+        // with no height.
         if empty
+            && sized == SizedBoxes::Leaves
+            && takes_no_room(tree, child)
             && !is_right_aligned_in_parent(tree, child)
             && !refuses_break(node.break_before, forced)
             && !refuses_break(node.break_after, forced)
@@ -1801,6 +1805,7 @@ fn collect(
             && margin_bottom.is_finite()
             && starts_own_context_without_room(node)
         {
+            has_empty = true;
             high += margin_top.abs() + margin_bottom.abs();
             paragraphs.push(Some(Paragraph::whole_box(
                 0.0,
@@ -1808,7 +1813,6 @@ fn collect(
                 margin_bottom,
                 None,
             )));
-            paragraph_count += 1;
             continue;
         }
         // Floats that ride the lines of the paragraph go with them to their
@@ -1817,10 +1821,10 @@ fn collect(
             .then(|| line_floats(tree, child))
             .flatten()
             .filter(|floats| !floats.is_empty());
-        // A sized box with nothing in it and no block size takes no room,
-        // as an empty box of `auto` height does: its margins collapse through
-        // it (CSS 2, 8.3.1).
-        let no_room = empty && sized != SizedBoxes::None && lineless::is_sized_leaf(tree, child);
+        // In the page stream, a sized box with nothing in it and no block
+        // size takes no room, as an empty box of `auto` height does: its
+        // margins collapse through it (CSS 2, 8.3.1).
+        let no_room = empty && sized == SizedBoxes::Leaves && takes_no_room(tree, child);
         if !(no_room || can_balance_paragraph_shape(tree, child, edges))
             || (!empty
                 && !if floats.is_some() {
