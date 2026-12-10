@@ -6,7 +6,10 @@
 //! above the break when the rows end on that page. A break forced after a
 //! box breaks the rows after the cell's first row instead, unless what the
 //! cell holds overflows it already; a break in a cell of one row and a break
-//! before the first box of the cell still break the rows.
+//! before the first box of the cell still break the rows. A box that forces
+//! a break before and after itself makes what follows overflow the cell, as
+//! its break before alone does, and a table that repeats a header or footer
+//! breaks its rows the same way.
 //!
 //! The positions are the ones Chromium prints for the same documents
 //! (`page.pdf` with 100px square pages). Each 20px Ahem glyph is shown as
@@ -351,4 +354,221 @@ fn a_break_forced_after_a_box_and_before_the_next_breaks_the_rows_once() {
             &["A@20,0 G@0,0", "B@20,0 C@20,30 H@0,0 I@0,30 Z@0,60"],
         ),
     ]);
+}
+
+#[test]
+fn a_box_forcing_breaks_before_and_after_itself_in_a_cell_spanning_rows_overflows_the_cell() {
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="break-before:page;break-after:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="break-before:page;break-after:page">H</div>I</td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,53", "H@0,0 Z@0,0", "I@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="break-before:page"><div style="break-after:page">H</div></div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top">G<div style="break-before:page;break-after:page">H</div><div>I</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 B@20,30 C@20,60 G@0,0", "H@0,0 Z@0,0", "I@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div style="display:contents"><div style="break-before:page;break-after:page">H</div></div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<div><div style="break-before:page;break-after:page">H</div></div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,30 Z@0,60", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:middle"><div style="break-after:page">G</div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:middle">A</td></tr><tr><td style="padding:0;vertical-align:middle">B</td></tr><tr><td style="padding:0;vertical-align:middle">C</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "H@0,0", "B@20,0 C@20,30 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0", "H@0,0", "B@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"><div style="break-before:page;break-after:page">H</div></div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div><div style="break-after:page">G</div></div><div><div style="break-before:page;break-after:page">H</div></div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="position:absolute;break-after:page"></div><div style="break-before:page;break-after:page">H</div><!-- c --></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><span>s</span><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,45 s@0,0", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div>g<div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,45 g@0,0", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"><div style="break-after:page">K</div></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "K@0,0", "H@0,0", "Y@20,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:none"></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="float:left;width:20px"></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="break-before:page;break-after:page">H</div><div style="display:none"></div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="break-before:page;break-after:page">H</div><div style="float:left;width:20px"></div><div style="position:absolute"></div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"><div style="break-before:page;break-after:page">H</div>h</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,45 h@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div><div style="break-before:page">H</div>h</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0 Y@20,0 Z@0,45 h@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div><div style="display:contents"> </div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "H@0,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">G<span><div style="break-before:page">H</div></span><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,45", "H@0,0 I@0,30 Z@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div>K</div><div></div><span style="display:inline-block">i</span><span><span style="display:inline-block">j</span></span><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["I@0,60 K@0,0 X@40,0 i@0,30 j@20,30", "Y@40,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><span style="display:inline-block">i</span><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,45 i@0,0", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div></div><div style="break-before:page;break-after:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0", "Y@20,0 Z@0,30", "H@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="contain:size;height:60px"><div>K</div><div style="break-before:page">L</div></div><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["I@0,60 K@0,0 L@0,30 X@20,0", "Y@20,0 Z@0,45"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div style="contain:size;height:30px"><div style="break-before:page">L</div></div><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["I@0,30 L@0,0 X@20,0", "Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top">G<div style="overflow:hidden;height:30px"><div style="break-before:page">L</div></div><div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,45", "I@0,30 L@0,0 Z@0,0"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_break_forced_in_a_cell_spanning_rows_of_a_table_with_a_repeated_header_or_footer() {
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=2 style="padding:0">G<div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,30 T@0,0 X@20,30 Y@20,60", "H@0,0 Z@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tfoot><tr><td colspan=2 style="padding:0">F</td></tr></tfoot><tr><td rowspan=2 style="padding:0">G<div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["F@0,60 G@0,0 X@20,0 Y@20,30", "H@0,0 Z@0,0"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=2 style="padding:0"><div style="break-after:page">G</div>H</td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,30 T@0,0 X@20,30", "H@0,0 Y@20,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td style="padding:0">T</td></tr></thead><tr><td style="padding:0">G<div style="break-before:page">H</div></td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,30 T@0,0", "H@0,0 Y@0,30 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=2 style="padding:0">G<div style="break-before:page">H</div></td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr><tr><td style="padding:0">W</td><td style="padding:0">V</td></tr></table><div>Z</div>"#,
+            &["G@0,30 T@0,0 X@20,30 Y@20,60", "H@0,0 V@20,0 W@0,0 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tfoot><tr><td colspan=2 style="padding:0">F</td></tr></tfoot><tr><td rowspan=2 style="padding:0">G<div style="break-before:page">H</div>I</td><td style="padding:0">X</td></tr><tr><td style="padding:0">Y</td></tr></table><div>Z</div>"#,
+            &["G@0,0 X@20,0 Y@20,53", "F@0,0 H@0,0 I@0,30 Z@0,30"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=3 style="padding:0;vertical-align:top"><div style="break-after:page">G</div><div>H</div></td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &["A@20,30 G@0,30 T@0,0", "B@20,0 C@20,30 H@0,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><thead><tr><td colspan=2 style="padding:0">T</td></tr></thead><tr><td rowspan=2 style="padding:0;vertical-align:top">G<div style="break-before:page">H</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr><tr><td style="padding:0;vertical-align:top">A</td><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td><td style="padding:0;vertical-align:top">D</td></tr><tr><td style="padding:0;vertical-align:top">E</td><td style="padding:0;vertical-align:top">F</td></tr></table><div>Z</div>"#,
+            &[
+                "G@0,30 T@0,0 X@20,30 Y@20,60",
+                "A@0,0 B@20,0 C@0,30 D@20,30 E@0,60 F@20,60 H@0,0",
+                "Z@0,0",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn a_break_forced_after_a_box_breaks_the_rows_of_a_table_crossing_the_page_end() {
+    assert_pages(&[
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div>J</td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 H@0,30 I@0,60",
+                "B@20,0 C@20,40 J@0,0",
+                "Z@0,0",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=4 style="padding:0;vertical-align:top"><div>G</div><div style="break-after:page">H</div>J</td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C</td></tr><tr><td style="padding:0;vertical-align:top">D</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 H@0,30",
+                "B@20,0 C@20,30 D@20,60 J@0,0",
+                "Z@0,0",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div>J</td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr></table><div>Z</div>"#,
+            &["A@20,0 G@0,0 H@0,30 I@0,60", "B@20,0 J@0,0 Z@0,60"],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div style="break-after:page">I</div>J</td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C<br>C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 I@0,30",
+                "B@20,0 C@20,30 C@20,60 J@0,0",
+                "Z@0,0",
+            ],
+        ),
+        (
+            r#"<table style="border-spacing:0"><tr><td rowspan=3 style="padding:0;vertical-align:top"><div>G</div><div>H</div><div style="break-after:page">I</div>J</td><td style="padding:0;vertical-align:top">A</td></tr><tr><td style="padding:0;vertical-align:top">B</td></tr><tr><td style="padding:0;vertical-align:top">C<br>C<br>C</td></tr></table><div>Z</div>"#,
+            &[
+                "A@20,0 G@0,0 H@0,30 I@0,60",
+                "B@20,0 C@20,30 C@20,60 J@0,0",
+                "C@20,0 Z@0,30",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn a_break_forced_at_the_end_of_a_cell_after_deeply_nested_boxes_breaks_the_rows() {
+    let nested = format!("{}K{}", "<div>".repeat(130), "</div>".repeat(130));
+    assert_pages(&[(
+        &format!(
+            r#"<table style="border-spacing:0"><tr><td rowspan=2 style="padding:0">{nested}<div style="break-after:page">I</div></td><td style="padding:0;vertical-align:top">X</td></tr><tr><td style="padding:0;vertical-align:top">Y</td></tr></table><div>Z</div>"#
+        ),
+        &["I@0,30 K@0,0 X@20,0", "Y@20,0 Z@0,30"],
+    )]);
 }
