@@ -466,9 +466,9 @@ pub enum ComputedTextIndent {
 
 /// Computed `letter-spacing` value with percentages retained for later use.
 ///
-/// The renderer-facing [`crate::computed::ComputedValues::letter_spacing`] remains
-/// an absolute fallback; this value preserves the CSS computed form for style
-/// serialization and inheritance.
+/// [`crate::computed::ComputedValues::letter_spacing`] holds the used length,
+/// with the percentage resolved against the element's font size; this value
+/// preserves the CSS computed form for style serialization and inheritance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ComputedLetterSpacing {
     /// Computed absolute length in CSS px.

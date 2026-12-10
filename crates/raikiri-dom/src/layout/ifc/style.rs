@@ -284,11 +284,9 @@ pub(crate) fn line_height_of(value: &ComputedLineHeight) -> LineHeight {
 
 /// Letter and word spacing passed to Shodo, in CSS pixels.
 pub(crate) fn used_glyph_spacing(cv: &ComputedValues) -> (f32, f32) {
-    // Shodo takes the absolute fallback for unresolved letter spacing.
-    let letter = match cv.letter_spacing_computed {
-        ComputedLetterSpacing::Px(px) => px,
-        _ => cv.letter_spacing.px(),
-    };
+    // The used letter spacing already resolves its percentage against the
+    // element's font size.
+    let letter = cv.letter_spacing.px();
     let (absolute, percent) = match cv.word_spacing_computed {
         ComputedLetterSpacing::Px(px) => (px, 0.0),
         ComputedLetterSpacing::Percent(percent) => (0.0, percent),
