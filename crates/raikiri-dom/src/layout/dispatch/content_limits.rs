@@ -4513,21 +4513,32 @@ fn wrapped_column_extent(
         .collect::<Vec<_>>();
     // Without growing or shrinking, each item keeps its hypothetical size in
     // the column the algorithm breaks it into. Aligned to the start of its
-    // column, the margin box of each item starts where its column does.
+    // column and not offset from it, the margin box of each item starts
+    // where its column does.
+    let inset = |property| {
+        OwnedPropertyOverride::length(
+            property,
+            raikiri_style::ComputedLengthPercentageOrAuto::Auto,
+            false,
+        )
+        .expect("auto inset")
+    };
     let rigid = items
         .iter()
         .map(|&item| tree.nodes.box_key(item).expect("live flex item"))
         .flat_map(|key| {
             [
-                (key, OwnedPropertyOverride::flex_grow(0.0)),
-                (key, OwnedPropertyOverride::flex_shrink(0.0)),
-                (
-                    key,
-                    OwnedPropertyOverride::align_self(Some(
-                        raikiri_layout_style::values::AlignSelf::FLEX_START,
-                    )),
-                ),
+                OwnedPropertyOverride::flex_grow(0.0),
+                OwnedPropertyOverride::flex_shrink(0.0),
+                OwnedPropertyOverride::align_self(Some(
+                    raikiri_layout_style::values::AlignSelf::FLEX_START,
+                )),
+                inset(LengthProperty::Top),
+                inset(LengthProperty::Right),
+                inset(LengthProperty::Bottom),
+                inset(LengthProperty::Left),
             ]
+            .map(|value| (key, value))
         })
         .collect::<Vec<_>>();
     // The layouts are on the axes the algorithm runs on, those of the
