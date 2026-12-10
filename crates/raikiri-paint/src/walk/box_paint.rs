@@ -743,20 +743,26 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     /// Whether the box of the node `node_id`, in the flow, repeats its
     /// padding and border at the page breaks inside it. Layout leaves room
     /// for the repeated edges only around the content of a box whose content
-    /// sets its height. (It lays an absolutely positioned box, and the boxes
-    /// in it, out whole: [`Self::cloned_page_fragment`] leaves those out.)
+    /// sets its height, and grows an empty box of a set height by its edges.
+    /// (It lays an absolutely positioned box, and the boxes in it, out whole:
+    /// [`Self::cloned_page_fragment`] leaves those out.)
     fn repeats_cloned_edges(&self, node_id: usize) -> bool {
         let cv = &self.cascade.computed[node_id];
         cv.box_decoration_break == raikiri_style::property::BoxDecorationBreak::Clone
-            && matches!(cv.height, ComputedLengthPercentageOrAuto::Auto)
-            && matches!(
-                cv.min_height,
-                ComputedLengthPercentageOrAuto::Auto | ComputedLengthPercentageOrAuto::Px(0.0)
-            )
-            && self
-                .document
-                .get_node(node_id)
-                .is_some_and(|node| !node.height_is_size_contained())
+            && ((matches!(cv.height, ComputedLengthPercentageOrAuto::Auto)
+                && matches!(
+                    cv.min_height,
+                    ComputedLengthPercentageOrAuto::Auto | ComputedLengthPercentageOrAuto::Px(0.0)
+                )
+                && self
+                    .document
+                    .get_node(node_id)
+                    .is_some_and(|node| !node.height_is_size_contained()))
+                || raikiri_dom::paint_rules::repeats_cloned_edges_of_empty_box(
+                    self.document,
+                    self.cascade,
+                    node_id,
+                ))
     }
 
     /// Whether an ancestor of the node `node_id` is absolutely positioned,
