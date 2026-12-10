@@ -148,3 +148,63 @@ fn a_viewport_calc_through_var_resolves_for_text_decoration_and_shadow() {
         raikiri_style::ComputedLength(16.0)
     );
 }
+
+/// The computed font size of the root element, and the first page's margin
+/// and page area width.
+fn root_font_and_first_page(out: &PipelineOutput) -> (f32, f32, f32) {
+    let root = (0..out.document.node_count())
+        .find(|&node| out.document.element_attribute(node, "id") == Some("root"))
+        .expect("root");
+    let geometry = &out.geometries[0];
+    (
+        out.cascade.computed[root].font_size.px(),
+        geometry.margins.left,
+        geometry.content_box.width,
+    )
+}
+
+#[test]
+fn a_viewport_root_font_and_em_page_margins_settle_together() {
+    // The page area is 400 - 2em wide and the root's em is 10% of it, so
+    // both settle at 1000 / 3 and 100 / 3.
+    let out = run("<html id=root><style>\
+        @page { size: 400px 200px; margin: 1em }\
+        html { font-size: 10vw } body { margin: 0 }\
+        #a { width: 100vw; height: 100vh }\
+        </style><div id=a></div>");
+    let (font_size, margin, area_width) = root_font_and_first_page(&out);
+    assert!((area_width - 1000.0 / 3.0).abs() < 0.05, "{area_width}");
+    assert!((font_size - area_width / 10.0).abs() < 0.01, "{font_size}");
+    assert!((margin - font_size).abs() < 0.01, "{margin} vs {font_size}");
+    let (width, height) = size_of(&out, "a");
+    let ComputedLengthPercentageOrAuto::Px(width) = width else {
+        panic!("{width:?}")
+    };
+    let ComputedLengthPercentageOrAuto::Px(height) = height else {
+        panic!("{height:?}")
+    };
+    assert!((width - area_width).abs() < 0.05, "{width}");
+    assert!(
+        (height - out.geometries[0].content_box.height).abs() < 0.05,
+        "{height}"
+    );
+}
+
+#[test]
+fn page_margins_that_outgrow_the_root_font_keep_the_first_page_context() {
+    // Each em of margin moves the page area by more than the em itself
+    // changes, so the passes get no closer. The layout keeps the first page
+    // context and the element cascade of its page area: 400 - 12em at the
+    // provisional root font of 20.8px.
+    let out = run("<html id=root><style>\
+        @page { size: 400px 200px; margin: 6em }\
+        html { font-size: 10vw } body { margin: 0 }\
+        #a { width: 100vw }\
+        </style><div id=a></div>");
+    let (font_size, _, _) = root_font_and_first_page(&out);
+    let ComputedLengthPercentageOrAuto::Px(width) = size_of(&out, "a").0 else {
+        panic!("width")
+    };
+    assert!((width - 150.4).abs() < 0.01, "{width}");
+    assert!((font_size - 15.04).abs() < 0.01, "{font_size}");
+}
