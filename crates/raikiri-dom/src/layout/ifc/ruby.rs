@@ -48,7 +48,7 @@ use crate::generated_content::{
 use raikiri_style::property::{
     ContentComponent, DisplayValue, RubyPosition, TextWrapMode, Visibility, WhiteSpaceCollapse,
 };
-use raikiri_style::{CascadeResult, PseudoElem};
+use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
 use raikiri_traits::NodeKind;
 use shodo::font::FontCollection;
 use shodo::limits::Limits;
@@ -897,13 +897,9 @@ fn holds_atomic(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> boo
     while let Some(id) = stack.pop() {
         // A generated box is atomic, or holds an image, which is.
         if is_generated(id) {
-            if computed_for_id(cascade, id).is_some_and(|cv| {
-                cv.display.is_atomic_inline_level()
-                    || cv
-                        .content
-                        .iter()
-                        .any(|part| matches!(part, ContentComponent::Image { .. }))
-            }) {
+            if computed_for_id(cascade, id)
+                .is_some_and(|cv| cv.display.is_atomic_inline_level() || holds_image(cv))
+            {
                 return true;
             }
             continue;
@@ -917,6 +913,12 @@ fn holds_atomic(doc: &Document, cascade: &CascadeResult, nodes: &[usize]) -> boo
         }
     }
     false
+}
+
+/// Whether the `content` of a generated box holds an image.
+fn holds_image(cv: &ComputedValues) -> bool {
+    let image = |part: &ContentComponent| matches!(part, ContentComponent::Image { .. });
+    cv.content.iter().any(image)
 }
 
 /// Whether the annotations that `owner` gives its `ruby-position` to are
