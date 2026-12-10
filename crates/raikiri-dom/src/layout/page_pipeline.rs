@@ -13315,9 +13315,11 @@ fn holds_no_content(document: &Document, node_id: usize) -> bool {
 /// block flow, where a page break inside it repeats the edges of the boxes
 /// that clone their decorations, itself included, and its height grows by
 /// them (see `PaginationState::grow_box_across_cloned_edges`): a box that is
-/// not replaced and that does not avoid breaks inside it, in a chain of
-/// in-flow block containers up to the root that neither float, clip their
-/// overflow, nor lay out columns, flex, grid or table boxes.
+/// neither replaced nor size-contained and that does not avoid breaks inside
+/// it, in a chain of in-flow block containers up to the root that neither
+/// float, clip their overflow, establish an orthogonal flow, nor lay out
+/// columns, flex, grid or table boxes. Pagination keeps each of the others
+/// whole or leaves its breaks to its own layout.
 pub(crate) fn empty_block_in_plain_flow(
     document: &Document,
     cascade: &CascadeResult,
@@ -13335,10 +13337,12 @@ pub(crate) fn empty_block_in_plain_flow(
             ) && matches!(cv.float, FloatValue::None)
                 && !node.is_multicol_container()
                 && !crate::paint_rules::clips_overflow(cv)
+                && !super::page::establishes_orthogonal_flow(document, cascade, id)
         })
     };
     holds_no_content(document, node_id)
         && !is_replaced_for_pagination(document, node_id)
+        && !size_contained_for_pagination(BoxTree::for_layout(document), node_id)
         && matches!(
             cascade.computed[node_id].break_inside,
             raikiri_style::property::BreakInside::Auto

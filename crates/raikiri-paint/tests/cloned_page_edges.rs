@@ -341,3 +341,18 @@ fn an_empty_block_of_a_set_height_in_a_cloned_block_goes_on_below_the_repeated_e
         ]
     );
 }
+
+#[test]
+fn an_empty_cloned_block_in_an_orthogonal_flow_paints_as_one_box_cut_at_the_pages() {
+    // Pagination keeps an orthogonal flow whole, so the box neither grows nor
+    // repeats its edges.
+    assert_eq!(
+        runs_per_page(
+            "<div class=b style='writing-mode:vertical-rl;width:150px;height:300px'></div>"
+        ),
+        [
+            vec![(0, BLUE), (6, GRAY)],
+            vec![(0, GRAY), (106, RED), (112, WHITE)],
+        ]
+    );
+}
