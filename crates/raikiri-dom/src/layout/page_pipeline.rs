@@ -4774,7 +4774,10 @@ fn breaks_before_inside(
         if forced_before && !after_break {
             return Ok(true);
         }
+        // Pagination breaks no page inside a monolithic box, so a break
+        // forced before a box inside one breaks nothing.
         if moves_later_siblings(document, child)
+            && !is_monolithic_for_pagination_with_transposed_axes(document, cascade, child, false)
             && breaks_before_inside(
                 document,
                 cascade,
