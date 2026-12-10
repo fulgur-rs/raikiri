@@ -327,9 +327,12 @@ impl Flow {
         // out at the column width, as the entries are. Inside a wrapper, its
         // one row goes to one column as a wrapper.
         // The page stream, which passes no `pieces`, starts a column at a
-        // forced break before or after a wrapper.
+        // forced break before or after a wrapper. It takes such a box as a
+        // wrapper too, whose one row its column ends move whole, so that the
+        // box fills the columns of each page in turn with the rest.
         let wrapper = flow_wrapper(tree, id, !pieces)
-            && !(parent.is_none()
+            && !(pieces
+                && parent.is_none()
                 && layout_node(tree, id).display() == DisplayValue::FlowRoot
                 && holds_one_row_of_lines(tree, id));
         // A wrapper with a height of its own that the flow cannot model
@@ -612,7 +615,8 @@ fn is_wrapped_leaf(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// Whether `id`, inside a wrapper, can join the flow of the columns: white
 /// space, a paragraph of lines alone, with no padding or border above or
 /// below them, that spans no columns, a sized box of lines, or a sized box
-/// with no lines (see [`is_wrapped_leaf`]).
+/// with no lines (see [`is_wrapped_leaf`]). The page stream also takes an
+/// empty box with no height (see [`takes_no_room`]).
 fn is_wrapped_box(tree: &LayoutSession<'_>, id: usize) -> bool {
     wrapped_box(tree, id, false)
 }
@@ -624,7 +628,7 @@ fn wrapped_box(tree: &LayoutSession<'_>, id: usize, edges: bool) -> bool {
     if node.kind() == NodeKind::Text {
         return node.ifc.is_none();
     }
-    if is_wrapped_leaf(tree, id) {
+    if is_wrapped_leaf(tree, id) || edges && takes_no_room(tree, id) {
         return true;
     }
     node.ifc.is_some()
@@ -633,6 +637,34 @@ fn wrapped_box(tree: &LayoutSession<'_>, id: usize, edges: bool) -> bool {
         && !spans_the_columns(tree, id)
         && (edges || !lineless::has_block_edge_decorations(&style_of(tree, id)))
         && (!is_sized_paragraph(tree, id) || insets_are_a_relative_offset(tree, id))
+}
+
+/// Whether `node`, laid out with no height, is a `flow-root`, flex or grid
+/// container: a box that starts a formatting context of its own, which keeps
+/// the margins above and below it apart (CSS 2, 8.3.1).
+fn starts_own_context_without_room(node: &crate::node::Node) -> bool {
+    node.layout.size.height == 0.0
+        && matches!(
+            node.display(),
+            DisplayValue::FlowRoot | DisplayValue::Flex | DisplayValue::Grid
+        )
+}
+
+/// Whether `id` is a plain block with nothing in it and no block size: an
+/// empty box whose margins collapse through it, or an empty container that
+/// starts a formatting context of its own and keeps them apart (see
+/// [`starts_own_context_without_room`]), which stands in the flow as a box
+/// with no height.
+fn takes_no_room(tree: &LayoutSession<'_>, id: usize) -> bool {
+    let node = layout_node(tree, id);
+    node.layout.size.height == 0.0
+        && node.ifc.is_none()
+        && (lineless::is_margin_only_block(tree, id)
+            || is_wrapped_leaf(tree, id)
+            || starts_own_context_without_room(node)
+                && lineless::is_plain_box_apart_from_display(tree, id, false)
+                && lineless::rendered_elements(tree, id).next().is_none()
+                && flow_children(tree, id).is_empty())
 }
 
 /// Whether `id` is a `column-span: all` box that spans the columns of the
@@ -1573,7 +1605,10 @@ fn collect(
         // paint it wrong: then it goes whole to a column that holds it. Such
         // a box taller than the columns of a definite height is left to the
         // other strategies.
-        if flow.parents[index].is_some() && is_wrapped_leaf(tree, child) {
+        if flow.parents[index].is_some()
+            && is_wrapped_leaf(tree, child)
+            && !takes_no_room(tree, child)
+        {
             let sliced = lineless::slices_sized_leaf(tree, child);
             (output.size.height > 0.0
                 && (sliced
@@ -1755,13 +1790,42 @@ fn collect(
                 let overflow = style_of(tree, child).overflow();
                 overflow.x == Overflow::Visible && overflow.y == Overflow::Visible
             };
+        // In the page stream, an empty `flow-root`, flex or grid container
+        // starts a formatting context of its own, so its margins do not
+        // collapse through it (CSS 2, 8.3.1): it stands in the flow as a box
+        // with no height.
+        if empty
+            && sized == SizedBoxes::Leaves
+            && takes_no_room(tree, child)
+            && !is_right_aligned_in_parent(tree, child)
+            && !refuses_break(node.break_before, forced)
+            && !refuses_break(node.break_after, forced)
+            && !node.has_before_or_after_content
+            && margin_top.is_finite()
+            && margin_bottom.is_finite()
+            && starts_own_context_without_room(node)
+        {
+            has_empty = true;
+            high += margin_top.abs() + margin_bottom.abs();
+            paragraphs.push(Some(Paragraph::whole_box(
+                0.0,
+                margin_top,
+                margin_bottom,
+                None,
+            )));
+            continue;
+        }
         // Floats that ride the lines of the paragraph go with them to their
         // columns (see `line_floats`).
         let floats = atomics
             .then(|| line_floats(tree, child))
             .flatten()
             .filter(|floats| !floats.is_empty());
-        if !can_balance_paragraph_shape(tree, child, edges)
+        // In the page stream, a sized box with nothing in it and no block
+        // size takes no room, as an empty box of `auto` height does: its
+        // margins collapse through it (CSS 2, 8.3.1).
+        let no_room = empty && sized == SizedBoxes::Leaves && takes_no_room(tree, child);
+        if !(no_room || can_balance_paragraph_shape(tree, child, edges))
             || (!empty
                 && !if floats.is_some() {
                     can_balance_paragraph_with_floats(tree, child, edges)

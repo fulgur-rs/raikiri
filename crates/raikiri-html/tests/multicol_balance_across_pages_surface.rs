@@ -878,3 +878,85 @@ fn a_box_that_a_negative_margin_moves_before_its_wrapper_shows_whole() {
         assert_eq!(clips, expected, "{body}");
     }
 }
+
+/// Blocks `A`, `B`, and so on, one line each.
+fn line_boxes(count: u8) -> String {
+    (0..count)
+        .map(|index| format!("<div>{}</div>", char::from(b'A' + index)))
+        .collect()
+}
+
+#[test]
+fn flow_root_boxes_around_one_line_fill_each_page_in_column_order() {
+    let before = format!(
+        "{}<p style='margin:20px 0'>M N O</p><div>P</div><div>Q</div><div>R</div><div>S</div>",
+        line_boxes(7)
+    );
+    let page = "A@0,0 B@0,20 C@0,40 D@0,60 E@0,80 F@0,100 G@0,120 M @60,0 N @60,20 O@60,40 \
+                P@60,80 Q@60,100 R@60,120 S@60,140";
+    for (case, next) in [
+        (
+            "<div id=f style='display:flow-root'><div>T</div></div>",
+            "T@0,0 f=0,0",
+        ),
+        (
+            "<div id=f style='display:flow-root;margin:10px 0'><div>T</div></div><div>U</div>",
+            "T@0,0 f=0,0 U@60,0",
+        ),
+        (
+            "<div><div id=f style='display:flow-root'><div>T</div></div></div><div>U</div>",
+            "T@0,0 f=0,0 U@60,0",
+        ),
+    ] {
+        let body = format!("<div class=mc>{before}{case}</div>");
+        assert_eq!(pages(&body), [page, next], "{case}");
+    }
+}
+
+#[test]
+fn empty_boxes_that_take_no_room_fill_each_page_in_column_order() {
+    let full = "A@0,0 B@0,20 C@0,40 D@0,60 E@0,80 F@0,100 G@0,120 H@0,140 \
+                I@60,0 J@60,20 K@60,40 L@60,60 M@60,80 N@60,100 O@60,120 P@60,140";
+    for (case, pages_expected) in [
+        (
+            format!(
+                "{}<div style='height:0'></div>{}",
+                line_boxes(5),
+                "<div>F</div><div>G</div><div>H</div><div>I</div><div>J</div><div>K</div>\
+                 <div>L</div><div>M</div><div>N</div><div>O</div><div>P</div><div>T</div>\
+                 <div>U</div><div>V</div>"
+            ),
+            [full, "T@0,0 U@0,20 V@60,0"],
+        ),
+        (
+            format!(
+                "{}<div style='display:flow-root;margin:15px 0'></div><div>T</div><div>U</div><div>V</div>",
+                line_boxes(16)
+            ),
+            // The margin below the box goes on to the next page.
+            [full, "T@0,15 U@60,0 V@60,20"],
+        ),
+        (
+            format!(
+                "{}<div style='display:flow-root;margin:15px 0'></div><div>T</div><div>U</div><div>V</div>",
+                line_boxes(14)
+            ),
+            [
+                "A@0,0 B@0,20 C@0,40 D@0,60 E@0,80 F@0,100 G@0,120 H@0,140 \
+                 I@60,0 J@60,20 K@60,40 L@60,60 M@60,80 N@60,100",
+                "T@0,0 U@0,20 V@60,0",
+            ],
+        ),
+        (
+            format!(
+                "{}<div><div style='display:flex'></div><div>O</div></div>{}",
+                line_boxes(14),
+                "<div>P</div><div>T</div><div>U</div><div>V</div>"
+            ),
+            [full, "T@0,0 U@0,20 V@60,0"],
+        ),
+    ] {
+        let body = format!("<div class=mc>{case}</div>");
+        assert_eq!(pages(&body), pages_expected, "{case}");
+    }
+}
