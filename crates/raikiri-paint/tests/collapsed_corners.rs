@@ -288,4 +288,11 @@ fn a_collapsing_table_ignores_its_border_radius() {
     };
     assert_eq!(pixel(0, 0), [0, 128, 0]);
     assert_eq!(pixel(4, 4), [255, 255, 255]);
+    // Nor does its overflow clip round the corners of its cells.
+    let pixels = raster_table(
+        "border-radius:20px;overflow:hidden",
+        "<tr><td style='background:red'></td><td style='background:red'></td></tr>",
+    );
+    let index = (SIZE + 1) * 4;
+    assert_eq!(pixels[index..index + 3], [255, 0, 0]);
 }

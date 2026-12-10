@@ -363,27 +363,29 @@ impl OverflowClipGeometry {
             padding,
             replaced,
         );
-        let corner_radii =
-            if overflow.x != OverflowValue::Visible && overflow.y != OverflowValue::Visible {
-                let mut radii = cv.border_radius.used(border_box.width, border_box.height);
-                for (corner, [x, y]) in radii.iter_mut().zip([
-                    [edges.left, edges.top],
-                    [edges.right, edges.top],
-                    [edges.right, edges.bottom],
-                    [edges.left, edges.bottom],
-                ]) {
-                    let rx = adjusted_radius(corner[0], x);
-                    let ry = adjusted_radius(corner[1], y);
-                    *corner = if rx > 0.0 && ry > 0.0 {
-                        [rx, ry]
-                    } else {
-                        [0.0; 2]
-                    };
-                }
-                radii.iter().any(|corner| corner[0] > 0.0).then_some(radii)
-            } else {
-                None
-            };
+        let corner_radii = if overflow.x != OverflowValue::Visible
+            && overflow.y != OverflowValue::Visible
+            && border_radius_applies(cv)
+        {
+            let mut radii = cv.border_radius.used(border_box.width, border_box.height);
+            for (corner, [x, y]) in radii.iter_mut().zip([
+                [edges.left, edges.top],
+                [edges.right, edges.top],
+                [edges.right, edges.bottom],
+                [edges.left, edges.bottom],
+            ]) {
+                let rx = adjusted_radius(corner[0], x);
+                let ry = adjusted_radius(corner[1], y);
+                *corner = if rx > 0.0 && ry > 0.0 {
+                    [rx, ry]
+                } else {
+                    [0.0; 2]
+                };
+            }
+            radii.iter().any(|corner| corner[0] > 0.0).then_some(radii)
+        } else {
+            None
+        };
         Self {
             edges,
             overflow,
@@ -583,6 +585,15 @@ fn adjusted_radius(radius: f32, inset: f32) -> f32 {
     } else {
         radius + outset
     }
+}
+
+/// Whether `border-radius` applies to the element: it does to every element
+/// except a table in the collapsing border model (CSS Backgrounds 3 §5.1,
+/// "Applies to"), whose border, background and overflow clip keep square
+/// corners.
+pub fn border_radius_applies(cv: &ComputedValues) -> bool {
+    !(matches!(cv.border_collapse, BorderCollapseValue::Collapse)
+        && matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable))
 }
 
 /// Whether the element has a box of its own to paint: its background,
