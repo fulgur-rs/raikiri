@@ -343,9 +343,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         ]
         .iter()
         .any(|side| side.width().px() > 0.0 && side.style() != BorderStyle::None);
+        // `border-radius` does not apply to a table in the collapsing border
+        // model (CSS Backgrounds 3 §5.1, "Applies to").
+        let collapsed_table = matches!(cv.border_collapse, BorderCollapseValue::Collapse)
+            && matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable);
         let paint_border_radius = paintable_border_radius(
             &cv.border_radius,
             (has_border || cv.background_color.a > 0 || cv.has_background_image())
+                && !collapsed_table
                 && !raikiri_dom::has_applied_transform(document, node_id, cv)
                 && cv.filter.is_empty(),
         );
