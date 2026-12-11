@@ -2340,6 +2340,7 @@ fn compute_table_layout_checked(
                 vertical_tracks.clone()
             };
             let column_count = all_tracks.len();
+            let column_space = table_column_available_space(&pass.inputs, distrib_insets.width);
             let cell_widths: Vec<f32> = grid
                 .cells
                 .iter()
@@ -2348,6 +2349,28 @@ fn compute_table_layout_checked(
                     let end = start
                         .saturating_add(usize::from(cell.col_span))
                         .min(column_count);
+                    if !table_writing_mode(doc, cell.node_id).is_vertical() {
+                        // A horizontal cell's width is its inline size,
+                        // which its columns' height leaves as it was, within
+                        // the cell's intrinsic width limits.
+                        let width = vertical_columns::horizontal_width(doc, cell.node_id);
+                        let min_content = measure_cell_inline(
+                            doc,
+                            cell.node_id,
+                            AvailableSpace::MIN_CONTENT,
+                            SizingMode::InherentSize,
+                        );
+                        return constrain_cell_intrinsic_widths(
+                            doc,
+                            cell.node_id,
+                            doc.nodes[cell.node_id].content_limits,
+                            min_content,
+                            width,
+                            &pass.inputs,
+                            column_space,
+                        )
+                        .1;
+                    }
                     let height = spanned_size(&all_tracks[start..end], border_spacing.1);
                     vertical_columns::width_at_height(doc, cell.node_id, height)
                 })

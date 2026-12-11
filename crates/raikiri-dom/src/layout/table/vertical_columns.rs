@@ -120,14 +120,11 @@ pub(super) fn fit(tracks: &mut [f32], minimum: &[f32], target: f32) {
     }
 }
 
-/// The physical width a cell takes when its content is laid out at
+/// The physical width a vertical cell takes when its content is laid out at
 /// `height`, the inline room its columns give it. The width the cell states
 /// only floors what its content takes; the height it states is left out, as
-/// its columns have already taken it into account. A cell whose
-/// writing mode is horizontal has its width as its inline size, which the
-/// height of its columns does not change: it takes the width it asks for.
+/// its columns have already taken it into account.
 pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: f32) -> f32 {
-    let vertical = table_writing_mode(doc, cell).is_vertical();
     let key = doc.nodes.box_key(cell).expect("cell has a box key");
     let auto = |property| {
         raikiri_layout_style::OwnedPropertyOverride::length(
@@ -137,20 +134,11 @@ pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: 
         )
         .expect("physical cell size")
     };
-    let overrides = if vertical {
-        vec![
-            (key, auto(raikiri_layout_style::LengthProperty::Width)),
-            (key, auto(raikiri_layout_style::LengthProperty::Height)),
-        ]
-    } else {
-        Vec::new()
-    };
-    let known_height = vertical.then_some(height);
-    let stated = if vertical {
-        stated_width(doc, cell, height)
-    } else {
-        None
-    };
+    let overrides = vec![
+        (key, auto(raikiri_layout_style::LengthProperty::Width)),
+        (key, auto(raikiri_layout_style::LengthProperty::Height)),
+    ];
+    let stated = stated_width(doc, cell, height);
     let content = doc.with_overrides(overrides, |doc| {
         doc.compute_child_layout(
             NodeId::from(cell),
@@ -160,11 +148,11 @@ pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: 
                 axis: RequestedAxis::Horizontal,
                 known_dimensions: Size {
                     width: None,
-                    height: known_height,
+                    height: Some(height),
                 },
                 parent_size: Size {
                     width: None,
-                    height: known_height,
+                    height: Some(height),
                 },
                 available_space: Size {
                     width: AvailableSpace::MaxContent,
@@ -172,7 +160,7 @@ pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: 
                 },
                 known_dimensions_are_definite: Size {
                     width: false,
-                    height: vertical,
+                    height: true,
                 },
                 vertical_margins_are_collapsible: Line::FALSE,
             },
@@ -181,6 +169,32 @@ pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: 
         .width
     });
     stated.map_or(content, |stated| content.max(stated))
+}
+
+/// The physical width a horizontal cell takes in a vertical table: its
+/// inline size, laid out at the width it asks for.
+pub(super) fn horizontal_width(doc: &mut LayoutSession<'_>, cell: usize) -> f32 {
+    doc.compute_child_layout(
+        NodeId::from(cell),
+        LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Horizontal,
+            known_dimensions: Size::NONE,
+            parent_size: Size::NONE,
+            available_space: Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            },
+            known_dimensions_are_definite: Size {
+                width: false,
+                height: false,
+            },
+            vertical_margins_are_collapsible: Line::FALSE,
+        },
+    )
+    .size
+    .width
 }
 
 /// The width a cell states, as an outer size.

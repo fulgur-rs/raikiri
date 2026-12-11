@@ -1513,6 +1513,25 @@ fn cells_wrap_to_the_height_their_columns_give_them() {
     // in `vertical-rl` and in `vertical-lr`.
     let cases: &[(&str, &str, Expected, Expected)] = &[
         (
+            // A horizontal cell keeps its intrinsic width limits: its width
+            // is its inline size, which the height of its column leaves as
+            // it was.
+            "a horizontal cell with a maximum width",
+            "<table id=t style='writing-mode:{m};border-spacing:0'><tr><td id=a>X</td>\
+             <td id=b style='writing-mode:horizontal-tb;max-width:min-content'>XX XX XX</td>\
+             </tr></table>",
+            &[
+                ("t", [8.0, 8.0, 22.0, 44.0]),
+                ("a", [8.0, 8.0, 22.0, 12.0]),
+                ("b", [8.0, 20.0, 22.0, 32.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 22.0, 44.0]),
+                ("a", [8.0, 8.0, 22.0, 12.0]),
+                ("b", [8.0, 20.0, 22.0, 32.0]),
+            ],
+        ),
+        (
             // The table's height leaves each column the longest word of its
             // cell, and the rows widen to the lines the text wraps into.
             "a table height",
