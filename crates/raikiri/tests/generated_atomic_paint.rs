@@ -125,3 +125,17 @@ fn a_translucent_inline_block_pseudo_element_composites_over_earlier_groups() {
         "{r} {g} {b}"
     );
 }
+
+/// A positioned box paints over positioned inline elements of lower stack
+/// levels before it.
+#[test]
+fn a_positioned_inline_block_pseudo_element_paints_over_lower_stack_levels() {
+    let png = render(
+        "body { font-size: 10px; line-height: 10px } \
+         span { position: relative; z-index: 1; color: blue } \
+         div::after { display: inline-block; content: \"x\"; width: 20px; height: 10px; \
+         margin-left: -20px; background: red; color: red; position: relative; z-index: 2 }",
+        "<div><span>\u{2588}\u{2588}</span></div>",
+    );
+    assert_eq!(pixel(&png, 5, 5), [255, 0, 0]);
+}

@@ -1215,6 +1215,12 @@ pub fn content_can_leave_paragraph(
                     .iter()
                     .map(|piece| piece.node),
             )
+            // An `inline-block` one lays out as an atomic box of its own.
+            .chain(
+                document
+                    .generated_atomic_nodes(node)
+                    .filter_map(|(key, _)| document.generated_atomic_id(key)),
+            )
             .any(|id| {
                 crate::generated_content::generated_origin(id).is_some_and(|(element, _)| {
                     pseudo_stacking_group(document, cascade, root, id)

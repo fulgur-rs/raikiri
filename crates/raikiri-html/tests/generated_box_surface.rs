@@ -1174,6 +1174,14 @@ fn an_inline_block_pseudo_element_paints_at_its_stack_level() {
                 "pop",
             ][..],
         ),
+        // A positioned one follows positioned inline elements of lower
+        // stack levels.
+        (
+            "div::after{content:'C';display:inline-block;background:red;\
+             position:relative;z-index:2}\
+             span{position:relative;z-index:1}",
+            &["text A", "text S", "box After", "text C"][..],
+        ),
         (
             "div::before{content:'B';display:inline-block;background:red;opacity:.5}\
              span{display:inline-block}",
