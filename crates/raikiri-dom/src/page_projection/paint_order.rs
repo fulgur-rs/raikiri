@@ -703,7 +703,16 @@ impl Document {
                 .iter()
                 .map(|(_, frame)| {
                     if let Frame::Visit(id) | Frame::Paragraph(id) = frame {
-                        maximum = maximum.max(position.get(id).map(|&at| (at, 0)));
+                        // The box of an `inline-block` pseudo-element stands
+                        // at the pseudo-element's place in tree order.
+                        let at = match self.generated_box_origin(*id) {
+                            Some((owner, pseudo)) => self.group_tree_position(
+                                position,
+                                crate::generated_content::generated_node_id(owner, pseudo),
+                            ),
+                            None => position.get(id).map(|&at| (at, 0)),
+                        };
+                        maximum = maximum.max(at);
                     }
                     maximum
                 })

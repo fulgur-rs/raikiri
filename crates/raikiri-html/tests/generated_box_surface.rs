@@ -1159,6 +1159,21 @@ fn an_inline_block_pseudo_element_paints_at_its_stack_level() {
         ),
         // A translucent one is a stacking context, painted after the
         // in-flow atomic boxes of its paragraph.
+        // A translucent `::after` follows a translucent child in tree order.
+        (
+            "div::after{content:'C';display:inline-block;background:red;opacity:.5}\
+             span{opacity:.7}",
+            &[
+                "text A",
+                "push 0.7",
+                "text S",
+                "pop",
+                "push 0.5",
+                "box After",
+                "text C",
+                "pop",
+            ][..],
+        ),
         (
             "div::before{content:'B';display:inline-block;background:red;opacity:.5}\
              span{display:inline-block}",
