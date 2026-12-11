@@ -453,6 +453,9 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         || !tree.context.fragmentation_stack.is_empty()
         || multicol_has_out_of_flow_descendant(tree, index)
         || multicol_has_nested_descendant(tree, index)
+        // A preferred aspect ratio sizes the container by a rule this
+        // strategy does not apply.
+        || style_of(tree, index).aspect_ratio().is_some()
     {
         return None;
     }
@@ -482,6 +485,9 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
             || node.has_before_or_after_content
             || node.used_writing_mode != tree.nodes[index].used_writing_mode
             || node.multicol.is_some()
+            // Cloned decorations repeat at each column edge, which a box
+            // placed whole at each column does not draw.
+            || node.clones_box_decorations
             || node
                 .tag_name()
                 .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))

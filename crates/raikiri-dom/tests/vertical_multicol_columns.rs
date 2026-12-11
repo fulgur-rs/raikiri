@@ -678,3 +678,14 @@ fn auto_margins_share_the_room_a_child_leaves_in_its_column() {
         ],
     );
 }
+
+#[test]
+fn containers_with_an_aspect_ratio_or_cloned_decorations_keep_the_block_layout() {
+    for body in [
+        r#"<div id=m style="writing-mode:vertical-lr;height:200px;aspect-ratio:1;columns:2"><div id=a style="width:40px"></div></div>"#,
+        r#"<div id=m style="writing-mode:vertical-lr;height:100px;columns:2"><p id=p style="margin:0;padding-left:5px;box-decoration-break:clone">xxxx xxxx xxxx xxxx</p></div>"#,
+    ] {
+        let (pieces, _) = painted(STYLE, body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}
