@@ -583,7 +583,7 @@ pub(super) fn push_generated(
         return Ok(());
     }
     // An atomic box with content is laid out apart, as a box of its own
-    // (see `generated_atomics` in [`crate::layout::table::anonymous`]).
+    // (see `generated_atomics` in `crate::layout::table::anonymous`).
     if atomic
         && !empty
         && let Some(key) = doc.generated_atomic(element, pseudo)
