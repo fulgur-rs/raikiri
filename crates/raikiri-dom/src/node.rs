@@ -695,6 +695,11 @@ pub struct BoxState {
     /// later columns of its outer container, one per outer column. Only
     /// column rules read them.
     pub(crate) multicol_rows: Vec<MulticolGroup>,
+    /// The gaps between the columns of a multicol container in a vertical
+    /// writing mode, which run along the physical x axis: for each, the left
+    /// edge, the middle along the y axis and the length, relative to the
+    /// border box. Column rules are drawn in them.
+    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32)>,
     /// Authored writing mode retained for layout features that need the logical axes.
     pub(crate) authored_writing_mode: Option<WritingMode>,
     /// Writing mode inherited through the current DOM at the last style bridge.
@@ -833,6 +838,7 @@ impl BoxState {
             column_span_all: false,
             multicol_groups: Vec::new(),
             multicol_rows: Vec::new(),
+            vertical_column_gaps: Vec::new(),
             authored_writing_mode: None,
             used_writing_mode: WritingMode::HorizontalTb,
             under_vertical_writing: false,

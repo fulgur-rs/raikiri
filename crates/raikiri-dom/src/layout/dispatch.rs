@@ -1557,6 +1557,13 @@ impl LayoutSession<'_> {
             // A paragraph measured as if empty is a block container with no
             // lines.
             if formatting_context == FormattingContext::Inline && !empty {
+                // A vertical multicol container whose content is its own
+                // paragraph divides its height into columns of its lines.
+                if let Some(output) =
+                    crate::layout::multicol::vertical_own_paragraph(tree, node_id, inputs)
+                {
+                    return output;
+                }
                 let inputs = orthogonal_flow::with_page_room(tree, idx, inputs);
                 return compute_ifc_root(tree, node_id, inputs, block_ctx);
             }
@@ -1879,7 +1886,7 @@ fn flex_basis_ignores_height(tree: &LayoutSession<'_>, idx: usize) -> bool {
 
 /// Lay out an ifc root: its paragraph is measured and broken into lines by
 /// the inline engine, and taffy sees it as a leaf.
-fn compute_ifc_root(
+pub(crate) fn compute_ifc_root(
     tree: &mut LayoutSession<'_>,
     node_id: NodeId,
     inputs: LayoutInput,
@@ -3313,6 +3320,7 @@ fn measure_ifc_root(
             || fragments.is_some() && nested_fragmentation.is_none())
         .then_some(last_baseline);
         root.multicol_fragments = fragments.map(|(fragments, _)| fragments);
+        root.multicol_fragment_physical_offsets = false;
         root.multicol_piece_extents.clear();
         tree.nodes[idx].ifc = Some(root);
     }

@@ -110,6 +110,8 @@ pub(crate) fn prepare(
             .saturating_add(document.fragment_tree.fragments.len()),
     )?;
     let mut groups = BTreeMap::<usize, Group>::new();
+    // The rules of vertical containers, which layout placed in their gaps.
+    let mut result = BTreeMap::new();
     let mut parent_owners = vec![None; document.nodes.len()];
     let fragmented: HashSet<_> = document
         .fragment_tree
@@ -137,8 +139,29 @@ pub(crate) fn prepare(
         );
         let content_width = layout.content_box_width().max(0.0);
         let height = layout.content_box_height().max(0.0);
+        // Layout places the columns of a vertical container one under
+        // another and records the gaps between them.
+        let vertical = node.used_writing_mode.is_vertical();
+        if node.multicol.is_some()
+            && vertical
+            && values.column_rule.width().px() > 0.0
+            && !node.vertical_column_gaps.is_empty()
+        {
+            charge(node.vertical_column_gaps.len())?;
+            let width = values.column_rule.width().px();
+            result.insert(
+                node_id,
+                node.vertical_column_gaps
+                    .iter()
+                    .map(|&(x, middle, length)| {
+                        PaintRect::new(x, middle - width / 2.0, length, width)
+                    })
+                    .collect(),
+            );
+        }
         let owner = if let Some(style) = node.multicol {
             if style.horizontal
+                && !vertical
                 && values.column_rule.width().px() > 0.0
                 && height > 0.0
                 && let Some(context) =
@@ -197,7 +220,6 @@ pub(crate) fn prepare(
             group.occupied.insert(fragment.fragmentainer);
         }
     }
-    let mut result = BTreeMap::new();
     for (owner, group) in groups {
         // A nested container that continues in later outer columns keeps one
         // row of its columns per outer column; its rules follow those rows.

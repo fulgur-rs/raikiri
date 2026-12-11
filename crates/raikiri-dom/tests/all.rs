@@ -239,6 +239,7 @@ mod vertical_flex_ratio_items;
 mod vertical_grid_container_width;
 mod vertical_grid_opposed_baseline;
 mod vertical_list_markers;
+mod vertical_multicol_columns;
 mod vertical_orthogonal_ratio_bounds;
 mod vertical_paragraph_page_count;
 mod vertical_ratio_flex_grid_item;

@@ -1,0 +1,621 @@
+//! A multicol container in a vertical writing mode divides its physical
+//! height into columns, which follow one another down the page, and fills
+//! them along its block axis, the physical x axis (CSS Multi-column 1 §2;
+//! CSS Writing Modes 4 §7).
+//!
+//! The expected rectangles are the ones Chromium gives the same markup in an
+//! 800px by 600px viewport with a body margin of 8px, `div` boxes sized by
+//! their border box and the Ahem font at 10px with a 10px line height: the
+//! left, top, width and height of each piece of the border box of an element
+//! with an `id`, as `getClientRects` lists them.
+
+use raikiri_dom::PaintEvent;
+use raikiri_html::{
+    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
+    parse_html_with_resources,
+};
+use raikiri_traits::{LayoutConfig, PageDefaults};
+
+/// The left, top, width and height of a box.
+type Rect = (f32, f32, f32, f32);
+
+const AHEM: &[u8] = include_bytes!("data/text-autospace/Ahem.ttf");
+
+/// The style of every test document but [`a_vertical_root_lays_its_multicol_children_in_columns`].
+const STYLE: &str = "@page{size:800px 600px;margin:0}\
+     body{margin:8px;font:10px/10px Ahem}div{box-sizing:border-box}";
+
+/// What the first page of `body`, laid out on 800px by 600px pages under
+/// `style`, paints: each piece of the box of each element with an `id`, cut
+/// by the clips around it, as a piece of a box broken between columns paints
+/// the whole box clipped to its column, and the column rules.
+fn painted(style: &str, body: &str) -> (Vec<(String, Rect)>, Vec<Rect>) {
+    let html = format!(
+        "<!DOCTYPE html><html><head><style>{style}</style></head><body>{body}</body></html>"
+    );
+    let fonts = FontCollectionBuilder::new()
+        .font_bytes("Ahem", AHEM.to_vec())
+        .build()
+        .expect("fonts");
+    let resources = RenderResources::new().fonts(fonts);
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let status = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout");
+    let LayoutStatus::Completed(result) = status else {
+        panic!("expected a complete layout");
+    };
+    let page = result.pages().next().expect("a page");
+    let dom = page.dom();
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut pieces = Vec::new();
+    let mut rules = Vec::new();
+    for event in page.paint_order() {
+        match event {
+            PaintEvent::PushClip(clip, _) => {
+                let r = clip.rect;
+                let (x0, x1) = if clip.clip_x {
+                    (r.x, r.x + r.width)
+                } else {
+                    (f32::NEG_INFINITY, f32::INFINITY)
+                };
+                let (y0, y1) = if clip.clip_y {
+                    (r.y, r.y + r.height)
+                } else {
+                    (f32::NEG_INFINITY, f32::INFINITY)
+                };
+                clips.push((x0, y0, x1, y1));
+            }
+            PaintEvent::PopClip => {
+                clips.pop();
+            }
+            PaintEvent::Box(fragment) => {
+                let Some(id) = dom.attr(fragment.node(), "id") else {
+                    continue;
+                };
+                let r = fragment.rect();
+                let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+                for clip in &clips {
+                    (x0, y0) = (x0.max(clip.0), y0.max(clip.1));
+                    (x1, y1) = (x1.min(clip.2), y1.min(clip.3));
+                }
+                if x1 > x0 && y1 > y0 {
+                    pieces.push((id.to_owned(), (x0, y0, x1 - x0, y1 - y0)));
+                }
+            }
+            PaintEvent::ColumnRule(rule) => {
+                let r = rule.rect;
+                rules.push((r.x, r.y, r.width, r.height));
+            }
+            _ => {}
+        }
+    }
+    (pieces, rules)
+}
+
+/// Whether two rectangles agree to within 0.05px, which Chromium's layout
+/// units round to.
+fn same(a: Rect, b: Rect) -> bool {
+    [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() <= 0.05)
+}
+
+/// Check that the pieces of each `id` in `expected` are exactly the ones
+/// listed for it.
+fn check_pieces(pieces: &[(String, Rect)], body: &str, expected: &[(&str, Rect)]) {
+    let mut ids: Vec<&str> = expected.iter().map(|&(id, _)| id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let mut got: Vec<Rect> = pieces
+            .iter()
+            .filter(|(seen, _)| seen == id)
+            .map(|(_, rect)| *rect)
+            .collect();
+        for &(_, want) in expected.iter().filter(|&&(seen, _)| seen == id) {
+            let found = got.iter().position(|&rect| same(rect, want));
+            let index = found
+                .unwrap_or_else(|| panic!("#{id} has no piece {want:?} among {got:?}, in {body}"));
+            got.remove(index);
+        }
+        assert!(got.is_empty(), "#{id} has more pieces {got:?}, in {body}");
+    }
+}
+
+/// Lay out `body` and check that the pieces of each `id` in `expected` are
+/// exactly the ones listed for it.
+fn check(body: &str, expected: &[(&str, Rect)]) {
+    check_pieces(&painted(STYLE, body).0, body, expected);
+}
+
+#[test]
+fn two_blocks_balance_into_two_columns_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 8.0, 80.0, 195.0)),
+            ("b", (8.0, 213.0, 80.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn two_blocks_balance_into_two_columns_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (28.0, 8.0, 80.0, 195.0)),
+            ("b", (28.0, 213.0, 80.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn auto_fill_fills_the_first_column_first_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px;column-fill:auto"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 8.0, 80.0, 195.0)),
+            ("b", (88.0, 8.0, 20.0, 195.0)),
+            ("b", (8.0, 213.0, 60.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn auto_fill_fills_the_first_column_first_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:400px;columns:2;column-gap:10px;column-fill:auto"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (28.0, 8.0, 80.0, 195.0)),
+            ("b", (8.0, 8.0, 20.0, 195.0)),
+            ("b", (48.0, 213.0, 60.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn an_auto_block_size_takes_the_balanced_columns_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 80.0, 400.0)),
+            ("a", (8.0, 8.0, 80.0, 195.0)),
+            ("b", (8.0, 213.0, 80.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn an_auto_block_size_takes_the_balanced_columns_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=b style="width:80px"></div><div id=c style="width:40px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (28.0, 8.0, 80.0, 195.0)),
+            ("b", (8.0, 8.0, 20.0, 195.0)),
+            ("b", (48.0, 213.0, 60.0, 195.0)),
+            ("c", (8.0, 213.0, 40.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_long_block_breaks_between_columns_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:150px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 8.0, 75.0, 195.0)),
+            ("a", (8.0, 213.0, 75.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_long_block_breaks_between_columns_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:150px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (33.0, 8.0, 75.0, 195.0)),
+            ("a", (33.0, 213.0, 75.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn three_columns_share_the_content_evenly() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:60px;height:300px;columns:3;column-gap:0"><div id=a style="width:40px;height:50px"></div><div id=b style="width:40px"></div><div id=c style="width:40px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 60.0, 300.0)),
+            ("a", (8.0, 8.0, 40.0, 50.0)),
+            ("b", (8.0, 108.0, 40.0, 100.0)),
+            ("c", (8.0, 208.0, 40.0, 100.0)),
+        ],
+    );
+}
+
+#[test]
+fn column_width_sets_the_column_count() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:400px;column-width:100px;column-gap:20px"><div id=a style="width:80px"></div><div id=b style="width:80px"></div><div id=c style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (28.0, 8.0, 80.0, 120.0)),
+            ("b", (28.0, 148.0, 80.0, 120.0)),
+            ("c", (28.0, 288.0, 80.0, 120.0)),
+        ],
+    );
+}
+
+#[test]
+fn rtl_direction_puts_the_first_column_at_the_bottom() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:400px;width:100px;columns:2;column-gap:10px;direction:rtl"><div id=a style="width:80px;height:100px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 308.0, 80.0, 100.0)),
+            ("b", (8.0, 8.0, 80.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_padded_paragraph_breaks_between_lines_before_a_forced_break() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;width:60px;columns:3;column-gap:0;padding:5px 3px 7px 9px"><p id=p style="margin:0;padding-left:4px">XX XXX XXXXX XX XXXX XXXX X XX XXX XXXXX XX</p><div id=b style="break-before:column;width:10px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 60.0, 300.0)),
+            ("p", (17.0, 13.0, 30.0, 96.0)),
+            ("p", (17.0, 109.0, 30.0, 96.0)),
+            ("b", (17.0, 205.0, 10.0, 96.0)),
+        ],
+    );
+}
+
+#[test]
+fn auto_fill_without_a_block_size_keeps_one_column() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:400px;columns:4;column-gap:20px;column-fill:auto"><div id=a style="margin-right:5px;width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 85.0, 400.0)),
+            ("a", (8.0, 8.0, 80.0, 85.0)),
+        ],
+    );
+}
+
+#[test]
+fn margins_between_blocks_collapse_and_truncate_at_column_starts() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;height:300px;columns:3;column-gap:20px"><div id=a style="margin-left:5px;margin-top:10px;width:80px"></div><div id=b style="margin-left:10px;width:50px"></div><div id=c style="margin-left:5px;margin-right:10px;width:50px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 66.672, 300.0)),
+            ("a", (8.0, 18.0, 66.672, 76.656)),
+            ("a", (61.344, 124.672, 13.328, 76.656)),
+            ("b", (8.0, 114.672, 48.344, 86.656)),
+            ("b", (73.016, 221.328, 1.656, 86.656)),
+            ("c", (13.016, 221.328, 50.0, 86.656)),
+        ],
+    );
+}
+
+#[test]
+fn adjacent_spanners_collapse_their_margins() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;height:300px;width:60px;columns:4;column-gap:0"><p id=p style="margin:0">XXX X XXX X XX</p><div id=s style="margin-left:10px;column-span:all;width:20px"></div><div id=u style="margin-right:5px;column-span:all;width:10px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 60.0, 300.0)),
+            ("p", (48.0, 8.0, 20.0, 75.0)),
+            ("p", (58.0, 83.0, 10.0, 75.0)),
+            ("s", (28.0, 8.0, 20.0, 300.0)),
+            ("u", (8.0, 8.0, 10.0, 300.0)),
+        ],
+    );
+}
+
+#[test]
+fn padding_and_border_of_the_container_inset_the_columns() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px;padding:5px;border:3px solid"><div id=a style="width:80px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (16.0, 16.0, 80.0, 187.0)),
+            ("b", (16.0, 213.0, 80.0, 187.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_spanner_splits_the_columns_into_rows_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=s style="column-span:all;width:20px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 8.0, 40.0, 195.0)),
+            ("a", (8.0, 213.0, 40.0, 195.0)),
+            ("s", (48.0, 8.0, 20.0, 400.0)),
+            ("b", (68.0, 8.0, 40.0, 195.0)),
+            ("b", (68.0, 213.0, 40.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_spanner_splits_the_columns_into_rows_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="width:80px"></div><div id=s style="column-span:all;width:20px"></div><div id=b style="width:80px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (68.0, 8.0, 40.0, 195.0)),
+            ("a", (68.0, 213.0, 40.0, 195.0)),
+            ("s", (48.0, 8.0, 20.0, 400.0)),
+            ("b", (8.0, 8.0, 40.0, 195.0)),
+            ("b", (8.0, 213.0, 40.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_paragraph_breaks_between_its_lines_in_vertical_lr() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:40px;height:200px;columns:2;column-gap:10px"><p id=p style="margin:0">XXX XXX XXX XXX XXX XXX XXX XXX</p></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("p", (8.0, 8.0, 20.0, 95.0)),
+            ("p", (8.0, 113.0, 20.0, 95.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_paragraph_breaks_between_its_lines_in_vertical_rl() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:40px;height:200px;columns:2;column-gap:10px"><p id=p style="margin:0">XXX XXX XXX XXX XXX XXX XXX XXX</p></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("p", (28.0, 8.0, 20.0, 95.0)),
+            ("p", (28.0, 113.0, 20.0, 95.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_paragraph_sets_the_auto_block_size_of_the_container() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;height:200px;columns:2;column-gap:10px"><p id=p style="margin:0">XXX XXX XXX XXX XXX XXX XXX XXX</p></div>"#,
+        &[
+            ("m", (8.0, 8.0, 20.0, 200.0)),
+            ("p", (8.0, 8.0, 20.0, 95.0)),
+            ("p", (8.0, 113.0, 20.0, 95.0)),
+        ],
+    );
+}
+
+#[test]
+fn logical_sizes_and_margins_map_through_the_vertical_writing_mode() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:400px;columns:2;column-gap:10px"><div id=a style="block-size:80px"></div><div id=s style="column-span:all;block-size:20px;margin-block-start:4px"></div><div id=b style="block-size:60px;padding-inline-start:5px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 400.0)),
+            ("a", (8.0, 8.0, 40.0, 195.0)),
+            ("a", (8.0, 213.0, 40.0, 195.0)),
+            ("s", (52.0, 8.0, 20.0, 400.0)),
+            ("b", (72.0, 8.0, 30.0, 195.0)),
+            ("b", (72.0, 213.0, 30.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_box_that_avoids_a_break_starts_the_next_column() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;columns:3;inline-size:300px;block-size:30px"><div id=a style="min-block-size:40px;break-inside:avoid"></div><div id=b style="min-block-size:40px;break-inside:avoid"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 30.0, 300.0)),
+            ("a", (8.0, 8.0, 30.0, 93.328)),
+            ("a", (28.0, 111.328, 10.0, 93.328)),
+            ("b", (8.0, 214.672, 30.0, 93.328)),
+            ("b", (28.0, 318.0, 10.0, 93.328)),
+        ],
+    );
+}
+
+#[test]
+fn boxes_that_avoid_a_break_lengthen_the_balanced_columns() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;columns:3;inline-size:500px"><div id=a style="min-block-size:40px;break-inside:avoid">X<br>X</div><div id=b style="min-block-size:40px;break-inside:avoid">X<br>X</div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 500.0)),
+            ("a", (8.0, 8.0, 40.0, 160.0)),
+            ("b", (8.0, 178.0, 40.0, 160.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_vertical_root_lays_its_multicol_children_in_columns() {
+    let style = "@page{size:800px 600px;margin:0}html,body{writing-mode:vertical-rl;margin:0}\
+                 body{font:10px/10px Ahem}";
+    let body = r#"<div id=m style="columns:3;inline-size:500px"><div id=a style="min-block-size:40px">X<br>X</div><div id=b style="min-block-size:40px">X<br>X</div></div>"#;
+    check_pieces(
+        &painted(style, body).0,
+        body,
+        &[
+            ("m", (760.0, 0.0, 40.0, 500.0)),
+            ("a", (760.0, 0.0, 40.0, 160.0)),
+            ("b", (760.0, 170.0, 40.0, 160.0)),
+        ],
+    );
+}
+
+#[test]
+fn the_container_breaks_its_own_lines_between_columns() {
+    // The line boxes of the span give the inline extent of each line in its
+    // column.
+    let body = r#"<div id=m style="writing-mode:vertical-rl;width:60px;height:200px;columns:2;column-gap:10px"><span id=s>XXX XXX XXX XXX XXX XXX XXX X</span></div>"#;
+    let (pieces, _) = painted(STYLE, body);
+    let mut lines: Vec<(f32, f32)> = pieces
+        .iter()
+        .filter(|(id, _)| id == "s")
+        .map(|(_, rect)| (rect.1, rect.3))
+        .collect();
+    lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(
+        lines,
+        [(8.0, 70.0), (8.0, 70.0), (113.0, 50.0), (113.0, 70.0)],
+        "{pieces:?}"
+    );
+    check_pieces(&pieces, body, &[("m", (8.0, 8.0, 60.0, 200.0))]);
+}
+
+#[test]
+fn rules_run_across_the_gaps_between_the_columns_of_each_row() {
+    let body = r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:200px;columns:2;column-gap:10px;column-rule:4px solid;border:2px solid"><div style="width:20px"></div><div style="width:10px;column-span:all"></div><div style="width:30px"></div></div>"#;
+    let (_, mut rules) = painted(STYLE, body);
+    rules.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // The first row lies along the right edge and is 10px long; the row
+    // after the spanner takes the rest of the content box.
+    let want = [(10.0, 106.0, 76.0, 4.0), (96.0, 106.0, 10.0, 4.0)];
+    assert_eq!(rules.len(), want.len(), "{rules:?}");
+    for (got, want) in rules.iter().zip(want) {
+        assert!(same(*got, want), "{rules:?}");
+    }
+}
+
+#[test]
+fn a_rule_is_not_drawn_beside_an_empty_column() {
+    let body = r#"<div style="writing-mode:vertical-lr;width:100px;height:200px;columns:2;column-gap:10px;column-fill:auto;column-rule:4px solid"><div style="width:20px"></div></div>"#;
+    let (_, rules) = painted(STYLE, body);
+    assert!(rules.is_empty(), "{rules:?}");
+}
+
+#[test]
+fn auto_fill_without_a_block_size_takes_its_longest_column() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:400px;columns:2;column-gap:10px;column-fill:auto"><div id=a style="width:80px"></div><div id=b style="width:20px;break-before:column"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 80.0, 400.0)),
+            ("a", (8.0, 8.0, 80.0, 195.0)),
+            ("b", (8.0, 213.0, 20.0, 195.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_minimum_block_size_widens_the_box_around_balanced_columns() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;height:200px;min-width:300px;columns:2;column-gap:10px"><div id=a style="width:40px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 300.0, 200.0)),
+            ("a", (288.0, 8.0, 20.0, 95.0)),
+            ("a", (288.0, 113.0, 20.0, 95.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_maximum_block_size_limits_the_columns() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:200px;max-width:30px;columns:2;column-gap:20px"><div id=a style="width:40px"></div><div id=b style="width:40px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 30.0, 200.0)),
+            ("a", (8.0, 8.0, 30.0, 90.0)),
+            ("a", (8.0, 118.0, 10.0, 90.0)),
+            ("b", (18.0, 118.0, 20.0, 90.0)),
+            ("b", (8.0, 228.0, 20.0, 90.0)),
+        ],
+    );
+}
+
+#[test]
+fn minimum_and_maximum_inline_sizes_limit_the_height() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:400px;max-height:200px;columns:2;column-gap:20px"><div id=a style="width:40px"></div><div id=b style="width:40px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("a", (8.0, 8.0, 40.0, 90.0)),
+            ("b", (8.0, 118.0, 40.0, 90.0)),
+        ],
+    );
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:100px;min-height:300px;columns:3;column-gap:0"><div id=a style="width:60px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 20.0, 300.0)),
+            ("a", (8.0, 8.0, 20.0, 100.0)),
+            ("a", (8.0, 108.0, 20.0, 100.0)),
+            ("a", (8.0, 208.0, 20.0, 100.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_measured_container_keeps_its_lines_in_their_columns() {
+    // A flex line measures its item before it lays it out.
+    check(
+        r#"<div style="display:flex"><div id=m style="writing-mode:vertical-lr;height:100px;columns:2;column-gap:20px"><p id=p style="margin:0">xxxx xxxx xxxx xxxx</p></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 20.0, 100.0)),
+            ("p", (8.0, 8.0, 20.0, 40.0)),
+            ("p", (8.0, 68.0, 20.0, 40.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_child_with_percentage_padding_still_lays_out() {
+    let body = r#"<div id=m style="writing-mode:vertical-lr;height:200px;columns:2;column-gap:20px"><div id=a style="padding-left:10%;width:40px"></div></div>"#;
+    let (pieces, _) = painted(STYLE, body);
+    assert!(pieces.iter().any(|(id, _)| id == "m"), "{pieces:?}");
+}
+
+#[test]
+fn hidden_children_and_white_space_between_children_take_no_room() {
+    check(
+        "<div id=m style=\"writing-mode:vertical-lr;height:200px;columns:2;column-gap:20px\">\n  <div id=a style=\"width:40px\"></div>\n  <div style=\"display:none\"></div>\n  <div id=b style=\"width:40px\"></div>\n</div>",
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("a", (8.0, 8.0, 40.0, 90.0)),
+            ("b", (8.0, 118.0, 40.0, 90.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_hidden_inline_box_leaves_the_lines_in_columns() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:100px;columns:2;column-gap:20px"><p id=p style="margin:0">xxxx <span style="display:none">yy</span>xxxx xxxx xxxx</p></div>"#,
+        &[
+            ("m", (8.0, 8.0, 20.0, 100.0)),
+            ("p", (8.0, 8.0, 20.0, 40.0)),
+            ("p", (8.0, 68.0, 20.0, 40.0)),
+        ],
+    );
+}
+
+#[test]
+fn containers_with_other_content_keep_the_block_layout() {
+    let many_spans = "<span>x</span>".repeat(300);
+    for content in [
+        r#"<div id=a style="width:40px"></div>text"#.to_owned(),
+        r#"<p style="margin:0">xxxx <span style="padding:2px">xxxx</span></p>"#.to_owned(),
+        r#"xxxx <span style="padding:2px">xxxx</span>"#.to_owned(),
+        format!("<p>{many_spans}</p>"),
+    ] {
+        let body = format!(
+            r#"<div id=m style="writing-mode:vertical-lr;height:100px;columns:2;column-gap:20px">{content}</div>"#
+        );
+        let (pieces, _) = painted(STYLE, &body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}

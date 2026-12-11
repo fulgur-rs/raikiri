@@ -282,22 +282,29 @@ impl<'a> PositionedLines<'a> {
                     };
                     // A selected root fragment supplies its own physical origin.
                     // The unfiltered view still uses offsets from the normal box.
-                    let origin_recorded = fragmentainer.is_some()
-                        && root_node
-                            .ifc
-                            .as_ref()
-                            .is_some_and(|root| root.multicol_fragment_origins_recorded);
+                    let (recorded, physical) =
+                        root_node.ifc.as_ref().map_or((false, false), |root| {
+                            (
+                                root.multicol_fragment_origins_recorded,
+                                root.multicol_fragment_physical_offsets,
+                            )
+                        });
+                    let origin_recorded = fragmentainer.is_some() && recorded;
                     let dy = if origin_recorded { 0.0 } else { fragment.y } - first.block_offset();
+                    // A vertical multicol container records how far the lines
+                    // of each range move: none for a paragraph drawn as a box
+                    // placed whole at each column and clipped to it, the
+                    // offset of its column for its own paragraph.
+                    let offset = if physical {
+                        (fragment.x, fragment.y)
+                    } else if fragmentainer.is_some() {
+                        (0.0, dy)
+                    } else {
+                        (fragment.x, dy)
+                    };
                     let end = fragment.line_end.min(lines.len());
-                    for offset in &mut line_offsets[fragment.line_start.min(end)..end] {
-                        *offset = Some((
-                            if fragmentainer.is_some() {
-                                0.0
-                            } else {
-                                fragment.x
-                            },
-                            dy,
-                        ));
+                    for line_offset in &mut line_offsets[fragment.line_start.min(end)..end] {
+                        *line_offset = Some(offset);
                     }
                 }
             }

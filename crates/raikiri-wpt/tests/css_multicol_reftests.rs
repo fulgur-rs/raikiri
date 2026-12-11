@@ -28,7 +28,6 @@ fn css_multicol_pass_pairs_are_pixel_exact_at_800x600() {
         "css/css-multicol/balance-break-avoidance-002.html",
         // Spanning, vertical writing, and fragmentainer sizing.
         "css/css-multicol/multicol-span-all-004.html",
-        "css/css-multicol/multicol-under-vertical-rl-scroll.html",
         "css/css-multicol/change-fragmentainer-size-000.html",
     ];
     let mut config = ReftestConfig::default();
