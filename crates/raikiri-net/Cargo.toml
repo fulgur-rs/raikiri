@@ -11,6 +11,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+bytes          = { workspace = true }
 data-url       = { workspace = true }
 image          = { workspace = true }
 raikiri-traits = { workspace = true }

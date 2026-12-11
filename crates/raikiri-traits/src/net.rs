@@ -11,7 +11,7 @@ use bytes::Bytes;
 use url::Url;
 
 use crate::page::FormData;
-use crate::policy::{PolicyViolation, ResourceKind};
+use crate::policy::{PolicyViolation, ResourceKind, ResourcePolicy, ViolationType};
 
 /// List of HTTP headers. Can represent multiple values for one header name.
 ///
@@ -78,6 +78,108 @@ pub trait NetworkProvider: Send + Sync {
 /// follows on its own. Matches the historical default most HTTP clients
 /// (including `ureq`) use for automatic redirect-following.
 pub const MAX_AUTO_REDIRECT_HOPS: u32 = 10;
+
+/// Fetches `request` through `network` under `policy`, one hop at a time.
+///
+/// Unlike [`NetworkProvider::fetch`], every URL is checked before a request
+/// is made to it: the request's own URL and each redirect target must pass
+/// `is_scheme_allowed` and `is_host_allowed`, and each redirect must stay
+/// within `max_redirect_hops` (and never past [`MAX_AUTO_REDIRECT_HOPS`])
+/// and pass `allow_redirect`. The final response
+/// must then stay within `max_fetch_bytes` and, when `allowed_mime_types` is
+/// not empty, carry one of those MIME types. Every refusal is a
+/// [`NetworkError::PolicyViolation`] naming the URL that was refused.
+#[doc(hidden)]
+pub fn fetch_with_policy(
+    network: &(impl NetworkProvider + ?Sized),
+    request: Request,
+    policy: &dyn ResourcePolicy,
+) -> Result<FetchedResource, NetworkError> {
+    let kind = request.kind;
+    let refuse = |url: &Url, violation_type: ViolationType, details: &str| {
+        NetworkError::PolicyViolation(Box::new(PolicyViolation::new(
+            kind,
+            url.clone(),
+            violation_type,
+            details.to_owned(),
+        )))
+    };
+    let check_url = |url: &Url| {
+        if !policy.is_scheme_allowed(url.scheme(), kind) {
+            Err(refuse(
+                url,
+                ViolationType::SchemeNotAllowed,
+                "resource URL scheme is denied by policy",
+            ))
+        } else if !policy.is_host_allowed(url.host_str().unwrap_or(""), kind) {
+            Err(refuse(
+                url,
+                ViolationType::HostNotAllowed,
+                "resource URL host is denied by policy",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check_url(&request.url)?;
+    let mut current = request;
+    let mut hop = 0u32;
+    let fetched = loop {
+        match network.fetch_one_hop(current.clone())? {
+            FetchOutcome::Body(fetched) => break fetched,
+            FetchOutcome::Redirect { location, status } => {
+                let next = current
+                    .redirected(location.clone(), status)
+                    .map_err(|error| {
+                        refuse(&location, ViolationType::RedirectDenied, &error.to_string())
+                    })?;
+                if hop >= policy.max_redirect_hops(kind).min(MAX_AUTO_REDIRECT_HOPS)
+                    || !policy.allow_redirect(&current.url, &location, hop + 1)
+                {
+                    return Err(refuse(
+                        &location,
+                        ViolationType::RedirectDenied,
+                        "resource redirect is denied by policy",
+                    ));
+                }
+                hop += 1;
+                check_url(&location)?;
+                current = next;
+            }
+        }
+    };
+    let actual = fetched.bytes.len() as u64;
+    if let Some(limit) = policy.max_fetch_bytes(kind)
+        && actual > limit
+    {
+        return Err(refuse(
+            &current.url,
+            ViolationType::FetchTooLarge { limit, actual },
+            "resource response exceeded its byte limit",
+        ));
+    }
+    let allowed = policy.allowed_mime_types(kind);
+    if !allowed.is_empty() {
+        let mime = fetched
+            .content_type
+            .as_deref()
+            .map_or("", |value| value.split(';').next().unwrap_or("").trim());
+        if !allowed
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(mime))
+        {
+            let mime = if mime.is_empty() { "<missing>" } else { mime };
+            return Err(refuse(
+                &current.url,
+                ViolationType::MimeNotAllowed {
+                    mime: mime.to_owned(),
+                },
+                "resource MIME type is denied by policy",
+            ));
+        }
+    }
+    Ok(fetched)
+}
 
 /// Outcome of [`NetworkProvider::fetch_one_hop`].
 #[non_exhaustive]
@@ -422,4 +524,4 @@ impl std::error::Error for NetworkError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

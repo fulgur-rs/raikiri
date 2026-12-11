@@ -19,6 +19,17 @@ use crate::resource_loader::{ResourceLoader, default_object_size};
 /// are normalized to the shared RGBA8 image contract; SVG sources retain
 /// natural metadata and rasterize on demand at the requested paint size.
 ///
+/// When the request carries a [`raikiri_traits::ResourcePolicy`]
+/// ([`ResolverRequest::with_policy`]), the fetch goes through
+/// `fetch_with_policy`: the URL and every redirect hop are
+/// checked before they are requested, and the response's size and MIME type
+/// after; a `data:` URL meets the same scheme, host, size and MIME checks. A
+/// policy refusal is a [`ResolverError::Network`] holding a
+/// [`raikiri_traits::NetworkError::PolicyViolation`]. The cache below is
+/// shared by every request, whatever its policy: a source loaded under one
+/// policy, or none, is reused as it is by a later request under another, so
+/// give each policy its own resolver.
+///
 /// Fetch + decode happen synchronously inside [`ReplacedResolver::resolve`];
 /// results are cached by URL so later metadata and paint lookups are cache hits.
 /// HTTP(S) raster images share a source across absent, empty, or simple ASCII
@@ -53,7 +64,7 @@ impl<N: NetworkProvider> ImageResolver<N> {
 
 impl<N: NetworkProvider> ReplacedResolver for ImageResolver<N> {
     fn resolve(&self, req: ResolverRequest<'_>) -> Result<ResolvedIntrinsic, ResolverError> {
-        let source = self.resources.load_source(req.url())?;
+        let source = self.resources.load_source_under(req.url(), req.policy())?;
         let size = default_object_size(source.intrinsic);
         let mut intrinsic = IntrinsicBox::new(size.width, size.height);
         intrinsic.aspect_ratio = source.intrinsic.aspect_ratio;

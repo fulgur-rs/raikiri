@@ -6,12 +6,13 @@
 use url::Url;
 
 use crate::net::NetworkError;
+use crate::policy::ResourcePolicy;
 
 /// Consumer-side trait for resolving intrinsic sizes of replaced elements.
 ///
-/// - The consumer validates the URL scheme, host, size, etc. in req.
-///   Wrap in `raikiri-net::SandboxedResolver` to apply a centralized policy
-///   (Finding #6, §10).
+/// - The consumer validates the URL scheme, host, size, etc. in req. When
+///   [`ResolverRequest::policy`] is set, a resolver that fetches applies it
+///   to the request URL and to every redirect hop before requesting it.
 /// - Round 4 review #3: `Err` is always terminal (`RenderError::Resolver`).
 ///   Return a consumer-side fallback as `Ok(ResolvedIntrinsic::new(intrinsic,
 ///   ResolveDisposition::Fallback { .. }))`; raikiri inspects the disposition
@@ -91,20 +92,44 @@ pub enum ResolveDisposition {
 /// PNG-only `<img>` scope (YAGNI); populate them in the future when supporting
 /// `<object>`, `<svg>`, etc.
 #[non_exhaustive]
-#[derive(Debug)]
 pub struct ResolverRequest<'a> {
     url: &'a Url,
+    policy: Option<&'a dyn ResourcePolicy>,
+}
+
+impl std::fmt::Debug for ResolverRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolverRequest")
+            .field("url", &self.url)
+            .field("has_policy", &self.policy.is_some())
+            .finish()
+    }
 }
 
 impl<'a> ResolverRequest<'a> {
     /// Constructs a request for the given absolute resource URL.
     pub fn new(url: &'a Url) -> Self {
-        Self { url }
+        Self { url, policy: None }
+    }
+
+    /// Asks the resolver to fetch this resource under `policy`.
+    ///
+    /// A resolver that fetches over the network should check the request
+    /// URL and every redirect hop against it, rather than following
+    /// redirects that the policy has not seen.
+    pub fn with_policy(mut self, policy: &'a dyn ResourcePolicy) -> Self {
+        self.policy = Some(policy);
+        self
     }
 
     /// The resource URL to resolve.
     pub fn url(&self) -> &Url {
         self.url
+    }
+
+    /// The policy the resource is fetched under, if any.
+    pub fn policy(&self) -> Option<&'a dyn ResourcePolicy> {
+        self.policy
     }
 }
 

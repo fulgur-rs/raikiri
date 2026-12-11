@@ -7,7 +7,7 @@ use raikiri_dom::{ResolvedPageGeometry, resolve_page_geometry};
 use raikiri_style::FontFaceRegistry;
 use raikiri_traits::{
     ConsumerPropertyEvent, ConsumerPropertyObserver, ConsumerPropertyValue, IntrinsicBox,
-    LayoutConfig, PageBox, PageDefaults, PolicyViolation, RenderError, RenderWarning,
+    LayoutConfig, NetworkError, PageBox, PageDefaults, PolicyViolation, RenderError, RenderWarning,
     ReplacedResolver, ResolveDisposition, ResolvedIntrinsic, ResolverError, ResolverRequest,
     ResourceKind, ResourcePolicy, WarningKind,
 };
@@ -71,6 +71,9 @@ struct FallbackRecordingResolver<'a> {
     image_pixel_source: Option<&'a (dyn raikiri_traits::ImagePixelSource + Send + Sync)>,
     warnings: SharedRenderWarnings,
     seen: Mutex<HashSet<(url::Url, String)>>,
+    /// The URLs whose fetch the policy refused, each with its violation, so
+    /// a later resolve of one does not fetch it again.
+    refused: Mutex<HashMap<url::Url, PolicyViolation>>,
     /// Every URL resolved, with the warnings resolving it reported.
     outcomes: Mutex<ReplacedOutcomes>,
 }
@@ -116,6 +119,26 @@ impl FallbackRecordingResolver<'_> {
         .resources
     }
 
+    /// Report that policy refused `url` with `violation`, and resolve it to
+    /// the fallback of a refused resource.
+    fn policy_fallback(&self, url: &url::Url, violation: PolicyViolation) -> ResolvedIntrinsic {
+        self.report(
+            url,
+            RenderWarning::new(
+                WarningKind::PolicyWarning {
+                    violation: sanitize_policy_violation(violation),
+                },
+                "replaced resource URL denied by policy".to_owned(),
+            ),
+        );
+        ResolvedIntrinsic::new(
+            IntrinsicBox::default(),
+            ResolveDisposition::Fallback {
+                reason: "resource policy denied the replaced resource".to_owned(),
+            },
+        )
+    }
+
     /// Report `warning` and note it among the outcomes of resolving `url`.
     fn report(&self, url: &url::Url, warning: RenderWarning) {
         self.outcomes
@@ -141,27 +164,32 @@ impl ReplacedResolver for FallbackRecordingResolver<'_> {
                     violation_type,
                     "replaced resource URL denied by policy".to_owned(),
                 );
-                self.report(
-                    &url,
-                    RenderWarning::new(
-                        WarningKind::PolicyWarning {
-                            violation: sanitize_policy_violation(violation),
-                        },
-                        "replaced resource URL denied by policy".to_owned(),
-                    ),
-                );
-                Ok(ResolvedIntrinsic::new(
-                    IntrinsicBox::default(),
-                    ResolveDisposition::Fallback {
-                        reason: "resource policy denied the replaced resource".to_owned(),
-                    },
-                ))
+                self.policy_fallback(&url, violation)
+            } else if let Some(violation) = self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&url)
+                .cloned()
+            {
+                self.policy_fallback(&url, violation)
             } else {
-                self.inner.resolve(request)
+                // The resolver fetches under the policy, so a redirect hop
+                // it denies ends in a fallback like a denied URL does.
+                match self.inner.resolve(request.with_policy(policy)) {
+                    Err(ResolverError::Network(NetworkError::PolicyViolation(violation))) => {
+                        self.refused
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(url.clone(), (*violation).clone());
+                        self.policy_fallback(&url, *violation)
+                    }
+                    resolved => resolved?,
+                }
             }
         } else {
-            self.inner.resolve(request)
-        }?;
+            self.inner.resolve(request)?
+        };
         if matches!(&resolved.disposition, ResolveDisposition::Ok)
             && let (Some(source), Some(limit)) = (
                 self.image_pixel_source,
@@ -850,6 +878,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         image_pixel_source: resources.raw_image_pixel_source(),
         warnings: Arc::clone(&warnings),
         seen: Mutex::new(HashSet::new()),
+        refused: Mutex::new(HashMap::new()),
         outcomes: Mutex::new(ReplacedOutcomes::default()),
     };
     let signal = config.signal.clone();

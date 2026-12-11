@@ -715,3 +715,65 @@ fn allow_redirect_receives_the_real_hop_number_not_a_fixed_one() {
          not a fixed value"
     );
 }
+
+/// Lends a provider to a resolver that takes its provider by value.
+struct Borrowed<'a>(&'a RedirectChainNetwork);
+
+impl NetworkProvider for Borrowed<'_> {
+    fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+        self.0.fetch_one_hop(request)
+    }
+}
+
+#[test]
+fn an_image_redirect_to_a_denied_host_is_never_requested() {
+    let network = RedirectChainNetwork {
+        requests: Mutex::new(Vec::new()),
+        hops: std::collections::HashMap::from([(
+            "https://allowed.test/book/image.png",
+            Some("https://denied.test/secret.png"),
+        )]),
+    };
+    let policy = HostAllowListPolicy {
+        allowed_host: "allowed.test",
+        max_hops: 10,
+        hops_seen: Mutex::new(Vec::new()),
+    };
+    let resolver = raikiri_net::ImageResolver::new(Borrowed(&network));
+    let resources = RenderResources::new()
+        .base_url(Url::parse("https://allowed.test/book/page.html").unwrap())
+        .network_policy(&policy)
+        .replaced_resource_provider(&resolver);
+
+    let status = parse_and_render(
+        &b"<html><body><img src='image.png'><img src='image.png'></body></html>"[..],
+        PageDefaults::default(),
+        &resources,
+        LayoutConfig::default(),
+    )
+    .expect("a denied image redirect falls back without aborting render");
+    let LayoutStatus::Completed(summary) = status else {
+        panic!("expected a complete render");
+    };
+
+    assert_eq!(
+        *network.requests.lock().unwrap(),
+        vec!["https://allowed.test/book/image.png".to_owned()],
+        "neither the denied target nor, again, the refused image is requested"
+    );
+    assert_eq!(*policy.hops_seen.lock().unwrap(), vec![1]);
+    assert!(summary.warnings().iter().any(|warning| matches!(
+        &warning.kind,
+        WarningKind::PolicyWarning { violation }
+            if violation.kind == ResourceKind::Image
+                && matches!(violation.violation_type, ViolationType::HostNotAllowed)
+                && violation.url.as_str() == "https://denied.test/secret.png"
+    )));
+    assert!(summary.warnings().iter().any(|warning| matches!(
+        warning.kind,
+        WarningKind::ResourceFallback {
+            kind: ResourceKind::Image,
+            ..
+        }
+    )));
+}
