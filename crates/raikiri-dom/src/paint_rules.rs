@@ -1215,6 +1215,12 @@ pub fn content_can_leave_paragraph(
                     .iter()
                     .map(|piece| piece.node),
             )
+            // An `inline-block` one lays out as an atomic box of its own.
+            .chain(
+                document
+                    .generated_atomic_nodes(node)
+                    .filter_map(|(key, _)| document.generated_atomic_id(key)),
+            )
             .any(|id| {
                 crate::generated_content::generated_origin(id).is_some_and(|(element, _)| {
                     pseudo_stacking_group(document, cascade, root, id)
@@ -2314,13 +2320,8 @@ pub fn sort_document_paint_children(
     parent_display: DisplayValue,
     cascade: &CascadeResult,
 ) {
-    children.sort_by_key(|&child| {
-        let computed = cascade
-            .computed
-            .get(child)
-            .or_else(|| document.generated_item_values(child, cascade));
-        computed_paint_child_key(computed, parent_display)
-    });
+    children
+        .sort_by_key(|&child| document_paint_child_key(document, child, parent_display, cascade));
 }
 
 /// The key [`sort_paint_children`] sorts a child by: its stacking bucket and
@@ -2335,6 +2336,21 @@ pub(crate) fn paint_child_key(
     cascade: &CascadeResult,
 ) -> PaintChildKey {
     computed_paint_child_key(cascade.computed.get(child), parent_display)
+}
+
+/// [`paint_child_key`] for a child of a box in `document`, where the box of a
+/// `::before` or `::after` sorts by the pseudo-element's own stack level.
+pub(crate) fn document_paint_child_key(
+    document: &Document,
+    child: usize,
+    parent_display: DisplayValue,
+    cascade: &CascadeResult,
+) -> PaintChildKey {
+    let computed = cascade
+        .computed
+        .get(child)
+        .or_else(|| document.generated_item_values(child, cascade));
+    computed_paint_child_key(computed, parent_display)
 }
 
 /// [`paint_child_key`] for a child with computed values `computed`, or none

@@ -456,16 +456,33 @@ impl<'a> SourceWalk<'a> {
         let roots = std::iter::once((placed.id, placed.node))
             .filter(|(_, node)| node.is_ifc_root())
             .chain(document.anonymous_table_cells(placed.id))
-            .chain(document.generated_item_nodes(placed.id));
-        for (root_id, root_node) in roots {
+            .chain(document.generated_item_nodes(placed.id))
+            .map(|(id, node)| (id, node, (0.0, 0.0)))
+            .collect::<Vec<_>>();
+        // The atomic box of an `inline-block` `::before` or `::after` sits in
+        // the paragraph of its root, where its own paragraph is placed.
+        let atomics = roots
+            .iter()
+            .flat_map(|&(_, root, _)| {
+                let offset = if std::ptr::eq(root, placed.node) {
+                    (0.0, 0.0)
+                } else {
+                    (root.layout.location.x, root.layout.location.y)
+                };
+                document
+                    .generated_atomic_nodes(root)
+                    .map(move |(id, node)| (id, node, offset))
+            })
+            .collect::<Vec<_>>();
+        for (root_id, root_node, (offset_x, offset_y)) in roots.into_iter().chain(atomics) {
             let column = self.paragraph_column(root_node, visit);
             let root_layout = root_node.layout;
             let (root_x, root_y) = if root_id == placed.id {
                 (placed.area.x, placed.area.y)
             } else {
                 (
-                    placed.area.x + root_layout.location.x,
-                    placed.area.y + root_layout.location.y,
+                    placed.area.x + offset_x + root_layout.location.x,
+                    placed.area.y + offset_y + root_layout.location.y,
                 )
             };
             let origin = self

@@ -919,8 +919,26 @@ fn collect_generated_boxes(
                 );
                 (node, corner)
             });
-        // Each paragraph root with the top left corner of its border box.
-        for (node, corner) in own.into_iter().chain(items) {
+        // Each paragraph root with the top left corner of its border box,
+        // then the paragraphs of the `inline-block` `::before` and `::after`
+        // boxes placed in them.
+        let roots: Vec<_> = own.into_iter().chain(items).collect();
+        let atomics: Vec<_> = roots
+            .iter()
+            .flat_map(|&(root, corner)| {
+                document.generated_atomic_nodes(root).map(move |(_, node)| {
+                    let location = node.layout().location;
+                    (
+                        node,
+                        (
+                            corner.0 + f64::from(location.x),
+                            corner.1 + f64::from(location.y),
+                        ),
+                    )
+                })
+            })
+            .collect();
+        for (node, corner) in roots.into_iter().chain(atomics) {
             let layout = node.layout();
             let origin = (
                 corner.0 + f64::from(layout.border.left + layout.padding.left),

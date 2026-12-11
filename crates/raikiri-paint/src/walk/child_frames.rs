@@ -495,8 +495,18 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let mut block_frames = Vec::new();
         let blocks_first = node.is_ifc_root() && !children.is_empty();
         for child in children.into_iter().rev() {
-            if let Some(cell) = document.anonymous_table_cell(child) {
-                child_frames.push(self.anonymous_cell_frame(child, cell, origin, plan));
+            // The box of an `inline-block` `::before` or `::after` sits on
+            // the lines as any atomic inline does, so it paints inside the
+            // opacities of the inline elements around it.
+            let cell = document.anonymous_table_cell(child);
+            // A `text-overflow` ellipsis removed it from its line.
+            if cell.is_some_and(Node::is_hidden_by_text_overflow) {
+                continue;
+            }
+            if let Some(cell) = cell
+                && document.generated_atomic_id(child).is_none()
+            {
+                child_frames.push(self.anonymous_cell_frame(child, cell, origin, plan.defers));
                 continue;
             }
             // A box beside held lines joins the groups of the
@@ -520,11 +530,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             };
             // A box with a negative stack level paints below the
             // paragraph's lines (CSS 2.1 Appendix E steps 3 and 7).
+            // The box of an `inline-block` `::before` or `::after` takes
+            // the style of its pseudo-element.
+            let style_id = document.generated_atomic_id(child).unwrap_or(child);
             let below_lines = node.is_ifc_root()
-                && cascade.computed.get(child).is_some_and(|child_cv| {
-                    child_cv.position != PositionValue::Static
-                        && matches!(child_cv.z_index, ZIndexValue::Integer(level) if level < 0)
-                });
+                && raikiri_dom::generated_content::computed_for_id(cascade, style_id).is_some_and(
+                    |child_cv| {
+                        child_cv.position != PositionValue::Static
+                            && matches!(child_cv.z_index, ZIndexValue::Integer(level) if level < 0)
+                    },
+                );
             let block = blocks_first
                 && raikiri_dom::paint_rules::paints_before_paragraph_lines(
                     document, cascade, node_id, child,
@@ -548,9 +563,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 });
             }
             frames.extend(inline_opacities.iter().map(|_| PaintFrame::PopOpacity));
-            frames.push(PaintFrame::Visit(
-                self.child_visit(child, origin, offsets, plan),
-            ));
+            frames.push(match cell {
+                // It paints in place, as an atomic inline does, not with the
+                // anonymous cells deferred to the end of the layer.
+                Some(cell) => self.anonymous_cell_frame(child, cell, origin, false),
+                None => PaintFrame::Visit(self.child_visit(child, origin, offsets, plan)),
+            });
             frames.extend(
                 inline_opacities
                     .iter()
@@ -573,13 +591,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The frame of the paragraph of `cell`, an anonymous table cell that is
-    /// the child `child` of an element.
+    /// the child `child` of an element, which waits for the end of the layer
+    /// when it `defers`.
     fn anonymous_cell_frame(
         &self,
         child: usize,
         cell: &'w Node,
         origin: &ChildOrigin<'_>,
-        plan: &ChildPlan,
+        defers: bool,
     ) -> PaintFrame<'w> {
         PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
             key: child,
@@ -598,7 +617,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 self.root_transform,
                 origin.inside_fixed_containing_block,
             ),
-            defer: plan.defers,
+            defer: defers,
         })
     }
 

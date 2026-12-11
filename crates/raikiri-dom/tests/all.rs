@@ -102,6 +102,7 @@ mod forced_break_empty_box_margins;
 mod forced_break_float_context_growth;
 mod forced_break_nested_after_lines;
 mod form_control_min_max_size;
+mod generated_atomic_boxes;
 mod generated_block_intrinsic_width;
 mod generated_counter_styles;
 mod glyphless_line_pages;

@@ -615,6 +615,29 @@ impl Document {
         }
     }
 
+    /// The paint key of box `key` laid out beside the lines of a paragraph
+    /// in a box of `display`. The box of an `inline-block` `::before` or
+    /// `::after` sorts as the pseudo-element does: a translucent or
+    /// transformed one is a stacking context (CSS Color 4 §3.3, CSS
+    /// Transforms 1 §3), painted with the positioned boxes of stack level 0.
+    fn paragraph_box_key(
+        &self,
+        cascade: &CascadeResult,
+        key: usize,
+        display: DisplayValue,
+    ) -> paint_rules::PaintChildKey {
+        let grouped = self
+            .generated_box_origin(key)
+            .filter(|_| self.nodes[key].display() == DisplayValue::InlineBlock)
+            .map(|(owner, pseudo)| crate::generated_content::generated_node_id(owner, pseudo))
+            .filter(|&id| paint_rules::pseudo_forms_group(cascade, id))
+            .and_then(|id| crate::generated_content::computed_for_id(cascade, id));
+        grouped.map_or_else(
+            || paint_rules::document_paint_child_key(self, key, display, cascade),
+            paint_rules::stacking_context_key,
+        )
+    }
+
     /// The frames of a paragraph's boxes laid out beside its lines and of its
     /// inline opacity groups, in paint order. A group is a stacking context
     /// painted at the level of positioned boxes with `z-index: auto` or `0`,
@@ -644,7 +667,7 @@ impl Document {
             .into_iter()
             .map(|key| {
                 (
-                    paint_rules::paint_child_key(key, display, cascade),
+                    self.paragraph_box_key(cascade, key, display),
                     self.child_frame(key),
                 )
             })
@@ -680,7 +703,16 @@ impl Document {
                 .iter()
                 .map(|(_, frame)| {
                     if let Frame::Visit(id) | Frame::Paragraph(id) = frame {
-                        maximum = maximum.max(position.get(id).map(|&at| (at, 0)));
+                        // The box of an `inline-block` pseudo-element stands
+                        // at the pseudo-element's place in tree order.
+                        let at = match self.generated_box_origin(*id) {
+                            Some((owner, pseudo)) => self.group_tree_position(
+                                position,
+                                crate::generated_content::generated_node_id(owner, pseudo),
+                            ),
+                            None => position.get(id).map(|&at| (at, 0)),
+                        };
+                        maximum = maximum.max(at);
                     }
                     maximum
                 })
@@ -1019,6 +1051,14 @@ fn pseudo_opacity_group(
     id: usize,
     separate_first_line: bool,
 ) -> Option<usize> {
+    // The pseudo-element is the content of its own atomic box, which takes
+    // its opacity and transform as a whole (see `Walk::paragraph`).
+    if document.nodes[root].display() == DisplayValue::InlineBlock
+        && document.generated_box_origin(root).is_some()
+        && document.generated_box_origin(root) == crate::generated_content::generated_origin(id)
+    {
+        return None;
+    }
     (paint_rules::pseudo_forms_group(cascade, id)
         || paint_rules::negative_pseudo_group(document, cascade, root, id)
         || paint_rules::pseudo_stacking_group(document, cascade, root, id)

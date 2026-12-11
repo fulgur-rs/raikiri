@@ -418,7 +418,10 @@ fn element_clips_overflow(
     node_id: usize,
 ) -> bool {
     crate::paint_rules::clips_collapsed_table_span(document, node_id)
-        || !matches!(
+        // An anonymous box has no computed style: the atomic box of a
+        // `::before` or `::after` is measured with the paragraph it sits in.
+        || cascade.computed.get(node_id).is_some()
+            && !matches!(
             pagination_overflow(document, cascade, node_id).y,
             OverflowValue::Visible
         ) && crate::paint_rules::clips_element_overflow(document, cascade, node_id)
