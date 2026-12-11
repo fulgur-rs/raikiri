@@ -159,13 +159,18 @@ impl Meter {
         target: Area,
     ) -> Result<(), SvgError> {
         self.charge(NODE_WORK)?;
-        match node {
-            Node::Group(group) => self.group(group, transform, target),
-            Node::Path(path) => self.path(path, transform, target),
-            // The raster path takes no document with pictures.
-            Node::Image(_) => Ok(()),
-            Node::Text(text) => self.group(text.flattened(), transform, target),
+        if let Node::Group(group) = node {
+            return self.group(group, transform, target);
         }
+        if let Node::Text(text) = node {
+            return self.group(text.flattened(), transform, target);
+        }
+        // The raster path takes no document with pictures, so the rest are
+        // shapes.
+        if let Node::Path(path) = node {
+            self.path(path, transform, target)?;
+        }
+        Ok(())
     }
 
     /// Charges `group` as resvg draws it: on its own layer when it is
@@ -292,10 +297,6 @@ impl Meter {
     ) -> Result<(), SvgError> {
         self.charge(NODE_WORK)?;
         let pixels = layer.pixels();
-        if mask.root().children().is_empty() {
-            // resvg clears the layer.
-            return self.charge(pixels);
-        }
         let bytes = pixels * PIXMAP_BYTES;
         self.hold(bytes)?;
         let region = pixels * MASK_BYTES;
@@ -391,11 +392,8 @@ impl Meter {
         let bytes = pixels * PIXMAP_BYTES;
         self.hold(bytes)?;
         self.charge(pixels)?;
-        self.nodes(
-            pattern.root(),
-            usvg::Transform::from_scale(scale_x, scale_y),
-            tile,
-        )?;
+        let scale = usvg::Transform::from_scale(scale_x, scale_y);
+        self.nodes(pattern.root(), scale, tile)?;
         self.release(bytes);
         Ok(())
     }

@@ -3,8 +3,29 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{SvgDocument, SvgDrawBudget, SvgError, SvgRootStyle, SvgViewport};
+use std::sync::Arc;
+
+use crate::{
+    SvgDocument, SvgDrawBudget, SvgError, SvgFontRequest, SvgFontSource, SvgRootStyle, SvgViewport,
+};
 use raikiri_traits::DecodedImage;
+use raikiri_traits::vector::FontFace;
+
+const AHEM: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/Ahem.ttf"));
+
+/// Gives every request the Ahem face, in which each letter is a full square.
+struct Ahem;
+
+impl SvgFontSource for Ahem {
+    fn select(&self, _request: &SvgFontRequest) -> Option<FontFace> {
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(AHEM);
+        Some(FontFace::new(data, 0))
+    }
+
+    fn fallback(&self, _request: &SvgFontRequest, _ch: char) -> Option<FontFace> {
+        None
+    }
+}
 
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
@@ -119,6 +140,8 @@ fn nested_opacity_groups_within_the_canvas_are_drawn() {
         body.push_str("<g opacity='1' style='isolation:isolate'>");
     }
     body.push_str("<rect width='50' height='50' fill='red'/>");
+    // A layer this far from the canvas is one resvg cannot place.
+    body.push_str("<g opacity='.5'><rect x='1e7' width='10' height='10'/></g>");
     body.push_str(&"</g>".repeat(20));
     let svg = document(50, 50, &body);
     let image = rasterize(&svg, 50, 50).unwrap();
@@ -180,13 +203,22 @@ fn clip_paths_and_masks_within_their_budgets_are_drawn() {
            <clipPath id='inner'><rect width='30' height='40'/></clipPath>\
            <clipPath id='c' clip-path='url(#inner)'>\
              <g clip-path='url(#inner)'><rect width='40' height='20'/></g>\
-             <g><text x='0' y='40' font-size='1'>a</text></g>\
+             <text x='0' y='40' font-size='10'>a</text>\
+             <g><rect y='30' width='40' height='5'/></g>\
              <rect width='40' height='20' visibility='hidden'/>\
            </clipPath>\
          </defs>\
          <rect width='40' height='40' fill='red' clip-path='url(#c)'/>",
     );
-    assert!(rasterize(&clipped, 40, 40).is_ok());
+    let viewport = SvgViewport {
+        width: 40.0,
+        height: 40.0,
+    };
+    assert!(
+        clipped
+            .rasterize_with_fonts(viewport, SvgRootStyle::default(), Some(&Ahem), 1.0, None)
+            .is_ok()
+    );
 
     let masked = document(
         40,
