@@ -739,3 +739,14 @@ fn own_lines_that_run_up_the_page_keep_the_block_layout() {
         assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
     }
 }
+
+#[test]
+fn avoided_breaks_between_children_and_empty_boxes_with_margins_keep_the_block_layout() {
+    for body in [
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;columns:2;column-fill:auto;width:100px"><div id=a style="width:60px"></div><div id=b style="width:40px;break-after:avoid-column"></div><div id=c style="width:40px"></div></div>"#,
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;columns:2;column-fill:auto;width:100px"><div id=a style="width:0;margin-left:10px;margin-right:20px"></div><div id=b style="width:20px;margin-left:30px"></div></div>"#,
+    ] {
+        let (pieces, _) = painted(STYLE, body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}

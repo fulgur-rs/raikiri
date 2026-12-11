@@ -498,6 +498,11 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
             // Cloned decorations repeat at each column edge, which a box
             // placed whole at each column does not draw.
             || node.clones_box_decorations
+            // Breaks avoided between siblings move them as a group, which
+            // this strategy does not do.
+            || [node.break_before, node.break_after]
+                .iter()
+                .any(|value| matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn))
             || node
                 .tag_name()
                 .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))
@@ -779,6 +784,14 @@ pub(super) fn layout(
             None
         };
         lines.as_deref().is_none_or(finite).then_some(())?;
+        // An empty box lets its margins collapse through it with those of its
+        // siblings, which this strategy does not do.
+        if lines.is_none()
+            && output.size.width <= 0.0
+            && (margin.left != 0.0 || margin.right != 0.0)
+        {
+            return None;
+        }
         let node = layout_node(tree, child);
         items.push(Item {
             child,
