@@ -1338,3 +1338,22 @@ fn an_inline_block_pseudo_element_past_an_ellipsis_is_not_painted() {
         "{events:?}"
     );
 }
+
+/// A percentage `top` of a relatively positioned `inline-block`
+/// pseudo-element refers to the height of its containing block, the block
+/// its line is in, and not to its own box: it moves the box only when that
+/// height is definite (CSS Positioned Layout 3 §3.1). Chromium moves the box
+/// by half of a 40px block, and not at all in a block of an `auto` height.
+#[test]
+fn an_inline_block_pseudo_element_resolves_a_percentage_top_against_its_block() {
+    for (block, shift) in [("", 0.0), (" style='height:40px'", 20.0)] {
+        let document = lay_out(
+            &format!("<div{block}>A</div>"),
+            "div::before{content:'B';display:inline-block;width:20px;position:relative;top:50%}",
+        );
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let y = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.1;
+        assert_eq!(y("B") - y("A"), shift, "{block}");
+    }
+}

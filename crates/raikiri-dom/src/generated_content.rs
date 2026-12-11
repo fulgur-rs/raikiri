@@ -230,7 +230,8 @@ pub(crate) fn is_generated_float(
 /// Whether the `::before` or `::after` of `element` is an in-flow
 /// `inline-block` box with text content, which layout lays out as an atomic
 /// inline of its own (see `generated_atomics` in
-/// [`crate::layout::table::anonymous`]). Content that is only empty strings
+/// [`crate::layout::table::anonymous`], which keeps one on vertical lines
+/// inline when [`box_follows_basis`]). Content that is only empty strings
 /// leaves an empty box, which the paragraph sizes from its style alone.
 pub(crate) fn is_generated_atomic(
     cascade: &CascadeResult,

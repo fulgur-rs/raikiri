@@ -141,3 +141,16 @@ fn assert_cases(cases: &[(&str, &[(&str, Rect)])]) {
         }
     }
 }
+
+/// On vertical lines an `inline-block` pseudo-element with a percentage
+/// padding stays an inline box of its element's paragraph, where the padding
+/// resolves against the height of the block: the element runs 70px down its
+/// line, as in Chromium.
+#[test]
+fn a_pseudo_element_on_vertical_lines_keeps_its_percentage_padding() {
+    let body = r#"<style>.s::before{display:inline-block;content:"zz";padding-top:10%}</style><div style="writing-mode:vertical-lr;height:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#;
+    let [r, x] = border_boxes(body, &["r", "x"])[..] else {
+        unreachable!("two boxes");
+    };
+    assert_eq!((r.1, r.3, x.1), (8.0, 70.0, 78.0), "{body}");
+}

@@ -1619,6 +1619,7 @@ fn run_boxes_segment(
                             rtl: root.rtl && horizontal,
                             item_basis: owner.and_then(|owner| {
                                 crate::layout::dispatch::generated_box_edge_basis(tree, owner)
+                                    .map(|basis| basis.inline)
                             }),
                         };
                         match edge {

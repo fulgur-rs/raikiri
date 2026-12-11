@@ -370,19 +370,77 @@ fn paragraph_width_follows_content(
     })
 }
 
-/// The inline size of the containing block of the layout-only box `node` of
-/// a `::before` or `::after` (an atomic inline, a float or a flex or grid
-/// item) while it is laid out. The pseudo-element fills the box as a block
-/// of its paragraph, and the percentages of its padding refer to the inline
-/// size of its own containing block (CSS Box 4 §4.1), which is the box's,
-/// not the box itself.
-pub(crate) fn generated_box_edge_basis(tree: &LayoutSession<'_>, node: usize) -> Option<f32> {
+/// What the percentages of the `::before` or `::after` held by the
+/// layout-only box `node` (an atomic inline, a float or a flex or grid item)
+/// resolve against while the box is laid out: the size of the box's
+/// containing block, which is the pseudo-element's own. The pseudo-element
+/// fills the box as a block of its paragraph, and its percentage padding
+/// refers to the inline size of its containing block (CSS Box 4 §4.1), its
+/// insets to its width and height (CSS Positioned Layout 3 §3.1), not to the
+/// box.
+pub(crate) fn generated_box_edge_basis(
+    tree: &LayoutSession<'_>,
+    node: usize,
+) -> Option<GeneratedBoxBasis> {
     tree.context
         .generated_box_percent_bases
         .iter()
         .rev()
         .find(|&&(holder, _)| holder == node)
         .map(|&(_, basis)| basis)
+}
+
+/// The size of the containing block of a layout-only box, along the inline
+/// and the block axis of its lines (see [`generated_box_edge_basis`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GeneratedBoxBasis {
+    /// The inline size, zero while it is not known: a percentage of the
+    /// padding counts as zero for an intrinsic size (CSS Sizing 3 §5.2.1).
+    pub(crate) inline: f32,
+    /// The block size, `None` where it is not definite.
+    pub(crate) block: Option<f32>,
+}
+
+/// The basis that the layout of `idx` hands the pseudo-element inside it
+/// (see [`generated_box_edge_basis`]), when `idx` is a layout-only box whose
+/// pseudo-element has a percentage padding or inset. A box without one keeps
+/// its cached layout, which no basis changes.
+fn generated_box_basis(
+    tree: &LayoutSession<'_>,
+    idx: usize,
+    inputs: &LayoutInput,
+) -> Option<GeneratedBoxBasis> {
+    if !tree.document.is_generated_item(idx) {
+        return None;
+    }
+    let (owner, pseudo) = tree.document.generated_box_origin(idx)?;
+    let values = tree
+        .style_views
+        .cascade()
+        .pseudo
+        .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?;
+    if !crate::generated_content::box_follows_basis(values) {
+        return None;
+    }
+    // The inline size of a containing block that lays out vertical lines is
+    // its height (CSS Writing Modes 4 §7.2).
+    let vertical = tree
+        .taffy_parent_of(idx)
+        .is_some_and(|parent| tree.nodes[parent].used_writing_mode.is_vertical());
+    let flex = flex_item_percent_basis(tree, idx).unwrap_or(Size::NONE);
+    let size = Size {
+        width: inputs.parent_size.width.or(flex.width),
+        height: inputs.parent_size.height.or(flex.height),
+    };
+    let (inline, block) = if vertical {
+        (size.height, size.width)
+    } else {
+        (size.width, size.height)
+    };
+    Some(GeneratedBoxBasis {
+        inline: inline.unwrap_or(0.0),
+        block,
+    })
 }
 
 /// The content-box size of the flex container being laid out, when `node`
@@ -1151,24 +1209,9 @@ impl LayoutSession<'_> {
     ) -> LayoutOutput {
         let idx = usize::from(node_id);
         // The pseudo-element inside a layout-only box resolves its percentage
-        // padding against the box's containing block, which is the
+        // padding and insets against the box's containing block, which is the
         // pseudo-element's own (see `generated_box_edge_basis`).
-        let basis = if self.document.is_generated_item(idx) {
-            // The inline size of the box's containing block: its height when
-            // that lays out vertical lines (CSS Writing Modes 4 §7.2).
-            let vertical = self
-                .taffy_parent_of(idx)
-                .is_some_and(|parent| self.nodes[parent].used_writing_mode.is_vertical());
-            let flex = flex_item_percent_basis(self, idx);
-            if vertical {
-                (inputs.parent_size.height).or(flex.and_then(|basis| basis.height))
-            } else {
-                (inputs.parent_size.width).or(flex.and_then(|basis| basis.width))
-            }
-        } else {
-            None
-        };
-        let Some(basis) = basis else {
+        let Some(basis) = generated_box_basis(self, idx, &inputs) else {
             return self.compute_child_layout_unscoped(node_id, inputs, block_ctx);
         };
         self.context.generated_box_percent_bases.push((idx, basis));
@@ -1266,6 +1309,8 @@ impl LayoutSession<'_> {
             || self.context.baseline_measure_owners.last() == Some(&idx)
             || std::mem::take(&mut self.context.group_child_uncached)
             || (paragraph && ifc_basis.is_some() && has_percent_edge(&self.physical_style(idx)))
+            // Nor on the basis a layout-only box hands its pseudo-element.
+            || generated_box_edge_basis(self, idx).is_some()
             || self.context.size_contained_measure.last() == Some(&idx)
             // Stretch-dependent sizing reads the margins the parent holds
             // in, which are not part of the cache's layout inputs.
@@ -2945,7 +2990,7 @@ fn measure_ifc_root(
     // that width, so its min- and max-content widths decide nothing and the
     // paragraph is not scanned for them. A vertical one still needs them for
     // its block extent below.
-    let item_basis = generated_box_edge_basis(tree, idx);
+    let item_basis = generated_box_edge_basis(tree, idx).map(|basis| basis.inline);
     let intrinsics = if !vertical && !needs_intrinsics {
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
@@ -3073,14 +3118,17 @@ fn measure_ifc_root(
     // A percentage `top` or `bottom` of an inline element refers to the
     // root's content height when it is definite: the known height or the
     // root's own `height`. A vertical root's content-sized height is not.
-    let definite_height = known_height.or(measure.definite_height);
+    // The pseudo-element that fills a layout-only box refers to the box's
+    // containing block (see `generated_box_edge_basis`).
+    let generated_basis = generated_box_edge_basis(tree, idx);
+    let definite_height = match generated_basis {
+        Some(basis) => basis.block,
+        None => known_height.or(measure.definite_height),
+    };
     // A percentage `left` or `right` refers to the whole content box, not to
     // the column the lines are broken in. A vertical root's physical width
-    // is settled by the layout below, which resolves against it. The
-    // pseudo-element that fills a layout-only box refers to the box's
-    // containing block (see `generated_box_edge_basis`).
-    let containing_width =
-        (!vertical).then(|| generated_box_edge_basis(tree, idx).unwrap_or(width));
+    // is settled by the layout below, which resolves against it.
+    let containing_width = (!vertical).then(|| generated_basis.map_or(width, |basis| basis.inline));
     // A vertical root's width is its block extent, definite when the box states
     // it or the parent fixes it as definite, and not when its lines size it.
     let vertical_width = (vertical && measure.definite_width).then_some(physical_block_extent);
