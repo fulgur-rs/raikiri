@@ -35,6 +35,9 @@ mod tests;
 /// A tolerance for comparing block offsets summed from layout units.
 const EPSILON: f32 = 0.01;
 
+/// The most columns a box without lines is sliced into.
+const MAX_COLUMNS: usize = 1_024;
+
 /// How many times the balancing search halves its interval.
 const BALANCE_STEPS: usize = 32;
 
@@ -101,7 +104,8 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
     let mut previous_end_margin = None;
     for (index, item) in items.iter().enumerate() {
         let (start_margin, end_margin) = item.block_margins;
-        if item.break_before && index > 0 {
+        // A forced break after the child before takes this boundary already.
+        if item.break_before && index > 0 && !items[index - 1].break_after {
             column += 1;
             used = 0.0;
         }
@@ -139,7 +143,9 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
                 let mut taken = 0.0f32;
                 loop {
                     let room = (height - used).max(0.0);
-                    let take = if room <= EPSILON && used <= 0.0 {
+                    // The last column there may be takes the rest, which
+                    // bounds the pieces of a box however long it is.
+                    let take = if room <= EPSILON && used <= 0.0 || column + 1 >= MAX_COLUMNS {
                         whole - taken
                     } else {
                         (whole - taken).min(room)
@@ -564,10 +570,17 @@ pub(super) fn layout(
     children: &[usize],
 ) -> Option<LayoutOutput> {
     let index = usize::from(node_id);
+    let writing_mode = tree.nodes[index].used_writing_mode;
     let right_to_left = matches!(
-        tree.nodes[index].used_writing_mode,
+        writing_mode,
         WritingMode::VerticalRl | WritingMode::SidewaysRl
     );
+    // The inline axis runs up the page in `sideways-lr`, so its columns
+    // follow each other upward unless `direction` reverses them as well.
+    let style = MulticolStyle {
+        rtl: style.rtl != (writing_mode == WritingMode::SidewaysLr),
+        ..style
+    };
     let css = style_of(tree, index);
     let parent_width = inputs.parent_size.width;
     let basis = parent_width.unwrap_or(0.0).max(0.0);

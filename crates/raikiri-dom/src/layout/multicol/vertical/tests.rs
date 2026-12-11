@@ -85,3 +85,13 @@ fn only_finite_line_extents_break_between_columns() {
     assert!(!finite(&[(0.0, f32::NAN)]));
     assert!(!finite(&[(f32::INFINITY, 10.0)]));
 }
+
+#[test]
+fn a_box_longer_than_the_columns_allow_overflows_the_last() {
+    let (pieces, _) = place(&[item(1.0e9, None)], 1.0);
+    assert_eq!(pieces.len(), MAX_COLUMNS);
+    assert_eq!(
+        pieces.last().map(|piece| piece.column),
+        Some(MAX_COLUMNS - 1)
+    );
+}

@@ -619,3 +619,42 @@ fn containers_with_other_content_keep_the_block_layout() {
         assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
     }
 }
+
+#[test]
+fn sideways_lr_columns_follow_each_other_up_the_page() {
+    check(
+        r#"<div id=m style="writing-mode:sideways-lr;height:200px;columns:2;column-gap:20px"><div id=a style="width:40px"></div><div id=b style="width:40px;height:50px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("a", (8.0, 118.0, 40.0, 90.0)),
+            ("b", (8.0, 48.0, 40.0, 50.0)),
+        ],
+    );
+    check(
+        r#"<div id=m style="writing-mode:sideways-lr;direction:rtl;height:200px;columns:2;column-gap:20px"><div id=a style="width:40px"></div><div id=b style="width:40px;height:50px"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 40.0, 200.0)),
+            ("a", (8.0, 8.0, 40.0, 90.0)),
+            ("b", (8.0, 118.0, 40.0, 50.0)),
+        ],
+    );
+}
+
+#[test]
+fn forced_breaks_after_and_before_one_boundary_break_once() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;columns:3;column-gap:0;column-fill:auto;width:100px"><div id=a style="width:20px;break-after:column"></div><div id=b style="width:20px;break-before:column"></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 100.0, 300.0)),
+            ("a", (8.0, 8.0, 20.0, 100.0)),
+            ("b", (8.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_very_long_box_takes_a_bounded_number_of_columns() {
+    let body = r#"<div id=m style="writing-mode:vertical-lr;width:1px;height:200px;columns:2;column-fill:auto"><div id=a style="width:1000000000px"></div></div>"#;
+    let (pieces, _) = painted(STYLE, body);
+    assert!(pieces.iter().any(|(id, _)| id == "m"), "{pieces:?}");
+}
