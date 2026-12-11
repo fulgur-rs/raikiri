@@ -41,13 +41,17 @@ struct CacheBudget {
 }
 
 impl CacheBudget {
-    fn remaining(&mut self) -> u64 {
+    /// The bytes of released items someone still holds, forgetting the rest.
+    fn held_bytes(&mut self) -> u64 {
         self.released.retain(|(held, _)| held.strong_count() > 0);
-        let held = self
-            .released
+        self.released
             .iter()
             .map(|(_, bytes)| *bytes)
-            .fold(0, u64::saturating_add);
+            .fold(0, u64::saturating_add)
+    }
+
+    fn remaining(&mut self) -> u64 {
+        let held = self.held_bytes();
         self.limit.saturating_sub(self.used).saturating_sub(held)
     }
 
@@ -55,15 +59,11 @@ impl CacheBudget {
     /// for as long as anyone else still holds the item.
     fn release<T: Any + Send + Sync>(&mut self, item: &Arc<T>, bytes: u64) {
         self.used = self.used.saturating_sub(bytes);
-        self.charge_while_held(item, bytes);
-    }
-
-    /// Charges `bytes` of an `item` the cache does not keep for as long as
-    /// anyone holds it.
-    fn charge_while_held<T: Any + Send + Sync>(&mut self, item: &Arc<T>, bytes: u64) {
-        let held: Weak<T> = Arc::downgrade(item);
-        self.released
-            .push((held as Weak<dyn Any + Send + Sync>, bytes));
+        if Arc::strong_count(item) > 1 {
+            let held: Weak<T> = Arc::downgrade(item);
+            self.released
+                .push((held as Weak<dyn Any + Send + Sync>, bytes));
+        }
     }
 }
 
@@ -77,10 +77,11 @@ fn freeable_bytes<T>(cached: &[(ImageRasterSize, Arc<T>)], bytes: impl Fn(&T) ->
         .fold(0, u64::saturating_add)
 }
 
-/// Evicts the least recently used entries of `cached` until `new_bytes` fit
-/// the budget and one more entry fits the size count, and says whether they
-/// fit. Nothing is evicted when they could not fit even with every entry
-/// gone.
+/// Makes room in `cached` for one more entry of `new_bytes`, and says whether
+/// it fits. The least recently used entry goes when the size count is full;
+/// to free bytes, only entries no caller holds go, oldest first, since
+/// evicting a held one frees nothing. Nothing is evicted when the entry could
+/// not fit even with every free entry gone.
 fn make_room<T: Any + Send + Sync>(
     cached: &mut Vec<(ImageRasterSize, Arc<T>)>,
     budget: &mut CacheBudget,
@@ -94,11 +95,17 @@ fn make_room<T: Any + Send + Sync>(
     {
         return false;
     }
-    while !cached.is_empty() && (cached.len() >= MAX_RASTER_SIZES || new_bytes > budget.remaining())
-    {
+    if cached.len() >= MAX_RASTER_SIZES {
         let (_, old) = cached.remove(0);
-        let old_bytes = bytes(&old);
-        budget.release(&old, old_bytes);
+        budget.release(&old, bytes(&old));
+    }
+    while new_bytes > budget.remaining()
+        && let Some(index) = cached
+            .iter()
+            .position(|(_, item)| Arc::strong_count(item) == 1)
+    {
+        let (_, old) = cached.remove(index);
+        budget.release(&old, bytes(&old));
     }
     new_bytes <= budget.remaining()
 }
@@ -427,15 +434,12 @@ impl ImageSource {
         let new_bytes = u64::try_from(scene.estimated_heap_bytes()).unwrap_or(u64::MAX);
         let mut cache = self.scene_cache.lock().ok()?;
         let mut budget = self.budget.lock().ok()?;
-        // A scene that cannot fit is returned without being kept, and built
-        // again the next time it is asked for. It is charged while held, so
-        // the images painted with it cannot take its bytes as well.
-        if !make_room(&mut cache.cached, &mut budget, new_bytes, |scene| {
+        // A scene that cannot fit is not handed out either: the caller then
+        // takes the raster path, whose output the budget bounds.
+        make_room(&mut cache.cached, &mut budget, new_bytes, |scene| {
             u64::try_from(scene.estimated_heap_bytes()).unwrap_or(u64::MAX)
-        }) {
-            budget.charge_while_held(scene, new_bytes);
-            return Some(());
-        }
+        })
+        .then_some(())?;
         budget.used = budget.used.saturating_add(new_bytes);
         cache.cached.push((size, scene.clone()));
         Some(())
@@ -455,61 +459,50 @@ impl ImageSource {
                 }
             }
             ImageSourceKind::Svg(document) => {
-                let cached_bytes = {
-                    let mut cached = self.raster_cache.lock().ok()?;
-                    if let Some(index) = cached.iter().position(|(cached, _)| *cached == size) {
-                        let entry = cached.remove(index);
-                        let image = entry.1.clone();
-                        cached.push(entry);
-                        return max_output_bytes
-                            .is_none_or(|limit| image.rgba.len() as u64 <= limit)
-                            .then_some(image);
-                    }
-                    freeable_bytes(&cached, |image| image.rgba.len() as u64)
-                };
-                // The new raster may use the bytes of every cached size,
-                // which are then evicted, so the extra buffer is bounded by
-                // the SVG per-image output limit. No lock is held while the
-                // document renders, so a render that unwinds poisons none.
-                let available = self
-                    .budget
-                    .lock()
-                    .ok()?
+                let mut cached = self.raster_cache.lock().ok()?;
+                if let Some(index) = cached.iter().position(|(cached, _)| *cached == size) {
+                    let entry = cached.remove(index);
+                    let image = entry.1.clone();
+                    cached.push(entry);
+                    return max_output_bytes
+                        .is_none_or(|limit| image.rgba.len() as u64 <= limit)
+                        .then_some(image);
+                }
+                // Serialize allocations across all sources sharing this cache.
+                // Keep the previous rasters on failure. The new raster may
+                // use the bytes of every cached size no caller holds, which
+                // are then evicted, so the extra buffer is bounded by the SVG
+                // per-image output limit.
+                let mut budget = self.budget.lock().ok()?;
+                let available = budget
                     .remaining()
-                    .saturating_add(cached_bytes);
+                    .saturating_add(freeable_bytes(&cached, |image| image.rgba.len() as u64));
                 let limit = max_output_bytes.map_or(available, |limit| limit.min(available));
-                let image = Arc::new(
-                    document
-                        .rasterize(
-                            SvgViewport {
-                                width: size.width,
-                                height: size.height,
-                            },
-                            SvgRootStyle::default(),
-                            Some(limit),
-                        )
-                        .ok()?,
-                );
-                self.retain_raster(size, &image)?;
+                // A render that unwinds gives no raster, rather than
+                // poisoning the locks every later image load needs.
+                let image = catch_unwind(AssertUnwindSafe(|| {
+                    document.rasterize(
+                        SvgViewport {
+                            width: size.width,
+                            height: size.height,
+                        },
+                        SvgRootStyle::default(),
+                        Some(limit),
+                    )
+                }))
+                .ok()?
+                .ok()?;
+                let image = Arc::new(image);
+                let new_bytes = image.rgba.len() as u64;
+                make_room(&mut cached, &mut budget, new_bytes, |image| {
+                    image.rgba.len() as u64
+                })
+                .then_some(())?;
+                budget.used = budget.used.saturating_add(new_bytes);
+                cached.push((size, image.clone()));
                 Some(image)
             }
         }
-    }
-
-    /// Keeps a new raster of `size`, evicting the least recently used sizes
-    /// until it fits the budget and the size count. A raster that cannot fit
-    /// even then, because other loads took the budget meanwhile, is dropped.
-    fn retain_raster(&self, size: ImageRasterSize, image: &Arc<DecodedImage>) -> Option<()> {
-        let new_bytes = image.rgba.len() as u64;
-        let mut cached = self.raster_cache.lock().ok()?;
-        let mut budget = self.budget.lock().ok()?;
-        make_room(&mut cached, &mut budget, new_bytes, |image| {
-            image.rgba.len() as u64
-        })
-        .then_some(())?;
-        budget.used = budget.used.saturating_add(new_bytes);
-        cached.push((size, image.clone()));
-        Some(())
     }
 
     fn retained_byte_len(&self) -> Option<u64> {
@@ -700,11 +693,12 @@ impl<N: NetworkProvider> ResourceLoader<N> {
             url.as_str().len()
         } as u64;
         let refund = admission.key_bytes - retained_key_bytes;
+        let room = budget.limit.saturating_sub(budget.held_bytes());
         let used = budget
             .used
             .checked_sub(refund)
             .and_then(|used| used.checked_add(charge))
-            .filter(|&used| used <= budget.limit)
+            .filter(|&used| used <= room)
             .ok_or_else(cache_limit_error)?;
         let mut state = self.state.lock().map_err(|_| cache_limit_error())?;
         // Move the one owned pending key into its final namespace. An exact

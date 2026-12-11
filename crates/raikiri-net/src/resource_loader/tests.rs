@@ -310,12 +310,12 @@ fn svg_source_drops_older_scenes_to_make_room_in_the_budget() {
 }
 
 #[test]
-fn svg_source_does_not_keep_a_scene_the_budget_has_no_room_for() {
+fn svg_source_does_not_give_a_scene_the_budget_has_no_room_for() {
     let budget = test_budget(0);
     let source = svg_source(&budget);
-    let first = source.scene(box_of(8.0)).expect("the scene is still given");
+    assert!(source.scene(box_of(8.0)).is_none());
     assert_eq!(budget.lock().unwrap().used, 0);
-    assert!(!Arc::ptr_eq(&first, &source.scene(box_of(8.0)).unwrap()));
+    assert!(source.scene_cache.lock().unwrap().cached.is_empty());
 }
 
 #[test]
