@@ -245,20 +245,27 @@ pub(crate) fn is_generated_atomic(
                 cv.display == DisplayValue::InlineBlock
                     && !content_is_empty_text(cv)
                     && !content_has_images(cv)
-                    && !padding_follows_basis(cv)
+                    && !box_follows_basis(cv)
             })
         && in_flow_generated(cascade, element, pseudo, false)
 }
 
-/// Whether a `padding` side of `cv` depends on its percentage basis. The
-/// padding of an atomic box resolves against the width of the box its line
-/// is in (CSS Box 4 §3), which the box laid out apart does not see, so such
-/// a pseudo-element stays an inline box of its element's paragraph.
-fn padding_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
+/// Whether a `padding` side of `cv`, or an inset of a relatively
+/// positioned `cv`, depends on its percentage basis. Those resolve against
+/// the box the pseudo-element's line is in (CSS Box 4 §3, CSS Positioned
+/// Layout 3 §3.1), which the box laid out apart does not see, so such a
+/// pseudo-element stays an inline box of its element's paragraph.
+fn box_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
+    use raikiri_style::ComputedLengthPercentageOrAuto as Inset;
     let padding = &cv.padding;
-    [&padding.top, &padding.right, &padding.bottom, &padding.left]
+    let padded = [&padding.top, &padding.right, &padding.bottom, &padding.left]
         .into_iter()
-        .any(|side| side.resolve(0.0) != side.resolve(1000.0))
+        .any(|side| side.resolve(0.0) != side.resolve(1000.0));
+    let shifted = matches!(cv.position, PositionValue::Relative | PositionValue::Sticky)
+        && [&cv.top, &cv.right, &cv.bottom, &cv.left]
+            .into_iter()
+            .any(|inset| matches!(inset, Inset::Percent(_) | Inset::Calc(_) | Inset::Math(_)));
+    padded || shifted
 }
 
 /// Whether the `content` of `cv` holds an image. The images of a

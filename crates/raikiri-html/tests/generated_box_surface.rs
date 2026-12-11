@@ -1238,3 +1238,37 @@ fn an_inline_block_pseudo_element_resolves_percentage_padding_against_its_line()
     let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
     assert_eq!((x("B"), x("A")), (10.0, 40.0));
 }
+
+/// A percentage inset of a relatively positioned `inline-block`
+/// pseudo-element resolves against the width of the paragraph its line is
+/// in.
+#[test]
+fn an_inline_block_pseudo_element_resolves_percentage_insets_against_its_line() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;width:20px;position:relative;left:50%}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (50.0, 20.0));
+}
+
+/// The text of an `inline-block` pseudo-element is no part of its element's
+/// first line: the element's `::first-letter` takes none of it, and, as in
+/// Chromium, none of the text after it.
+#[test]
+fn an_inline_block_pseudo_element_takes_no_first_letter() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;width:20px}\
+         div::first-letter{font-size:40px}",
+    );
+    let page = document.page(0).unwrap();
+    let sizes: Vec<_> = page
+        .text_runs()
+        .iter()
+        .map(|run| (run.text.to_string(), run.font_size))
+        .collect();
+    assert_eq!(sizes, [("A".into(), 20.0), ("B".into(), 20.0)]);
+}

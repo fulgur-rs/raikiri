@@ -21,6 +21,15 @@ pub(crate) enum Content {
 }
 
 impl Content {
+    /// The `::before` or `::after` of `owner` this content is, if it is one.
+    pub(crate) fn generated_pseudo(self, owner: usize) -> Option<PseudoElem> {
+        match self {
+            Self::Before(id) if id == owner => Some(PseudoElem::Before),
+            Self::After(id) if id == owner => Some(PseudoElem::After),
+            _ => None,
+        }
+    }
+
     fn node(self) -> usize {
         match self {
             Self::Node(id) | Self::Before(id) | Self::After(id) => id,

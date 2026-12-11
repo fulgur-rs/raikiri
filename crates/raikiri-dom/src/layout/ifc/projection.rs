@@ -1386,6 +1386,15 @@ fn project_children_builder_as(
     if anonymous_children.is_some() {
         first_letter.first_line = None;
     }
+    // The text of an atomic `inline-block` pseudo-element is no part of its
+    // element's first line, so the element's `::first-letter` takes none of
+    // it (CSS Pseudo-Elements 4 §2.3).
+    if let Some(&[content]) = anonymous_children
+        && let Some(pseudo) = content.generated_pseudo(root)
+        && doc.generated_atomic(root, pseudo).is_some()
+    {
+        first_letter.stop();
+    }
     if let Some(first_line) = &first_letter.first_line
         && !first_line.in_own_block()
     {
