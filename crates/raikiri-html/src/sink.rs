@@ -502,11 +502,9 @@ impl RaikiriTreeSink {
                 // Foster parenting inserts in front of the last child, the
                 // table, so the sibling is looked for from the end.
                 let mut children = document.child_ids(parent).rev();
-                if !children.any(|child| child == sibling) {
-                    return true;
-                }
                 children
-                    .next()
+                    .find(|&child| child == sibling)
+                    .and_then(|_| children.next())
                     .and_then(|id| document.node(id))
                     .is_none_or(|node| node.kind() != NodeKind::Text)
             }
