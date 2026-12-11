@@ -1289,6 +1289,43 @@ fn a_large_document_shell_declines_table_windows() {
     assert!(windows("</tbody><thead><tr><th>a<tr><th>b</thead>").is_some());
     let rows = "<tr><th>h".repeat(2000);
     assert!(windows(&format!("</tbody><thead>{rows}</thead>")).is_none());
-    let text = "h".repeat(70 * 1024);
-    assert!(windows(&format!("</tbody><thead><tr><th>{text}</thead>")).is_none());
+    let text = |len: usize| "h".repeat(len);
+    assert!(
+        windows(&format!(
+            "</tbody><thead><tr><th>{}</thead>",
+            text(64 * 1024)
+        ))
+        .is_some()
+    );
+    assert!(
+        windows(&format!(
+            "</tbody><thead><tr><th>{}</thead>",
+            text(64 * 1024 + 1)
+        ))
+        .is_none()
+    );
+    let big = text(70 * 1024);
+    assert!(windows(&format!("</tbody><thead><tr><th><!--{big}--></thead>")).is_none());
+    assert!(windows(&format!("</tbody><thead><tr><th class='{big}'>h</thead>")).is_none());
+}
+
+#[test]
+fn a_large_stylesheet_does_not_decline_table_windows() {
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    let rule = "td { color: black }\n".repeat(4 * 1024);
+    probe
+        .feed(format!("<style>{rule}</style><table><tbody>").as_bytes())
+        .unwrap();
+    for _ in 0..200 {
+        probe.feed(b"<tr><td>x").unwrap();
+    }
+    probe.feed(b"</table>").unwrap();
+    assert!(rule.len() > 64 * 1024);
+    assert!(
+        probe
+            .finish_windows(&Default::default())
+            .unwrap()
+            .0
+            .is_some()
+    );
 }

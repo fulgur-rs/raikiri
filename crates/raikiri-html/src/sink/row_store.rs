@@ -421,30 +421,35 @@ pub(crate) struct TableWindows {
 /// The most nodes the document shell of table windows may keep. Each chunk
 /// of rows that the columns are measured in copies, cascades and lays out
 /// the whole shell again, so its size multiplies the work of every chunk;
-/// a larger shell, such as a header of many rows, is laid out by replay.
+/// a larger shell, such as a header of many rows, is laid out by replay,
+/// which builds the whole table at once under the render's node limit.
 const MAX_SHELL_NODES: usize = 4096;
 
-/// The most text the document shell of table windows may keep, its
-/// stylesheets included, for the same reason as [`MAX_SHELL_NODES`].
-const MAX_SHELL_TEXT_BYTES: usize = 64 * 1024;
+/// The most data the document shell of table windows may keep in its text,
+/// comments and attributes, for the same reason as [`MAX_SHELL_NODES`].
+/// Stylesheet text is left out: its rules are built once and shared by
+/// every chunk.
+const MAX_SHELL_DATA_BYTES: usize = 64 * 1024;
 
 impl TableWindows {
     fn new(shell: crate::types::UncascadedDocument, rows: RowStore) -> Option<Self> {
         let dom = &shell.dom;
         let mut table = None;
         let mut group = None;
-        let mut text_bytes = 0usize;
+        let mut data_bytes = 0usize;
         for (count, id) in dom.preorder(dom.root_index()).skip(1).enumerate() {
             if count >= MAX_SHELL_NODES {
                 return None;
             }
             let node = dom.get_node(id)?;
             let parent = dom.parent_of(id).and_then(|p| dom.get_node(p)?.tag_name());
-            if let Some(text) = node.text_content() {
-                text_bytes = text_bytes.saturating_add(text.len());
-                if text_bytes > MAX_SHELL_TEXT_BYTES {
+            if parent != Some("style") {
+                data_bytes = data_bytes.saturating_add(node.data_byte_len());
+                if data_bytes > MAX_SHELL_DATA_BYTES {
                     return None;
                 }
+            }
+            if let Some(text) = node.text_content() {
                 if !matches!(parent, Some("style" | "title" | "th" | "td"))
                     && !text
                         .bytes()

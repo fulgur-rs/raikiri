@@ -1637,6 +1637,26 @@ impl Node {
         }
     }
 
+    /// The bytes of data this node holds: the character data of a text,
+    /// comment or processing instruction, or the attribute names and values
+    /// of an element, its `style` attribute included.
+    pub fn data_byte_len(&self) -> usize {
+        match &self.data {
+            NodeData::Element(element) => {
+                element.inline_style.as_ref().map_or(0, |style| style.len())
+                    + element
+                        .attributes
+                        .iter()
+                        .map(|attr| attr.local.len() + attr.value.len())
+                        .sum::<usize>()
+            }
+            NodeData::Text(text) => text.text_content.len(),
+            NodeData::Comment(data) => data.len(),
+            NodeData::ProcessingInstruction { target, data } => target.len() + data.len(),
+            _ => 0,
+        }
+    }
+
     /// Resolved intrinsic size (px) for a replaced element, if
     /// [`crate::image_resolve::resolve_images`] has populated one for this
     /// node. `None` for non-`<img>` elements, unresolved images, and all
