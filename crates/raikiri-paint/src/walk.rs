@@ -2409,7 +2409,9 @@ fn img_src_url(document: &Document, node_id: usize) -> Option<url::Url> {
 /// calculation, while a mixed `calc()` takes the exact used value from layout.
 /// This keeps backgrounds and images aligned with the geometry.
 fn used_padding_for_paint(cv: &raikiri_style::ComputedValues, layout: &BoxLayout) -> Edges<f32> {
-    if cv.display == DisplayValue::TableCell {
+    // A cell's used padding takes its alignment room, and a table in the
+    // collapsing border model has none (CSS 2.1 §17.6.2); layout holds both.
+    if cv.display == DisplayValue::TableCell || cv.is_collapsing_table() {
         return layout.padding;
     }
     let reference = layout.size.width;

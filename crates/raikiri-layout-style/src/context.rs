@@ -205,6 +205,9 @@ impl StyleFlags {
     /// centered along the block axis whatever its `align-content` says
     /// (HTML Standard, "Button layout").
     pub const CENTERED_CONTENT: Self = Self(1 << 24);
+    /// A table box in the collapsing border model, which has no padding
+    /// (CSS 2.1 section 17.6.2).
+    pub const COLLAPSING_TABLE: Self = Self(1 << 25);
     /// No prepared facts.
     pub const EMPTY: Self = Self(0);
     /// Combine prepared facts.

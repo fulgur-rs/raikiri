@@ -210,6 +210,7 @@ mod table_cell_percent_height;
 mod table_cell_width_limits;
 mod table_cell_width_min_content;
 mod table_collapsed_edge_borders;
+mod table_collapsed_padding;
 mod table_collapsed_row_height;
 mod table_direction_columns;
 mod table_empty_cells_rows;

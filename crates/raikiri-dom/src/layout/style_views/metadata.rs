@@ -121,6 +121,18 @@ pub(in crate::layout) fn node_metadata(
     } else {
         flags
     };
+    // A table in the collapsing border model has no padding (CSS 2.1 section
+    // 17.6.2).
+    let flags = if matches!(
+        node.display(),
+        DisplayValue::Table | DisplayValue::InlineTable
+    ) && node.border_collapse
+        == raikiri_style::property::BorderCollapseValue::Collapse
+    {
+        flags.union(StyleFlags::COLLAPSING_TABLE)
+    } else {
+        flags
+    };
     StyleMetadata {
         flags,
         used_writing_mode: node.used_writing_mode,
