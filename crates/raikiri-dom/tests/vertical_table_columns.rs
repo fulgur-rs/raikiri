@@ -1503,3 +1503,190 @@ fn a_collapsed_column_gives_up_its_share_of_the_caption_minimum() {
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+/// The expected boxes of a case, by id.
+type Expected = &'static [(&'static str, [f32; 4])];
+
+#[test]
+fn cells_wrap_to_the_height_their_columns_give_them() {
+    // Each case is the markup with `{m}` for the writing mode and the boxes
+    // in `vertical-rl` and in `vertical-lr`.
+    let cases: &[(&str, &str, Expected, Expected)] = &[
+        (
+            // The table's height leaves each column the longest word of its
+            // cell, and the rows widen to the lines the text wraps into.
+            "a table height",
+            "<table id=t style='writing-mode:{m};border-spacing:0;height:60px'><tr>\
+             <td id=a>XXXX XXXX XX</td><td id=b>XXXX XXXX XX</td>\
+             <td id=c>XX XXX XXXX X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 42.0, 126.0]),
+                ("a", [8.0, 8.0, 42.0, 42.0]),
+                ("b", [8.0, 50.0, 42.0, 42.0]),
+                ("c", [8.0, 92.0, 42.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 42.0, 126.0]),
+                ("a", [8.0, 8.0, 42.0, 42.0]),
+                ("b", [8.0, 50.0, 42.0, 42.0]),
+                ("c", [8.0, 92.0, 42.0, 42.0]),
+            ],
+        ),
+        (
+            // A cell's height is the inline size it asks of its column, which
+            // its longest word still floors.
+            "a cell height",
+            "<table id=t style='writing-mode:{m};border-spacing:2px'><tr>\
+             <td id=a style='height:20px'>XX XXX XXXX X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 46.0, 46.0]),
+                ("a", [10.0, 10.0, 42.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 46.0, 46.0]),
+                ("a", [10.0, 10.0, 42.0, 42.0]),
+            ],
+        ),
+        (
+            // So is the height of a `<col>`.
+            "a col height",
+            "<table id=t style='writing-mode:{m};border-spacing:2px'>\
+             <col style='height:20px'><col style='height:40px'><tr>\
+             <td id=a>X</td><td id=b>XXXX XXXX XX</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 36.0, 68.0]),
+                ("a", [10.0, 10.0, 32.0, 20.0]),
+                ("b", [10.0, 32.0, 32.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 36.0, 68.0]),
+                ("a", [10.0, 10.0, 32.0, 20.0]),
+                ("b", [10.0, 32.0, 32.0, 42.0]),
+            ],
+        ),
+        (
+            // A column a cell sets the height of leaves out what the other
+            // cells would like, and the row of the cell with a width of its
+            // own still widens to the lines of its text.
+            "a set column",
+            "<table id=t style='writing-mode:{m};border-spacing:5px'>\
+             <tr><td id=a>X X X</td></tr>\
+             <tr><td id=b style='width:20px;height:40px'>XXXX XXXX XX</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 69.0, 52.0]),
+                ("a", [50.0, 13.0, 22.0, 42.0]),
+                ("b", [13.0, 13.0, 32.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 69.0, 52.0]),
+                ("a", [13.0, 13.0, 22.0, 42.0]),
+                ("b", [40.0, 13.0, 32.0, 42.0]),
+            ],
+        ),
+        (
+            // It is still as high as the longest word of any of its cells.
+            "the minimum of a set column",
+            "<table id=t style='writing-mode:{m};border-spacing:0'>\
+             <tr><td id=a>XX XXX XXXX X</td></tr>\
+             <tr><td id=b style='height:20px'>X X X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 64.0, 42.0]),
+                ("a", [30.0, 8.0, 42.0, 42.0]),
+                ("b", [8.0, 8.0, 22.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 64.0, 42.0]),
+                ("a", [8.0, 8.0, 42.0, 42.0]),
+                ("b", [50.0, 8.0, 22.0, 42.0]),
+            ],
+        ),
+        (
+            // The columns whose height nothing sets take what the table's
+            // height adds.
+            "a col height in a high table",
+            "<table id=t style='writing-mode:{m};height:200px;border-spacing:0'>\
+             <col style='height:20px'><col><tr><td id=a>X</td><td id=b>X</td></tr></table>",
+            &[
+                ("a", [8.0, 8.0, 12.0, 20.0]),
+                ("b", [8.0, 28.0, 12.0, 180.0]),
+            ],
+            &[
+                ("a", [8.0, 8.0, 12.0, 20.0]),
+                ("b", [8.0, 28.0, 12.0, 180.0]),
+            ],
+        ),
+        (
+            "a cell height in a high table",
+            "<table id=t style='writing-mode:{m};height:200px;border-spacing:0'><tr>\
+             <td id=a style='height:20px'>X</td><td id=b>X</td></tr></table>",
+            &[
+                ("a", [8.0, 8.0, 12.0, 22.0]),
+                ("b", [8.0, 30.0, 12.0, 178.0]),
+            ],
+            &[
+                ("a", [8.0, 8.0, 12.0, 22.0]),
+                ("b", [8.0, 30.0, 12.0, 178.0]),
+            ],
+        ),
+        (
+            // When every column is set, they share it in proportion.
+            "set columns in a high table",
+            "<table id=t style='writing-mode:{m};height:200px;border-spacing:0'><tr>\
+             <td id=a style='height:20px'>X</td><td id=b style='height:40px'>X</td></tr></table>",
+            &[
+                ("a", [8.0, 8.0, 12.0, 68.75]),
+                ("b", [8.0, 76.75, 12.0, 131.25]),
+            ],
+            &[
+                ("a", [8.0, 8.0, 12.0, 68.75]),
+                ("b", [8.0, 76.75, 12.0, 131.25]),
+            ],
+        ),
+        (
+            // A collapsed column leaves the others to wrap all the same.
+            "a collapsed column",
+            "<table id=t style='writing-mode:{m};border-spacing:0;height:60px'>\
+             <col><col><col><col style='visibility:collapse'><tr>\
+             <td id=a>XXXX XXXX XX</td><td id=b>XXXX XXXX XX</td>\
+             <td id=c>XXXX XXXX XX</td><td>X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 32.0, 126.0]),
+                ("a", [8.0, 8.0, 32.0, 42.0]),
+                ("b", [8.0, 50.0, 32.0, 42.0]),
+                ("c", [8.0, 92.0, 32.0, 42.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 32.0, 126.0]),
+                ("a", [8.0, 8.0, 32.0, 42.0]),
+                ("b", [8.0, 50.0, 32.0, 42.0]),
+                ("c", [8.0, 92.0, 32.0, 42.0]),
+            ],
+        ),
+        (
+            // A cell spanning columns that are all set wraps to their height.
+            "a span over set columns",
+            "<table id=t style='writing-mode:{m};border-spacing:5px'>\
+             <col style='height:40px'><col style='height:40px'><tr>\
+             <td id=a colspan=2>XX XXX XXXX X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 32.0, 95.0]),
+                ("a", [13.0, 13.0, 22.0, 85.0]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 32.0, 95.0]),
+                ("a", [13.0, 13.0, 22.0, 85.0]),
+            ],
+        ),
+    ];
+    let mut mismatches = Vec::new();
+    for &(label, markup, rl, lr) in cases {
+        for (mode, expected) in [("vertical-rl", rl), ("vertical-lr", lr)] {
+            mismatches.extend(check(
+                &format!("{label}, {mode}"),
+                &markup.replace("{m}", mode),
+                expected,
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

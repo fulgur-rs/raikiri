@@ -7,9 +7,40 @@ use super::{
 };
 
 /// Include the inline numeric minimum without changing the row pass's records.
-pub(super) fn preferred_height(doc: &LayoutSession<'_>, cell: &CellPlacement, width: f32) -> f32 {
-    cell.measured_height
-        .max(numeric_minimum_height(doc, cell.node_id, width).unwrap_or(0.0))
+/// A cell that states a height, its inline size, asks its column for that
+/// height alone, or for its content's minimum where that is more, as a cell
+/// stating a width asks a column of a horizontal table (CSS 2.1 §17.5.2.2).
+/// The height of a cell in a horizontal writing mode is its block size,
+/// which its content may not shrink below: it asks for what it measured.
+pub(super) fn preferred_height(
+    doc: &mut LayoutSession<'_>,
+    cell: &CellPlacement,
+    width: f32,
+) -> f32 {
+    let stated = if table_writing_mode(doc, cell.node_id).is_vertical() {
+        stated_height(doc, cell.node_id, width)
+    } else {
+        None
+    };
+    let preferred = match stated {
+        Some(stated) => stated.max(minimum_height(doc, cell.node_id, width)),
+        None => cell.measured_height,
+    };
+    preferred.max(numeric_minimum_height(doc, cell.node_id, width).unwrap_or(0.0))
+}
+
+/// The height a cell states, as an outer size in the domain of the probe.
+fn stated_height(doc: &LayoutSession<'_>, cell: usize, width: f32) -> Option<f32> {
+    let style = doc.table_style(cell);
+    let height = resolve_dimension(style.size().height, None)?;
+    let padding = style.padding().resolve_or_zero(Some(width));
+    let border = style.border().resolve_or_zero(Some(width));
+    let edges = padding.top + padding.bottom + border.top + border.bottom;
+    Some(if style.box_sizing() == BoxSizing::ContentBox {
+        height + edges
+    } else {
+        height.max(edges)
+    })
 }
 
 /// Whether the cell states a height of its own, which is its inline size.
@@ -89,8 +120,85 @@ pub(super) fn fit(tracks: &mut [f32], minimum: &[f32], target: f32) {
     }
 }
 
+/// The physical width a cell takes when its content is laid out at
+/// `height`, the inline room its columns give it. The width the cell states
+/// only floors what its content takes; the height it states is left out, as
+/// its columns have already taken it into account. A cell whose
+/// writing mode is horizontal has its width as its inline size, which the
+/// height of its columns does not change: it takes the width it asks for.
+pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: f32) -> f32 {
+    let vertical = table_writing_mode(doc, cell).is_vertical();
+    let key = doc.nodes.box_key(cell).expect("cell has a box key");
+    let auto = |property| {
+        raikiri_layout_style::OwnedPropertyOverride::length(
+            property,
+            raikiri_style::ComputedLengthPercentageOrAuto::Auto,
+            false,
+        )
+        .expect("physical cell size")
+    };
+    let overrides = if vertical {
+        vec![
+            (key, auto(raikiri_layout_style::LengthProperty::Width)),
+            (key, auto(raikiri_layout_style::LengthProperty::Height)),
+        ]
+    } else {
+        Vec::new()
+    };
+    let known_height = vertical.then_some(height);
+    let stated = if vertical {
+        stated_width(doc, cell, height)
+    } else {
+        None
+    };
+    let content = doc.with_overrides(overrides, |doc| {
+        doc.compute_child_layout(
+            NodeId::from(cell),
+            LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Horizontal,
+                known_dimensions: Size {
+                    width: None,
+                    height: known_height,
+                },
+                parent_size: Size {
+                    width: None,
+                    height: known_height,
+                },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::Definite(height),
+                },
+                known_dimensions_are_definite: Size {
+                    width: false,
+                    height: vertical,
+                },
+                vertical_margins_are_collapsible: Line::FALSE,
+            },
+        )
+        .size
+        .width
+    });
+    stated.map_or(content, |stated| content.max(stated))
+}
+
+/// The width a cell states, as an outer size.
+fn stated_width(doc: &LayoutSession<'_>, cell: usize, height: f32) -> Option<f32> {
+    let style = doc.table_style(cell);
+    let width = resolve_dimension(style.size().width, None)?;
+    let padding = style.padding().resolve_or_zero(Some(height));
+    let border = style.border().resolve_or_zero(Some(height));
+    let edges = padding.left + padding.right + border.left + border.right;
+    Some(if style.box_sizing() == BoxSizing::ContentBox {
+        width + edges
+    } else {
+        width.max(edges)
+    })
+}
+
 /// Measure content without the preferred physical height of the cell.
-fn minimum_height(doc: &mut LayoutSession<'_>, cell: usize, width: f32) -> f32 {
+pub(super) fn minimum_height(doc: &mut LayoutSession<'_>, cell: usize, width: f32) -> f32 {
     let vertical = table_writing_mode(doc, cell).is_vertical();
     let key = doc.nodes.box_key(cell).expect("cell has a box key");
     let entry = raikiri_layout_style::OwnedPropertyOverride::length(

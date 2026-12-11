@@ -1931,8 +1931,31 @@ fn compute_table_layout_checked(
         // Physical row widths are independent of the columns' inline tracks.
         let mut vertical_row_layout = None;
         let min_table_width = content_width + padding_border_size.width;
-        let final_width = if vertical_writing {
-            let natural = row_widths.expect("vertical column sizing measures physical rows");
+        // The extra width goes to the rows without a width of their own,
+        // and the rows that state a percentage take theirs of it when the
+        // table's width is definite (the rows of a table the way
+        // `distribute_extra_to_groups` shares its height).
+        let vertical_row_shares = vertical_writing.then(|| {
+            let authored = authored_height_rows(doc, &grid, true);
+            let percents =
+                if specified_width.is_some() || min_w_outer.is_some() || parent_is_flex_or_grid {
+                    percent_height_rows(doc, &grid, true)
+                } else {
+                    vec![None; grid.rows.len()]
+                };
+            let keeps_assigned_width = !absolute_table
+                && !flex_column_parent
+                && doc.taffy_parent_of(table_idx).is_some_and(|parent| {
+                    doc.nodes[parent].formatting_context == FormattingContext::Flex
+                });
+            (authored, percents, keeps_assigned_width)
+        });
+        // The physical rows of a vertical table from the natural widths of
+        // its rows, and the width of the table they make.
+        let vertical_width = |natural: Vec<f32>| {
+            let (authored, percents, keeps_assigned_width) = vertical_row_shares
+                .as_ref()
+                .expect("vertical tables share their rows");
             let full_spacing = border_spacing.0 * (natural.len() + 1) as f32;
             let minimum = natural.iter().sum::<f32>() + full_spacing + padding_border_size.width;
             let requested = effective_known
@@ -1941,38 +1964,30 @@ fn compute_table_layout_checked(
                 .unwrap_or(minimum)
                 .max(minimum);
             let outer = clamp_min_max(requested, min_w_outer, max_w_outer);
-            // The extra width goes to the rows without a width of their own,
-            // and the rows that state a percentage take theirs of it when the
-            // table's width is definite (the rows of a table the way
-            // `distribute_extra_to_groups` shares its height).
-            let authored = authored_height_rows(doc, &grid, true);
-            let percents =
-                if specified_width.is_some() || min_w_outer.is_some() || parent_is_flex_or_grid {
-                    percent_height_rows(doc, &grid, true)
-                } else {
-                    vec![None; natural.len()]
-                };
             let rows = VerticalRows::new(
                 natural,
                 &groups,
                 collapsed_rows,
                 border_spacing.0,
                 (outer - padding_border_size.width - full_spacing).max(0.0),
-                &authored,
-                &percents,
+                authored,
+                percents,
             );
             let used = rows.outer_width(border_spacing.0) + padding_border_size.width;
-            vertical_row_layout = Some(rows);
-            let keeps_assigned_width = !absolute_table
-                && !flex_column_parent
-                && doc.taffy_parent_of(table_idx).is_some_and(|parent| {
-                    doc.nodes[parent].formatting_context == FormattingContext::Flex
-                });
-            if keeps_assigned_width {
+            let width = if *keeps_assigned_width {
                 outer.max(used)
             } else {
                 used
-            }
+            };
+            (rows, width)
+        };
+        let mut vertical_natural_rows = Vec::new();
+        let mut final_width = if vertical_writing {
+            let natural = row_widths.expect("vertical column sizing measures physical rows");
+            vertical_natural_rows.clone_from(&natural);
+            let (rows, width) = vertical_width(natural);
+            vertical_row_layout = Some(rows);
+            width
         } else if fixed_columns_collapse {
             min_table_width
         } else {
@@ -2170,6 +2185,14 @@ fn compute_table_layout_checked(
         // table, and its grid box stays as high as its caption asks, with room
         // below the columns (Chromium). The height of a grid area is shared
         // out over the columns that show only.
+        // The heights `<col>` elements state, one per column, the inline
+        // size of a column of a vertical table as `width` is of a horizontal
+        // one; empty when none states one.
+        let col_heights = if vertical_writing {
+            column_heights(doc, table_idx)
+        } else {
+            Vec::new()
+        };
         let vertical_tracks = if vertical_writing {
             let rows = vertical_row_layout
                 .as_ref()
@@ -2187,12 +2210,37 @@ fn compute_table_layout_checked(
             let in_grid_area = doc.taffy_parent_of(table_idx).is_some_and(|parent| {
                 doc.nodes[parent].formatting_context == FormattingContext::Grid
             });
-            let mut tracks = vertical_column_tracks(
-                &grid,
-                border_spacing.1,
-                |cell| vertical_columns::preferred_height(doc, cell, rows.cell_width(cell)),
-                |cell| vertical_columns::states_height(doc, cell),
-            );
+            let any_stated_height = !col_heights.is_empty()
+                || grid
+                    .cells
+                    .iter()
+                    .any(|cell| vertical_columns::states_height(doc, cell));
+            let preferred: Vec<VerticalCellHeights> = grid
+                .cells
+                .iter()
+                .map(|cell| {
+                    let width = rows.cell_width(cell);
+                    let stated = vertical_columns::states_height(doc, cell);
+                    let preferred = vertical_columns::preferred_height(doc, cell, width);
+                    VerticalCellHeights {
+                        preferred,
+                        stated,
+                        // Only a column that some cell or `<col>` sets the
+                        // height of needs its cells' minima.
+                        minimum: if !any_stated_height {
+                            0.0
+                        } else if table_writing_mode(doc, cell.node_id).is_vertical() {
+                            vertical_columns::minimum_height(doc, cell.node_id, width)
+                        } else {
+                            // The height of a cell in a horizontal writing
+                            // mode is its block size: it cannot take less.
+                            preferred
+                        },
+                    }
+                })
+                .collect();
+            let (mut tracks, mut set_columns) =
+                vertical_column_tracks(&grid, border_spacing.1, &preferred, &col_heights);
             let shown_only = |tracks: &mut Vec<f32>| {
                 if columns_collapse {
                     *tracks = std::mem::take(tracks)
@@ -2205,6 +2253,14 @@ fn compute_table_layout_checked(
             };
             if in_grid_area {
                 shown_only(&mut tracks);
+                if columns_collapse {
+                    set_columns = set_columns
+                        .into_iter()
+                        .zip(collapsed_cols)
+                        .filter(|(_, collapsed)| !**collapsed)
+                        .map(|(set, _)| set)
+                        .collect();
+                }
             }
             let spacing_total = border_spacing.1 * (tracks.len() + 1) as f32;
             // The room the rows were given has the spacing of every visible
@@ -2227,7 +2283,20 @@ fn compute_table_layout_checked(
                 }
                 vertical_columns::fit(&mut tracks, &minimum, (target - spacing_total).max(0.0));
             } else if target > natural {
-                grow_tracks(&mut tracks, target - natural);
+                // The extra goes to the columns whose height nothing sets,
+                // and to all of them only when every one is set (Chromium).
+                let free: Vec<usize> = (0..tracks.len())
+                    .filter(|&column| !set_columns.get(column).copied().unwrap_or(false))
+                    .collect();
+                if free.is_empty() {
+                    grow_tracks(&mut tracks, target - natural);
+                } else {
+                    let mut grown: Vec<f32> = free.iter().map(|&column| tracks[column]).collect();
+                    grow_tracks(&mut grown, target - natural);
+                    for (&column, height) in free.iter().zip(grown) {
+                        tracks[column] = height;
+                    }
+                }
             }
             if !in_grid_area {
                 shown_only(&mut tracks);
@@ -2236,6 +2305,51 @@ fn compute_table_layout_checked(
         } else {
             Vec::new()
         };
+        // The rows were measured with the cells at their max-content inline
+        // size, which leaves the content of each on as few lines as it can
+        // take. Once the columns settle how much inline room each cell has,
+        // its content wraps to that and the row takes the block extent it
+        // ends up with (CSS Tables 3, "Row layout": the cells are laid out at
+        // the used widths of their columns before the rows are sized).
+        if vertical_writing {
+            // The columns that `visibility: collapse` removes give their
+            // cells no room.
+            let all_tracks: Vec<f32> = if columns_collapse {
+                let mut shown = vertical_tracks.iter();
+                collapsed_cols
+                    .iter()
+                    .map(|&collapsed| {
+                        if collapsed {
+                            0.0
+                        } else {
+                            shown.next().copied().unwrap_or(0.0)
+                        }
+                    })
+                    .collect()
+            } else {
+                vertical_tracks.clone()
+            };
+            let column_count = all_tracks.len();
+            let cell_widths: Vec<f32> = grid
+                .cells
+                .iter()
+                .map(|cell| {
+                    let start = usize::from(cell.col_start).min(column_count);
+                    let end = start
+                        .saturating_add(usize::from(cell.col_span))
+                        .min(column_count);
+                    let height = spanned_size(&all_tracks[start..end], border_spacing.1);
+                    vertical_columns::width_at_height(doc, cell.node_id, height)
+                })
+                .collect();
+            let floors = stated_row_widths(doc, &grid);
+            let wrapped = vertical_row_widths(&grid, &cell_widths, border_spacing.0, &floors);
+            if wrapped != vertical_natural_rows {
+                let (rows, width) = vertical_width(wrapped);
+                vertical_row_layout = Some(rows);
+                final_width = width;
+            }
+        }
         // The spacing before the first column and after the last stays when
         // every column collapses.
         let vertical_gaps = if columns_collapse && vertical_tracks.is_empty() {
@@ -6269,51 +6383,106 @@ fn place_cells(
     Ok(cell_candidates)
 }
 
+/// What a cell of a vertical table asks of the height of its columns: the
+/// height it prefers, whether it states one, and the least its content
+/// needs (measured only where a column's height is set).
+struct VerticalCellHeights {
+    preferred: f32,
+    stated: bool,
+    minimum: f32,
+}
+
+/// The heights `<col>` and `<colgroup>` elements of the table `table_idx`
+/// state, one per grid column, or nothing when none states a length.
+fn column_heights(doc: &LayoutSession<'_>, table_idx: usize) -> Vec<Option<f32>> {
+    let mut out = Vec::new();
+    each_column_run(doc, table_idx, |sizing_node, _, span| {
+        let height = resolve_dimension(doc.table_style(sizing_node).size().height, None);
+        out.extend(std::iter::repeat_n(height, span));
+    });
+    if out.iter().all(Option::is_none) {
+        out.clear();
+    }
+    out
+}
+
 /// The heights of the columns of a vertical table, which stack along its
 /// physical height: each is as high as the tallest cell that starts in it and
 /// spans no other column. A cell that spans several columns shares the height
 /// it lacks among them, once the narrower spans have settled, and the columns
-/// keep the `spacing` between them out of its height.
+/// keep the `spacing` between them out of its height. `preferred` holds what
+/// each cell of the grid asks for, and `col_heights` the heights the `<col>`
+/// elements state, if any. Along with the heights it gives which columns have
+/// their height set.
+///
+/// A column that a `<col>` or one of its own cells sets the height of is as
+/// high as the highest of those, or as its cells' content needs where that
+/// is more: the other cells' preferences no longer count, as the widths of
+/// the cells of a horizontal column that a cell or `<col>` sets the width of
+/// do not (CSS 2.1 §17.5.2.2).
 fn vertical_column_tracks(
     grid: &TableGrid,
     spacing: f32,
-    mut height: impl FnMut(&CellPlacement) -> f32,
-    states_height: impl Fn(&CellPlacement) -> bool,
-) -> Vec<f32> {
+    preferred: &[VerticalCellHeights],
+    col_heights: &[Option<f32>],
+) -> (Vec<f32>, Vec<bool>) {
     let columns = usize::from(grid.n_cols);
     let mut tracks = vec![0.0f32; columns];
     // A column whose own cell states a height keeps it: a spanning cell asks
     // the other columns for what it lacks first.
     let mut fixed = vec![false; columns];
+    let mut stated = vec![0.0f32; columns];
+    let mut minimum = vec![0.0f32; columns];
+    for (column, height) in col_heights.iter().enumerate().take(columns) {
+        if let Some(height) = *height {
+            fixed[column] = true;
+            stated[column] = height;
+        }
+    }
     let mut own = vec![false; columns];
     let mut spanning = Vec::new();
-    for cell in &grid.cells {
+    for (cell, heights) in grid.cells.iter().zip(preferred) {
         let start = usize::from(cell.col_start).min(columns);
         let end = start
             .saturating_add(usize::from(cell.col_span))
             .min(columns);
-        let height = height(cell);
         if end - start > 1 {
-            spanning.push((start..end, height));
+            spanning.push((start..end, heights));
         } else if end > start {
-            tracks[start] = f32_max_compat(tracks[start], height);
-            fixed[start] |= states_height(cell);
+            tracks[start] = f32_max_compat(tracks[start], heights.preferred);
+            minimum[start] = f32_max_compat(minimum[start], heights.minimum);
+            if heights.stated {
+                fixed[start] = true;
+                stated[start] = f32_max_compat(stated[start], heights.preferred);
+            }
             own[start] = true;
         }
     }
+    for column in 0..columns {
+        if fixed[column] {
+            tracks[column] = f32_max_compat(stated[column], minimum[column]);
+        }
+    }
     if spanning.is_empty() {
-        return tracks;
+        return (tracks, fixed);
     }
     let merged = columns_merged_into_neighbours(&own, spanning.iter().map(|(span, _)| span));
     spanning.sort_by_key(|(span, _)| (span.len(), span.start));
-    for (span, height) in spanning {
+    for (span, heights) in spanning {
+        // A cell spanning columns whose heights are all set asks them for its
+        // content's minimum alone, unless it sets its own.
+        let height = if !heights.stated && span.clone().all(|column| fixed[column]) {
+            heights.minimum
+        } else {
+            heights.preferred
+        };
         let current = spanned_size(&tracks[span.clone()], spacing);
         if height > current {
             let members: Vec<usize> = span.filter(|&column| !merged[column]).collect();
             share_column_deficit(&mut tracks, &fixed, &members, height - current);
         }
     }
-    tracks
+    (tracks, fixed)
 }
 
 /// The columns that take no part in sharing out what a spanning cell lacks
