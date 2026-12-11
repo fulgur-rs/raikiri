@@ -75,3 +75,59 @@ fn a_tref_in_a_prefixed_svg_namespace_draws_nothing() {
     let image = draw("<s:tref xmlns:s='http://www.w3.org/2000/svg' href='#t'/>");
     assert!(image.rgba.iter().all(|&byte| byte == 0));
 }
+
+#[test]
+fn exported_source_has_no_tref() {
+    let svg = SvgDocument::parse(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>\
+          <text id='t'>A</text><text><tref href='#t'/></text></svg>",
+    )
+    .unwrap();
+    let source = svg
+        .styled_source(
+            SvgViewport {
+                width: 8.0,
+                height: 8.0,
+            },
+            SvgRootStyle::default(),
+        )
+        .unwrap();
+    assert!(!source.contains("tref"), "{source}");
+}
+
+#[test]
+fn nested_and_unprefixed_trefs_are_left_out_and_foreign_ones_kept() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg'><text>\
+                  <tref href='#a'><tref href='#b'/></tref>x\
+                  <o:tref xmlns:o='urn:other'/>y</text></svg>";
+    assert_eq!(
+        crate::without_trefs(source).unwrap(),
+        "<svg xmlns='http://www.w3.org/2000/svg'><text>\
+         x<o:tref xmlns:o='urn:other'/>y</text></svg>"
+    );
+    // With no default namespace, an unprefixed element is in none, and the
+    // parser takes it for an SVG element.
+    let unprefixed = "<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:text>\
+                      <tref href='#a'/>z</s:text></s:svg>";
+    assert_eq!(
+        crate::without_trefs(unprefixed).unwrap(),
+        "<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:text>z</s:text></s:svg>"
+    );
+}
+
+#[test]
+fn source_that_only_mentions_tref_is_kept_as_it_is() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg' id='notref'><text>tref</text></svg>";
+    assert!(matches!(
+        crate::without_trefs(source).unwrap(),
+        std::borrow::Cow::Borrowed(kept) if kept == source
+    ));
+}
+
+#[test]
+fn unreadable_source_with_a_tref_is_refused() {
+    assert!(matches!(
+        crate::without_trefs("<svg><text><tref href='#a'></text>"),
+        Err(crate::SvgError::InvalidDocument(_))
+    ));
+}
