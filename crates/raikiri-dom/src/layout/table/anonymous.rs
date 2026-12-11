@@ -1069,6 +1069,15 @@ impl Document {
         }
     }
 
+    /// Whether the layout key `key` is the atomic inline box of a `::before`
+    /// or `::after` (see `generated_atomics`).
+    #[doc(hidden)]
+    pub fn is_generated_atomic_box(&self, key: usize) -> bool {
+        self.generated_box_origin(key)
+            .and_then(|(owner, pseudo)| self.generated_atomic(owner, pseudo))
+            == Some(key)
+    }
+
     /// The layout key of the atomic inline box of the `pseudo` of `owner`,
     /// if it has one (see `generated_atomics`).
     pub(crate) fn generated_atomic(&self, owner: usize, pseudo: PseudoElem) -> Option<usize> {

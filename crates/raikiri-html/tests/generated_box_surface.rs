@@ -1287,3 +1287,18 @@ fn an_inline_block_pseudo_element_takes_no_first_letter() {
         .collect();
     assert_eq!(sizes, [("A".into(), 20.0), ("B".into(), 20.0)]);
 }
+
+/// The box of an `inline-block` pseudo-element composites inside the
+/// opacity of its translucent element.
+#[test]
+fn an_inline_block_pseudo_element_composites_inside_its_translucent_element() {
+    let document = lay_out(
+        "<div><span>A</span></div>",
+        "span{opacity:.5}span::before{content:'B';display:inline-block;width:40px;background:red}",
+    );
+    let page = document.page(0).unwrap();
+    assert_eq!(
+        composited(&page),
+        ["push 0.5", "text A", "box Before", "text B", "pop"]
+    );
+}

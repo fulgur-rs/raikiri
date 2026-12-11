@@ -47,3 +47,24 @@ fn an_inline_block_pseudo_element_paints_its_own_box_with_its_text() {
         });
     assert!(red, "the pseudo-element's text paints in its box");
 }
+
+/// The box composites inside the opacity of the inline elements around it.
+#[test]
+fn an_inline_block_pseudo_element_paints_inside_translucent_inline_ancestors() {
+    for body in [
+        "<div><span class=s>A</span></div>",
+        "<div><b style=\"opacity:.5\"><span class=t>A</span></b></div>",
+    ] {
+        let png = render(
+            "body { font-size: 10px; line-height: 10px } \
+             .s { opacity: .5 } .s::before, .t::before { display: inline-block; content: \"x\"; \
+             width: 40px; height: 20px; background: red; color: red }",
+            body,
+        );
+        let [r, g, b] = pixel(&png, 20, 15);
+        assert!(
+            r > 240 && (120..=135).contains(&g) && (120..=135).contains(&b),
+            "{body}: {r} {g} {b}"
+        );
+    }
+}
