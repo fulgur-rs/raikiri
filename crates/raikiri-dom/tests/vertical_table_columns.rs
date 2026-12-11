@@ -1663,6 +1663,30 @@ fn cells_wrap_to_the_height_their_columns_give_them() {
             ],
         ),
         (
+            // The cells of a collapsed column keep the height it had for the
+            // rows: their text does not wrap as if it had none.
+            "the cells of a collapsed column",
+            "<table id=t style='writing-mode:{m};border-spacing:0'>\
+             <col><col style='visibility:collapse'><tr>\
+             <td id=a>X</td><td id=b>X X X X X</td></tr></table>",
+            &[("t", [8.0, 8.0, 12.0, 12.0]), ("a", [8.0, 8.0, 12.0, 12.0])],
+            &[("t", [8.0, 8.0, 12.0, 12.0]), ("a", [8.0, 8.0, 12.0, 12.0])],
+        ),
+        (
+            "the cells of a collapsed column in a set table height",
+            "<table id=t style='writing-mode:{m};border-spacing:0;height:40px'>\
+             <col><col style='visibility:collapse'><tr>\
+             <td id=a>XX XX</td><td id=b>X X X X X</td></tr></table>",
+            &[
+                ("t", [8.0, 8.0, 52.0, 23.63]),
+                ("a", [8.0, 8.0, 52.0, 23.63]),
+            ],
+            &[
+                ("t", [8.0, 8.0, 52.0, 23.63]),
+                ("a", [8.0, 8.0, 52.0, 23.63]),
+            ],
+        ),
+        (
             // A cell spanning columns that are all set wraps to their height.
             "a span over set columns",
             "<table id=t style='writing-mode:{m};border-spacing:5px'>\

@@ -2193,6 +2193,9 @@ fn compute_table_layout_checked(
         } else {
             Vec::new()
         };
+        // The heights of all the columns, the collapsed ones included, at the
+        // size they had before they collapsed.
+        let mut uncollapsed_tracks = Vec::new();
         let vertical_tracks = if vertical_writing {
             let rows = vertical_row_layout
                 .as_ref()
@@ -2252,6 +2255,9 @@ fn compute_table_layout_checked(
                 }
             };
             if in_grid_area {
+                if columns_collapse {
+                    uncollapsed_tracks.clone_from(&tracks);
+                }
                 shown_only(&mut tracks);
                 if columns_collapse {
                     set_columns = set_columns
@@ -2299,6 +2305,9 @@ fn compute_table_layout_checked(
                 }
             }
             if !in_grid_area {
+                if columns_collapse {
+                    uncollapsed_tracks.clone_from(&tracks);
+                }
                 shown_only(&mut tracks);
             }
             tracks
@@ -2312,17 +2321,18 @@ fn compute_table_layout_checked(
         // ends up with (CSS Tables 3, "Row layout": the cells are laid out at
         // the used widths of their columns before the rows are sized).
         if vertical_writing {
-            // The columns that `visibility: collapse` removes give their
-            // cells no room.
+            // A collapsed column keeps its part in sizing the rows, so its
+            // cells wrap to the height it had before it collapsed.
             let all_tracks: Vec<f32> = if columns_collapse {
                 let mut shown = vertical_tracks.iter();
                 collapsed_cols
                     .iter()
-                    .map(|&collapsed| {
+                    .zip(&uncollapsed_tracks)
+                    .map(|(&collapsed, &uncollapsed)| {
                         if collapsed {
-                            0.0
+                            uncollapsed
                         } else {
-                            shown.next().copied().unwrap_or(0.0)
+                            shown.next().copied().unwrap_or(uncollapsed)
                         }
                     })
                     .collect()
