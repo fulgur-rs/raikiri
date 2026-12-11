@@ -493,7 +493,7 @@ impl RaikiriTreeSink {
         match target {
             TextTarget::Append(parent) => document
                 .child_ids(NodeId(parent as u64))
-                .last()
+                .next_back()
                 .and_then(|id| document.node(id))
                 .is_none_or(|node| node.kind() != NodeKind::Text),
             TextTarget::Before { parent, sibling } => {
