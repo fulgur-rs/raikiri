@@ -808,3 +808,150 @@ fn a_grid_grows_to_its_content_for_a_keyword_block_minimum() {
         ("<div style=''><div id=b style='writing-mode:vertical-lr;display:grid;width:300px;height:30px;max-width:min-content'>xxxx yy zz</div></div>", (8.0, 8.0, 300.0, 30.0)),
     ]);
 }
+
+/// Each `(body, expected)` pair: the border box of `#b` in `body`, within a
+/// hundredth of a pixel.
+fn assert_bodies_close(cases: &[(&str, Rect)]) {
+    for &(body, expected) in cases {
+        let actual = border_box(body);
+        let close = [
+            (actual.0, expected.0),
+            (actual.1, expected.1),
+            (actual.2, expected.2),
+            (actual.3, expected.3),
+        ]
+        .iter()
+        .all(|(a, e)| (a - e).abs() < 0.01);
+        assert!(close, "{body}: {actual:?}, expected {expected:?}");
+    }
+}
+
+#[test]
+fn rows_that_repeat_to_fill_the_block_size_repeat_as_often_for_a_keyword() {
+    // `repeat(auto-fill, ...)` and `repeat(auto-fit, ...)` rows repeat as
+    // often as the stated block size, or else the stated maximum, makes
+    // room for, when the keyword measures the content; `auto-fit` rows
+    // without an item still collapse.
+    #[rustfmt::skip]
+    assert_bodies_close(&[
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;max-height:max-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,30px);height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 90.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,30px);row-gap:5px;height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:20px repeat(auto-fill,30px);height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 80.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fit,10px);height:100px;max-height:min-content'><div style='grid-row:3'>x</div></div></div>", (8.0, 8.0, 784.0, 10.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fit,10px);height:100px;max-height:min-content'><div style='grid-row:3'>x</div><div style='grid-row:6'>x</div></div></div>", (8.0, 8.0, 784.0, 20.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);max-height:100px;min-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;min-height:max-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;padding:5px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;box-sizing:content-box;grid-template-rows:repeat(auto-fill,10px);height:100px;padding:5px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 110.0)),
+        ("<div style='height:200px'><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:50%;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;max-height:fit-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;max-height:min-content'><div style='height:150px'>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-columns:repeat(auto-fill,10px);height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-lr;grid-template-rows:repeat(auto-fill,10px);width:100px;max-width:min-content'><div>x</div></div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-rl;grid-template-rows:repeat(auto-fill,30px);width:100px;max-width:max-content'><div>x</div></div></div>", (8.0, 8.0, 90.0, 10.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-lr;grid-template-rows:repeat(auto-fill,10px);max-width:100px;min-width:min-content'><div>x</div></div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-lr;grid-template-rows:repeat(auto-fit,10px);width:100px;max-width:min-content'><div style='grid-row:1'>x</div></div></div>", (8.0, 8.0, 10.0, 10.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-lr;grid-template-rows:repeat(auto-fit,10px);width:100px;max-width:min-content'><div style='grid-row:3'>x</div><div style='grid-row:5'>x</div></div></div>", (8.0, 8.0, 20.0, 10.0)),
+        ("<div><div id=b style='display:grid;writing-mode:vertical-lr;grid-template-rows:repeat(auto-fit,10px);max-width:100px;min-width:min-content'><div style='grid-row:3'>x</div></div></div>", (8.0, 8.0, 10.0, 10.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);grid-auto-rows:50px;height:100px;min-height:min-content'><div style='grid-row:12'>x</div></div></div>", (8.0, 8.0, 784.0, 200.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;max-height:50px;min-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 50.0)),
+        ("<div><div id=b style='display:grid;box-sizing:content-box;height:100px;padding:10px;grid-template-rows:repeat(auto-fill,minmax(10px,auto));max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 120.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);min-height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fit,minmax(10px,auto));min-height:100px;max-height:min-content'><div>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px) 30px;grid-auto-rows:50px;height:100px;min-height:min-content'><div style='grid-row:-1'>x</div></div></div>", (8.0, 8.0, 784.0, 150.0)),
+        ("<div><div id=b style='display:grid;grid-template-rows:repeat(auto-fill,10px);height:100px;min-height:max-content'><div style='height:150px'>x</div></div></div>", (8.0, 8.0, 784.0, 100.0)),
+    ]);
+}
+
+#[test]
+fn a_wrapping_column_measures_each_item_on_its_own() {
+    // A size or limit that refers to the container counts as `auto` in the
+    // measure, and an item on horizontal axes takes the height its lines
+    // have at its own width.
+    #[rustfmt::skip]
+    assert_bodies_close(&[
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:100%'>x</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:100%'>xxxx</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 40.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:50%'>xxxx</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 40.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;max-height:50%'>xxxx</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 40.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;min-height:100%'>x</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:50%'>xxx</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 30.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='writing-mode:horizontal-tb;width:10px'>xxxx yy</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='writing-mode:horizontal-tb'>xxxx yy</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 85.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='writing-mode:horizontal-tb;width:30px'>xx xx xx</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 45.0, 30.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='aspect-ratio:1;width:30px'></div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 45.0, 30.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:calc(50% + 5px)'>x</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:stretch'>x</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='width:10px;height:100%'>x</div><div style='width:15px;height:50%'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:5px;min-height:min-content'><div style='writing-mode:horizontal-tb;width:10px;margin:3px'>xxxx yy</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 31.0, 26.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:500px;max-height:min-content'><div style='width:10px;height:100%'>x</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:500px;max-height:min-content'><div style='writing-mode:horizontal-tb;width:10px'>xxxx yy</div><div style='width:15px'>xx</div></div>", (8.0, 8.0, 25.0, 20.0)),
+    ]);
+}
+
+#[test]
+fn a_column_that_wraps_down_its_block_axis_takes_its_longest_column() {
+    // At the block size it states, the items break into columns; every
+    // keyword stands for the longest column, with the items at their own
+    // size before the column shrinks them.
+    #[rustfmt::skip]
+    assert_bodies_close(&[
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='height:10px'>x</div><div>xx</div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:min-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 100.0, 30.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:max-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:fit-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='height:30px'></div><div style='height:15px;margin:5px'></div></div>", (8.0, 8.0, 100.0, 30.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content;padding:3px'><div style='height:30px'></div><div style='height:15px'></div></div>", (8.0, 8.0, 100.0, 36.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;min-height:min-content'><div style='height:30px'></div><div style='height:15px'></div></div>", (8.0, 8.0, 100.0, 45.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;height:5px;min-height:min-content'><div style='height:10px;width:100%'>x</div><div>xx</div></div>", (8.0, 8.0, 784.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='writing-mode:vertical-lr'>xxx</div><div style='height:15px'></div></div>", (8.0, 8.0, 100.0, 30.0)),
+        ("<div style='display:flex'><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;height:5px;min-height:min-content'><div style='height:10px'>x</div><div style='height:10px'>xx</div></div></div>", (8.0, 8.0, 30.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:5px;min-width:min-content'><div style='width:10px'>x</div><div>xx</div></div>", (8.0, 8.0, 10.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:200px;max-width:min-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 30.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:5px;min-width:max-content'><div>xxxx yy</div><div>xx</div><div>xxx</div></div>", (8.0, 8.0, 10.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:5px;min-width:min-content'><div style='width:30px'></div><div style='width:15px;margin:5px'></div></div>", (8.0, 8.0, 30.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:5px;min-width:fit-content;padding:3px'><div style='width:30px'></div><div style='width:15px'></div></div>", (8.0, 8.0, 36.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content;row-gap:4px'><div style='height:10px'>x</div><div>xx</div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:25px;min-height:min-content;row-gap:4px'><div style='height:10px'>x</div><div>xx</div></div>", (8.0, 8.0, 100.0, 25.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;max-height:min-content'><div style='height:10px'>x</div><div>xx</div></div>", (8.0, 8.0, 100.0, 5.0)),
+        ("<div id=b style='display:flex;flex-direction:column-reverse;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='height:10px'>x</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 100.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap-reverse;width:100px;height:5px;min-height:min-content'><div style='height:10px'>x</div><div style='height:20px'>xx</div></div>", (8.0, 8.0, 100.0, 20.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;align-items:center;max-height:min-content'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px'></div></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content;contain:size'><div style='height:30px'></div></div></div>", (8.0, 8.0, 100.0, 5.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='flex-basis:40px'>x</div><div>x</div></div></div>", (8.0, 8.0, 100.0, 40.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='flex-basis:40px;max-height:20px'>x</div><div>x</div></div></div>", (8.0, 8.0, 100.0, 20.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;justify-content:space-between;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px;align-self:flex-start'></div><div style='width:10px;height:30px;align-self:flex-end'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;justify-content:center;row-gap:7px;width:100px;height:200px;max-height:max-content'><div style='width:10px;height:30px'></div><div style='width:10px;height:30px'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 104.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px;margin-top:auto;margin-bottom:4px'></div><div style='width:10px;height:30px;margin:auto'></div></div>", (8.0, 8.0, 100.0, 64.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:70px;max-height:min-content;justify-content:space-around'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px;align-self:center'></div><div style='width:10px;height:50px;align-self:flex-end'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;justify-content:space-between;writing-mode:vertical-lr;height:100px;width:200px;max-width:min-content'><div style='width:30px;height:10px'></div><div style='width:30px;height:10px'></div></div>", (8.0, 8.0, 60.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-rl;height:100px;width:200px;max-width:min-content'><div style='width:30px;height:10px;align-self:flex-start;margin-right:auto;margin-left:3px'></div><div style='width:30px;height:10px;align-self:flex-end'></div></div>", (8.0, 8.0, 63.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;column-gap:5px;row-gap:6px;writing-mode:vertical-lr;justify-content:flex-end;height:100px;width:200px;max-width:max-content'><div style='width:30px;height:10px'></div><div style='width:30px;height:10px'></div></div>", (8.0, 8.0, 66.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column-reverse;flex-wrap:wrap-reverse;justify-content:space-evenly;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px;align-self:flex-end'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap-reverse;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;direction:rtl;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap-reverse;direction:rtl;width:100px;height:70px;min-height:min-content'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px'></div><div style='width:15px;height:50px'></div></div>", (8.0, 8.0, 100.0, 70.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap-reverse;writing-mode:vertical-rl;height:100px;width:200px;max-width:min-content'><div style='width:30px;height:10px'></div><div style='width:30px;height:20px'></div></div>", (8.0, 8.0, 60.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;direction:rtl;height:100px;width:200px;max-width:min-content'><div style='width:30px;height:10px'></div><div style='width:30px;height:20px'></div></div>", (8.0, 8.0, 60.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap-reverse;width:100px;height:70px;max-height:max-content;align-content:space-between'><div style='width:10px;height:30px'></div><div style='width:20px;height:30px'></div><div style='width:15px;height:50px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px;position:relative;left:20px'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:min-content'><div style='width:10px;height:30px;position:relative;top:50px;right:5%'></div><div style='width:20px;height:30px;position:relative;left:-30px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-rl;height:100px;width:200px;max-width:min-content'><div style='width:30px;height:10px;position:relative;top:20px;right:7px'></div><div style='width:30px;height:10px'></div></div>", (8.0, 8.0, 60.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:70px;max-height:max-content'><div style='width:10px;height:30px;position:sticky;left:40px'></div><div style='width:10px;height:30px'></div><div style='width:10px;height:50px;position:relative;left:-5px'></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;aspect-ratio:1;max-height:min-content'></div>", (8.0, 8.0, 100.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;aspect-ratio:1;max-height:min-content'><div style='width:10px;height:30px'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;aspect-ratio:1;min-height:min-content'><div style='width:10px;height:130px'></div></div>", (8.0, 8.0, 100.0, 100.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;aspect-ratio:2;min-height:max-content'><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 50.0)),
+        ("<div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;aspect-ratio:1;min-height:min-content'><div style='width:10px;height:30px'></div><div style='width:10px;height:30px'></div></div>", (8.0, 8.0, 100.0, 100.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:min-content'><div style='flex-basis:2px'>xxx</div><div>x</div></div></div>", (8.0, 8.0, 100.0, 10.0)),
+        ("<div><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:100px;max-height:min-content;align-items:end'><div style='width:10px;height:30px;margin-left:5px'></div><div style='width:20px;height:30px'></div></div></div>", (8.0, 8.0, 100.0, 60.0)),
+        ("<div style='height:50px'><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:5px;min-height:stretch'><div style='height:10px'>x</div><div>xx</div></div></div>", (8.0, 8.0, 100.0, 50.0)),
+        ("<div style='height:50px'><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;width:100px;height:200px;max-height:stretch;min-height:min-content'><div style='height:10px'>x</div><div>xx</div></div></div>", (8.0, 8.0, 100.0, 50.0)),
+        ("<div style='width:50px'><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:5px;min-width:stretch'><div style='width:10px'>x</div><div>xx</div></div></div>", (8.0, 8.0, 50.0, 100.0)),
+        ("<div style='width:50px'><div id=b style='display:flex;flex-direction:column;flex-wrap:wrap;writing-mode:vertical-lr;height:100px;width:200px;max-width:stretch;min-width:min-content'><div style='width:10px'>x</div><div>xx</div></div></div>", (8.0, 8.0, 50.0, 100.0)),
+    ]);
+}
