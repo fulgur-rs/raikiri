@@ -83,6 +83,11 @@ impl CellRows {
                     .map(|(holder, end, _)| (holder, end))
                     .or_else(|| {
                         let (_, last, _) = loose_cell_run(document, cell)?;
+                        // A row outside a table holds its cells itself, and
+                        // is placed as a row box.
+                        if document.nodes[last].display() == DisplayValue::TableRow {
+                            return Some((last, document.nodes[last].children.len()));
+                        }
                         loose_run_end(document, last)
                     })
             };

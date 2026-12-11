@@ -478,3 +478,21 @@ fn loose_cells_before_text_of_the_body_lay_out() {
         ]
     );
 }
+
+#[test]
+fn a_loose_caption_in_the_body_moves_its_lines_to_the_next_page() {
+    // A caption outside a table is a table of its own: the line that would
+    // cross the page end starts the next page, with the lines after it.
+    assert_eq!(
+        glyphs(
+            r#"<div style="height:90px">H</div><div style="display:table-caption">A<br>B<br>C</div><div>X</div>"#
+        ),
+        [
+            (0, 'H', 0, 5),
+            (1, 'A', 0, 5),
+            (1, 'B', 0, 25),
+            (1, 'C', 0, 45),
+            (1, 'X', 0, 65),
+        ]
+    );
+}

@@ -1202,8 +1202,9 @@ impl Document {
         self.nodes.is_anonymous_table(key)
     }
 
-    /// The layout key of the anonymous table that wraps the source row or
-    /// row group `id`, if table fixup wrapped it in one.
+    /// The layout key of the anonymous table that wraps the table part `id`
+    /// outside a table, such as a row, a row group or a cell, if table fixup
+    /// wrapped it in one.
     pub(crate) fn anonymous_table_of(&self, id: usize) -> Option<usize> {
         self.table_objects
             .table_of_part(id)
