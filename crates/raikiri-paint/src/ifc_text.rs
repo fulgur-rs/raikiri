@@ -247,13 +247,19 @@ impl HeldLines<'_> {
             .document
             .parent_of(id)
             .and_then(|parent| paint.element_group(paragraph, parent));
-        let positioned = computed_for_id(paragraph.cascade, id)
+        // The box of an `inline-block` `::before` or `::after` takes the
+        // style and tree position of its pseudo-element.
+        let style_id = paragraph.document.generated_atomic_id(id).unwrap_or(id);
+        let positioned = computed_for_id(paragraph.cascade, style_id)
             .filter(|cv| cv.position != raikiri_style::property::PositionValue::Static)
             .map(|_| {
                 let positions = self.positions.get_or_insert_with(|| {
                     paragraph.document.preorder_positions(paragraph.root_id)
                 });
-                let at = positions.get(&id).map_or((usize::MAX, 0), |&at| (at, 0));
+                let at = paragraph
+                    .document
+                    .group_tree_position(positions, style_id)
+                    .unwrap_or((usize::MAX, 0));
                 let before = paint.groups_before(|owner| {
                     paragraph
                         .document
@@ -261,7 +267,7 @@ impl HeldLines<'_> {
                         .is_some_and(|group_at| group_at < at)
                 });
                 (
-                    typographic::element_stack_level(paragraph.cascade, id),
+                    typographic::element_stack_level(paragraph.cascade, style_id),
                     before,
                 )
             });

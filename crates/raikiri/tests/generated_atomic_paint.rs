@@ -85,3 +85,25 @@ fn an_inline_block_pseudo_element_past_an_ellipsis_is_not_painted() {
         .position(|p| p[0] > 200 && p[1] < 80 && p[2] < 80);
     assert_eq!(red.map(|i| (i as u32 % width, i as u32 / width)), None);
 }
+
+/// A relatively positioned box with a negative `z-index` paints below the
+/// text of its paragraph, also when the paragraph holds a translucent inline
+/// element.
+#[test]
+fn an_inline_block_pseudo_element_with_a_negative_z_index_paints_below_the_text() {
+    for body in [
+        "<div><span class=s></span><span style=\"color:blue\">\u{2588}\u{2588}</span></div>",
+        "<div><span class=s></span><span style=\"color:blue\">\u{2588}\u{2588}</span>\
+         <span style=\"opacity:.5\">x</span></div>",
+    ] {
+        let png = render(
+            "body { font-size: 10px; line-height: 10px } \
+             .s::before { display: inline-block; content: \"x\"; position: relative; \
+             z-index: -1; width: 40px; height: 10px; margin-right: -40px; background: red; \
+             color: red }",
+            body,
+        );
+        assert_eq!(pixel(&png, 5, 5), [0, 0, 255], "{body}");
+        assert_eq!(pixel(&png, 35, 5), [255, 0, 0], "{body}");
+    }
+}

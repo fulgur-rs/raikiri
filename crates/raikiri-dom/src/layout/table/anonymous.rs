@@ -1069,13 +1069,14 @@ impl Document {
         }
     }
 
-    /// Whether the layout key `key` is the atomic inline box of a `::before`
-    /// or `::after` (see `generated_atomics`).
+    /// The id of the `::before` or `::after` (see `generated_node_id`) whose
+    /// atomic inline box is the layout key `key`, if it is one (see
+    /// `generated_atomics`).
     #[doc(hidden)]
-    pub fn is_generated_atomic_box(&self, key: usize) -> bool {
-        self.generated_box_origin(key)
-            .and_then(|(owner, pseudo)| self.generated_atomic(owner, pseudo))
-            == Some(key)
+    pub fn generated_atomic_id(&self, key: usize) -> Option<usize> {
+        let (owner, pseudo) = self.generated_box_origin(key)?;
+        (self.generated_atomic(owner, pseudo) == Some(key))
+            .then(|| crate::generated_content::generated_node_id(owner, pseudo))
     }
 
     /// The layout key of the atomic inline box of the `pseudo` of `owner`,

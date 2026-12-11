@@ -504,7 +504,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 continue;
             }
             if let Some(cell) = cell
-                && !document.is_generated_atomic_box(child)
+                && document.generated_atomic_id(child).is_none()
             {
                 child_frames.push(self.anonymous_cell_frame(child, cell, origin, plan.defers));
                 continue;
@@ -530,11 +530,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             };
             // A box with a negative stack level paints below the
             // paragraph's lines (CSS 2.1 Appendix E steps 3 and 7).
+            // The box of an `inline-block` `::before` or `::after` takes
+            // the style of its pseudo-element.
+            let style_id = document.generated_atomic_id(child).unwrap_or(child);
             let below_lines = node.is_ifc_root()
-                && cascade.computed.get(child).is_some_and(|child_cv| {
-                    child_cv.position != PositionValue::Static
-                        && matches!(child_cv.z_index, ZIndexValue::Integer(level) if level < 0)
-                });
+                && raikiri_dom::generated_content::computed_for_id(cascade, style_id).is_some_and(
+                    |child_cv| {
+                        child_cv.position != PositionValue::Static
+                            && matches!(child_cv.z_index, ZIndexValue::Integer(level) if level < 0)
+                    },
+                );
             let block = blocks_first
                 && raikiri_dom::paint_rules::paints_before_paragraph_lines(
                     document, cascade, node_id, child,
