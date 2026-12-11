@@ -1680,6 +1680,39 @@ fn parse_survives_table_foster_parenting() {
     let _ = parse(&html[..], &opts).expect("parse should not panic");
 }
 
+/// Content that foster parenting moves in front of a table, element after
+/// element and text after text, lands in source order before it, with the
+/// text of a run merged into one node.
+#[test]
+fn foster_parented_content_keeps_its_order_in_front_of_the_table() {
+    let mut html = String::from("<body><table>");
+    for index in 0..2000 {
+        html.push_str(&format!("<br id=b{index}>t{index} "));
+    }
+    html.push_str("<tr><td>x</table>");
+    let document = parse(html.as_bytes(), &empty_options()).expect("parse");
+    let dom = &document.dom;
+    let body = dom
+        .preorder(dom.root_index())
+        .find(|&id| dom.get_node(id).unwrap().tag_name() == Some("body"))
+        .unwrap();
+    let children: Vec<_> = dom
+        .preorder(body)
+        .filter(|&id| dom.parent_of(id) == Some(body))
+        .collect();
+    assert_eq!(children.len(), 4001);
+    for index in 0..2000 {
+        let br = dom.get_node(children[2 * index]).unwrap();
+        assert_eq!(br.attribute("id"), Some(format!("b{index}").as_str()));
+        let text = dom.get_node(children[2 * index + 1]).unwrap();
+        assert_eq!(text.text_content(), Some(format!("t{index} ").as_str()));
+    }
+    assert_eq!(
+        dom.get_node(children[4000]).unwrap().tag_name(),
+        Some("table")
+    );
+}
+
 #[test]
 fn parse_survives_deeply_nested_html() {
     // Build ~5000 nested <div> — recursive walker would stack overflow.

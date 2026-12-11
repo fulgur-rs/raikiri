@@ -49,6 +49,26 @@ impl Iterator for ChildIter<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next().copied().map(|i| NodeId::new(i as u64))
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).copied().map(|i| NodeId::new(i as u64))
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+}
+
+impl ExactSizeIterator for ChildIter<'_> {}
+
+impl DoubleEndedIterator for ChildIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().copied().map(|i| NodeId::new(i as u64))
+    }
 }
 
 // Shared inherent method bodies for the two trait families below

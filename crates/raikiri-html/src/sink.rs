@@ -493,22 +493,20 @@ impl RaikiriTreeSink {
         match target {
             TextTarget::Append(parent) => document
                 .child_ids(NodeId(parent as u64))
-                .last()
+                .next_back()
                 .and_then(|id| document.node(id))
                 .is_none_or(|node| node.kind() != NodeKind::Text),
             TextTarget::Before { parent, sibling } => {
                 let parent = NodeId(parent as u64);
                 let sibling = NodeId(sibling as u64);
-                let mut previous = None;
-                for child in document.child_ids(parent) {
-                    if child == sibling {
-                        return previous
-                            .and_then(|id| document.node(id))
-                            .is_none_or(|node| node.kind() != NodeKind::Text);
-                    }
-                    previous = Some(child);
-                }
-                true
+                // Foster parenting inserts in front of the last child, the
+                // table, so the sibling is looked for from the end.
+                let mut children = document.child_ids(parent).rev();
+                children
+                    .find(|&child| child == sibling)
+                    .and_then(|_| children.next())
+                    .and_then(|id| document.node(id))
+                    .is_none_or(|node| node.kind() != NodeKind::Text)
             }
         }
     }

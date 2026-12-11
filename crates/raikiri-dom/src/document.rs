@@ -781,7 +781,7 @@ impl Document {
         let kids = &self.nodes[parent].children;
         let previous = kids
             .iter()
-            .position(|&c| c == before)
+            .rposition(|&c| c == before)
             .and_then(|pos| pos.checked_sub(1))
             .map(|pos| kids[pos]);
         if let Some(previous) = previous
@@ -971,7 +971,7 @@ impl Document {
             // before the later &mut borrow of parent.children.
             let moved: Vec<usize> = self.nodes[child].children.drain(..).collect();
             let kids = &mut self.nodes[parent].children;
-            let pos = kids.iter().position(|&c| c == before).unwrap_or_else(|| {
+            let pos = kids.iter().rposition(|&c| c == before).unwrap_or_else(|| {
                 // The html5ever TreeSink contract rules this out. Panic on a
                 // contract violation in dev/test; fall back to append in release.
                 debug_assert!(
@@ -991,7 +991,7 @@ impl Document {
             }
         } else {
             let kids = &mut self.nodes[parent].children;
-            if let Some(pos) = kids.iter().position(|&c| c == before) {
+            if let Some(pos) = kids.iter().rposition(|&c| c == before) {
                 kids.insert(pos, child);
             } else {
                 // The html5ever TreeSink contract rules this out. Panic on a
@@ -1082,7 +1082,7 @@ impl Document {
         let parent = self.parent_of(child)?;
         self.reset_stylesheet_source(parent);
         let kids = &mut self.nodes[parent].children;
-        if let Some(pos) = kids.iter().position(|&c| c == child) {
+        if let Some(pos) = kids.iter().rposition(|&c| c == child) {
             #[cfg(test)]
             tests::DETACH_SHIFT_WORK.set(tests::DETACH_SHIFT_WORK.get() + kids.len() - pos - 1);
             kids.remove(pos);
