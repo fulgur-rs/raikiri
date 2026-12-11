@@ -18,6 +18,8 @@ fn item(block: f32, lines: Option<Vec<(f32, f32)>>) -> Item {
         orphans: 1,
         widows: 1,
         spanner: false,
+        float: None,
+        wrapper: None,
     }
 }
 

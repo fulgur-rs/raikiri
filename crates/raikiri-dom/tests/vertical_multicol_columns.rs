@@ -19,6 +19,10 @@ use raikiri_traits::{LayoutConfig, PageDefaults};
 /// The left, top, width and height of a box.
 type Rect = (f32, f32, f32, f32);
 
+/// A writing mode, the children of a container in it and the pieces they
+/// paint.
+type Case = (&'static str, &'static str, &'static [(&'static str, Rect)]);
+
 const AHEM: &[u8] = include_bytes!("data/text-autospace/Ahem.ttf");
 
 /// The style of every test document but [`a_vertical_root_lays_its_multicol_children_in_columns`].
@@ -847,4 +851,188 @@ fn block_end_padding_and_border_of_a_paragraph_do_not_break() {
             ("s", (8.0, 208.0, 20.0, 100.0)),
         ],
     );
+}
+
+#[test]
+fn a_float_at_the_end_takes_its_place_in_the_columns() {
+    let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
+    let cases: [Case; 9] = [
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:100px"></div><div id=f style="float:left;height:50px;width:100px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 100.0, 100.0)),
+                ("f", (8.0, 108.0, 100.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:100px"></div><div id=f style="float:left;height:50px;width:100px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 100.0, 100.0)),
+                ("f", (8.0, 108.0, 100.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:30px"></div><div id=f style="float:left;height:50px;width:40px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 30.0, 100.0)),
+                ("f", (38.0, 8.0, 40.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:30px"></div><div id=f style="float:left;height:50px;width:40px">x</div>"#,
+            &[
+                ("a", (78.0, 8.0, 30.0, 100.0)),
+                ("f", (38.0, 8.0, 40.0, 50.0)),
+            ],
+        ),
+        // Margins add up with a float's and stay apart from the line-right
+        // edge.
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:30px;margin-right:10px;margin-left:10px"></div><div id=f style="float:right;height:50px;width:40px;margin:5px"></div>"#,
+            &[
+                ("a", (18.0, 8.0, 30.0, 100.0)),
+                ("f", (63.0, 53.0, 40.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:30px;margin-right:10px;margin-left:10px"></div><div id=f style="float:right;height:50px;width:40px;margin:5px"></div>"#,
+            &[
+                ("a", (68.0, 8.0, 30.0, 100.0)),
+                ("f", (13.0, 53.0, 40.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:30px;margin-left:20px"></div><div id=f style="float:left;height:50px;width:40px;margin-right:5px"></div>"#,
+            &[
+                ("a", (78.0, 8.0, 30.0, 100.0)),
+                ("f", (13.0, 8.0, 40.0, 50.0)),
+            ],
+        ),
+        // A float breaks where a column ends.
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:80px"></div><div id=f style="float:left;height:50px;width:40px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 80.0, 100.0)),
+                ("f", (88.0, 8.0, 20.0, 50.0)),
+                ("f", (8.0, 108.0, 20.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:80px"></div><div id=f style="float:left;height:50px;width:40px"></div>"#,
+            &[
+                ("a", (28.0, 8.0, 80.0, 100.0)),
+                ("f", (8.0, 8.0, 20.0, 50.0)),
+                ("f", (88.0, 108.0, 20.0, 50.0)),
+            ],
+        ),
+    ];
+    for (mode, children, expected) in cases {
+        check(
+            &format!(r#"<div id=m style="writing-mode:{mode};{column}">{children}</div>"#),
+            expected,
+        );
+    }
+    // Balanced columns share the float with the rest.
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:200px;columns:2;column-gap:0"><div id=a style="width:30px"></div><div id=f style="float:left;height:50px;width:40px"></div></div>"#,
+        &[
+            ("a", (78.0, 8.0, 30.0, 100.0)),
+            ("f", (73.0, 8.0, 5.0, 50.0)),
+            ("f", (73.0, 108.0, 35.0, 50.0)),
+        ],
+    );
+}
+
+#[test]
+fn content_after_a_float_keeps_the_block_layout() {
+    for body in [
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:200px;columns:2;column-fill:auto"><div id=a style="width:30px"></div><div id=f style="float:left;height:50px;width:40px"></div><div id=g style="float:left;height:40px;width:20px"></div></div>"#,
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:200px;columns:2;column-fill:auto"><div id=f style="float:left;width:40px"></div></div>"#,
+    ] {
+        let (pieces, _) = painted(STYLE, body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}
+
+#[test]
+fn the_blocks_of_a_plain_wrapper_take_its_place_in_the_columns() {
+    let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
+    let cases: [Case; 6] = [
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:30px"></div><div id=w style="background:blue"><div id=b style="width:50px;margin-left:10px"></div><div id=c style="width:40px">x</div></div><div id=d style="width:20px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 30.0, 100.0)),
+                ("w", (48.0, 8.0, 60.0, 100.0)),
+                ("w", (8.0, 108.0, 30.0, 100.0)),
+                ("b", (48.0, 8.0, 50.0, 100.0)),
+                ("d", (38.0, 108.0, 20.0, 100.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:30px"></div><div id=w style="background:blue"><div id=b style="width:50px;margin-left:10px"></div><div id=c style="width:40px">x</div></div><div id=d style="width:20px"></div>"#,
+            &[
+                ("a", (78.0, 8.0, 30.0, 100.0)),
+                ("w", (8.0, 8.0, 70.0, 100.0)),
+                ("w", (78.0, 108.0, 30.0, 100.0)),
+                ("b", (28.0, 8.0, 50.0, 100.0)),
+                ("d", (58.0, 108.0, 20.0, 100.0)),
+            ],
+        ),
+        // A float in a wrapper goes on in the next column; the wrapper
+        // keeps the block size of its blocks.
+        (
+            "vertical-lr",
+            r#"<div id=w><div id=b style="width:100px"></div><div id=f style="float:left;height:50px;width:100px"></div></div>"#,
+            &[
+                ("b", (8.0, 8.0, 100.0, 100.0)),
+                ("f", (8.0, 108.0, 100.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=w><div id=b style="width:100px"></div><div id=f style="float:left;height:50px;width:100px"></div></div>"#,
+            &[
+                ("b", (8.0, 8.0, 100.0, 100.0)),
+                ("f", (8.0, 108.0, 100.0, 50.0)),
+            ],
+        ),
+        // Margins collapse through the wrapper.
+        (
+            "vertical-lr",
+            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
+            &[
+                ("a", (8.0, 8.0, 20.0, 100.0)),
+                ("w", (43.0, 8.0, 30.0, 100.0)),
+                ("b", (43.0, 8.0, 30.0, 100.0)),
+                ("d", (81.0, 8.0, 20.0, 100.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
+            &[
+                ("a", (78.0, 8.0, 20.0, 100.0)),
+                ("w", (43.0, 8.0, 30.0, 100.0)),
+                ("b", (43.0, 8.0, 30.0, 100.0)),
+                ("d", (8.0, 8.0, 20.0, 100.0)),
+            ],
+        ),
+    ];
+    for (mode, children, expected) in cases {
+        check(
+            &format!(r#"<div id=m style="writing-mode:{mode};{column}">{children}</div>"#),
+            expected,
+        );
+    }
 }
