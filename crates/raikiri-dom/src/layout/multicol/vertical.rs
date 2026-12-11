@@ -109,6 +109,8 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
         if item.break_before && index > 0 && !items[index - 1].break_after {
             column += 1;
             used = 0.0;
+            // Margins on either side of a break do not collapse together.
+            previous_end_margin = None;
         }
         let margin = match previous_end_margin {
             Some(previous) => collapse(previous, start_margin),
@@ -591,7 +593,11 @@ pub(super) fn layout(
     };
     let css = style_of(tree, index);
     let parent_width = inputs.parent_size.width;
-    let basis = parent_width.unwrap_or(0.0).max(0.0);
+    // Percentages of the insets resolve against the inline size of the
+    // containing block, its physical height when it is vertical.
+    let basis = crate::layout::dispatch::ifc_parent_inline_size(tree, index, inputs.parent_size)
+        .unwrap_or(0.0)
+        .max(0.0);
     let insets = container_insets(tree, index, basis);
     let border_box = css.box_sizing() == TaffyBoxSizing::BorderBox;
     let content = |size: Option<f32>, edges: f32| {

@@ -309,7 +309,7 @@ fn ifc_edge(value: LengthPercentage, parent_inline_size: Option<f32>) -> f32 {
 /// contribute to them (CSS Sizing 3 §5.2.1). Percentage edges still refer to
 /// the containing block's width, which a definite flex container knows; it is
 /// read from the active [`LayoutSession`] then.
-fn ifc_parent_inline_size(
+pub(crate) fn ifc_parent_inline_size(
     tree: &LayoutSession<'_>,
     node: usize,
     parent_size: Size<Option<f32>>,

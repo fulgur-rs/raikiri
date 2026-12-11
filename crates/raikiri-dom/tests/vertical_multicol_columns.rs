@@ -702,3 +702,26 @@ fn margins_after_a_forced_break_are_kept() {
         ],
     );
 }
+
+#[test]
+fn a_forced_break_drops_the_end_margin_before_it() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;columns:3;column-gap:0;column-fill:auto;width:100px"><div id=a style="width:20px;margin-right:30px"></div><div id=b style="width:20px;break-before:column;margin-left:10px"></div></div>"#,
+        &[
+            ("a", (8.0, 8.0, 20.0, 100.0)),
+            ("b", (18.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+}
+
+#[test]
+fn percentage_insets_resolve_against_the_inline_size_of_a_vertical_parent() {
+    check(
+        r#"<div style="writing-mode:vertical-lr;width:400px;height:200px"><div id=m style="height:200px;columns:2;column-gap:0;padding-left:10%"><div id=a style="width:20px"></div></div></div>"#,
+        &[
+            ("m", (8.0, 8.0, 30.0, 200.0)),
+            ("a", (28.0, 8.0, 10.0, 100.0)),
+            ("a", (28.0, 108.0, 10.0, 100.0)),
+        ],
+    );
+}
