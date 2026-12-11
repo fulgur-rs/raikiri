@@ -629,3 +629,27 @@ fn laying_a_table_out_gives_its_text_no_box_state() {
         .count();
     assert_eq!(with_state, 0, "of {}", texts.len());
 }
+
+#[test]
+fn a_node_counts_the_bytes_of_its_data() {
+    let mut element = Node::new_element("th".into(), Some("color:red".into()));
+    if let NodeData::Element(data) = &mut element.data {
+        data.attributes.push(Attr {
+            namespace: None,
+            prefix: None,
+            local: "class".into(),
+            value: "head".into(),
+        });
+    }
+    assert_eq!(
+        element.data_byte_len(),
+        "color:red".len() + "class".len() + 4
+    );
+    assert_eq!(Node::new_text("abc".into()).data_byte_len(), 3);
+    assert_eq!(Node::new_comment("note".into()).data_byte_len(), 4);
+    assert_eq!(
+        Node::new_processing_instruction("xml".into(), "x=1".into()).data_byte_len(),
+        6
+    );
+    assert_eq!(Node::new_document().data_byte_len(), 0);
+}

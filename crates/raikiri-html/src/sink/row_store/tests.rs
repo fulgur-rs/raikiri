@@ -1269,3 +1269,63 @@ fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_column
         );
     }
 }
+
+/// A document shell that every chunk of rows would copy and cascade again,
+/// too large next to the rows, turns the table windows down: a header of
+/// many rows after the body, or a lot of text. A small one keeps them.
+#[test]
+fn a_large_document_shell_declines_table_windows() {
+    let windows = |shell: &str| {
+        let mut probe = TableInput::new(&Default::default()).unwrap();
+        probe.feed(b"<table><tbody>").unwrap();
+        for _ in 0..200 {
+            probe.feed(b"<tr><td>x").unwrap();
+        }
+        probe.feed(shell.as_bytes()).unwrap();
+        probe.feed(b"</table>").unwrap();
+        probe.finish_windows(&Default::default()).unwrap().0
+    };
+    assert!(windows("").is_some());
+    assert!(windows("</tbody><thead><tr><th>a<tr><th>b</thead>").is_some());
+    let rows = "<tr><th>h".repeat(2000);
+    assert!(windows(&format!("</tbody><thead>{rows}</thead>")).is_none());
+    let text = |len: usize| "h".repeat(len);
+    assert!(
+        windows(&format!(
+            "</tbody><thead><tr><th>{}</thead>",
+            text(64 * 1024)
+        ))
+        .is_some()
+    );
+    assert!(
+        windows(&format!(
+            "</tbody><thead><tr><th>{}</thead>",
+            text(64 * 1024 + 1)
+        ))
+        .is_none()
+    );
+    let big = text(70 * 1024);
+    assert!(windows(&format!("</tbody><thead><tr><th><!--{big}--></thead>")).is_none());
+    assert!(windows(&format!("</tbody><thead><tr><th class='{big}'>h</thead>")).is_none());
+}
+
+#[test]
+fn a_large_stylesheet_does_not_decline_table_windows() {
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    let rule = "td { color: black }\n".repeat(4 * 1024);
+    probe
+        .feed(format!("<style>{rule}</style><table><tbody>").as_bytes())
+        .unwrap();
+    for _ in 0..200 {
+        probe.feed(b"<tr><td>x").unwrap();
+    }
+    probe.feed(b"</table>").unwrap();
+    assert!(rule.len() > 64 * 1024);
+    assert!(
+        probe
+            .finish_windows(&Default::default())
+            .unwrap()
+            .0
+            .is_some()
+    );
+}
