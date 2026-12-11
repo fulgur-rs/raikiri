@@ -1036,3 +1036,41 @@ fn the_blocks_of_a_plain_wrapper_take_its_place_in_the_columns() {
         );
     }
 }
+
+#[test]
+fn a_float_in_sideways_lr_stands_at_the_bottom_for_line_left() {
+    let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
+    for (side, y) in [("left", 168.0), ("right", 108.0)] {
+        check(
+            &format!(
+                r#"<div id=m style="writing-mode:sideways-lr;{column}"><div id=a style="width:30px"></div><div id=f style="float:{side};height:40px;width:40px"></div></div>"#
+            ),
+            &[
+                ("a", (8.0, 108.0, 30.0, 100.0)),
+                ("f", (38.0, y, 40.0, 40.0)),
+            ],
+        );
+    }
+}
+
+#[test]
+fn wrappers_that_add_something_of_their_own_keep_the_block_layout() {
+    let column = "writing-mode:vertical-rl;width:100px;height:200px;columns:2;column-fill:auto";
+    for wrapper in [
+        r#"<div id=w><span style="display:contents"><div style="width:50px"></div></span></div>"#,
+        r#"<div id=w style="direction:rtl"><div style="width:50px;height:50px"></div></div>"#,
+        r#"<div id=w style="contain:paint"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="display:flow-root"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="padding-left:calc(20px - 20%)"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="margin-left:5px"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="width:60px"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="break-inside:avoid"><div style="width:50px"></div></div>"#,
+        r#"<div id=w><div style="width:50px;column-span:all"></div></div>"#,
+        r#"<div id=w><div><div style="width:50px"></div></div></div>"#,
+    ] {
+        let body =
+            format!(r#"<div id=m style="{column}"><div style="width:30px"></div>{wrapper}</div>"#);
+        let (pieces, _) = painted(STYLE, &body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}

@@ -625,9 +625,12 @@ fn place_child(
     if has_rendered_children(tree, child) && !holds_only_text(tree, child) {
         // A box that holds only blocks and takes no room of its own puts
         // them in the stream in its place.
-        (wrappers && is_plain_wrapper(tree, child)).then_some(())?;
+        (wrappers && is_plain_wrapper(tree, index, child)).then_some(())?;
         let before = placed.len();
         for nested in flow_children(tree, child) {
+            // A box the wrapper holds through `display: contents` would not
+            // find the wrapper as its parent.
+            (tree.nodes[nested].parent == Some(child)).then_some(())?;
             place_child(tree, index, nested, false, (&mut *placed, &mut *floated))?;
         }
         return (placed.len() > before).then_some(());
@@ -637,11 +640,12 @@ fn place_child(
     Some(())
 }
 
-/// Whether `id`, a block that holds blocks, adds nothing to them: no margin,
-/// border or padding, no size of its own, no break before, after or inside
-/// it, and it neither floats nor spans the columns. Its blocks then take its
-/// place in the stream of the columns.
-fn is_plain_wrapper(tree: &LayoutSession<'_>, id: usize) -> bool {
+/// Whether `id`, a block in the container `index` that holds blocks, adds
+/// nothing to them: no margin, border or padding, no size of its own, no
+/// break before, after or inside it, no formatting context or containment of
+/// its own, the direction of the container, and it neither floats nor spans
+/// the columns. Its blocks then take its place in the stream of the columns.
+fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
     let node = layout_node(tree, id);
     let style = style_of(tree, id);
     let (margin, padding, border) = (style.margin(), style.padding(), style.border());
@@ -657,17 +661,29 @@ fn is_plain_wrapper(tree: &LayoutSession<'_>, id: usize) -> bool {
         border.bottom,
     ];
     let (size, min, max) = (style.size(), style.min_size(), style.max_size());
+    // A value that is zero at two bases is zero at every one.
+    let zero = |value: Option<f32>, other: Option<f32>| value == Some(0.0) && other == Some(0.0);
     !style.float().is_floated()
         && !spanning::is_spanner(tree, id)
+        && !node.roots_block_context()
+        && !node.paints_whole_box_effects
+        && style.contain() == Contain::NONE
+        && style.direction() == style_of(tree, index).direction()
         && node.break_before == BreakBetween::Auto
         && node.break_after == BreakBetween::Auto
         && node.break_inside == BreakInside::Auto
-        && margins
-            .iter()
-            .all(|margin| margin.maybe_resolve(Some(100.0)) == Some(0.0))
-        && insets
-            .iter()
-            .all(|inset| inset.resolve_or_zero(Some(100.0)) == 0.0)
+        && margins.iter().all(|margin| {
+            zero(
+                margin.maybe_resolve(Some(0.0)),
+                margin.maybe_resolve(Some(100.0)),
+            )
+        })
+        && insets.iter().all(|inset| {
+            zero(
+                Some(inset.resolve_or_zero(Some(0.0))),
+                Some(inset.resolve_or_zero(Some(100.0))),
+            )
+        })
         && [size.width, size.height]
             .iter()
             .all(|value| *value == Dimension::auto())
@@ -1116,7 +1132,10 @@ pub(super) fn layout(
         wrapper_fragments.push(((wrapper, row, column), record, rect));
         if fragment_index == 0 {
             let mut layout = tree.nodes[wrapper].layout;
-            layout.order = position as u32;
+            layout.order = items
+                .iter()
+                .position(|item| item.wrapper == Some(wrapper))
+                .unwrap_or(position) as u32;
             layout.size = Size {
                 width: own.iter().map(|range| range.4 - range.3).sum(),
                 height: column_inline,
@@ -1150,7 +1169,9 @@ pub(super) fn layout(
         // A float stands at the line-left or line-right edge of its column,
         // which in a vertical writing mode is the top or the bottom.
         let inline_offset = if let Some(right) = item.float {
-            if right {
+            // The line-left edge is the bottom where the inline axis runs up
+            // the page.
+            if right != (writing_mode == WritingMode::SidewaysLr) {
                 room - item.margin.bottom - item.size.height
             } else {
                 item.margin.top
