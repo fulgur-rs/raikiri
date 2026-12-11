@@ -121,9 +121,7 @@ pub use layout::placed_without_relative_offset;
 pub use layout::{CanvasBoxUse, canvas_background_owner, canvas_box_use};
 pub use layout::{RootBox, root_box};
 #[doc(hidden)]
-pub use layout::{
-    StandaloneAlign, StandaloneCell, StandaloneImage, StandaloneStyle, StandaloneText,
-};
+pub use layout::{StandaloneAlign, StandaloneImage, StandaloneStyle, StandaloneText};
 #[doc(hidden)]
 pub use layout::{establishes_fixed_containing_block, has_applied_transform, is_transformable};
 pub use margin_boxes::MarginBoxContentImage;

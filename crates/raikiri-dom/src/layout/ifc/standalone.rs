@@ -776,6 +776,7 @@ impl Document {
     /// needs ordinary layout. Only short horizontal ASCII cells in a single
     /// static face per cell can qualify. The caller supplies the baseline,
     /// alignment and paint. An installed document font collection is required.
+    #[doc(hidden)]
     pub fn shape_standalone_cells(
         &self,
         text: &str,
