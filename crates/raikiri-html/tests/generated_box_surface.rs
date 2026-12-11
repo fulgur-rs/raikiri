@@ -1145,20 +1145,34 @@ fn an_inline_block_pseudo_element_paints_at_its_stack_level() {
         (
             "div::before{content:'B';display:inline-block;background:red;\
              position:relative;z-index:-1}",
-            &["box Before", "text B", "text A"][..],
+            &["box Before", "text B", "text AS"][..],
         ),
         (
             "div::before{content:'B';display:inline-block;background:red;\
              position:relative;z-index:2}\
              div::after{content:'C';display:inline-block;background:blue;position:relative}",
-            &["text A", "box After", "text C", "box Before", "text B"][..],
+            &["text AS", "box After", "text C", "box Before", "text B"][..],
         ),
         (
             "div::before{content:'B';float:left;background:red;opacity:.5}",
-            &["text A", "push 0.5", "box Before", "text B", "pop"][..],
+            &["text AS", "push 0.5", "box Before", "text B", "pop"][..],
+        ),
+        // A translucent one is a stacking context, painted after the
+        // in-flow atomic boxes of its paragraph.
+        (
+            "div::before{content:'B';display:inline-block;background:red;opacity:.5}\
+             span{display:inline-block}",
+            &[
+                "text A",
+                "text S",
+                "push 0.5",
+                "box Before",
+                "text B",
+                "pop",
+            ][..],
         ),
     ] {
-        let document = lay_out("<div>A</div>", style);
+        let document = lay_out("<div>A<span>S</span></div>", style);
         let page = document.page(0).unwrap();
         assert_eq!(composited(&page), expected, "{style}");
     }
@@ -1209,4 +1223,18 @@ fn an_inline_block_pseudo_element_of_a_table_stays_in_its_cell() {
         let generated = runs.iter().find(|run| run.text == "B").unwrap();
         assert_eq!(generated.origin, (2.0, 18.0), "{style}");
     }
+}
+
+/// Percentage padding of an `inline-block` pseudo-element resolves against
+/// the width of the paragraph its line is in.
+#[test]
+fn an_inline_block_pseudo_element_resolves_percentage_padding_against_its_line() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;padding:0 10%}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (10.0, 40.0));
 }

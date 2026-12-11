@@ -245,8 +245,20 @@ pub(crate) fn is_generated_atomic(
                 cv.display == DisplayValue::InlineBlock
                     && !content_is_empty_text(cv)
                     && !content_has_images(cv)
+                    && !padding_follows_basis(cv)
             })
         && in_flow_generated(cascade, element, pseudo, false)
+}
+
+/// Whether a `padding` side of `cv` depends on its percentage basis. The
+/// padding of an atomic box resolves against the width of the box its line
+/// is in (CSS Box 4 §3), which the box laid out apart does not see, so such
+/// a pseudo-element stays an inline box of its element's paragraph.
+fn padding_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
+    let padding = &cv.padding;
+    [&padding.top, &padding.right, &padding.bottom, &padding.left]
+        .into_iter()
+        .any(|side| side.resolve(0.0) != side.resolve(1000.0))
 }
 
 /// Whether the `content` of `cv` holds an image. The images of a
