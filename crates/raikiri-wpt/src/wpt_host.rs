@@ -819,7 +819,10 @@ fn in_flow_child_bounds(
                 pending.extend(entries(&child_node.children));
                 continue;
             }
-            if matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed) {
+            // A box that is not rendered, or is out of flow, adds nothing.
+            if cv.display == DisplayValue::None
+                || matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed)
+            {
                 continue;
             }
             let layout = child_node.layout();

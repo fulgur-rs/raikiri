@@ -1820,6 +1820,10 @@ fn scroll_sizes_take_in_where_layout_put_in_flow_children() {
             "<span></span><div style='height:500px;transform:translateY(-1000px)'></div>",
             (100, 500),
         ),
+        (
+            "<div style='display:none;position:relative;top:-1000px'></div>",
+            (100, 100),
+        ),
     ];
     for (inner, (width, height)) in cases {
         let (_dir, mut rt) = runtime(&format!(
