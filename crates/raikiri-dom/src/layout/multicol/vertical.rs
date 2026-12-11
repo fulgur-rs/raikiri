@@ -1088,19 +1088,23 @@ pub(super) fn layout(
         let Some(wrapper) = items[piece.item].wrapper else {
             continue;
         };
-        let start = rows[piece.row].start + piece.top;
-        // A float adds nothing to the block size of its wrapper.
-        let end = if items[piece.item].float.is_some() {
-            start
+        // A float, with its margins, adds nothing to the block size of its
+        // wrapper: in a column of its own, the wrapper only starts there.
+        let float = items[piece.item].float.is_some();
+        let (start, end) = if float {
+            (rows[piece.row].start, rows[piece.row].start)
         } else {
-            start + piece.size
+            let start = rows[piece.row].start + piece.top;
+            (start, start + piece.size)
         };
-        match wrapper_ranges
+        let key = (wrapper, piece.row, piece.column);
+        let range = wrapper_ranges
             .iter_mut()
-            .find(|range| (range.0, range.1, range.2) == (wrapper, piece.row, piece.column))
-        {
-            Some(range) => (range.3, range.4) = (range.3.min(start), range.4.max(end)),
-            None => wrapper_ranges.push((wrapper, piece.row, piece.column, start, end)),
+            .find(|range| (range.0, range.1, range.2) == key);
+        match (range, float) {
+            (Some(_), true) => {}
+            (Some(range), false) => (range.3, range.4) = (range.3.min(start), range.4.max(end)),
+            (None, _) => wrapper_ranges.push((wrapper, piece.row, piece.column, start, end)),
         }
     }
     let mut wrapper_origins: Vec<(usize, Point<f32>)> = Vec::new();

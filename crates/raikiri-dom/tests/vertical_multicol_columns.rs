@@ -966,7 +966,26 @@ fn content_after_a_float_keeps_the_block_layout() {
 #[test]
 fn the_blocks_of_a_plain_wrapper_take_its_place_in_the_columns() {
     let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
-    let cases: [Case; 6] = [
+    let cases: [Case; 8] = [
+        // A float's margins add nothing to the block size of its wrapper.
+        (
+            "vertical-lr",
+            r#"<div id=w style="background:blue"><div id=b style="width:30px"></div><div id=f style="float:left;width:40px;height:50px;margin-left:20px"></div></div>"#,
+            &[
+                ("w", (8.0, 8.0, 30.0, 100.0)),
+                ("b", (8.0, 8.0, 30.0, 100.0)),
+                ("f", (58.0, 8.0, 40.0, 50.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            r#"<div id=w style="background:blue"><div id=b style="width:30px"></div><div id=f style="float:left;width:40px;height:50px;margin-left:20px"></div></div>"#,
+            &[
+                ("w", (78.0, 8.0, 30.0, 100.0)),
+                ("b", (78.0, 8.0, 30.0, 100.0)),
+                ("f", (38.0, 8.0, 40.0, 50.0)),
+            ],
+        ),
         (
             "vertical-lr",
             r#"<div id=a style="width:30px"></div><div id=w style="background:blue"><div id=b style="width:50px;margin-left:10px"></div><div id=c style="width:40px">x</div></div><div id=d style="width:20px"></div>"#,
