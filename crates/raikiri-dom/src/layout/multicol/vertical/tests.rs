@@ -14,6 +14,7 @@ fn item(block: f32, lines: Option<Vec<(f32, f32)>>) -> Item {
         break_after: false,
         avoid_inside: false,
         lines,
+        end_edge: 0.0,
         orphans: 1,
         widows: 1,
         spanner: false,

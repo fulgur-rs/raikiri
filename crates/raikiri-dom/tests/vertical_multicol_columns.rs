@@ -447,7 +447,7 @@ fn boxes_that_avoid_a_break_lengthen_the_balanced_columns() {
 fn a_vertical_root_lays_its_multicol_children_in_columns() {
     let style = "@page{size:800px 600px;margin:0}html,body{writing-mode:vertical-rl;margin:0}\
                  body{font:10px/10px Ahem}";
-    let body = r#"<div id=m style="columns:3;inline-size:500px"><div id=a style="min-block-size:40px">X<br>X</div><div id=b style="min-block-size:40px">X<br>X</div></div>"#;
+    let body = r#"<div id=m style="columns:3;inline-size:500px"><div id=a style="min-block-size:40px">X<br>X<br>X<br>X</div><div id=b style="min-block-size:40px">X<br>X<br>X<br>X</div></div>"#;
     check_pieces(
         &painted(style, body).0,
         body,
@@ -749,4 +749,102 @@ fn avoided_breaks_between_children_and_empty_boxes_with_margins_keep_the_block_l
         let (pieces, _) = painted(STYLE, body);
         assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
     }
+}
+
+#[test]
+fn block_space_a_paragraph_leaves_unused_is_sliced_where_a_column_ends() {
+    let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
+    check(
+        &format!(
+            r#"<div id=m style="writing-mode:vertical-lr;{column}"><div id=p style="width:150px">x</div><div id=s style="width:20px">y</div></div>"#
+        ),
+        &[
+            ("p", (8.0, 8.0, 100.0, 100.0)),
+            ("p", (8.0, 108.0, 50.0, 100.0)),
+            ("s", (58.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+    check(
+        &format!(
+            r#"<div id=m style="writing-mode:vertical-rl;{column}"><div id=p style="width:150px">x</div><div id=s style="width:20px">y</div></div>"#
+        ),
+        &[
+            ("p", (8.0, 8.0, 100.0, 100.0)),
+            ("p", (58.0, 108.0, 50.0, 100.0)),
+            ("s", (38.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+    // The columns balance the unused space with the rest.
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:200px;columns:2;column-gap:0"><div id=p style="width:150px">x</div><div id=s style="width:20px">y</div></div>"#,
+        &[
+            ("p", (8.0, 8.0, 85.0, 100.0)),
+            ("p", (8.0, 108.0, 65.0, 100.0)),
+            ("s", (73.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+}
+
+#[test]
+fn block_end_padding_and_border_of_a_paragraph_do_not_break() {
+    let column = "width:100px;height:200px;columns:2;column-gap:0;column-fill:auto";
+    for (mode, pieces) in [
+        (
+            "vertical-lr",
+            [
+                ("p", (8.0, 8.0, 100.0, 100.0)),
+                ("p", (8.0, 108.0, 80.0, 100.0)),
+                ("s", (88.0, 108.0, 20.0, 100.0)),
+            ],
+        ),
+        (
+            "vertical-rl",
+            [
+                ("p", (8.0, 8.0, 100.0, 100.0)),
+                ("p", (28.0, 108.0, 80.0, 100.0)),
+                ("s", (8.0, 108.0, 20.0, 100.0)),
+            ],
+        ),
+    ] {
+        check(
+            &format!(
+                r#"<div id=m style="writing-mode:{mode};{column}"><div id=p style="width:180px;border-left:30px solid;border-right:30px solid">x</div><div id=s style="width:20px">y</div></div>"#
+            ),
+            &pieces,
+        );
+    }
+    // A border that does not fit after the unused space goes to the next
+    // column; one at the block start is sliced with the rest.
+    check(
+        &format!(
+            r#"<div id=m style="writing-mode:vertical-lr;{column}"><div id=p style="width:125px;border-right:30px solid">x</div><div id=s style="width:20px">y</div></div>"#
+        ),
+        &[
+            ("p", (8.0, 8.0, 95.0, 100.0)),
+            ("p", (8.0, 108.0, 30.0, 100.0)),
+            ("s", (38.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+    check(
+        &format!(
+            r#"<div id=m style="writing-mode:vertical-rl;{column}"><div id=p style="width:125px;border-right:30px solid">x</div><div id=s style="width:20px">y</div></div>"#
+        ),
+        &[
+            ("p", (8.0, 8.0, 100.0, 100.0)),
+            ("p", (83.0, 108.0, 25.0, 100.0)),
+            ("s", (63.0, 108.0, 20.0, 100.0)),
+        ],
+    );
+    // Padding too long to share a column with the last line takes the next
+    // one, overflowing it.
+    check(
+        &format!(
+            r#"<div id=m style="writing-mode:vertical-lr;{column}"><div id=p style="padding-right:140px">x</div><div id=s style="width:20px">y</div></div>"#
+        ),
+        &[
+            ("p", (8.0, 8.0, 10.0, 100.0)),
+            ("p", (8.0, 108.0, 140.0, 100.0)),
+            ("s", (8.0, 208.0, 20.0, 100.0)),
+        ],
+    );
 }

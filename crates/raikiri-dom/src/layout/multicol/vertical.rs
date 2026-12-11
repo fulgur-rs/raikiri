@@ -60,6 +60,9 @@ struct Item {
     /// block-start edge of its border box. `None` for a box with nothing
     /// rendered inside it.
     lines: Option<Vec<(f32, f32)>>,
+    /// The block-end padding and border of a paragraph, which a column
+    /// break never splits.
+    end_edge: f32,
     orphans: usize,
     widows: usize,
     /// Whether the child spans all the columns (`column-span: all`).
@@ -70,6 +73,15 @@ impl Item {
     /// The block size of the border box.
     fn block_size(&self) -> f32 {
         self.size.width
+    }
+
+    /// What a paragraph whose last line ends at `last` takes after that
+    /// line: the block space its content leaves unused, which a column end
+    /// slices, and its block-end padding and border, which it does not.
+    fn tail(&self, last: f32) -> (f32, f32) {
+        let after = (self.block_size() - last).max(0.0);
+        let edge = self.end_edge.min(after);
+        (after - edge, edge)
     }
 }
 
@@ -175,23 +187,26 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
             }
             Some(extents) => {
                 let count = extents.len();
-                let tail = (item.block_size() - extents[count - 1].1).max(0.0);
+                let (spare, edge) = item.tail(extents[count - 1].1);
+                // The block-end padding and border go with the last line,
+                // unless block space the content leaves unused lies between
+                // them, as in Chromium.
+                let trailing = if spare > EPSILON { 0.0 } else { edge };
                 let mut start = 0usize;
-                loop {
+                // Where in the item the pieces of its lines end.
+                let offset = loop {
                     // The block offset, within the item, where the piece
                     // starts: its border edge for the first piece, the first
                     // line of the piece after that.
                     let from = if start == 0 { 0.0 } else { extents[start].0 };
                     let room = height - used;
-                    // The last line takes the block-end padding and border
-                    // of the box with it.
                     let fitting = start
                         + extents[start..]
                             .iter()
                             .enumerate()
                             .take_while(|(offset, extent)| {
                                 let tail = if start + offset + 1 == count {
-                                    tail
+                                    trailing
                                 } else {
                                     0.0
                                 };
@@ -217,8 +232,11 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
                     let end = piece_end(start, fitting, count, (item.orphans, widows))
                         .max(start + 1)
                         .min(count);
-                    let end_offset = if end == count {
-                        extents[end - 1].1 + tail
+                    // Block-end edges that do not fit with the last line, where
+                    // no break between lines makes room for them, go to the
+                    // next column on their own.
+                    let end_offset = if end == count && fitting == count {
+                        extents[end - 1].1 + trailing
                     } else {
                         extents[end - 1].1
                     };
@@ -244,9 +262,17 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
                         column += 1;
                         used = 0.0;
                     } else {
-                        break;
+                        break end_offset;
                     }
-                }
+                };
+                place_tail(
+                    &mut pieces,
+                    (index, count),
+                    (offset, item.block_size()),
+                    item.block_size() - edge,
+                    (&mut column, &mut used),
+                    height,
+                );
             }
         }
         previous_end_margin = Some(end_margin);
@@ -258,6 +284,58 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
     }
     let end = used + previous_end_margin.unwrap_or(0.0).max(0.0);
     (pieces, end)
+}
+
+/// Place what remains of a paragraph, item `index` of `count` lines, after
+/// its lines: from `offset` within it to its block-end edge `end`, where the
+/// block-end padding and border, from `edge_start` on, break no more. The
+/// unused block space before them is sliced where a column ends; the first
+/// part goes on in the column of the last line.
+fn place_tail(
+    pieces: &mut Vec<Piece>,
+    (index, count): (usize, usize),
+    (mut offset, end): (f32, f32),
+    edge_start: f32,
+    (column, used): (&mut usize, &mut f32),
+    height: f32,
+) {
+    while end - offset > EPSILON {
+        let room = (height - *used).max(0.0);
+        let fresh = *used <= 0.0;
+        let take = if end - offset <= room + EPSILON
+            || fresh && room <= EPSILON
+            || *column + 1 >= MAX_COLUMNS
+        {
+            end - offset
+        } else if edge_start - offset > EPSILON {
+            (edge_start - offset).min(room)
+        } else if fresh {
+            // The edges overflow a column of their own.
+            end - offset
+        } else {
+            *column += 1;
+            *used = 0.0;
+            continue;
+        };
+        match pieces.last_mut() {
+            Some(piece) if piece.item == index && piece.column == *column => piece.size += take,
+            _ => pieces.push(Piece {
+                item: index,
+                column: *column,
+                top: *used,
+                size: take,
+                origin: *used - offset,
+                lines: Some((count, count)),
+                row: 0,
+            }),
+        }
+        offset += take;
+        *used += take;
+        if end - offset > EPSILON {
+            *column += 1;
+            *used = 0.0;
+        }
+    }
 }
 
 /// A row of columns, or a spanner, along the block axis of the container.
@@ -407,11 +485,12 @@ fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) -> f32 {
             } else {
                 0.0
             };
-            let tail = (item.block_size() - lines[count - 1].1).max(0.0);
+            let (spare, edge) = item.tail(lines[count - 1].1);
+            let trailing = if spare > EPSILON { 0.0 } else { edge };
             Some(
                 tallest
                     .max(margin + lines[orphans - 1].1)
-                    .max(lines[count - 1].1 + tail - lines[count - widows].0),
+                    .max(lines[count - 1].1 + trailing - lines[count - widows].0),
             )
         })
         // A box that avoids a break inside it is first given a column of its
@@ -696,7 +775,7 @@ pub(super) fn layout(
         let spanner = spanning::is_spanner(tree, child);
         // A spanner is as long as the container along the inline axis.
         let room = if spanner { inline_size } else { column_inline };
-        let (mut margin, auto_height, lead, auto_margins) = {
+        let (mut margin, auto_height, (lead, end_edge), auto_margins) = {
             let child_style = style_of(tree, child);
             let margin = child_style.margin();
             let (padding, border) = (child_style.padding(), child_style.border());
@@ -709,10 +788,14 @@ pub(super) fn layout(
             {
                 return None;
             }
-            let lead = if right_to_left {
-                padding.right.resolve_or_zero(Some(room)) + border.right.resolve_or_zero(Some(room))
+            let left =
+                padding.left.resolve_or_zero(Some(room)) + border.left.resolve_or_zero(Some(room));
+            let right = padding.right.resolve_or_zero(Some(room))
+                + border.right.resolve_or_zero(Some(room));
+            let edges = if right_to_left {
+                (right, left)
             } else {
-                padding.left.resolve_or_zero(Some(room)) + border.left.resolve_or_zero(Some(room))
+                (left, right)
             };
             // Margins resolve against the inline size of the containing
             // block, the column (CSS Writing Modes 4 §7.2).
@@ -726,7 +809,7 @@ pub(super) fn layout(
                     bottom: resolve(margin.bottom),
                 },
                 child_style.size().height == Dimension::auto(),
-                lead,
+                edges,
                 (margin.top.is_auto(), margin.bottom.is_auto()),
             )
         };
@@ -809,6 +892,7 @@ pub(super) fn layout(
                 BreakInside::Avoid | BreakInside::AvoidColumn
             ),
             lines,
+            end_edge,
             orphans: node.paragraph_orphans.max(1),
             widows: node.paragraph_widows.max(1),
             spanner,
@@ -983,7 +1067,14 @@ pub(super) fn layout(
             extend(&mut reach, shown);
             let clip = (own.len() > 1).then(|| {
                 let column_y = column_top(piece.column);
-                let block = rows[piece.row].block;
+                // A piece the box goes on after ends where it does, which
+                // may be short of the column end; the last one shows what
+                // overflows the box too.
+                let block = if order_in_item + 1 < own.len() {
+                    piece.top + piece.size
+                } else {
+                    rows[piece.row].block.max(piece.top + piece.size)
+                };
                 FragmentRect {
                     x: block_left(start, block),
                     y: column_y.min(y),
@@ -1121,6 +1212,7 @@ fn own_paragraph(
         break_after: false,
         avoid_inside: false,
         lines: Some(lines),
+        end_edge: 0.0,
         orphans: node.paragraph_orphans.max(1),
         widows: node.paragraph_widows.max(1),
         spanner: false,
