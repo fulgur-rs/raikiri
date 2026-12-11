@@ -455,13 +455,20 @@ impl DocumentHost for WptDocumentHost {
         let nodes =
             (0..document.node_count()).map(|index| raikiri_traits::NodeId::new(index as u64));
         let paint_transforms = document.page_paint_transforms(&cascade, 0, nodes.clone());
-        let revealed = document.page_revealed_paint_transforms(&cascade, 0, nodes);
         // The paint order leaves out the root's own transform, which moves
         // the whole canvas (CSS Transforms 1 §6); a singular one hides it.
         let root = raikiri_dom::root_box(document, &cascade, self.setup.page_box, 0.0, 1)
             .and_then(|root| root.transform);
         // Inside a subtree a singular transform hides, scroll sizes still
         // follow the motions within the subtree, as if it were not hidden.
+        // Without such a subtree nothing reads them.
+        let hides = root.is_some_and(|root| inverse(root).is_none())
+            || paint_transforms.iter().any(Option::is_none);
+        let revealed = if hides {
+            document.page_revealed_paint_transforms(&cascade, 0, nodes)
+        } else {
+            Vec::new()
+        };
         let revealed: Vec<_> = match root.filter(|&root| inverse(root).is_some()) {
             None => revealed,
             Some(root) => revealed

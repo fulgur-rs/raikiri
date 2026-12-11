@@ -571,11 +571,14 @@ impl<'a> PageMotion<'a> {
             .get_node(id)
             .is_some_and(|node| node.kind() != raikiri_traits::NodeKind::Element);
         let element = if text {
-            self.document.parent_of(id)?
+            self.document.parent_of(id)
         } else {
-            id
+            Some(id)
         };
-        let space = self.space(element);
+        // The document node, which has no parent, is where layout put it.
+        let Some(space) = element.map(|element| self.space(element)) else {
+            return Some((PaintTransform::IDENTITY, false));
+        };
         Some((Self::placement(space, text)?, space.singular && !text))
     }
 
@@ -625,7 +628,10 @@ impl<'a> PageMotion<'a> {
     /// derives it.
     fn child_space(&mut self, space: Space, node: usize) -> Space {
         let Some(mut transform) = space.transform else {
-            return space;
+            return Space {
+                singular: false,
+                ..space
+            };
         };
         let (document, cascade) = (self.document, self.cascade);
         if document
