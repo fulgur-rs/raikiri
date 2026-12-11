@@ -51,6 +51,12 @@ impl Iterator for ChildIter<'_> {
     }
 }
 
+impl DoubleEndedIterator for ChildIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().copied().map(|i| NodeId::new(i as u64))
+    }
+}
+
 // Shared inherent method bodies for the two trait families below
 // (see module doc header).
 
