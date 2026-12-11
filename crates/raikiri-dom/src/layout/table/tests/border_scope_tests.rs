@@ -713,10 +713,13 @@ fn border_scope_empty_table_keeps_natural_and_assigned_widths() {
                 let output =
                     super::super::compute_table_layout_checked(&mut tree, table.into(), input)
                         .unwrap();
+                // The collapsing model drops the table's padding (CSS 2.1
+                // section 17.6.2), leaving only its border.
+                let natural = if collapse { 4.0_f32 } else { 14.0 };
                 let expected = match (assigned, known) {
                     (true, Some(width)) => width,
-                    (false, Some(width)) => 14.0_f32.min(width),
-                    (_, None) => 14.0,
+                    (false, Some(width)) => natural.min(width),
+                    (_, None) => natural,
                 };
                 assert_eq!(output.size.width, expected);
                 assert_eq!(tree.override_checkpoint(), 0);

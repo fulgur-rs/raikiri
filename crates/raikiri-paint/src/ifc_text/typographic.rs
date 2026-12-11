@@ -830,14 +830,13 @@ fn opacity_clip_transform(paint_transform: Affine) -> Affine {
 /// lines, composites at among the other groups of its paragraph: the
 /// `z-index` of a positioned element, and 0 otherwise (CSS 2.1 §9.9.1).
 pub(super) fn element_stack_level(cascade: &raikiri_style::CascadeResult, id: usize) -> i32 {
-    cascade
-        .computed
-        .get(id)
-        .map_or(0, |cv| match (&cv.position, cv.z_index) {
+    raikiri_dom::generated_content::computed_for_id(cascade, id).map_or(0, |cv| {
+        match (&cv.position, cv.z_index) {
             (PositionValue::Static, _) => 0,
             (_, ZIndexValue::Integer(level)) => level,
             _ => 0,
-        })
+        }
+    })
 }
 
 /// `start` and the inline elements of `paragraph` around it, innermost

@@ -958,3 +958,63 @@ fn each_line_of_a_run_with_images_keeps_its_images_where_they_were_inserted() {
         .collect();
     assert_eq!(placed, [(0, 100.0), (1, 100.0)]);
 }
+
+#[test]
+fn standalone_cells_match_individual_lines_and_restart_byte_ranges() {
+    let doc = enabled();
+    let input = "01\na b";
+    let cells = doc
+        .shape_standalone_cells(input, &ahem(10.0), 30.0)
+        .unwrap();
+    assert_eq!(cells.len(), 2);
+    for (cell, source) in cells.iter().zip(input.split('\n')) {
+        let ordinary = shape(&doc, source, Some(30.0));
+        assert_eq!(ordinary.lines().len(), 1);
+        assert_eq!(cell.advance, ordinary.advance());
+        assert_eq!(cell.glyphs.len(), source.len());
+        let mut offset = 0;
+        let mut pen = 0.;
+        for fragment in ordinary.lines()[0].fragments() {
+            if let Fragment::GlyphRun(run) = fragment {
+                let face = run.font_data().unwrap();
+                assert_eq!(
+                    cell.font,
+                    crate::FontId::from_blob_index(face.data.into_raw_parts().1, face.index)
+                );
+                assert_eq!(cell.font_size, run.font_size());
+                for (index, glyph) in run.glyphs().enumerate() {
+                    let actual = &cell.glyphs[offset];
+                    assert_eq!(actual.id, glyph.id);
+                    assert_eq!(actual.text_range, offset..offset + 1);
+                    assert_eq!(actual.advance, glyph.advance);
+                    assert_eq!(
+                        run.glyph_origin(index),
+                        Some((pen + actual.x_offset, run.baseline() + actual.y_offset))
+                    );
+                    pen += actual.advance;
+                    offset += 1;
+                }
+            }
+        }
+        assert_eq!(offset, source.len());
+    }
+}
+
+#[test]
+fn unsupported_cell_rejects_the_whole_batch() {
+    let doc = enabled();
+    let style = ahem(10.);
+    for text in ["a\n日本語", "a\n", "a\nab cd", "a\n a", ""] {
+        assert!(doc.shape_standalone_cells(text, &style, 20.).is_none());
+    }
+    for width in [-1., f32::NAN, f32::INFINITY] {
+        assert!(doc.shape_standalone_cells("a", &style, width).is_none());
+    }
+    assert!(doc.shape_standalone_cells("a", &ahem(0.), 20.).is_none());
+    assert!(
+        Document::new()
+            .shape_standalone_cells("a", &style, 20.)
+            .is_none()
+    );
+    assert_eq!(shape(&doc, "ab cd", Some(20.)).lines().len(), 2);
+}

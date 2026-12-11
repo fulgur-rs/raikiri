@@ -382,6 +382,9 @@ pub(super) struct GeneratedImages {
     /// The floats of floated `::before` and `::after` boxes in the
     /// paragraph, not yet among its boxes.
     floats: Vec<usize>,
+    /// The atomic inline boxes of `inline-block` `::before` and `::after`
+    /// boxes with content in the paragraph, not yet among its boxes.
+    atomic_boxes: Vec<usize>,
     /// The pseudo-element being pushed is a ruby base or annotation whose
     /// own box is the ruby box around the paragraph, so it opens no inline
     /// box in it.
@@ -394,6 +397,10 @@ fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) 
     boxes.extend(images.floats.drain(..).map(|node| IfcBox {
         node,
         kind: IfcBoxKind::Float,
+    }));
+    boxes.extend(images.atomic_boxes.drain(..).map(|node| IfcBox {
+        node,
+        kind: IfcBoxKind::Atomic,
     }));
 }
 
@@ -574,6 +581,22 @@ pub(super) fn push_generated(
     .any(|side| side.inline_start != 0.0 || side.inline_end != 0.0);
     if empty && block.is_none() && !atomic && !has_edges {
         return Ok(());
+    }
+    // An atomic box with content is laid out apart, as a box of its own
+    // (see `generated_atomics` in `crate::layout::table::anonymous`).
+    if atomic
+        && !empty
+        && let Some(key) = doc.generated_atomic(element, pseudo)
+    {
+        first_letter.stop();
+        let atomic_style = styled(doc, cascade, cv, element, fonts)?;
+        text_nowrap.insert(
+            key as u64,
+            cascade.computed[element].effective_text_wrap_mode == TextWrapMode::Nowrap,
+        );
+        builder.push_atomic(NodeId(key as u64), &atomic_style, InlineEdges::default());
+        images.atomic_boxes.push(key);
+        return builder.error().map(IfcError::Limit).map_or(Ok(()), Err);
     }
     // The pseudo-element's own relative offset moves its text and images
     // like those of a relatively positioned inline element (CSS 2.1 §9.4.3).
@@ -1363,6 +1386,15 @@ fn project_children_builder_as(
     if anonymous_children.is_some() {
         first_letter.first_line = None;
     }
+    // The text of an atomic `inline-block` pseudo-element is no part of its
+    // element's first line, so the element's `::first-letter` takes none of
+    // it (CSS Pseudo-Elements 4 §2.3).
+    if let Some(&[content]) = anonymous_children
+        && let Some(pseudo) = content.generated_pseudo(root)
+        && doc.generated_atomic(root, pseudo).is_some()
+    {
+        first_letter.stop();
+    }
     if let Some(first_line) = &first_letter.first_line
         && !first_line.in_own_block()
     {
@@ -1395,6 +1427,7 @@ fn project_children_builder_as(
         }) && !root_node.display().is_flex_or_grid_container(),
         anonymous: anonymous_children.is_some(),
         floats: Vec::new(),
+        atomic_boxes: Vec::new(),
         ruby_part: false,
     };
     let marker_atomic = if anonymous_children.is_some() {

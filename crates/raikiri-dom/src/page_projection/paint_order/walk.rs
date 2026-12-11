@@ -8,6 +8,7 @@ use super::{
 use crate::page_projection::paint_transform::{self, Motion, MotionCache};
 use crate::page_projection::records::{PageFragmentItem, PageFragmentKind};
 use crate::{Document, Fragment, Node, paint_rules};
+use raikiri_style::property::DisplayValue;
 use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
 use std::collections::HashSet;
@@ -542,6 +543,29 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     /// The paragraph of anonymous cell `key`.
     fn paragraph(&mut self, key: usize) {
         let (document, cascade, items) = (self.document, self.cascade, self.items);
+        // The atomic box of an `inline-block` `::before` or `::after` turns
+        // and composites its content by the pseudo-element's own transform
+        // and opacity, about the box (CSS Transforms 1 §6).
+        let pseudo = document
+            .generated_box_origin(key)
+            .filter(|_| document.nodes[key].display() == DisplayValue::InlineBlock)
+            .map(|(owner, pseudo)| crate::generated_content::generated_node_id(owner, pseudo));
+        let turned = pseudo.and_then(|id| paint_rules::pseudo_transform(cascade, id));
+        if turned.is_some_and(paint_transform::is_singular) {
+            return;
+        }
+        let turn = turned
+            .zip(pseudo.and_then(|id| pseudo_box(items, key, id, LinePart::All)))
+            .map(|(cv, rect)| paint_transform::box_transform(cv, rect));
+        let alpha = pseudo
+            .and_then(|id| crate::generated_content::computed_for_id(cascade, id))
+            .and_then(paint_rules::opacity_layer);
+        if let Some(turn) = turn {
+            self.push_transform(turn);
+        }
+        if let Some(alpha) = alpha {
+            self.push_opacity(alpha);
+        }
         let mut content = Vec::new();
         let groups = push_paragraph(document, items, key, None, LinePart::All, &mut content);
         let frames =

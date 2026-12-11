@@ -984,11 +984,12 @@ pub(crate) fn inline_edges(
         margin(&cv.margin.bottom),
         margin(&cv.margin.left),
     )?;
+    let used_padding = cv.used_padding();
     let (padding_px, padding_percent) = sides(
-        padding(&cv.padding.top),
-        padding(&cv.padding.right),
-        padding(&cv.padding.bottom),
-        padding(&cv.padding.left),
+        padding(&used_padding.top),
+        padding(&used_padding.right),
+        padding(&used_padding.bottom),
+        padding(&used_padding.left),
     )?;
     Ok((
         InlineEdges {

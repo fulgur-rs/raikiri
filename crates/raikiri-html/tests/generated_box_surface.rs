@@ -1118,3 +1118,223 @@ fn a_before_image_sizes_a_shrink_to_fit_box() {
         .collect();
     assert!(widths.contains(&10.0), "{widths:?}");
 }
+
+/// The anonymous box that holds a floated or `inline-block` `::before`
+/// paints the pseudo-element's decoration under its text.
+#[test]
+fn a_pseudo_element_in_a_box_of_its_own_paints_its_decoration() {
+    for style in [
+        "div::before{content:'B';float:left;background:red}",
+        "div::before{content:'B';display:inline-block;background:red}",
+    ] {
+        let document = lay_out("<div>A</div>", style);
+        let page = document.page(0).unwrap();
+        assert_eq!(
+            composited(&page),
+            ["text A", "box Before", "text B"],
+            "{style}"
+        );
+    }
+}
+
+/// The box of an `inline-block` pseudo-element paints at the pseudo-element's
+/// own stack level among the paragraph's content (CSS 2.1 Appendix E).
+#[test]
+fn an_inline_block_pseudo_element_paints_at_its_stack_level() {
+    for (style, expected) in [
+        (
+            "div::before{content:'B';display:inline-block;background:red;\
+             position:relative;z-index:-1}",
+            &["box Before", "text B", "text AS"][..],
+        ),
+        (
+            "div::before{content:'B';display:inline-block;background:red;\
+             position:relative;z-index:2}\
+             div::after{content:'C';display:inline-block;background:blue;position:relative}",
+            &["text AS", "box After", "text C", "box Before", "text B"][..],
+        ),
+        (
+            "div::before{content:'B';float:left;background:red;opacity:.5}",
+            &["text AS", "push 0.5", "box Before", "text B", "pop"][..],
+        ),
+        // A translucent one is a stacking context, painted after the
+        // in-flow atomic boxes of its paragraph.
+        // A translucent `::after` follows a translucent child in tree order.
+        (
+            "div::after{content:'C';display:inline-block;background:red;opacity:.5}\
+             span{opacity:.7}",
+            &[
+                "text A",
+                "push 0.7",
+                "text S",
+                "pop",
+                "push 0.5",
+                "box After",
+                "text C",
+                "pop",
+            ][..],
+        ),
+        // A positioned one follows positioned inline elements of lower
+        // stack levels.
+        (
+            "div::after{content:'C';display:inline-block;background:red;\
+             position:relative;z-index:2}\
+             span{position:relative;z-index:1}",
+            &["text A", "text S", "box After", "text C"][..],
+        ),
+        (
+            "div::before{content:'B';display:inline-block;background:red;opacity:.5}\
+             span{display:inline-block}",
+            &[
+                "text A",
+                "text S",
+                "push 0.5",
+                "box Before",
+                "text B",
+                "pop",
+            ][..],
+        ),
+    ] {
+        let document = lay_out("<div>A<span>S</span></div>", style);
+        let page = document.page(0).unwrap();
+        assert_eq!(composited(&page), expected, "{style}");
+    }
+}
+
+/// The box of an `inline-block` pseudo-element on a line of a later page
+/// paints on that page, at its place on the line.
+#[test]
+fn an_inline_block_pseudo_element_paints_on_the_page_of_its_line() {
+    let document = lay_out(
+        "<div>AAAA AAAA AAAA AAAA<span>Q</span></div>",
+        "span::before{content:'x';display:inline-block;background:red}",
+    );
+    assert!(
+        document
+            .page(0)
+            .unwrap()
+            .text_runs()
+            .iter()
+            .all(|run| run.text != "x")
+    );
+    let page = document.page(1).unwrap();
+    let runs = page.text_runs();
+    let generated = runs.iter().find(|run| run.text == "x").unwrap();
+    assert_eq!(generated.origin, (80.0, 16.0));
+    let pieces: Vec<_> = page
+        .paint_order_for_text_runs(&runs)
+        .into_iter()
+        .filter_map(|event| match event {
+            PaintEvent::GeneratedBox(piece) => Some(piece.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces, [PaintRect::new(80.0, 0.0, 20.0, 20.0)]);
+}
+
+/// An `inline-block` pseudo-element of a table part is laid out in the
+/// anonymous cell that table fixup gives it.
+#[test]
+fn an_inline_block_pseudo_element_of_a_table_stays_in_its_cell() {
+    for style in [
+        "table::before{content:'B';display:inline-block}",
+        "tr::before{content:'B';display:inline-block}",
+    ] {
+        let document = lay_out("<table><tr><td>A</td></tr></table>", style);
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let generated = runs.iter().find(|run| run.text == "B").unwrap();
+        assert_eq!(generated.origin, (2.0, 18.0), "{style}");
+    }
+}
+
+/// Percentage padding of an `inline-block` pseudo-element resolves against
+/// the width of the paragraph its line is in.
+#[test]
+fn an_inline_block_pseudo_element_resolves_percentage_padding_against_its_line() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;padding:0 10%}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (10.0, 40.0));
+    // Also a percentage whose sum clamps to zero against a narrower basis.
+    let document = lay_out(
+        "<div style=\"width:2000px\">A</div>",
+        "div::before{content:'B';display:inline-block;padding-left:calc(10% - 150px)}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (50.0, 70.0));
+}
+
+/// A percentage inset of a relatively positioned `inline-block`
+/// pseudo-element resolves against the width of the paragraph its line is
+/// in.
+#[test]
+fn an_inline_block_pseudo_element_resolves_percentage_insets_against_its_line() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;width:20px;position:relative;left:50%}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (50.0, 20.0));
+}
+
+/// The text of an `inline-block` pseudo-element is no part of its element's
+/// first line: the element's `::first-letter` takes none of it, and, as in
+/// Chromium, none of the text after it.
+#[test]
+fn an_inline_block_pseudo_element_takes_no_first_letter() {
+    let document = lay_out(
+        "<div>A</div>",
+        "div::before{content:'B';display:inline-block;width:20px}\
+         div::first-letter{font-size:40px}",
+    );
+    let page = document.page(0).unwrap();
+    let sizes: Vec<_> = page
+        .text_runs()
+        .iter()
+        .map(|run| (run.text.to_string(), run.font_size))
+        .collect();
+    assert_eq!(sizes, [("A".into(), 20.0), ("B".into(), 20.0)]);
+}
+
+/// The box of an `inline-block` pseudo-element composites inside the
+/// opacity of its translucent element.
+#[test]
+fn an_inline_block_pseudo_element_composites_inside_its_translucent_element() {
+    let document = lay_out(
+        "<div><span>A</span></div>",
+        "span{opacity:.5}span::before{content:'B';display:inline-block;width:40px;background:red}",
+    );
+    let page = document.page(0).unwrap();
+    assert_eq!(
+        composited(&page),
+        ["push 0.5", "text A", "box Before", "text B", "pop"]
+    );
+}
+
+/// An `inline-block` pseudo-element past a `text-overflow` ellipsis is not
+/// painted, as an atomic inline element there is not.
+#[test]
+fn an_inline_block_pseudo_element_past_an_ellipsis_is_not_painted() {
+    let document = lay_out(
+        "<div>AAAAAA</div>",
+        "div{width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
+         div::after{content:'B';display:inline-block;width:20px;background:red}",
+    );
+    let page = document.page(0).unwrap();
+    let events = composited(&page);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event == "text B" || event == "box After"),
+        "{events:?}"
+    );
+}

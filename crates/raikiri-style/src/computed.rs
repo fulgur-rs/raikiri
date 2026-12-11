@@ -2144,6 +2144,27 @@ pub struct ComputedValues {
 }
 
 impl ComputedValues {
+    /// Whether this box is a table in the collapsing border model, which has
+    /// no padding whatever padding it states (CSS 2.1 §17.6.2).
+    pub fn is_collapsing_table(&self) -> bool {
+        matches!(
+            self.display,
+            DisplayValue::Table | DisplayValue::InlineTable
+        ) && self.border_collapse == BorderCollapseValue::Collapse
+    }
+
+    /// The padding this box uses: the stated padding, or none at all for a
+    /// table in the collapsing border model (CSS 2.1 §17.6.2).
+    pub fn used_padding(&self) -> Sides<crate::resolve::ComputedPadding> {
+        if self.is_collapsing_table() {
+            Sides::all(crate::resolve::ComputedPadding::Linear(
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(0.0),
+            ))
+        } else {
+            self.padding.clone()
+        }
+    }
+
     /// Authored containment combined with the containment required by the
     /// size-query container type (CSS Conditional Rules 5 §5.1).
     /// This leaves the computed value of `contain` available for inheritance.
