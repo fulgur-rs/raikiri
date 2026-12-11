@@ -104,6 +104,11 @@ fn check_with_visit_limit(
         .iter()
         .map(|resource| resource.kind)
         .collect();
+    // The document holds the elements of its use expansion, which have been
+    // bounded already, and may refer to resources from each of them: its walk
+    // has a budget of its own for that.
+    graph.visits_left = visit_limit.saturating_mul(1 + EDGE_VISITS);
+    graph.budget = InitialParseSelectorBudget::new();
     let document = graph.edges_from(xml.root_element())?;
     check_graph(&kinds, &edges, &sizes, document)
 }
@@ -271,6 +276,10 @@ enum Frame<'a, 'input> {
         direct: bool,
         declared: Declared,
         cutouts: Inherited<'a>,
+        /// The `fill` and `stroke` references that an element between the
+        /// root of the walk and this one sets, which a shape below takes
+        /// unless it sets its own.
+        paint: Inherited<'a>,
     },
     /// The expansion of a `use` of this element is over.
     Leave(NodeId),
@@ -499,9 +508,10 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             direct: true,
             declared: Declared::default(),
             cutouts,
+            paint: Rc::default(),
         }];
         while let Some(frame) = pending.pop() {
-            let (node, levels, direct, declared, cutouts) = match frame {
+            let (node, levels, direct, declared, cutouts, paint) = match frame {
                 Frame::Leave(copied) => {
                     active.remove(&copied);
                     continue;
@@ -512,7 +522,8 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                     direct,
                     declared,
                     cutouts,
-                } => (node, levels, direct, declared, cutouts),
+                    paint,
+                } => (node, levels, direct, declared, cutouts, paint),
             };
             self.charge_visits(1)?;
             size += 1;
@@ -529,6 +540,11 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                     self.add_edges(&mut edges, from, id, false, levels, 1)?;
                 }
             }
+            let own_paint: Vec<_> = references
+                .iter()
+                .filter(|&&(property, _)| Inheritance::Paint.keeps(property))
+                .copied()
+                .collect();
             let own_cutouts: Vec<_> = references
                 .into_iter()
                 .filter(|&(property, _)| Inheritance::Cutout.keeps(property))
@@ -553,6 +569,29 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                     self.add_edges(&mut edges, property, id, false, levels, 1)?;
                 }
             }
+            // A shape that takes a pattern from an element above it in the
+            // walk is one more copy of the pattern: `usvg` converts the paint
+            // of every shape.
+            let sets = |property: Property| {
+                own_paint.iter().any(|&(own, _)| own == property) || declares(node, property)
+            };
+            let taken: Vec<_> = paint
+                .iter()
+                .filter(|&&(property, _)| !sets(property))
+                .copied()
+                .collect();
+            if paints(node) {
+                for &(property, id) in &taken {
+                    self.add_edges(&mut edges, property, id, direct, levels, 1)?;
+                }
+            }
+            let paint = if taken.len() == paint.len() && own_paint.is_empty() {
+                paint
+            } else {
+                let mut all = taken;
+                all.extend(own_paint);
+                Rc::new(all)
+            };
             if node.tag_name().name() == "use" {
                 for target in href_id(node)
                     .and_then(|id| self.copyable_by_id.get(id))
@@ -568,6 +607,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                             direct,
                             declared,
                             cutouts: Rc::clone(&cutouts),
+                            paint: Rc::clone(&paint),
                         });
                     }
                 }
@@ -582,6 +622,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                         direct,
                         declared,
                         cutouts: Rc::clone(&cutouts),
+                        paint: Rc::clone(&paint),
                     }),
             );
         }
@@ -630,8 +671,22 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             "line" => 2,
             _ => 0,
         };
+        // A `use` that refers back to an element around it counts nothing
+        // there: `usvg` does not draw it.
+        self.vertices.insert(node.id(), 0);
+        let copied: Vec<Node<'a, 'input>> = if node.tag_name().name() == "use" {
+            href_id(node)
+                .and_then(|id| self.copyable_by_id.get(id))
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let below = node
             .children()
+            .chain(copied)
             .filter(|child| is_drawn(*child))
             .fold(0u64, |sum, child| sum.saturating_add(self.vertices(child)));
         let vertices = own.saturating_add(below);
@@ -950,6 +1005,12 @@ fn check_graph(
                     sum.saturating_add(edge.copies.saturating_mul(converted[edge.to]))
                 });
         }
+        if members.len() > 1 && members.iter().any(|&member| kinds[member] == Kind::Marker) {
+            let lapped = marker_cycle_copies(members, edges, &component_of, &converted);
+            for &member in members {
+                converted[member] = lapped;
+            }
+        }
         let mut leaving = 0;
         let mut one_lap = 0;
         for &member in members {
@@ -978,6 +1039,41 @@ fn check_graph(
         return Err(too_many_copies_error());
     }
     Ok(())
+}
+
+/// The most elements `usvg` converts for a resource of `members`, a cycle
+/// that goes through a marker, from the elements `converted` that each member
+/// holds and reaches outside it. `usvg` only skips a marker it is already
+/// drawing, so it follows a path through the cycle that meets each member at
+/// most once, and every step makes as many copies as a member refers to the
+/// others.
+fn marker_cycle_copies(
+    members: &[usize],
+    edges: &[Vec<Edge>],
+    component_of: &[usize],
+    converted: &[u64],
+) -> u64 {
+    let component = component_of[members[0]];
+    let base = members
+        .iter()
+        .fold(0u64, |sum, &member| sum.saturating_add(converted[member]));
+    let step = members
+        .iter()
+        .map(|&member| {
+            edges[member]
+                .iter()
+                .filter(|edge| component_of[edge.to] == component)
+                .fold(0u64, |sum, edge| sum.saturating_add(edge.copies))
+        })
+        .max()
+        .unwrap_or(0);
+    let mut copies = 1u64;
+    let mut total = 0u64;
+    for _ in 0..members.len() {
+        total = total.saturating_add(copies);
+        copies = copies.saturating_mul(step);
+    }
+    base.saturating_mul(total)
 }
 
 /// Accepts a resource that refers to itself, and two resources that refer to

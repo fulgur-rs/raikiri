@@ -39,7 +39,8 @@ fn exceeded(result: Result<DecodedImage, SvgError>) -> SvgDrawBudget {
             assert!(requested > limit, "{requested} is within {limit}");
             budget
         }
-        other => panic!("expected a draw limit, got {other:?}"),
+        Err(other) => panic!("expected a draw limit, got {other:?}"),
+        Ok(_) => panic!("expected a draw limit, got a picture"),
     }
 }
 
@@ -104,7 +105,7 @@ fn nested_groups(levels: usize, attributes: &str) -> String {
 fn nested_opacity_groups_exceed_the_held_bytes_budget() {
     // Each layer is clamped to five canvases a side, 25 canvases of 1,000 by
     // 1,000 pixels, and all of them along the nesting are alive at once.
-    let svg = document(1000, 1000, &nested_groups(8, "opacity='.99'"));
+    let svg = document(1000, 1000, &nested_groups(12, "opacity='.99'"));
     assert_eq!(
         exceeded(rasterize(&svg, 1000, 1000)),
         SvgDrawBudget::HeldBytes
@@ -129,8 +130,8 @@ fn a_chain_of_clip_paths_exceeds_the_held_bytes_budget() {
     // resvg keeps a buffer of the layer's size for each link of the chain
     // while it applies the next one.
     let mut body = String::from("<defs>");
-    for index in 0..40 {
-        let next = if index + 1 < 40 {
+    for index in 0..80 {
+        let next = if index + 1 < 80 {
             format!(" clip-path='url(#c{})'", index + 1)
         } else {
             String::new()
@@ -150,8 +151,8 @@ fn a_chain_of_clip_paths_exceeds_the_held_bytes_budget() {
 #[test]
 fn a_chain_of_masks_exceeds_the_held_bytes_budget() {
     let mut body = String::from("<defs>");
-    for index in 0..40 {
-        let next = if index + 1 < 40 {
+    for index in 0..80 {
+        let next = if index + 1 < 80 {
             format!(" mask='url(#m{})'", index + 1)
         } else {
             String::new()
@@ -290,6 +291,7 @@ fn a_panic_in_resvg_fails_the_picture() {
         Err(SvgError::InvalidDocument(message)) => {
             assert!(message.starts_with(crate::RENDERER_PANIC), "{message}");
         }
-        other => panic!("expected the panic as an error, got {other:?}"),
+        Err(other) => panic!("expected the panic as an error, got {other:?}"),
+        Ok(_) => panic!("expected the panic as an error, got a picture"),
     }
 }

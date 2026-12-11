@@ -816,10 +816,10 @@ fn the_work_of_following_references_is_bounded() {
         "<mask id='m'><rect width='5' height='5'/><rect width='5' height='5'/></mask>",
     );
     let mask = roxmltree::Document::parse(&source).unwrap();
-    // The mask and its two rectangles take three visits, and the document
-    // that holds them one more.
-    assert!(check_with_visit_limit(&mask, 3).is_err());
-    check_with_visit_limit(&mask, 4).unwrap();
+    // The mask and its two rectangles take three visits. The document that
+    // holds them is walked on a budget of its own.
+    assert!(check_with_visit_limit(&mask, 2).is_err());
+    check_with_visit_limit(&mask, 3).unwrap();
 
     // Each of the patterns is a visit, and so is each step along the names.
     let source = svg(
@@ -1213,4 +1213,81 @@ fn markers_on_a_long_path_are_drawn() {
         ),
     );
     assert_drawn(&source);
+}
+
+#[test]
+fn a_pattern_that_shapes_inherit_from_a_group_is_copied_for_each() {
+    // The chain of the fanning test, with the four shapes of each link
+    // taking the pattern from a group around them.
+    let mut body = String::from("<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+            index - 1,
+            "<rect width='1' height='1'/>".repeat(4)
+        ));
+    }
+    body.push_str("</defs><g fill='url(#r29)'><rect width='1' height='1'/></g>");
+    assert_refused(&svg("", &body), "make too many copies");
+    // A shape that sets a paint of its own takes none from the group.
+    let mut body = String::from("<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+            index - 1,
+            "<rect width='1' height='1' fill='red'/>".repeat(4)
+        ));
+    }
+    body.push_str("</defs><rect width='1' height='1' fill='url(#r29)'/>");
+    assert_drawn(&svg("", &body));
+}
+
+#[test]
+fn markers_that_a_group_passes_to_its_uses_are_copied_at_their_vertices() {
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..1000).map(|_| "<rect width='1' height='1'/>").collect();
+    let uses = "<use href='#p'/>".repeat(1000);
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m'>{inner}</marker><path id='p' d='M0 0{vertices}'/></defs>\
+             <g marker-mid='url(#m)'>{uses}</g>"
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn a_cycle_of_markers_is_copied_at_every_lap_usvg_makes() {
+    // Three markers, each drawn at every vertex of a path in the one before,
+    // and the last in the first: `usvg` follows the cycle once round.
+    let vertices: String = (0..300).map(|index| format!(" L{index} 1")).collect();
+    let marker = |index: usize, next: usize| {
+        format!(
+            "<marker id='m{index}'><path d='M0 0{vertices}' marker-mid='url(#m{next})'/></marker>"
+        )
+    };
+    let source = svg(
+        "",
+        &format!(
+            "<defs>{}{}{}</defs><path d='M0 0{vertices}' marker-mid='url(#m0)'/>",
+            marker(0, 1),
+            marker(1, 2),
+            marker(2, 0)
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn many_references_to_one_resource_are_followed() {
+    // A chart of 120,000 clipped shapes: more references than the walk of the
+    // resources may visit, which the document walk has a budget for.
+    let shapes = "<rect width='1' height='1' clip-path='url(#c)'/>".repeat(120_000);
+    let source = svg(
+        "",
+        &format!("<defs><clipPath id='c'><rect width='5' height='5'/></clipPath></defs>{shapes}"),
+    );
+    let xml = roxmltree::Document::parse(&source).unwrap();
+    check_with_visit_limit(&xml, MAX_INITIAL_PARSE_EXPANDED_NODES).unwrap();
 }
