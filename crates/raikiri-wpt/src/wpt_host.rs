@@ -454,11 +454,28 @@ impl DocumentHost for WptDocumentHost {
         let document = &self.setup.uncascaded.dom;
         let nodes =
             (0..document.node_count()).map(|index| raikiri_traits::NodeId::new(index as u64));
-        let paint_transforms = document.page_paint_transforms(&cascade, 0, nodes);
+        let paint_transforms = document.page_paint_transforms(&cascade, 0, nodes.clone());
         // The paint order leaves out the root's own transform, which moves
         // the whole canvas (CSS Transforms 1 §6); a singular one hides it.
         let root = raikiri_dom::root_box(document, &cascade, self.setup.page_box, 0.0, 1)
             .and_then(|root| root.transform);
+        // Inside a subtree a singular transform hides, scroll sizes still
+        // follow the motions within the subtree, as if it were not hidden.
+        // Without such a subtree nothing reads them.
+        let hides = root.is_some_and(|root| inverse(root).is_none())
+            || paint_transforms.iter().any(Option::is_none);
+        let revealed = if hides {
+            document.page_revealed_paint_transforms(&cascade, 0, nodes)
+        } else {
+            Vec::new()
+        };
+        let revealed: Vec<_> = match root.filter(|&root| inverse(root).is_some()) {
+            None => revealed,
+            Some(root) => revealed
+                .into_iter()
+                .map(|placed| placed.map(|(transform, singular)| (root * transform, singular)))
+                .collect(),
+        };
         self.paint_transforms = match root {
             None => paint_transforms,
             Some(root) if inverse(root).is_none() => vec![None; paint_transforms.len()],
@@ -474,6 +491,7 @@ impl DocumentHost for WptDocumentHost {
             document,
             scene,
             &self.paint_transforms,
+            &revealed,
             &self.generated_boxes,
         );
         Ok(())
@@ -787,6 +805,7 @@ fn compute_scroll_content_extents(
     document: &raikiri_dom::Document,
     scene: &raikiri::PageScene,
     transforms: &[Option<raikiri_traits::PaintTransform>],
+    revealed: &[Option<(raikiri_traits::PaintTransform, bool)>],
     generated: &HashMap<usize, Vec<DomRect>>,
 ) -> Vec<Option<DomRect>> {
     let count = document.node_count();
@@ -803,11 +822,19 @@ fn compute_scroll_content_extents(
             }
             if expanded {
                 // A node a singular transform hides draws its descendants
-                // nowhere; measuring them unmoved keeps its own metrics.
+                // nowhere; measuring them where they would be drawn without
+                // that transform keeps its own metrics.
                 let own_transform = paint_transform_of(transforms, index);
                 let hidden = own_transform.is_none();
-                let to_local = own_transform
-                    .and_then(inverse)
+                let placed = |node: usize| {
+                    if hidden {
+                        revealed_transform_of(revealed, node)
+                    } else {
+                        paint_transform_of(transforms, node).map(|drawn| (drawn, false))
+                    }
+                };
+                let to_local = placed(index)
+                    .and_then(|(transform, _)| inverse(transform))
                     .unwrap_or(raikiri_traits::PaintTransform::IDENTITY);
                 // The node's own generated boxes are drawn with it.
                 let mut content = generated
@@ -820,13 +847,10 @@ fn compute_scroll_content_extents(
                     .get_node(index)
                     .map_or(&[][..], |n| &n.children[..])
                 {
-                    // A child hidden only by its own singular transform adds
-                    // nothing; inside a hidden subtree every child is hidden
-                    // too, so it is measured unmoved relative to its parent.
-                    let drawn = match paint_transform_of(transforms, child) {
-                        Some(drawn) => drawn,
-                        None if hidden => raikiri_traits::PaintTransform::IDENTITY,
-                        None => continue,
+                    // A child its own singular transform hides adds nothing,
+                    // inside a hidden subtree too.
+                    let Some((drawn, false)) = placed(child) else {
+                        continue;
                     };
                     let own = border_box_of(scene, child);
                     let below = extents.get(child).copied().flatten();
@@ -955,6 +979,19 @@ fn paint_transform_of(
         .get(index)
         .copied()
         .unwrap_or(Some(raikiri_traits::PaintTransform::IDENTITY))
+}
+
+/// The transform node `index` would be drawn through if no singular
+/// transform hid it, with whether its own transform is singular: the
+/// identity and no past the end of `revealed`.
+fn revealed_transform_of(
+    revealed: &[Option<(raikiri_traits::PaintTransform, bool)>],
+    index: usize,
+) -> Option<(raikiri_traits::PaintTransform, bool)> {
+    revealed
+        .get(index)
+        .copied()
+        .unwrap_or(Some((raikiri_traits::PaintTransform::IDENTITY, false)))
 }
 
 /// The transform that undoes `transform`, or `None` when it is singular.
