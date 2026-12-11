@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 use raikiri_traits::DecodedImage;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -1044,6 +1045,61 @@ fn resolved_source_style<'a>(
     })
 }
 
+/// Leaves every `tref` element out of `source`.
+///
+/// SVG 2 dropped `tref`, and browsers draw nothing for it. `usvg` still
+/// expands it: each one gets a copy of all the character data under the
+/// element it names, found by a walk of the whole document. A small document
+/// with many of them would make the parser copy gigabytes or walk the
+/// document once per `tref`, so none of them reaches the parser.
+///
+/// The element is found as `usvg` finds it: by the local name `tref`, in the
+/// SVG namespace or in none. The source is read with the parser options of
+/// `usvg`, so a document this read rejects is rejected by `usvg` as well.
+fn without_trefs(source: &str) -> Cow<'_, str> {
+    // An element named `tref` has that name in its tag. No entity can supply
+    // it, since a document type other than the inert SVG 1.1 one is refused.
+    if !source.contains("tref") {
+        return Cow::Borrowed(source);
+    }
+    let Ok(xml) = roxmltree::Document::parse_with_options(
+        source,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    ) else {
+        return Cow::Borrowed(source);
+    };
+    let mut removed: Vec<Range<usize>> = Vec::new();
+    for node in xml.descendants().filter(|node| {
+        node.is_element()
+            && node.tag_name().name() == "tref"
+            && node
+                .tag_name()
+                .namespace()
+                .is_none_or(|namespace| namespace == SVG_NAMESPACE)
+    }) {
+        let range = node.range();
+        // A `tref` inside one already left out goes with it.
+        if removed.last().is_some_and(|last| range.end <= last.end) {
+            continue;
+        }
+        removed.push(range);
+    }
+    if removed.is_empty() {
+        return Cow::Borrowed(source);
+    }
+    let mut output = String::with_capacity(source.len());
+    let mut copied = 0;
+    for range in removed {
+        output.push_str(&source[copied..range.start]);
+        copied = range.end;
+    }
+    output.push_str(&source[copied..]);
+    Cow::Owned(output)
+}
+
 fn parse_tree(source: &str) -> Result<usvg::Tree, SvgError> {
     parse_tree_with(source, usvg::FontResolver::default(), no_images())
 }
@@ -1099,6 +1155,7 @@ fn parse_tree_with(
 ) -> Result<usvg::Tree, SvgError> {
     let geometry_source = filter_source::like_browsers(source);
     let backend_source = css::backend_source(&geometry_source)?;
+    let backend_source = without_trefs(&backend_source);
     // `usvg` maps an `objectBoundingBox` filter, mask or pattern region onto
     // the box of its element in `f32` and unwraps the rectangle, so a box
     // near the `f32` limit makes it panic. That box is only known once
