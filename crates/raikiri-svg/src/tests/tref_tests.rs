@@ -1,6 +1,7 @@
 //! `tref` was dropped from SVG 2 and browsers draw nothing for it. The
 //! parser would copy the whole text of the element it names once per `tref`,
-//! so the element is left out before the parser sees the document.
+//! so the reference of each `tref` is left out before the parser sees the
+//! document. The element itself stays, for selectors to match.
 
 use std::sync::Arc;
 
@@ -77,7 +78,32 @@ fn a_tref_in_a_prefixed_svg_namespace_draws_nothing() {
 }
 
 #[test]
-fn exported_source_has_no_tref() {
+fn a_tref_still_counts_for_selectors() {
+    // The root color keeps the selectors unfrozen, so the parser matches
+    // them against the source with the `tref` in it.
+    let source = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' color='black'>\
+                  <style>tref + tspan { fill: red }</style><text id='t'>B</text>\
+                  <text x='0' y='8' font-family='Ahem' font-size='8'>\
+                  <tref href='#t'/><tspan>A</tspan></text></svg>";
+    let image = SvgDocument::parse(source.as_bytes())
+        .unwrap()
+        .rasterize_with_fonts(
+            SvgViewport {
+                width: 8.0,
+                height: 8.0,
+            },
+            SvgRootStyle::default(),
+            Some(&Ahem),
+            1.0,
+            None,
+        )
+        .unwrap();
+    let at = ((4 * image.width + 4) * 4) as usize;
+    assert_eq!(&image.rgba[at..at + 4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn exported_source_has_no_tref_reference() {
     let svg = SvgDocument::parse(
         b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>\
           <text id='t'>A</text><text><tref href='#t'/></text></svg>",
@@ -92,42 +118,50 @@ fn exported_source_has_no_tref() {
             SvgRootStyle::default(),
         )
         .unwrap();
-    assert!(!source.contains("tref"), "{source}");
+    assert!(source.contains("<tref"), "{source}");
+    assert!(!source.contains("href"), "{source}");
 }
 
 #[test]
-fn nested_and_unprefixed_trefs_are_left_out_and_foreign_ones_kept() {
-    let source = "<svg xmlns='http://www.w3.org/2000/svg'><text>\
-                  <tref href='#a'><tref href='#b'/></tref>x\
-                  <o:tref xmlns:o='urn:other'/>y</text></svg>";
+fn only_the_references_of_svg_trefs_are_left_out() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg' \
+                  xmlns:xlink='http://www.w3.org/1999/xlink' xmlns:o='urn:other'><text>\
+                  <tref xlink:href='#a' x='1' href='#b'><tref href='#c'/></tref>\
+                  <tspan href='#d'/><o:tref href='#e'/><tref o:href='#f'/></text></svg>";
     assert_eq!(
-        crate::without_trefs(source).unwrap(),
-        "<svg xmlns='http://www.w3.org/2000/svg'><text>\
-         x<o:tref xmlns:o='urn:other'/>y</text></svg>"
+        crate::without_tref_links(source).unwrap(),
+        "<svg xmlns='http://www.w3.org/2000/svg' \
+         xmlns:xlink='http://www.w3.org/1999/xlink' xmlns:o='urn:other'><text>\
+         <tref  x='1' ><tref /></tref>\
+         <tspan href='#d'/><o:tref href='#e'/><tref o:href='#f'/></text></svg>"
     );
     // With no default namespace, an unprefixed element is in none, and the
     // parser takes it for an SVG element.
     let unprefixed = "<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:text>\
                       <tref href='#a'/>z</s:text></s:svg>";
     assert_eq!(
-        crate::without_trefs(unprefixed).unwrap(),
-        "<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:text>z</s:text></s:svg>"
+        crate::without_tref_links(unprefixed).unwrap(),
+        "<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:text><tref />z</s:text></s:svg>"
     );
 }
 
 #[test]
 fn source_that_only_mentions_tref_is_kept_as_it_is() {
-    let source = "<svg xmlns='http://www.w3.org/2000/svg' id='notref'><text>tref</text></svg>";
-    assert!(matches!(
-        crate::without_trefs(source).unwrap(),
-        std::borrow::Cow::Borrowed(kept) if kept == source
-    ));
+    for source in [
+        "<svg xmlns='http://www.w3.org/2000/svg' id='notref'><text>tref</text></svg>",
+        "<svg xmlns='http://www.w3.org/2000/svg'><text><tref/></text></svg>",
+    ] {
+        assert!(matches!(
+            crate::without_tref_links(source).unwrap(),
+            std::borrow::Cow::Borrowed(kept) if kept == source
+        ));
+    }
 }
 
 #[test]
 fn unreadable_source_with_a_tref_is_refused() {
     assert!(matches!(
-        crate::without_trefs("<svg><text><tref href='#a'></text>"),
+        crate::without_tref_links("<svg><text><tref href='#a'></text>"),
         Err(crate::SvgError::InvalidDocument(_))
     ));
 }

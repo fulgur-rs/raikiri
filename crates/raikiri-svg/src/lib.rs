@@ -663,8 +663,8 @@ impl SvgDocument {
             reject_exported_external_references(&source)?;
         }
         // The consumer's SVG parser would expand a `tref` as this crate's
-        // parser would, so the exported source leaves it out too.
-        Ok(match without_trefs(&source)? {
+        // parser would, so the exported source leaves its reference out too.
+        Ok(match without_tref_links(&source)? {
             Cow::Borrowed(_) => source,
             Cow::Owned(stripped) => stripped,
         })
@@ -1050,19 +1050,22 @@ fn resolved_source_style<'a>(
     })
 }
 
-/// Leaves every `tref` element out of `source`.
+/// Leaves the reference of every `tref` element out of `source`.
 ///
 /// SVG 2 dropped `tref`, and browsers draw nothing for it. `usvg` still
 /// expands it: each one gets a copy of all the character data under the
 /// element it names, found by a walk of the whole document. A small document
 /// with many of them would make the parser copy gigabytes or walk the
-/// document once per `tref`, so none of them reaches the parser.
+/// document once per `tref`. Without its `xlink:href` and `href`, the two
+/// attributes `usvg` reads, a `tref` names nothing and holds no text, so it
+/// draws nothing, as in browsers. The element itself stays, so selectors
+/// such as `tref + tspan` still match as a browser matches them.
 ///
 /// The element is found as `usvg` finds it: by the local name `tref`, in the
 /// SVG namespace or in none. A source that names `tref` somewhere but does
 /// not read as XML is refused, since another XML parser might still find an
 /// element in it.
-fn without_trefs(source: &str) -> Result<Cow<'_, str>, SvgError> {
+fn without_tref_links(source: &str) -> Result<Cow<'_, str>, SvgError> {
     // An element named `tref` has that name in its tag. No entity can supply
     // it, since a document type other than the inert SVG 1.1 one is refused.
     if !source.contains("tref") {
@@ -1076,22 +1079,27 @@ fn without_trefs(source: &str) -> Result<Cow<'_, str>, SvgError> {
         },
     )
     .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
-    let mut removed: Vec<Range<usize>> = Vec::new();
-    for node in xml.descendants().filter(|node| {
-        node.is_element()
-            && node.tag_name().name() == "tref"
-            && node
-                .tag_name()
-                .namespace()
-                .is_none_or(|namespace| namespace == SVG_NAMESPACE)
-    }) {
-        let range = node.range();
-        // A `tref` inside one already left out goes with it.
-        if removed.last().is_some_and(|last| range.end <= last.end) {
-            continue;
-        }
-        removed.push(range);
-    }
+    // Attributes come in document order, element after element, so the
+    // ranges are sorted and apart.
+    let removed: Vec<Range<usize>> = xml
+        .descendants()
+        .filter(|node| {
+            node.is_element()
+                && node.tag_name().name() == "tref"
+                && node
+                    .tag_name()
+                    .namespace()
+                    .is_none_or(|namespace| namespace == SVG_NAMESPACE)
+        })
+        .flat_map(|node| node.attributes())
+        .filter(|attribute| {
+            attribute.name() == "href"
+                && attribute
+                    .namespace()
+                    .is_none_or(|namespace| namespace == XLINK_NAMESPACE)
+        })
+        .map(|attribute| attribute.range())
+        .collect();
     if removed.is_empty() {
         return Ok(Cow::Borrowed(source));
     }
@@ -1160,7 +1168,7 @@ fn parse_tree_with(
 ) -> Result<usvg::Tree, SvgError> {
     let geometry_source = filter_source::like_browsers(source);
     let backend_source = css::backend_source(&geometry_source)?;
-    let backend_source = without_trefs(&backend_source)?;
+    let backend_source = without_tref_links(&backend_source)?;
     // `usvg` maps an `objectBoundingBox` filter, mask or pattern region onto
     // the box of its element in `f32` and unwraps the rectangle, so a box
     // near the `f32` limit makes it panic. That box is only known once
