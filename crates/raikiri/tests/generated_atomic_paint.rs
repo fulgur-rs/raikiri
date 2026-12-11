@@ -68,3 +68,20 @@ fn an_inline_block_pseudo_element_paints_inside_translucent_inline_ancestors() {
         );
     }
 }
+
+/// A box past a `text-overflow` ellipsis is not painted.
+#[test]
+fn an_inline_block_pseudo_element_past_an_ellipsis_is_not_painted() {
+    let png = render(
+        "body { font-size: 10px; line-height: 10px } \
+         div { width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } \
+         div::after { display: inline-block; content: \"x\"; width: 20px; height: 20px; \
+         background: red; color: red }",
+        "<div>AAAAAAAAAAAAAAAAAAAA</div>",
+    );
+    let (width, buffer) = pixels(&png);
+    let red = buffer
+        .chunks(4)
+        .position(|p| p[0] > 200 && p[1] < 80 && p[2] < 80);
+    assert_eq!(red.map(|i| (i as u32 % width, i as u32 / width)), None);
+}

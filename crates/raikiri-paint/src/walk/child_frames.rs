@@ -499,6 +499,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             // the lines as any atomic inline does, so it paints inside the
             // opacities of the inline elements around it.
             let cell = document.anonymous_table_cell(child);
+            // A `text-overflow` ellipsis removed it from its line.
+            if cell.is_some_and(Node::is_hidden_by_text_overflow) {
+                continue;
+            }
             if let Some(cell) = cell
                 && !document.is_generated_atomic_box(child)
             {

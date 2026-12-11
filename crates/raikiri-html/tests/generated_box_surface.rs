@@ -1302,3 +1302,22 @@ fn an_inline_block_pseudo_element_composites_inside_its_translucent_element() {
         ["push 0.5", "text A", "box Before", "text B", "pop"]
     );
 }
+
+/// An `inline-block` pseudo-element past a `text-overflow` ellipsis is not
+/// painted, as an atomic inline element there is not.
+#[test]
+fn an_inline_block_pseudo_element_past_an_ellipsis_is_not_painted() {
+    let document = lay_out(
+        "<div>AAAAAA</div>",
+        "div{width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
+         div::after{content:'B';display:inline-block;width:20px;background:red}",
+    );
+    let page = document.page(0).unwrap();
+    let events = composited(&page);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event == "text B" || event == "box After"),
+        "{events:?}"
+    );
+}

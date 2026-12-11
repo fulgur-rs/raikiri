@@ -1090,7 +1090,8 @@ impl Document {
     /// The atomic inline boxes of `inline-block` `::before` and `::after`
     /// boxes among the boxes of the paragraph of `root` (see
     /// `generated_atomics`), with their layout keys. Each box is positioned
-    /// against the border box of `root`.
+    /// against the border box of `root`. A box a `text-overflow` ellipsis
+    /// removed from its line is left out.
     #[doc(hidden)]
     pub fn generated_atomic_nodes<'a>(
         &'a self,
@@ -1101,6 +1102,7 @@ impl Document {
             .filter(|&key| {
                 self.is_generated_item(key)
                     && self.nodes[key].display() == DisplayValue::InlineBlock
+                    && !self.nodes[key].is_hidden_by_text_overflow()
             })
             .map(|key| (key, &self.nodes[key]))
     }
