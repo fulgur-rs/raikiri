@@ -644,7 +644,7 @@ impl Document {
             .into_iter()
             .map(|key| {
                 (
-                    paint_rules::paint_child_key(key, display, cascade),
+                    paint_rules::document_paint_child_key(self, key, display, cascade),
                     self.child_frame(key),
                 )
             })

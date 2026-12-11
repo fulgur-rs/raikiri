@@ -1136,3 +1136,77 @@ fn a_pseudo_element_in_a_box_of_its_own_paints_its_decoration() {
         );
     }
 }
+
+/// The box of an `inline-block` pseudo-element paints at the pseudo-element's
+/// own stack level among the paragraph's content (CSS 2.1 Appendix E).
+#[test]
+fn an_inline_block_pseudo_element_paints_at_its_stack_level() {
+    for (style, expected) in [
+        (
+            "div::before{content:'B';display:inline-block;background:red;\
+             position:relative;z-index:-1}",
+            &["box Before", "text B", "text A"][..],
+        ),
+        (
+            "div::before{content:'B';display:inline-block;background:red;\
+             position:relative;z-index:2}\
+             div::after{content:'C';display:inline-block;background:blue;position:relative}",
+            &["text A", "box After", "text C", "box Before", "text B"][..],
+        ),
+        (
+            "div::before{content:'B';float:left;background:red;opacity:.5}",
+            &["text A", "push 0.5", "box Before", "text B", "pop"][..],
+        ),
+    ] {
+        let document = lay_out("<div>A</div>", style);
+        let page = document.page(0).unwrap();
+        assert_eq!(composited(&page), expected, "{style}");
+    }
+}
+
+/// The box of an `inline-block` pseudo-element on a line of a later page
+/// paints on that page, at its place on the line.
+#[test]
+fn an_inline_block_pseudo_element_paints_on_the_page_of_its_line() {
+    let document = lay_out(
+        "<div>AAAA AAAA AAAA AAAA<span>Q</span></div>",
+        "span::before{content:'x';display:inline-block;background:red}",
+    );
+    assert!(
+        document
+            .page(0)
+            .unwrap()
+            .text_runs()
+            .iter()
+            .all(|run| run.text != "x")
+    );
+    let page = document.page(1).unwrap();
+    let runs = page.text_runs();
+    let generated = runs.iter().find(|run| run.text == "x").unwrap();
+    assert_eq!(generated.origin, (80.0, 16.0));
+    let pieces: Vec<_> = page
+        .paint_order_for_text_runs(&runs)
+        .into_iter()
+        .filter_map(|event| match event {
+            PaintEvent::GeneratedBox(piece) => Some(piece.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces, [PaintRect::new(80.0, 0.0, 20.0, 20.0)]);
+}
+
+/// An `inline-block` pseudo-element of a table part is laid out in the
+/// anonymous cell that table fixup gives it.
+#[test]
+fn an_inline_block_pseudo_element_of_a_table_stays_in_its_cell() {
+    for style in [
+        "table::before{content:'B';display:inline-block}",
+        "tr::before{content:'B';display:inline-block}",
+    ] {
+        let document = lay_out("<table><tr><td>A</td></tr></table>", style);
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let generated = runs.iter().find(|run| run.text == "B").unwrap();
+        assert_eq!(generated.origin, (2.0, 18.0), "{style}");
+    }
+}

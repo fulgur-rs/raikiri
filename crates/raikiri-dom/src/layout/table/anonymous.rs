@@ -307,7 +307,15 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
             .into_iter()
             .enumerate()
         {
-            if !crate::generated_content::is_generated_atomic(cascade, owner, pseudo) {
+            let content = match pseudo {
+                PseudoElem::Before => Content::Before(owner),
+                _ => Content::After(owner),
+            };
+            // A pseudo-element that table fixup wrapped in an anonymous cell
+            // is laid out in that cell.
+            if objects.cell_by_content.contains_key(&content)
+                || !crate::generated_content::is_generated_atomic(cascade, owner, pseudo)
+            {
                 continue;
             }
             let mut item = anonymous_prototype(doc, owner);
@@ -315,10 +323,6 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
             item.set_display(DisplayValue::InlineBlock);
             item.children = Vec::new();
             let index = objects.cells.len();
-            let content = match pseudo {
-                PseudoElem::Before => Content::Before(owner),
-                _ => Content::After(owner),
-            };
             objects.cell_by_content.insert(content, index);
             objects.cells.push(AnonymousCell {
                 owner,
