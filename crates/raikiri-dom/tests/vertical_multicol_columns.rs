@@ -1010,7 +1010,7 @@ fn the_blocks_of_a_plain_wrapper_take_its_place_in_the_columns() {
         // Margins collapse through the wrapper.
         (
             "vertical-lr",
-            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
+            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue;padding:0%;margin:0%"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
             &[
                 ("a", (8.0, 8.0, 20.0, 100.0)),
                 ("w", (43.0, 8.0, 30.0, 100.0)),
@@ -1020,7 +1020,7 @@ fn the_blocks_of_a_plain_wrapper_take_its_place_in_the_columns() {
         ),
         (
             "vertical-rl",
-            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
+            r#"<div id=a style="width:20px;margin-right:10px"></div><div id=w style="background:blue;padding:0%;margin:0%"><div id=b style="width:30px;margin-left:15px;margin-right:5px"></div></div><div id=d style="width:20px;margin-left:8px"></div>"#,
             &[
                 ("a", (78.0, 8.0, 20.0, 100.0)),
                 ("w", (43.0, 8.0, 30.0, 100.0)),
@@ -1062,6 +1062,9 @@ fn wrappers_that_add_something_of_their_own_keep_the_block_layout() {
         r#"<div id=w style="contain:paint"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="display:flow-root"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="padding-left:calc(20px - 20%)"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="padding-left:calc(20% - 20px)"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="margin-left:calc(20% - 20px)"><div style="width:50px"></div></div>"#,
+        r#"<div style="width:50px;padding-left:calc(20% - 20px)"></div>"#,
         r#"<div id=w style="margin-left:5px"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="width:60px"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="break-inside:avoid"><div style="width:50px"></div></div>"#,

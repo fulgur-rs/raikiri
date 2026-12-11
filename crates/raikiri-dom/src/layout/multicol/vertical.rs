@@ -31,6 +31,7 @@ use crate::fragment::{FragmentRect, LayoutFragment};
 use crate::layout::ifc::projection::REPLACED_BOX_TAGS;
 use crate::layout::protocol::OverflowOrigin;
 use crate::node::{MulticolTextFragment, NodeData};
+use raikiri_layout_style::values::ExpandedLengthPercentageAuto;
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, WritingMode};
 
 #[cfg(test)]
@@ -661,8 +662,6 @@ fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
         border.bottom,
     ];
     let (size, min, max) = (style.size(), style.min_size(), style.max_size());
-    // A value that is zero at two bases is zero at every one.
-    let zero = |value: Option<f32>, other: Option<f32>| value == Some(0.0) && other == Some(0.0);
     !style.float().is_floated()
         && !spanning::is_spanner(tree, id)
         && !node.roots_block_context()
@@ -672,16 +671,18 @@ fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
         && node.break_before == BreakBetween::Auto
         && node.break_after == BreakBetween::Auto
         && node.break_inside == BreakInside::Auto
+        // Only a length or a percentage of zero is zero at every basis; a
+        // `calc()` may be zero at some and not at others.
         && margins.iter().all(|margin| {
-            zero(
-                margin.maybe_resolve(Some(0.0)),
-                margin.maybe_resolve(Some(100.0)),
+            matches!(
+                margin.expand(),
+                ExpandedLengthPercentageAuto::Length(0.0) | ExpandedLengthPercentageAuto::Percent(0.0)
             )
         })
         && insets.iter().all(|inset| {
-            zero(
-                Some(inset.resolve_or_zero(Some(0.0))),
-                Some(inset.resolve_or_zero(Some(100.0))),
+            matches!(
+                inset.expand(),
+                ExpandedLengthPercentage::Length(0.0) | ExpandedLengthPercentage::Percent(0.0)
             )
         })
         && [size.width, size.height]
@@ -891,9 +892,11 @@ pub(super) fn layout(
             // The child's own layout resolves percentages of its padding
             // against another basis than the column; such a child falls back.
             let edges = [padding.left, padding.right, padding.top, padding.bottom];
+            // A `calc()` may hold a percentage that two probes miss, as
+            // negative padding clamps to zero.
             if edges
                 .iter()
-                .any(|edge| edge.resolve_or_zero(Some(0.0)) != edge.resolve_or_zero(Some(100.0)))
+                .any(|edge| !matches!(edge.expand(), ExpandedLengthPercentage::Length(_)))
             {
                 return None;
             }
