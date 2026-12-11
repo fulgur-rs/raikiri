@@ -29,10 +29,11 @@ fn sparse_offsets_store_ranges_instead_of_the_spanned_area() {
 
 #[test]
 fn prepared_geometry_matches_fresh_columns_origins_and_overlaps() {
-    for recorded in [false, true] {
+    for (recorded, physical) in [(false, false), (true, false), (false, true), (true, true)] {
         let (mut doc, cascade, root) = two_lines();
         let ifc = doc.nodes[root].ifc.as_mut().unwrap();
         ifc.multicol_fragment_origins_recorded = recorded;
+        ifc.multicol_fragment_physical_offsets = physical;
         ifc.multicol_fragments = Some(vec![
             MulticolTextFragment {
                 line_start: 0,

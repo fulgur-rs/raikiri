@@ -12217,3 +12217,35 @@ fn an_avoided_column_end_before_a_box_of_lines_moves_up_too() {
     ];
     assert!(avoided_column_starts(&children, 2, 25.0, (1, 1)).is_empty());
 }
+
+#[test]
+fn a_vertical_box_broken_between_columns_overflows_only_where_it_shows() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;writing-mode:vertical-rl;width:100px;height:200px;column-count:2;column-gap:0"),
+    );
+    let child = doc.append_element(
+        Some(container),
+        "div",
+        Some("display:block;box-sizing:border-box;width:100px;padding-left:10px"),
+    );
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+
+    assert_eq!(doc.nodes[child].layout.size.width, 100.0);
+    let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
+    assert!(
+        overflow.left >= 0.0 && overflow.right <= 100.0,
+        "{overflow:?}"
+    );
+}

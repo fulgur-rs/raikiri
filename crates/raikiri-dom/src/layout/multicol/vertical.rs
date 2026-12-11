@@ -920,25 +920,26 @@ pub(super) fn layout(
         for (order_in_item, piece) in own.iter().enumerate() {
             let start = row_start(piece);
             let y = top_of(piece) + inline_offset;
+            // The part of the box that the piece shows in its column.
+            let shown = FragmentRect {
+                x: block_left(start + piece.top, piece.size),
+                y,
+                width: piece.size,
+                height: item.size.height,
+            };
             let rect = if sliced {
                 FragmentRect {
                     x: block_left(start + piece.origin, whole),
-                    y,
                     width: whole,
-                    height: item.size.height,
+                    ..shown
                 }
             } else {
-                FragmentRect {
-                    x: block_left(start + piece.top, piece.size),
-                    y,
-                    width: piece.size,
-                    height: item.size.height,
-                }
+                shown
             };
-            reach.left = reach.left.min(rect.x);
-            reach.right = reach.right.max(rect.x + rect.width);
-            reach.top = reach.top.min(rect.y);
-            reach.bottom = reach.bottom.max(rect.y + rect.height);
+            reach.left = reach.left.min(shown.x);
+            reach.right = reach.right.max(shown.x + shown.width);
+            reach.top = reach.top.min(shown.y);
+            reach.bottom = reach.bottom.max(shown.y + shown.height);
             let clip = (own.len() > 1).then(|| {
                 let column_y = column_top(piece.column);
                 let block = rows[piece.row].block;
