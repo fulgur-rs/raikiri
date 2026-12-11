@@ -86,8 +86,9 @@ pub(crate) struct WptDocumentHost {
     style_sources: Vec<raikiri_html::StylesheetSource>,
     /// Descendant content extents per arena index, rebuilt on every `flush`.
     /// Each entry is the bounding box of the descendant border boxes as
-    /// painted, in the node's own untransformed coordinates, or `None` when
-    /// no descendant has a fragment. The scroll size itself still needs the
+    /// painted, together with where layout put the node's in-flow children,
+    /// in the node's own untransformed coordinates, or `None` when there is
+    /// neither. The scroll size itself still needs the
     /// padding box, so it is derived per call from this cache without
     /// walking the subtree again.
     scroll_content_extents: Vec<Option<DomRect>>,
@@ -486,6 +487,7 @@ impl DocumentHost for WptDocumentHost {
         };
         let scene = self.page_scene.as_ref().expect("scene just built");
         self.generated_boxes = collect_generated_boxes(document, &cascade, scene);
+        let in_flow = in_flow_child_bounds(document, &cascade, scene);
         self.computed_styles = Some(cascade.into_cssom_computed());
         self.scroll_content_extents = compute_scroll_content_extents(
             document,
@@ -493,6 +495,7 @@ impl DocumentHost for WptDocumentHost {
             &self.paint_transforms,
             &revealed,
             &self.generated_boxes,
+            &in_flow,
         );
         Ok(())
     }
@@ -784,6 +787,86 @@ fn border_box_of(scene: &raikiri::PageScene, node: usize) -> Option<DomRect> {
     ))
 }
 
+/// For every box, where layout put its in-flow children (floats included)
+/// before their transforms and their relative or sticky offsets move them:
+/// the union of their border boxes with their end-side margins, in CSS px
+/// relative to the initial containing block. The children of a
+/// `display: contents` child count as the box's own. `None` when no such
+/// child has a fragment or sits in a box that has one.
+fn in_flow_child_bounds(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    scene: &raikiri::PageScene,
+) -> Vec<Option<DomRect>> {
+    use raikiri_style::property::{DisplayValue, PositionValue};
+    let bounds_of = |parent: usize| {
+        let parent_box = border_box_of(scene, parent)?;
+        // Each child with its computed values and its node.
+        let entries = |children: &[usize]| {
+            let entry = |&child: &usize| {
+                let found = cascade.computed.get(child).zip(document.get_node(child));
+                found.map(|(cv, node)| (child, cv, node))
+            };
+            children.iter().filter_map(entry).collect::<Vec<_>>()
+        };
+        let children = document
+            .get_node(parent)
+            .map_or(&[][..], |n| &n.children[..]);
+        let mut pending = entries(children);
+        let mut reach: Option<DomRect> = None;
+        while let Some((child, cv, child_node)) = pending.pop() {
+            if cv.display == DisplayValue::Contents {
+                pending.extend(entries(&child_node.children));
+                continue;
+            }
+            if matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed) {
+                continue;
+            }
+            let layout = child_node.layout();
+            let inline_box = raikiri_dom::generates_inline_box(document, child, cv);
+            // A block-level box moved off the page by its relative offset
+            // has no fragment; layout placed it inside its parent.
+            let border_box = border_box_of(scene, child).or_else(|| {
+                (!inline_box).then(|| {
+                    let left = parent_box.left + f64::from(layout.location.x);
+                    let top = parent_box.top + f64::from(layout.location.y);
+                    rect(
+                        left,
+                        top,
+                        left + f64::from(layout.size.width),
+                        top + f64::from(layout.size.height),
+                    )
+                })
+            });
+            // Layout places most boxes with their relative offset; the
+            // painter moves the others, and the fragments of inline boxes
+            // are where their lines put them.
+            let (dx, dy) = if inline_box
+                || raikiri_dom::placed_without_relative_offset(document, cascade, None, child, cv)
+            {
+                (0.0, 0.0)
+            } else {
+                raikiri_dom::used_relative_offset(document, cascade, cv, child)
+            };
+            let (dx, dy) = (f64::from(dx), f64::from(dy));
+            let laid = border_box.map(|border_box| {
+                rect(
+                    border_box.left - dx,
+                    border_box.top - dy,
+                    border_box.right - dx + f64::from(layout.margin.right),
+                    border_box.bottom - dy + f64::from(layout.margin.bottom),
+                )
+            });
+            reach = match (reach, laid) {
+                (Some(reach), Some(laid)) => Some(union(reach, laid)),
+                (reach, None) | (None, reach) => reach,
+            };
+        }
+        reach
+    };
+    (0..document.node_count()).map(bounds_of).collect()
+}
+
 /// Descendant content extents for every arena index, in one post-order pass.
 ///
 /// Each entry is the bounding box of the descendant border boxes (the
@@ -794,7 +877,10 @@ fn border_box_of(scene: &raikiri::PageScene, node: usize) -> Option<DomRect> {
 /// A descendant counts where its transforms draw it, mapped back into the
 /// node's own untransformed coordinates, since transforms affect scrollable
 /// overflow (CSS Transforms 1 §3); a rotated or skewed box adds its bounding
-/// box. `None` when no descendant has a fragment. Descendants extending
+/// box. The node's own entry also takes in `in_flow`, where layout put its
+/// in-flow children before transforms and relative offsets moved them
+/// (Chromium's in-flow bounds); its ancestors see those children only where
+/// they are drawn. `None` when there is neither. Descendants extending
 /// above or left of the padding box stay in the union; the caller clamps
 /// them out when deriving the scroll size from the padding box origin, since
 /// they are not reachable by scrolling.
@@ -807,9 +893,11 @@ fn compute_scroll_content_extents(
     transforms: &[Option<raikiri_traits::PaintTransform>],
     revealed: &[Option<(raikiri_traits::PaintTransform, bool)>],
     generated: &HashMap<usize, Vec<DomRect>>,
+    in_flow: &[Option<DomRect>],
 ) -> Vec<Option<DomRect>> {
     let count = document.node_count();
     let mut extents: Vec<Option<DomRect>> = vec![None; count];
+    let mut scrolled: Vec<Option<DomRect>> = vec![None; count];
     let mut visited = vec![false; count];
     for start in 0..count {
         if visited[start] {
@@ -863,6 +951,14 @@ fn compute_scroll_content_extents(
                         content = Some(content.map_or(placed, |content| union(content, placed)));
                     }
                 }
+                // The box's own scrollable overflow also takes in where
+                // layout put its in-flow children, before their transforms
+                // and relative offsets move them (Chromium's in-flow bounds);
+                // a box does not pass this on to its ancestors.
+                scrolled[index] = match (content, in_flow.get(index).copied().flatten()) {
+                    (Some(content), Some(in_flow)) => Some(union(content, in_flow)),
+                    (reach, None) | (None, reach) => reach,
+                };
                 extents[index] = content;
                 visited[index] = true;
             } else {
@@ -880,7 +976,7 @@ fn compute_scroll_content_extents(
             }
         }
     }
-    extents
+    scrolled
 }
 
 /// The border boxes of the `::before` and `::after` boxes that paragraphs lay

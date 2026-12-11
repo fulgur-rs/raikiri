@@ -630,6 +630,17 @@ fn scroll_content_extents_match_a_brute_force_walk() {
                 .get_node(node)
                 .map(|n| n.children.clone())
                 .unwrap_or_default();
+            // The end margins of the node's own children count as well.
+            for &child in &pending {
+                if let (Some(border_box), Some(child_node)) =
+                    (super::border_box_of(scene, child), document.get_node(child))
+                {
+                    let margin = child_node.layout().margin;
+                    expected_right = expected_right.max(border_box.right + f64::from(margin.right));
+                    expected_bottom =
+                        expected_bottom.max(border_box.bottom + f64::from(margin.bottom));
+                }
+            }
             while let Some(index) = pending.pop() {
                 if let Some(descendant) = super::border_box_of(scene, index) {
                     expected_right = expected_right.max(descendant.right);
@@ -1481,7 +1492,7 @@ fn a_transformed_generated_box_extends_the_scroll_size_where_it_is_drawn() {
 }
 
 #[test]
-fn boxes_a_singular_transform_hides_add_nothing() {
+fn boxes_a_singular_transform_hides_add_only_their_layout_box() {
     let (_dir, mut rt) = runtime(
         "<style>body{margin:0}</style>\
          <div id='box' style='height:100px;overflow:hidden'>\
@@ -1491,7 +1502,8 @@ fn boxes_a_singular_transform_hides_add_nothing() {
         &mut rt,
         "String(document.getElementById('box').scrollHeight)",
     );
-    assert_eq!(height, "100");
+    // The hidden child adds where layout put it, but none of its content.
+    assert_eq!(height, "500");
 }
 
 #[test]
@@ -1694,4 +1706,130 @@ fn cssom_edits_relayout_from_current_sources_without_changing_dom_text() {
     .unwrap();
     assert_eq!(num(&mut rt, "t.offsetHeight"), 29.0);
     assert_eq!(text(&mut rt, "empty.textContent"), "");
+}
+
+/// A scroll container's scrolling area takes in where layout put each of its
+/// in-flow children (floats included), before their transforms and relative
+/// or sticky offsets move them, with their end margins; an absolutely
+/// positioned child adds only where it is drawn, and a grandchild only where
+/// it is drawn. The expected sizes are Chromium's.
+#[test]
+fn scroll_sizes_take_in_where_layout_put_in_flow_children() {
+    let cases: &[(&str, (u32, u32))] = &[
+        (
+            "<div style='height:500px;transform:scale(0)'><div style='height:900px'></div></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:500px;transform:translateY(-1000px)'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:500px;transform:scale(0.1)'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:500px;position:relative;top:-1000px'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:50px;width:500px;position:relative;left:-1000px'></div>",
+            (500, 100),
+        ),
+        (
+            "<div style='position:absolute;height:500px;transform:scale(0)'></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:200px;margin-bottom:300px;transform:translateY(-1000px)'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:200px;margin-bottom:300px'></div>",
+            (100, 500),
+        ),
+        (
+            "<div><div style='height:500px;transform:translateY(-1000px)'></div></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='float:left;width:10px;height:500px;transform:translateY(-1000px)'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='width:500px;height:10px;transform:translateX(-1000px)'></div>",
+            (500, 100),
+        ),
+        (
+            "<div style='height:500px;position:sticky;top:-1000px'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:50px;position:relative;top:450px'></div>",
+            (100, 500),
+        ),
+        (
+            "<div style='height:0'><div style='height:500px;transform:translateY(-1000px)'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:0'><div style='height:500px;position:relative;top:-1000px'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:0;transform:translateY(-1000px)'><div style='height:500px'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:0;transform:scale(0)'><div style='height:500px'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:0'><div style='height:200px;margin-bottom:300px'></div></div>",
+            (100, 200),
+        ),
+        (
+            "<div style='position:absolute;top:0;height:0'><div style='height:500px;transform:translateY(-1000px)'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='height:0;position:relative;top:-1000px'><div style='height:500px'></div></div>",
+            (100, 100),
+        ),
+        (
+            "<span style='position:relative;top:-1000px'>x</span><div style='height:0'></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='width:200px;height:10px;margin-right:300px;transform:translateX(-1000px)'></div>",
+            (500, 100),
+        ),
+        (
+            "<div style='float:left;width:200px;height:10px;margin-right:300px'></div>",
+            (500, 100),
+        ),
+        (
+            "<div style='display:contents'><div style='height:500px;transform:translateY(-1000px)'></div></div>",
+            (100, 500),
+        ),
+        (
+            "<style>#box::after{content:'';display:block;height:500px;transform:translateY(-1000px)}</style>",
+            (100, 500),
+        ),
+        (
+            "<span></span><div style='height:500px;transform:translateY(-1000px)'></div>",
+            (100, 500),
+        ),
+    ];
+    for (inner, (width, height)) in cases {
+        let (_dir, mut rt) = runtime(&format!(
+            "<style>body{{margin:0}}</style>\
+             <div id='box' style='height:100px;width:100px;overflow:hidden;position:relative'>{inner}</div>"
+        ));
+        let size = text(
+            &mut rt,
+            "(b => b.scrollWidth + 'x' + b.scrollHeight)(document.getElementById('box'))",
+        );
+        assert_eq!(size, format!("{width}x{height}"), "{inner}");
+    }
 }
