@@ -1824,6 +1824,28 @@ fn scroll_sizes_take_in_where_layout_put_in_flow_children() {
             "<div style='display:none;position:relative;top:-1000px'></div>",
             (100, 100),
         ),
+        // Negative end margins pull the reach in, even past the border
+        // box, as in Chromium.
+        (
+            "<div style='width:500px;height:10px;margin-right:-500px;transform:translateX(-1000px)'></div>",
+            (100, 100),
+        ),
+        (
+            "<div style='width:500px;height:10px;margin-right:-200px;transform:translateX(-1000px)'></div>",
+            (300, 100),
+        ),
+        (
+            "<div style='width:500px;height:10px;margin-right:-200px;position:relative;left:-1000px'></div>",
+            (300, 100),
+        ),
+        (
+            "<div style='width:500px;height:500px;margin-bottom:-200px;position:relative;top:-1000px'></div>",
+            (500, 300),
+        ),
+        (
+            "<div style='width:500px;height:500px;margin-bottom:-700px;transform:translateY(-1000px)'></div>",
+            (500, 100),
+        ),
     ];
     for (inner, (width, height)) in cases {
         let (_dir, mut rt) = runtime(&format!(
