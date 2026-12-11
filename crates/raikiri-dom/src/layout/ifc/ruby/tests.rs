@@ -345,12 +345,14 @@ fn inline_generated_content_is_planned() {
 }
 
 #[test]
-fn generated_content_that_is_not_an_inline_box_falls_back() {
+fn generated_content_that_no_ruby_box_takes_falls_back() {
     for sheet in [
-        "ruby::before { content: 'g'; display: ruby-base }",
         "rt::after { content: 'g'; display: block }",
-        "rb::before { content: 'g'; display: inline-block }",
-        "rt::before { content: url(a.png) }",
+        "rb::before { content: 'g'; display: ruby-text }",
+        "rt::before { content: 'g'; display: ruby-base }",
+        "ruby { ruby-position: inter-character } rt::before { content: url(a.png) }",
+        "ruby { ruby-position: inter-character } \
+         ruby::after { content: url(a.png); display: ruby-text }",
     ] {
         let mut container = 0;
         let fixture = sheet_fixture(sheet, "", |doc, root| {
@@ -360,6 +362,28 @@ fn generated_content_that_is_not_an_inline_box_falls_back() {
         });
         assert!(
             plan(&fixture.doc, &fixture.cascade, container).is_none(),
+            "{sheet}"
+        );
+    }
+}
+
+#[test]
+fn ruby_internal_atomic_and_image_generated_content_is_planned() {
+    for sheet in [
+        "ruby::before { content: 'g'; display: ruby-base }",
+        "ruby::after { content: 'g'; display: ruby-text }",
+        "rb::before { content: 'g'; display: inline-block }",
+        "rt::before { content: url(a.png) }",
+        "ruby { ruby-position: inter-character } rt::before { content: 'g' }",
+    ] {
+        let mut container = 0;
+        let fixture = sheet_fixture(sheet, "", |doc, root| {
+            container = ruby(doc, root);
+            rb(doc, container, "a");
+            rt(doc, container, "x");
+        });
+        assert!(
+            plan(&fixture.doc, &fixture.cascade, container).is_some(),
             "{sheet}"
         );
     }

@@ -382,6 +382,10 @@ pub(super) struct GeneratedImages {
     /// The floats of floated `::before` and `::after` boxes in the
     /// paragraph, not yet among its boxes.
     floats: Vec<usize>,
+    /// The pseudo-element being pushed is a ruby base or annotation whose
+    /// own box is the ruby box around the paragraph, so it opens no inline
+    /// box in it.
+    pub(super) ruby_part: bool,
 }
 
 /// Put the floats of floated `::before` and `::after` boxes that
@@ -704,7 +708,7 @@ pub(super) fn push_generated(
     }
     // Empty non-atomic inlines still need their edges projected. The line
     // engine decides whether those edges make a line in the document's mode.
-    let open_inline = !empty || (!atomic && has_edges);
+    let open_inline = !images.ruby_part && (!empty || (!atomic && has_edges));
     if open_inline {
         if let Some(first_line) = first_letter.first_line.as_mut() {
             first_line.note_margins(id.0 as usize, &edges, &edge_percents);
@@ -1391,6 +1395,7 @@ fn project_children_builder_as(
         }) && !root_node.display().is_flex_or_grid_container(),
         anonymous: anonymous_children.is_some(),
         floats: Vec::new(),
+        ruby_part: false,
     };
     let marker_atomic = if anonymous_children.is_some() {
         None
