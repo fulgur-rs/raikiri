@@ -1269,3 +1269,26 @@ fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_column
         );
     }
 }
+
+/// A document shell that every chunk of rows would copy and cascade again,
+/// too large next to the rows, turns the table windows down: a header of
+/// many rows after the body, or a lot of text. A small one keeps them.
+#[test]
+fn a_large_document_shell_declines_table_windows() {
+    let windows = |shell: &str| {
+        let mut probe = TableInput::new(&Default::default()).unwrap();
+        probe.feed(b"<table><tbody>").unwrap();
+        for _ in 0..200 {
+            probe.feed(b"<tr><td>x").unwrap();
+        }
+        probe.feed(shell.as_bytes()).unwrap();
+        probe.feed(b"</table>").unwrap();
+        probe.finish_windows(&Default::default()).unwrap().0
+    };
+    assert!(windows("").is_some());
+    assert!(windows("</tbody><thead><tr><th>a<tr><th>b</thead>").is_some());
+    let rows = "<tr><th>h".repeat(2000);
+    assert!(windows(&format!("</tbody><thead>{rows}</thead>")).is_none());
+    let text = "h".repeat(70 * 1024);
+    assert!(windows(&format!("</tbody><thead><tr><th>{text}</thead>")).is_none());
+}

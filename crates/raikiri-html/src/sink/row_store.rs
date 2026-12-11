@@ -418,15 +418,33 @@ pub(crate) struct TableWindows {
     glyphs: Option<glyph_store::GlyphStore>,
 }
 
+/// The most nodes the document shell of table windows may keep. Each chunk
+/// of rows that the columns are measured in copies, cascades and lays out
+/// the whole shell again, so its size multiplies the work of every chunk;
+/// a larger shell, such as a header of many rows, is laid out by replay.
+const MAX_SHELL_NODES: usize = 4096;
+
+/// The most text the document shell of table windows may keep, its
+/// stylesheets included, for the same reason as [`MAX_SHELL_NODES`].
+const MAX_SHELL_TEXT_BYTES: usize = 64 * 1024;
+
 impl TableWindows {
     fn new(shell: crate::types::UncascadedDocument, rows: RowStore) -> Option<Self> {
         let dom = &shell.dom;
         let mut table = None;
         let mut group = None;
-        for id in dom.preorder(dom.root_index()).skip(1) {
+        let mut text_bytes = 0usize;
+        for (count, id) in dom.preorder(dom.root_index()).skip(1).enumerate() {
+            if count >= MAX_SHELL_NODES {
+                return None;
+            }
             let node = dom.get_node(id)?;
             let parent = dom.parent_of(id).and_then(|p| dom.get_node(p)?.tag_name());
             if let Some(text) = node.text_content() {
+                text_bytes = text_bytes.saturating_add(text.len());
+                if text_bytes > MAX_SHELL_TEXT_BYTES {
+                    return None;
+                }
                 if !matches!(parent, Some("style" | "title" | "th" | "td"))
                     && !text
                         .bytes()
