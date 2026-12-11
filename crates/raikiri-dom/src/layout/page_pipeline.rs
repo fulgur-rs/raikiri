@@ -17739,7 +17739,9 @@ fn line_block_parent(
             !uses_positioned_coordinates && !checked_paragraphs.is_fully_checked(*parent_id)
         })
         .and_then(|parent_id| {
-            if document.layout_parent_of(parent_id)? == roots.contents_box {
+            if document.layout_parent_of(parent_id)? == roots.contents_box
+                && document.anonymous_table_of(parent_id).is_none()
+            {
                 Some((parent_id, false))
             } else {
                 let float_paragraph = candidate.context.is_float_descendant()
@@ -17803,7 +17805,11 @@ pub(super) fn cell_flow_inline(
         }
         table
     } else {
-        cell_row_end(document, cell)?.2
+        // A cell outside a table sits in the anonymous table of its run,
+        // which the box that holds the run places.
+        cell_row_end(document, cell)
+            .map(|(_, _, table)| table)
+            .or_else(|| loose_cell_run(document, cell).map(|(_, _, holder)| holder))?
     };
     let in_view = document
         .inclusive_ancestors(block)

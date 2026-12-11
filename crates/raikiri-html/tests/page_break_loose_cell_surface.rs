@@ -385,3 +385,96 @@ fn boxes_after_a_loose_run_inside_display_contents_follow_the_grown_cell() {
         assert_eq!(glyphs(html), expected, "{html}");
     }
 }
+
+#[test]
+fn loose_cells_straight_in_the_body_break_as_a_row() {
+    // The cells sit in the body after a block, with no box of their own
+    // around them: the box that avoids breaks inside it moves alone, and
+    // the cell beside it stays in place.
+    assert_eq!(
+        glyphs(
+            r#"<div style="height:30px">H</div><div style="display:table-cell"><div style="height:40px">W</div><div style="width:20px;height:40px;break-inside:avoid">F</div></div><div style="display:table-cell;vertical-align:top">D</div><div>X</div>"#
+        ),
+        [
+            (0, 'D', 20, 35),
+            (0, 'H', 0, 5),
+            (0, 'W', 0, 35),
+            (1, 'F', 0, 5),
+            (1, 'X', 0, 45),
+        ]
+    );
+    // So does an inline-block that moves with its line.
+    assert_eq!(
+        glyphs(
+            r#"<div style="height:30px">H</div><div style="display:table-cell"><div style="height:40px">W</div><div style="display:inline-block;width:20px;height:40px">F</div></div><div style="display:table-cell;vertical-align:top">D</div><div>X</div>"#
+        ),
+        [
+            (0, 'D', 20, 35),
+            (0, 'H', 0, 5),
+            (0, 'W', 0, 35),
+            (1, 'F', 0, 5),
+            (1, 'X', 0, 45),
+        ]
+    );
+}
+
+#[test]
+fn the_lines_of_a_loose_cell_move_to_the_next_page() {
+    // A line that crosses the page end moves down inside its cell, and the
+    // row of the run grows, in the body and inside a block alike.
+    let expected = [
+        (0, 'D', 10, 35),
+        (0, 'H', 0, 5),
+        (0, 'W', 0, 35),
+        (0, 'W', 0, 55),
+        (0, 'W', 0, 75),
+        (1, 'F', 0, 25),
+        (1, 'W', 0, 5),
+        (1, 'X', 0, 45),
+    ];
+    let cells = r#"<div style="height:30px">H</div><div style="display:table-cell">W<br>W<br>W<br>W<br>F</div><div style="display:table-cell;vertical-align:top">D</div>"#;
+    assert_eq!(glyphs(&format!("{cells}<div>X</div>")), expected);
+    assert_eq!(glyphs(&format!("<div>{cells}</div><div>X</div>")), expected);
+}
+
+#[test]
+fn a_loose_cell_starts_on_the_page_of_its_run() {
+    // The first cell runs on to the next page; the cell beside it starts on
+    // the page the run starts on, and its lines break there.
+    assert_eq!(
+        glyphs(
+            r#"<div style="height:30px">H</div><div style="display:table-cell"><div style="height:150px">W</div>F</div><div style="display:table-cell;vertical-align:top">D<br>D<br>D<br>D<br>E</div><div>X</div>"#
+        ),
+        [
+            (0, 'D', 10, 35),
+            (0, 'D', 10, 55),
+            (0, 'D', 10, 75),
+            (0, 'H', 0, 5),
+            (0, 'W', 0, 35),
+            (1, 'D', 10, 5),
+            (1, 'E', 10, 25),
+            (1, 'F', 0, 85),
+            (2, 'X', 0, 5),
+        ]
+    );
+}
+
+#[test]
+fn loose_cells_before_text_of_the_body_lay_out() {
+    // The body's own text after the run makes the run a block of the
+    // body's lines.
+    assert_eq!(
+        glyphs(
+            r#"<div style="display:table-cell">W<br>W<br>W<br>W<br>F</div><div style="display:table-cell;vertical-align:top">D</div>X"#
+        ),
+        [
+            (0, 'D', 10, 5),
+            (0, 'F', 0, 85),
+            (0, 'W', 0, 5),
+            (0, 'W', 0, 25),
+            (0, 'W', 0, 45),
+            (0, 'W', 0, 65),
+            (1, 'X', 0, 5),
+        ]
+    );
+}
