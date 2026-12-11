@@ -658,3 +658,23 @@ fn a_very_long_box_takes_a_bounded_number_of_columns() {
     let (pieces, _) = painted(STYLE, body);
     assert!(pieces.iter().any(|(id, _)| id == "m"), "{pieces:?}");
 }
+
+#[test]
+fn auto_margins_share_the_room_a_child_leaves_in_its_column() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;width:100px;height:200px;columns:2;column-gap:0;column-fill:auto"><div id=a style="width:30px;height:20px;margin-top:auto;margin-bottom:auto"></div><div id=b style="width:30px;height:20px;margin-top:auto"></div><div id=c style="width:30px;height:20px;margin-bottom:auto;margin-top:5px"></div></div>"#,
+        &[
+            ("a", (8.0, 48.0, 30.0, 20.0)),
+            ("b", (38.0, 88.0, 30.0, 20.0)),
+            ("c", (68.0, 13.0, 30.0, 20.0)),
+        ],
+    );
+    check(
+        r#"<div id=m style="writing-mode:vertical-rl;width:100px;height:200px;columns:2;column-gap:0;column-fill:auto"><div id=a style="width:30px;height:20px;margin-top:auto;margin-bottom:auto"></div><div id=b style="width:30px;height:20px;margin-top:auto"></div><div id=c style="width:30px;height:120px;margin:auto"></div></div>"#,
+        &[
+            ("a", (78.0, 48.0, 30.0, 20.0)),
+            ("b", (48.0, 88.0, 30.0, 20.0)),
+            ("c", (18.0, 8.0, 30.0, 120.0)),
+        ],
+    );
+}

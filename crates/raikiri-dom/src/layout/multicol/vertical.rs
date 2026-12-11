@@ -671,7 +671,7 @@ pub(super) fn layout(
         let spanner = spanning::is_spanner(tree, child);
         // A spanner is as long as the container along the inline axis.
         let room = if spanner { inline_size } else { column_inline };
-        let (margin, auto_height, lead) = {
+        let (mut margin, auto_height, lead, auto_margins) = {
             let child_style = style_of(tree, child);
             let margin = child_style.margin();
             let (padding, border) = (child_style.padding(), child_style.border());
@@ -702,6 +702,7 @@ pub(super) fn layout(
                 },
                 child_style.size().height == Dimension::auto(),
                 lead,
+                (margin.top.is_auto(), margin.bottom.is_auto()),
             )
         };
         tree.nodes[child].cache.clear();
@@ -730,6 +731,15 @@ pub(super) fn layout(
             vertical_margins_are_collapsible: Line::FALSE,
         };
         let output = tree.compute_child_layout(NodeId::from(child), input);
+        // Auto margins along the inline axis share the room the child leaves
+        // in its column, none when it overflows (CSS 2, 10.3.3).
+        let free = (room - output.size.height - margin.top - margin.bottom).max(0.0);
+        match auto_margins {
+            (true, true) => (margin.top, margin.bottom) = (free / 2.0, free / 2.0),
+            (true, false) => margin.top = free,
+            (false, true) => margin.bottom = free,
+            (false, false) => {}
+        }
         let lines = if has_rendered_children(tree, child) {
             let node = layout_node(tree, child);
             let root = node.ifc.as_ref()?;
