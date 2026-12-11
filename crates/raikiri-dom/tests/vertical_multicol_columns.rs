@@ -1079,6 +1079,7 @@ fn wrappers_that_add_something_of_their_own_keep_the_block_layout() {
         r#"<div id=w><span style="display:contents"><div style="width:50px"></div></span></div>"#,
         r#"<div id=w style="direction:rtl"><div style="width:50px;height:50px"></div></div>"#,
         r#"<div id=w style="contain:paint"><div style="width:50px"></div></div>"#,
+        r#"<div id=w style="aspect-ratio:1"><div style="width:30px"></div></div>"#,
         r#"<div id=w style="display:flow-root"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="padding-left:calc(20px - 20%)"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="padding-left:calc(20% - 20px)"><div style="width:50px"></div></div>"#,

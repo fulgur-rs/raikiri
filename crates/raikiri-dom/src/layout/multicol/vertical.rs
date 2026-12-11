@@ -644,8 +644,9 @@ fn place_child(
 /// Whether `id`, a block in the container `index` that holds blocks, adds
 /// nothing to them: no margin, border or padding, no size of its own, no
 /// break before, after or inside it, no formatting context or containment of
-/// its own, the direction of the container, and it neither floats nor spans
-/// the columns. Its blocks then take its place in the stream of the columns.
+/// its own, no aspect ratio, the direction of the container, and it neither
+/// floats nor spans the columns. Its blocks then take its place in the stream
+/// of the columns.
 fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
     let node = layout_node(tree, id);
     let style = style_of(tree, id);
@@ -667,6 +668,8 @@ fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
         && !node.roots_block_context()
         && !node.paints_whole_box_effects
         && style.contain() == Contain::NONE
+        // A preferred aspect ratio gives the wrapper a block size of its own.
+        && style.aspect_ratio().is_none()
         && style.direction() == style_of(tree, index).direction()
         && node.break_before == BreakBetween::Auto
         && node.break_after == BreakBetween::Auto
