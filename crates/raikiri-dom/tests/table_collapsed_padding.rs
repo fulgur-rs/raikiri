@@ -2,7 +2,8 @@
 //! "In this model, a table does not have padding"; CSS Tables 3 says the
 //! same). Whatever padding such a table states, its cells start at its border
 //! edge and the table is no larger than its cells and its own border, in
-//! every writing mode and wherever the table sits. The separated model keeps
+//! every writing mode, wherever the table sits, and for a `::before` or
+//! `::after` box that is such a table. The separated model keeps
 //! the padding.
 //!
 //! The expected boxes are the ones Chromium computes for the same markup in an
@@ -257,6 +258,31 @@ fn a_collapsing_table_ignores_its_padding() {
                 ("h", [8.0, 8.0, 12.0, 12.0]),
                 ("c", [8.0, 20.0, 12.0, 12.0]),
                 ("after", [8.0, 32.0, 784.0, 10.0]),
+            ],
+        },
+        Case {
+            label: "pseudotable",
+            body: "<style>#p::before{content:'X';display:table;border-collapse:collapse;padding:10px}</style><div id=p>Y</div><div id=after>X</div>",
+            expected: &[
+                ("p", [8.0, 8.0, 784.0, 20.0]),
+                ("after", [8.0, 28.0, 784.0, 10.0]),
+            ],
+        },
+        Case {
+            label: "pseudoinlinetable",
+            body: "<style>#p::before{content:'X';display:inline-table;border-collapse:collapse;padding:10px}</style><div id=p>Y<span id=s>Z</span></div><div id=after>X</div>",
+            expected: &[
+                ("p", [8.0, 8.0, 784.0, 10.0]),
+                ("s", [28.0, 8.0, 10.0, 10.0]),
+                ("after", [8.0, 18.0, 784.0, 10.0]),
+            ],
+        },
+        Case {
+            label: "pseudoseparate",
+            body: "<style>#p::before{content:'X';display:table;padding:10px}</style><div id=p>Y</div><div id=after>X</div>",
+            expected: &[
+                ("p", [8.0, 8.0, 784.0, 40.0]),
+                ("after", [8.0, 48.0, 784.0, 10.0]),
             ],
         },
     ];

@@ -167,7 +167,7 @@ impl GeneratedBlock {
             start,
             end,
             margin: cv.margin.clone(),
-            padding: cv.padding.clone(),
+            padding: cv.used_padding(),
             border: Sides {
                 top: cv.border.top.width().px(),
                 right: cv.border.right.width().px(),

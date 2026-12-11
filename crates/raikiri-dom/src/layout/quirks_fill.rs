@@ -369,8 +369,9 @@ fn stated_content_height(cv: &ComputedValues, basis: f32, page_height: f32) -> O
 /// containing block `available` wide, with its `min-width` and `max-width`
 /// applied.
 fn content_width(cv: &ComputedValues, available: f32) -> f32 {
-    let edges = cv.padding.left.resolve(available)
-        + cv.padding.right.resolve(available)
+    let padding = cv.used_padding();
+    let edges = padding.left.resolve(available)
+        + padding.right.resolve(available)
         + cv.border.left.width().px()
         + cv.border.right.width().px();
     // A width in `box-sizing` terms, as the content box takes it.
@@ -426,8 +427,9 @@ fn margin(value: &ComputedLengthPercentageOrAuto, basis: f32) -> f32 {
 
 /// The top and bottom padding and border.
 fn block_edges(cv: &ComputedValues, basis: f32) -> f32 {
-    cv.padding.top.resolve(basis)
-        + cv.padding.bottom.resolve(basis)
+    let padding = cv.used_padding();
+    padding.top.resolve(basis)
+        + padding.bottom.resolve(basis)
         + cv.border.top.width().px()
         + cv.border.bottom.width().px()
 }
