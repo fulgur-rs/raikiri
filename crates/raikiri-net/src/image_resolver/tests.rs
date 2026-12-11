@@ -413,3 +413,166 @@ fn a_raster_image_has_no_scene() {
     });
     assert!(resolver.get_vector(&url, &request).is_none());
 }
+
+/// Redirects every request for `/start.png` to `target` and serves
+/// `TINY_PNG` everywhere else, keeping each URL it was asked for.
+struct RedirectingProvider {
+    target: &'static str,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl raikiri_traits::NetworkProvider for RedirectingProvider {
+    fn fetch_one_hop(
+        &self,
+        request: raikiri_traits::Request,
+    ) -> Result<raikiri_traits::FetchOutcome, raikiri_traits::NetworkError> {
+        self.seen.lock().unwrap().push(request.url.to_string());
+        Ok(if request.url.path() == "/start.png" {
+            raikiri_traits::FetchOutcome::Redirect {
+                location: url::Url::parse(self.target).unwrap(),
+                status: 302,
+            }
+        } else {
+            raikiri_traits::FetchOutcome::Body(
+                raikiri_traits::FetchedResource::new(TINY_PNG.to_vec().into(), request.url)
+                    .content_type(Some("image/png".into())),
+            )
+        })
+    }
+}
+
+/// Allows `https` and `data` URLs on the hosts in `hosts`.
+struct HostPolicy(Vec<&'static str>);
+
+impl raikiri_traits::ResourcePolicy for HostPolicy {
+    fn is_scheme_allowed(&self, scheme: &str, _: raikiri_traits::ResourceKind) -> bool {
+        scheme == "https" || (scheme == "data" && self.0.contains(&""))
+    }
+    fn is_host_allowed(&self, host: &str, _: raikiri_traits::ResourceKind) -> bool {
+        self.0.contains(&host)
+    }
+    fn allow_redirect(&self, _: &url::Url, _: &url::Url, _: u32) -> bool {
+        true
+    }
+    fn max_redirect_hops(&self, _: raikiri_traits::ResourceKind) -> u32 {
+        3
+    }
+    fn max_fetch_bytes(&self, _: raikiri_traits::ResourceKind) -> Option<u64> {
+        None
+    }
+    fn max_decoded_bytes(&self, _: raikiri_traits::ResourceKind) -> Option<u64> {
+        None
+    }
+    fn fetch_timeout(&self, _: raikiri_traits::ResourceKind) -> std::time::Duration {
+        std::time::Duration::from_secs(1)
+    }
+    fn decode_timeout(&self, _: raikiri_traits::ResourceKind) -> std::time::Duration {
+        std::time::Duration::from_secs(1)
+    }
+    fn allowed_mime_types(&self, _: raikiri_traits::ResourceKind) -> Vec<String> {
+        Vec::new()
+    }
+    fn max_import_depth(&self) -> u32 {
+        1
+    }
+    fn max_svg_recursion_depth(&self) -> u32 {
+        1
+    }
+}
+
+#[test]
+fn the_host_policy_answers_the_questions_no_fetch_asks() {
+    use raikiri_traits::{ResourceKind, ResourcePolicy};
+    let policy = HostPolicy(Vec::new());
+    assert_eq!(
+        (
+            policy.max_decoded_bytes(ResourceKind::Image),
+            policy.fetch_timeout(ResourceKind::Image),
+            policy.decode_timeout(ResourceKind::Image),
+            policy.max_import_depth(),
+            policy.max_svg_recursion_depth(),
+        ),
+        (
+            None,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            1,
+            1
+        )
+    );
+}
+
+#[test]
+fn a_policy_on_the_request_stops_a_redirect_to_a_host_it_denies() {
+    let resolver = ImageResolver::new(RedirectingProvider {
+        target: "https://attacker.test/x.png",
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let url = url::Url::parse("https://cdn.test/start.png").unwrap();
+    let policy = HostPolicy(vec!["cdn.test"]);
+    let error = resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            raikiri_traits::ResolverError::Network(
+                raikiri_traits::NetworkError::PolicyViolation(violation)
+            ) if violation.url.as_str() == "https://attacker.test/x.png"
+                && matches!(violation.violation_type, raikiri_traits::ViolationType::HostNotAllowed)
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        *resolver.resources.network().seen.lock().unwrap(),
+        ["https://cdn.test/start.png"]
+    );
+    assert!(resolver.get_decoded(&url).is_none());
+}
+
+#[test]
+fn a_policy_on_the_request_lets_an_allowed_redirect_through() {
+    let resolver = ImageResolver::new(RedirectingProvider {
+        target: "https://img.test/x.png",
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let url = url::Url::parse("https://cdn.test/start.png").unwrap();
+    let policy = HostPolicy(vec!["cdn.test", "img.test"]);
+    let resolved = resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap();
+    assert_eq!(
+        (resolved.intrinsic.width, resolved.intrinsic.height),
+        (2.0, 1.0)
+    );
+    assert_eq!(
+        *resolver.resources.network().seen.lock().unwrap(),
+        ["https://cdn.test/start.png", "https://img.test/x.png"]
+    );
+}
+
+#[test]
+fn a_policy_on_the_request_can_deny_a_data_url() {
+    let url = url::Url::parse(concat!(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEElEQVR4nGP5z8Dw",
+        "nxFIAAAQIQMDHl0gUAAAAABJRU5ErkJggg==",
+    ))
+    .unwrap();
+    let denied = ImageResolver::new(RejectingProvider)
+        .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec!["cdn.test"])))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &denied,
+            raikiri_traits::ResolverError::Network(
+                raikiri_traits::NetworkError::PolicyViolation(violation)
+            ) if matches!(violation.violation_type, raikiri_traits::ViolationType::SchemeNotAllowed)
+        ),
+        "{denied}"
+    );
+    assert!(
+        ImageResolver::new(RejectingProvider)
+            .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec![""])))
+            .is_ok()
+    );
+}

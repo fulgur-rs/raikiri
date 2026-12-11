@@ -7,7 +7,7 @@ use raikiri_dom::{ResolvedPageGeometry, resolve_page_geometry};
 use raikiri_style::FontFaceRegistry;
 use raikiri_traits::{
     ConsumerPropertyEvent, ConsumerPropertyObserver, ConsumerPropertyValue, IntrinsicBox,
-    LayoutConfig, PageBox, PageDefaults, PolicyViolation, RenderError, RenderWarning,
+    LayoutConfig, NetworkError, PageBox, PageDefaults, PolicyViolation, RenderError, RenderWarning,
     ReplacedResolver, ResolveDisposition, ResolvedIntrinsic, ResolverError, ResolverRequest,
     ResourceKind, ResourcePolicy, WarningKind,
 };
@@ -116,6 +116,26 @@ impl FallbackRecordingResolver<'_> {
         .resources
     }
 
+    /// Report that policy refused `url` with `violation`, and resolve it to
+    /// the fallback of a refused resource.
+    fn policy_fallback(&self, url: &url::Url, violation: PolicyViolation) -> ResolvedIntrinsic {
+        self.report(
+            url,
+            RenderWarning::new(
+                WarningKind::PolicyWarning {
+                    violation: sanitize_policy_violation(violation),
+                },
+                "replaced resource URL denied by policy".to_owned(),
+            ),
+        );
+        ResolvedIntrinsic::new(
+            IntrinsicBox::default(),
+            ResolveDisposition::Fallback {
+                reason: "resource policy denied the replaced resource".to_owned(),
+            },
+        )
+    }
+
     /// Report `warning` and note it among the outcomes of resolving `url`.
     fn report(&self, url: &url::Url, warning: RenderWarning) {
         self.outcomes
@@ -141,27 +161,20 @@ impl ReplacedResolver for FallbackRecordingResolver<'_> {
                     violation_type,
                     "replaced resource URL denied by policy".to_owned(),
                 );
-                self.report(
-                    &url,
-                    RenderWarning::new(
-                        WarningKind::PolicyWarning {
-                            violation: sanitize_policy_violation(violation),
-                        },
-                        "replaced resource URL denied by policy".to_owned(),
-                    ),
-                );
-                Ok(ResolvedIntrinsic::new(
-                    IntrinsicBox::default(),
-                    ResolveDisposition::Fallback {
-                        reason: "resource policy denied the replaced resource".to_owned(),
-                    },
-                ))
+                self.policy_fallback(&url, violation)
             } else {
-                self.inner.resolve(request)
+                // The resolver fetches under the policy, so a redirect hop
+                // it denies ends in a fallback like a denied URL does.
+                match self.inner.resolve(request.with_policy(policy)) {
+                    Err(ResolverError::Network(NetworkError::PolicyViolation(violation))) => {
+                        self.policy_fallback(&url, *violation)
+                    }
+                    resolved => resolved?,
+                }
             }
         } else {
-            self.inner.resolve(request)
-        }?;
+            self.inner.resolve(request)?
+        };
         if matches!(&resolved.disposition, ResolveDisposition::Ok)
             && let (Some(source), Some(limit)) = (
                 self.image_pixel_source,

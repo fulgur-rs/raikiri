@@ -13,8 +13,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use raikiri_svg::{SvgDocument, SvgRootStyle, SvgViewport};
 use raikiri_traits::vector::VectorImage;
 use raikiri_traits::{
-    DecodedImage, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkProvider, Request,
-    ResolverError, policy::ResourceKind,
+    DecodedImage, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
+    NetworkProvider, PolicyViolation, Request, ResolverError, ResourcePolicy, ViolationType,
+    fetch_with_policy, policy::ResourceKind,
 };
 use url::{Position, Url};
 
@@ -522,6 +523,11 @@ impl<N: NetworkProvider> ResourceLoader<N> {
     }
 
     #[cfg(test)]
+    pub(crate) fn network(&self) -> &N {
+        &self.network
+    }
+
+    #[cfg(test)]
     pub(crate) fn cached(&self, url: &Url) -> Option<Arc<DecodedImage>> {
         self.cached_source(url)?.cached_raster()
     }
@@ -590,15 +596,38 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn load_source(&self, url: &Url) -> Result<Arc<ImageSource>, ResolverError> {
-        self.load_source_with(url, |bytes, is_data_url, is_svg, available| {
+        self.load_source_under(url, None)
+    }
+
+    /// Loads `url`, fetching it under `policy` when one is given.
+    ///
+    /// The policy governs the fetch this call makes; a source already cached
+    /// or being loaded for the same URL is shared as it is.
+    pub(crate) fn load_source_under(
+        &self,
+        url: &Url,
+        policy: Option<&dyn ResourcePolicy>,
+    ) -> Result<Arc<ImageSource>, ResolverError> {
+        self.load_source_with_policy(url, policy, |bytes, is_data_url, is_svg, available| {
             self.build_source(bytes, is_data_url, is_svg, available)
         })
     }
 
+    #[cfg(test)]
     fn load_source_with(
         &self,
         url: &Url,
+        build: impl FnOnce(Vec<u8>, bool, bool, u64) -> Result<Arc<ImageSource>, ResolverError>,
+    ) -> Result<Arc<ImageSource>, ResolverError> {
+        self.load_source_with_policy(url, None, build)
+    }
+
+    fn load_source_with_policy(
+        &self,
+        url: &Url,
+        policy: Option<&dyn ResourcePolicy>,
         build: impl FnOnce(Vec<u8>, bool, bool, u64) -> Result<Arc<ImageSource>, ResolverError>,
     ) -> Result<Arc<ImageSource>, ResolverError> {
         let mut admission = match self.admit(url)? {
@@ -607,7 +636,7 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         };
         // Keep the permit until decode and publication finish, bounding the
         // number of fetched buffers waiting for the serialized decoder.
-        let (bytes, is_data_url, is_svg, final_url_shareable) = self.fetch_bytes(url)?;
+        let (bytes, is_data_url, is_svg, final_url_shareable) = self.fetch_bytes(url, policy)?;
         let encoded_svg_bytes = if is_svg { bytes.len() as u64 } else { 0 };
         let mut budget = self.budget.lock().map_err(|_| cache_limit_error())?;
         // Preserve early rejection before expensive SVG validation. Publication
@@ -664,12 +693,28 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         Ok(source)
     }
 
-    fn fetch_bytes(&self, url: &Url) -> Result<(Vec<u8>, bool, bool, bool), ResolverError> {
+    fn fetch_bytes(
+        &self,
+        url: &Url,
+        policy: Option<&dyn ResourcePolicy>,
+    ) -> Result<(Vec<u8>, bool, bool, bool), ResolverError> {
         let result = if url.scheme() == "data" {
+            if let Some(policy) = policy
+                && !policy.is_scheme_allowed("data", ResourceKind::Image)
+            {
+                return Err(ResolverError::Network(NetworkError::PolicyViolation(
+                    Box::new(PolicyViolation::new(
+                        ResourceKind::Image,
+                        url.clone(),
+                        ViolationType::SchemeNotAllowed,
+                        "resource URL scheme is denied by policy".to_owned(),
+                    )),
+                )));
+            }
             let is_svg = data_url_media_type(url.as_str()).is_some_and(is_svg_media_type);
             (decode_data_url(url.as_str())?, true, is_svg, false)
         } else {
-            let fetched = self.fetch(url)?;
+            let fetched = self.fetch(url, policy)?;
             if fetched.bytes.len() > MAX_SVG_BYTES {
                 return Err(ResolverError::Decode(
                     "image input exceeds byte limit".to_owned(),
@@ -719,10 +764,17 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         Ok(Arc::new(source))
     }
 
-    fn fetch(&self, url: &Url) -> Result<FetchedResource, ResolverError> {
-        self.network
-            .fetch(Request::new(url.clone(), ResourceKind::Image))
-            .map_err(ResolverError::Network)
+    fn fetch(
+        &self,
+        url: &Url,
+        policy: Option<&dyn ResourcePolicy>,
+    ) -> Result<FetchedResource, ResolverError> {
+        let request = Request::new(url.clone(), ResourceKind::Image);
+        match policy {
+            Some(policy) => fetch_with_policy(&self.network, request, policy),
+            None => self.network.fetch(request),
+        }
+        .map_err(ResolverError::Network)
     }
 }
 

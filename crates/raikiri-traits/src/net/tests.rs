@@ -383,3 +383,235 @@ fn fetch_does_not_request_a_target_it_refuses() {
         assert_eq!(provider.seen.lock().unwrap().len(), 1, "{location}");
     }
 }
+
+/// A policy that allows the hosts in `hosts`, at most `hops` redirects, and
+/// the MIME types in `mimes`, with an optional byte limit.
+pub(crate) struct TestPolicy {
+    hosts: Vec<&'static str>,
+    hops: u32,
+    redirects: bool,
+    bytes: Option<u64>,
+    mimes: Vec<String>,
+}
+
+impl TestPolicy {
+    pub(crate) fn new(hosts: Vec<&'static str>) -> Self {
+        Self {
+            hosts,
+            hops: 5,
+            redirects: true,
+            bytes: None,
+            mimes: Vec::new(),
+        }
+    }
+}
+
+impl ResourcePolicy for TestPolicy {
+    fn is_scheme_allowed(&self, scheme: &str, _kind: ResourceKind) -> bool {
+        scheme == "https"
+    }
+    fn is_host_allowed(&self, host: &str, _kind: ResourceKind) -> bool {
+        self.hosts.contains(&host)
+    }
+    fn allow_redirect(&self, _from: &Url, _to: &Url, _hop: u32) -> bool {
+        self.redirects
+    }
+    fn max_redirect_hops(&self, _kind: ResourceKind) -> u32 {
+        self.hops
+    }
+    fn max_fetch_bytes(&self, _kind: ResourceKind) -> Option<u64> {
+        self.bytes
+    }
+    fn max_decoded_bytes(&self, _kind: ResourceKind) -> Option<u64> {
+        None
+    }
+    fn fetch_timeout(&self, _kind: ResourceKind) -> std::time::Duration {
+        std::time::Duration::from_secs(1)
+    }
+    fn decode_timeout(&self, _kind: ResourceKind) -> std::time::Duration {
+        std::time::Duration::from_secs(1)
+    }
+    fn allowed_mime_types(&self, _kind: ResourceKind) -> Vec<String> {
+        self.mimes.clone()
+    }
+    fn max_import_depth(&self) -> u32 {
+        4
+    }
+    fn max_svg_recursion_depth(&self) -> u32 {
+        4
+    }
+}
+
+fn image_request(url: &str) -> Request {
+    Request::new(Url::parse(url).unwrap(), ResourceKind::Image)
+}
+
+/// The violation type and URL of a policy refusal.
+fn violation(error: NetworkError) -> (String, String) {
+    match error {
+        NetworkError::PolicyViolation(violation) => (
+            violation.violation_type.to_string(),
+            violation.url.to_string(),
+        ),
+        other => panic!("not a policy violation: {other}"),
+    }
+}
+
+#[test]
+fn fetch_with_policy_follows_the_redirects_the_policy_allows() {
+    let provider = RedirectChain::new(vec![
+        ("https://example.test/b", 302),
+        ("https://cdn.test/c", 302),
+    ]);
+    let policy = TestPolicy::new(vec!["example.test", "cdn.test"]);
+    let fetched =
+        fetch_with_policy(&provider, image_request("https://example.test/a"), &policy).unwrap();
+    assert_eq!(fetched.final_url.as_str(), "https://cdn.test/c");
+    assert_eq!(provider.seen.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn fetch_with_policy_requests_no_url_the_policy_refuses() {
+    let mut no_redirects = TestPolicy::new(vec!["example.test", "cdn.test"]);
+    no_redirects.redirects = false;
+    let mut no_hops = TestPolicy::new(vec!["example.test", "cdn.test"]);
+    no_hops.hops = 0;
+    let cases = [
+        (
+            "https://example.test/a",
+            "https://attacker.test/x",
+            302,
+            TestPolicy::new(vec!["example.test"]),
+            ("host not allowed", "https://attacker.test/x"),
+            1,
+        ),
+        (
+            "https://example.test/a",
+            "ftp://example.test/x",
+            302,
+            TestPolicy::new(vec!["example.test"]),
+            ("scheme not allowed", "ftp://example.test/x"),
+            1,
+        ),
+        (
+            "https://example.test/a",
+            "https://cdn.test/x",
+            302,
+            no_redirects,
+            ("redirect denied", "https://cdn.test/x"),
+            1,
+        ),
+        (
+            "https://example.test/a",
+            "https://cdn.test/x",
+            302,
+            no_hops,
+            ("redirect denied", "https://cdn.test/x"),
+            1,
+        ),
+        (
+            "https://example.test/a",
+            "http://cdn.test/x",
+            302,
+            TestPolicy::new(vec!["example.test", "cdn.test"]),
+            ("redirect denied", "http://cdn.test/x"),
+            1,
+        ),
+        (
+            "https://attacker.test/a",
+            "https://cdn.test/x",
+            302,
+            TestPolicy::new(vec!["example.test"]),
+            ("host not allowed", "https://attacker.test/a"),
+            0,
+        ),
+    ];
+    for (start, location, status, policy, expected, requests) in cases {
+        let provider = RedirectChain::new(vec![(location, status)]);
+        let error = fetch_with_policy(&provider, image_request(start), &policy).unwrap_err();
+        assert_eq!(
+            violation(error),
+            (expected.0.to_owned(), expected.1.to_owned()),
+            "{location}"
+        );
+        assert_eq!(provider.seen.lock().unwrap().len(), requests, "{location}");
+    }
+}
+
+#[test]
+fn fetch_with_policy_checks_the_size_and_type_of_the_response() {
+    let provider = RedirectChain::new(Vec::new());
+    let mut small = TestPolicy::new(vec!["example.test"]);
+    small.bytes = Some(3);
+    assert_eq!(
+        violation(
+            fetch_with_policy(&provider, image_request("https://example.test/a"), &small)
+                .unwrap_err()
+        ),
+        (
+            "fetch too large (limit=3, actual=4)".to_owned(),
+            "https://example.test/a".to_owned()
+        )
+    );
+    let mut png_only = TestPolicy::new(vec!["example.test"]);
+    png_only.mimes = vec!["image/png".to_owned()];
+    assert_eq!(
+        violation(
+            fetch_with_policy(
+                &provider,
+                image_request("https://example.test/a"),
+                &png_only
+            )
+            .unwrap_err()
+        ),
+        (
+            "MIME type not allowed: <missing>".to_owned(),
+            "https://example.test/a".to_owned()
+        )
+    );
+    struct Typed(&'static str);
+    impl NetworkProvider for Typed {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            Ok(FetchOutcome::Body(
+                FetchedResource::new(Bytes::from_static(b"done"), request.url)
+                    .content_type(Some(self.0.to_owned())),
+            ))
+        }
+    }
+    let error = fetch_with_policy(
+        &Typed("text/html; charset=utf-8"),
+        image_request("https://example.test/a"),
+        &png_only,
+    )
+    .unwrap_err();
+    assert_eq!(violation(error).0, "MIME type not allowed: text/html");
+    assert!(
+        fetch_with_policy(
+            &Typed("IMAGE/PNG"),
+            image_request("https://example.test/a"),
+            &png_only
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_test_policy_answers_the_questions_no_fetch_asks() {
+    let policy = TestPolicy::new(Vec::new());
+    assert_eq!(
+        (
+            policy.max_decoded_bytes(ResourceKind::Image),
+            policy.fetch_timeout(ResourceKind::Image),
+            policy.decode_timeout(ResourceKind::Image),
+            policy.max_import_depth(),
+            policy.max_svg_recursion_depth(),
+        ),
+        (
+            None,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            4,
+            4
+        )
+    );
+}
