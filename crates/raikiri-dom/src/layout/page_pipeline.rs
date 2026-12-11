@@ -1762,6 +1762,7 @@ fn prepare_page_root(
     {
         state.multicol_groups.clear();
         state.multicol_rows.clear();
+        state.vertical_column_gaps.clear();
     }
 
     let (icb, available_space, content_width, content_height, body_id) = document

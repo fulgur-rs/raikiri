@@ -2353,12 +2353,13 @@ impl SpecifiedValues {
             || (generates_box
                 && (matches!(self.column_count, ColumnCountValue::Count(count) if count > 0)
                     || matches!(column_width, crate::resolve::ComputedColumnWidth::Px(width) if width > 0.0)));
-        // Table boxes and multicol flows place their children on horizontal
-        // axes. A flex or grid container lays them out on the axes of its own
-        // writing mode. A boxless element's children are placed in its parent's
-        // box instead.
+        // Table boxes and horizontal multicol flows place their children on
+        // horizontal axes. A vertical multicol flow places them in columns
+        // across its own block axis, and a flex or grid container lays them
+        // out on the axes of its own writing mode. A boxless element's
+        // children are placed in its parent's box instead.
         let horizontal_children = if generates_box {
-            multicol_flow || is_table_box(display)
+            (multicol_flow && !self.writing_mode.is_vertical()) || is_table_box(display)
         } else {
             self.parent_horizontal_children
         };

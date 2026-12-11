@@ -97,26 +97,35 @@ impl PositionedLineGeometry {
         let mut columns = HashMap::<usize, OffsetRanges>::new();
         let unfragmented = node.ifc_multicol_fragments().is_none();
         if let Some(fragments) = node.ifc_multicol_fragments() {
-            let origin_recorded = node
-                .ifc
-                .as_ref()
-                .is_some_and(|root| root.multicol_fragment_origins_recorded);
+            let (origin_recorded, physical) = node.ifc.as_ref().map_or((false, false), |root| {
+                (
+                    root.multicol_fragment_origins_recorded,
+                    root.multicol_fragment_physical_offsets,
+                )
+            });
             for fragment in fragments {
                 let Some(first) = lines.get(fragment.line_start) else {
                     continue;
                 };
                 let range = fragment.line_start..fragment.line_end.min(lines.len());
-                all.insert(
-                    range.clone(),
-                    (fragment.x, fragment.y - first.block_offset()),
-                );
-                columns.entry(fragment.fragmentainer).or_default().insert(
-                    range,
+                // A vertical multicol container records how far the lines of
+                // each range move, in every view.
+                let (whole, column) = if physical {
+                    ((fragment.x, fragment.y), (fragment.x, fragment.y))
+                } else {
                     (
-                        0.0,
-                        if origin_recorded { 0.0 } else { fragment.y } - first.block_offset(),
-                    ),
-                );
+                        (fragment.x, fragment.y - first.block_offset()),
+                        (
+                            0.0,
+                            if origin_recorded { 0.0 } else { fragment.y } - first.block_offset(),
+                        ),
+                    )
+                };
+                all.insert(range.clone(), whole);
+                columns
+                    .entry(fragment.fragmentainer)
+                    .or_default()
+                    .insert(range, column);
             }
         } else {
             all.insert(0..lines.len(), (0.0, 0.0));

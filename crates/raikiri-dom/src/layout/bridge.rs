@@ -91,17 +91,19 @@ pub(crate) fn uses_vertical_axes(cascade: &CascadeResult, idx: usize) -> bool {
 }
 
 /// The vertical `inline-size` / `block-size` mapping of `idx`, when the box
-/// lays out vertical lines on its own axes ([`lays_out_vertically`]). Other
-/// boxes keep the horizontal mapping in [`ComputedValues::width`] /
-/// [`ComputedValues::height`].
+/// lays out vertical lines on its own axes ([`lays_out_vertically`]) or is a
+/// vertical box of a multicol flow, which columns place across its block
+/// axis. Other boxes keep the horizontal mapping in
+/// [`ComputedValues::width`] / [`ComputedValues::height`].
 pub(crate) fn vertical_logical_size(
     cascade: &CascadeResult,
     idx: usize,
 ) -> Option<&raikiri_style::VerticalLogicalSize> {
-    cascade.computed[idx]
-        .vertical_logical_size
-        .as_ref()
-        .filter(|_| lays_out_vertically(cascade, idx))
+    let values = &cascade.computed[idx];
+    values.vertical_logical_size.as_ref().filter(|_| {
+        lays_out_vertically(cascade, idx)
+            || (values.multicol_flow && values.cssom_writing_mode.is_vertical())
+    })
 }
 
 /// The computed values of `idx` with [`vertical_logical_size`] applied.

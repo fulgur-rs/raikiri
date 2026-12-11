@@ -10,6 +10,7 @@ mod paged_spanning;
 mod paragraph_group;
 pub(super) mod paragraph_spanners;
 pub(super) mod spanning;
+mod vertical;
 
 pub(crate) use column_line_boxes::record_out_of_flow_boxes_on_column_lines;
 
@@ -251,6 +252,32 @@ fn with_keyword_width(
     inputs
 }
 
+/// The layout of a vertical multicol container whose content is its own
+/// paragraph, in columns; `None` for any other box.
+pub(crate) fn vertical_own_paragraph(
+    tree: &mut LayoutSession<'_>,
+    node_id: NodeId,
+    inputs: LayoutInput,
+) -> Option<LayoutOutput> {
+    let index = usize::from(node_id);
+    // Past the record limit, the ordinary layout takes the container.
+    let style = tree.nodes[index]
+        .multicol
+        .filter(|_| !tree.fragment_tree.limit_exceeded)?;
+    clear_vertical_gaps(tree, index, inputs);
+    let children = vertical::supported(tree, index)?;
+    let inputs = with_keyword_width(tree, node_id, inputs);
+    vertical::layout(tree, node_id, inputs, style, &children)
+}
+
+/// Forget the column gaps of the last vertical layout of `index` before a
+/// layout, which records them again only when it places the columns.
+fn clear_vertical_gaps(tree: &mut LayoutSession<'_>, index: usize, inputs: LayoutInput) {
+    if inputs.run_mode == RunMode::PerformLayout {
+        tree.nodes[index].vertical_column_gaps.clear();
+    }
+}
+
 /// Dispatch a multicolumn container through the nested fragmentation seam.
 ///
 /// Taffy still resolves the ordinary box and intrinsic sizes, while this
@@ -272,6 +299,13 @@ pub(crate) fn compute_multicol_layout(
         return crate::layout::dispatch::block_layout(tree, node_id, inputs, block_ctx);
     };
     let inputs = with_keyword_width(tree, node_id, inputs);
+    clear_vertical_gaps(tree, index, inputs);
+    // A vertical container divides its physical height into columns.
+    if let Some(children) = vertical::supported(tree, index)
+        && let Some(output) = vertical::layout(tree, node_id, inputs, style, &children)
+    {
+        return output;
+    }
     // The height of an auto-height container is that of its balanced
     // columns, which a flex line or a grid row measures it by. Only a layout
     // balances them, so a measure of that height lays the columns out. The

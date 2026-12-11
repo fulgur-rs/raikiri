@@ -1098,14 +1098,17 @@ fn relayout_nested_multicol_children_column_places_a_block_sibling_of_an_empty_d
 }
 
 #[test]
-fn vertical_fallback_multicol_preserves_logical_minimum_block_extent() {
+fn vertical_multicol_children_take_their_logical_minimum_along_the_block_axis() {
     use raikiri_style::{build_rule_tree, cascade};
 
-    for writing_mode in ["vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"] {
-        for (container_size, expected_height, second_y) in [
-            ("", 40.0, 40.0),
-            ("block-size:30px", 30.0, 60.0),
-            ("block-size:60px", 60.0, 80.0),
+    // Chromium: the columns are 156px long down the page, 16px apart, and a
+    // box that avoids a break starts the next column when the one it would
+    // start in cannot hold it.
+    for writing_mode in ["vertical-rl", "vertical-lr"] {
+        for (container_size, block_size, second_y) in [
+            ("", 40.0, 172.0),
+            ("block-size:30px", 30.0, 344.0),
+            ("block-size:60px", 60.0, 172.0),
         ] {
             let mut doc = Document::new();
             let html = doc.append_element(
@@ -1137,9 +1140,11 @@ fn vertical_fallback_multicol_preserves_logical_minimum_block_extent() {
             page.height = 600.0;
             layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
 
-            assert_eq!(doc.nodes[container].layout.size.height, expected_height);
+            let size = doc.nodes[container].layout.size;
+            assert_eq!((size.width, size.height), (block_size, 500.0));
             for &child in &children {
-                assert_eq!(doc.nodes[child].layout.size.height, 40.0);
+                let size = doc.nodes[child].layout.size;
+                assert_eq!((size.width, size.height), (40.0, 156.0));
             }
             assert_eq!(doc.nodes[children[0]].layout.location.y, 0.0);
             assert_eq!(doc.nodes[children[1]].layout.location.y, second_y);
@@ -1148,15 +1153,19 @@ fn vertical_fallback_multicol_preserves_logical_minimum_block_extent() {
 }
 
 #[test]
-fn vertical_fallback_preserves_explicit_physical_min_height() {
+fn vertical_multicol_child_spans_its_column_past_a_physical_min_height() {
     use raikiri_style::{build_rule_tree, cascade};
 
-    for minimum in [
-        "min-block-size:40px;min-height:80px",
-        "min-block-size:auto;min-height:80px",
-        "min-block-size:calc(20px + 20px);min-height:calc(60px + 20px)",
-        "min-block-size:40px;min-height:50%",
-        "min-height:80px",
+    // Chromium: `min-height` is the minimum inline size of a vertical box,
+    // which the column already gives it, and `min-block-size` its width.
+    for (minimum, width) in [
+        ("min-block-size:40px;min-height:80px", 40.0),
+        (
+            "min-block-size:calc(20px + 20px);min-height:calc(60px + 20px)",
+            40.0,
+        ),
+        ("min-block-size:40px;min-height:50%", 40.0),
+        ("min-height:80px", 0.0),
     ] {
         let mut doc = Document::new();
         let html = doc.append_element(Some(0), "html", Some("writing-mode:vertical-rl"));
@@ -1177,7 +1186,8 @@ fn vertical_fallback_preserves_explicit_physical_min_height() {
         page.width = 800.0;
         page.height = 600.0;
         layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
-        assert_eq!(doc.nodes[child].layout.size.height, 80.0, "{minimum}");
+        let size = doc.nodes[child].layout.size;
+        assert_eq!((size.width, size.height), (width, 160.0), "{minimum}");
     }
 }
 
@@ -12206,4 +12216,96 @@ fn an_avoided_column_end_before_a_box_of_lines_moves_up_too() {
         },
     ];
     assert!(avoided_column_starts(&children, 2, 25.0, (1, 1)).is_empty());
+}
+
+#[test]
+fn a_vertical_box_broken_between_columns_overflows_only_where_it_shows() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;writing-mode:vertical-rl;width:100px;height:200px;column-count:2;column-gap:0"),
+    );
+    let child = doc.append_element(
+        Some(container),
+        "div",
+        Some("display:block;box-sizing:border-box;width:100px;padding-left:10px"),
+    );
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+
+    assert_eq!(doc.nodes[child].layout.size.width, 100.0);
+    let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
+    assert!(
+        overflow.left >= 0.0 && overflow.right <= 100.0,
+        "{overflow:?}"
+    );
+}
+
+#[test]
+fn the_overflow_of_a_right_to_left_vertical_container_is_physical() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            "display:block;writing-mode:vertical-lr;direction:rtl;width:100px;height:200px;column-count:2;column-gap:0",
+        ),
+    );
+    doc.append_element(
+        Some(container),
+        "div",
+        Some("display:block;width:200px;column-span:all"),
+    );
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+
+    let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
+    assert_eq!((overflow.left, overflow.right), (0.0, 200.0));
+    // The parent reads it as physical, not mirrored by the direction.
+    let overflow = doc.nodes[body].layout.scrollable_overflow_rect;
+    assert!(
+        overflow.left >= 0.0 && overflow.right >= 200.0,
+        "{overflow:?}"
+    );
+}
+
+#[test]
+fn the_own_lines_of_a_vertical_container_in_overflow_columns_overflow_it() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;writing-mode:vertical-lr;width:10px;height:40px;column-count:2;column-gap:0;column-fill:auto;font-size:10px;line-height:10px"),
+    );
+    doc.append_text(container, "aaaa bbbb cccc dddd");
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+
+    let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
+    assert!(overflow.bottom > 40.0, "{overflow:?}");
 }

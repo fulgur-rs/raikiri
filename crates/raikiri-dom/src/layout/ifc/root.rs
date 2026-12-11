@@ -114,6 +114,10 @@ pub(crate) struct IfcRoot {
     pub(crate) columns_last_baseline: Option<Option<f32>>,
     /// Raw root fragments already own the physical origin of each line range.
     pub(crate) multicol_fragment_origins_recorded: bool,
+    /// Each of `multicol_fragments` holds in `x` and `y` the physical offset
+    /// its lines are drawn at from where the box lays them out, as a vertical
+    /// multicol container records them.
+    pub(crate) multicol_fragment_physical_offsets: bool,
     /// For each piece of the root's box broken between its lines at the
     /// column ends, in order, how far it runs down its column and how far its
     /// box begins above that: the pieces stitched together make the whole box
@@ -555,6 +559,7 @@ impl IfcRoot {
             multicol_fragments: None,
             columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
+            multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: meta.ellipsis,
             nowrap: meta.nowrap,
@@ -669,6 +674,7 @@ impl IfcRoot {
             multicol_fragments: None,
             columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
+            multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: self.ellipsis,
             nowrap: self.nowrap,

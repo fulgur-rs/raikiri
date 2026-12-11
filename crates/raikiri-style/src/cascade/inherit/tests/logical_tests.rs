@@ -348,26 +348,22 @@ fn nested_margins(ancestors: &[&str]) -> Sides<ComputedLengthPercentageOrAuto> {
 
 #[test]
 fn children_placed_on_horizontal_axes_keep_the_horizontal_mapping() {
-    // Table and multicol containers place their children on horizontal axes
-    // in every writing mode, and so does a block inside a multicol container.
+    // Table containers place their children on horizontal axes in every
+    // writing mode.
+    assert_eq!(
+        nested_margins(&["writing-mode: vertical-rl; display: table-cell"]),
+        sides(2.0, 3.0, 4.0, 1.0)
+    );
+    // Flex, grid and multicol containers lay their items out on the axes of
+    // their own writing mode, as a block container does, and so does a block
+    // inside a vertical multicol container.
     for ancestors in [
-        &["writing-mode: vertical-rl; display: table-cell"][..],
+        &["writing-mode: vertical-rl; display: block"][..],
         &["writing-mode: vertical-rl; column-count: 2"],
         &[
             "writing-mode: vertical-rl; column-width: 10px",
             "display: block",
         ],
-    ] {
-        assert_eq!(
-            nested_margins(ancestors),
-            sides(2.0, 3.0, 4.0, 1.0),
-            "{ancestors:?}"
-        );
-    }
-    // Flex and grid containers lay their items out on the axes of their own
-    // writing mode, as a block container does.
-    for ancestors in [
-        &["writing-mode: vertical-rl; display: block"][..],
         &["writing-mode: vertical-rl; display: flex"],
         &["writing-mode: vertical-rl; display: flex; flex-direction: column"],
         &["writing-mode: vertical-rl; display: grid"],
