@@ -58,8 +58,17 @@ jobs:
               - '!.beads/**'
               - '!*.md'
 
-  ci:
-    name: fmt + test + clippy
+  # The checks behind the required status "fmt + test + clippy" run as two
+  # jobs in parallel, `test` and `lint`, each with its own 20-minute limit and
+  # its own rust-cache entry (the default key includes the job id). Run one
+  # after the other in one job they took 15-17 minutes with a warm cache, and
+  # a Cargo.lock change (which makes rust-cache rebuild every dependency)
+  # pushed them past 20 minutes. A job cancelled by its time limit does not
+  # save its cache, so every later run started cold again and timed out too.
+  # The `ci` job below keeps the required check's name and fails unless both
+  # jobs passed or were skipped.
+  test:
+    name: test
     needs: changes
     if: needs.changes.outputs.relevant == 'true' && (github.event.pull_request.stack == null || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
     runs-on: ubuntu-latest
@@ -111,8 +120,61 @@ jobs:
           # The cache key does not cover `[profile]` changes in Cargo.toml.
           # On a full key match rust-cache skips saving, so a stale cache
           # built under the old profile would be restored forever. Bump this
-          # prefix (in both jobs) whenever a profile change alters how
+          # prefix (in every job) whenever a profile change alters how
           # dependencies are built.
+          prefix-key: v1-rust
+
+      - name: Test (workspace, locked)
+        # Cover library, integration, doctest, and binary unit tests, including
+        # validate_expectations_bin.rs (end-to-end via assert_cmd, landed in yps)
+        # and every crate's doctests. Add raikiri-vrt image-compare integration
+        # after the m1.10 reference harness; consider opting in with #[ignore]
+        # or a feature flag so default CI skips it and it runs on demand.
+        # --locked rejects Cargo.lock drift.
+        run: cargo test --workspace --locked
+
+      # raikiri-net's `http-ureq` feature (UreqHttpProvider) is off by default;
+      # no workspace crate enables it. The workspace test step above (and the
+      # workspace clippy/doc steps of the `lint` job) therefore never compile
+      # it. Enable it explicitly in separate commands matching scripts/gate.sh.
+      - name: Test (raikiri-net, http-ureq feature)
+        run: cargo test -p raikiri-net --features http-ureq --locked
+
+  lint:
+    name: fmt + clippy + rustdoc
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true' && (github.event.pull_request.stack == null || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space on the runner when it is short
+        # Same step as in the `test` job.
+        run: |
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          echo "available on /: ${avail_gb} GB"
+          if [ "$avail_gb" -lt 50 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+            df -h /
+          fi
+
+      - name: Setup Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Install system dependencies
+        # Same step as in the `test` job.
+        run: |
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          # Bound package acquisition and fail on incomplete index updates.
+          sudo timeout --kill-after=10s 180s apt-get "${apt_options[@]}" --error-on=any update
+          sudo timeout --kill-after=10s 180s apt-get "${apt_options[@]}" install -y libfontconfig1-dev pkg-config
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Keep in sync with the `test` job's prefix-key.
           prefix-key: v1-rust
 
       - name: Format check
@@ -131,15 +193,6 @@ jobs:
         # of remaining Taffy name uses may only go down.
         run: scripts/taffy-boundary-lint.sh
 
-      - name: Test (workspace, locked)
-        # Cover library, integration, doctest, and binary unit tests, including
-        # validate_expectations_bin.rs (end-to-end via assert_cmd, landed in yps)
-        # and every crate's doctests. Add raikiri-vrt image-compare integration
-        # after the m1.10 reference harness; consider opting in with #[ignore]
-        # or a feature flag so default CI skips it and it runs on demand.
-        # --locked rejects Cargo.lock drift.
-        run: cargo test --workspace --locked
-
       - name: Clippy (all targets, deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -147,8 +200,7 @@ jobs:
         # Same command as scripts/gate.sh. Without this in CI, an
         # ambiguous intra-doc link (`crate::parse` resolves to both a function
         # and a module) reached main despite green CI and broke every branch's
-        # gate. Keep the job name because it may be a required status check;
-        # add the check as a step instead.
+        # gate.
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace --document-private-items --locked
@@ -162,13 +214,7 @@ jobs:
         # docs/public-api.md is not empty.
         run: scripts/public-api-lint.sh
 
-      # raikiri-net's `http-ureq` feature (UreqHttpProvider) is off by default;
-      # no workspace crate enables it. The workspace test/clippy/doc steps
-      # above therefore never compile it. Enable it explicitly in separate
-      # commands matching scripts/gate.sh.
-      - name: Test (raikiri-net, http-ureq feature)
-        run: cargo test -p raikiri-net --features http-ureq --locked
-
+      # The http-ureq feature is off by default (see the `test` job).
       - name: Clippy (raikiri-net, http-ureq feature, deny warnings)
         run: cargo clippy -p raikiri-net --features http-ureq --all-targets --locked -- -D warnings
 
@@ -176,6 +222,30 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps -p raikiri-net --features http-ureq --document-private-items --locked
+
+  ci:
+    # Keep this name: it is the required status check.
+    name: fmt + test + clippy
+    needs: [changes, test, lint]
+    # Run even when a needed job failed or was skipped, so that a failure
+    # shows here instead of skipping this job (a skipped required check
+    # counts as passed). `test` and `lint` are skipped together with the
+    # rest of CI for doc-only changes and for the middle PRs of a stack.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the test and lint jobs to pass or be skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes, test, lint: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
 
   # Reports the breaking changes a pull request makes to the published API.
   # Report only while the crates are at 0.0.x (see docs/public-api.md): the
@@ -202,7 +272,7 @@ jobs:
           fetch-depth: 0
 
       - name: Free disk space on the runner when it is short
-        # Same step as in the `ci` job.
+        # Same step as in the `test` job.
         run: |
           avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
           echo "available on /: ${avail_gb} GB"
@@ -224,7 +294,7 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
-          # Keep in sync with the `ci` job's prefix-key.
+          # Keep in sync with the `test` job's prefix-key.
           prefix-key: v1-rust
 
       - name: Install cargo-semver-checks
@@ -282,7 +352,7 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
-          # Keep in sync with the `ci` job's prefix-key.
+          # Keep in sync with the `test` job's prefix-key.
           prefix-key: v1-rust
 
       - name: Package every publishable crate (dry run)
@@ -302,7 +372,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Free disk space on the runner when it is short
-        # Same step as in the `ci` job.
+        # Same step as in the `test` job.
         run: |
           avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
           echo "available on /: ${avail_gb} GB"
@@ -324,7 +394,7 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
-          # Keep in sync with the `ci` job's prefix-key.
+          # Keep in sync with the `test` job's prefix-key.
           prefix-key: v1-rust
 
       - name: Install cargo-llvm-cov
