@@ -322,8 +322,15 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
             };
             // A pseudo-element that table fixup wrapped in an anonymous cell
             // is laid out in that cell.
+            // On vertical lines the box passes no percentage basis on to the
+            // pseudo-element, which stays an inline box where it needs one.
             if objects.cell_by_content.contains_key(&content)
                 || !crate::generated_content::is_generated_atomic(cascade, owner, pseudo)
+                || (node.used_writing_mode.is_vertical()
+                    && cascade
+                        .pseudo
+                        .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
+                        .is_some_and(|cv| crate::generated_content::box_follows_basis(cv)))
             {
                 continue;
             }

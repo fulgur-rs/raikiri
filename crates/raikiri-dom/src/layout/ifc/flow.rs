@@ -147,15 +147,18 @@ pub(crate) fn resolve_indent(indent: ComputedTextIndent, width: f32) -> f32 {
 /// Min- and max-content widths of a paragraph without boxes.
 #[cfg(test)]
 pub(crate) fn intrinsic_widths(root: &IfcRoot, cx: &mut LayoutContext) -> (f32, f32) {
-    intrinsic_widths_with(root, cx, &AtomicIntrinsics::EMPTY)
+    intrinsic_widths_with(root, cx, &AtomicIntrinsics::EMPTY, None)
 }
 
 /// Min- and max-content widths of the paragraph with the intrinsic widths of
-/// its boxes.
+/// its boxes. `item_basis` is what the percentage padding of a box filling
+/// a layout-only root resolves against (see
+/// [`super::generated_blocks::GeneratedBlock::edge_basis`]).
 pub(crate) fn intrinsic_widths_with(
     root: &IfcRoot,
     cx: &mut LayoutContext,
     boxes: &AtomicIntrinsics,
+    item_basis: Option<f32>,
 ) -> (f32, f32) {
     // The indent needs the width it is resolved against, which intrinsic
     // sizing does not have; its percentage counts as zero.
@@ -179,7 +182,8 @@ pub(crate) fn intrinsic_widths_with(
         let sizes = content
             .paragraph
             .intrinsic_sizes(cx, &block.intrinsic_line_options(), boxes);
-        let (block_min, block_max) = block.intrinsic_widths((sizes.min_content, sizes.max_content));
+        let (block_min, block_max) =
+            block.intrinsic_widths((sizes.min_content, sizes.max_content), item_basis);
         min = min.max(block_min);
         max = max.max(block_max);
     }

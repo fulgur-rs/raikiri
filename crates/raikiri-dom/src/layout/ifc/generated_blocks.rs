@@ -284,6 +284,15 @@ impl GeneratedBlock {
         }
     }
 
+    /// The width that the percentages of the padding of the box resolve
+    /// against, in a paragraph `width` wide: for the box that fills a
+    /// layout-only box, the inline size `item_basis` of that box's containing
+    /// block, which is the pseudo-element's own (CSS Box 4 §4.1); else the
+    /// paragraph's.
+    pub(crate) fn edge_basis(&self, item_basis: Option<f32>, width: f32) -> f32 {
+        item_basis.filter(|_| self.fills_root).unwrap_or(width)
+    }
+
     /// Padding plus border in px on each side, against `basis`.
     fn edges(&self, basis: f32) -> Sides<f32> {
         Sides {
@@ -642,9 +651,14 @@ impl GeneratedBlock {
     /// of its content, which a size-contained box does not have (CSS
     /// Containment 2 §3.1), clamped by its minimum and maximum widths; with
     /// its edges and margins. Percentages count as zero, as for
-    /// [`Self::intrinsic_width`].
-    pub(crate) fn intrinsic_widths(&self, (min, max): (f32, f32)) -> (f32, f32) {
-        let edges = self.edges(0.0);
+    /// [`Self::intrinsic_width`], unless they resolve against `item_basis`
+    /// (see [`Self::edge_basis`]).
+    pub(crate) fn intrinsic_widths(
+        &self,
+        (min, max): (f32, f32),
+        item_basis: Option<f32>,
+    ) -> (f32, f32) {
+        let edges = self.edges(self.edge_basis(item_basis, 0.0));
         let margins = self.margins(0.0);
         let outer = edges.left + edges.right + margins.left + margins.right;
         let width = |content: f32| {
@@ -994,6 +1008,9 @@ pub(crate) struct Flow<'a, 'b> {
     pub(crate) top_margin_escapes: bool,
     /// The paragraph's lines start at the right.
     pub(crate) rtl: bool,
+    /// The inline size of the containing block of the layout-only box whose
+    /// paragraph this is, when it is one (see [`GeneratedBlock::edge_basis`]).
+    pub(crate) item_basis: Option<f32>,
 }
 
 /// Measures the block size of the lines of a box with an `auto` height, in the
@@ -1010,7 +1027,7 @@ pub(crate) fn open(
     lines_height: LinesHeight<'_>,
 ) -> OpenBlock {
     let margins = block.margins(flow.width);
-    let edges = block.edges(flow.width);
+    let edges = block.edges(block.edge_basis(flow.item_basis, flow.width));
     let top_set = flow.pending.collapse_with_margin(margins.top);
     // Clearance (CSS 2.1 9.5.2) puts the top border edge below the floats
     // it clears; the margins above no longer collapse with it.
@@ -1102,7 +1119,7 @@ pub(crate) fn close(
     flow: Flow<'_, '_>,
 ) -> Option<PlacedBlock> {
     let margins = block.margins(flow.width);
-    let edges = block.edges(flow.width);
+    let edges = block.edges(block.edge_basis(flow.item_basis, flow.width));
     let first_line = flow.lines.get(open.lines_before);
     let content_top = open
         .content_top

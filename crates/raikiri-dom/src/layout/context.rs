@@ -186,6 +186,10 @@ pub(crate) struct LayoutContext {
     /// Owners whose size-only layout must also provide a first baseline.
     pub(crate) baseline_measure_owners: Vec<usize>,
     pub(crate) flex_item_percent_bases: Vec<(usize, Size<Option<f32>>)>,
+    /// The layout-only boxes of `::before` and `::after` being laid out, each
+    /// with the inline size of its containing block (see
+    /// [`crate::layout::dispatch::generated_box_edge_basis`]).
+    pub(crate) generated_box_percent_bases: Vec<(usize, f32)>,
     /// The table items of column flex containers being laid out whose flex
     /// base size has the height of their captions added to the height they
     /// state (see [`mod@crate::layout::dispatch`], its `caption_table_bases`):
