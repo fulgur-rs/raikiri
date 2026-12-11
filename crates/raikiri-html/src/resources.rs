@@ -250,8 +250,7 @@ impl<'a> RenderResources<'a> {
     /// [`raikiri_traits::ResolverRequest::policy`]: `raikiri_net::ImageResolver`
     /// then checks every redirect hop, the response size and its MIME type
     /// as above, and a refusal it reports ends in the same fallback as a
-    /// denied URL. A custom resolver that fetches is expected to do the same,
-    /// for example with [`raikiri_traits::fetch_with_policy`].
+    /// denied URL. A custom resolver that fetches is expected to do the same.
     /// `max_decoded_bytes(Image)` is checked before paint pixels are
     /// returned. The provider and any custom replaced-resource resolver
     /// remain responsible for transfer-time byte limits and fetch/decode

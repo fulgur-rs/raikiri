@@ -115,9 +115,8 @@ impl<'a> ResolverRequest<'a> {
     /// Asks the resolver to fetch this resource under `policy`.
     ///
     /// A resolver that fetches over the network should check the request
-    /// URL and every redirect hop against it, for example with
-    /// [`crate::fetch_with_policy`], rather than following redirects that
-    /// the policy has not seen.
+    /// URL and every redirect hop against it, rather than following
+    /// redirects that the policy has not seen.
     pub fn with_policy(mut self, policy: &'a dyn ResourcePolicy) -> Self {
         self.policy = Some(policy);
         self

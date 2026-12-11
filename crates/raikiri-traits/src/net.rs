@@ -89,6 +89,7 @@ pub const MAX_AUTO_REDIRECT_HOPS: u32 = 10;
 /// must then stay within `max_fetch_bytes` and, when `allowed_mime_types` is
 /// not empty, carry one of those MIME types. Every refusal is a
 /// [`NetworkError::PolicyViolation`] naming the URL that was refused.
+#[doc(hidden)]
 pub fn fetch_with_policy(
     network: &(impl NetworkProvider + ?Sized),
     request: Request,

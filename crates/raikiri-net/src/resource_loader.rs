@@ -15,7 +15,7 @@ use raikiri_svg::{SvgDocument, SvgRootStyle, SvgViewport};
 use raikiri_traits::vector::VectorImage;
 use raikiri_traits::{
     DecodedImage, FetchOutcome, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
-    NetworkProvider, Request, ResolverError, ResourcePolicy, fetch_with_policy,
+    NetworkProvider, Request, ResolverError, ResourcePolicy, net::fetch_with_policy,
     policy::ResourceKind,
 };
 use url::{Position, Url};

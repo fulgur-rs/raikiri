@@ -21,7 +21,7 @@ use crate::resource_loader::{ResourceLoader, default_object_size};
 ///
 /// When the request carries a [`raikiri_traits::ResourcePolicy`]
 /// ([`ResolverRequest::with_policy`]), the fetch goes through
-/// [`raikiri_traits::fetch_with_policy`]: the URL and every redirect hop are
+/// `fetch_with_policy`: the URL and every redirect hop are
 /// checked before they are requested, and the response's size and MIME type
 /// after; a `data:` URL meets the same scheme, host, size and MIME checks. A
 /// policy refusal is a [`ResolverError::Network`] holding a
