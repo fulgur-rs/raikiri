@@ -670,6 +670,33 @@ impl Document {
             })
             .collect()
     }
+
+    /// Like [`Self::page_paint_transforms`], but where a singular transform
+    /// would hide a node, it is placed as if that transform were absent, so
+    /// that a subtree a singular transform hides keeps the relative offsets
+    /// and transforms inside it. Each entry also says whether the node's
+    /// own transform is singular; text has none. `None` for a node out of
+    /// range.
+    #[doc(hidden)]
+    pub fn page_revealed_paint_transforms(
+        &self,
+        cascade: &CascadeResult,
+        page_index: u32,
+        nodes: impl IntoIterator<Item = NodeId>,
+    ) -> Vec<Option<(PaintTransform, bool)>> {
+        let Some(page) = self.page_projection.page(page_index) else {
+            return Vec::new();
+        };
+        let mut motion = paint_transform::PageMotion::revealing(self, cascade, page);
+        nodes
+            .into_iter()
+            .map(|node| {
+                let id = usize::try_from(node.0).ok()?;
+                self.get_node(id)?;
+                motion.revealed(id)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

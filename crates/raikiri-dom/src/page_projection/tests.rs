@@ -662,6 +662,14 @@ fn paint_space_queries_without_motion_keep_layout_geometry() {
         doc.page_paint_transforms(&cascade, 99, [NodeId(1)])
             .is_empty()
     );
+    assert_eq!(
+        doc.page_revealed_paint_transforms(&cascade, 0, [NodeId(1), NodeId(1_000_000)]),
+        [Some((PaintTransform::IDENTITY, false)), None]
+    );
+    assert!(
+        doc.page_revealed_paint_transforms(&cascade, 99, [NodeId(1)])
+            .is_empty()
+    );
     assert!(doc.page_link_paint_quads(&cascade, 99).is_empty());
 }
 

@@ -493,6 +493,8 @@ struct Space {
     /// The offsets of the boxes inside columns down to the element, which
     /// move text lines rather than the boxes (see [`super::text_runs`]).
     columns: (f32, f32),
+    /// Whether the element's own transform is singular.
+    singular: bool,
 }
 
 /// The paint spaces of the elements of one page, each found once, so that
@@ -504,6 +506,9 @@ pub(super) struct PageMotion<'a> {
     page: &'a PageFragment,
     cache: MotionCache,
     spaces: HashMap<usize, Space>,
+    /// Whether a singular transform moves nothing instead of hiding the
+    /// subtree, so that a hidden subtree keeps the motions inside it.
+    reveal: bool,
 }
 
 impl<'a> PageMotion<'a> {
@@ -518,6 +523,21 @@ impl<'a> PageMotion<'a> {
             page,
             cache: MotionCache::default(),
             spaces: HashMap::new(),
+            reveal: false,
+        }
+    }
+
+    /// Like [`Self::new`], but a singular transform counts as no transform,
+    /// so that [`Self::transform`] places the nodes a singular transform
+    /// hides where they would be drawn without it.
+    pub(super) fn revealing(
+        document: &'a Document,
+        cascade: &'a CascadeResult,
+        page: &'a PageFragment,
+    ) -> Self {
+        Self {
+            reveal: true,
+            ..Self::new(document, cascade, page)
         }
     }
 
@@ -540,6 +560,27 @@ impl<'a> PageMotion<'a> {
         let Some(space) = element.map(|element| self.space(element)) else {
             return Some(PaintTransform::IDENTITY); // cov:ignore: placed text always has a parent
         };
+        Self::placement(space, text)
+    }
+
+    /// Like [`Self::transform`], for a motion made with [`Self::revealing`],
+    /// with whether the node's own transform is singular: never for text.
+    pub(super) fn revealed(&mut self, id: usize) -> Option<(PaintTransform, bool)> {
+        let text = self
+            .document
+            .get_node(id)
+            .is_some_and(|node| node.kind() != raikiri_traits::NodeKind::Element);
+        let element = if text {
+            self.document.parent_of(id)?
+        } else {
+            id
+        };
+        let space = self.space(element);
+        Some((Self::placement(space, text)?, space.singular && !text))
+    }
+
+    /// The transform a node in `space` is drawn through.
+    fn placement(space: Space, text: bool) -> Option<PaintTransform> {
         let transform = space.transform?;
         Some(if text && space.columns != (0.0, 0.0) {
             transform * PaintTransform::translate(space.columns.0, space.columns.1)
@@ -556,6 +597,7 @@ impl<'a> PageMotion<'a> {
         let identity = Space {
             transform: Some(PaintTransform::IDENTITY),
             columns: (0.0, 0.0),
+            singular: false,
         };
         let mut ancestors = self.document.inclusive_ancestors(id);
         let mut space = loop {
@@ -611,7 +653,7 @@ impl<'a> PageMotion<'a> {
         {
             columns = (columns.0 + shift.offset.0, columns.1 + shift.offset.1);
         }
-        let transform = match element_motion(
+        let motion = element_motion(
             document,
             cascade,
             context,
@@ -619,11 +661,16 @@ impl<'a> PageMotion<'a> {
             self.page,
             node,
             cv,
-        ) {
+        );
+        let transform = match motion {
             Motion::Still => Some(transform),
             Motion::Moved(own) => Some(transform * own),
-            Motion::Hidden => None,
+            Motion::Hidden => self.reveal.then_some(transform),
         };
-        Space { transform, columns }
+        Space {
+            transform,
+            columns,
+            singular: motion == Motion::Hidden,
+        }
     }
 }

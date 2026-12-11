@@ -1510,6 +1510,69 @@ fn a_hidden_scroll_container_keeps_its_own_scroll_height() {
 }
 
 #[test]
+fn a_hidden_scroll_container_follows_the_motions_inside_the_hidden_subtree() {
+    let scroll_height = |inner: &str| {
+        let (_dir, mut rt) = runtime(&format!(
+            "<style>body{{margin:0}}</style>\
+             <div style='transform:scale(0)'>\
+             <div id='box' style='height:100px;overflow:hidden'>{inner}</div></div>"
+        ));
+        text(
+            &mut rt,
+            "String(document.getElementById('box').scrollHeight)",
+        )
+    };
+    // Transforms and relative offsets inside the hidden subtree still move
+    // the boxes that make up the scroll size.
+    assert_eq!(
+        scroll_height("<div style='height:50px;transform:translateY(400px)'></div>"),
+        "450"
+    );
+    assert_eq!(
+        scroll_height("<div style='height:50px;position:relative;top:300px'></div>"),
+        "350"
+    );
+    assert_eq!(
+        scroll_height(
+            "<div style='height:50px;transform:translateY(200px)'>\
+             <div style='height:50px;transform:translateY(400px)'></div></div>"
+        ),
+        "650"
+    );
+    // A box its own singular transform hides adds nothing there either.
+    assert_eq!(
+        scroll_height("<div style='height:50px;transform:translateY(3000px) scale(0)'></div>"),
+        "100"
+    );
+    // Its descendants still make its own scroll size.
+    let (_dir, mut rt) = runtime(
+        "<style>body{margin:0}</style>\
+         <div style='transform:scale(0)'>\
+         <div id='box' style='height:100px;overflow:hidden;transform:scale(0)'>\
+         <div style='height:50px;transform:translateY(400px)'></div></div></div>",
+    );
+    let height = text(
+        &mut rt,
+        "String(document.getElementById('box').scrollHeight)",
+    );
+    assert_eq!(height, "450");
+}
+
+#[test]
+fn a_singular_root_transform_keeps_scroll_sizes_inside_it() {
+    let (_dir, mut rt) = runtime(
+        "<style>html{transform:scale(0)}body{margin:0}</style>\
+         <div id='box' style='height:100px;overflow:hidden'>\
+         <div style='height:50px;transform:translateY(400px)'></div></div>",
+    );
+    let height = text(
+        &mut rt,
+        "String(document.getElementById('box').scrollHeight)",
+    );
+    assert_eq!(height, "450");
+}
+
+#[test]
 fn inverse_undoes_an_affine_transform_and_refuses_a_singular_one() {
     use raikiri_traits::PaintTransform;
     let transform = PaintTransform::new(2.0, 0.0, 1.0, 4.0, 10.0, -6.0);
