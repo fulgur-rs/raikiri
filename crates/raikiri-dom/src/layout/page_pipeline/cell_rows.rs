@@ -6,7 +6,7 @@
 //! a later cell of a row it goes back to the row's page, and when it leaves
 //! the row it goes on from the last page any of its cells reached.
 
-use super::{Document, HashMap, cell_row_end};
+use super::{Document, HashMap, cell_row_end, loose_cell_run, loose_run_end};
 use raikiri_style::property::DisplayValue;
 
 /// The rows the flow is in, outermost first, each with the cell it is in.
@@ -76,10 +76,23 @@ impl CellRows {
             } else {
                 document.anonymous_cell_of(id)
             };
-            if let Some((cell, (holder, end, _))) =
-                cell.and_then(|cell| Some((cell, cell_row_end(document, id)?)))
-            {
-                self.chain.push(((holder, end), cell));
+            // A run of cells outside a table is the anonymous row that wraps
+            // it (CSS 2.1 §17.2.1), which the boxes after the run follow.
+            let row = |cell: usize| {
+                cell_row_end(document, id)
+                    .map(|(holder, end, _)| (holder, end))
+                    .or_else(|| {
+                        let (_, last, _) = loose_cell_run(document, cell)?;
+                        // A row outside a table holds its cells itself, and
+                        // is placed as a row box.
+                        if document.nodes[last].display() == DisplayValue::TableRow {
+                            return Some((last, document.nodes[last].children.len()));
+                        }
+                        loose_run_end(document, last)
+                    })
+            };
+            if let Some((cell, row)) = cell.and_then(|cell| Some((cell, row(cell)?))) {
+                self.chain.push((row, cell));
             }
         }
         let levels = self.chain.len();

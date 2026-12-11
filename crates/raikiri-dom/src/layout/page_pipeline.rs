@@ -17739,7 +17739,12 @@ fn line_block_parent(
             !uses_positioned_coordinates && !checked_paragraphs.is_fully_checked(*parent_id)
         })
         .and_then(|parent_id| {
-            if document.layout_parent_of(parent_id)? == roots.contents_box {
+            // A cell outside a table sits in the anonymous row and table of
+            // its run (CSS 2.1 §17.2.1), not straight in the body: its lines
+            // break as a cell's do.
+            if document.layout_parent_of(parent_id)? == roots.contents_box
+                && document.nodes[parent_id].display() != DisplayValue::TableCell
+            {
                 Some((parent_id, false))
             } else {
                 let float_paragraph = candidate.context.is_float_descendant()
@@ -17763,7 +17768,8 @@ fn line_block_parent(
 ///
 /// Every box from the paragraph up to the cell stays in its flow, keeps the
 /// moved lines in view (none clips at a set height or ignores its content),
-/// and the table is placed in plain block flow up to the body. Moved lines
+/// and the table is placed in plain block flow up to the body; for cells
+/// outside a table, the box that holds their run is. Moved lines
 /// go between the copies of any header or footer group the table repeats
 /// (see `ParagraphLineFit::page_insets`). Pagination on transposed axes
 /// moves no lines this way.
@@ -17803,7 +17809,18 @@ pub(super) fn cell_flow_inline(
         }
         table
     } else {
-        cell_row_end(document, cell)?.2
+        // A cell outside a table sits in the anonymous table of its run,
+        // which the box that holds the run stacks in its block flow, unless
+        // the table is an inline one that sits on a line.
+        cell_row_end(document, cell)
+            .map(|(_, _, table)| table)
+            .or_else(|| {
+                let (_, _, holder) = loose_cell_run(document, cell)?;
+                let table = document
+                    .anonymous_table_of(cell)
+                    .or_else(|| document.anonymous_table_of(document.parent_of(cell)?))?;
+                (document.nodes[table].display() == DisplayValue::Table).then_some(holder)
+            })?
     };
     let in_view = document
         .inclusive_ancestors(block)

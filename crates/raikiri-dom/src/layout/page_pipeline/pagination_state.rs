@@ -6326,14 +6326,18 @@ impl PaginationState {
             if super::is_out_of_flow_positioned(document, id) {
                 continue;
             }
-            let computed = &env.cascade.computed[id];
-            forced |= super::page_break_is_forced(document, env.cascade, id, computed.break_before)
-                || super::page_break_after_is_forced(
-                    document,
-                    env.cascade,
-                    id,
-                    computed.break_after,
-                );
+            // The anonymous table around table parts outside a table has no
+            // style of its own, and forces no break.
+            if let Some(computed) = env.cascade.computed.get(id) {
+                forced |=
+                    super::page_break_is_forced(document, env.cascade, id, computed.break_before)
+                        || super::page_break_after_is_forced(
+                            document,
+                            env.cascade,
+                            id,
+                            computed.break_after,
+                        );
+            }
             pending.extend(document.nodes[id].children.iter().copied());
         }
         last_inline && !forced && block_fits_page_step(height, env.page_origins.step_at(page))
