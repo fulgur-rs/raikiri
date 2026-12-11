@@ -26,6 +26,7 @@
 use super::*;
 use crate::fragment::{FragmentRect, LayoutFragment};
 use crate::layout::ifc::projection::REPLACED_BOX_TAGS;
+use crate::layout::protocol::OverflowOrigin;
 use crate::node::{MulticolTextFragment, NodeData};
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, WritingMode};
 
@@ -1154,6 +1155,9 @@ pub(super) fn layout(
         top: reach.top,
         bottom: reach.bottom,
     };
+    // The reach is measured from the physical top-left corner, whatever the
+    // direction of the container.
+    output.overflow_origin = OverflowOrigin::Physical;
     Some(output)
 }
 
