@@ -399,6 +399,11 @@ impl LayoutStyleView<'_> {
     #[inline]
     pub fn padding(&self) -> Edges<LengthPercentage> {
         use LengthProperty::*;
+        if self.flags().contains(StyleFlags::COLLAPSING_TABLE) {
+            // In the collapsing border model the table has no padding (CSS 2.1
+            // section 17.6.2), whatever padding it states.
+            return Edges::splat(LengthPercentage::ZERO);
+        }
         let properties = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
         if let Some(padding) = self.context.resolved_padding {
             // A frozen frame has already resolved its baseline edges. Late
