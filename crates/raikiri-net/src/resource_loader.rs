@@ -10,12 +10,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
+use bytes::Bytes;
 use raikiri_svg::{SvgDocument, SvgRootStyle, SvgViewport};
 use raikiri_traits::vector::VectorImage;
 use raikiri_traits::{
-    DecodedImage, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
-    NetworkProvider, PolicyViolation, Request, ResolverError, ResourcePolicy, ViolationType,
-    fetch_with_policy, policy::ResourceKind,
+    DecodedImage, FetchOutcome, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
+    NetworkProvider, Request, ResolverError, ResourcePolicy, fetch_with_policy,
+    policy::ResourceKind,
 };
 use url::{Position, Url};
 
@@ -604,7 +605,7 @@ impl<N: NetworkProvider> ResourceLoader<N> {
     /// Loads `url`, fetching it under `policy` when one is given.
     ///
     /// The policy governs the fetch this call makes; a source already cached
-    /// or being loaded for the same URL is shared as it is.
+    /// or being loaded for the same URL, under any policy, is shared as it is.
     pub(crate) fn load_source_under(
         &self,
         url: &Url,
@@ -699,20 +700,30 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         policy: Option<&dyn ResourcePolicy>,
     ) -> Result<(Vec<u8>, bool, bool, bool), ResolverError> {
         let result = if url.scheme() == "data" {
-            if let Some(policy) = policy
-                && !policy.is_scheme_allowed("data", ResourceKind::Image)
-            {
-                return Err(ResolverError::Network(NetworkError::PolicyViolation(
-                    Box::new(PolicyViolation::new(
-                        ResourceKind::Image,
-                        url.clone(),
-                        ViolationType::SchemeNotAllowed,
-                        "resource URL scheme is denied by policy".to_owned(),
-                    )),
-                )));
-            }
-            let is_svg = data_url_media_type(url.as_str()).is_some_and(is_svg_media_type);
-            (decode_data_url(url.as_str())?, true, is_svg, false)
+            let media_type = data_url_media_type(url.as_str());
+            let is_svg = media_type.is_some_and(is_svg_media_type);
+            let bytes = decode_data_url(url.as_str())?;
+            let bytes = match policy {
+                // A data URL carries its own body: put it through the checks
+                // a network response of the same type and size would meet.
+                Some(policy) => {
+                    let fetched = {
+                        let body = DataUrlBody {
+                            bytes: bytes.into(),
+                            media_type,
+                        };
+                        fetch_with_policy(
+                            &body,
+                            Request::new(url.clone(), ResourceKind::Image),
+                            policy,
+                        )
+                        .map_err(ResolverError::Network)?
+                    };
+                    fetched.bytes.into()
+                }
+                None => bytes,
+            };
+            (bytes, true, is_svg, false)
         } else {
             let fetched = self.fetch(url, policy)?;
             if fetched.bytes.len() > MAX_SVG_BYTES {
@@ -775,6 +786,21 @@ impl<N: NetworkProvider> ResourceLoader<N> {
             None => self.network.fetch(request),
         }
         .map_err(ResolverError::Network)
+    }
+}
+
+/// Serves the decoded body of a data URL as the response to it.
+struct DataUrlBody<'a> {
+    bytes: Bytes,
+    media_type: Option<&'a str>,
+}
+
+impl NetworkProvider for DataUrlBody<'_> {
+    fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+        Ok(FetchOutcome::Body(
+            FetchedResource::new(self.bytes.clone(), request.url)
+                .content_type(self.media_type.map(str::to_owned)),
+        ))
     }
 }
 

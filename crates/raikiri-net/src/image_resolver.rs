@@ -23,8 +23,12 @@ use crate::resource_loader::{ResourceLoader, default_object_size};
 /// ([`ResolverRequest::with_policy`]), the fetch goes through
 /// [`raikiri_traits::fetch_with_policy`]: the URL and every redirect hop are
 /// checked before they are requested, and the response's size and MIME type
-/// after. A policy refusal is a [`ResolverError::Network`] holding a
-/// [`raikiri_traits::NetworkError::PolicyViolation`].
+/// after; a `data:` URL meets the same scheme, host, size and MIME checks. A
+/// policy refusal is a [`ResolverError::Network`] holding a
+/// [`raikiri_traits::NetworkError::PolicyViolation`]. The cache below is
+/// shared by every request, whatever its policy: a source loaded under one
+/// policy, or none, is reused as it is by a later request under another, so
+/// give each policy its own resolver.
 ///
 /// Fetch + decode happen synchronously inside [`ReplacedResolver::resolve`];
 /// results are cached by URL so later metadata and paint lookups are cache hits.

@@ -746,7 +746,7 @@ fn an_image_redirect_to_a_denied_host_is_never_requested() {
         .replaced_resource_provider(&resolver);
 
     let status = parse_and_render(
-        &b"<html><body><img src='image.png'></body></html>"[..],
+        &b"<html><body><img src='image.png'><img src='image.png'></body></html>"[..],
         PageDefaults::default(),
         &resources,
         LayoutConfig::default(),
@@ -759,7 +759,7 @@ fn an_image_redirect_to_a_denied_host_is_never_requested() {
     assert_eq!(
         *network.requests.lock().unwrap(),
         vec!["https://allowed.test/book/image.png".to_owned()],
-        "the denied redirect target must never actually be requested"
+        "neither the denied target nor, again, the refused image is requested"
     );
     assert_eq!(*policy.hops_seen.lock().unwrap(), vec![1]);
     assert!(summary.warnings().iter().any(|warning| matches!(

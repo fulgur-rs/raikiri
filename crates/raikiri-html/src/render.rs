@@ -71,6 +71,9 @@ struct FallbackRecordingResolver<'a> {
     image_pixel_source: Option<&'a (dyn raikiri_traits::ImagePixelSource + Send + Sync)>,
     warnings: SharedRenderWarnings,
     seen: Mutex<HashSet<(url::Url, String)>>,
+    /// The URLs whose fetch the policy refused, each with its violation, so
+    /// a later resolve of one does not fetch it again.
+    refused: Mutex<HashMap<url::Url, PolicyViolation>>,
     /// Every URL resolved, with the warnings resolving it reported.
     outcomes: Mutex<ReplacedOutcomes>,
 }
@@ -162,11 +165,23 @@ impl ReplacedResolver for FallbackRecordingResolver<'_> {
                     "replaced resource URL denied by policy".to_owned(),
                 );
                 self.policy_fallback(&url, violation)
+            } else if let Some(violation) = self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&url)
+                .cloned()
+            {
+                self.policy_fallback(&url, violation)
             } else {
                 // The resolver fetches under the policy, so a redirect hop
                 // it denies ends in a fallback like a denied URL does.
                 match self.inner.resolve(request.with_policy(policy)) {
                     Err(ResolverError::Network(NetworkError::PolicyViolation(violation))) => {
+                        self.refused
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(url.clone(), (*violation).clone());
                         self.policy_fallback(&url, *violation)
                     }
                     resolved => resolved?,
@@ -863,6 +878,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         image_pixel_source: resources.raw_image_pixel_source(),
         warnings: Arc::clone(&warnings),
         seen: Mutex::new(HashSet::new()),
+        refused: Mutex::new(HashMap::new()),
         outcomes: Mutex::new(ReplacedOutcomes::default()),
     };
     let signal = config.signal.clone();

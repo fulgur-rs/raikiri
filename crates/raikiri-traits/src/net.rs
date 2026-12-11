@@ -84,7 +84,8 @@ pub const MAX_AUTO_REDIRECT_HOPS: u32 = 10;
 /// Unlike [`NetworkProvider::fetch`], every URL is checked before a request
 /// is made to it: the request's own URL and each redirect target must pass
 /// `is_scheme_allowed` and `is_host_allowed`, and each redirect must stay
-/// within `max_redirect_hops` and pass `allow_redirect`. The final response
+/// within `max_redirect_hops` (and never past [`MAX_AUTO_REDIRECT_HOPS`])
+/// and pass `allow_redirect`. The final response
 /// must then stay within `max_fetch_bytes` and, when `allowed_mime_types` is
 /// not empty, carry one of those MIME types. Every refusal is a
 /// [`NetworkError::PolicyViolation`] naming the URL that was refused.
@@ -131,7 +132,7 @@ pub fn fetch_with_policy(
                     .map_err(|error| {
                         refuse(&location, ViolationType::RedirectDenied, &error.to_string())
                     })?;
-                if hop >= policy.max_redirect_hops(kind)
+                if hop >= policy.max_redirect_hops(kind).min(MAX_AUTO_REDIRECT_HOPS)
                     || !policy.allow_redirect(&current.url, &location, hop + 1)
                 {
                     return Err(refuse(

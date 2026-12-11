@@ -441,8 +441,9 @@ impl raikiri_traits::NetworkProvider for RedirectingProvider {
     }
 }
 
-/// Allows `https` and `data` URLs on the hosts in `hosts`.
-struct HostPolicy(Vec<&'static str>);
+/// Allows `https` URLs on the hosts it holds, and `data` URLs too when they
+/// include the empty host, of the MIME types in `mimes` (any when empty).
+struct HostPolicy(Vec<&'static str>, Vec<String>);
 
 impl raikiri_traits::ResourcePolicy for HostPolicy {
     fn is_scheme_allowed(&self, scheme: &str, _: raikiri_traits::ResourceKind) -> bool {
@@ -470,7 +471,7 @@ impl raikiri_traits::ResourcePolicy for HostPolicy {
         std::time::Duration::from_secs(1)
     }
     fn allowed_mime_types(&self, _: raikiri_traits::ResourceKind) -> Vec<String> {
-        Vec::new()
+        self.1.clone()
     }
     fn max_import_depth(&self) -> u32 {
         1
@@ -483,7 +484,7 @@ impl raikiri_traits::ResourcePolicy for HostPolicy {
 #[test]
 fn the_host_policy_answers_the_questions_no_fetch_asks() {
     use raikiri_traits::{ResourceKind, ResourcePolicy};
-    let policy = HostPolicy(Vec::new());
+    let policy = HostPolicy(Vec::new(), Vec::new());
     assert_eq!(
         (
             policy.max_decoded_bytes(ResourceKind::Image),
@@ -509,7 +510,7 @@ fn a_policy_on_the_request_stops_a_redirect_to_a_host_it_denies() {
         seen: std::sync::Mutex::new(Vec::new()),
     });
     let url = url::Url::parse("https://cdn.test/start.png").unwrap();
-    let policy = HostPolicy(vec!["cdn.test"]);
+    let policy = HostPolicy(vec!["cdn.test"], Vec::new());
     let error = resolver
         .resolve(ResolverRequest::new(&url).with_policy(&policy))
         .unwrap_err();
@@ -537,7 +538,7 @@ fn a_policy_on_the_request_lets_an_allowed_redirect_through() {
         seen: std::sync::Mutex::new(Vec::new()),
     });
     let url = url::Url::parse("https://cdn.test/start.png").unwrap();
-    let policy = HostPolicy(vec!["cdn.test", "img.test"]);
+    let policy = HostPolicy(vec!["cdn.test", "img.test"], Vec::new());
     let resolved = resolver
         .resolve(ResolverRequest::new(&url).with_policy(&policy))
         .unwrap();
@@ -559,7 +560,7 @@ fn a_policy_on_the_request_can_deny_a_data_url() {
     ))
     .unwrap();
     let denied = ImageResolver::new(RejectingProvider)
-        .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec!["cdn.test"])))
+        .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec!["cdn.test"], Vec::new())))
         .unwrap_err();
     assert!(
         matches!(
@@ -572,7 +573,38 @@ fn a_policy_on_the_request_can_deny_a_data_url() {
     );
     assert!(
         ImageResolver::new(RejectingProvider)
-            .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec![""])))
+            .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec![""], Vec::new())))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_policy_on_the_request_checks_the_type_of_a_data_url() {
+    let url = url::Url::parse(concat!(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEElEQVR4nGP5z8Dw",
+        "nxFIAAAQIQMDHl0gUAAAAABJRU5ErkJggg==",
+    ))
+    .unwrap();
+    let svg_only = HostPolicy(vec![""], vec!["image/svg+xml".to_owned()]);
+    let denied = ImageResolver::new(RejectingProvider)
+        .resolve(ResolverRequest::new(&url).with_policy(&svg_only))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &denied,
+            raikiri_traits::ResolverError::Network(
+                raikiri_traits::NetworkError::PolicyViolation(violation)
+            ) if matches!(
+                &violation.violation_type,
+                raikiri_traits::ViolationType::MimeNotAllowed { mime } if mime == "image/png"
+            )
+        ),
+        "{denied}"
+    );
+    let png_only = HostPolicy(vec![""], vec!["image/png".to_owned()]);
+    assert!(
+        ImageResolver::new(RejectingProvider)
+            .resolve(ResolverRequest::new(&url).with_policy(&png_only))
             .is_ok()
     );
 }

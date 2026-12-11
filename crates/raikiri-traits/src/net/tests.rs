@@ -615,3 +615,17 @@ fn the_test_policy_answers_the_questions_no_fetch_asks() {
         )
     );
 }
+
+#[test]
+fn fetch_with_policy_never_follows_more_redirects_than_fetch_does() {
+    let provider = RedirectChain::new(vec![("https://example.test/a", 302); 20]);
+    let mut endless = TestPolicy::new(vec!["example.test"]);
+    endless.hops = u32::MAX;
+    let error = fetch_with_policy(&provider, image_request("https://example.test/a"), &endless)
+        .unwrap_err();
+    assert_eq!(violation(error).0, "redirect denied");
+    assert_eq!(
+        provider.seen.lock().unwrap().len() as u32,
+        MAX_AUTO_REDIRECT_HOPS + 1
+    );
+}

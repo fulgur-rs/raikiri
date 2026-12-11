@@ -2777,6 +2777,7 @@ dependencies = [
 name = "raikiri-net"
 version = "0.0.7"
 dependencies = [
+ "bytes",
  "data-url",
  "flate2",
  "image",
