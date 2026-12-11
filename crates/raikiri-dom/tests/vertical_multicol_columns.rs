@@ -725,3 +725,17 @@ fn percentage_insets_resolve_against_the_inline_size_of_a_vertical_parent() {
         ],
     );
 }
+
+#[test]
+fn own_lines_that_run_up_the_page_keep_the_block_layout() {
+    for style in [
+        "writing-mode:vertical-rl;direction:rtl",
+        "writing-mode:sideways-lr",
+    ] {
+        let body = format!(
+            r#"<div id=m style="{style};height:200px;columns:2;column-gap:0">xxxx xxxx xxxx xxxx</div>"#
+        );
+        let (pieces, _) = painted(STYLE, &body);
+        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+    }
+}
