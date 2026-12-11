@@ -308,6 +308,7 @@ fn flow<'a, 'b>(
         at_start: false,
         top_margin_escapes: false,
         rtl: false,
+        item_basis: None,
     }
 }
 
