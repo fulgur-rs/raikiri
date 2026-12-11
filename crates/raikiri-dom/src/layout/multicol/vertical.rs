@@ -104,6 +104,7 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
     let mut previous_end_margin = None;
     for (index, item) in items.iter().enumerate() {
         let (start_margin, end_margin) = item.block_margins;
+        let after_forced = index > 0 && (item.break_before || items[index - 1].break_after);
         // A forced break after the child before takes this boundary already.
         if item.break_before && index > 0 && !items[index - 1].break_after {
             column += 1;
@@ -113,9 +114,10 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
             Some(previous) => collapse(previous, start_margin),
             None => start_margin,
         };
-        // A margin that a column break precedes is truncated (CSS
-        // Fragmentation 3 §5.2), except at the start of the first column.
-        if used > 0.0 || column == 0 {
+        // A margin that an unforced column break precedes is truncated (CSS
+        // Fragmentation 3 §5.2), except at the start of the first column; one
+        // after a forced break is kept.
+        if used > 0.0 || column == 0 || after_forced {
             used += margin;
         }
         // Whether content before the item stands in its column: only then is
@@ -884,6 +886,17 @@ pub(super) fn layout(
         if item.child == index {
             // The container's own lines move from where they were laid out,
             // in one tall column, to their columns.
+            for piece in &own {
+                extend(
+                    &mut reach,
+                    FragmentRect {
+                        x: block_left(row_start(piece) + piece.top, piece.size),
+                        y: column_top(piece.column),
+                        width: piece.size,
+                        height: column_inline,
+                    },
+                );
+            }
             let fragments = own
                 .iter()
                 .filter_map(|piece| {
@@ -942,10 +955,7 @@ pub(super) fn layout(
             } else {
                 shown
             };
-            reach.left = reach.left.min(shown.x);
-            reach.right = reach.right.max(shown.x + shown.width);
-            reach.top = reach.top.min(shown.y);
-            reach.bottom = reach.bottom.max(shown.y + shown.height);
+            extend(&mut reach, shown);
             let clip = (own.len() > 1).then(|| {
                 let column_y = column_top(piece.column);
                 let block = rows[piece.row].block;
@@ -1090,6 +1100,14 @@ fn own_paragraph(
         widows: node.paragraph_widows.max(1),
         spanner: false,
     })
+}
+
+/// Grow the scrollable overflow `reach` to hold `rect`.
+fn extend(reach: &mut Edges<f32>, rect: FragmentRect) {
+    reach.left = reach.left.min(rect.x);
+    reach.right = reach.right.max(rect.x + rect.width);
+    reach.top = reach.top.min(rect.y);
+    reach.bottom = reach.bottom.max(rect.y + rect.height);
 }
 
 /// Whether every line extent of `lines` is finite, which breaking them

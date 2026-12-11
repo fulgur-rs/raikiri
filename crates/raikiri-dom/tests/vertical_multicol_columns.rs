@@ -689,3 +689,16 @@ fn containers_with_an_aspect_ratio_or_cloned_decorations_keep_the_block_layout()
         assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
     }
 }
+
+#[test]
+fn margins_after_a_forced_break_are_kept() {
+    check(
+        r#"<div id=m style="writing-mode:vertical-lr;height:300px;columns:3;column-gap:0;column-fill:auto;width:100px"><div id=a style="width:20px"></div><div id=b style="width:20px;break-before:column;margin-left:10px"></div><div id=c style="width:20px;break-after:column;margin-right:7px"></div><div id=d style="width:20px;margin-left:5px"></div></div>"#,
+        &[
+            ("a", (8.0, 8.0, 20.0, 100.0)),
+            ("b", (18.0, 108.0, 20.0, 100.0)),
+            ("c", (38.0, 108.0, 20.0, 100.0)),
+            ("d", (13.0, 208.0, 20.0, 100.0)),
+        ],
+    );
+}

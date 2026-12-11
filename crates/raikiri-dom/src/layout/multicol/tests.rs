@@ -12249,3 +12249,27 @@ fn a_vertical_box_broken_between_columns_overflows_only_where_it_shows() {
         "{overflow:?}"
     );
 }
+
+#[test]
+fn the_own_lines_of_a_vertical_container_in_overflow_columns_overflow_it() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;writing-mode:vertical-lr;width:10px;height:40px;column-count:2;column-gap:0;column-fill:auto;font-size:10px;line-height:10px"),
+    );
+    doc.append_text(container, "aaaa bbbb cccc dddd");
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+
+    let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
+    assert!(overflow.bottom > 40.0, "{overflow:?}");
+}
