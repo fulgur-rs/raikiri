@@ -2,7 +2,7 @@
 
 use super::{LineBoxes, LinePart, PageItems, is_inline_group};
 use crate::{Document, GeneratedKind, paint_rules};
-use raikiri_style::CascadeResult;
+use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::NodeKind;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -42,6 +42,18 @@ fn collect_content(
     // from, so it follows that element's box and `::before` box, or its
     // `::after` box when the letters are that pseudo-element's.
     elements.push((first, Some(GeneratedKind::FirstLetter)));
+    // The anonymous box of a `::before` or `::after` laid out as a box of its
+    // own holds that pseudo-element, whose decoration it paints.
+    if group.is_none()
+        && let Some((owner, pseudo)) = document.generated_box_origin(root)
+    {
+        let kind = if pseudo == PseudoElem::After {
+            GeneratedKind::After
+        } else {
+            GeneratedKind::Before
+        };
+        elements.push((owner, Some(kind)));
+    }
     let mut nested = Vec::new();
     let mut texts = Vec::new();
     let mut stack: Vec<_> = children.iter().rev().map(|&id| (id, false)).collect();

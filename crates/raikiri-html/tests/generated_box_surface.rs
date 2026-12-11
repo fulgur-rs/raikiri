@@ -1118,3 +1118,21 @@ fn a_before_image_sizes_a_shrink_to_fit_box() {
         .collect();
     assert!(widths.contains(&10.0), "{widths:?}");
 }
+
+/// The anonymous box that holds a floated or `inline-block` `::before`
+/// paints the pseudo-element's decoration under its text.
+#[test]
+fn a_pseudo_element_in_a_box_of_its_own_paints_its_decoration() {
+    for style in [
+        "div::before{content:'B';float:left;background:red}",
+        "div::before{content:'B';display:inline-block;background:red}",
+    ] {
+        let document = lay_out("<div>A</div>", style);
+        let page = document.page(0).unwrap();
+        assert_eq!(
+            composited(&page),
+            ["text A", "box Before", "text B"],
+            "{style}"
+        );
+    }
+}

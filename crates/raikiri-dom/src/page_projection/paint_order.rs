@@ -1019,6 +1019,14 @@ fn pseudo_opacity_group(
     id: usize,
     separate_first_line: bool,
 ) -> Option<usize> {
+    // The pseudo-element is the content of its own atomic box, which takes
+    // its opacity and transform as a whole (see `Walk::paragraph`).
+    if document.nodes[root].display() == DisplayValue::InlineBlock
+        && document.generated_box_origin(root).is_some()
+        && document.generated_box_origin(root) == crate::generated_content::generated_origin(id)
+    {
+        return None;
+    }
     (paint_rules::pseudo_forms_group(cascade, id)
         || paint_rules::negative_pseudo_group(document, cascade, root, id)
         || paint_rules::pseudo_stacking_group(document, cascade, root, id)

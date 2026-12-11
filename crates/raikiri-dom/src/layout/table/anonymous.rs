@@ -78,6 +78,9 @@ pub(crate) struct TableObjects {
     /// The layout keys of the flex or grid items of the `::before` and
     /// `::after` of each flex or grid container that has them.
     generated_items: HashMap<usize, [Option<usize>; 2]>,
+    /// The layout keys of the atomic inline boxes of the `::before` and
+    /// `::after` of each element that has them (see [`generated_atomics`]).
+    generated_atomics: HashMap<usize, [Option<usize>; 2]>,
     cell_by_content: HashMap<Content, usize>,
     content_by_owner: HashMap<usize, Vec<Content>>,
     overlay_contents_by_owner: HashMap<usize, Vec<usize>>,
@@ -268,6 +271,65 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
         }
         if keys != [None, None] {
             objects.generated_items.insert(owner, keys);
+        }
+    }
+}
+
+/// Give each in-flow `inline-block` `::before` and `::after` with content a
+/// layout-only box of its own, laid out as an atomic inline of the
+/// paragraph that holds the pseudo-element.
+///
+/// An atomic inline is a box whose content is laid out apart from the line
+/// it sits on (CSS Display 3 §2.4): its `width`, `height` and `line-height`
+/// size it like those of an `inline-block` element. The layout-only box
+/// takes the pseudo-element's margins, border-box sizes and alignment, and
+/// its paragraph holds the pseudo-element as a block-level box with the rest
+/// of its style, as the box of a floated pseudo-element does (see
+/// [`generated_items`]). An atomic box without content keeps no box of its
+/// own here: the paragraph sizes it from its style alone.
+fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    let mut hidden = None;
+    for owner in 0..doc.nodes.len() {
+        let node = &doc.nodes[owner];
+        if !node.is_in_document()
+            || node.kind() != NodeKind::Element
+            || node.display().is_flex_or_grid_container()
+            || node.is_inline_svg_root()
+            || node.is_unrendered_html_element()
+            || crate::paint_rules::is_replaced_element(doc, owner)
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
+        {
+            continue;
+        }
+        let mut keys = [None, None];
+        for (slot, pseudo) in [PseudoElem::Before, PseudoElem::After]
+            .into_iter()
+            .enumerate()
+        {
+            if !crate::generated_content::is_generated_atomic(cascade, owner, pseudo) {
+                continue;
+            }
+            let mut item = anonymous_prototype(doc, owner);
+            item.data = Node::new_element("div".into(), None).data;
+            item.set_display(DisplayValue::InlineBlock);
+            item.children = Vec::new();
+            let index = objects.cells.len();
+            let content = match pseudo {
+                PseudoElem::Before => Content::Before(owner),
+                _ => Content::After(owner),
+            };
+            objects.cell_by_content.insert(content, index);
+            objects.cells.push(AnonymousCell {
+                owner,
+                content: vec![content],
+                item: Some(pseudo),
+            });
+            objects.cell_nodes.push(item);
+            keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
+        }
+        if keys != [None, None] {
+            objects.generated_atomics.insert(owner, keys);
         }
     }
 }
@@ -894,6 +956,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
         }
     }
     generated_items(doc, cascade, &mut objects);
+    generated_atomics(doc, cascade, &mut objects);
     objects.tables = tables;
     doc.set_anonymous_cells(std::mem::take(&mut objects.cell_nodes));
     doc.table_objects = objects;
@@ -993,6 +1056,33 @@ impl Document {
         }
     }
 
+    /// The layout key of the atomic inline box of the `pseudo` of `owner`,
+    /// if it has one (see `generated_atomics`).
+    pub(crate) fn generated_atomic(&self, owner: usize, pseudo: PseudoElem) -> Option<usize> {
+        let slot = [PseudoElem::Before, PseudoElem::After]
+            .iter()
+            .position(|&slot| slot == pseudo)?;
+        self.table_objects.generated_atomics.get(&owner)?[slot]
+    }
+
+    /// The atomic inline boxes of `inline-block` `::before` and `::after`
+    /// boxes among the boxes of the paragraph of `root` (see
+    /// `generated_atomics`), with their layout keys. Each box is positioned
+    /// against the border box of `root`.
+    #[doc(hidden)]
+    pub fn generated_atomic_nodes<'a>(
+        &'a self,
+        root: &Node,
+    ) -> impl Iterator<Item = (usize, &'a Node)> + 'a {
+        root.ifc_boxes()
+            .into_iter()
+            .filter(|&key| {
+                self.is_generated_item(key)
+                    && self.nodes[key].display() == DisplayValue::InlineBlock
+            })
+            .map(|key| (key, &self.nodes[key]))
+    }
+
     /// Whether `owner` has the layout-only box of a `::before` or an `::after`
     /// among its children (see [`Self::generated_items`]): a box without
     /// children of its own is no leaf then.
@@ -1029,6 +1119,17 @@ impl Document {
             .into_iter()
             .flatten()
             .map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The element and the `::before` or `::after` whose layout-only box is
+    /// the layout key `key`, if `key` is one (see [`generated_items`] and
+    /// `generated_atomics`).
+    pub(crate) fn generated_box_origin(&self, key: usize) -> Option<(usize, PseudoElem)> {
+        let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key) else {
+            return None;
+        };
+        let cell = &self.table_objects.cells[index];
+        Some((cell.owner, cell.item?))
     }
 
     /// The computed values of the `::before` or `::after` whose flex or grid

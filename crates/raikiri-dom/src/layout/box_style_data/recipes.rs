@@ -177,8 +177,24 @@ pub(crate) fn generated_item(
     cv: &ComputedValues,
     container: &ComputedValues,
 ) -> Recipe {
-    let mut values = values(facts.box_facts, DisplayValue::Block);
+    // An in-flow pseudo-element of a box that is no flex or grid container
+    // and does not float has its layout-only box as an atomic inline.
+    let atomic = !container.display.is_flex_or_grid_container()
+        && cv.float == raikiri_style::property::FloatValue::None;
+    let display = if atomic {
+        DisplayValue::InlineBlock
+    } else {
+        DisplayValue::Block
+    };
+    let mut values = values(facts.box_facts, display);
     copy_generated_box_properties(&mut values, cv, container);
+    if atomic {
+        // The box sits on the line as the pseudo-element does, and an
+        // overflow other than `visible` puts its baseline at its bottom
+        // margin edge (CSS 2.1 §10.8.1).
+        values.vertical_align = cv.vertical_align;
+        values.overflow = cv.overflow;
+    }
     Recipe {
         kind: RecipeKind::GeneratedItem {
             owner: facts.owner,

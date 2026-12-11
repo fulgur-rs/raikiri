@@ -1,0 +1,49 @@
+//! An `inline-block` `::before` or `::after` with content paints as the
+//! atomic inline it lays out as: its background fills its own box, sized by
+//! its `width` and `height`, with its text inside.
+
+use raikiri::html_to_png;
+
+fn pixels(png: &[u8]) -> (u32, Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
+    let mut reader = decoder.read_info().expect("png header");
+    let mut buffer = vec![0; reader.output_buffer_size().expect("buffer size")];
+    let info = reader.next_frame(&mut buffer).expect("png frame");
+    (info.width, buffer)
+}
+
+fn pixel(png: &[u8], x: u32, y: u32) -> [u8; 3] {
+    let (width, buffer) = pixels(png);
+    let i = ((y * width + x) * 4) as usize;
+    [buffer[i], buffer[i + 1], buffer[i + 2]]
+}
+
+fn render(style: &str, body: &str) -> Vec<u8> {
+    let html = format!(
+        "<html><head><style>@page {{ size: 100px 60px; margin: 0 }} body {{ margin: 0 }} \
+         {style}</style></head><body>{body}</body></html>"
+    );
+    html_to_png(html.as_bytes()).expect("render")
+}
+
+#[test]
+fn an_inline_block_pseudo_element_paints_its_own_box_with_its_text() {
+    let png = render(
+        ".s::before { display: inline-block; content: \"\\2588\"; width: 30px; height: 20px; \
+         background: blue; color: red; font-size: 10px; line-height: 10px }",
+        "<div style=\"line-height:10px;font-size:10px\"><span class=s></span>\
+         <span style=\"display:inline-block;width:10px;height:10px;background:lime\"></span></div>",
+    );
+    // The box is 30px wide and 20px tall; the inline block after it sits
+    // on the baseline of its first line.
+    assert_eq!(pixel(&png, 25, 15), [0, 0, 255]);
+    assert_eq!(pixel(&png, 35, 5), [0, 255, 0]);
+    // Its text paints inside it, on its first line.
+    let red = (0..10)
+        .flat_map(|y| (0..30).map(move |x| (x, y)))
+        .any(|(x, y)| {
+            let [r, g, b] = pixel(&png, x, y);
+            r > 200 && g < 80 && b < 80
+        });
+    assert!(red, "the pseudo-element's text paints in its box");
+}
