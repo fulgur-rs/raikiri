@@ -86,6 +86,45 @@ fn an_inline_block_pseudo_element_with_text_is_sized_as_its_own_box() {
         (r#"<style>#d::before{display:inline-block;content:"zz";width:30px;float:left}</style><div id=d>a<span id=x>x</span></div>"#, &[("d", (8.0, 8.0, 784.0, 10.0)), ("x", (48.0, 8.0, 10.0, 10.0))]),
         (r#"<style>#d::before{display:inline-block;content:""}</style><div id=d>a<span id=x>x</span></div>"#, &[("d", (8.0, 8.0, 784.0, 10.0)), ("x", (18.0, 8.0, 10.0, 10.0))]),
     ];
+    assert_cases(cases);
+}
+
+/// Percentages in the padding and insets of a pseudo-element that a box of
+/// its own holds (an atomic `inline-block`, a float, or a flex or grid item)
+/// refer to the pseudo-element's containing block, which holds that box, and
+/// not to the box itself (CSS Box 4 §4.1, CSS Positioned Layout 3 §3.1).
+#[test]
+fn a_pseudo_element_in_a_box_of_its_own_resolves_percentages_against_its_containing_block() {
+    #[rustfmt::skip]
+    let cases: &[(&str, &[(&str, Rect)])] = &[
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-left:10%}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 70.0, 10.0)), ("x", (78.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding:5%;width:50px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 28.0, 100.0, 10.0)), ("x", (108.0, 28.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-right:calc(10% + 5px)}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 75.0, 10.0)), ("x", (83.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";position:relative;left:10%;width:30px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 40.0, 10.0)), ("x", (48.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";position:relative;top:50%;height:20px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 30.0, 10.0)), ("x", (38.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-left:min(10%,20px)}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 50.0, 10.0)), ("x", (58.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-left:10%;width:30px}</style><div style="width:400px"><span style="display:inline-block;width:100px"><span class=s id=r>a</span><span id=x>x</span></span></div>"#, &[("r", (8.0, 8.0, 50.0, 10.0)), ("x", (58.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-left:10%;width:30px}</style><div style="width:400px;display:flex"><div style="width:200px"><span class=s id=r>a</span><span id=x>x</span></div></div>"#, &[("r", (8.0, 8.0, 60.0, 10.0)), ("x", (68.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";position:relative;left:50%;width:30px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 40.0, 10.0)), ("x", (48.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz zz";padding-left:10%;width:30px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 18.0, 80.0, 10.0)), ("x", (88.0, 18.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";margin-left:10%;width:30px}</style><div style="width:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 80.0, 10.0)), ("x", (88.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{display:inline-block;content:"zz";padding-left:10%}</style><div style="width:400px;float:left"><span class=s id=r>a</span><span id=x>x</span></div>"#, &[("r", (8.0, 8.0, 70.0, 10.0)), ("x", (78.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{content:"zz";padding-left:10%}</style><div class=s style="width:400px;display:flex"><span id=x>x</span></div>"#, &[("x", (68.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{content:"zz";padding-left:10%;width:30px}</style><div class=s style="width:400px;display:flex"><span id=x>x</span></div>"#, &[("x", (78.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{float:left;content:"zz";padding-left:10%}</style><div class=s style="width:400px"><span id=x>x</span></div>"#, &[("x", (68.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{float:left;content:"zz";padding-left:10%;width:30px}</style><div class=s style="width:400px"><span id=x>x</span></div>"#, &[("x", (78.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{float:right;content:"zz";padding:5%}</style><div class=s style="width:400px"><span id=x>x</span><div id=y style="height:5px"></div></div>"#, &[("x", (8.0, 8.0, 10.0, 10.0)), ("y", (8.0, 18.0, 400.0, 5.0))]),
+        (r#"<style>.s::before{float:left;content:"zz";padding-left:calc(10% + 3px)}</style><div class=s style="width:400px"><span id=x>x</span></div>"#, &[("x", (71.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{content:"zz";padding:5%}</style><div class=s style="width:400px;display:grid;grid-template-columns:auto 1fr"><span id=x>x</span></div>"#, &[("x", (28.0, 8.0, 380.0, 12.0))]),
+        (r#"<style>.s::before{content:"zz";padding-left:10%;flex:1}</style><div class=s style="width:400px;display:flex"><span id=x>x</span></div>"#, &[("x", (398.0, 8.0, 10.0, 10.0))]),
+        (r#"<style>.s::before{content:"zz";padding-left:10%}</style><div class=s style="writing-mode:vertical-lr;height:400px;display:flex"><span id=x>x</span></div>"#, &[("x", (8.0, 28.0, 50.0, 10.0))]),
+    ];
+    assert_cases(cases);
+}
+
+/// Check the border boxes of `cases`, each markup with the boxes Chromium
+/// gives its elements.
+fn assert_cases(cases: &[(&str, &[(&str, Rect)])]) {
     for &(body, expected) in cases {
         let ids = expected.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let actual = border_boxes(body, &ids);
@@ -101,4 +140,17 @@ fn an_inline_block_pseudo_element_with_text_is_sized_as_its_own_box() {
             assert!(close, "#{id} in {body}: expected {want:?}, got {got:?}");
         }
     }
+}
+
+/// On vertical lines an `inline-block` pseudo-element with a percentage
+/// padding stays an inline box of its element's paragraph, where the padding
+/// resolves against the height of the block: the element runs 70px down its
+/// line, as in Chromium.
+#[test]
+fn a_pseudo_element_on_vertical_lines_keeps_its_percentage_padding() {
+    let body = r#"<style>.s::before{display:inline-block;content:"zz";padding-top:10%}</style><div style="writing-mode:vertical-lr;height:400px"><span class=s id=r>a</span><span id=x>x</span></div>"#;
+    let [r, x] = border_boxes(body, &["r", "x"])[..] else {
+        unreachable!("two boxes");
+    };
+    assert_eq!((r.1, r.3, x.1), (8.0, 70.0, 78.0), "{body}");
 }

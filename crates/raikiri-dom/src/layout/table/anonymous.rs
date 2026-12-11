@@ -311,6 +311,7 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
         {
             continue;
         }
+        let mut vertical_lines = None;
         let mut keys = [None, None];
         for (slot, pseudo) in [PseudoElem::Before, PseudoElem::After]
             .into_iter()
@@ -321,9 +322,21 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
                 _ => Content::After(owner),
             };
             // A pseudo-element that table fixup wrapped in an anonymous cell
-            // is laid out in that cell.
+            // is laid out in that cell. On vertical lines the box passes no percentage basis on to the
+            // pseudo-element, which stays an inline box where it needs one.
+            // The lines are those of the block container the owner's
+            // paragraph is in.
             if objects.cell_by_content.contains_key(&content)
                 || !crate::generated_content::is_generated_atomic(cascade, owner, pseudo)
+                || (cascade
+                    .pseudo
+                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
+                    .is_some_and(|cv| crate::generated_content::box_follows_basis(cv))
+                    && *vertical_lines.get_or_insert_with(|| {
+                        doc.inclusive_ancestors(owner)
+                            .find(|&id| doc.nodes[id].display() != DisplayValue::Inline)
+                            .is_some_and(|id| doc.nodes[id].used_writing_mode.is_vertical())
+                    }))
             {
                 continue;
             }

@@ -230,7 +230,8 @@ pub(crate) fn is_generated_float(
 /// Whether the `::before` or `::after` of `element` is an in-flow
 /// `inline-block` box with text content, which layout lays out as an atomic
 /// inline of its own (see `generated_atomics` in
-/// [`crate::layout::table::anonymous`]). Content that is only empty strings
+/// [`crate::layout::table::anonymous`], which keeps one on vertical lines
+/// inline when [`box_follows_basis`]). Content that is only empty strings
 /// leaves an empty box, which the paragraph sizes from its style alone.
 pub(crate) fn is_generated_atomic(
     cascade: &CascadeResult,
@@ -245,17 +246,18 @@ pub(crate) fn is_generated_atomic(
                 cv.display == DisplayValue::InlineBlock
                     && !content_is_empty_text(cv)
                     && !content_has_images(cv)
-                    && !box_follows_basis(cv)
             })
         && in_flow_generated(cascade, element, pseudo, false)
 }
 
 /// Whether a `padding` side of `cv`, or an inset of a relatively
 /// positioned `cv`, depends on its percentage basis. Those resolve against
-/// the box the pseudo-element's line is in (CSS Box 4 §3, CSS Positioned
-/// Layout 3 §3.1), which the box laid out apart does not see, so such a
-/// pseudo-element stays an inline box of its element's paragraph.
-fn box_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
+/// the pseudo-element's containing block (CSS Box 4 §4.1, CSS Positioned
+/// Layout 3 §3.1), which a box of its own on vertical lines does not pass
+/// on, so such a pseudo-element stays an inline box of its element's
+/// paragraph there (see `generated_atomics` in
+/// [`crate::layout::table::anonymous`]).
+pub(crate) fn box_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
     use raikiri_style::ComputedLengthPercentageOrAuto as Inset;
     use raikiri_style::ComputedPadding;
     let padding = &cv.padding;
