@@ -257,10 +257,16 @@ pub(crate) fn is_generated_atomic(
 /// pseudo-element stays an inline box of its element's paragraph.
 fn box_follows_basis(cv: &raikiri_style::ComputedValues) -> bool {
     use raikiri_style::ComputedLengthPercentageOrAuto as Inset;
+    use raikiri_style::ComputedPadding;
     let padding = &cv.padding;
+    // A linear value says whether it has a percentage, which may clamp to
+    // the same used value against two bases; a comparison is sampled.
     let padded = [&padding.top, &padding.right, &padding.bottom, &padding.left]
         .into_iter()
-        .any(|side| side.resolve(0.0) != side.resolve(1000.0));
+        .any(|side| {
+            matches!(side, ComputedPadding::Linear(value) if value.has_percent())
+                || side.resolve(0.0) != side.resolve(1000.0)
+        });
     let shifted = matches!(cv.position, PositionValue::Relative | PositionValue::Sticky)
         && [&cv.top, &cv.right, &cv.bottom, &cv.left]
             .into_iter()

@@ -250,8 +250,17 @@ impl HeldLines<'_> {
         // The box of an `inline-block` `::before` or `::after` takes the
         // style and tree position of its pseudo-element.
         let style_id = paragraph.document.generated_atomic_id(id).unwrap_or(id);
+        // A translucent or transformed pseudo-element is a stacking context
+        // at level zero even when it is not positioned.
         let positioned = computed_for_id(paragraph.cascade, style_id)
-            .filter(|cv| cv.position != raikiri_style::property::PositionValue::Static)
+            .filter(|cv| {
+                cv.position != raikiri_style::property::PositionValue::Static
+                    || (style_id != id
+                        && raikiri_dom::paint_rules::pseudo_forms_group(
+                            paragraph.cascade,
+                            style_id,
+                        ))
+            })
             .map(|_| {
                 let positions = self.positions.get_or_insert_with(|| {
                     paragraph.document.preorder_positions(paragraph.root_id)

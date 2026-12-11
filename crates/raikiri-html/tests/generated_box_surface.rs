@@ -1252,6 +1252,15 @@ fn an_inline_block_pseudo_element_resolves_percentage_padding_against_its_line()
     let runs = page.text_runs();
     let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
     assert_eq!((x("B"), x("A")), (10.0, 40.0));
+    // Also a percentage whose sum clamps to zero against a narrower basis.
+    let document = lay_out(
+        "<div style=\"width:2000px\">A</div>",
+        "div::before{content:'B';display:inline-block;padding-left:calc(10% - 150px)}",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let x = |text: &str| runs.iter().find(|run| run.text == text).unwrap().origin.0;
+    assert_eq!((x("B"), x("A")), (50.0, 70.0));
 }
 
 /// A percentage inset of a relatively positioned `inline-block`

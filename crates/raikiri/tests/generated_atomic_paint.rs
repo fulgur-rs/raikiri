@@ -107,3 +107,21 @@ fn an_inline_block_pseudo_element_with_a_negative_z_index_paints_below_the_text(
         assert_eq!(pixel(&png, 35, 5), [255, 0, 0], "{body}");
     }
 }
+
+/// A translucent box composites over the translucent inline elements before
+/// it, as the stacking context it is.
+#[test]
+fn a_translucent_inline_block_pseudo_element_composites_over_earlier_groups() {
+    let png = render(
+        "body { font-size: 10px; line-height: 10px } \
+         span { opacity: .7; color: blue } \
+         div::after { display: inline-block; content: \"x\"; width: 20px; height: 10px; \
+         margin-left: -20px; background: red; color: red; opacity: .5 }",
+        "<div><span>\u{2588}\u{2588}</span></div>",
+    );
+    let [r, g, b] = pixel(&png, 5, 5);
+    assert!(
+        (150..=180).contains(&r) && (115..=140).contains(&b),
+        "{r} {g} {b}"
+    );
+}
