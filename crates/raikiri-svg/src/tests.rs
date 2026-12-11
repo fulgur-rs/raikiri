@@ -3288,6 +3288,7 @@ fn rasterizing_with_resolved_styles_rejects_malformed_descendants_whatever_the_r
     }
 }
 
+mod draw_budget_tests;
 mod filter_tests;
 mod image_access_tests;
 mod raster_scale_tests;

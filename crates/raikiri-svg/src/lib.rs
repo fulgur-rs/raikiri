@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod css;
+mod drawing;
 mod filter_source;
 mod filters;
 mod fonts;
@@ -228,6 +229,27 @@ pub enum SvgFilterBudget {
     SubregionReach,
 }
 
+/// A budget drawing a document on the raster path can exceed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SvgDrawBudget {
+    /// Pixel operations over all the shapes, layers and pattern tiles of the
+    /// picture.
+    Work,
+    /// Bytes of the layers, clip and mask buffers and pattern tiles that are
+    /// alive at once.
+    HeldBytes,
+}
+
+impl SvgDrawBudget {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Work => "pixel operations",
+            Self::HeldBytes => "bytes held at once",
+        }
+    }
+}
+
 impl SvgFilterBudget {
     fn name(self) -> &'static str {
         match self {
@@ -293,6 +315,16 @@ pub enum SvgError {
         /// The most that is permitted.
         limit: u64,
     },
+    /// Drawing the document would ask for more memory or time than a picture
+    /// may use.
+    DrawLimitExceeded {
+        /// What drawing asks too much of.
+        budget: SvgDrawBudget,
+        /// The amount drawing asks for.
+        requested: u64,
+        /// The most that is permitted.
+        limit: u64,
+    },
     /// The requested viewport is zero, negative, non-finite, or out of range.
     InvalidViewport,
     /// The host opacity is not a finite CSS opacity value.
@@ -349,6 +381,15 @@ impl std::fmt::Display for SvgError {
             } => write!(
                 f,
                 "SVG filters ask for {requested} {}, exceeding the limit of {limit}",
+                budget.name()
+            ),
+            Self::DrawLimitExceeded {
+                budget,
+                requested,
+                limit,
+            } => write!(
+                f,
+                "drawing the SVG asks for {requested} {}, exceeding the limit of {limit}",
                 budget.name()
             ),
             Self::InvalidViewport => f.write_str("invalid SVG raster viewport"),
@@ -1203,6 +1244,9 @@ fn parse_tree_with(
 
 /// How the error of a parse that panicked begins.
 const PARSER_PANIC: &str = "the SVG parser could not represent the document";
+
+/// How the error of a drawing that panicked begins.
+const RENDERER_PANIC: &str = "the SVG renderer could not draw the document";
 
 /// The message a panic was raised with, when it has one.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
@@ -5556,8 +5600,21 @@ fn render_tree(
         viewport.width / svg_size.width(),
         viewport.height / svg_size.height(),
     );
+    // The drawing check goes first: it stops after a bounded number of steps,
+    // and it visits every node that the filter check visits.
+    drawing::check(tree, transform, (width, height))?;
     filters::check(tree, transform, (width, height))?;
-    resvg::render(tree, transform, &mut pixmap.as_mut());
+    // resvg panics on some inputs that the checks do not foresee; such a
+    // picture fails like a document that cannot be drawn.
+    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        resvg::render(tree, transform, &mut pixmap.as_mut());
+    }));
+    if let Err(payload) = rendered {
+        return Err(SvgError::InvalidDocument(format!(
+            "{RENDERER_PANIC}: {}",
+            panic_message(payload.as_ref())
+        )));
+    }
 
     if let Some(root_opacity) = neutralized_root_opacity
         .filter(|opacity| *opacity < 1.0 && !within_four_ulps_of_one(*opacity))

@@ -816,9 +816,10 @@ fn the_work_of_following_references_is_bounded() {
         "<mask id='m'><rect width='5' height='5'/><rect width='5' height='5'/></mask>",
     );
     let mask = roxmltree::Document::parse(&source).unwrap();
-    // The mask and its two rectangles take three visits.
-    assert!(check_with_visit_limit(&mask, 2).is_err());
-    check_with_visit_limit(&mask, 3).unwrap();
+    // The mask and its two rectangles take three visits, and the document
+    // that holds them one more.
+    assert!(check_with_visit_limit(&mask, 3).is_err());
+    check_with_visit_limit(&mask, 4).unwrap();
 
     // Each of the patterns is a visit, and so is each step along the names.
     let source = svg(
@@ -837,8 +838,14 @@ fn the_work_of_following_references_is_bounded() {
 fn a_property_is_known_by_any_spelling_of_its_name() {
     assert_eq!(Property::from_name("MASK"), Some(Property::Mask));
     assert_eq!(Property::from_name("Clip-Path"), Some(Property::ClipPath));
-    assert_eq!(Property::from_name("marker-END"), Some(Property::Marker));
-    assert_eq!(Property::from_name("marker"), Some(Property::Marker));
+    assert_eq!(
+        Property::from_name("marker-END"),
+        Some(Property::Marker(MarkerAt::End))
+    );
+    assert_eq!(
+        Property::from_name("marker"),
+        Some(Property::Marker(MarkerAt::Many))
+    );
     assert_eq!(Property::from_name("opacity"), None);
 }
 
@@ -1131,4 +1138,79 @@ fn the_deepest_chain_that_is_drawn_fits_in_a_small_stack() {
         )
     };
     parse_with_stack(nested, STACK).unwrap();
+}
+
+/// `count` resources of `kind`, each holding `fan_out` shapes that refer to
+/// the one before through `property`, and a shape that refers to the last.
+fn fanning_chain(kind: &str, property: &str, count: usize, fan_out: usize) -> String {
+    let shape = |index: usize| format!("<path d='M0 0H1V1z' {property}='url(#r{index})'/>");
+    let mut body = format!("<defs><{kind} id='r0'><rect width='1' height='1'/></{kind}>");
+    for index in 1..count {
+        body.push_str(&format!("<{kind} id='r{index}'>"));
+        for _ in 0..fan_out {
+            body.push_str(&shape(index - 1));
+        }
+        body.push_str(&format!("</{kind}>"));
+    }
+    body.push_str("</defs>");
+    body.push_str(&shape(count - 1));
+    svg("", &body)
+}
+
+#[test]
+fn a_chain_of_resources_that_fans_out_is_refused() {
+    // Each link holds four shapes that use the one before, so `usvg` would
+    // convert 4^30 copies of the first.
+    for (kind, property) in [
+        ("pattern", "fill"),
+        ("pattern", "stroke"),
+        ("mask", "mask"),
+        ("clipPath", "clip-path"),
+        ("marker", "marker-mid"),
+    ] {
+        assert_refused(
+            &fanning_chain(kind, property, 30, 4),
+            "make too many copies",
+        );
+    }
+}
+
+#[test]
+fn a_short_chain_of_resources_that_fans_out_is_drawn() {
+    for (kind, property) in [("pattern", "fill"), ("mask", "mask")] {
+        assert_drawn(&fanning_chain(kind, property, 5, 4));
+    }
+}
+
+#[test]
+fn a_marker_is_copied_at_every_vertex_of_the_shapes_that_take_it() {
+    // Two markers of a thousand vertices each, the second drawn at every
+    // vertex of the first, drawn at every vertex of a path: a billion copies.
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let path = |marker: &str| format!("<path d='M0 0{vertices}' marker-mid='url(#{marker})'/>");
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m2'><path d='M0 0{vertices}'/></marker>\
+             <marker id='m1'><g>{}</g></marker></defs>{}",
+            path("m2"),
+            path("m1")
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn markers_on_a_long_path_are_drawn() {
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m'><circle r='1'/></marker></defs>\
+             <polyline points='0 0 1 1 2 2' marker-start='url(#m)'/>\
+             <line x2='1' marker-end='url(#m)'/>\
+             <g marker-mid='url(#m)'><path d='M0 0{vertices}'/></g>"
+        ),
+    );
+    assert_drawn(&source);
 }
