@@ -4,9 +4,9 @@ name: CI
 # and PRs from queuing this workflow, so they would never post a check run.
 # If branch protection requires this job, those PRs would wait forever and
 # could not merge (a known GitHub Actions pitfall). Instead, always start
-# the workflow; the `changes` job inspects the diff and sets `ci`'s `if:`.
-# A job skipped by `if:` posts a "skipped" check run, which counts as success
-# for the required status check.
+# the workflow; the `changes` job inspects the diff and sets the `if:` of the
+# jobs that build and test. The required check is the `ci` job, which always
+# runs and passes when those jobs passed or were skipped by their `if:`.
 
 on:
   push:
@@ -22,10 +22,10 @@ concurrency:
 
 # Stacked pull requests: GitHub runs this workflow for every PR in a stack
 # as if it targeted the stack base, so one push in the middle of a stack
-# re-runs every PR above it. `ci` and `coverage` therefore run only for PRs
-# outside a stack, for the lowest unmerged PR (the one that targets the stack
-# base directly), and for the top PR (which carries the whole stack's
-# changes); middle PRs skip them. `stack` is null on push events and for PRs
+# re-runs every PR above it. The jobs that build and test therefore run only
+# for PRs outside a stack, for the lowest unmerged PR (the one that targets
+# the stack base directly), and for the top PR (which carries the whole
+# stack's changes); middle PRs skip them, and `ci` passes. `stack` is null on push events and for PRs
 # outside a stack, so those always run everything. See
 # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/optimizing-ci-for-stacked-pull-requests
 jobs:
@@ -70,10 +70,10 @@ jobs:
   # `test-deps` builds the test executables only when no cache matches the
   # current Cargo.lock and toolchain, and saves the cache: a cold build alone
   # fits in the limit, and on a warm cache the job only looks the key up.
-  # `test` then restores that cache (it never saves one) and compiles only
-  # the workspace crates before running the tests.
+  # `test` then restores that cache and compiles only the workspace crates
+  # before running the tests.
   test-deps:
-    name: build test dependencies
+    name: build tests for the cache
     needs: changes
     if: needs.changes.outputs.relevant == 'true' && (github.event.pull_request.stack == null || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
     runs-on: ubuntu-latest
@@ -185,10 +185,11 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
-          # Keep in sync with the `test-deps` job.
+          # Keep in sync with the `test-deps` job. On a full match (the
+          # usual case: `test-deps` found or saved the entry) rust-cache does
+          # not save; if the entry was evicted meanwhile, this job saves it.
           prefix-key: v1-rust
           shared-key: test
-          save-if: false
 
       - name: Test (workspace, locked)
         # Cover library, integration, doctest, and binary unit tests, including
@@ -302,15 +303,20 @@ jobs:
     steps:
       - name: Require every needed job to pass or be skipped
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+          TEST_DEPS: ${{ needs.test-deps.result }}
+          TEST: ${{ needs.test.result }}
+          LINT: ${{ needs.lint.result }}
         run: |
-          echo "changes, test-deps, test, lint: $RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
+          status=0
+          for job in "changes=$CHANGES" "test-deps=$TEST_DEPS" "test=$TEST" "lint=$LINT"; do
+            echo "$job"
+            case "${job#*=}" in
               success|skipped) ;;
-              *) exit 1 ;;
+              *) status=1 ;;
             esac
           done
+          exit "$status"
 
   # Reports the breaking changes a pull request makes to the published API.
   # Report only while the crates are at 0.0.x (see docs/public-api.md): the
@@ -467,7 +473,7 @@ jobs:
 
       # `--features raikiri-net/http-ureq` explicitly includes the default-off
       # UreqHttpProvider (http_provider / http_resolver) in coverage, as in
-      # the test job above. It does not affect other crates.
+      # the `lint` job above. It does not affect other crates.
       - name: Generate LCOV report
         run: cargo llvm-cov --workspace --features raikiri-net/http-ureq --locked --lcov --output-path lcov.info
 
