@@ -88,6 +88,20 @@ pub enum StandaloneAlign {
     Justify,
 }
 
+/// Natural glyph advances for one horizontal, single-line cell.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct StandaloneCell {
+    /// Static face in the document's font collection.
+    pub font: crate::FontId,
+    /// Resolved size of the face in CSS pixels.
+    pub font_size: f32,
+    /// Total inline advance in CSS pixels.
+    pub advance: f32,
+    /// Glyphs in drawing order, with byte ranges relative to this cell.
+    pub glyphs: Vec<crate::Glyph>,
+}
+
 /// Lines of one shaped run.
 #[derive(Debug)]
 pub struct StandaloneText {
@@ -749,6 +763,61 @@ impl Document {
         align: StandaloneAlign,
     ) -> Option<StandaloneText> {
         self.shape_standalone(text, &[], style, StandaloneWidth::Fit, align)
+    }
+
+    /// Shape newline-separated cells with the same standalone style and content width.
+    ///
+    /// Each newline separates two cells. Callers must supply the cell boundaries
+    /// and ensure the style describes all shaping properties of the source text.
+    /// Use ordinary layout for inline markup, custom spacing, or other properties
+    /// that cannot be represented by the standalone style.
+    ///
+    /// Returns one result per cell in input order, or no results if any cell
+    /// needs ordinary layout. Only short horizontal ASCII cells in a single
+    /// static face per cell can qualify. The caller supplies the baseline,
+    /// alignment and paint. An installed document font collection is required.
+    pub fn shape_standalone_cells(
+        &self,
+        text: &str,
+        style: &StandaloneStyle,
+        width: f32,
+    ) -> Option<Vec<StandaloneCell>> {
+        if !self.standalone_text_eligible(text, style.font_size)
+            || !width.is_finite()
+            || width < 0.0
+            || !text.is_ascii()
+        {
+            return None;
+        }
+        let state = self.ifc.as_ref()?;
+        let shaped = Shaped::build(&state.fonts, &state.limits, text, &[], style)?;
+        let cells = shaped.paragraph.direct_cells(text, width)?;
+        Some(
+            cells
+                .into_iter()
+                .map(|cell| {
+                    let index = cell.font.index;
+                    let (_, blob) = cell.font.data.into_raw_parts();
+                    StandaloneCell {
+                        font: crate::FontId::from_blob_index(blob, index),
+                        font_size: cell.font_size,
+                        advance: cell.advance,
+                        glyphs: cell
+                            .glyphs
+                            .into_iter()
+                            .enumerate()
+                            .map(|(offset, glyph)| crate::Glyph {
+                                id: glyph.id,
+                                advance: glyph.advance,
+                                x_offset: 0.0,
+                                y_offset: 0.0,
+                                text_range: offset..offset + 1,
+                            })
+                            .collect(),
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn shape_standalone(
