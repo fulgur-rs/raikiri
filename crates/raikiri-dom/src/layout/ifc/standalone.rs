@@ -100,6 +100,8 @@ pub struct StandaloneCell {
     pub advance: f32,
     /// Glyphs in drawing order, with byte ranges relative to this cell.
     pub glyphs: Vec<crate::Glyph>,
+    /// Glyph indices where an additional shaped run begins within the cell.
+    pub run_starts: Vec<usize>,
 }
 
 /// Lines of one shaped run.
@@ -534,6 +536,80 @@ impl Shaped {
         })
     }
 
+    // Break the column once. Each source cell must account for exactly one
+    // complete line, with one unambiguous UTF-8 scalar per painted glyph.
+    fn cells_from_lines(&mut self, text: &str, width: f32) -> Option<Vec<StandaloneCell>> {
+        if self.paragraph.text() != text || text.chars().any(|c| c.is_control() && c != '\n') {
+            return None;
+        }
+        let lines = self.lines(Some(width), StandaloneAlign::Start);
+        let mut cells = Vec::with_capacity(lines.len());
+        let mut base = 0;
+        let mut sources = text.split('\n');
+        for line in lines {
+            let source = sources.next()?;
+            if source.is_empty() || source.trim() != source || line.inline_size() > width {
+                return None;
+            }
+            let mut metrics = None;
+            let mut glyphs = Vec::new();
+            let mut run_starts = Vec::new();
+            let mut pen = 0.;
+            let mut chars = source.char_indices();
+            for fragment in line.fragments() {
+                // The paragraph contains plain text only, with no atomic or ruby nodes.
+                let Fragment::GlyphRun(run) = fragment else {
+                    continue;
+                };
+                let face = run.font_data()?;
+                let id = crate::FontId::from_blob_index(face.data.into_raw_parts().1, face.index);
+                let current = (id, run.font_size(), run.baseline());
+                if run.bidi_level() != 0
+                    || run.embolden()
+                    || run.skew().is_some()
+                    || !run.normalized_coords().is_empty()
+                    || !run.variations().is_empty()
+                    || metrics
+                        .replace(current)
+                        .is_some_and(|first| first != current)
+                {
+                    return None;
+                }
+                if !glyphs.is_empty() {
+                    run_starts.push(glyphs.len());
+                }
+                for (i, g) in run.glyphs().enumerate() {
+                    let (offset, c) = chars.next()?;
+                    if g.id == 0 || g.cluster as usize != base + offset {
+                        return None;
+                    }
+                    let (x, y) = run.glyph_origin(i)?;
+                    glyphs.push(crate::Glyph {
+                        id: g.id,
+                        advance: g.advance,
+                        x_offset: x - pen,
+                        y_offset: y - run.baseline(),
+                        text_range: offset..offset + c.len_utf8(),
+                    });
+                    pen += g.advance;
+                }
+            }
+            if chars.next().is_some() {
+                return None;
+            }
+            let (font, font_size, _) = metrics?;
+            cells.push(StandaloneCell {
+                font,
+                font_size,
+                advance: line.inline_size(),
+                glyphs,
+                run_starts,
+            });
+            base += source.len() + 1;
+        }
+        sources.next().is_none().then_some(cells)
+    }
+
     fn lines(&mut self, width: Option<f32>, align: StandaloneAlign) -> Vec<Line> {
         let options = LineOptions {
             text_align: align_of(align),
@@ -773,8 +849,8 @@ impl Document {
     /// that cannot be represented by the standalone style.
     ///
     /// Returns one result per cell in input order, or no results if any cell
-    /// needs ordinary layout. Only short horizontal ASCII cells in a single
-    /// static face per cell can qualify. The caller supplies the baseline,
+    /// needs ordinary layout. Cells must fit one horizontal line in a single
+    /// static face with one glyph per Unicode scalar. The caller supplies the baseline,
     /// alignment and paint. An installed document font collection is required.
     #[doc(hidden)]
     pub fn shape_standalone_cells(
@@ -783,16 +859,38 @@ impl Document {
         style: &StandaloneStyle,
         width: f32,
     ) -> Option<Vec<StandaloneCell>> {
+        let cells = self.shape_standalone_cell_runs(text, style, width)?;
+        cells
+            .iter()
+            .all(|cell| cell.run_starts.is_empty())
+            .then_some(cells)
+    }
+
+    /// Shape single-line cells, including script changes within a single face.
+    ///
+    /// Like [`Self::shape_standalone_cells`], but callers must preserve the
+    /// boundaries in [`StandaloneCell::run_starts`] when emitting text. Glyph
+    /// positions and byte ranges are relative to the cell, not each run.
+    #[doc(hidden)]
+    pub fn shape_standalone_cell_runs(
+        &self,
+        text: &str,
+        style: &StandaloneStyle,
+        width: f32,
+    ) -> Option<Vec<StandaloneCell>> {
         if !self.standalone_text_eligible(text, style.font_size)
+            || style.writing_mode != WritingMode::HorizontalTb
+            || style.direction != Direction::Ltr
             || !width.is_finite()
             || width < 0.0
-            || !text.is_ascii()
         {
             return None;
         }
         let state = self.ifc.as_ref()?;
-        let shaped = Shaped::build(&state.fonts, &state.limits, text, &[], style)?;
-        let cells = shaped.paragraph.direct_cells(text, width)?;
+        let mut shaped = Shaped::build(&state.fonts, &state.limits, text, &[], style)?;
+        let Some(cells) = shaped.paragraph.direct_cells(text, width) else {
+            return shaped.cells_from_lines(text, width);
+        };
         Some(
             cells
                 .into_iter()
@@ -803,6 +901,7 @@ impl Document {
                         font: crate::FontId::from_blob_index(blob, index),
                         font_size: cell.font_size,
                         advance: cell.advance,
+                        run_starts: Vec::new(),
                         glyphs: cell
                             .glyphs
                             .into_iter()

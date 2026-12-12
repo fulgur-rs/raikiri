@@ -16,8 +16,13 @@ pub(crate) struct SampleColumn<'a> {
 
 impl SampleColumn<'_> {
     fn predicts_single_line(&self, text: &str) -> bool {
-        if text.len() > 32 || !text.is_ascii() {
-            return false;
+        if !text.is_ascii() {
+            return text
+                .chars()
+                .map(|c| if c.is_ascii() { 0.5 } else { 1.0 })
+                .sum::<f32>()
+                * self.font_size
+                <= self.width;
         }
         let fallback = self.font_size * 0.5;
         text.len() as f32 * fallback <= self.width
