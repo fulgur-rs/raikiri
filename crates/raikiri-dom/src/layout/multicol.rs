@@ -323,7 +323,7 @@ pub(crate) fn compute_multicol_layout(
     if inputs.run_mode == RunMode::ComputeSize
         && inputs.axis == RequestedAxis::Vertical
         && inputs.known_dimensions.height.is_none()
-        && (!style.height_definite || style_of(tree, index).size().height.is_auto())
+        && !style.height_definite
     {
         let mut layout = inputs;
         layout.run_mode = RunMode::PerformLayout;

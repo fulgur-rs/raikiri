@@ -300,3 +300,137 @@ fn boxes_inside_the_columns_resolve_their_keywords_on_the_unbroken_height() {
         ],
     );
 }
+
+#[test]
+fn length_limits_bound_the_height_a_keyword_is_measured_at() {
+    check(
+        "len-max",
+        "<div id=m style='columns:2;width:200px;column-gap:0;height:200px;max-height:100px;min-height:min-content;column-fill:auto'><div id=a style='height:300px'></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 100.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (108.0, 8.0, 100.0, 100.0),
+                    (208.0, 8.0, 100.0, 100.0),
+                ],
+            ),
+            ("after", &[(8.0, 108.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "len-max-bal",
+        "<div id=m style='columns:2;width:200px;column-gap:0;height:200px;max-height:100px;min-height:min-content'><div id=a style='height:300px'></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 100.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (108.0, 8.0, 100.0, 100.0),
+                    (208.0, 8.0, 100.0, 100.0),
+                ],
+            ),
+            ("after", &[(8.0, 108.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "len-min",
+        "<div id=m style='columns:2;width:200px;column-gap:0;height:10px;min-height:30px;max-height:min-content'><div id=a style='height:100px'></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 30.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 30.0),
+                    (108.0, 8.0, 100.0, 30.0),
+                    (208.0, 8.0, 100.0, 30.0),
+                    (308.0, 8.0, 100.0, 10.0),
+                ],
+            ),
+            ("after", &[(8.0, 38.0, 784.0, 5.0)]),
+        ],
+    );
+}
+
+#[test]
+fn a_height_from_the_parent_or_the_insets_is_the_height_of_the_columns() {
+    check(
+        "flex-stretch",
+        "<div style='display:flex;height:120px;width:200px'><div id=m style='columns:2;column-gap:0;width:200px;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 50.0), (108.0, 8.0, 100.0, 50.0)]),
+            ("after", &[(8.0, 128.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "flex-stretch-auto",
+        "<div style='display:flex;height:120px;width:200px'><div id=m style='columns:2;column-gap:0;width:200px;max-height:min-content;column-fill:auto'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 120.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 100.0)]),
+            ("after", &[(8.0, 128.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "flex-col",
+        "<div style='display:flex;flex-direction:column;height:120px;width:200px'><div id=m style='columns:2;column-gap:0;flex:1;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 50.0), (108.0, 8.0, 100.0, 50.0)]),
+            ("after", &[(8.0, 128.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "grid",
+        "<div style='display:grid;grid-template-rows:120px;width:200px'><div id=m style='columns:2;column-gap:0;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 50.0), (108.0, 8.0, 100.0, 50.0)]),
+            ("after", &[(8.0, 128.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "abs",
+        "<div style='position:relative;height:300px;width:200px'><div id=m style='position:absolute;top:0;bottom:0;width:200px;columns:2;column-gap:0;column-fill:auto;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 300.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 100.0)]),
+            ("after", &[(8.0, 308.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "abs-bal",
+        "<div style='position:relative;height:300px;width:200px'><div id=m style='position:absolute;top:0;bottom:0;width:200px;columns:2;column-gap:0;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 50.0), (108.0, 8.0, 100.0, 50.0)]),
+            ("after", &[(8.0, 308.0, 784.0, 5.0)]),
+        ],
+    );
+}
+
+#[test]
+fn nested_and_constrained_contents_measure_at_the_balanced_height() {
+    check(
+        "nested",
+        "<div style='columns:2;width:400px;column-gap:0;height:60px;column-fill:auto'><div id=m style='columns:2;column-gap:0;height:200px;max-height:min-content'><div id=a style='height:100px'></div></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 50.0), (108.0, 8.0, 100.0, 50.0)]),
+            ("after", &[(8.0, 68.0, 784.0, 5.0)]),
+        ],
+    );
+    check(
+        "minchild",
+        "<div id=m style='columns:2;width:200px;column-gap:0;height:200px;max-height:min-content'><div id=a style='height:40px'></div><div id=b style='min-height:40px'></div></div><div id=after style='height:5px'></div>",
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 40.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 40.0)]),
+            ("b", &[(108.0, 8.0, 100.0, 40.0)]),
+            ("after", &[(8.0, 48.0, 784.0, 5.0)]),
+        ],
+    );
+}
