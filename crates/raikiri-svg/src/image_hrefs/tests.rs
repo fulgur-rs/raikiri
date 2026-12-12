@@ -150,3 +150,17 @@ fn a_source_without_picture_references_is_kept() {
     }
     assert!(take_out("<image").is_err());
 }
+
+#[test]
+fn a_picture_usvg_decodes_itself_goes_to_the_inner_resolver() {
+    // Every `data:` reference is named, so `usvg` decodes none itself; one
+    // that it did would still be answered as before.
+    let asked = Arc::new(Asked::default());
+    let resolver = super::resolver(Vec::new(), recording(&asked));
+    let options = usvg::Options::default();
+    assert!((resolver.resolve_data)("image/png", Arc::new(vec![1]), &options).is_none());
+    assert_eq!(
+        *asked.decoded.lock().unwrap(),
+        [("image/png".to_owned(), vec![1])]
+    );
+}
