@@ -3293,6 +3293,7 @@ mod filter_tests;
 mod image_access_tests;
 mod raster_scale_tests;
 mod selector_freeze_performance_tests;
+mod style_nesting_tests;
 mod tref_tests;
 
 thread_local! {

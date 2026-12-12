@@ -2852,7 +2852,9 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
     Ok(())
 }
 
-/// Deepest nesting of CSS blocks and functions the resource-reference scan reads.
+/// Deepest nesting of CSS blocks and functions that the resource-reference
+/// scan reads and that a rewritten inline style keeps. Each level costs a
+/// stack frame, and a source can nest without limit.
 const MAX_CSS_NESTING: usize = 64;
 
 fn reject_external_css_references(source: &str) -> Result<(), SvgError> {
@@ -5328,7 +5330,7 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
 
     impl<'i> cssparser::DeclarationParser<'i> for StripProperties<'_> {
         type Declaration = Option<String>;
-        type Error = ();
+        type Error = DeclarationValueError;
 
         fn parse_value<'t>(
             &mut self,
@@ -5353,8 +5355,9 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
                 input,
                 &mut value,
                 cssparser::TokenSerializationType::default(),
+                0,
             )
-            .map_err(|()| input.new_custom_error(()))?;
+            .map_err(|error| input.new_custom_error(error))?;
             let value = value.trim();
             if value.is_empty() {
                 return Ok(None);
@@ -5371,16 +5374,18 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
     impl<'i> cssparser::AtRuleParser<'i> for StripProperties<'_> {
         type Prelude = ();
         type AtRule = Option<String>;
-        type Error = ();
+        type Error = DeclarationValueError;
     }
 
     impl<'i> cssparser::QualifiedRuleParser<'i> for StripProperties<'_> {
         type Prelude = ();
         type QualifiedRule = Option<String>;
-        type Error = ();
+        type Error = DeclarationValueError;
     }
 
-    impl<'i> cssparser::RuleBodyItemParser<'i, Option<String>, ()> for StripProperties<'_> {
+    impl<'i> cssparser::RuleBodyItemParser<'i, Option<String>, DeclarationValueError>
+        for StripProperties<'_>
+    {
         fn parse_qualified(&self) -> bool {
             false
         }
@@ -5393,32 +5398,66 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
     let mut input = cssparser::ParserInput::new(style);
     let mut parser = cssparser::Parser::new(&mut input);
     let mut declaration_parser = StripProperties { properties };
-    cssparser::RuleBodyParser::new(&mut parser, &mut declaration_parser)
-        .filter_map(Result::ok)
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(";")
+    let mut kept = Vec::new();
+    for item in cssparser::RuleBodyParser::new(&mut parser, &mut declaration_parser) {
+        match item {
+            Ok(Some(declaration)) => kept.push(declaration),
+            Ok(None) => {}
+            Err((error, _)) => {
+                // The SVG parser stops reading a style at a value nested this
+                // deep, so the declarations after it are left out too and the
+                // rewritten style reads as the original did.
+                if declaration_value_error(&error) == DeclarationValueError::TooDeep {
+                    break;
+                }
+            }
+        }
+    }
+    kept.join(";")
+}
+
+/// Why a declaration value could not be reserialized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeclarationValueError {
+    /// A bad string or bad URL, which makes the declaration invalid.
+    Invalid,
+    /// Blocks nested deeper than [`MAX_CSS_NESTING`].
+    TooDeep,
+}
+
+fn declaration_value_error(
+    error: &cssparser::ParseError<'_, DeclarationValueError>,
+) -> DeclarationValueError {
+    match error.kind {
+        cssparser::ParseErrorKind::Custom(error) => error,
+        cssparser::ParseErrorKind::Basic(_) => DeclarationValueError::Invalid,
+    }
 }
 
 /// Serialize the remaining tokens of `input` into `out`, dropping comments,
 /// closing every block that the source leaves open, and separating tokens
 /// that would otherwise run together. Fails on a bad string or bad URL, which
-/// makes the declaration invalid anyway. Returns the serialization type of the
-/// last token written.
+/// makes the declaration invalid anyway, and on blocks nested deeper than
+/// [`MAX_CSS_NESTING`] rather than follow them one stack frame each. Returns
+/// the serialization type of the last token written.
 fn serialize_declaration_value(
     input: &mut cssparser::Parser<'_, '_>,
     out: &mut String,
     mut previous: cssparser::TokenSerializationType,
-) -> Result<cssparser::TokenSerializationType, ()> {
+    depth: usize,
+) -> Result<cssparser::TokenSerializationType, DeclarationValueError> {
     use cssparser::{ToCss, Token};
 
+    if depth >= MAX_CSS_NESTING {
+        return Err(DeclarationValueError::TooDeep);
+    }
     loop {
         let token = match input.next_including_whitespace() {
             Ok(token) => token.clone(),
             Err(_) => return Ok(previous),
         };
         let closing = match token {
-            Token::BadString(_) | Token::BadUrl(_) => return Err(()),
+            Token::BadString(_) | Token::BadUrl(_) => return Err(DeclarationValueError::Invalid),
             Token::Function(_) | Token::ParenthesisBlock => Some(Token::CloseParenthesis),
             Token::SquareBracketBlock => Some(Token::CloseSquareBracket),
             Token::CurlyBracketBlock => Some(Token::CloseCurlyBracket),
@@ -5434,10 +5473,10 @@ fn serialize_declaration_value(
         if let Some(closing) = closing {
             let inner = input
                 .parse_nested_block(|input| {
-                    serialize_declaration_value(input, out, previous)
-                        .map_err(|()| input.new_custom_error::<(), ()>(()))
+                    serialize_declaration_value(input, out, previous, depth + 1)
+                        .map_err(|error| input.new_custom_error(error))
                 })
-                .map_err(|_| ())?;
+                .map_err(|error| declaration_value_error(&error))?;
             let kind = closing.serialization_type();
             if inner.needs_separator_when_before(kind) {
                 out.push_str("/**/");
