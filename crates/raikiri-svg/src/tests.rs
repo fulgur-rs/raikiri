@@ -1856,6 +1856,8 @@ fn styled_source_exports_split_local_stylesheets_and_reads_nested_ones_once() {
             )
     };
     export("<style><!--x-->rect{fill:url(#p)}<g/>rect{}</style>").unwrap();
+    // An XML comment is not stylesheet text, even when it reads like CSS.
+    export("<style><!-- @import 'https://example.com/old.css'; -->rect{fill:red}</style>").unwrap();
     // A style element nested in another one passes the reference check with
     // the outer one's text content, and is refused later as unsupported.
     assert!(matches!(

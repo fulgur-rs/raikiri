@@ -2951,6 +2951,7 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
             reject_external_css_references(node.text().unwrap_or_default())?;
             let child_text = node
                 .children()
+                .filter(|child| child.is_text())
                 .filter_map(|child| child.text())
                 .collect::<String>();
             reject_external_css_references(&child_text)?;
