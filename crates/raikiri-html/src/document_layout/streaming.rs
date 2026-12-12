@@ -499,6 +499,9 @@ struct Settings<'r, 'a> {
     svg: SvgSettings,
     /// The network every cascade fetches style sheets through.
     network: Option<StreamNetwork<'r>>,
+    /// The `@font-face` sources every layout of the stream loads, fetched
+    /// once per stream.
+    font_sources: crate::resources::FontSources,
     /// Whether the last layout resumed after delivered pages.
     last_resumed: std::cell::Cell<bool>,
     /// How many layouts resumed after delivered pages.
@@ -911,6 +914,7 @@ impl Settings<'_, '_> {
         };
         let mut layout_options = LayoutOptions::new()
             .resources(self.resources)
+            .font_sources(&self.font_sources)
             .preload_background_images(self.preload_background_images)
             .max_running_layout_entries(self.max_running_layout_entries);
         layout_options.svg = self.svg;
@@ -1084,6 +1088,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 max_running_layout_entries: 128,
                 svg: SvgSettings::default(),
                 network: resources.network_adapter().map(StreamNetwork::new),
+                font_sources: crate::resources::FontSources::default(),
                 last_resumed: std::cell::Cell::new(false),
                 #[cfg(test)]
                 resumed: std::cell::Cell::new(0),
@@ -1674,6 +1679,7 @@ fn stream_table_windows<S: PageSink>(
     let defaults = &settings.defaults;
     let config = &settings.config;
     let resources = settings.resources;
+    let font_sources = &settings.font_sources;
     let registrations = settings.consumer_properties;
     let extra = resources.extra_stylesheets();
     let network = settings
@@ -1722,6 +1728,7 @@ fn stream_table_windows<S: PageSink>(
                 defaults.clone(),
                 config,
                 resources,
+                Some(font_sources),
                 layout_rules,
                 table,
             )

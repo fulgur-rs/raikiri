@@ -1189,7 +1189,8 @@ fn rebuilt_margin_boxes_come_with_their_running_elements() {
     assert!(pages.len() > early);
 }
 
-/// Serves `main.css`, which imports `nested.css`, counting the requests.
+/// Serves `main.css`, which imports `nested.css`, and `a.woff2`, which is not
+/// a font, counting the requests.
 #[derive(Default)]
 struct SheetProvider {
     requests: std::sync::Mutex<Vec<String>>,
@@ -1204,6 +1205,7 @@ impl NetworkProvider for SheetProvider {
         let css = match request.url.path() {
             "/main.css" => "@import 'nested.css'; p { color: green }",
             "/nested.css" => "p { margin: 4px 0 }",
+            "/a.woff2" => "not a font",
             _ => return Err(NetworkError::Other("not found".to_owned())),
         };
         Ok(FetchOutcome::Body(
@@ -1237,6 +1239,41 @@ fn style_sheets_are_fetched_once_per_stream() {
     let mut requests = provider.requests.lock().unwrap().clone();
     requests.sort();
     assert_eq!(requests, ["/main.css", "/nested.css"]);
+}
+
+#[test]
+fn font_face_sources_are_fetched_once_per_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // A long table makes the stream measure row chunks and lay out table
+    // windows besides its checkpoints; every one of those loads the faces.
+    // `a.woff2` arrives but does not register, so `b.woff2`, which fails, is
+    // tried too.
+    let rows: String = (0..700)
+        .map(|row| format!("<tr><td>row {row}</td><td>cell</td></tr>"))
+        .collect();
+    let html = format!(
+        "<head><style>@font-face {{ font-family: Remote; \
+           src: url(a.woff2), url(b.woff2) }} body {{ font-family: Remote }}</style></head>\
+         <body>{}<table>{rows}</table>",
+        paragraphs(60)
+    );
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    let mut requests = provider.requests.lock().unwrap().clone();
+    requests.sort();
+    assert_eq!(requests, ["/a.woff2", "/b.woff2"]);
 }
 
 #[test]

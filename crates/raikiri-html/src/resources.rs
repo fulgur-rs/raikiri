@@ -45,7 +45,7 @@ use image_cache::{
     BackgroundInflight, CachedBackgroundImage, CachedBackgroundSource, DecodedImageCache,
     InlineImageLease, ProcessDecodeGuard, ProcessImageBudget,
 };
-pub(crate) use network::{NetworkFontFaceLoader, ResourceNetworkProvider};
+pub(crate) use network::{FontSources, NetworkFontFaceLoader, ResourceNetworkProvider};
 pub use svg_images::RenderSvgImages;
 
 /// Default maximum response size accepted through [`RenderResources`].

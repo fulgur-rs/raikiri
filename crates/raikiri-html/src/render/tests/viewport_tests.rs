@@ -14,6 +14,7 @@ fn run(html: &str) -> PipelineOutput {
             property_observer: None,
             preload_background_images: false,
             resume: None,
+            font_sources: None,
         },
     )
     .expect("pipeline")
