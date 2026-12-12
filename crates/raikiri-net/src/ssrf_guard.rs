@@ -19,8 +19,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 /// this same check, or — for IPv6 — outside IANA's global unicast
 /// allocation (`2000::/3`) at all (which by itself excludes every
 /// IPv4-compatible/-translated and deprecated site-local form, named or
-/// not), or within the deprecated 6to4 (`2002::/16`) or Teredo
-/// (`2001::/32`) transition prefixes.
+/// not), or within the deprecated 6to4 (`2002::/16`) prefix or the IETF
+/// protocol assignments block (`2001::/23`, which holds Teredo, IPv6
+/// benchmarking, ORCHID and anycast service addresses).
 ///
 /// This is the crate's SSRF safety floor: it is independent of
 /// `raikiri_traits::ResourcePolicy` and cannot be loosened by one — a
@@ -98,7 +99,7 @@ fn is_v6_globally_routable(ip: Ipv6Addr) -> bool {
         || is_documentation_v6(ip)
         || is_nat64_local_use(ip)
         || is_6to4(ip)
-        || is_teredo(ip)
+        || is_ietf_protocol_assignment_v6(ip)
     {
         return false;
     }
@@ -133,13 +134,21 @@ fn is_6to4(ip: Ipv6Addr) -> bool {
     ip.segments()[0] == 0x2002
 }
 
-/// `2001::/32` (RFC 4380, Teredo). Same rationale as 6to4: a legacy NAT
-/// traversal mechanism with no legitimate reason to appear as a
-/// resource-fetch destination, blocked outright rather than unwrapping its
-/// XOR-obfuscated embedded IPv4 address.
-fn is_teredo(ip: Ipv6Addr) -> bool {
+/// `2001::/23` (RFC 2928, IETF protocol assignments), blocked as a whole
+/// like its IPv4 counterpart `192.0.0.0/24`. It holds Teredo (`2001::/32`,
+/// RFC 4380, a legacy NAT traversal mechanism blocked outright rather than
+/// unwrapping its XOR-obfuscated embedded IPv4 address), benchmarking
+/// (`2001:2::/48`, RFC 5180, the counterpart of IPv4 `198.18.0.0/15`), the
+/// deprecated ORCHID prefix (`2001:10::/28`) and unassigned space. Even the
+/// entries IANA marks globally reachable are no resource-fetch destination:
+/// the anycast service addresses (`2001:1::1` to `2001:1::3`), AMT relays
+/// (`2001:3::/32`) and AS112-v6 (`2001:4:112::/48`) reach the nearest
+/// operator of the service, often equipment inside the local network, and
+/// ORCHIDv2 (`2001:20::/28`) and DRIP (`2001:30::/28`) are identifiers that
+/// no Internet route carries.
+fn is_ietf_protocol_assignment_v6(ip: Ipv6Addr) -> bool {
     let seg = ip.segments();
-    seg[0] == 0x2001 && seg[1] == 0x0000
+    seg[0] == 0x2001 && seg[1] < 0x0200
 }
 
 /// 64:ff9b::/96 (RFC 6052 NAT64 well-known prefix). The low 32 bits carry
