@@ -816,7 +816,8 @@ fn the_work_of_following_references_is_bounded() {
         "<mask id='m'><rect width='5' height='5'/><rect width='5' height='5'/></mask>",
     );
     let mask = roxmltree::Document::parse(&source).unwrap();
-    // The mask and its two rectangles take three visits.
+    // The mask and its two rectangles take three visits. The document that
+    // holds them is walked on a budget of its own.
     assert!(check_with_visit_limit(&mask, 2).is_err());
     check_with_visit_limit(&mask, 3).unwrap();
 
@@ -837,8 +838,14 @@ fn the_work_of_following_references_is_bounded() {
 fn a_property_is_known_by_any_spelling_of_its_name() {
     assert_eq!(Property::from_name("MASK"), Some(Property::Mask));
     assert_eq!(Property::from_name("Clip-Path"), Some(Property::ClipPath));
-    assert_eq!(Property::from_name("marker-END"), Some(Property::Marker));
-    assert_eq!(Property::from_name("marker"), Some(Property::Marker));
+    assert_eq!(
+        Property::from_name("marker-END"),
+        Some(Property::Marker(MarkerAt::End))
+    );
+    assert_eq!(
+        Property::from_name("marker"),
+        Some(Property::Marker(MarkerAt::All))
+    );
     assert_eq!(Property::from_name("opacity"), None);
 }
 
@@ -1131,4 +1138,374 @@ fn the_deepest_chain_that_is_drawn_fits_in_a_small_stack() {
         )
     };
     parse_with_stack(nested, STACK).unwrap();
+}
+
+/// `count` resources of `kind`, each holding `fan_out` shapes that refer to
+/// the one before through `property`, and a shape that refers to the last.
+fn fanning_chain(kind: &str, property: &str, count: usize, fan_out: usize) -> String {
+    let shape = |index: usize| format!("<path d='M0 0H1V1z' {property}='url(#r{index})'/>");
+    let mut body = format!("<defs><{kind} id='r0'><rect width='1' height='1'/></{kind}>");
+    for index in 1..count {
+        body.push_str(&format!("<{kind} id='r{index}'>"));
+        for _ in 0..fan_out {
+            body.push_str(&shape(index - 1));
+        }
+        body.push_str(&format!("</{kind}>"));
+    }
+    body.push_str("</defs>");
+    body.push_str(&shape(count - 1));
+    svg("", &body)
+}
+
+#[test]
+fn a_chain_of_resources_that_fans_out_is_refused() {
+    // Each link holds four shapes that use the one before, so `usvg` would
+    // convert 4^30 copies of the first.
+    for (kind, property) in [
+        ("pattern", "fill"),
+        ("pattern", "stroke"),
+        ("mask", "mask"),
+        ("clipPath", "clip-path"),
+        ("marker", "marker-mid"),
+    ] {
+        assert_refused(
+            &fanning_chain(kind, property, 30, 4),
+            "make too many copies",
+        );
+    }
+}
+
+#[test]
+fn a_short_chain_of_resources_that_fans_out_is_drawn() {
+    for (kind, property) in [("pattern", "fill"), ("mask", "mask")] {
+        assert_drawn(&fanning_chain(kind, property, 5, 4));
+    }
+}
+
+#[test]
+fn a_marker_is_copied_at_every_vertex_of_the_shapes_that_take_it() {
+    // Two markers of a thousand vertices each, the second drawn at every
+    // vertex of the first, drawn at every vertex of a path: a billion copies.
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let path = |marker: &str| format!("<path d='M0 0{vertices}' marker-mid='url(#{marker})'/>");
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m2'><path d='M0 0{vertices}'/></marker>\
+             <marker id='m1'><g>{}</g></marker></defs>{}",
+            path("m2"),
+            path("m1")
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn markers_on_a_long_path_are_drawn() {
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m'><circle r='1'/></marker></defs>\
+             <polyline points='0 0 1 1 2 2' marker-start='url(#m)'/>\
+             <line x2='1' marker-end='url(#m)'/>\
+             <g marker-mid='url(#m)'><path d='M0 0{vertices}'/></g>"
+        ),
+    );
+    assert_drawn(&source);
+}
+
+#[test]
+fn a_pattern_that_shapes_inherit_from_a_group_is_copied_for_each() {
+    // The chain of the fanning test, with the four shapes of each link
+    // taking the pattern from a group around them.
+    let mut body = String::from("<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+            index - 1,
+            "<rect width='1' height='1'/>".repeat(4)
+        ));
+    }
+    body.push_str("</defs><g fill='url(#r29)'><rect width='1' height='1'/></g>");
+    assert_refused(&svg("", &body), "make too many copies");
+    // A shape that sets a paint of its own takes none from the group.
+    let mut body = String::from("<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+            index - 1,
+            "<rect width='1' height='1' fill='red'/>".repeat(4)
+        ));
+    }
+    body.push_str("</defs><rect width='1' height='1' fill='url(#r29)'/>");
+    assert_drawn(&svg("", &body));
+    // A style rule may turn the shape's own paint into `inherit`, and so may
+    // its own `style` over a pattern it sets in an attribute.
+    for (shape, sheet) in [
+        (
+            "<rect class='takes' width='1' height='1' fill='red'/>",
+            "<style>.takes { fill: inherit }</style>",
+        ),
+        (
+            "<rect width='1' height='1' fill='url(#r0)' style='fill: inherit'/>",
+            "",
+        ),
+    ] {
+        let mut body =
+            format!("{sheet}<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+        for index in 1..30 {
+            body.push_str(&format!(
+                "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+                index - 1,
+                shape.repeat(4)
+            ));
+        }
+        body.push_str("</defs><rect width='1' height='1' fill='url(#r29)'/>");
+        assert_refused(&svg("", &body), "make too many copies");
+    }
+}
+
+#[test]
+fn markers_that_a_group_passes_to_its_uses_are_copied_at_their_vertices() {
+    let vertices: String = (0..1000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..1000).map(|_| "<rect width='1' height='1'/>").collect();
+    let uses = "<use href='#p'/>".repeat(1000);
+    let source = svg(
+        "",
+        &format!(
+            "<defs><marker id='m'>{inner}</marker><path id='p' d='M0 0{vertices}'/></defs>\
+             <g marker-mid='url(#m)'>{uses}</g>"
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn endpoint_markers_that_a_group_passes_on_are_copied_once_per_shape() {
+    // `usvg` draws a `marker-start` or `marker-end` once per shape, however
+    // many vertices the shape has, also when a group passes it on.
+    let vertices: String = (0..10_000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..100).map(|_| "<rect width='1' height='1'/>").collect();
+    let uses = "<use href='#p'/>".repeat(100);
+    for property in ["marker-start", "marker-end"] {
+        let source = svg(
+            "",
+            &format!(
+                "<defs><marker id='m'>{inner}</marker><path id='p' d='M0 0{vertices}'/></defs>\
+                 <g {property}='url(#m)'><path d='M0 0{vertices}'/><g>{uses}</g></g>"
+            ),
+        );
+        assert_drawn(&source);
+    }
+}
+
+#[test]
+fn a_shape_that_sets_a_marker_itself_takes_none_from_its_group() {
+    let vertices: String = (0..10_000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..100).map(|_| "<rect width='1' height='1'/>").collect();
+    let source = |group: &str, path: &str| {
+        svg(
+            "",
+            &format!(
+                "<defs><marker id='m'>{inner}</marker></defs>\
+                 <g {group}><path d='M0 0{vertices}' {path}/></g>"
+            ),
+        )
+    };
+    // The longhand in an attribute or in a style, and the shorthand in a
+    // style, set the marker again.
+    for (group, path) in [
+        ("marker-mid='url(#m)'", "marker-mid='none'"),
+        ("marker-mid='url(#m)'", "style='marker-mid: none'"),
+        ("marker-mid='url(#m)'", "style='marker: none'"),
+        ("style='marker: url(#m)'", "style='marker: none'"),
+        (
+            "marker-mid='url(#m)'",
+            "marker-mid='inherit' style='marker-mid: none'",
+        ),
+    ] {
+        assert_drawn(&source(group, path));
+    }
+    // `usvg` reads the shorthand only in a style, a longhand only by its own
+    // name, and the shorthand on the group is not undone by one longhand.
+    for (group, path) in [
+        ("marker-mid='url(#m)'", "marker='none'"),
+        ("marker-mid='url(#m)'", "Marker-Mid='none'"),
+        ("marker-mid='url(#m)'", "marker-end='none'"),
+        ("style='marker: url(#m)'", "marker-mid='none'"),
+        // `inherit` takes the group's marker, and a style wins over an
+        // attribute.
+        ("marker-mid='url(#m)'", "marker-mid='inherit'"),
+        ("marker-mid='url(#m)'", "style='marker-mid: INHERIT'"),
+        (
+            "marker-mid='url(#m)'",
+            "marker-mid='none' style='marker: inherit'",
+        ),
+        (
+            "marker-mid='url(#m)'",
+            "style='marker-mid: none; marker-mid: inherit'",
+        ),
+    ] {
+        assert_refused(&source(group, path), "make too many copies");
+    }
+    // A style sheet rule may give a shape `inherit`, so a marker that the
+    // shape sets itself is not trusted then.
+    let ruled = source("marker-mid='url(#m)'", "marker-mid='none'").replacen(
+        "<defs>",
+        "<style>rect { marker-start: none }</style><defs>",
+        1,
+    );
+    assert_refused(&ruled, "make too many copies");
+}
+
+#[test]
+fn markers_count_the_segments_usvg_makes_of_arcs_and_basic_shapes() {
+    // The counts `svgtypes` makes of the same arcs.
+    let simplified = |data: &str| {
+        svgtypes::SimplifyingPathParser::from(data)
+            .take_while(Result::is_ok)
+            .count() as u64
+    };
+    for data in [
+        "M0 0A1000000 1000000 0 1 1 1 0",
+        "M0 0a5 5 0 0 0 10 0h3v3z m1 1 A0.001 0.0001 30 0 1 900 -40",
+        "M0 0 Q1 1 2 2 T4 4 C1 1 2 2 3 3 S5 5 6 6 L1 1 H9 V9 Z L3 3",
+        "M0 0A0 5 0 0 0 10 0",
+    ] {
+        assert!(path_vertices(data) >= simplified(data), "{data}");
+    }
+    assert_eq!(
+        path_vertices("M0 0A1000000 1000000 0 1 1 1 0"),
+        simplified("M0 0A1000000 1000000 0 1 1 1 0")
+    );
+    assert!(arc_segments(1e6, std::f64::consts::FRAC_PI_2) > 1);
+    assert!(
+        arc_segments(f64::from(f32::MAX), std::f64::consts::FRAC_PI_2) > 100_000,
+        "the largest radius makes about a million curves a quarter"
+    );
+    assert_eq!(arc_segments(1.0, f64::NAN), 1);
+    // A path stops at its first error, as `usvg` reads it.
+    assert_eq!(path_vertices("M0 0L1 1 X 5 5L2 2"), 2);
+    for (length, pixels) in [
+        ("2cm", 192.0 / 2.54),
+        ("2mm", 192.0 / 25.4),
+        ("3pt", 4.0),
+        ("1pc", 16.0),
+        ("2px", 2.0),
+    ] {
+        assert!(
+            (length_upper_bound(length) - pixels).abs() < 1e-9,
+            "{length}"
+        );
+    }
+    assert_eq!(length_upper_bound("1in"), 96.0);
+    assert_eq!(length_upper_bound("-3"), 3.0);
+    assert_eq!(length_upper_bound("50%"), f64::from(f32::MAX));
+    assert_eq!(length_upper_bound("nonsense"), 0.0);
+    // A chain of markers that each hold a shape the next marker is drawn on
+    // many times is refused, for each shape `usvg` puts markers on.
+    let chain = |shape: &str| {
+        let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+        for index in 1..30 {
+            body.push_str(&format!(
+                "<marker id='m{index}'>{}</marker>",
+                shape.replace("PREV", &format!("m{}", index - 1))
+            ));
+        }
+        body.push_str("</defs><path d='M0 0L1 1L2 2' marker-mid='url(#m29)'/>");
+        svg("", &body)
+    };
+    for shape in [
+        "<rect width='1' height='1' marker-mid='url(#PREV)'/>",
+        "<rect width='1' height='1' rx='1' marker-mid='url(#PREV)'/>",
+        "<circle r='1' marker-mid='url(#PREV)'/>",
+        "<ellipse rx='1' ry='50%' marker-mid='url(#PREV)'/>",
+        "<polygon points='0 0 1 1' marker-mid='url(#PREV)'/>",
+        "<path d='M0 0A1000000 1000000 0 1 1 1 0' marker-mid='url(#PREV)'/>",
+    ] {
+        assert_refused(&chain(shape), "make too many copies");
+    }
+    // One huge arc on a path is drawn when its marker is small.
+    let source = svg(
+        "",
+        "<defs><marker id='m'><rect width='1' height='1'/></marker></defs>\
+         <path d='M0 0A1000000 1000000 0 1 1 1 0' marker-mid='url(#m)'/>\
+         <circle r='5' marker-start='url(#m)'/>",
+    );
+    assert_drawn(&source);
+}
+
+#[test]
+fn markers_set_around_a_marker_are_drawn_on_its_shapes() {
+    // Each marker sits in a group that draws the one before on its shapes.
+    let vertices: String = (0..6).map(|index| format!(" L{index} 1")).collect();
+    let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<g marker-mid='url(#m{})'><marker id='m{index}'><path d='M0 0{vertices}'/></marker></g>",
+            index - 1
+        ));
+    }
+    body.push_str(&format!(
+        "</defs><path d='M0 0{vertices}' marker-mid='url(#m29)'/>"
+    ));
+    assert_refused(&svg("", &body), "make too many copies");
+    // A marker that sets its own takes none from around it.
+    let shut = body.replace("<marker id='m", "<marker marker-mid='none' id='m");
+    assert_drawn(&svg("", &shut));
+}
+
+#[test]
+fn shape_geometry_in_an_ignored_namespace_is_not_read() {
+    // An attribute in a namespace `usvg` ignores does not hide the one it
+    // reads.
+    let vertices: String = (0..6).map(|index| format!(" L{index} 1")).collect();
+    let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<marker id='m{index}'><path o:d='M0 0' o:style='marker-mid: none' \
+             d='M0 0{vertices}' marker-mid='url(#m{})'/></marker>",
+            index - 1
+        ));
+    }
+    body.push_str(&format!(
+        "</defs><path d='M0 0{vertices}' marker-mid='url(#m29)'/>"
+    ));
+    assert_refused(&svg("xmlns:o='urn:ignored'", &body), "make too many copies");
+}
+
+#[test]
+fn a_cycle_of_markers_is_copied_at_every_lap_usvg_makes() {
+    // Three markers, each drawn at every vertex of a path in the one before,
+    // and the last in the first: `usvg` follows the cycle once round.
+    let vertices: String = (0..300).map(|index| format!(" L{index} 1")).collect();
+    let marker = |index: usize, next: usize| {
+        format!(
+            "<marker id='m{index}'><path d='M0 0{vertices}' marker-mid='url(#m{next})'/></marker>"
+        )
+    };
+    let source = svg(
+        "",
+        &format!(
+            "<defs>{}{}{}</defs><path d='M0 0{vertices}' marker-mid='url(#m0)'/>",
+            marker(0, 1),
+            marker(1, 2),
+            marker(2, 0)
+        ),
+    );
+    assert_refused(&source, "make too many copies");
+}
+
+#[test]
+fn many_references_to_one_resource_are_followed() {
+    // A chart of 120,000 clipped shapes: more references than the walk of the
+    // resources may visit, which the document walk has a budget for.
+    let shapes = "<rect width='1' height='1' clip-path='url(#c)'/>".repeat(120_000);
+    let source = svg(
+        "",
+        &format!("<defs><clipPath id='c'><rect width='5' height='5'/></clipPath></defs>{shapes}"),
+    );
+    let xml = roxmltree::Document::parse(&source).unwrap();
+    check_with_visit_limit(&xml, MAX_INITIAL_PARSE_EXPANDED_NODES).unwrap();
 }

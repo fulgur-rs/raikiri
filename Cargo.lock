@@ -2830,6 +2830,7 @@ name = "raikiri-svg"
 version = "0.0.7"
 dependencies = [
  "cssparser",
+ "kurbo",
  "raikiri-traits",
  "resvg",
  "roxmltree 0.21.1",

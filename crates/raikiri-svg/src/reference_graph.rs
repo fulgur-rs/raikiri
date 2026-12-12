@@ -92,21 +92,36 @@ fn check_with_visit_limit(
         return Ok(());
     };
     let mut edges = Vec::with_capacity(graph.resources.len());
+    let mut sizes = Vec::with_capacity(graph.resources.len());
     for index in 0..graph.resources.len() {
-        edges.push(graph.own_edges(index)?);
+        let (own, size) = graph.edges_from(graph.resources[index].node)?;
+        edges.push(own);
+        sizes.push(size);
     }
-    let edges = graph.with_pattern_content(&edges)?;
+    let (edges, sizes) = graph.with_pattern_content(&edges, &sizes)?;
     let kinds: Vec<Kind> = graph
         .resources
         .iter()
         .map(|resource| resource.kind)
         .collect();
-    check_graph(&kinds, &edges)
+    // The document holds the elements of its use expansion, which have been
+    // bounded already, and may refer to resources from each of them: its walk
+    // has a budget of its own for that.
+    graph.visits_left = visit_limit.saturating_mul(1 + EDGE_VISITS);
+    graph.budget = InitialParseSelectorBudget::new();
+    let document = graph.edges_from(xml.root_element())?;
+    check_graph(&kinds, &edges, &sizes, document)
 }
 
 fn circular_error() -> SvgError {
     SvgError::InvalidDocument(
         "mask, clip-path, pattern and marker references form a cycle".to_owned(),
+    )
+}
+
+fn too_many_copies_error() -> SvgError {
+    SvgError::InvalidDocument(
+        "mask, clip-path, pattern and marker references make too many copies".to_owned(),
     )
 }
 
@@ -133,7 +148,34 @@ enum Property {
     ClipPath,
     Fill,
     Stroke,
-    Marker,
+    /// A marker, and the vertices of a shape it is drawn at.
+    Marker(MarkerAt),
+}
+
+/// The vertices of a shape that a marker property draws its marker at.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum MarkerAt {
+    /// The first, by `marker-start`.
+    Start,
+    /// All but the first and the last, by `marker-mid`.
+    Mid,
+    /// The last, by `marker-end`.
+    End,
+    /// All of them, by the `marker` shorthand.
+    All,
+}
+
+impl MarkerAt {
+    /// The longhand that sets this marker property, which `usvg` reads by
+    /// this exact name. The shorthand has none.
+    fn longhand(self) -> Option<&'static str> {
+        match self {
+            Self::Start => Some("marker-start"),
+            Self::Mid => Some("marker-mid"),
+            Self::End => Some("marker-end"),
+            Self::All => None,
+        }
+    }
 }
 
 impl Property {
@@ -143,10 +185,10 @@ impl Property {
             ("clip-path", Self::ClipPath),
             ("fill", Self::Fill),
             ("stroke", Self::Stroke),
-            ("marker", Self::Marker),
-            ("marker-start", Self::Marker),
-            ("marker-mid", Self::Marker),
-            ("marker-end", Self::Marker),
+            ("marker", Self::Marker(MarkerAt::All)),
+            ("marker-start", Self::Marker(MarkerAt::Start)),
+            ("marker-mid", Self::Marker(MarkerAt::Mid)),
+            ("marker-end", Self::Marker(MarkerAt::End)),
         ]
         .into_iter()
         .find_map(|(known, property)| name.eq_ignore_ascii_case(known).then_some(property))
@@ -159,7 +201,7 @@ impl Property {
             Self::Mask => Kind::Mask,
             Self::ClipPath => Kind::ClipPath,
             Self::Fill | Self::Stroke => Kind::Pattern,
-            Self::Marker => Kind::Marker,
+            Self::Marker(_) => Kind::Marker,
         }
     }
 }
@@ -172,6 +214,8 @@ enum Inheritance {
     /// `mask` and `clip-path`, which an element takes from its parent only when
     /// it sets them to `inherit`.
     Cutout,
+    /// The marker properties, which every element inherits.
+    Marker,
 }
 
 impl Inheritance {
@@ -179,6 +223,7 @@ impl Inheritance {
         match self {
             Self::Paint => matches!(property, Property::Fill | Property::Stroke),
             Self::Cutout => matches!(property, Property::Mask | Property::ClipPath),
+            Self::Marker => matches!(property, Property::Marker(_)),
         }
     }
 }
@@ -198,10 +243,14 @@ struct Edge {
     direct: bool,
     /// What following the reference adds to the depth of a chain.
     cost: usize,
+    /// How many copies of the resource `usvg` makes for the references this
+    /// edge stands for.
+    copies: u64,
 }
 
-/// An edge by what tells it apart, with its greatest cost.
-type EdgeSet = HashMap<(usize, Property, bool), usize>;
+/// An edge by what tells it apart, with its greatest cost and the copies of
+/// all its references.
+type EdgeSet = HashMap<(usize, Property, bool), (usize, u64)>;
 
 /// A style rule that sets a property to a reference, or a `mask` or a
 /// `clip-path` to `inherit`.
@@ -247,6 +296,10 @@ enum Frame<'a, 'input> {
         direct: bool,
         declared: Declared,
         cutouts: Inherited<'a>,
+        /// The `fill` and `stroke` references that an element between the
+        /// root of the walk and this one sets, which a shape below takes
+        /// unless it sets its own.
+        paint: Inherited<'a>,
     },
     /// The expansion of a `use` of this element is over.
     Leave(NodeId),
@@ -262,11 +315,18 @@ struct GraphBuilder<'a, 'input: 'a> {
     /// `inherit`. The rules are not matched against the elements that set a
     /// paint of their own, so no element is then taken to set one.
     rules_set_paint: bool,
+    /// Whether a style rule sets a marker property. Such a rule may give an
+    /// element `inherit` over a value it sets itself, so no element is then
+    /// taken to set a marker of its own.
+    rules_set_marker: bool,
     /// The references of an element and of its ancestors that an element takes
     /// from them.
     inherited: HashMap<(NodeId, Inheritance), Inherited<'a>>,
     budget: InitialParseSelectorBudget,
     visits_left: usize,
+    /// The marker copies of the shapes in an element, by the element and
+    /// the vertices a marker is drawn at.
+    vertices: HashMap<(NodeId, MarkerAt), u64>,
 }
 
 impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
@@ -308,12 +368,19 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             }
         }
         let mut rules_set_paint = false;
+        let mut rules_set_marker = false;
         let rules = xml
             .descendants()
             .filter(|node| node.has_tag_name("style") && svg_style_has_css_type(*node))
             .filter_map(|node| node.text())
             .flat_map(|text| crate::css::parse(text).rules)
             .filter_map(|rule| {
+                rules_set_marker |= rule.declarations.iter().any(|declaration| {
+                    matches!(
+                        Property::from_name(declaration.name),
+                        Some(Property::Marker(_))
+                    )
+                });
                 rules_set_paint |= rule.declarations.iter().any(|declaration| {
                     matches!(
                         Property::from_name(declaration.name),
@@ -340,9 +407,11 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             copyable_by_id,
             rules,
             rules_set_paint,
+            rules_set_marker,
             inherited: HashMap::new(),
             budget: InitialParseSelectorBudget::new(),
             visits_left: visit_limit,
+            vertices: HashMap::new(),
         })
     }
 
@@ -360,7 +429,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                 .filter(|attribute| is_read_by_usvg(attribute.namespace()))
                 .map(|attribute| (attribute.name(), attribute.value())),
         );
-        if let Some(style) = node.attribute("style") {
+        for style in usvg_attributes(node, "style") {
             references.extend(declaration_references(
                 simplecss::DeclarationTokenizer::from(style)
                     .map(|declaration| (declaration.name, declaration.value)),
@@ -422,7 +491,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                 .filter(|attribute| is_read_by_usvg(attribute.namespace()))
                 .map(|attribute| (attribute.name(), attribute.value())),
         );
-        if let Some(style) = node.attribute("style") {
+        for style in usvg_attributes(node, "style") {
             inherits.extend(declaration_inherits(
                 simplecss::DeclarationTokenizer::from(style)
                     .map(|declaration| (declaration.name, declaration.value)),
@@ -444,11 +513,12 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         Ok(inherits)
     }
 
-    /// The references of resource `index` to others, made by the resource,
-    /// the elements in it and the paint they inherit.
-    fn own_edges(&mut self, index: usize) -> Result<Vec<Edge>, SvgError> {
-        let root = self.resources[index].node;
+    /// The references of `root`, a resource or the document, to resources,
+    /// made by it, the elements in it and the paint they inherit, and how
+    /// many elements `usvg` converts for it apart from the resources.
+    fn edges_from(&mut self, root: Node<'a, 'input>) -> Result<(Vec<Edge>, u64), SvgError> {
         let mut edges = EdgeSet::new();
+        let mut size = 0u64;
         // The paint above the resource, which a shape or a text in it inherits
         // unless that or an element between sets its own. What the resource
         // itself sets is reached below, where `usvg` removes it when it refers
@@ -462,6 +532,20 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             .map(|parent| self.inherited(parent, Inheritance::Cutout))
             .transpose()?
             .unwrap_or_default();
+        // The markers set above the resource, which the shapes in it are drawn
+        // with unless the resource or an element between sets its own.
+        let markers = parent
+            .map(|parent| self.inherited(parent, Inheritance::Marker))
+            .transpose()?
+            .unwrap_or_default();
+        for &(property, id) in markers.iter() {
+            if let Property::Marker(at) = property
+                && (self.rules_set_marker || !sets_marker(root, at))
+            {
+                let copies = self.marked(root, at);
+                self.add_edges(&mut edges, property, id, false, 0, copies)?;
+            }
+        }
         let mut active = HashSet::new();
         // `usvg` looks for a reference to break in the resource and in every
         // element below it.
@@ -471,9 +555,10 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             direct: true,
             declared: Declared::default(),
             cutouts,
+            paint: Rc::default(),
         }];
         while let Some(frame) = pending.pop() {
-            let (node, levels, direct, declared, cutouts) = match frame {
+            let (node, levels, direct, declared, cutouts, paint) = match frame {
                 Frame::Leave(copied) => {
                     active.remove(&copied);
                     continue;
@@ -484,21 +569,29 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                     direct,
                     declared,
                     cutouts,
-                } => (node, levels, direct, declared, cutouts),
+                    paint,
+                } => (node, levels, direct, declared, cutouts, paint),
             };
             self.charge_visits(1)?;
+            size += 1;
             let references = self.references_of(node, None)?;
             for &(property, id) in &references {
-                self.add_edges(&mut edges, property, id, direct, levels)?;
+                let copies = self.copies(node, property);
+                self.add_edges(&mut edges, property, id, direct, levels, copies)?;
             }
             // An element that sets `mask` or `clip-path` to `inherit` takes the
             // reference of its parent. Every ancestor counts as the parent,
             // for the parent of a copy is the `use` and not where it was found.
             for property in self.inherits_of(node)? {
                 for &(from, id) in cutouts.iter().filter(|(from, _)| *from == property) {
-                    self.add_edges(&mut edges, from, id, false, levels)?;
+                    self.add_edges(&mut edges, from, id, false, levels, 1)?;
                 }
             }
+            let own_paint: Vec<_> = references
+                .iter()
+                .filter(|&&(property, _)| Inheritance::Paint.keeps(property))
+                .copied()
+                .collect();
             let own_cutouts: Vec<_> = references
                 .into_iter()
                 .filter(|&(property, _)| Inheritance::Cutout.keeps(property))
@@ -520,9 +613,33 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                     .iter()
                     .filter(|(property, _)| !declared.has(*property))
                 {
-                    self.add_edges(&mut edges, property, id, false, levels)?;
+                    self.add_edges(&mut edges, property, id, false, levels, 1)?;
                 }
             }
+            // A shape that takes a pattern from an element above it in the
+            // walk is one more copy of the pattern: `usvg` converts the paint
+            // of every shape. A paint the shape sets itself stops that only
+            // when no style rule can turn it into `inherit`, and when no
+            // declaration of the shape is `inherit`.
+            let ruled = self.rules_set_paint;
+            let sets = |property: Property| !ruled && declares(node, property);
+            let taken: Vec<_> = paint
+                .iter()
+                .filter(|&&(property, _)| !sets(property))
+                .copied()
+                .collect();
+            if paints(node) {
+                for &(property, id) in &taken {
+                    self.add_edges(&mut edges, property, id, direct, levels, 1)?;
+                }
+            }
+            let paint = if taken.len() == paint.len() && own_paint.is_empty() {
+                paint
+            } else {
+                let mut all = taken;
+                all.extend(own_paint);
+                Rc::new(all)
+            };
             if node.tag_name().name() == "use" {
                 for target in href_id(node)
                     .and_then(|id| self.copyable_by_id.get(id))
@@ -538,6 +655,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                             direct,
                             declared,
                             cutouts: Rc::clone(&cutouts),
+                            paint: Rc::clone(&paint),
                         });
                     }
                 }
@@ -552,18 +670,74 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                         direct,
                         declared,
                         cutouts: Rc::clone(&cutouts),
+                        paint: Rc::clone(&paint),
                     }),
             );
         }
-        Ok(edges
+        let edges = edges
             .into_iter()
-            .map(|((to, property, direct), cost)| Edge {
+            .map(|((to, property, direct), (cost, copies))| Edge {
                 to,
                 property,
                 direct,
                 cost,
+                copies,
             })
-            .collect())
+            .collect();
+        Ok((edges, size))
+    }
+
+    /// How many copies of the resource it refers to through `property`
+    /// `usvg` makes for `node`. It converts a marker anew at every vertex it
+    /// draws it at: one of a shape for `marker-start` and `marker-end`, and
+    /// up to all of them otherwise. A group passes its markers on to all the
+    /// shapes in it, which are counted by their vertices either way.
+    fn copies(&mut self, node: Node<'a, 'input>, property: Property) -> u64 {
+        match property {
+            Property::Marker(at) => self.marked(node, at),
+            _ => 1,
+        }
+    }
+
+    /// The marker copies `usvg` may draw for a marker property on `node`:
+    /// one per vertex of the shape itself and of the shapes below an element
+    /// that holds some, which take its markers, or one per such shape with
+    /// any vertex for `marker-start` and `marker-end`. An element that sets
+    /// the property itself takes none of `node`'s; one that sets it only in
+    /// a style sheet rule is still counted.
+    fn marked(&mut self, node: Node<'a, 'input>, at: MarkerAt) -> u64 {
+        if let Some(&known) = self.vertices.get(&(node.id(), at)) {
+            return known;
+        }
+        let vertices = shape_vertices(node);
+        let own = match at {
+            MarkerAt::Start | MarkerAt::End => vertices.min(1),
+            MarkerAt::Mid | MarkerAt::All => vertices,
+        };
+        // A `use` that refers back to an element around it counts nothing
+        // there: `usvg` does not draw it.
+        self.vertices.insert((node.id(), at), 0);
+        let copied: Vec<Node<'a, 'input>> = if node.tag_name().name() == "use" {
+            href_id(node)
+                .and_then(|id| self.copyable_by_id.get(id))
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let ruled = self.rules_set_marker;
+        let below = node
+            .children()
+            .chain(copied)
+            .filter(|child| is_drawn(*child) && (ruled || !sets_marker(*child, at)))
+            .fold(0u64, |sum, child| {
+                sum.saturating_add(self.marked(child, at))
+            });
+        let marked = own.saturating_add(below);
+        self.vertices.insert((node.id(), at), marked);
+        marked
     }
 
     fn add_edges(
@@ -573,6 +747,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         id: &str,
         direct: bool,
         levels: usize,
+        copies: u64,
     ) -> Result<(), SvgError> {
         let cost = REFERENCE_HOP_LEVELS + levels;
         let targets: Vec<usize> = self
@@ -588,7 +763,8 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         self.charge_visits(EDGE_VISITS * targets.len())?;
         for to in targets {
             let known = edges.entry((to, property, direct)).or_default();
-            *known = (*known).max(cost);
+            known.0 = known.0.max(cost);
+            known.1 = known.1.saturating_add(copies);
         }
         Ok(())
     }
@@ -602,11 +778,17 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         Ok(())
     }
 
-    /// `own` with the references of the pattern content that a `pattern`
-    /// without content takes from the pattern its `href` names.
-    fn with_pattern_content(&mut self, own: &[Vec<Edge>]) -> Result<Vec<Vec<Edge>>, SvgError> {
+    /// `own` and `sizes` with the references and the elements of the pattern
+    /// content that a `pattern` without content takes from the pattern its
+    /// `href` names.
+    fn with_pattern_content(
+        &mut self,
+        own: &[Vec<Edge>],
+        sizes: &[u64],
+    ) -> Result<(Vec<Vec<Edge>>, Vec<u64>), SvgError> {
         let mut all = own.to_vec();
-        for (index, edges) in all.iter_mut().enumerate() {
+        let mut all_sizes = sizes.to_vec();
+        for ((index, edges), size) in all.iter_mut().enumerate().zip(&mut all_sizes) {
             if self.resources[index].kind != Kind::Pattern {
                 continue;
             }
@@ -634,12 +816,13 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                             direct: false,
                             ..*edge
                         }));
+                        *size = size.saturating_add(sizes[target]);
                         pending.push(target);
                     }
                 }
             }
         }
-        Ok(all)
+        Ok((all, all_sizes))
     }
 }
 
@@ -727,9 +910,7 @@ fn declares(node: Node<'_, '_>, property: Property) -> bool {
         .attributes()
         .filter(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
         .map(|attribute| attribute.value());
-    let styled = node
-        .attribute("style")
-        .into_iter()
+    let styled = usvg_attributes(node, "style")
         .flat_map(simplecss::DeclarationTokenizer::from)
         .filter(|declaration| declaration.name.eq_ignore_ascii_case(name))
         .map(|declaration| declaration.value);
@@ -758,6 +939,200 @@ fn ids_of<'a>(node: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
     node.attributes()
         .filter(|attribute| attribute.name() == "id" && is_read_by_usvg(attribute.namespace()))
         .map(|attribute| attribute.value())
+}
+
+/// Whether `node` sets the marker property `at` again, so that it takes
+/// none from its parent: to any value but `inherit`, in its `style`
+/// attribute, where `usvg` also reads the `marker` shorthand and the last
+/// declaration wins, or else in an attribute. A shape below an element that
+/// sets the shorthand is only left out when it sets the shorthand itself.
+/// Where an element has more than one attribute of a name that `usvg` may
+/// read, every one of them must set the property.
+fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
+    let longhand = at.longhand();
+    let in_styles: Vec<&str> = usvg_attributes(node, "style")
+        .filter_map(|style| {
+            simplecss::DeclarationTokenizer::from(style)
+                .filter(|declaration| {
+                    declaration.name == "marker" || Some(declaration.name) == longhand
+                })
+                .last()
+                .map(|declaration| declaration.value)
+        })
+        .collect();
+    let values: Vec<&str> = if in_styles.is_empty() {
+        longhand
+            .into_iter()
+            .flat_map(|name| usvg_attributes(node, name))
+            .collect()
+    } else {
+        in_styles
+    };
+    !values.is_empty()
+        && values
+            .iter()
+            .all(|value| !value.trim().eq_ignore_ascii_case("inherit"))
+}
+
+/// The values of the attributes named `name` that `usvg` may read on `node`:
+/// those in no namespace and in the namespaces it reads. A document can give
+/// an element more than one, so a count takes the largest.
+fn usvg_attributes<'a>(node: Node<'a, '_>, name: &'a str) -> impl Iterator<Item = &'a str> {
+    node.attributes()
+        .filter(move |attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
+        .map(|attribute| attribute.value())
+}
+
+/// The vertices of the path that `usvg` makes of a shape, at which it draws
+/// the shape's markers: one per segment, where an arc is the cubic curves
+/// that approximate it. `usvg` also draws markers on a `rect`, a `circle` and
+/// an `ellipse`, whose rounded corners and sides it makes of arcs; their
+/// radius is taken at its largest, so a relative length counts as the largest
+/// radius `usvg` can hold. The count may be more than `usvg` makes, never
+/// less.
+fn shape_vertices(node: Node<'_, '_>) -> u64 {
+    let length = |name: &'static str| {
+        usvg_attributes(node, name)
+            .map(length_upper_bound)
+            .reduce(f64::max)
+    };
+    let quarters = |radius: f64| 4 * arc_segments(radius, std::f64::consts::FRAC_PI_2);
+    let points = || {
+        usvg_attributes(node, "points")
+            .map(|points| svgtypes::PointsParser::from(points).count() as u64)
+            .max()
+            .unwrap_or(0)
+    };
+    match node.tag_name().name() {
+        "path" => usvg_attributes(node, "d")
+            .map(path_vertices)
+            .max()
+            .unwrap_or(0),
+        "polyline" => points(),
+        // The closing segment of a polygon is one more.
+        "polygon" => points() + 1,
+        "line" => 2,
+        // A move, four sides and a close, and four corners when rounded.
+        "rect" => {
+            let radius = length("rx")
+                .into_iter()
+                .chain(length("ry"))
+                .fold(0.0, f64::max);
+            6 + if radius > 0.0 { quarters(radius) } else { 0 }
+        }
+        // A move, four quarters and a close.
+        "circle" | "ellipse" => {
+            let radius = length("r")
+                .into_iter()
+                .chain(length("rx"))
+                .chain(length("ry"))
+                .fold(0.0, f64::max);
+            2 + quarters(radius)
+        }
+        _ => 0,
+    }
+}
+
+/// The segments `svgtypes::SimplifyingPathParser`, which `usvg` reads path
+/// data with, makes of `data`, counted without making them: an arc becomes
+/// as many cubic curves as `kurbo` approximates it with, and a close may be
+/// followed by a move it adds.
+fn path_vertices(data: &str) -> u64 {
+    use svgtypes::PathSegment;
+    let (mut current, mut start) = ((0.0, 0.0), (0.0, 0.0));
+    let mut count = 0u64;
+    for segment in svgtypes::PathParser::from(data) {
+        let Ok(segment) = segment else {
+            break;
+        };
+        let to = |abs: bool, x: f64, y: f64| {
+            if abs {
+                (x, y)
+            } else {
+                (current.0 + x, current.1 + y)
+            }
+        };
+        let (next, segments) = match segment {
+            PathSegment::MoveTo { abs, x, y } => {
+                let next = to(abs, x, y);
+                start = next;
+                (next, 1)
+            }
+            PathSegment::LineTo { abs, x, y }
+            | PathSegment::CurveTo { abs, x, y, .. }
+            | PathSegment::SmoothCurveTo { abs, x, y, .. }
+            | PathSegment::Quadratic { abs, x, y, .. }
+            | PathSegment::SmoothQuadratic { abs, x, y } => (to(abs, x, y), 1),
+            PathSegment::HorizontalLineTo { abs, x } => {
+                (to(abs, x, if abs { current.1 } else { 0.0 }), 1)
+            }
+            PathSegment::VerticalLineTo { abs, y } => {
+                (to(abs, if abs { current.0 } else { 0.0 }, y), 1)
+            }
+            PathSegment::EllipticalArc {
+                abs,
+                rx,
+                ry,
+                x_axis_rotation,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => {
+                let next = to(abs, x, y);
+                let arc = kurbo::SvgArc {
+                    from: kurbo::Point::new(current.0, current.1),
+                    to: kurbo::Point::new(next.0, next.1),
+                    radii: kurbo::Vec2::new(rx, ry),
+                    x_rotation: x_axis_rotation.to_radians(),
+                    large_arc,
+                    sweep,
+                };
+                let segments = kurbo::Arc::from_svg_arc(&arc).map_or(1, |arc| {
+                    arc_segments(arc.radii.x.max(arc.radii.y), arc.sweep_angle)
+                });
+                (next, segments)
+            }
+            PathSegment::ClosePath { .. } => (start, 2),
+        };
+        current = next;
+        count = count.saturating_add(segments);
+    }
+    count
+}
+
+/// The cubic curves that `kurbo` approximates an arc of `radius` that sweeps
+/// `sweep` radians with, at the tolerance that `svgtypes` and `usvg` use.
+fn arc_segments(radius: f64, sweep: f64) -> u64 {
+    const TOLERANCE: f64 = 0.1;
+    let per_turn = (1.1163 * radius.abs() / TOLERANCE)
+        .powf(1.0 / 6.0)
+        .max(3.999_999);
+    let segments = (per_turn * sweep.abs() / std::f64::consts::TAU).ceil();
+    // A sweep that is not a number makes one segment, as does no sweep; a
+    // count past the largest number is counted as the largest.
+    (segments as u64).max(1)
+}
+
+/// The largest number of user units the length `value` can be: an absolute
+/// length converted to pixels, and the largest radius `usvg` can hold for a
+/// length relative to a font or a viewport.
+fn length_upper_bound(value: &str) -> f64 {
+    use svgtypes::LengthUnit;
+    let largest = f64::from(f32::MAX);
+    let Ok(length) = value.parse::<svgtypes::Length>() else {
+        return 0.0;
+    };
+    let pixels = match length.unit {
+        LengthUnit::None | LengthUnit::Px => 1.0,
+        LengthUnit::In => 96.0,
+        LengthUnit::Cm => 96.0 / 2.54,
+        LengthUnit::Mm => 96.0 / 25.4,
+        LengthUnit::Pt => 4.0 / 3.0,
+        LengthUnit::Pc => 16.0,
+        _ => return largest,
+    };
+    (length.number.abs() * pixels).min(largest)
 }
 
 /// The id a `use` or a pattern refers to in the same document.
@@ -811,8 +1186,16 @@ fn declaration_inherits<'a>(
         .collect()
 }
 
-/// Refuses a cycle that `usvg` does not break, and a chain that is too deep.
-fn check_graph(kinds: &[Kind], edges: &[Vec<Edge>]) -> Result<(), SvgError> {
+/// Refuses a cycle that `usvg` does not break, a chain that is too deep, and
+/// references that make `usvg` convert more elements than the use expansion
+/// of a document may have. `sizes` counts the elements of each resource, and
+/// `document` holds the references and the elements of the document itself.
+fn check_graph(
+    kinds: &[Kind],
+    edges: &[Vec<Edge>],
+    sizes: &[u64],
+    document: (Vec<Edge>, u64),
+) -> Result<(), SvgError> {
     // A cycle through a marker ends by itself, so only the cycles among the
     // other resources can recurse without end.
     let unguarded: Vec<Vec<Edge>> = edges
@@ -847,7 +1230,25 @@ fn check_graph(kinds: &[Kind], edges: &[Vec<Edge>]) -> Result<(), SvgError> {
     // The components come last-reached first, so the depth of every component
     // a reference leads to is known by the time it is needed.
     let mut depth = vec![0; components.len()];
+    // The elements `usvg` converts for a resource, with the copies of the
+    // resources it refers to. A reference within a cycle is left out: `usvg`
+    // removes it, and the depth check bounds the laps it makes before.
+    let mut converted = vec![0u64; kinds.len()];
     for (component, members) in components.iter().enumerate() {
+        for &member in members {
+            converted[member] = edges[member]
+                .iter()
+                .filter(|edge| component_of[edge.to] != component)
+                .fold(sizes[member], |sum, edge| {
+                    sum.saturating_add(edge.copies.saturating_mul(converted[edge.to]))
+                });
+        }
+        if members.len() > 1 && members.iter().any(|&member| kinds[member] == Kind::Marker) {
+            let lapped = marker_cycle_copies(members, edges, &component_of, &converted);
+            for &member in members {
+                converted[member] = lapped;
+            }
+        }
         let mut leaving = 0;
         let mut one_lap = 0;
         for &member in members {
@@ -868,7 +1269,49 @@ fn check_graph(kinds: &[Kind], edges: &[Vec<Edge>]) -> Result<(), SvgError> {
             return Err(too_deep_error());
         }
     }
+    let (document_edges, document_size) = document;
+    let total = document_edges.iter().fold(document_size, |sum, edge| {
+        sum.saturating_add(edge.copies.saturating_mul(converted[edge.to]))
+    });
+    if total > MAX_INITIAL_PARSE_EXPANDED_NODES as u64 {
+        return Err(too_many_copies_error());
+    }
     Ok(())
+}
+
+/// The most elements `usvg` converts for a resource of `members`, a cycle
+/// that goes through a marker, from the elements `converted` that each member
+/// holds and reaches outside it. `usvg` only skips a marker it is already
+/// drawing, so it follows a path through the cycle that meets each member at
+/// most once, and every step makes as many copies as a member refers to the
+/// others.
+fn marker_cycle_copies(
+    members: &[usize],
+    edges: &[Vec<Edge>],
+    component_of: &[usize],
+    converted: &[u64],
+) -> u64 {
+    let component = component_of[members[0]];
+    let base = members
+        .iter()
+        .fold(0u64, |sum, &member| sum.saturating_add(converted[member]));
+    let step = members
+        .iter()
+        .map(|&member| {
+            edges[member]
+                .iter()
+                .filter(|edge| component_of[edge.to] == component)
+                .fold(0u64, |sum, edge| sum.saturating_add(edge.copies))
+        })
+        .max()
+        .unwrap_or(0);
+    let mut copies = 1u64;
+    let mut total = 0u64;
+    for _ in 0..members.len() {
+        total = total.saturating_add(copies);
+        copies = copies.saturating_mul(step);
+    }
+    base.saturating_mul(total)
 }
 
 /// Accepts a resource that refers to itself, and two resources that refer to

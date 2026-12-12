@@ -18,6 +18,7 @@ resvg = { workspace = true }
 roxmltree = { workspace = true }
 skrifa = { workspace = true }
 svgtypes = { workspace = true }
+kurbo = { workspace = true }
 usvg = { workspace = true }
 
 [lints]
