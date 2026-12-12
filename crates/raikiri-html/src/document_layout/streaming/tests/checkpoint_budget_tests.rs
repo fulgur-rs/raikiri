@@ -1,0 +1,156 @@
+//! How many times a stream cascades the document it has parsed so far.
+
+use super::*;
+
+/// Feed `html` in `chunk` byte pieces with a checkpoint after every
+/// `checkpoint` bytes, and return the stream ready to finish.
+fn fed<'r>(
+    resources: &'r RenderResources<'static>,
+    html: &str,
+    chunk: usize,
+    checkpoint: usize,
+    config: LayoutConfig,
+) -> StreamingLayout<'r, 'static, Shared> {
+    let mut stream = StreamingLayout::new(
+        resources,
+        PageDefaults::default(),
+        config,
+        Shared::default(),
+    )
+    .checkpoint_bytes(checkpoint);
+    for piece in html.as_bytes().chunks(chunk) {
+        stream.feed(piece).expect("feed");
+    }
+    stream
+}
+
+#[test]
+fn checkpoints_spread_out_as_the_input_grows() {
+    let html = long_document();
+    let checkpoint = 256;
+    let fixed_interval = html.len() / checkpoint;
+    let resources = RenderResources::new();
+    let shared = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        shared.clone(),
+    )
+    .checkpoint_bytes(checkpoint);
+    for piece in html.as_bytes().chunks(64) {
+        stream.feed(piece).expect("feed");
+    }
+    let cascades = stream.cascades;
+    // The first intervals keep their configured length, the later ones grow
+    // by an eighth: far fewer cascades than one per interval.
+    assert!(cascades >= CHECKPOINT_GROWTH_DIVISOR as usize, "{cascades}");
+    assert!(
+        cascades * 4 < fixed_interval,
+        "{cascades} of {fixed_interval}"
+    );
+    // The interval grows from the input cascaded last.
+    assert!(stream.checkpoint_interval() > checkpoint);
+    assert_eq!(
+        stream.checkpoint_interval() as u64,
+        stream.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR
+    );
+    // Pages still arrive before the input ends, and match a batch layout.
+    assert!(!shared.0.borrow().is_empty());
+    assert!(matches!(
+        stream.finish().expect("finish"),
+        StreamStatus::Completed(_)
+    ));
+    assert_eq!(*shared.0.borrow(), batch_pages(&html));
+}
+
+#[test]
+fn the_interval_grows_after_eight_intervals() {
+    let html = long_document();
+    let resources = RenderResources::new();
+    // Checkpoints fall at every 1000 bytes; the one at 8000 bytes still
+    // keeps the configured interval, the one at 9000 bytes grows it.
+    let stream = fed(
+        &resources,
+        &html[..8000],
+        100,
+        1000,
+        LayoutConfig::default(),
+    );
+    assert_eq!(stream.cascaded_bytes, 8000);
+    assert_eq!(stream.checkpoint_interval(), 1000);
+    let stream = fed(
+        &resources,
+        &html[..9000],
+        100,
+        1000,
+        LayoutConfig::default(),
+    );
+    assert_eq!(stream.cascaded_bytes, 9000);
+    assert_eq!(stream.checkpoint_interval(), 1125);
+}
+
+#[test]
+fn forward_dependent_selectors_stop_later_checkpoints() {
+    let html = long_document().replace("<style>", "<style>p:last-child { color: red } ");
+    let resources = RenderResources::new();
+    let stream = fed(&resources, &html, 512, 512, LayoutConfig::default());
+    // The first checkpoint after the body starts finds the selector; no
+    // page can be final after it, so no later checkpoint cascades again.
+    assert_eq!(stream.cascades, 1);
+    assert!(stream.no_final_pages);
+    assert!(matches!(
+        stream.finish().expect("finish"),
+        StreamStatus::Completed(_)
+    ));
+}
+
+#[test]
+fn a_fired_signal_stops_checkpoints_before_the_cascade() {
+    let controller = AbortController::new();
+    controller.abort();
+    let config = LayoutConfig::builder()
+        .signal(Some(controller.signal.clone()))
+        .build();
+    let html = long_document();
+    let resources = RenderResources::new();
+    let stream = fed(&resources, &html, 512, 512, config);
+    assert_eq!(stream.cascades, 0);
+    assert!(matches!(
+        stream.finish().expect("finish"),
+        StreamStatus::Aborted
+    ));
+}
+
+#[test]
+fn a_signal_fired_after_checkpoints_stop_ends_the_stream() {
+    let controller = AbortController::new();
+    let config = LayoutConfig::builder()
+        .signal(Some(controller.signal.clone()))
+        .build();
+    let html = long_document().replace("<style>", "<style>p:last-child { color: red } ");
+    let (head, tail) = html.split_at(html.len() / 2);
+    let resources = RenderResources::new();
+    let mut stream = fed(&resources, head, 512, 512, config);
+    assert!(stream.no_final_pages);
+    controller.abort();
+    stream.feed(tail.as_bytes()).expect("feed");
+    assert!(stream.aborted);
+    assert_eq!(stream.cascades, 1);
+    assert!(matches!(
+        stream.finish().expect("finish"),
+        StreamStatus::Aborted
+    ));
+}
+
+#[test]
+fn one_large_feed_spaces_checkpoints_by_the_parsed_input() {
+    // The whole document in one feed: each checkpoint counts only the
+    // input parsed before it, as with small feeds.
+    let html = long_document();
+    let resources = RenderResources::new();
+    let whole = fed(&resources, &html, html.len(), 256, LayoutConfig::default());
+    let pieces = fed(&resources, &html, 64, 256, LayoutConfig::default());
+    assert_eq!(whole.cascades, pieces.cascades);
+    assert_eq!(whole.cascaded_bytes, pieces.cascaded_bytes);
+}

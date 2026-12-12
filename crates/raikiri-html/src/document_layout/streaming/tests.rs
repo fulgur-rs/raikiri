@@ -7,6 +7,7 @@ use crate::StringFetchMode;
 use crate::layout;
 
 mod avoided_chain_tests;
+mod checkpoint_budget_tests;
 #[cfg(feature = "streaming-diagnostics")]
 mod diagnostics_tests;
 mod earlier_warnings_tests;
