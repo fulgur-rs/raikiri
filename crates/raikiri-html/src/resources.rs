@@ -1665,15 +1665,17 @@ fn parse_cascaded_with_resources<R: Read>(
     let options = resources.parse_options(&extra_stylesheets, network_ref);
     let limits = resources.parse_limits();
     let uncascaded = parse(input, &options, &limits)?;
-    let mut document = crate::document_parse::assemble_document(
+    crate::document_parse::assemble_document(
         uncascaded,
         &options,
         &limits,
         resources.configured_fonts(),
         resources.configured_border_width_device_scale(),
-    )?;
-    document.response_budget = Arc::clone(&resources.budget);
-    Ok(document)
+    )
+    .map(|mut document| {
+        document.response_budget = Arc::clone(&resources.budget);
+        document
+    })
 }
 
 /// Whether the `pseudo` of element `node` generates a box that can paint
