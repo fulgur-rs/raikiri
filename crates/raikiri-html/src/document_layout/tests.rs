@@ -909,6 +909,30 @@ fn inline_svg_is_a_scene_unless_the_root_asks_for_pixels() {
 }
 
 #[test]
+fn inline_svg_reports_a_picture_that_cannot_be_drawn_each_time_it_is_asked_for() {
+    // Forty filter results of a viewport drawn a hundred times over ask for
+    // more pixels than a filter may hold.
+    let html = format!(
+        "{SVG_PAGE}<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><filter id='f'>{}</filter><rect width='40' height='20' filter='url(#f)'/></svg>",
+        "<feOffset dx='1'/>".repeat(40)
+    );
+    with_first_page(
+        &html,
+        LayoutOptions::new().svg_raster_scale(100.0),
+        |page| {
+            for _ in 0..2 {
+                assert!(matches!(
+                    svg_picture(page),
+                    Err(raikiri_svg::SvgSceneError::Svg(
+                        raikiri_svg::SvgError::FilterLimitExceeded { .. }
+                    ))
+                ));
+            }
+        },
+    );
+}
+
+#[test]
 fn inline_svg_falls_back_to_pixels_for_a_mask_and_reports_an_invalid_document() {
     let masked = format!(
         "{SVG_PAGE}<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><mask id='m'><rect width='10' height='10' fill='white'/></mask><rect width='20' height='10' fill='red' mask='url(#m)'/></svg>"

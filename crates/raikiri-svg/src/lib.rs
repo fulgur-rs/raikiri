@@ -241,7 +241,7 @@ pub enum SvgDrawBudget {
     /// Bytes of the layers, clip and mask buffers and pattern tiles that are
     /// alive at once.
     HeldBytes,
-    /// Pixel operations left in the [`SvgWorkBudget`] the picture shares
+    /// Pixel operations left in the `SvgWorkBudget` the picture shares
     /// with others.
     SharedWork,
 }
@@ -262,11 +262,12 @@ impl SvgDrawBudget {
 /// bounds how many pictures a caller draws. A caller that draws the pictures
 /// of one untrusted document, or draws the same picture again because it
 /// could not keep it, shares one of these among them: each raster drawn
-/// through [`SvgDocument::rasterize_sharing_work`] takes the work its checks
+/// through `SvgDocument::rasterize_sharing_work` takes the work its checks
 /// count for it before anything is drawn, and a picture that asks for more
 /// than is left is refused and spends what is left, so the pictures after it
 /// are refused before they are parsed into a tree.
 #[derive(Debug)]
+#[doc(hidden)]
 pub struct SvgWorkBudget {
     left: std::sync::atomic::AtomicU64,
 }
@@ -1047,9 +1048,8 @@ impl SvgDocument {
                 viewport,
                 root_style,
                 prepared,
-                fonts,
+                (fonts, shared_work),
                 (width, height, device_scale),
-                shared_work,
                 &mut pixels,
             );
             // A root that is not visible keeps the blank raster it always
@@ -1077,9 +1077,8 @@ impl SvgDocument {
         viewport: SvgViewport,
         root_style: SvgRootStyle,
         prepared: Option<String>,
-        fonts: Option<&dyn SvgFontSource>,
+        (fonts, shared_work): (Option<&dyn SvgFontSource>, Option<&SvgWorkBudget>),
         (width, height, device_scale): (u32, u32, f32),
-        shared_work: Option<&SvgWorkBudget>,
         pixels: &mut Vec<u8>,
     ) -> Result<(), SvgError> {
         let resources = fonts.map_or_else(SvgResources::new, |fonts| {
@@ -1104,10 +1103,12 @@ impl SvgDocument {
                 width: viewport.width * device_scale,
                 height: viewport.height * device_scale,
             },
-            raster_opacity,
-            root_style
-                .neutralize_root_opacity
-                .then_some(root_style.opacity),
+            (
+                raster_opacity,
+                root_style
+                    .neutralize_root_opacity
+                    .then_some(root_style.opacity),
+            ),
             shared_work,
             pixels,
         )
@@ -5694,8 +5695,7 @@ fn render_tree(
     width: u32,
     height: u32,
     viewport: SvgViewport,
-    opacity: f32,
-    neutralized_root_opacity: Option<f32>,
+    (opacity, neutralized_root_opacity): (f32, Option<f32>),
     shared_work: Option<&SvgWorkBudget>,
     pixels: &mut Vec<u8>,
 ) -> Result<(), SvgError> {
