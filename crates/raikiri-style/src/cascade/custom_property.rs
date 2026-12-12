@@ -508,6 +508,8 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::OverflowY => "overflow-y",
         PropertyKey::ColumnWidth => "column-width",
         PropertyKey::ColumnCount => "column-count",
+        PropertyKey::ColumnHeight => "column-height",
+        PropertyKey::ColumnWrap => "column-wrap",
         PropertyKey::OutlineWidth => "outline-width",
         PropertyKey::OutlineStyle => "outline-style",
         PropertyKey::OutlineColor => "outline-color",
@@ -1095,6 +1097,9 @@ pub(crate) fn project_deferred_value(
             }
             crate::property::PropertyKey::ColumnCount => {
                 PropertyValue::ColumnCount(shorthand.count)
+            }
+            crate::property::PropertyKey::ColumnHeight => {
+                PropertyValue::ColumnHeight(shorthand.height)
             }
             _ => return None,
         },

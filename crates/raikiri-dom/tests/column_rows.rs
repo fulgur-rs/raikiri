@@ -1,0 +1,393 @@
+//! Columns with a height of their own (`column-height`) and columns that wrap
+//! into rows (`column-wrap`), CSS Multi-column Layout 2, section 3.
+//!
+//! The expected pieces are the ones Chromium gives the same markup in an 800px
+//! by 600px viewport with the body margin of 8px and 10px Ahem text: each is
+//! the left, top, width and height of a client rectangle of the element.
+
+use raikiri_html::{
+    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
+    parse_html_with_resources,
+};
+use raikiri_traits::{LayoutConfig, PageDefaults};
+
+const AHEM: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/text-autospace/Ahem.ttf"
+));
+
+/// One piece of a box: its left, top, width and height.
+type Piece = (f32, f32, f32, f32);
+
+/// The pieces of each element with an `id` on the only page.
+fn pieces_of(body: &str) -> Vec<(String, Piece)> {
+    let html = format!(
+        "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
+         body {{ margin: 8px; font: 10px/10px Ahem }} div {{ box-sizing: border-box }}</style>{body}"
+    );
+    let fonts = FontCollectionBuilder::new()
+        .font_bytes("Ahem", AHEM.to_vec())
+        .build()
+        .expect("fonts");
+    let resources = RenderResources::new().fonts(fonts);
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let status = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout");
+    let LayoutStatus::Completed(result) = status else {
+        panic!("expected a complete layout");
+    };
+    let page = result.page(0).expect("page");
+    let dom = page.dom();
+    page.fragments()
+        .filter_map(|fragment| {
+            let id = dom.attr(fragment.node(), "id")?;
+            let rect = fragment.rect();
+            Some((id.to_owned(), (rect.x, rect.y, rect.width, rect.height)))
+        })
+        .collect()
+}
+
+/// Lays out `body` and checks the pieces of each element in `expected`,
+/// all of them and in order.
+fn check(label: &str, body: &str, expected: &[(&str, &[Piece])]) {
+    let pieces = pieces_of(body);
+    for &(id, rects) in expected {
+        let got: Vec<Piece> = pieces
+            .iter()
+            .filter(|(name, _)| name == id)
+            .map(|(_, rect)| *rect)
+            .collect();
+        assert!(
+            got.len() == rects.len()
+                && got.iter().zip(rects).all(|(got, rect)| {
+                    (got.0 - rect.0).abs() <= 0.05
+                        && (got.1 - rect.1).abs() <= 0.05
+                        && (got.2 - rect.2).abs() <= 0.05
+                        && (got.3 - rect.3).abs() <= 0.05
+                }),
+            "{label}: #{id} has pieces {got:?}, expected {rects:?}"
+        );
+    }
+}
+
+/// The block after the container, 5px tall, at `top`.
+fn after(top: f32) -> (&'static str, &'static [Piece]) {
+    let piece: &'static [Piece] = Box::leak(Box::new([(8.0, top, 784.0, 5.0)]));
+    ("after", piece)
+}
+
+const AFTER: &str = "<div id=after style='height:5px'></div>";
+
+/// Two columns 100px wide with no column gap.
+const TWO: &str = "columns:2;width:200px;column-gap:0";
+
+#[test]
+fn columns_with_a_height_wrap_into_rows() {
+    let rows: &[Piece] = &[
+        (8.0, 8.0, 100.0, 20.0),
+        (108.0, 8.0, 100.0, 20.0),
+        (8.0, 38.0, 100.0, 20.0),
+        (108.0, 38.0, 100.0, 20.0),
+        (8.0, 68.0, 100.0, 10.0),
+        (108.0, 68.0, 100.0, 10.0),
+    ];
+    for style in [
+        format!("{TWO};column-height:20px;row-gap:10px"),
+        "columns:2 / 20px;width:200px;column-gap:0;row-gap:10px".to_owned(),
+    ] {
+        check(
+            &style,
+            &format!("<div style='{style}'><div id=a style='height:100px'></div></div>{AFTER}"),
+            &[("a", rows), after(88.0)],
+        );
+    }
+}
+
+#[test]
+fn the_lines_of_a_paragraph_wrap_into_rows() {
+    let spans = (0..7)
+        .map(|index| format!("<span id=l{index}>x</span>"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let line = |x: f32, y: f32| -> &'static [Piece] { Box::leak(Box::new([(x, y, 10.0, 10.0)])) };
+    check(
+        "lines",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:5px'><p id=p style='margin:0'>{spans}</p></div>{AFTER}"
+        ),
+        &[
+            ("l0", line(8.0, 8.0)),
+            ("l1", line(8.0, 18.0)),
+            ("l2", line(108.0, 8.0)),
+            ("l3", line(108.0, 18.0)),
+            ("l4", line(8.0, 33.0)),
+            ("l5", line(8.0, 43.0)),
+            ("l6", line(108.0, 33.0)),
+            after(53.0),
+        ],
+    );
+}
+
+#[test]
+fn spanners_in_a_wrapper_take_room_from_their_rows() {
+    check(
+        "spanner",
+        &format!(
+            "<div style='{TWO};column-height:20px;column-wrap:wrap;row-gap:10px'><div id=w>\
+             <div id=a style='height:10px'></div>\
+             <div id=s style='column-span:all;height:5px'></div>\
+             <div id=b style='height:30px'></div>\
+             <div id=t style='column-span:all;height:15px'></div>\
+             <div id=u style='column-span:all;height:15px'></div>\
+             <div id=c style='height:30px'></div></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 100.0, 5.0), (108.0, 8.0, 100.0, 5.0)]),
+            ("s", &[(8.0, 13.0, 200.0, 5.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 18.0, 100.0, 10.0),
+                    (108.0, 18.0, 100.0, 10.0),
+                    (8.0, 38.0, 100.0, 5.0),
+                    (108.0, 38.0, 100.0, 5.0),
+                ],
+            ),
+            ("t", &[(8.0, 43.0, 200.0, 15.0)]),
+            ("u", &[(8.0, 68.0, 200.0, 15.0)]),
+            (
+                "c",
+                &[
+                    (8.0, 83.0, 100.0, 5.0),
+                    (108.0, 83.0, 100.0, 5.0),
+                    (8.0, 98.0, 100.0, 10.0),
+                    (108.0, 98.0, 100.0, 10.0),
+                ],
+            ),
+            after(118.0),
+        ],
+    );
+}
+
+#[test]
+fn columns_that_do_not_wrap_overflow_their_row() {
+    check(
+        "nowrap",
+        &format!(
+            "<div style='{TWO};column-height:20px;column-wrap:nowrap'><div id=a style='height:70px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 20.0),
+                    (108.0, 8.0, 100.0, 20.0),
+                    (208.0, 8.0, 100.0, 20.0),
+                    (308.0, 8.0, 100.0, 10.0),
+                ],
+            ),
+            after(28.0),
+        ],
+    );
+}
+
+#[test]
+fn wrapping_rows_without_a_column_height_take_the_container_height() {
+    check(
+        "height",
+        &format!(
+            "<div style='{TWO};height:30px;column-wrap:wrap;row-gap:10px'><div id=a style='height:100px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 30.0),
+                    (108.0, 8.0, 100.0, 30.0),
+                    (8.0, 48.0, 100.0, 20.0),
+                    (108.0, 48.0, 100.0, 20.0),
+                ],
+            ),
+            after(38.0),
+        ],
+    );
+}
+
+#[test]
+fn without_any_height_forced_breaks_fill_the_rows() {
+    check(
+        "forced",
+        &format!(
+            "<div style='{TWO};column-wrap:wrap;row-gap:10px'>\
+             <div id=a style='height:10px;break-after:column'></div>\
+             <div id=b style='height:30px;break-after:column'></div>\
+             <div id=c style='height:20px'></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 100.0, 10.0)]),
+            ("b", &[(108.0, 8.0, 100.0, 30.0)]),
+            ("c", &[(8.0, 48.0, 100.0, 10.0), (108.0, 48.0, 100.0, 10.0)]),
+            after(58.0),
+        ],
+    );
+}
+
+#[test]
+fn right_to_left_rows_start_at_the_right() {
+    check(
+        "rtl",
+        &format!(
+            "<div style='columns:2;width:200px;column-gap:20px;column-height:20px;row-gap:10px;direction:rtl'>\
+             <div id=a style='height:60px'></div>\
+             <div id=m style='width:40px;height:10px;margin:0 auto'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (118.0, 8.0, 90.0, 20.0),
+                    (8.0, 8.0, 90.0, 20.0),
+                    (118.0, 38.0, 90.0, 15.0),
+                    (8.0, 38.0, 90.0, 5.0),
+                ],
+            ),
+            ("m", &[(33.0, 43.0, 40.0, 10.0)]),
+            after(58.0),
+        ],
+    );
+}
+
+#[test]
+fn a_minimum_height_and_insets_size_the_container() {
+    check(
+        "minheight",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px;min-height:90px;padding:3px;border:2px solid'>\
+             <div id=a style='height:30px'></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(13.0, 13.0, 95.0, 15.0), (108.0, 13.0, 95.0, 15.0)]),
+            after(98.0),
+        ],
+    );
+}
+
+#[test]
+fn the_normal_row_gap_of_columns_is_one_em() {
+    check(
+        "normal gap",
+        &format!(
+            "<div style='{TWO};column-height:20px'><div id=a style='height:70px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 20.0),
+                    (108.0, 8.0, 100.0, 20.0),
+                    (8.0, 38.0, 100.0, 15.0),
+                    (108.0, 38.0, 100.0, 15.0),
+                ],
+            ),
+            after(58.0),
+        ],
+    );
+}
+
+#[test]
+fn a_box_with_size_containment_is_not_broken() {
+    check(
+        "contained",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px;column-fill:auto'>\
+             <div id=a style='height:10px'></div>\
+             <div id=b style='height:15px;contain:size'></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 100.0, 10.0)]),
+            ("b", &[(108.0, 8.0, 100.0, 15.0)]),
+            after(28.0),
+        ],
+    );
+}
+
+#[test]
+fn rows_overflow_a_container_that_a_maximum_height_holds_shorter() {
+    check(
+        "max-height",
+        &format!(
+            "<div id=m style='{TWO};column-height:20px;row-gap:10px;max-height:40px'><div id=a style='height:100px'></div></div>{AFTER}"
+        ),
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 40.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 20.0),
+                    (108.0, 8.0, 100.0, 20.0),
+                    (8.0, 38.0, 100.0, 20.0),
+                    (108.0, 38.0, 100.0, 20.0),
+                    (8.0, 68.0, 100.0, 10.0),
+                    (108.0, 68.0, 100.0, 10.0),
+                ],
+            ),
+            after(48.0),
+        ],
+    );
+}
+
+#[test]
+fn columns_that_do_not_wrap_after_a_spanner_take_a_pixel_each() {
+    // As in Chromium, the content after a spanner that ends below the
+    // column height finds no room in the one row, so each of its columns
+    // takes a pixel, and the container keeps the column height.
+    let pieces = pieces_of(&format!(
+        "<div style='{TWO};column-height:20px;column-wrap:nowrap'>\
+         <div id=a style='height:30px'></div>\
+         <div id=s style='column-span:all;height:10px'></div>\
+         <div id=b style='height:6px'></div></div>{AFTER}"
+    ));
+    let of = |id: &str| -> Vec<Piece> {
+        pieces
+            .iter()
+            .filter(|(name, _)| name == id)
+            .map(|(_, rect)| *rect)
+            .collect()
+    };
+    assert_eq!(
+        of("a"),
+        [(8.0, 8.0, 100.0, 15.0), (108.0, 8.0, 100.0, 15.0)]
+    );
+    assert_eq!(of("s"), [(8.0, 23.0, 200.0, 10.0)]);
+    assert_eq!(
+        of("b"),
+        (0..6)
+            .map(|column| (8.0 + 100.0 * column as f32, 33.0, 100.0, 1.0))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(of("after"), [(8.0, 28.0, 784.0, 5.0)]);
+}
+
+#[test]
+fn a_spanner_in_the_gap_after_a_row_starts_the_next_row() {
+    check(
+        "spanner in a gap",
+        &format!(
+            "<div style='{TWO};column-height:40px;row-gap:20px'>\
+             <div id=s style='column-span:all;height:50px'></div>\
+             <div id=t style='column-span:all;height:5px'></div>\
+             <div id=a style='height:20px'></div></div>{AFTER}"
+        ),
+        &[
+            ("s", &[(8.0, 8.0, 200.0, 50.0)]),
+            ("t", &[(8.0, 68.0, 200.0, 5.0)]),
+            ("a", &[(8.0, 73.0, 100.0, 10.0), (108.0, 73.0, 100.0, 10.0)]),
+            after(108.0),
+        ],
+    );
+}

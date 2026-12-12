@@ -83,6 +83,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
             &LengthPercentageOrCalc::RelativeCalc(*calc),
         )),
         PropertyValue::ColumnSpan(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::ColumnWrap(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::AspectRatio(value) => Some(serialize_aspect_ratio(*value)),
         PropertyValue::ContainIntrinsicWidth(size)
         | PropertyValue::ContainIntrinsicHeight(size) => {
@@ -708,6 +709,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::ColumnWidth(..)
         | PropertyValue::Columns(..)
         | PropertyValue::ColumnFill(..)
+        | PropertyValue::ColumnHeight(..)
         | PropertyValue::ColumnRule(..)
         | PropertyValue::ColumnRuleWidth(..)
         | PropertyValue::ColumnRuleStyle(..)

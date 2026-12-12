@@ -267,6 +267,8 @@ keyword_defaults! {
     ContainIntrinsicWidth, false => PropertyValue::ContainIntrinsicWidth(lift_contain_intrinsic_size(source.contain_intrinsic_width));
     ContainIntrinsicHeight, false => PropertyValue::ContainIntrinsicHeight(lift_contain_intrinsic_size(source.contain_intrinsic_height));
     ColumnWidth, false => PropertyValue::ColumnWidth(lift_column_width(source.column_width));
+    ColumnHeight, false => PropertyValue::ColumnHeight(lift_column_width(source.column_height));
+    ColumnWrap, false => PropertyValue::ColumnWrap(dup(&source.column_wrap));
     OverflowX, false => PropertyValue::OverflowX(source.overflow.x);
     OverflowY, false => PropertyValue::OverflowY(source.overflow.y);
     TextIndent, true => {

@@ -216,6 +216,8 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         column_span: _,
         aspect_ratio: _,
         column_width: _,
+        column_height: _,
+        column_wrap: _,
         column_rule: _,
         custom_properties,
         local_custom_properties,

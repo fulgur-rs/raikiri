@@ -17,25 +17,26 @@ use crate::property::{
     BackgroundRepeat, BackgroundRepeatKeyword, BorderCollapseValue, BorderColor,
     BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderStyle,
     BoxDecorationBreak, BoxSizing, BreakBetween, BreakInside, CaptionSideValue, ClearValue,
-    ClipPath, ColumnCountValue, ColumnFillValue, ColumnSpanValue, Contain, ContainerType,
-    ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue, CssColor, Direction,
-    DisplayValue, EmptyCellsValue, FilterFunction, FlexDirectionValue, FlexWrapValue, FloatValue,
-    FontFamilyKind, FontFamilyName, FontFeatureSettings, FontKerning, FontLanguageOverride,
-    FontOpticalSizing, FontPaletteValue, FontStyle, FontSynthesisValue, FontVariantCaps,
-    FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures, FontVariantNumeric,
-    FontVariantPosition, FontVariationSettings, GridAutoFlowValue, GridLineValue,
-    GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens,
-    Isolation, LineBreak, ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit,
-    OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue,
-    RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast,
-    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify,
-    TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition,
-    TextWrapMode, TextWrapStyle, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace,
-    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, initial_font_family,
+    ClipPath, ColumnCountValue, ColumnFillValue, ColumnSpanValue, ColumnWrapValue, Contain,
+    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
+    CssColor, Direction, DisplayValue, EmptyCellsValue, FilterFunction, FlexDirectionValue,
+    FlexWrapValue, FloatValue, FontFamilyKind, FontFamilyName, FontFeatureSettings, FontKerning,
+    FontLanguageOverride, FontOpticalSizing, FontPaletteValue, FontStyle, FontSynthesisValue,
+    FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
+    FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
+    GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
+    HyphenateLimitChars, Hyphens, Isolation, LineBreak, ListStylePosition, ListStyleType,
+    MaskImage, MixBlendMode, ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
+    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue,
+    TextAlign, TextAlignLast, TextAutospace, TextCombineUpright, TextDecorationColor,
+    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
+    TextJustify, TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, UnicodeBidi, VerticalAlign, Visibility,
+    VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
+    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -2127,6 +2128,12 @@ pub struct ComputedValues {
     pub aspect_ratio: AspectRatioValue,
     /// Computed `column-width` — non-inherited multicol container setting.
     pub column_width: ComputedColumnWidth,
+    /// Computed `column-height` — non-inherited, initial `auto` (CSS
+    /// Multi-column Layout 2 §3.2): the block size of the columns.
+    pub column_height: ComputedColumnWidth,
+    /// `column-wrap` — non-inherited, initial `auto` (CSS Multi-column
+    /// Layout 2 §3.3).
+    pub column_wrap: ColumnWrapValue,
     /// Non-inherited column rule with an absolutized, style-gated width.
     /// The rule occupies no layout space; paint resolves `currentcolor`.
     pub column_rule: ComputedBorder,
@@ -2144,6 +2151,15 @@ pub struct ComputedValues {
 }
 
 impl ComputedValues {
+    /// Whether the column properties ask for columns: a column count, a
+    /// column width or a column height (CSS Multi-column Layout 2 §3.2) that
+    /// is not `auto`.
+    pub fn asks_for_columns(&self) -> bool {
+        !matches!(self.column_count, ColumnCountValue::Auto)
+            || !matches!(self.column_width, ComputedColumnWidth::Auto)
+            || !matches!(self.column_height, ComputedColumnWidth::Auto)
+    }
+
     /// Whether this box is a table in the collapsing border model, which has
     /// no padding whatever padding it states (CSS 2.1 §17.6.2).
     pub fn is_collapsing_table(&self) -> bool {
@@ -2602,6 +2618,8 @@ impl ComputedValues {
                 color: BorderColor::CurrentColor,
             },
             column_width: ComputedColumnWidth::Auto,
+            column_height: ComputedColumnWidth::Auto,
+            column_wrap: ColumnWrapValue::Auto,
             custom_properties: empty_custom_properties(),
             local_custom_properties: empty_custom_properties(),
         }

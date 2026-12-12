@@ -1726,24 +1726,36 @@ pub(super) fn parse_column_width(input: &mut Parser<'_, '_>) -> Option<ColumnWid
     Some(ColumnWidthValue::Length(parse_non_negative_length(input)?))
 }
 
+/// `columns: [ <'column-width'> || <'column-count'> ] [ / <'column-height'> ]?`
+/// (CSS Multi-column Layout 2 §3.4). A `/` with no height after it, or a
+/// height with no width or count before it, is invalid.
 pub(super) fn parse_columns_shorthand(input: &mut Parser<'_, '_>) -> Option<ColumnsShorthand> {
     // The grammar is an unordered pair (`||`).  Parsing in one fixed order
     // is not enough because `auto` is valid for both components: `auto 3`
     // and `auto 200px` need opposite interpretations of the first token.
     // Each complete candidate is tried transactionally and must consume the
     // whole value, so duplicate components and trailing garbage are rejected.
+    let finish = |i: &mut Parser<'_, '_>| -> Result<ColumnWidthValue, ()> {
+        if i.is_exhausted() {
+            return Ok(ColumnWidthValue::Auto);
+        }
+        i.expect_delim('/').map_err(|_| ())?;
+        let height = parse_column_width(i).ok_or(())?;
+        i.is_exhausted().then_some(height).ok_or(())
+    };
     if let Ok(value) = input.try_parse(|i| {
         let width = parse_column_width(i).ok_or_else(|| i.new_custom_error::<(), ()>(()))?;
-        let has_second = !i.is_exhausted();
-        let count = if has_second {
+        let count = if second_component(i) {
             parse_column_count(i).ok_or_else(|| i.new_custom_error::<(), ()>(()))?
         } else {
             ColumnCountValue::Auto
         };
-        if !i.is_exhausted() {
-            return Err(i.new_custom_error::<(), ()>(()));
-        }
-        Ok(ColumnsShorthand { count, width })
+        let height = finish(i).map_err(|_| i.new_custom_error::<(), ()>(()))?;
+        Ok::<_, cssparser::ParseError<'_, ()>>(ColumnsShorthand {
+            count,
+            width,
+            height,
+        })
     }) {
         return Some(value);
     }
@@ -1751,18 +1763,32 @@ pub(super) fn parse_columns_shorthand(input: &mut Parser<'_, '_>) -> Option<Colu
     input
         .try_parse(|i| {
             let count = parse_column_count(i).ok_or_else(|| i.new_custom_error::<(), ()>(()))?;
-            let has_second = !i.is_exhausted();
-            let width = if has_second {
+            let width = if second_component(i) {
                 parse_column_width(i).ok_or_else(|| i.new_custom_error::<(), ()>(()))?
             } else {
                 ColumnWidthValue::Auto
             };
-            if !i.is_exhausted() {
-                return Err(i.new_custom_error::<(), ()>(()));
-            }
-            Ok(ColumnsShorthand { count, width })
+            let height = finish(i).map_err(|_| i.new_custom_error::<(), ()>(()))?;
+            Ok::<_, cssparser::ParseError<'_, ()>>(ColumnsShorthand {
+                count,
+                width,
+                height,
+            })
         })
         .ok()
+}
+
+/// Whether a second `column-width` or `column-count` component follows in a
+/// `columns` value: the value goes on, and not with the `/` before the
+/// height.
+fn second_component(input: &mut Parser<'_, '_>) -> bool {
+    if input.is_exhausted() {
+        return false;
+    }
+    let state = input.state();
+    let slash = input.expect_delim('/').is_ok();
+    input.reset(&state);
+    !slash
 }
 
 /// Parses `break-before: <ident>` / `break-after: <ident>` (CSS

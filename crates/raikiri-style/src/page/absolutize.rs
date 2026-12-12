@@ -590,6 +590,8 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::ColumnRuleColor(_)
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
+        | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
+        | PropertyValue::ColumnWrap(_)
         | PropertyValue::FlexDirection(_)
         | PropertyValue::FlexWrap(_)
         | PropertyValue::FlexGrow(_)
@@ -674,16 +676,25 @@ pub(super) fn absolutize_in_page_context(
                 resolve_length(length, font_size, own_line_height, ctx).px(),
             )))
         }
+        PropertyValue::ColumnHeight(ColumnWidthValue::Length(length)) => {
+            PropertyValue::ColumnHeight(ColumnWidthValue::Length(Length::Px(
+                resolve_length(length, font_size, own_line_height, ctx).px(),
+            )))
+        }
         // cov:ignore: page-context shorthand absolutization is defensive and not part of the focused layout path.
-        PropertyValue::Columns(shorthand) => PropertyValue::Columns(ColumnsShorthand {
-            width: match shorthand.width {
+        PropertyValue::Columns(shorthand) => {
+            let absolute = |value: ColumnWidthValue| match value {
                 ColumnWidthValue::Auto => ColumnWidthValue::Auto,
                 ColumnWidthValue::Length(length) => ColumnWidthValue::Length(Length::Px(
                     resolve_length(length, font_size, own_line_height, ctx).px(),
                 )),
-            },
-            count: shorthand.count,
-        }),
+            };
+            PropertyValue::Columns(ColumnsShorthand {
+                width: absolute(shorthand.width),
+                count: shorthand.count,
+                height: absolute(shorthand.height),
+            })
+        }
         // ── background-image / mask-image ───────────────────────────────
         PropertyValue::BackgroundImage(img) => PropertyValue::BackgroundImage(
             img.iter()

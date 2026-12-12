@@ -652,14 +652,7 @@ fn measures_itself_when_stretched(
             values.display,
             DisplayValue::Table | DisplayValue::InlineTable
         )
-        && matches!(
-            values.column_count,
-            raikiri_style::property::ColumnCountValue::Auto
-        )
-        && matches!(
-            values.column_width,
-            raikiri_style::ComputedColumnWidth::Auto
-        )
+        && !values.asks_for_columns()
 }
 
 /// Whether `grid` holds no `auto` column an item could contribute to: its

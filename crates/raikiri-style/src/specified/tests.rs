@@ -543,6 +543,8 @@ fn parent_fixture() -> ComputedValues {
             ratio: Some((16.0, 9.0)),
         },
         column_width: crate::resolve::ComputedColumnWidth::Px(24.0),
+        column_height: crate::resolve::ComputedColumnWidth::Px(36.0),
+        column_wrap: crate::property::ColumnWrapValue::Wrap,
         custom_properties: crate::computed::empty_custom_properties(),
         local_custom_properties: crate::computed::empty_custom_properties(),
     }
@@ -859,6 +861,8 @@ fn inherit_from_leaves_non_inherited_fields_at_initial() {
     // CSS Box Sizing 4: aspect-ratio is non-inherited.
     assert_eq!(child.aspect_ratio, initial.aspect_ratio);
     assert_eq!(child.column_width, initial.column_width);
+    assert_eq!(child.column_height, initial.column_height);
+    assert_eq!(child.column_wrap, initial.column_wrap);
     // CSS Text 4: text-group-align is non-inherited.
     assert_eq!(child.text_group_align, initial.text_group_align);
     assert_eq!(child.box_sizing, BoxSizing::ContentBox);

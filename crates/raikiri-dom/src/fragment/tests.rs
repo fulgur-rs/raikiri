@@ -42,6 +42,7 @@ fn a_calc_gap_adds_its_pixel_and_percentage_terms() {
         horizontal: true,
         orphans: 2,
         widows: 2,
+        rows: crate::fragment::ColumnRows::default(),
     };
     let context = FragmentationContext::resolve(200.0, Some(60.0), style(5.0))
         .expect("positive used width should resolve");
@@ -69,6 +70,7 @@ fn an_rtl_context_lays_its_columns_out_from_the_right_edge() {
             horizontal: true,
             orphans: 2,
             widows: 2,
+            rows: crate::fragment::ColumnRows::default(),
         },
     )
     .expect("positive used width should resolve");
@@ -102,6 +104,7 @@ fn resolves_count_and_percentage_gap_against_used_width() {
             horizontal: true,
             orphans: 2,
             widows: 2,
+            rows: crate::fragment::ColumnRows::default(),
         },
     )
     .expect("positive used width should resolve");
@@ -126,6 +129,7 @@ fn resolves_count_and_percentage_gap_against_used_width() {
                 horizontal: true,
                 orphans: 2,
                 widows: 2,
+                rows: crate::fragment::ColumnRows::default(),
             },
         )
         .is_none()
@@ -144,6 +148,7 @@ fn resolves_count_and_percentage_gap_against_used_width() {
             horizontal: true,
             orphans: 2,
             widows: 2,
+            rows: crate::fragment::ColumnRows::default(),
         },
     )
     .expect("auto count should derive from width");
@@ -162,6 +167,7 @@ fn resolves_count_and_percentage_gap_against_used_width() {
             horizontal: true,
             orphans: 2,
             widows: 2,
+            rows: crate::fragment::ColumnRows::default(),
         },
     )
     .expect("non-finite gap should fail closed to zero");
@@ -324,6 +330,7 @@ fn intrinsic_style(count: Option<usize>, width: Option<f32>) -> MulticolStyle {
         rtl: false,
         orphans: 1,
         widows: 1,
+        rows: crate::fragment::ColumnRows::default(),
     }
 }
 

@@ -366,7 +366,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         ],
         Flex => &[FlexGrow, FlexShrink, FlexBasis],
         FlexFlow => &[FlexDirection, FlexWrap],
-        Columns => &[ColumnWidth, ColumnCount],
+        Columns => &[ColumnWidth, ColumnCount, ColumnHeight],
         ColumnRule => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
         Gap => &[RowGap, ColumnGap],
         ContainIntrinsicSize => &[ContainIntrinsicWidth, ContainIntrinsicHeight],
@@ -590,6 +590,8 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | FontVariantEastAsian
         | FontVariationSettings
         | ColumnFill
+        | ColumnHeight
+        | ColumnWrap
         | TextGroupAlign
         | Fill
         | Stroke
@@ -1149,6 +1151,8 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(_)
         | PropertyValue::ColumnFill(_)
+        | PropertyValue::ColumnHeight(_)
+        | PropertyValue::ColumnWrap(_)
         | PropertyValue::TextGroupAlign(_)
         | PropertyValue::Fill(_)
         | PropertyValue::Stroke(_)
@@ -1193,6 +1197,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         PropertyValue::Columns(shorthand) => {
             push_longhand(PropertyValue::ColumnWidth(shorthand.width));
             push_longhand(PropertyValue::ColumnCount(shorthand.count));
+            push_longhand(PropertyValue::ColumnHeight(shorthand.height));
         }
         PropertyValue::Flex(f) => expand_flex(f, push_longhand),
         PropertyValue::FlexFlow(f) => expand_flex_flow(f, push_longhand),

@@ -4056,6 +4056,8 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(_)
         | PropertyValue::ColumnFill(_)
+        | PropertyValue::ColumnHeight(_)
+        | PropertyValue::ColumnWrap(_)
         | PropertyValue::TextGroupAlign(_)
         | PropertyValue::Fill(_)
         | PropertyValue::Stroke(_)
@@ -4705,6 +4707,8 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::ColumnSpan(value) => target.column_span = value,
         PropertyValue::AspectRatio(value) => target.aspect_ratio = value,
         PropertyValue::ColumnWidth(value) => target.column_width = value,
+        PropertyValue::ColumnHeight(value) => target.column_height = value,
+        PropertyValue::ColumnWrap(value) => target.column_wrap = value,
         PropertyValue::ColumnRuleWidth(value) => {
             target.column_rule.width = value;
             target.border_width_is_computed[4] = false;
@@ -4723,6 +4727,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::Columns(value) => {
             target.column_count = value.count;
             target.column_width = value.width;
+            target.column_height = value.height;
         }
         // Resolved before ordinary winners reach this function.
         PropertyValue::All(_) | PropertyValue::CustomProperty(_) | PropertyValue::Deferred(_) => {}

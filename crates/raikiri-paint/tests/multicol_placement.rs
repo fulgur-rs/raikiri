@@ -3639,3 +3639,25 @@ fn a_paragraph_that_avoids_breaks_beside_a_float_moves_to_the_next_column() {
         .concat(),
     );
 }
+
+#[test]
+fn rows_of_columns_overflow_below_a_container_of_a_definite_height() {
+    let piece = |left: u32, top: u32, height: u32| {
+        format!(
+            "<div style='position:absolute;left:{left}px;top:{top}px;width:40px;height:{height}px;background:lime'></div>"
+        )
+    };
+    compare(
+        "<div class=mc><div style='height:100px;background:lime'></div></div>",
+        ".mc{column-height:20px;row-gap:10px;height:30px}",
+        &[
+            piece(0, 0, 20),
+            piece(60, 0, 20),
+            piece(0, 30, 20),
+            piece(60, 30, 20),
+            piece(0, 60, 10),
+            piece(60, 60, 10),
+        ]
+        .concat(),
+    );
+}

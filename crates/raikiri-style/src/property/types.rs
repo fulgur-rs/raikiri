@@ -1397,7 +1397,30 @@ css_keywords!(ColumnSpanValue {
     All => "all",
 });
 
-/// `column-width` value from CSS Multi-column Layout.
+/// `column-wrap` from CSS Multi-column Layout 2 §3.3
+/// (<https://drafts.csswg.org/css-multicol-2/#cwr>): whether the columns
+/// that do not fit one row continue in a new row below it. The
+/// non-inherited computed value is the specified keyword; `auto` behaves as
+/// `nowrap` when `column-height` is `auto` and as `wrap` otherwise.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnWrapValue {
+    /// `nowrap` without a `column-height`, `wrap` with one.
+    Auto,
+    /// Keep all the columns in one row.
+    Nowrap,
+    /// Start a new row of columns when a row is full.
+    Wrap,
+}
+
+css_keywords!(ColumnWrapValue {
+    Auto => "auto",
+    Nowrap => "nowrap",
+    Wrap => "wrap",
+});
+
+/// `column-width` value from CSS Multi-column Layout. `column-height`
+/// (CSS Multi-column Layout 2 §3.2) has the same grammar and uses it too.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColumnWidthValue {
@@ -1415,6 +1438,9 @@ pub struct ColumnsShorthand {
     pub width: ColumnWidthValue,
     /// The `column-count` component.
     pub count: ColumnCountValue,
+    /// The `column-height` component after a `/` (CSS Multi-column Layout
+    /// 2 §3.4), `auto` when the value leaves it out.
+    pub height: ColumnWidthValue,
 }
 
 /// Generic `normal` or length value used by gap properties.
@@ -12446,6 +12472,12 @@ pub enum PropertyValue {
     ColumnFill(ColumnFillValue),
     /// `column-span` — non-inherited, initial `none`.
     ColumnSpan(ColumnSpanValue),
+    /// `column-height` — non-inherited, non-negative length or `auto`
+    /// (CSS Multi-column Layout 2 §3.2).
+    ColumnHeight(ColumnWidthValue),
+    /// `column-wrap: auto | nowrap | wrap` — non-inherited, initial `auto`
+    /// (CSS Multi-column Layout 2 §3.3).
+    ColumnWrap(ColumnWrapValue),
     /// `font-feature-settings: normal | <feature-tag-value>#` — inherited,
     /// initial `normal`; carries explicit OpenType feature settings into the
     /// Shodo text shaper. Appended to preserve existing variant discriminants.
@@ -13276,6 +13308,10 @@ pub enum PropertyKey {
     SvgD,
     // Independent container type; appended to preserve existing winner slots.
     ContainerType,
+    // CSS Multi-column Layout 2 rows of columns; appended to preserve
+    // existing key slots.
+    ColumnHeight,
+    ColumnWrap,
 }
 
 impl PropertyValue {
@@ -13627,6 +13663,8 @@ impl PropertyValue {
             PropertyValue::Columns(_) => PropertyKey::Columns,
             PropertyValue::ColumnFill(_) => PropertyKey::ColumnFill,
             PropertyValue::ColumnSpan(_) => PropertyKey::ColumnSpan,
+            PropertyValue::ColumnHeight(_) => PropertyKey::ColumnHeight,
+            PropertyValue::ColumnWrap(_) => PropertyKey::ColumnWrap,
             PropertyValue::HyphenateCharacter(_) => PropertyKey::HyphenateCharacter,
             PropertyValue::HyphenateLimitChars(_) => PropertyKey::HyphenateLimitChars,
             PropertyValue::TextSpacingTrim(_) => PropertyKey::TextSpacingTrim,
@@ -14696,6 +14734,8 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "column-count" => PropertyKey::ColumnCount,
         "column-fill" => PropertyKey::ColumnFill,
         "column-span" => PropertyKey::ColumnSpan,
+        "column-height" => PropertyKey::ColumnHeight,
+        "column-wrap" => PropertyKey::ColumnWrap,
         "column-width" => PropertyKey::ColumnWidth,
         "columns" => PropertyKey::Columns,
         "column-rule" => PropertyKey::ColumnRule,

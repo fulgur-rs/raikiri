@@ -1204,6 +1204,10 @@ pub(crate) fn parse_property_grammar(
         "column-span" => ColumnSpanValue::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::ColumnSpan),
         "column-width" => parse_column_width(input).map(PropertyValue::ColumnWidth),
+        // CSS Multi-column Layout 2 §3.2 and §3.3.
+        "column-height" => parse_column_width(input).map(PropertyValue::ColumnHeight),
+        "column-wrap" => ColumnWrapValue::from_css_ident(input.expect_ident().ok()?)
+            .map(PropertyValue::ColumnWrap),
         "columns" => parse_columns_shorthand(input).map(PropertyValue::Columns),
         "column-rule" => parse_border_top_shorthand(input).map(PropertyValue::ColumnRule),
         "column-rule-width" => parse_border_width_side(input).map(PropertyValue::ColumnRuleWidth),

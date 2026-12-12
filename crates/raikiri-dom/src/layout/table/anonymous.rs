@@ -402,12 +402,7 @@ fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool
     std::iter::once(owner)
         .chain(doc.ancestors(owner))
         .filter_map(|id| cascade.computed.get(id))
-        .any(|cv| {
-            !matches!(
-                cv.column_count,
-                raikiri_style::property::ColumnCountValue::Auto
-            ) || !matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto)
-        })
+        .any(|cv| cv.asks_for_columns())
 }
 
 /// The layout node that the anonymous cells in the source box `owner` are
@@ -705,10 +700,7 @@ fn lays_out_block_level_boxes(doc: &Document, cascade: &CascadeResult, parent: u
             | DisplayValue::TableCell
             | DisplayValue::TableCaption
             | DisplayValue::ListItem
-    ) && matches!(
-        cv.column_count,
-        raikiri_style::property::ColumnCountValue::Auto
-    ) && matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto)
+    ) && !cv.asks_for_columns()
         && !crate::generated_content::is_in_flow_generated_text(cascade, parent, PseudoElem::Marker)
         && !node.is_inline_svg_root()
 }
@@ -743,11 +735,7 @@ fn is_ruby_content(doc: &Document, cascade: &CascadeResult, parent: usize) -> bo
                 return Some(false);
             }
             let cv = &cascade.computed[id];
-            let single_column =
-                matches!(
-                    cv.column_count,
-                    raikiri_style::property::ColumnCountValue::Auto
-                ) && matches!(cv.column_width, raikiri_style::ComputedColumnWidth::Auto);
+            let single_column = !cv.asks_for_columns();
             match node.display() {
                 display if display.is_ruby() => Some(single_column),
                 DisplayValue::Inline | DisplayValue::Contents => None,

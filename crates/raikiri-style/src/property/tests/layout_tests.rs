@@ -3705,7 +3705,13 @@ fn multicol_longhands_parse_and_reject_out_of_range_values() {
 
 #[test]
 fn multicol_columns_accepts_both_orders_and_rejects_duplicate_non_auto_components() {
-    let expected = |count, width| PropertyValue::Columns(ColumnsShorthand { count, width });
+    let expected = |count, width| {
+        PropertyValue::Columns(ColumnsShorthand {
+            count,
+            width,
+            height: ColumnWidthValue::Auto,
+        })
+    };
     for source in ["3 100px", "100px 3"] {
         assert_eq!(
             parse_entire(source, "columns"),
@@ -3744,6 +3750,58 @@ fn multicol_columns_accepts_both_orders_and_rejects_duplicate_non_auto_component
         parse_entire("auto auto", "columns"),
         Some(expected(ColumnCountValue::Auto, ColumnWidthValue::Auto))
     );
+}
+
+#[test]
+fn multicol_columns_takes_a_column_height_after_a_slash() {
+    let px = |value| ColumnWidthValue::Length(Length::Px(value));
+    let columns = |count, width, height| {
+        Some(PropertyValue::Columns(ColumnsShorthand {
+            count,
+            width,
+            height,
+        }))
+    };
+    assert_eq!(
+        parse_entire("2 / 10px", "columns"),
+        columns(ColumnCountValue::Count(2), ColumnWidthValue::Auto, px(10.0))
+    );
+    assert_eq!(
+        parse_entire("2/0", "columns"),
+        columns(ColumnCountValue::Count(2), ColumnWidthValue::Auto, px(0.0))
+    );
+    assert_eq!(
+        parse_entire("10px 2 / auto", "columns"),
+        columns(ColumnCountValue::Count(2), px(10.0), ColumnWidthValue::Auto)
+    );
+    assert_eq!(
+        parse_entire("3 20px / 5px", "columns"),
+        columns(ColumnCountValue::Count(3), px(20.0), px(5.0))
+    );
+    for source in ["/ 5px", "2 / -1px", "2 / 3", "2 /", "2 / 5px 1"] {
+        // cov:ignore: assertion failure formatting is only evaluated on a regression.
+        assert_eq!(parse_entire(source, "columns"), None, "{source}");
+    }
+}
+
+#[test]
+fn column_height_and_column_wrap_parse() {
+    assert_eq!(
+        parse_entire("40px", "column-height"),
+        Some(PropertyValue::ColumnHeight(ColumnWidthValue::Length(
+            Length::Px(40.0)
+        )))
+    );
+    assert_eq!(
+        parse_entire("auto", "column-height"),
+        Some(PropertyValue::ColumnHeight(ColumnWidthValue::Auto))
+    );
+    assert_eq!(parse_entire("-1px", "column-height"), None);
+    assert_eq!(
+        parse_entire("WRAP", "column-wrap"),
+        Some(PropertyValue::ColumnWrap(ColumnWrapValue::Wrap))
+    );
+    assert_eq!(parse_entire("balance", "column-wrap"), None);
 }
 
 fn fragment_break_keyword(property: &str, source: &str) -> Option<String> {

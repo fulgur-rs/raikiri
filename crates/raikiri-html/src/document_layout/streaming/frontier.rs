@@ -50,12 +50,8 @@
 
 use raikiri_dom::{CanvasBoxUse, Document, canvas_box_use};
 use raikiri_style::computed::ComputedValues;
-use raikiri_style::property::{
-    BreakBetween, BreakInside, ColumnCountValue, DisplayValue, FloatValue, PositionValue,
-};
-use raikiri_style::{
-    CascadeResult, ComputedColumnWidth, ComputedLengthPercentageOrAuto, ComputedTransformFunction,
-};
+use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, FloatValue, PositionValue};
+use raikiri_style::{CascadeResult, ComputedLengthPercentageOrAuto, ComputedTransformFunction};
 use raikiri_traits::NodeKind;
 use rustc_hash::FxHashSet;
 
@@ -295,8 +291,7 @@ fn needs_all_children(values: &ComputedValues) -> bool {
                 values.display,
                 DisplayValue::Table | DisplayValue::InlineTable
             ))
-        || matches!(values.column_count, ColumnCountValue::Count(_))
-        || matches!(values.column_width, ComputedColumnWidth::Px(_))
+        || values.asks_for_columns()
         || values.break_inside != BreakInside::Auto
 }
 

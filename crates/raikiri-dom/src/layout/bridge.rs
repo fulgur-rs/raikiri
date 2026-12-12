@@ -9,7 +9,9 @@ use raikiri_layout_geometry::{Edges, Size};
 use raikiri_layout_style::values::{
     AlignItems, Dimension, Direction as LayoutDirection, Display, LengthPercentage,
 };
-use raikiri_style::property::{BoxDecorationBreak, ContentComponent, TextOrientation};
+use raikiri_style::property::{
+    BoxDecorationBreak, ColumnWrapValue, ContentComponent, TextOrientation,
+};
 use raikiri_style::{PseudoElem, StyleNodeId};
 use settled::Settled;
 
@@ -26,7 +28,13 @@ fn multicol_style_from_computed(cv: &ComputedValues) -> Option<MulticolStyle> {
         ComputedColumnWidth::Px(value) if value.is_finite() && value > 0.0 => Some(value),
         _ => None,
     };
-    if count.is_none() && width.is_none() {
+    // A column height makes the box a multicol container too (CSS
+    // Multi-column Layout 2 §3.2), as in Chromium.
+    let column_height = match cv.column_height {
+        ComputedColumnWidth::Px(value) if value.is_finite() => Some(value.max(0.0)),
+        _ => None,
+    };
+    if count.is_none() && width.is_none() && column_height.is_none() {
         return None;
     }
     // Same 1em rule as the foundational multicol metrics path. CSS
@@ -50,6 +58,28 @@ fn multicol_style_from_computed(cv: &ComputedValues) -> Option<MulticolStyle> {
         }
         _ => (0.0, None),
     };
+    // `normal` is 1em between rows of columns as well, as in Chromium.
+    let (row_gap, row_gap_percent) = match cv.row_gap {
+        ComputedLengthPercentageOrNormal::Px(value) if value.is_finite() => (value.max(0.0), None),
+        ComputedLengthPercentageOrNormal::Percent(value) if value.is_finite() => (0.0, Some(value)),
+        ComputedLengthPercentageOrNormal::Calc(calc)
+            if calc.px.is_finite() && calc.percent.is_finite() =>
+        {
+            (calc.px, Some(calc.percent))
+        }
+        ComputedLengthPercentageOrNormal::Normal => {
+            let em = cv.font_size.px();
+            (if em.is_finite() { em.max(0.0) } else { 0.0 }, None)
+        }
+        _ => (0.0, None),
+    };
+    // `auto` wraps when the columns have a height of their own (CSS
+    // Multi-column Layout 2 §3.3).
+    let wrap = match cv.column_wrap {
+        ColumnWrapValue::Wrap => true,
+        ColumnWrapValue::Nowrap => false,
+        _ => column_height.is_some(),
+    };
     Some(MulticolStyle {
         count,
         width,
@@ -61,6 +91,12 @@ fn multicol_style_from_computed(cv: &ComputedValues) -> Option<MulticolStyle> {
         rtl: matches!(cv.direction, Direction::Rtl),
         orphans: cv.orphans.max(1) as usize,
         widows: cv.widows.max(1) as usize,
+        rows: crate::fragment::ColumnRows {
+            height: column_height,
+            wrap,
+            gap: row_gap,
+            gap_percent: row_gap_percent,
+        },
     })
 }
 
