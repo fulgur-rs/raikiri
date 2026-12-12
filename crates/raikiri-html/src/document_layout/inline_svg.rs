@@ -31,8 +31,10 @@ const MAX_PREPARED_ROOTS: usize = 256;
 const MAX_PICTURES: usize = 256;
 
 /// The pixel operations the SVG rasters of one laid-out document may take
-/// together: sixteen times the most one picture may draw, so a document's
-/// pictures, however often they are drawn again, end in a bounded time.
+/// together: eight times the most one picture may draw and filter, so a
+/// document's pictures, however often they are drawn again, end in a bounded
+/// time. Pictures the caches keep are not drawn again; those they cannot
+/// keep spend the budget again each time they are painted.
 const DOCUMENT_RASTER_WORK: u64 = 1 << 36;
 
 /// What the SVG pictures of a [`super::DocumentLayout`] share wherever they
@@ -214,8 +216,10 @@ impl InlineSvgCache {
 
     /// Keeps `content`, a picture or the error building it failed with, for
     /// `key`, when it fits the budget of its kind alone. Pictures used longer
-    /// ago make room for it. A picture that does not fit is built again each
-    /// time it is asked for, within the raster work of the document.
+    /// ago make room for a picture, and failures kept longer for a failure.
+    /// A picture that is not kept, or a failure to allocate memory, is built
+    /// again each time it is asked for, within the raster work of the
+    /// document.
     pub(super) fn keep(&self, key: PictureKey, content: &Built) {
         self.with_storage(|storage| storage.keep(key, content));
     }
@@ -283,23 +287,13 @@ pub(super) fn build_picture(request: &PictureRequest<'_>) -> Result<ImageContent
         width: request.viewport.width,
         height: request.viewport.height,
     };
+    // Drawn at most once: a second try would take its work from the budget
+    // of the document again, and fail the same way.
+    let drawn = std::cell::OnceCell::new();
     let pixels = || -> Result<ImageContent, SvgError> {
-        let root_style = SvgRootStyle {
-            opacity: request.host_opacity.unwrap_or(1.0),
-            // The host opacity is applied around the image, which holds none.
-            neutralize_root_opacity: request.host_opacity.is_some(),
-            ..SvgRootStyle::default()
-        };
-        document
-            .rasterize_sharing_work(
-                viewport,
-                root_style,
-                Some(request.fonts),
-                request.raster_scale,
-                None,
-                request.work,
-            )
-            .map(|pixels| ImageContent::Raster(Arc::new(pixels)))
+        drawn
+            .get_or_init(|| draw_pixels(&document, request, viewport))
+            .clone()
     };
     if request.rendering == SvgRendering::Raster
         && let Ok(content) = pixels()
@@ -329,6 +323,31 @@ pub(super) fn build_picture(request: &PictureRequest<'_>) -> Result<ImageContent
         Err(SvgSceneError::Unsupported(_)) => pixels().map_err(SvgSceneError::Svg),
         Err(error) => pixels().map_err(|_| error),
     }
+}
+
+/// The pixels of `document` drawn at the viewport, scale and fonts of
+/// `request`, with the work taken from its budget.
+fn draw_pixels(
+    document: &SvgDocument,
+    request: &PictureRequest<'_>,
+    viewport: SvgViewport,
+) -> Result<ImageContent, SvgError> {
+    let root_style = SvgRootStyle {
+        opacity: request.host_opacity.unwrap_or(1.0),
+        // The host opacity is applied around the image, which holds none.
+        neutralize_root_opacity: request.host_opacity.is_some(),
+        ..SvgRootStyle::default()
+    };
+    document
+        .rasterize_sharing_work(
+            viewport,
+            root_style,
+            Some(request.fonts),
+            request.raster_scale,
+            None,
+            request.work,
+        )
+        .map(|pixels| ImageContent::Raster(Arc::new(pixels)))
 }
 
 /// Whether some text of `group` is stroked with glyphs whose transform is not

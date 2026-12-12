@@ -9,6 +9,8 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use raikiri_svg::{SvgError, SvgSceneError};
+
 use super::{
     Built, ImageContent, InlineSvgCache, MAX_KEPT_RASTER_BYTES, MAX_KEPT_SCENE_BYTES,
     MAX_KEPT_STORAGE_BYTES, MAX_PICTURES, MAX_PREPARED_ROOTS, PictureKey, PreparedSvg, SvgKey,
@@ -39,8 +41,6 @@ impl Default for Limits {
 enum Payload {
     Scene(usize),
     Raster(usize),
-    /// A build that failed holds no picture, only its error.
-    Failure,
 }
 
 impl Payload {
@@ -48,7 +48,8 @@ impl Payload {
         match content {
             Ok(ImageContent::Vector(scene)) => Self::Scene(scene.estimated_heap_bytes()),
             Ok(ImageContent::Raster(pixels)) => Self::Raster(pixels.rgba.len()),
-            Err(_) => Self::Failure,
+            // A build that failed holds no picture, only its error.
+            Err(_) => Self::Scene(0),
         }
     }
 }
@@ -145,10 +146,16 @@ impl Storage {
     }
 
     pub(super) fn keep(&mut self, mut key: PictureKey, content: &Built) {
-        if self.picture_index(&key).is_some() || self.limits.pictures == 0 {
+        // Memory that could not be had may be there next time.
+        let transient = matches!(content, Err(SvgSceneError::Svg(SvgError::AllocationFailed)));
+        if transient || self.picture_index(&key).is_some() || self.limits.pictures == 0 {
             return;
         }
         key.source = self.canonical(&key.source, key.source_hash);
+        if content.is_err() {
+            self.keep_failure(key, content);
+            return;
+        }
         let payload = Payload::of(content);
         // A single oversized source or payload is refused without evicting
         // the pictures kept so far.
@@ -181,7 +188,6 @@ impl Storage {
         match payload {
             Payload::Scene(bytes) => self.scene_bytes += bytes,
             Payload::Raster(bytes) => self.raster_bytes += bytes,
-            Payload::Failure => {}
         }
         self.pictures.push(KeptPicture {
             key,
@@ -190,21 +196,46 @@ impl Storage {
         });
     }
 
+    /// Keeps a failed build in a free slot, or in the slot of the failure
+    /// kept longest, when its source fits beside what is kept. A failure
+    /// never makes a picture be drawn again.
+    fn keep_failure(&mut self, key: PictureKey, content: &Built) {
+        let room = self.pictures.len() < self.limits.pictures || self.evict_failure();
+        if !room || self.storage_with(Some(&key.source), true) > self.limits.storage {
+            return;
+        }
+        self.pictures.push(KeptPicture {
+            key,
+            content: content.clone(),
+            payload: Payload::of(content),
+        });
+    }
+
+    /// Drops the failure kept longest, if there is one.
+    fn evict_failure(&mut self) -> bool {
+        let failure = self.pictures.iter().position(|kept| kept.content.is_err());
+        failure.map(|index| self.pictures.remove(index)).is_some()
+    }
+
     /// Whether `payload` fits its budget with nothing else of its kind kept.
     fn payload_fits_alone(&self, payload: Payload) -> bool {
         match payload {
             Payload::Scene(bytes) => bytes <= self.limits.scenes,
             Payload::Raster(bytes) => bytes <= self.limits.rasters,
-            Payload::Failure => true,
         }
     }
 
     /// Whether `payload` fits its budget beside what is kept.
     fn payload_fits(&self, payload: Payload) -> bool {
         match payload {
-            Payload::Scene(bytes) => self.scene_bytes + bytes <= self.limits.scenes,
-            Payload::Raster(bytes) => self.raster_bytes + bytes <= self.limits.rasters,
-            Payload::Failure => true,
+            Payload::Scene(bytes) => self
+                .scene_bytes
+                .checked_add(bytes)
+                .is_some_and(|sum| sum <= self.limits.scenes),
+            Payload::Raster(bytes) => self
+                .raster_bytes
+                .checked_add(bytes)
+                .is_some_and(|sum| sum <= self.limits.rasters),
         }
     }
 
@@ -212,7 +243,6 @@ impl Storage {
         match payload {
             Payload::Scene(bytes) => self.scene_bytes -= bytes,
             Payload::Raster(bytes) => self.raster_bytes -= bytes,
-            Payload::Failure => {}
         }
     }
 

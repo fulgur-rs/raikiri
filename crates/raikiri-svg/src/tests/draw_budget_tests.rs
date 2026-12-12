@@ -428,3 +428,28 @@ fn the_work_of_filters_is_taken_from_the_shared_budget() {
     // The morphology compares every pixel of its layer with 16 by 16 others.
     assert!(cost(&filtered) > cost(&plain) + 64 * 64 * 256);
 }
+
+#[test]
+fn a_hidden_root_does_not_hide_a_spent_budget() {
+    let svg = document(
+        64,
+        64,
+        "<rect width='100%' height='100%' fill='red' visibility='visible'/>",
+    );
+    let hidden = SvgRootStyle {
+        visible: false,
+        ..SvgRootStyle::default()
+    };
+    let work = SvgWorkBudget::new(100);
+    assert_eq!(
+        exceeded(rasterize_sharing(&svg, 64, hidden, &work)),
+        SvgDrawBudget::SharedWork
+    );
+    // A hidden root over a budget of its own keeps its blank raster.
+    let many =
+        "<rect width='100%' height='100%' fill='red' fill-opacity='.5' visibility='visible'/>"
+            .repeat(1100);
+    let heavy = document(2048, 2048, &many);
+    let image = rasterize_sharing(&heavy, 2048, hidden, &SvgWorkBudget::new(u64::MAX)).unwrap();
+    assert_eq!(red_pixels(&image), 0);
+}

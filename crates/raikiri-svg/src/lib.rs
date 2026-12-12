@@ -1013,13 +1013,6 @@ impl SvgDocument {
         if !device_scale.is_finite() || device_scale <= 0.0 {
             return Err(SvgError::InvalidViewport);
         }
-        // A spent budget refuses a picture that would draw something before
-        // its output is allocated and its tree prepared.
-        if let Some(work) = shared_work.filter(|work| root_style.opacity > 0.0 && work.left() == 0)
-        {
-            work.spend(1)?;
-        }
-
         let (width, height, byte_len) = checked_output_size(
             SvgViewport {
                 width: viewport.width * device_scale,
@@ -1041,6 +1034,12 @@ impl SvgDocument {
         let prepared = source_style
             .map(|style| self.prepare_source(viewport, root_style, style, false))
             .transpose()?;
+        // A spent budget refuses a picture that would draw something before
+        // its output is allocated and its tree prepared.
+        if let Some(work) = shared_work.filter(|work| root_style.opacity > 0.0 && work.left() == 0)
+        {
+            work.spend(1)?;
+        }
         let mut pixels = allocate_transparent_pixels(byte_len)?;
 
         if root_style.opacity > 0.0 {
@@ -1054,9 +1053,12 @@ impl SvgDocument {
                 &mut pixels,
             );
             // A root that is not visible keeps the blank raster it always
-            // had when its descendants cannot be drawn.
+            // had when its descendants cannot be drawn, but not when the
+            // budget it shares is spent: that refusal is the caller's to see.
             match drawn {
-                Err(_) if !root_style.visible => pixels = allocate_transparent_pixels(byte_len)?,
+                Err(error) if !root_style.visible && !spends_shared_work(&error) => {
+                    pixels = allocate_transparent_pixels(byte_len)?;
+                }
                 other => other?,
             }
         }
@@ -5676,6 +5678,17 @@ fn allocate_transparent_pixels(byte_len: usize) -> Result<Vec<u8>, SvgError> {
 
 /// Draws `tree` stretched to `viewport`, in device pixels, on a `width` by
 /// `height` pixmap.
+/// Whether `error` refuses a picture because the budget it shares is spent.
+fn spends_shared_work(error: &SvgError) -> bool {
+    matches!(
+        error,
+        SvgError::DrawLimitExceeded {
+            budget: SvgDrawBudget::SharedWork,
+            ..
+        }
+    )
+}
+
 fn render_tree(
     tree: &usvg::Tree,
     width: u32,

@@ -347,3 +347,49 @@ fn unused_svg_caches_do_not_allocate_slot_arrays() {
         (std::mem::size_of::<InlineSvgCache>(), 0, 0, 0)
     );
 }
+
+fn failure() -> Built {
+    Err(SvgSceneError::Svg(SvgError::InvalidDocument(
+        "broken".into(),
+    )))
+}
+
+#[test]
+fn failures_make_room_only_among_failures() {
+    let cache = small_cache(0, 2, 1024);
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|source| picture_key(source, SvgRendering::Vector));
+    cache.keep(a.clone(), &Ok(raster_of(4)));
+    cache.keep(b.clone(), &failure());
+    // The failure kept longest gives its slot to the new one.
+    cache.keep(c.clone(), &failure());
+    assert!(cache.picture(&a).is_some() && cache.picture(&b).is_none());
+    assert!(matches!(cache.picture(&c), Some(Err(_))));
+    // A picture takes the slot of the entry used longest ago, whatever it is.
+    cache.keep(b.clone(), &Ok(raster_of(4)));
+    assert!(cache.picture(&a).is_none());
+    cache.keep(a.clone(), &Ok(raster_of(4)));
+    assert!(cache.picture(&c).is_none());
+    // With only pictures kept, a failure is not kept.
+    cache.keep(d.clone(), &failure());
+    assert!(cache.picture(&d).is_none());
+    assert!(cache.picture(&a).is_some() && cache.picture(&b).is_some());
+    assert_eq!(cache.charges().3, 8);
+}
+
+#[test]
+fn a_failure_is_not_kept_past_the_storage_budget_or_when_memory_ran_out() {
+    let cache = small_cache(0, 4, source_charge("a"));
+    let a = picture_key("a", SvgRendering::Vector);
+    cache.keep(a.clone(), &Ok(raster_of(4)));
+    let long = picture_key(&"x".repeat(64), SvgRendering::Vector);
+    cache.keep(long.clone(), &failure());
+    assert!(cache.picture(&long).is_none());
+    assert!(cache.picture(&a).is_some());
+    let b = picture_key("b", SvgRendering::Vector);
+    cache.keep(
+        b.clone(),
+        &Err(SvgSceneError::Svg(SvgError::AllocationFailed)),
+    );
+    assert!(cache.picture(&b).is_none());
+    assert_eq!(cache.kept_pictures(), 1);
+}

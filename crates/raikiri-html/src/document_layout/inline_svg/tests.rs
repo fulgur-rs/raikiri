@@ -450,6 +450,21 @@ fn a_spent_document_budget_leaves_scenes_and_refuses_pixels() {
             ..
         }))
     ));
+    // A root that asks for pixels it cannot have is drawn once: the error
+    // is the first draw's, which found work left.
+    let short = SvgWorkBudget::new(100);
+    let fonts = Ahem::new();
+    let source = document(MASKED);
+    let mut asking = request(&source, &fonts);
+    asking.rendering = SvgRendering::Raster;
+    asking.work = &short;
+    assert!(matches!(
+        build_picture(&asking),
+        Err(SvgSceneError::Svg(SvgError::DrawLimitExceeded {
+            limit: 100,
+            ..
+        }))
+    ));
     // A picture that fits takes its work from the budget.
     let work = SvgWorkBudget::new(u64::MAX);
     let fonts = Ahem::new();
