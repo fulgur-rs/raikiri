@@ -509,7 +509,6 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::ColumnWidth => "column-width",
         PropertyKey::ColumnCount => "column-count",
         PropertyKey::ColumnHeight => "column-height",
-        PropertyKey::ColumnWrap => "column-wrap",
         PropertyKey::OutlineWidth => "outline-width",
         PropertyKey::OutlineStyle => "outline-style",
         PropertyKey::OutlineColor => "outline-color",

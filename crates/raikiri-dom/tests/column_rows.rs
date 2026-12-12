@@ -417,12 +417,12 @@ fn a_wrapper_with_a_background_takes_a_piece_in_each_column_around_its_spanner()
             after(58.0),
         ],
     );
-    // The wrapper has a piece in each column it holds content in, and an
-    // empty one where its spanner is.
+    // The wrapper has a piece in each column it holds content in, one for
+    // both of its blocks in a column, and an empty one where its spanner is.
     let pieces = pieces_of(&format!(
         "<div style='{TWO};column-height:20px;row-gap:10px'><div id=w style='background:lime'>\
          <div style='height:10px'></div><div style='column-span:all;height:5px'></div>\
-         <div style='height:30px'></div></div></div>"
+         <div style='height:15px'></div><div style='height:15px'></div></div></div>"
     ));
     let wrapper: Vec<Piece> = pieces
         .iter()
