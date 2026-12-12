@@ -614,7 +614,7 @@ pub fn layout_running_element(
 /// Does not include generated content (`::before`/`::after`) — that's
 /// `content(before)` / `content(after)`'s job.
 ///
-/// The value keeps at most [`MAX_GENERATED_TEXT_BYTES`], and the walk stops
+/// The value keeps at most `MAX_GENERATED_TEXT_BYTES`, and the walk stops
 /// once it is full.
 #[doc(hidden)]
 pub fn element_string_value(doc: &Document, idx: usize) -> String {
