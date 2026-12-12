@@ -3865,9 +3865,6 @@ struct OpacityDeclaration {
 const MAX_SELECTOR_FREEZE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SELECTOR_FREEZE_MATCHES: usize = 65_536;
 const MAX_SELECTOR_FREEZE_CHECKS: usize = 1_048_576;
-/// The rules that may be looked at, over all the elements, when the rules
-/// that apply to each are sought.
-const MAX_SELECTOR_FREEZE_SCANS: usize = 16 * 1024 * 1024;
 const MAX_SELECTOR_MATCH_STEPS: usize = 256;
 const MAX_INITIAL_PARSE_SELECTOR_WORK: usize = 16 * 1024 * 1024;
 const MAX_INITIAL_PARSE_SELECTOR_BYTES: usize = MAX_SELECTOR_FREEZE_BYTES;
@@ -3883,9 +3880,6 @@ struct SelectorFreezeBudget {
     bytes: usize,
     matches: usize,
     checks: usize,
-    /// The rules looked at for the elements, whether a selector is checked
-    /// or not.
-    scans: usize,
 }
 
 impl SelectorFreezeBudget {
@@ -3894,7 +3888,6 @@ impl SelectorFreezeBudget {
             bytes: MAX_SELECTOR_FREEZE_BYTES,
             matches: MAX_SELECTOR_FREEZE_MATCHES,
             checks: MAX_SELECTOR_FREEZE_CHECKS,
-            scans: MAX_SELECTOR_FREEZE_SCANS,
         }
     }
 
@@ -3907,10 +3900,6 @@ impl SelectorFreezeBudget {
 
     fn bytes(&mut self, amount: usize) -> Result<(), SvgError> {
         Self::consume(&mut self.bytes, amount)
-    }
-
-    fn scan(&mut self, rules: usize) -> Result<(), SvgError> {
-        Self::consume(&mut self.scans, rules)
     }
 }
 

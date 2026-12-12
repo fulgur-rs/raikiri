@@ -33,7 +33,7 @@ mod subregion;
 use crate::{MAX_INITIAL_PARSE_XML_NODES, SVG_NAMESPACE, XLINK_NAMESPACE};
 use geometry::{Declared, math};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -135,54 +135,60 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
     // carries along the attributes of the primitive, and the flood of the clip
     // is as black and opaque as the rules of the sheet leave a flood.
     let mut tests_primitives = false;
-    // This reads more of a style than `usvg` does, which the limits checked
-    // before the parse do not see, so what it reads is held to the same
-    // limits here. A sheet past them leaves the document as written.
+    // This reads more of a style than `usvg` does: the texts after the first
+    // child, which the limits checked before the parse do not see. Those are
+    // held to the same limits here. Past them the rules of the sheet are not
+    // known, so nothing that depends on them is rewritten.
     let mut style_budget = super::InitialParseSelectorBudget::new();
-    for node in xml.descendants().filter(|node| node.has_tag_name("style")) {
-        if node
-            .attribute("type")
-            .is_none_or(|kind| kind.is_empty() || kind == "text/css")
-        {
-            for css in node.children().filter_map(|child| child.text()) {
+    let mut opaque = false;
+    for node in xml
+        .descendants()
+        .filter(|node| node.has_tag_name("style") && super::svg_style_has_css_type(*node))
+    {
+        for (index, child) in node.children().enumerate() {
+            let Some(css) = child.text() else {
+                continue;
+            };
+            let checked = index == 0 && child.is_text();
+            if !opaque {
                 let before = sheet.rules.len();
-                if style_budget.charge_stylesheet_text(css).is_err() {
-                    return Cow::Borrowed(source);
+                opaque = !checked && style_budget.charge_stylesheet_text(css).is_err();
+                if !opaque {
+                    crate::css::append(&mut sheet, css);
+                    opaque = !checked
+                        && style_budget
+                            .charge_selectors(sheet.rules.len() - before)
+                            .is_err();
                 }
-                crate::css::append(&mut sheet, css);
-                if style_budget
-                    .charge_selectors(sheet.rules.len() - before)
-                    .is_err()
-                {
-                    return Cow::Borrowed(source);
-                }
-                tests_style |= tests_attribute(css, "style");
-                tests_divisor |= tests_attribute(css, "divisor");
-                tests_geometry |= geometry::all()
-                    .iter()
-                    .any(|property| tests_attribute(css, property));
-                tests_length |= LENGTH_ATTRIBUTES
-                    .iter()
-                    .any(|attribute| tests_attribute(css, attribute));
-                tests_primitives |= reaches_primitives(css);
             }
+            tests_style |= tests_attribute(css, "style");
+            tests_divisor |= tests_attribute(css, "divisor");
+            tests_geometry |= geometry::all()
+                .iter()
+                .any(|property| tests_attribute(css, property));
+            tests_length |= LENGTH_ATTRIBUTES
+                .iter()
+                .any(|attribute| tests_attribute(css, attribute));
+            tests_primitives |= reaches_primitives(css);
         }
     }
-    if style_budget
-        .charge_stylesheet_sort_work(sheet.rules.len())
-        .is_err()
-    {
-        return Cow::Borrowed(source);
+    if opaque {
+        sheet.rules.clear();
     }
     crate::css::sort(&mut sheet);
+    let styled_geometry = styled_geometry && !opaque;
     // The rules that say something about a geometry property or a filter. The
     // others cannot change what is read below, and are not looked at.
-    let rules: Vec<(&simplecss::Rule<'_>, u16)> = sheet
+    let masks: Vec<(&simplecss::Rule<'_>, u16)> = sheet
         .rules
         .iter()
         .map(|rule| (rule, geometry::declared_mask(&rule.declarations)))
         .filter(|(_, mask)| *mask != 0)
         .collect();
+    // The rules for each set of properties that a shape asks for, in the
+    // order of the sheet. A shape looks only at the rules that may say
+    // something it asks for, each of which costs a check of its selector.
+    let mut rules_for: HashMap<u16, Vec<&simplecss::Rule<'_>>> = HashMap::new();
     let mut budget = super::SelectorFreezeBudget::new();
     let mut edits: Vec<Edit> = Vec::new();
     // Whether the budget has run out, which leaves the geometry of the shapes
@@ -209,7 +215,7 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
         }
         // The filter of a shape is turned off when the shape has nothing to
         // render, which the attributes can say, or a declaration.
-        let filtering = filters && !tests_style;
+        let filtering = filters && !tests_style && !opaque;
         let empty = filtering && is_not_rendered(node, &[]);
         // What CSS makes of the geometry of the shape is read where a
         // document declares it, and for a shape that the attributes leave
@@ -224,7 +230,17 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
         } | if filtered { geometry::FILTER } else { 0 };
         let found = if wanted == 0 {
             Vec::new()
-        } else if let Some(found) = declarations(node, &rules, wanted, &mut budget) {
+        } else if let Some(found) = declarations(
+            node,
+            rules_for.entry(wanted).or_insert_with(|| {
+                masks
+                    .iter()
+                    .filter(|(_, mask)| mask & wanted != 0)
+                    .map(|(rule, _)| *rule)
+                    .collect()
+            }),
+            &mut budget,
+        ) {
             found
         } else {
             // Finding out takes more than the budget allows, which leaves the
@@ -460,18 +476,12 @@ fn set_attribute(source: &str, node: roxmltree::Node<'_, '_>, name: &str, value:
 /// `None` when finding out takes more than the budget allows.
 fn declarations<'a>(
     node: roxmltree::Node<'a, '_>,
-    rules: &[(&simplecss::Rule<'a>, u16)],
-    wanted: u16,
+    rules: &[&simplecss::Rule<'a>],
     budget: &mut super::SelectorFreezeBudget,
 ) -> Option<Vec<simplecss::Declaration<'a>>> {
     let mut found = Vec::new();
-    // Each rule looked at is charged, whether its selector is checked or not,
-    // so the shapes times the rules stay within the budget.
-    budget.scan(rules.len()).ok()?;
-    for (rule, mask) in rules {
-        if mask & wanted != 0
-            && super::budgeted_selector_matches(&rule.selector, node, budget).ok()?
-        {
+    for rule in rules {
+        if super::budgeted_selector_matches(&rule.selector, node, budget).ok()? {
             found.extend(rule.declarations.iter().copied());
         }
     }

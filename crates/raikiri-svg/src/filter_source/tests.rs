@@ -1553,40 +1553,43 @@ fn every_geometry_property_but_the_path_is_a_length_attribute() {
 }
 
 #[test]
-fn a_style_past_the_limits_on_selectors_leaves_the_document_as_written() {
+fn a_style_past_the_limits_on_selectors_is_not_read() {
     let rule = "rect{filter:url(#f)}";
     // The text after the comment is read here though `usvg` does not read
     // it, so the limits checked before the parse never saw it.
     let many = |count: usize| {
         let list = vec!["g"; count].join(",");
-        format!("<style><!-- c -->{list}{{fill:red}}{rule}</style><rect/>")
+        format!(
+            "<style><!-- c -->{list}{{fill:red}}{rule}</style><rect/>\
+             <filter><feConvolveMatrix kernelMatrix=\"1\" divisor=\"0\"/></filter>"
+        )
     };
-    let fits = many(crate::MAX_INITIAL_PARSE_SELECTORS - 1);
-    assert!(rewritten(&fits).contains(NO_FILTER));
-    let source = flooded(&many(crate::MAX_INITIAL_PARSE_SELECTORS + 1));
-    assert!(matches!(like_browsers(&source), Cow::Borrowed(_)));
+    let fits = rewritten(&many(crate::MAX_INITIAL_PARSE_SELECTORS - 1));
+    assert!(fits.contains(NO_FILTER));
+    assert!(!fits.contains("divisor"));
+    // Past the limits nothing that depends on the rules is rewritten, and
+    // what does not still is.
+    let past = rewritten(&many(crate::MAX_INITIAL_PARSE_SELECTORS + 1));
+    assert!(!past.contains(NO_FILTER));
+    assert!(!past.contains("divisor"));
     // The texts of a style count together.
-    let split = flooded(&format!(
+    let split = rewritten(&format!(
         "<style><!-- a -->{}{{fill:red}}<!-- b -->{}{{fill:red}}{rule}</style><rect/>",
         vec!["g"; 3000].join(","),
         vec!["g"; 3000].join(","),
     ));
-    assert!(matches!(like_browsers(&split), Cow::Borrowed(_)));
+    assert!(!split.contains(NO_FILTER));
+    // The first text is the one `usvg` reads, which the limits checked
+    // before the parse saw.
+    let first = rewritten(&format!(
+        "<style>{}{{fill:red}}{rule}</style><rect/>",
+        vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(","),
+    ));
+    assert!(first.contains(NO_FILTER));
 }
 
 #[test]
-fn the_rules_looked_at_for_the_shapes_are_charged() {
-    let xml = roxmltree::Document::parse("<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>")
-        .unwrap();
-    let rect = xml
-        .descendants()
-        .find(|node| node.has_tag_name("rect"))
-        .unwrap();
-    let sheet = crate::css::parse("g{x:1px}");
-    let rules: Vec<_> = sheet.rules.iter().map(|rule| (rule, 1u16)).collect();
-    let mut budget = crate::SelectorFreezeBudget::new();
-    budget.scans = 1;
-    // A rule whose mask is not wanted is not checked, but it is looked at.
-    assert!(super::declarations(rect, &rules, 2, &mut budget).is_some());
-    assert!(super::declarations(rect, &rules, 2, &mut budget).is_none());
+fn a_style_of_css_with_parameters_is_read() {
+    let body = "<style type=\" Text/CSS; charset=utf-8\">rect{filter:url(#f)}</style><rect/>";
+    assert!(rewritten(body).contains(NO_FILTER));
 }
