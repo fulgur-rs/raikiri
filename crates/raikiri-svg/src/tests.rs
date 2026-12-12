@@ -1809,6 +1809,14 @@ fn styled_source_rejects_external_resources_before_exporting_xml() {
         "<style>@import 'https://example.com/style.css'; rect{fill:red}</style>",
         "<style>rect{fill:url(https://example.com/paint.svg#p)}</style>",
         "<style>rect{fill:u\\72l('file:///paint.svg#p')}</style>",
+        "<style><g/>@import 'https://example.com/style.css'; rect{fill:red}</style>",
+        "<style><!--x-->rect{fill:url(https://example.com/paint.svg#p)}</style>",
+        "<style>rect{}<!--x-->rect{fill:url(https://example.com/paint.svg#p)}</style>",
+        "<style>rect{fill:u<!--x-->rl(https://example.com/paint.svg#p)}</style>",
+        "<style><g>@import 'https://example.com/style.css';</g></style>",
+        "<style><style>@import 'https://example.com/style.css';</style></style>",
+        "<style>rect{fill:url(https://example.com/p.svg#p<!--x-->'x)}</style>",
+        "<style>rect{fill:url(https://example.com/a#p<!--x-->\"x)}</style>",
         "<rect fill='url(https://example.com/paint.svg#p)'/>",
         "<rect style='fill:url(&quot;file:///paint.svg#p&quot;)'/>",
         "<g xml:base='https://example.com/'><use href='#shape'/></g>",
@@ -1831,6 +1839,31 @@ fn styled_source_rejects_external_resources_before_exporting_xml() {
             "external resource retained: {content}"
         );
     }
+}
+
+#[test]
+fn styled_source_exports_split_local_stylesheets_and_reads_nested_ones_once() {
+    let export = |content: &str| {
+        let source = format!("<svg xmlns='{SVG_NAMESPACE}' width='10' height='10'>{content}</svg>");
+        SvgDocument::parse(source.as_bytes())
+            .unwrap()
+            .styled_source(
+                SvgViewport {
+                    width: 10.0,
+                    height: 10.0,
+                },
+                SvgRootStyle::default(),
+            )
+    };
+    export("<style><!--x-->rect{fill:url(#p)}<g/>rect{}</style>").unwrap();
+    // An XML comment is not stylesheet text, even when it reads like CSS.
+    export("<style><!-- @import 'https://example.com/old.css'; -->rect{fill:red}</style>").unwrap();
+    // A style element nested in another one passes the reference check with
+    // the outer one's text content, and is refused later as unsupported.
+    assert!(matches!(
+        export("<style>rect{fill:red}<style>rect{fill:url(#p)}</style></style>"),
+        Err(SvgError::InvalidDocument(_))
+    ));
 }
 
 #[test]
