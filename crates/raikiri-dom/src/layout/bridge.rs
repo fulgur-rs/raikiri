@@ -1127,8 +1127,7 @@ pub(super) fn honors_content_limits(
     let table = matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable);
     if table
         || (!block_sized && !non_block_sized && !out_of_flow)
-        || (cv.multicol_flow
-            && (uses_vertical_writing_mode(cv) || multicol_style_from_computed(cv).is_some()))
+        || (cv.multicol_flow && uses_vertical_writing_mode(cv))
         || !sized_by_content_keyword(doc, cascade, idx, cv)
     {
         return false;
@@ -1175,13 +1174,14 @@ pub(super) fn is_supported_flex_grid_item(
     !matches!(cv.display, DisplayValue::None | DisplayValue::Contents)
         && !matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable)
         && !matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed)
-        && !cv.multicol_flow
+        // A multicol container is an item like any other; a box in the
+        // columns of one is not.
+        && (!cv.multicol_flow || multicol_style_from_computed(cv).is_some())
         && !uses_vertical_writing_mode(cv)
         && !crate::paint_rules::is_replaced_element(doc, idx)
         && layout_container(doc, cascade, idx).is_some_and(|container| {
-            cascade.computed[container]
-                .display
-                .is_flex_or_grid_container()
+            let container = &cascade.computed[container];
+            container.display.is_flex_or_grid_container() && !container.multicol_flow
         })
 }
 
