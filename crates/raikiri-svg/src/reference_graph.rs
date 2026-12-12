@@ -214,6 +214,8 @@ enum Inheritance {
     /// `mask` and `clip-path`, which an element takes from its parent only when
     /// it sets them to `inherit`.
     Cutout,
+    /// The marker properties, which every element inherits.
+    Marker,
 }
 
 impl Inheritance {
@@ -221,6 +223,7 @@ impl Inheritance {
         match self {
             Self::Paint => matches!(property, Property::Fill | Property::Stroke),
             Self::Cutout => matches!(property, Property::Mask | Property::ClipPath),
+            Self::Marker => matches!(property, Property::Marker(_)),
         }
     }
 }
@@ -426,7 +429,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                 .filter(|attribute| is_read_by_usvg(attribute.namespace()))
                 .map(|attribute| (attribute.name(), attribute.value())),
         );
-        if let Some(style) = node.attribute("style") {
+        for style in usvg_attributes(node, "style") {
             references.extend(declaration_references(
                 simplecss::DeclarationTokenizer::from(style)
                     .map(|declaration| (declaration.name, declaration.value)),
@@ -488,7 +491,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
                 .filter(|attribute| is_read_by_usvg(attribute.namespace()))
                 .map(|attribute| (attribute.name(), attribute.value())),
         );
-        if let Some(style) = node.attribute("style") {
+        for style in usvg_attributes(node, "style") {
             inherits.extend(declaration_inherits(
                 simplecss::DeclarationTokenizer::from(style)
                     .map(|declaration| (declaration.name, declaration.value)),
@@ -529,6 +532,20 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             .map(|parent| self.inherited(parent, Inheritance::Cutout))
             .transpose()?
             .unwrap_or_default();
+        // The markers set above the resource, which the shapes in it are drawn
+        // with unless the resource or an element between sets its own.
+        let markers = parent
+            .map(|parent| self.inherited(parent, Inheritance::Marker))
+            .transpose()?
+            .unwrap_or_default();
+        for &(property, id) in markers.iter() {
+            if let Property::Marker(at) = property
+                && (self.rules_set_marker || !sets_marker(root, at))
+            {
+                let copies = self.marked(root, at);
+                self.add_edges(&mut edges, property, id, false, 0, copies)?;
+            }
+        }
         let mut active = HashSet::new();
         // `usvg` looks for a reference to break in the resource and in every
         // element below it.
@@ -893,9 +910,7 @@ fn declares(node: Node<'_, '_>, property: Property) -> bool {
         .attributes()
         .filter(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
         .map(|attribute| attribute.value());
-    let styled = node
-        .attribute("style")
-        .into_iter()
+    let styled = usvg_attributes(node, "style")
         .flat_map(simplecss::DeclarationTokenizer::from)
         .filter(|declaration| declaration.name.eq_ignore_ascii_case(name))
         .map(|declaration| declaration.value);
@@ -931,23 +946,41 @@ fn ids_of<'a>(node: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
 /// attribute, where `usvg` also reads the `marker` shorthand and the last
 /// declaration wins, or else in an attribute. A shape below an element that
 /// sets the shorthand is only left out when it sets the shorthand itself.
+/// Where an element has more than one attribute of a name that `usvg` may
+/// read, every one of them must set the property.
 fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
     let longhand = at.longhand();
-    let in_style = node.attribute("style").and_then(|style| {
-        simplecss::DeclarationTokenizer::from(style)
-            .filter(|declaration| {
-                declaration.name == "marker" || Some(declaration.name) == longhand
-            })
-            .last()
-            .map(|declaration| declaration.value)
-    });
-    let value = in_style.or_else(|| {
-        let name = longhand?;
-        node.attributes()
-            .find(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
-            .map(|attribute| attribute.value())
-    });
-    value.is_some_and(|value| !value.trim().eq_ignore_ascii_case("inherit"))
+    let in_styles: Vec<&str> = usvg_attributes(node, "style")
+        .filter_map(|style| {
+            simplecss::DeclarationTokenizer::from(style)
+                .filter(|declaration| {
+                    declaration.name == "marker" || Some(declaration.name) == longhand
+                })
+                .last()
+                .map(|declaration| declaration.value)
+        })
+        .collect();
+    let values: Vec<&str> = if in_styles.is_empty() {
+        longhand
+            .into_iter()
+            .flat_map(|name| usvg_attributes(node, name))
+            .collect()
+    } else {
+        in_styles
+    };
+    !values.is_empty()
+        && values
+            .iter()
+            .all(|value| !value.trim().eq_ignore_ascii_case("inherit"))
+}
+
+/// The values of the attributes named `name` that `usvg` may read on `node`:
+/// those in no namespace and in the namespaces it reads. A document can give
+/// an element more than one, so a count takes the largest.
+fn usvg_attributes<'a>(node: Node<'a, '_>, name: &'a str) -> impl Iterator<Item = &'a str> {
+    node.attributes()
+        .filter(move |attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
+        .map(|attribute| attribute.value())
 }
 
 /// The vertices of the path that `usvg` makes of a shape, at which it draws
@@ -958,17 +991,26 @@ fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
 /// radius `usvg` can hold. The count may be more than `usvg` makes, never
 /// less.
 fn shape_vertices(node: Node<'_, '_>) -> u64 {
-    let length = |name: &str| node.attribute(name).map(length_upper_bound);
+    let length = |name: &'static str| {
+        usvg_attributes(node, name)
+            .map(length_upper_bound)
+            .reduce(f64::max)
+    };
     let quarters = |radius: f64| 4 * arc_segments(radius, std::f64::consts::FRAC_PI_2);
+    let points = || {
+        usvg_attributes(node, "points")
+            .map(|points| svgtypes::PointsParser::from(points).count() as u64)
+            .max()
+            .unwrap_or(0)
+    };
     match node.tag_name().name() {
-        "path" => node.attribute("d").map_or(0, path_vertices),
-        "polyline" => node.attribute("points").map_or(0, |points| {
-            svgtypes::PointsParser::from(points).count() as u64
-        }),
+        "path" => usvg_attributes(node, "d")
+            .map(path_vertices)
+            .max()
+            .unwrap_or(0),
+        "polyline" => points(),
         // The closing segment of a polygon is one more.
-        "polygon" => node.attribute("points").map_or(0, |points| {
-            svgtypes::PointsParser::from(points).count() as u64 + 1
-        }),
+        "polygon" => points() + 1,
         "line" => 2,
         // A move, four sides and a close, and four corners when rounded.
         "rect" => {

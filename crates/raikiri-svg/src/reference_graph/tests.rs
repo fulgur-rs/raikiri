@@ -1437,6 +1437,45 @@ fn markers_count_the_segments_usvg_makes_of_arcs_and_basic_shapes() {
 }
 
 #[test]
+fn markers_set_around_a_marker_are_drawn_on_its_shapes() {
+    // Each marker sits in a group that draws the one before on its shapes.
+    let vertices: String = (0..6).map(|index| format!(" L{index} 1")).collect();
+    let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<g marker-mid='url(#m{})'><marker id='m{index}'><path d='M0 0{vertices}'/></marker></g>",
+            index - 1
+        ));
+    }
+    body.push_str(&format!(
+        "</defs><path d='M0 0{vertices}' marker-mid='url(#m29)'/>"
+    ));
+    assert_refused(&svg("", &body), "make too many copies");
+    // A marker that sets its own takes none from around it.
+    let shut = body.replace("<marker id='m", "<marker marker-mid='none' id='m");
+    assert_drawn(&svg("", &shut));
+}
+
+#[test]
+fn shape_geometry_in_an_ignored_namespace_is_not_read() {
+    // An attribute in a namespace `usvg` ignores does not hide the one it
+    // reads.
+    let vertices: String = (0..6).map(|index| format!(" L{index} 1")).collect();
+    let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+    for index in 1..30 {
+        body.push_str(&format!(
+            "<marker id='m{index}'><path o:d='M0 0' o:style='marker-mid: none' \
+             d='M0 0{vertices}' marker-mid='url(#m{})'/></marker>",
+            index - 1
+        ));
+    }
+    body.push_str(&format!(
+        "</defs><path d='M0 0{vertices}' marker-mid='url(#m29)'/>"
+    ));
+    assert_refused(&svg("xmlns:o='urn:ignored'", &body), "make too many copies");
+}
+
+#[test]
 fn a_cycle_of_markers_is_copied_at_every_lap_usvg_makes() {
     // Three markers, each drawn at every vertex of a path in the one before,
     // and the last in the first: `usvg` follows the cycle once round.
