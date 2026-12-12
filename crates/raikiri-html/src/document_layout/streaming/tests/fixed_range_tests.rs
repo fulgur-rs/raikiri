@@ -243,9 +243,21 @@ fn repeated_narrow_text_can_reuse_the_sample_despite_the_width_estimate() {
 }
 
 #[test]
-fn a_multibyte_sample_falls_back_to_rendered_pages() {
+fn short_multibyte_cells_require_a_validating_sink() {
     assert_eq!(
         exercise_text(300, false, None, true, "商品"),
+        (vec![144], 1, 0)
+    );
+    assert_eq!(
+        exercise_text(300, false, None, false, "商品"),
+        (vec![], 0, 0)
+    );
+}
+
+#[test]
+fn wide_multibyte_cells_fall_back_to_rendered_pages() {
+    assert_eq!(
+        exercise_text(300, false, None, true, "商品番号一覧"),
         (vec![], 0, 0)
     );
 }

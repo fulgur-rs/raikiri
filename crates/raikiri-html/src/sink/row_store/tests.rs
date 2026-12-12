@@ -1331,3 +1331,18 @@ fn a_large_stylesheet_does_not_decline_table_windows() {
             .is_some()
     );
 }
+
+#[test]
+fn fixed_candidates_use_width_instead_of_encoded_length() {
+    let column = SampleColumn {
+        width: 170.0,
+        font_size: 10.0,
+        text: None,
+        advances: Some(Box::new([6.0; 128])),
+    };
+    assert!(column.predicts_single_line(&"a".repeat(33)));
+    assert!(column.predicts_single_line(&"商".repeat(17)));
+    assert!(column.predicts_single_line(&"商a".repeat(11)));
+    assert!(!column.predicts_single_line(&"商a".repeat(12)));
+    assert!(!column.predicts_single_line(&"a".repeat(35)));
+}

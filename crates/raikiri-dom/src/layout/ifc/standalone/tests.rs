@@ -1018,3 +1018,50 @@ fn unsupported_cell_rejects_the_whole_batch() {
     );
     assert_eq!(shape(&doc, "ab cd", Some(20.)).lines().len(), 2);
 }
+
+#[test]
+fn cells_keep_local_utf8_offsets_and_long_lines() {
+    let doc = enabled();
+    let input = format!("éa\naé\n{}", "x".repeat(33));
+    let cells = doc
+        .shape_standalone_cells(&input, &ahem(10.), 330.)
+        .unwrap();
+    assert_eq!(cells.len(), 3);
+    for (cell, source) in cells.iter().zip(input.split('\n')) {
+        let ordinary = shape(&doc, source, Some(330.));
+        assert_eq!(cell.advance, ordinary.advance());
+        assert_eq!(cell.glyphs.len(), source.chars().count());
+        for (glyph, (offset, c)) in cell.glyphs.iter().zip(source.char_indices()) {
+            assert_eq!(glyph.text_range, offset..offset + c.len_utf8());
+        }
+    }
+    for source in ["a\né é", "é\n", "é\n é", "é\nabc"] {
+        assert!(
+            doc.shape_standalone_cells(source, &ahem(10.), 20.)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn only_run_aware_consumers_receive_script_changes() {
+    let doc = enabled();
+    let style = ahem(10.);
+    let text = "aΩb";
+    let cells = doc.shape_standalone_cell_runs(text, &style, 40.).unwrap();
+    assert_eq!(cells[0].run_starts, [1, 2]);
+    assert_eq!(cells[0].glyphs[1].text_range, 1..3);
+    assert!(doc.shape_standalone_cells(text, &style, 40.).is_none());
+}
+
+#[test]
+fn mixed_batches_reject_controls_missing_faces_bidi_and_wraps() {
+    let doc = enabled();
+    for source in ["a\tb", "a\rb", "aא", "a日", "é é é", "é\nabc", "a\u{200b}"] {
+        assert!(
+            doc.shape_standalone_cell_runs(source, &ahem(10.), 20.)
+                .is_none(),
+            "{source:?}"
+        );
+    }
+}
