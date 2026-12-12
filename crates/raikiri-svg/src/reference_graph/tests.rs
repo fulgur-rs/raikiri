@@ -1384,7 +1384,21 @@ fn markers_count_the_segments_usvg_makes_of_arcs_and_basic_shapes() {
         arc_segments(f64::from(f32::MAX), std::f64::consts::FRAC_PI_2) > 100_000,
         "the largest radius makes about a million curves a quarter"
     );
-    assert_eq!(arc_segments(f64::NAN, 1.0), 1);
+    assert_eq!(arc_segments(1.0, f64::NAN), 1);
+    // A path stops at its first error, as `usvg` reads it.
+    assert_eq!(path_vertices("M0 0L1 1 X 5 5L2 2"), 2);
+    for (length, pixels) in [
+        ("2cm", 192.0 / 2.54),
+        ("2mm", 192.0 / 25.4),
+        ("3pt", 4.0),
+        ("1pc", 16.0),
+        ("2px", 2.0),
+    ] {
+        assert!(
+            (length_upper_bound(length) - pixels).abs() < 1e-9,
+            "{length}"
+        );
+    }
     assert_eq!(length_upper_bound("1in"), 96.0);
     assert_eq!(length_upper_bound("-3"), 3.0);
     assert_eq!(length_upper_bound("50%"), f64::from(f32::MAX));

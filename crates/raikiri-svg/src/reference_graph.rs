@@ -1067,13 +1067,9 @@ fn arc_segments(radius: f64, sweep: f64) -> u64 {
         .powf(1.0 / 6.0)
         .max(3.999_999);
     let segments = (per_turn * sweep.abs() / std::f64::consts::TAU).ceil();
-    // A radius that is not a number makes no curve; one past any count is
-    // counted as the most there can be.
-    if segments.is_nan() {
-        1
-    } else {
-        (segments as u64).max(1)
-    }
+    // A sweep that is not a number makes one segment, as does no sweep; a
+    // count past the largest number is counted as the largest.
+    (segments as u64).max(1)
 }
 
 /// The largest number of user units the length `value` can be: an absolute
