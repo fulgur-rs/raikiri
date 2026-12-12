@@ -98,34 +98,33 @@ fn eight_joined_requests_build_once_share_identity_and_charge_once() {
                 .collect::<Vec<_>>();
             let flight = wait_for_participants(&source, 8);
             gate.release();
-            let mut scenes = vec![owner.join().unwrap().unwrap()];
-            scenes.extend(
-                followers
-                    .into_iter()
-                    .map(|thread| thread.join().unwrap().unwrap()),
-            );
-            assert!(matches!(
+            let mut scenes = vec![owner.join().unwrap()];
+            scenes.extend(followers.into_iter().map(|thread| thread.join().unwrap()));
+            let fits = matches!(
                 *flight.outcome.lock().unwrap(),
                 SceneOutcome::Complete(Some(_))
-            ));
+            );
+            assert_eq!(fits, limit > 0);
             scenes
         });
         assert_eq!(gate.builds.load(Ordering::SeqCst), 1);
-        assert!(scenes.iter().all(|scene| Arc::ptr_eq(scene, &scenes[0])));
         let cached = source.scene_cache.lock().unwrap();
         assert!(cached.loading.is_empty());
         assert_eq!(cached.cached.len(), usize::from(limit > 0));
-        assert_eq!(
-            budget.lock().unwrap().used,
-            if limit > 0 {
-                scene_bytes(&scenes[0])
-            } else {
-                0
-            }
-        );
         drop(cached);
-        if limit == 0 {
-            assert!(!Arc::ptr_eq(&scenes[0], &source.scene(size).unwrap()));
+        if limit > 0 {
+            let first = scenes[0].clone().expect("the scene fits");
+            assert!(scenes.iter().all(|scene| {
+                scene
+                    .as_ref()
+                    .is_some_and(|scene| Arc::ptr_eq(scene, &first))
+            }));
+            assert_eq!(budget.lock().unwrap().used, scene_bytes(&first));
+        } else {
+            // A scene the budget has no room for is given to nobody: every
+            // joined request falls back to the raster path.
+            assert!(scenes.iter().all(Option::is_none));
+            assert_eq!(budget.lock().unwrap().used, 0);
         }
     }
 }

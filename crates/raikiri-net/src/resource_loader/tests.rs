@@ -236,7 +236,11 @@ fn svg_retained_bytes(bytes: &[u8]) -> u64 {
 }
 
 fn test_budget(limit: u64) -> Arc<Mutex<CacheBudget>> {
-    Arc::new(Mutex::new(CacheBudget { used: 0, limit }))
+    Arc::new(Mutex::new(CacheBudget {
+        used: 0,
+        limit,
+        released: Vec::new(),
+    }))
 }
 
 fn svg_source(budget: &Arc<Mutex<CacheBudget>>) -> ImageSource {
@@ -296,21 +300,22 @@ fn svg_source_drops_older_scenes_to_make_room_in_the_budget() {
     // Room for two scenes.
     let budget = test_budget(2 * one);
     let source = svg_source(&budget);
-    let first = source.scene(box_of(1.0)).unwrap();
+    // Only scenes nobody else holds free their bytes when dropped.
+    let first = Arc::downgrade(&source.scene(box_of(1.0)).unwrap());
     source.scene(box_of(2.0)).unwrap();
     let third = source.scene(box_of(3.0)).unwrap();
     assert_eq!(budget.lock().unwrap().used, 2 * one);
     assert!(Arc::ptr_eq(&third, &source.scene(box_of(3.0)).unwrap()));
-    assert!(!Arc::ptr_eq(&first, &source.scene(box_of(1.0)).unwrap()));
+    assert!(first.upgrade().is_none());
 }
 
 #[test]
-fn svg_source_does_not_keep_a_scene_the_budget_has_no_room_for() {
+fn svg_source_does_not_give_a_scene_the_budget_has_no_room_for() {
     let budget = test_budget(0);
     let source = svg_source(&budget);
-    let first = source.scene(box_of(8.0)).expect("the scene is still given");
+    assert!(source.scene(box_of(8.0)).is_none());
     assert_eq!(budget.lock().unwrap().used, 0);
-    assert!(!Arc::ptr_eq(&first, &source.scene(box_of(8.0)).unwrap()));
+    assert!(source.scene_cache.lock().unwrap().cached.is_empty());
 }
 
 #[test]
@@ -437,15 +442,18 @@ fn svg_source_and_late_rasterization_share_the_aggregate_budget() {
     );
     let source = resolver.load_source(&url).unwrap();
     assert_eq!(resolver.budget.lock().unwrap().used, source_bytes);
-    let first = source
-        .rasterize(
-            ImageRasterSize {
-                width: 4.0,
-                height: 2.0,
-            },
-            None,
-        )
-        .unwrap();
+    // Held by nobody but the cache, so evicting it frees its bytes.
+    let first = Arc::downgrade(
+        &source
+            .rasterize(
+                ImageRasterSize {
+                    width: 4.0,
+                    height: 2.0,
+                },
+                None,
+            )
+            .unwrap(),
+    );
     assert_eq!(resolver.budget.lock().unwrap().used, source_bytes + 32);
     assert!(
         source
@@ -458,7 +466,10 @@ fn svg_source_and_late_rasterization_share_the_aggregate_budget() {
             )
             .is_none()
     );
-    assert!(Arc::ptr_eq(&first, &source.cached_raster().unwrap()));
+    assert!(Arc::ptr_eq(
+        &first.upgrade().unwrap(),
+        &source.cached_raster().unwrap()
+    ));
     let smaller = source
         .rasterize(
             ImageRasterSize {
@@ -494,6 +505,62 @@ fn svg_source_and_late_rasterization_share_the_aggregate_budget() {
     );
     assert!(Arc::ptr_eq(&smaller, &source.cached_raster().unwrap()));
     assert_eq!(resolver.budget.lock().unwrap().used, source_bytes + 16);
+}
+
+#[test]
+fn an_evicted_raster_stays_charged_while_a_caller_holds_it() {
+    let url = Url::parse("https://images.test/a.svg").unwrap();
+    let source_bytes = url.as_str().len() as u64 + svg_retained_bytes(TWO_COLOR_SVG);
+    let resolver = ResourceLoader::with_limits(
+        RecordingProvider {
+            fetch_count: AtomicUsize::new(0),
+            bytes: TWO_COLOR_SVG,
+        },
+        source_bytes + 32,
+        256,
+    );
+    let source = resolver.load_source(&url).unwrap();
+    let size = |width| ImageRasterSize { width, height: 2.0 };
+    let painted = source.rasterize(size(4.0), None).unwrap();
+    // The held raster cannot make room: a paint keeping every size it drew
+    // would otherwise hold any number of rasters the budget had let go.
+    assert!(source.rasterize(size(3.0), None).is_none());
+    assert!(Arc::ptr_eq(&painted, &source.cached_raster().unwrap()));
+    drop(painted);
+    let next = source.rasterize(size(3.0), None).unwrap();
+    assert_eq!(next.rgba.len(), 24);
+    assert_eq!(resolver.budget.lock().unwrap().used, source_bytes + 24);
+}
+
+#[test]
+fn a_raster_evicted_past_the_size_count_stays_charged_while_held() {
+    let url = Url::parse("https://images.test/a.svg").unwrap();
+    let resolver = ResourceLoader::with_limits(
+        RecordingProvider {
+            fetch_count: AtomicUsize::new(0),
+            bytes: TWO_COLOR_SVG,
+        },
+        MAX_CACHE_BYTES,
+        256,
+    );
+    let source = resolver.load_source(&url).unwrap();
+    let size = |width| ImageRasterSize { width, height: 1.0 };
+    let held = source.rasterize(size(1.0), None).unwrap();
+    for width in [2.0, 3.0, 4.0] {
+        source.rasterize(size(width), None).unwrap();
+    }
+    let before = resolver.budget.lock().unwrap().remaining();
+    // The fifth size evicts the first, which its holder keeps charged.
+    let fifth = source.rasterize(size(5.0), None).unwrap();
+    assert_eq!(
+        resolver.budget.lock().unwrap().remaining(),
+        before - fifth.rgba.len() as u64
+    );
+    drop(held);
+    assert_eq!(
+        resolver.budget.lock().unwrap().remaining(),
+        before - fifth.rgba.len() as u64 + 4
+    );
 }
 
 #[test]
