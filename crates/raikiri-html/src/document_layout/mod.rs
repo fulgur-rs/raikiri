@@ -94,7 +94,7 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
     }
 
     /// Count the response bytes of this layout against the budget of
-    /// `resources` instead of a fresh one, as the layouts of one stream do.
+    /// `resources` instead of its document's, as the layouts of one stream do.
     pub(crate) fn stream_resources(mut self, resources: &'r RenderResources<'a>) -> Self {
         self.resources = Some(resources);
         self.own_budget = true;
@@ -102,9 +102,10 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
     }
 
     /// Share this resource configuration with the layout. The layout counts
-    /// its response bytes against a
+    /// its response bytes against the
     /// [`max_aggregate_resource_bytes`](crate::ResourceLimits::max_aggregate_resource_bytes)
-    /// budget of its own.
+    /// budget of its document, which the document's parse started on, and not
+    /// against what other documents on the same resources spent.
     pub fn resources(mut self, resources: &'r RenderResources<'a>) -> Self {
         self.resources = Some(resources);
         self.own_budget = false;
@@ -240,12 +241,12 @@ pub(crate) fn layout_resumed<'r>(
         font_sources,
         own_budget,
     } = options;
-    // A layout starts with the whole response byte budget, whatever earlier
-    // layouts on the same resources spent.
+    // A layout spends what is left of its document's response byte budget,
+    // whatever other documents on the same resources spent.
     let operation;
     let resources = match resources {
         Some(resources) if !own_budget => {
-            operation = resources.for_operation();
+            operation = resources.sharing_budget(std::sync::Arc::clone(&doc.response_budget));
             Some(&operation)
         }
         resources => resources,

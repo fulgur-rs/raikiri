@@ -193,8 +193,8 @@ impl ResourceNetworkProvider<'_> {
     }
 
     /// Adds `actual` bytes to the budget shared by every fetch of this
-    /// parse, layout, or streaming layout, unless that would pass the
-    /// aggregate limit.
+    /// document, streaming layout, or SVG picture source, unless that would
+    /// pass the aggregate limit.
     fn charge_aggregate_budget(&self, request: &Request, actual: u64) -> Result<(), NetworkError> {
         let mut used = self
             .budget

@@ -67,11 +67,10 @@ pub struct ResourceLimits {
     /// Maximum response bytes for one request. Defaults to 32 MiB.
     pub max_resource_bytes: Option<u64>,
     /// Maximum response bytes across the stylesheet, font, and image
-    /// requests of one parse, one layout, one streaming layout, or one
-    /// [`RenderSvgImages`], together with its inline `data:` images. Defaults
-    /// to 128 MiB. Every such operation starts with the whole budget, however
-    /// many came before it on the same resource set; a document's parse and
-    /// its layout each have one.
+    /// requests of one document (its parse and its layouts), one streaming
+    /// layout, or one [`RenderSvgImages`], together with their inline `data:`
+    /// images. Defaults to 128 MiB. Each starts with the whole budget,
+    /// however many came before it on the same resource set.
     pub max_aggregate_resource_bytes: Option<u64>,
 }
 
@@ -127,12 +126,12 @@ impl ResourceLimits {
 /// with the consumer provider, which receives the same abort signal on every
 /// background request.
 ///
-/// Each parse, layout, streaming layout, and [`RenderSvgImages`] counts its
-/// response bytes against its own
-/// [`ResourceLimits::max_aggregate_resource_bytes`] budget, so one document
-/// cannot spend the budget of later or concurrent renders on the same set. A
-/// render that waits on a background fetch another render could not afford
-/// fetches the image itself under its own budget.
+/// Each document counts the response bytes of its parse and its layouts
+/// against its own [`ResourceLimits::max_aggregate_resource_bytes`] budget,
+/// and so does each streaming layout and each [`RenderSvgImages`], so one
+/// document cannot spend the budget of later or concurrent renders on the
+/// same set. A render that waits on a background fetch another render could
+/// not afford fetches the image itself under its own budget.
 ///
 /// Reconfiguring the provider, policy, replaced-resource source, or resource
 /// limits replaces the cache, aggregate budget, and in-flight map, preserving
@@ -422,12 +421,17 @@ impl<'a> RenderResources<'a> {
         self.image_pixel_source
     }
 
-    /// A copy for one parse, layout, or streaming layout: it keeps this set's
-    /// configuration, image cache, and in-flight fetches, and counts response
-    /// bytes against a budget of its own.
+    /// A copy for one document, stream, or SVG picture source: it keeps this
+    /// set's configuration, image cache, and in-flight fetches, and counts
+    /// response bytes against a budget of its own.
     pub(crate) fn for_operation(&self) -> Self {
+        self.sharing_budget(Arc::default())
+    }
+
+    /// A copy that counts response bytes against `budget`.
+    pub(crate) fn sharing_budget(&self, budget: Arc<Mutex<u64>>) -> Self {
         let mut operation = self.clone();
-        operation.budget = Arc::new(Mutex::new(0));
+        operation.budget = budget;
         operation
     }
 
@@ -904,42 +908,53 @@ impl<'a> RenderResources<'a> {
         warnings: &SharedRenderWarnings,
         signal: Option<&AbortSignal>,
     ) {
-        if self.cached_background_image(&url).is_some() {
-            return;
-        }
-        if url.scheme() == "data" {
-            let Some((bytes, content_type)) = self.decode_data_background_image(&url, warnings)
-            else {
+        // A render waiting on a fetch that another budget refused goes round
+        // again: this budget may afford the image, and the waiters take turns
+        // owning the next fetch.
+        let entry = loop {
+            if self.cached_background_image(&url).is_some() {
                 return;
-            };
-            if let Some(warning) =
-                self.decode_and_cache_bytes(url, bytes, Some(content_type), signal)
-            {
-                push_resource_warning(warnings, warning);
             }
-            return;
-        }
-        let (entry, is_owner) = self.join_background_inflight(&url);
-        if !is_owner {
+            if url.scheme() == "data" {
+                let Some((bytes, content_type)) = self.decode_data_background_image(&url, warnings)
+                else {
+                    return;
+                };
+                if let Some(warning) =
+                    self.decode_and_cache_bytes(url, bytes, Some(content_type), signal)
+                {
+                    push_resource_warning(warnings, warning);
+                }
+                return;
+            }
+            let (entry, is_owner) = self.join_background_inflight(&url);
+            if is_owner {
+                break entry;
+            }
             let warning = match entry.wait_for_done() {
                 InflightOutcome::Done(warning) => warning,
-                InflightOutcome::OwnerOverBudget => {
-                    self.fetch_and_decode_network_owned(url, signal).0
+                InflightOutcome::OverBudget { budget, .. }
+                    if !Arc::ptr_eq(&budget, &self.budget) =>
+                {
+                    continue;
                 }
+                InflightOutcome::OverBudget { warning, .. } => Some(warning),
             };
             if let Some(warning) = warning {
                 push_resource_warning(warnings, warning);
             }
             return;
-        }
+        };
         let (warning, over_budget) = self.fetch_and_decode_network_owned(url.clone(), signal);
         if let Some(warning) = &warning {
             push_resource_warning(warnings, warning.clone());
         }
-        let outcome = if over_budget {
-            InflightOutcome::OwnerOverBudget
-        } else {
-            InflightOutcome::Done(warning)
+        let outcome = match warning {
+            Some(warning) if over_budget => InflightOutcome::OverBudget {
+                warning,
+                budget: Arc::clone(&self.budget),
+            },
+            warning => InflightOutcome::Done(warning),
         };
         self.finish_background_inflight(&url, &entry, outcome);
     }
@@ -1650,13 +1665,15 @@ fn parse_cascaded_with_resources<R: Read>(
     let options = resources.parse_options(&extra_stylesheets, network_ref);
     let limits = resources.parse_limits();
     let uncascaded = parse(input, &options, &limits)?;
-    crate::document_parse::assemble_document(
+    let mut document = crate::document_parse::assemble_document(
         uncascaded,
         &options,
         &limits,
         resources.configured_fonts(),
         resources.configured_border_width_device_scale(),
-    )
+    )?;
+    document.response_budget = Arc::clone(&resources.budget);
+    Ok(document)
 }
 
 /// Whether the `pseudo` of element `node` generates a box that can paint

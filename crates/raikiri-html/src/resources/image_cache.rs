@@ -238,9 +238,13 @@ pub(super) enum InflightOutcome {
     /// The fetch ran; the warning, if any, explains why the image was
     /// skipped, and holds for every render.
     Done(Option<RenderWarning>),
-    /// The owner's own response byte budget refused the image. Another
-    /// render has a budget of its own, so it fetches the image itself.
-    OwnerOverBudget,
+    /// The owner's response byte budget, `budget`, refused the image. A
+    /// render with another budget fetches the image itself; one that shares
+    /// `budget` reports `warning`.
+    OverBudget {
+        warning: RenderWarning,
+        budget: std::sync::Arc<Mutex<u64>>,
+    },
 }
 
 pub(super) struct BackgroundInflight {
