@@ -429,10 +429,11 @@ fn the_open_elements_are_the_ones_a_scan_of_the_kept_handles_keeps() {
 /// after checking that finding it took linear time.
 fn timed_frontier(prefix: &str, depth: usize) -> String {
     let (frontier, elapsed) = frontier_and_time_of(prefix);
-    // One pass over the chain takes milliseconds; walking the ancestors of
-    // every open element takes seconds at this depth.
+    // One pass over the chain takes milliseconds, even instrumented;
+    // walking the ancestors of every open element takes over ten seconds at
+    // this depth.
     assert!(
-        elapsed < std::time::Duration::from_secs(1),
+        elapsed < std::time::Duration::from_secs(2),
         "{elapsed:?} for {depth} open elements"
     );
     frontier
@@ -440,7 +441,7 @@ fn timed_frontier(prefix: &str, depth: usize) -> String {
 
 #[test]
 fn a_deep_chain_of_open_blocks_finds_the_innermost_in_linear_time() {
-    let depth = 20_000;
+    let depth = 40_000;
     // Unknown elements styled as blocks: a `<div>` start tag makes the tree
     // builder look for an open `<p>` through the whole stack, which would
     // make parsing the chain itself quadratic.
@@ -453,7 +454,7 @@ fn a_deep_chain_of_open_blocks_finds_the_innermost_in_linear_time() {
 
 #[test]
 fn a_deep_chain_of_open_inline_boxes_climbs_each_ancestor_once() {
-    let depth = 20_000;
+    let depth = 40_000;
     let prefix = format!(
         "<body><p>start{}",
         "x<span style=\"display:inline-flex\">".repeat(depth)
@@ -471,9 +472,12 @@ fn an_open_inline_box_holds_from_the_earliest_run_it_reflows() {
         ),
         "\"a\""
     );
-    // A block between them ends the climb.
+    // A block inside an open inline box ends the climb: the run that holds
+    // is the block's own, not the one around the outer inline box.
     assert_eq!(
-        frontier_of("<body><p>a<span>b<div>c<span style=\"display:inline-flex\">d"),
+        frontier_of(
+            "<style>x{display:block}</style><body><div>a<span>b<x>c<span style=\"display:inline-flex\">d"
+        ),
         "\"c\""
     );
 }
