@@ -12,6 +12,7 @@ use raikiri_style::{
 use shodo::font::{FontCollection, FontFaceDescriptor, FontSource};
 use shodo::limits::Limits;
 use shodo::style::FontStyle;
+use std::collections::HashSet;
 
 /// A fresh, empty document layer over `shared`.
 pub(crate) fn document_layer(shared: &FontCollection, limits: &Limits) -> FontCollection {
@@ -40,6 +41,11 @@ fn descriptor(rule: &FontFaceRule) -> FontFaceDescriptor {
     }
 }
 
+/// The bytes [`register_font_faces`] may copy and decode for `url()` sources
+/// that end up not registering. Many rules naming one cached URL would
+/// otherwise copy its body once per rule.
+pub(crate) const MAX_FAILED_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
+
 /// Register the faces of `faces` into `document_fonts`.
 ///
 /// Rules are visited in family-name order and sources in author order; the
@@ -50,6 +56,14 @@ fn descriptor(rule: &FontFaceRule) -> FontFaceDescriptor {
 /// family name. Unavailable, oversized, undecodable, or rejected sources only
 /// leave the family in [`FontFaceApplyReport::skipped`].
 ///
+/// Every `url()` source costs a copy of its bytes and a decode, even when the
+/// loader serves it from a cache, so the work is bounded per call: a source
+/// whose bytes were unusable once (missing, oversized, or undecodable) is not
+/// loaded again for another rule, and once the bytes spent on sources that
+/// did not register pass [`MAX_FAILED_SOURCE_BYTES`], the remaining `url()`
+/// sources are skipped. Registered faces are bounded by the document layer's
+/// own face and byte limits.
+///
 /// `font-stretch` is not passed on yet; the descriptor keeps its initial
 /// width.
 pub(crate) fn register_font_faces(
@@ -58,6 +72,8 @@ pub(crate) fn register_font_faces(
     loader: &dyn FontFaceLoader,
 ) -> FontFaceApplyReport {
     let mut report = FontFaceApplyReport::default();
+    let mut unusable = HashSet::new();
+    let mut failed_bytes = 0u64;
     let mut ordered: Vec<_> = faces.iter().collect();
     ordered.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
     for (family, rule) in ordered {
@@ -75,15 +91,25 @@ pub(crate) fn register_font_faces(
                     }
                 }
                 FontFaceSource::Url { url, .. } => {
-                    let Some(bytes) = loader.load(url.as_str()) else {
-                        continue;
-                    };
-                    if bytes.len() as u64 > FONT_SIZE_CAP {
+                    if failed_bytes >= MAX_FAILED_SOURCE_BYTES || unusable.contains(url.as_str()) {
                         continue;
                     }
-                    let Some(bytes) = decode_web_font(bytes) else {
+                    let Some(bytes) = loader.load(url.as_str()) else {
+                        unusable.insert(url.as_str());
                         continue;
                     };
+                    let loaded = bytes.len() as u64;
+                    let decoded = if loaded > FONT_SIZE_CAP {
+                        None
+                    } else {
+                        decode_web_font(bytes)
+                    };
+                    let Some(bytes) = decoded else {
+                        unusable.insert(url.as_str());
+                        failed_bytes = failed_bytes.saturating_add(loaded);
+                        continue;
+                    };
+                    let spent = loaded.saturating_add(bytes.len() as u64);
                     if document_fonts
                         .register_face(bytes, 0, descriptor.clone())
                         .is_ok()
@@ -91,6 +117,10 @@ pub(crate) fn register_font_faces(
                         report.applied.push(family.to_string());
                         break;
                     }
+                    // A rejection can depend on the rule's descriptor or on
+                    // the faces registered so far, so the URL stays usable
+                    // for other rules; only its cost is counted.
+                    failed_bytes = failed_bytes.saturating_add(spent);
                 }
                 // A source kind added later never resolves here.
                 _ => continue,

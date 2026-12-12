@@ -223,3 +223,82 @@ fn a_local_source_matches_the_postscript_name() {
     assert!(report.skipped.is_empty(), "{report:?}");
     assert_eq!(report.aliased.len(), 1);
 }
+
+/// Serves `bytes` for every source and counts the loads.
+struct CountingLoader {
+    bytes: Vec<u8>,
+    loads: std::cell::Cell<usize>,
+}
+
+impl FontFaceLoader for CountingLoader {
+    fn load(&self, _url: &str) -> Option<Vec<u8>> {
+        self.loads.set(self.loads.get() + 1);
+        Some(self.bytes.clone())
+    }
+}
+
+#[test]
+fn an_undecodable_source_is_loaded_once_however_many_rules_name_it() {
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    let css: String = (0..200)
+        .map(|i| format!("@font-face {{ font-family: F{i}; src: url(bad.woff), url(bad.woff); }}"))
+        .collect();
+    let loader = CountingLoader {
+        bytes: b"wOFF not a font".to_vec(),
+        loads: Default::default(),
+    };
+    let report = register_font_faces(&doc, &registry(&css), &loader);
+    assert_eq!(loader.loads.get(), 1);
+    assert_eq!(report.skipped.len(), 200);
+}
+
+#[test]
+fn rejected_sources_stop_loading_once_their_bytes_pass_the_budget() {
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    // Distinct spellings defeat the per-URL memo; the byte budget still
+    // bounds the copies. Each rejected attempt spends the loaded and the
+    // (unchanged) decoded bytes.
+    let css: String = (0..200)
+        .map(|i| format!("@font-face {{ font-family: F{i}; src: url(junk?{i}); }}"))
+        .collect();
+    let loader = CountingLoader {
+        bytes: vec![0; 1024 * 1024],
+        loads: Default::default(),
+    };
+    let report = register_font_faces(&doc, &registry(&css), &loader);
+    assert_eq!(
+        loader.loads.get() as u64,
+        MAX_FAILED_SOURCE_BYTES / (2 * 1024 * 1024)
+    );
+    assert_eq!(report.skipped.len(), 200);
+    assert!(report.applied.is_empty());
+}
+
+#[test]
+fn a_rejected_registration_leaves_the_url_usable_for_other_rules() {
+    let shared = shared_with_ahem();
+    // A layer that takes one face: the second rule's registration is
+    // rejected by the layer limit, not by the font.
+    let limits = Limits {
+        max_faces_per_layer: Some(1),
+        ..Limits::default()
+    };
+    let doc = document_layer(&shared, &limits);
+    let loader = CountingLoader {
+        bytes: AHEM.to_vec(),
+        loads: Default::default(),
+    };
+    let report = register_font_faces(
+        &doc,
+        &registry(
+            "@font-face { font-family: A; src: url(face.ttf); }
+             @font-face { font-family: B; src: url(face.ttf); }
+             @font-face { font-family: C; src: url(face.ttf); }",
+        ),
+        &loader,
+    );
+    assert_eq!(report.applied, ["A"]);
+    assert_eq!(loader.loads.get(), 3);
+}
