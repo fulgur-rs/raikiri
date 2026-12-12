@@ -370,15 +370,17 @@ pub(super) fn unbroken_column_ends(items: &[Item]) -> Vec<f32> {
 
 /// The least length of a column that `items` balance in: the longest line,
 /// the orphans and the widows of each paragraph, and each box that avoids a
-/// break inside it. `keeps_margin` says whether the first item keeps its
-/// block-start margin, which a column break before it truncates.
+/// break inside it or that nothing breaks. `keeps_margin` says whether the
+/// first item keeps its block-start margin, which an unforced column break
+/// before it truncates; an item after a forced break keeps its margin too.
 pub(super) fn least_column_length(items: &[Item], keeps_margin: bool) -> f32 {
     let leading = |index: usize, item: &Item| {
-        if index == 0 && keeps_margin {
-            item.block_margins.0
+        let kept = if index == 0 {
+            keeps_margin
         } else {
-            0.0
-        }
+            item.break_before || items[index - 1].break_after
+        };
+        if kept { item.block_margins.0 } else { 0.0 }
     };
     // A line never breaks, and the columns are first made long enough to
     // hold the orphans and the widows of each paragraph, as in Chromium.
@@ -406,13 +408,14 @@ pub(super) fn least_column_length(items: &[Item], keeps_margin: bool) -> f32 {
                     .max(lines[count - 1].1 + trailing - lines[count - widows].0),
             )
         })
-        // A box that avoids a break inside it is first given a column of its
-        // own length, and of its margin where the column keeps that.
+        // A box that avoids a break inside it, or that nothing breaks, is
+        // first given a column of its own length, and of its margin where the
+        // column keeps that.
         .chain(
             items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.avoid_inside)
+                .filter(|(_, item)| item.avoid_inside || item.monolithic)
                 .map(|(index, item)| leading(index, item) + item.block_size()),
         )
         .fold(0.0f32, f32::max)

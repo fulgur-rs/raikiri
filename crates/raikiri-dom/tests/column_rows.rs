@@ -748,3 +748,52 @@ fn balancing_drops_the_margin_a_column_break_truncates() {
         ],
     );
 }
+
+#[test]
+fn balancing_keeps_the_margin_after_a_forced_break() {
+    check(
+        "forced margin",
+        &format!(
+            "<div style='{TWO};column-height:40px'>\
+             <div id=x style='height:5px'></div>\
+             <div id=a style='height:15px;margin-top:10px;contain:size;break-before:column'></div>\
+             <div id=s style='column-span:all;height:5px'></div></div>{AFTER}"
+        ),
+        &[
+            ("x", &[(8.0, 8.0, 100.0, 5.0)]),
+            ("a", &[(108.0, 18.0, 100.0, 15.0)]),
+            ("s", &[(8.0, 33.0, 200.0, 5.0)]),
+            after(48.0),
+        ],
+    );
+}
+
+#[test]
+fn unbounded_rows_hold_an_unbreakable_box_whole() {
+    check(
+        "unbounded contained",
+        &format!(
+            "<div id=m style='{TWO};column-wrap:wrap'>\
+             <div id=a style='height:15px;contain:size'></div></div>{AFTER}"
+        ),
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 15.0)]),
+            ("a", &[(8.0, 8.0, 100.0, 15.0)]),
+            after(23.0),
+        ],
+    );
+    check(
+        "unbounded forced margin",
+        &format!(
+            "<div id=m style='{TWO};column-wrap:wrap'>\
+             <div id=x style='height:5px'></div>\
+             <div id=a style='height:15px;margin-top:10px;contain:size;break-before:column'></div></div>{AFTER}"
+        ),
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 25.0)]),
+            ("x", &[(8.0, 8.0, 100.0, 5.0)]),
+            ("a", &[(108.0, 18.0, 100.0, 15.0)]),
+            after(33.0),
+        ],
+    );
+}

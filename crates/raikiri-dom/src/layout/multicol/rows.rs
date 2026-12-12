@@ -282,21 +282,13 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                         .find(|piece| piece.column >= prefix)
                         .map_or(segment.len(), |piece| piece.item);
                     // The segment's first item keeps its block-start
-                    // margin; a column break truncates any later one.
+                    // margin, as does one after a forced break; an unforced
+                    // column break truncates any other.
                     let in_row = &segment[first_in_row..];
-                    let keeps_margin = first_in_row == 0;
-                    let leading = in_row
-                        .first()
-                        .filter(|_| keeps_margin)
-                        .map_or(0.0, |item| item.block_margins.0);
-                    let whole = in_row
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, item)| item.monolithic)
-                        .map(|(index, item)| {
-                            item.block_size() + if index == 0 { leading } else { 0.0 }
-                        })
-                        .fold(least_column_length(in_row, keeps_margin), f32::max);
+                    let keeps_margin = first_in_row == 0
+                        || segment[first_in_row].break_before
+                        || segment[first_in_row - 1].break_after;
+                    let whole = least_column_length(in_row, keeps_margin);
                     let guess = (shared / count as f32).max(whole);
                     last_length = least_length(&fits, guess, last_length);
                     place_in(segment, &lengths(last_length)).0
