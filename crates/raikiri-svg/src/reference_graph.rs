@@ -312,6 +312,10 @@ struct GraphBuilder<'a, 'input: 'a> {
     /// `inherit`. The rules are not matched against the elements that set a
     /// paint of their own, so no element is then taken to set one.
     rules_set_paint: bool,
+    /// Whether a style rule sets a marker property. Such a rule may give an
+    /// element `inherit` over a value it sets itself, so no element is then
+    /// taken to set a marker of its own.
+    rules_set_marker: bool,
     /// The references of an element and of its ancestors that an element takes
     /// from them.
     inherited: HashMap<(NodeId, Inheritance), Inherited<'a>>,
@@ -361,12 +365,19 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             }
         }
         let mut rules_set_paint = false;
+        let mut rules_set_marker = false;
         let rules = xml
             .descendants()
             .filter(|node| node.has_tag_name("style") && svg_style_has_css_type(*node))
             .filter_map(|node| node.text())
             .flat_map(|text| crate::css::parse(text).rules)
             .filter_map(|rule| {
+                rules_set_marker |= rule.declarations.iter().any(|declaration| {
+                    matches!(
+                        Property::from_name(declaration.name),
+                        Some(Property::Marker(_))
+                    )
+                });
                 rules_set_paint |= rule.declarations.iter().any(|declaration| {
                     matches!(
                         Property::from_name(declaration.name),
@@ -393,6 +404,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             copyable_by_id,
             rules,
             rules_set_paint,
+            rules_set_marker,
             inherited: HashMap::new(),
             budget: InitialParseSelectorBudget::new(),
             visits_left: visit_limit,
@@ -706,10 +718,11 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         } else {
             Vec::new()
         };
+        let ruled = self.rules_set_marker;
         let below = node
             .children()
             .chain(copied)
-            .filter(|child| is_drawn(*child) && !sets_marker(*child, at))
+            .filter(|child| is_drawn(*child) && (ruled || !sets_marker(*child, at)))
             .fold(0u64, |sum, child| {
                 sum.saturating_add(self.marked(child, at))
             });
@@ -922,21 +935,27 @@ fn ids_of<'a>(node: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
 }
 
 /// Whether `node` sets the marker property `at` again, so that it takes
-/// none from its parent: in an attribute, or in its `style` attribute, where
-/// `usvg` also reads the `marker` shorthand. A shape below an element that
+/// none from its parent: to any value but `inherit`, in its `style`
+/// attribute, where `usvg` also reads the `marker` shorthand and the last
+/// declaration wins, or else in an attribute. A shape below an element that
 /// sets the shorthand is only left out when it sets the shorthand itself.
 fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
     let longhand = at.longhand();
-    let in_attribute = longhand.is_some_and(|name| {
-        node.attributes()
-            .any(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
-    });
-    in_attribute
-        || node.attribute("style").is_some_and(|style| {
-            simplecss::DeclarationTokenizer::from(style).any(|declaration| {
+    let in_style = node.attribute("style").and_then(|style| {
+        simplecss::DeclarationTokenizer::from(style)
+            .filter(|declaration| {
                 declaration.name == "marker" || Some(declaration.name) == longhand
             })
-        })
+            .last()
+            .map(|declaration| declaration.value)
+    });
+    let value = in_style.or_else(|| {
+        let name = longhand?;
+        node.attributes()
+            .find(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
+            .map(|attribute| attribute.value())
+    });
+    value.is_some_and(|value| !value.trim().eq_ignore_ascii_case("inherit"))
 }
 
 /// The id a `use` or a pattern refers to in the same document.

@@ -1296,6 +1296,10 @@ fn a_shape_that_sets_a_marker_itself_takes_none_from_its_group() {
         ("marker-mid='url(#m)'", "style='marker-mid: none'"),
         ("marker-mid='url(#m)'", "style='marker: none'"),
         ("style='marker: url(#m)'", "style='marker: none'"),
+        (
+            "marker-mid='url(#m)'",
+            "marker-mid='inherit' style='marker-mid: none'",
+        ),
     ] {
         assert_drawn(&source(group, path));
     }
@@ -1306,9 +1310,29 @@ fn a_shape_that_sets_a_marker_itself_takes_none_from_its_group() {
         ("marker-mid='url(#m)'", "Marker-Mid='none'"),
         ("marker-mid='url(#m)'", "marker-end='none'"),
         ("style='marker: url(#m)'", "marker-mid='none'"),
+        // `inherit` takes the group's marker, and a style wins over an
+        // attribute.
+        ("marker-mid='url(#m)'", "marker-mid='inherit'"),
+        ("marker-mid='url(#m)'", "style='marker-mid: INHERIT'"),
+        (
+            "marker-mid='url(#m)'",
+            "marker-mid='none' style='marker: inherit'",
+        ),
+        (
+            "marker-mid='url(#m)'",
+            "style='marker-mid: none; marker-mid: inherit'",
+        ),
     ] {
         assert_refused(&source(group, path), "make too many copies");
     }
+    // A style sheet rule may give a shape `inherit`, so a marker that the
+    // shape sets itself is not trusted then.
+    let ruled = source("marker-mid='url(#m)'", "marker-mid='none'").replacen(
+        "<defs>",
+        "<style>rect { marker-start: none }</style><defs>",
+        1,
+    );
+    assert_refused(&ruled, "make too many copies");
 }
 
 #[test]
