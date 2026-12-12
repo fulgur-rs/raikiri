@@ -3802,6 +3802,13 @@ fn column_height_and_column_wrap_parse() {
         Some(PropertyValue::ColumnWrap(ColumnWrapValue::Wrap))
     );
     assert_eq!(parse_entire("balance", "column-wrap"), None);
+    assert_eq!(
+        crate::property::serialize::serialize_value(&PropertyValue::ColumnWrap(
+            ColumnWrapValue::Nowrap
+        ))
+        .as_deref(),
+        Some("nowrap")
+    );
 }
 
 fn fragment_break_keyword(property: &str, source: &str) -> Option<String> {

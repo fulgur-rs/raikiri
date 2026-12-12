@@ -561,6 +561,11 @@ pub(super) fn layout(
         };
         items.push(item);
     }
+    // Where a spanner goes in rows that nothing bounds is not known.
+    if rows.height.is_none() && items.iter().any(|item| item.spanner) {
+        restore(tree, placements);
+        return None;
+    }
     let arrangement = arrange(&items, rows);
     let content_block = content_height.unwrap_or_else(|| arrangement.end.min(maximum).max(minimum));
     let size = Size {
@@ -936,7 +941,7 @@ fn record(
                 }
                 .into()
             });
-            tree.fragment_tree.try_push(LayoutFragment {
+            let fragment = LayoutFragment {
                 node_id: item.child,
                 parent: Some(parent),
                 fragmentainer: rows[placed.row].first_column + piece.column,
@@ -950,7 +955,8 @@ fn record(
                 fragment_count: own.len(),
                 line_start: piece.lines.map(|(start, _)| start),
                 line_end: piece.lines.map(|(_, end)| end),
-            })?;
+            };
+            tree.fragment_tree.try_push(fragment)?;
             // Each piece paints the whole box placed at its column, where
             // its lines already are: the range only names the column.
             if let Some((line_start, line_end)) = piece.lines {

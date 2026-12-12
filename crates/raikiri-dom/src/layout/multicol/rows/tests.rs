@@ -287,3 +287,21 @@ fn an_offset_in_the_gap_after_a_row_belongs_to_the_next_row() {
 fn rows_are_active_with_a_height_or_wrapping() {
     assert!(!ColumnRows::default().is_active());
 }
+
+#[test]
+fn without_a_height_a_spanner_sits_below_the_row_before_it() {
+    let arrangement = arrange(
+        &[block(10.0), block(10.0), spanner(5.0), block(20.0)],
+        wrapping(None, 10.0),
+    );
+    assert_eq!(
+        pieces(&arrangement),
+        [
+            (0, 0, 0.0, 10.0),
+            (1, 1, 0.0, 10.0),
+            (2, 0, 10.0, 5.0),
+            (3, 0, 15.0, 10.0),
+            (3, 1, 15.0, 10.0),
+        ]
+    );
+}

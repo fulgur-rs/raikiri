@@ -391,3 +391,178 @@ fn a_spanner_in_the_gap_after_a_row_starts_the_next_row() {
         ],
     );
 }
+
+#[test]
+fn a_wrapper_with_a_background_takes_a_piece_in_each_column_around_its_spanner() {
+    check(
+        "wrapper",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px'><div id=w style='background:lime'>\
+             <div id=a style='height:10px'></div>\
+             <div id=s style='column-span:all;height:5px'></div>\
+             <div id=b style='height:30px'></div></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 100.0, 5.0), (108.0, 8.0, 100.0, 5.0)]),
+            ("s", &[(8.0, 13.0, 200.0, 5.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 18.0, 100.0, 10.0),
+                    (108.0, 18.0, 100.0, 10.0),
+                    (8.0, 38.0, 100.0, 5.0),
+                    (108.0, 38.0, 100.0, 5.0),
+                ],
+            ),
+            after(58.0),
+        ],
+    );
+    // The wrapper has a piece in each column it holds content in, and an
+    // empty one where its spanner is.
+    let pieces = pieces_of(&format!(
+        "<div style='{TWO};column-height:20px;row-gap:10px'><div id=w style='background:lime'>\
+         <div style='height:10px'></div><div style='column-span:all;height:5px'></div>\
+         <div style='height:30px'></div></div></div>"
+    ));
+    let wrapper: Vec<Piece> = pieces
+        .iter()
+        .filter(|(name, _)| name == "w")
+        .map(|(_, rect)| *rect)
+        .filter(|rect| rect.3 > 0.0)
+        .collect();
+    assert_eq!(
+        wrapper,
+        [
+            (8.0, 8.0, 100.0, 5.0),
+            (108.0, 8.0, 100.0, 5.0),
+            (8.0, 18.0, 100.0, 10.0),
+            (108.0, 18.0, 100.0, 10.0),
+            (8.0, 38.0, 100.0, 5.0),
+            (108.0, 38.0, 100.0, 5.0),
+        ]
+    );
+}
+
+#[test]
+fn a_percentage_row_gap_resolves_against_the_container_height() {
+    check(
+        "row-gap %",
+        &format!(
+            "<div style='{TWO};height:100px;column-wrap:wrap;row-gap:10%'><div id=a style='height:300px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (108.0, 8.0, 100.0, 100.0),
+                    (8.0, 118.0, 100.0, 50.0),
+                    (108.0, 118.0, 100.0, 50.0),
+                ],
+            ),
+            after(108.0),
+        ],
+    );
+}
+
+#[test]
+fn rows_keep_their_lines_when_a_flex_container_measures_them() {
+    let spans = (0..7)
+        .map(|index| format!("<span id=l{index}>x</span>"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let line = |x: f32, y: f32| -> &'static [Piece] { Box::leak(Box::new([(x, y, 10.0, 10.0)])) };
+    check(
+        "flex",
+        &format!(
+            "<div style='display:flex;align-items:flex-start'><div id=m style='{TWO};column-height:20px;row-gap:5px'><p style='margin:0'>{spans}</p></div></div>{AFTER}"
+        ),
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 45.0)]),
+            ("l0", line(8.0, 8.0)),
+            ("l2", line(108.0, 8.0)),
+            ("l4", line(8.0, 33.0)),
+            ("l6", line(108.0, 33.0)),
+            after(53.0),
+        ],
+    );
+}
+
+#[test]
+fn an_auto_margin_on_one_side_takes_the_room_left_in_the_column() {
+    check(
+        "margins",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px'>\
+             <div id=l style='width:40px;height:10px;margin-left:auto'></div>\
+             <div id=r style='width:40px;height:10px;margin-right:auto'></div></div>{AFTER}"
+        ),
+        &[
+            ("l", &[(68.0, 8.0, 40.0, 10.0)]),
+            ("r", &[(108.0, 8.0, 40.0, 10.0)]),
+            after(28.0),
+        ],
+    );
+}
+
+#[test]
+fn a_content_box_minimum_height_adds_the_padding() {
+    check(
+        "content-box",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px;min-height:50px;padding:3px;box-sizing:content-box'>\
+             <div id=a style='height:30px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[(11.0, 11.0, 100.0, 15.0), (111.0, 11.0, 100.0, 15.0)],
+            ),
+            after(64.0),
+        ],
+    );
+}
+
+#[test]
+fn containers_with_content_the_rows_do_not_place_keep_the_ordinary_columns() {
+    // Each of these falls back to the ordinary multicol layout, which lays
+    // the marked box out somewhere.
+    for (label, style, body) in [
+        (
+            "inline-block",
+            "column-height:20px",
+            "<div id=x style='display:inline-block;height:10px'></div>",
+        ),
+        (
+            "atomic in a paragraph",
+            "column-height:20px",
+            "<p id=x>x<span style='display:inline-block;width:5px;height:5px'></span></p>",
+        ),
+        (
+            "empty box with a margin",
+            "column-height:20px",
+            "<div style='margin-top:5px'></div><div id=x style='height:10px'></div>",
+        ),
+        (
+            "maximum height",
+            "column-wrap:wrap;max-height:30px",
+            "<div id=x style='height:100px'></div>",
+        ),
+        (
+            "spanner without a height",
+            "column-wrap:wrap",
+            "<div id=x style='height:10px'></div><div style='column-span:all;height:5px'></div>",
+        ),
+        (
+            "no room",
+            "column-height:20px;width:0",
+            "<div id=x style='height:10px'></div>",
+        ),
+    ] {
+        let pieces = pieces_of(&format!("<div style='{TWO};{style}'>{body}</div>"));
+        assert!(
+            pieces.iter().any(|(name, _)| name == "x"),
+            "{label}: {pieces:?}"
+        );
+    }
+}
