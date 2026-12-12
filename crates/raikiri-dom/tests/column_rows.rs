@@ -566,3 +566,30 @@ fn containers_with_content_the_rows_do_not_place_keep_the_ordinary_columns() {
         );
     }
 }
+
+#[test]
+fn a_box_that_avoids_breaks_stays_whole_in_a_balanced_row() {
+    check(
+        "avoid",
+        &format!(
+            "<div style='{TWO};column-height:20px'><div id=a style='height:15px;break-inside:avoid'></div></div>{AFTER}"
+        ),
+        &[("a", &[(8.0, 8.0, 100.0, 15.0)]), after(28.0)],
+    );
+}
+
+#[test]
+fn a_percentage_height_in_a_wrapper_resolves_against_the_wrapper() {
+    check(
+        "percentage in a wrapper",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px;height:100px'><div style='background:lime'>\
+             <div id=a style='height:50%'></div><div id=b style='height:10px'></div></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 100.0, 0.0)]),
+            ("b", &[(8.0, 8.0, 100.0, 5.0), (108.0, 8.0, 100.0, 5.0)]),
+            after(108.0),
+        ],
+    );
+}

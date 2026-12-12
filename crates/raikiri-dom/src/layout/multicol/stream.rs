@@ -442,6 +442,9 @@ pub(super) fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) 
 pub(super) struct Accepts {
     /// A spanner in a wrapper, which splits the wrapper's pieces around it.
     pub(super) spanners_in_wrappers: bool,
+    /// Whether the block axis of the columns is the physical y axis, as in a
+    /// horizontal writing mode, rather than x.
+    pub(super) block_axis_is_y: bool,
 }
 
 /// Add `child` of the container `index`, or of a wrapper in it, to the boxes
@@ -489,7 +492,7 @@ pub(super) fn place_child(
         || node
             .tag_name()
             .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))
-        || !wrappers && leans_on_its_wrapper(&style)
+        || !wrappers && leans_on_its_wrapper(&style, accepts.block_axis_is_y)
     {
         return None;
     }
@@ -522,33 +525,47 @@ pub(super) fn place_child(
 /// the percentage behave as `auto`, or a negative block margin, which pulls
 /// the block back over the ones before it so that they overflow the wrapper.
 /// Laid out against the container, with the wrapper spanning its blocks, the
-/// block would reproduce neither.
-pub(super) fn leans_on_its_wrapper(style: &LayoutStyleView<'_>) -> bool {
+/// block would reproduce neither. `block_axis_is_y` names the physical axis
+/// that the columns flow along.
+pub(super) fn leans_on_its_wrapper(style: &LayoutStyleView<'_>, block_axis_is_y: bool) -> bool {
     let (size, min, max, margin) = (
         style.size(),
         style.min_size(),
         style.max_size(),
         style.margin(),
     );
+    let (size, min, max, margins) = if block_axis_is_y {
+        (
+            size.height,
+            min.height,
+            max.height,
+            [margin.top, margin.bottom],
+        )
+    } else {
+        (
+            size.width,
+            min.width,
+            max.width,
+            [margin.left, margin.right],
+        )
+    };
     matches!(
-        size.width.expand(),
+        size.expand(),
         ExpandedDimension::Percent(_)
             | ExpandedDimension::Calc(_)
             | ExpandedDimension::FitContentPercent(_)
             | ExpandedDimension::FitContentCalc(_)
-    ) || [min.width, max.width].iter().any(|value| {
+    ) || [min, max].iter().any(|value| {
         matches!(
             value.expand(),
             ExpandedLengthPercentageAuto::Percent(_) | ExpandedLengthPercentageAuto::Calc(_)
         )
-    }) || [margin.left, margin.right]
-        .iter()
-        .any(|margin| match margin.expand() {
-            ExpandedLengthPercentageAuto::Length(value)
-            | ExpandedLengthPercentageAuto::Percent(value) => value < 0.0,
-            // The sign of a `calc()` may change with its basis.
-            other => matches!(other, ExpandedLengthPercentageAuto::Calc(_)),
-        })
+    }) || margins.iter().any(|margin| match margin.expand() {
+        ExpandedLengthPercentageAuto::Length(value)
+        | ExpandedLengthPercentageAuto::Percent(value) => value < 0.0,
+        // The sign of a `calc()` may change with its basis.
+        other => matches!(other, ExpandedLengthPercentageAuto::Calc(_)),
+    })
 }
 
 /// Whether `id`, a block in the container `index` that holds blocks, adds

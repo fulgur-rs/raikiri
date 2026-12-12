@@ -273,7 +273,17 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                     let fits = |balanced: f32| {
                         columns_taken(&place_in(segment, &lengths(balanced)).0) <= room
                     };
-                    last_length = least_length(&fits, shared / count as f32, last_length);
+                    // A box that avoids breaks inside it, or that nothing
+                    // breaks, keeps a column of its length where it fits one.
+                    let whole = greedy
+                        .iter()
+                        .filter(|piece| piece.column >= prefix)
+                        .map(|piece| &segment[piece.item])
+                        .filter(|item| item.avoid_inside || item.monolithic)
+                        .map(Item::block_size)
+                        .fold(0.0f32, f32::max);
+                    let guess = (shared / count as f32).max(whole);
+                    last_length = least_length(&fits, guess, last_length);
                     place_in(segment, &lengths(last_length)).0
                 } else {
                     greedy
@@ -410,6 +420,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
     let mut floated = false;
     let accepts = Accepts {
         spanners_in_wrappers: true,
+        block_axis_is_y: true,
     };
     for child in flow_children(tree, index) {
         place_child(

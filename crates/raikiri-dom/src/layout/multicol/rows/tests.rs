@@ -305,3 +305,12 @@ fn without_a_height_a_spanner_sits_below_the_row_before_it() {
         ]
     );
 }
+
+#[test]
+fn balancing_keeps_a_box_that_avoids_breaks_whole_where_it_fits() {
+    let mut avoiding = block(15.0);
+    avoiding.avoid_inside = true;
+    let arrangement = arrange(&[avoiding], wrapping(Some(20.0), 10.0));
+    assert_eq!(pieces(&arrangement), [(0, 0, 0.0, 15.0)]);
+    assert_eq!(arrangement.rows[0].length, 15.0);
+}
