@@ -12,6 +12,12 @@
 //! [`resolver`] resolves each name once, the first time `usvg` asks for it,
 //! and hands out the same answer for every copy after that. The work is then
 //! bounded by the size of the source.
+//!
+//! The picture of an `feImage` is never asked for. Only the raster draws
+//! filters, and it draws no pictures, so such a picture is left out as one
+//! the source cannot find, the same as before. Asking would decode a payload
+//! nobody draws, or send a URL to the source that the access of the document
+//! never covered: only `<image>` references are checked against it.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -25,12 +31,13 @@ const NAME_PREFIX: &str = "raikiri-picture:";
 
 /// `source` with every picture reference of an `<image>` or `feImage` that
 /// is not a fragment replaced by a name, and the references by their names.
+/// The references of `feImage` elements all share one name, for no reference.
 ///
 /// Every such reference is replaced, so a name in what `usvg` reads always
 /// comes from here: a document that writes a name itself has it replaced too.
 /// Elements of every namespace are covered, a superset of those `usvg`
 /// converts, and so are both `href` and `xlink:href`, whichever `usvg` keeps.
-pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, Vec<Cow<'_, str>>), SvgError> {
+pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, References<'_>), SvgError> {
     // The elements have this in their names. No entity can supply a name,
     // since a document type other than the inert SVG 1.1 one is refused.
     if !source.contains("mage") {
@@ -44,7 +51,7 @@ pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, Vec<Cow<'_, str>>)
         },
     )
     .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
-    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut names: HashMap<Option<&str>, usize> = HashMap::new();
     let mut references = Vec::new();
     let mut replaced = Vec::new();
     for node in xml
@@ -58,19 +65,26 @@ pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, Vec<Cow<'_, str>>)
                     .is_none_or(|namespace| namespace == XLINK_NAMESPACE)
         }) {
             let value = attribute.value();
-            if value.trim_start().starts_with('#') {
+            // Only the white space that `usvg` skips before a fragment.
+            if value
+                .trim_start_matches([' ', '\t', '\n', '\r'])
+                .starts_with('#')
+            {
                 continue;
             }
             let range = attribute.range_value();
-            let index = *names.entry(value).or_insert_with(|| {
+            let drawn = node.tag_name().name() == "image";
+            let index = *names.entry(drawn.then_some(value)).or_insert_with(|| {
                 // The value is borrowed from the source unless an entity or a
                 // line break in it made the parser write it out anew.
                 let written = &source[range.clone()];
-                references.push(if written == value {
-                    Cow::Borrowed(written)
-                } else {
-                    Cow::Owned(value.to_owned())
-                });
+                references.push(drawn.then(|| {
+                    if written == value {
+                        Cow::Borrowed(written)
+                    } else {
+                        Cow::Owned(value.to_owned())
+                    }
+                }));
                 references.len() - 1
             });
             replaced.push((range, index));
@@ -98,14 +112,19 @@ pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, Vec<Cow<'_, str>>)
     Ok((Cow::Owned(output), references))
 }
 
+/// The references a source named, by their names: `None` for the name that
+/// stands for no reference.
+pub(crate) type References<'a> = Vec<Option<Cow<'a, str>>>;
+
 /// A resolver that answers a name from [`take_out`] as `inner` answers the
-/// reference it stands for, asking `inner` once per name.
+/// reference it stands for, asking `inner` once per name. The name for no
+/// reference finds no picture, and `inner` is not asked.
 ///
 /// A `data:` reference is decoded and its type read as `usvg` does, and
 /// anything else goes to `inner` as written. A string that is not a name,
 /// such as a fragment, goes to `inner` unchanged.
 pub(crate) fn resolver<'a>(
-    references: Vec<Cow<'a, str>>,
+    references: References<'a>,
     inner: usvg::ImageHrefResolver<'a>,
 ) -> usvg::ImageHrefResolver<'a> {
     let inner = Arc::new(inner);
@@ -124,8 +143,9 @@ pub(crate) fn resolver<'a>(
             else {
                 return (inner.resolve_string)(href, options);
             };
+            let reference = references[index].as_deref()?;
             answers[index]
-                .get_or_init(|| resolve(&inner, &references[index], options))
+                .get_or_init(|| resolve(&inner, reference, options))
                 .clone()
         }),
     }

@@ -48,26 +48,39 @@ fn parse(body: &str) -> Arc<Asked> {
 fn a_repeated_data_picture_is_decoded_once() {
     let copies = 50;
     let uses: String = (0..copies)
-        .map(|_| r##"<use href="#filtered"/><use href="#pictured"/>"##)
+        .map(|_| r##"<use href="#pictured"/>"##)
         .collect();
     let asked = parse(&format!(
         r##"<defs>
-              <filter id="f"><feImage href="data:image/png;base64,AAAA"/></filter>
-              <rect id="filtered" width="1" height="1" filter="url(#f)"/>
               <g id="pictured"><image href="data:image/gif;base64,BBBB" width="1" height="1"/></g>
             </defs>{uses}"##
     ));
-    // Before, each copy decoded its payload again: two per pair of copies.
-    assert_eq!(asked.data.load(Ordering::Relaxed), 2);
-    let mut decoded = asked.decoded.lock().unwrap().clone();
-    decoded.sort();
+    // Before, each copy decoded the payload again.
+    assert_eq!(asked.data.load(Ordering::Relaxed), 1);
     assert_eq!(
-        decoded,
-        [
-            ("image/gif".to_owned(), vec![0x04, 0x10, 0x41]),
-            ("image/png".to_owned(), vec![0x00, 0x00, 0x00]),
-        ]
+        *asked.decoded.lock().unwrap(),
+        [("image/gif".to_owned(), vec![0x04, 0x10, 0x41])]
     );
+}
+
+#[test]
+fn the_picture_of_an_fe_image_is_never_asked_for() {
+    let copies = 50;
+    let uses: String = (0..copies)
+        .map(|_| r##"<use href="#data"/><use href="#url"/>"##)
+        .collect();
+    let asked = parse(&format!(
+        r##"<defs>
+              <filter id="d"><feImage href="data:image/png;base64,AAAA"/></filter>
+              <filter id="u"><feImage xlink:href="https://image.test/a.png"/></filter>
+              <rect id="data" width="1" height="1" filter="url(#d)"/>
+              <rect id="url" width="1" height="1" filter="url(#u)"/>
+            </defs>{uses}"##
+    ));
+    // Before, each copy decoded the payload again and asked for the URL,
+    // which the access of the document never covered.
+    assert_eq!(asked.data.load(Ordering::Relaxed), 0);
+    assert!(asked.strings.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -93,20 +106,32 @@ fn every_picture_reference_but_fragments_is_named() {
     let source = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
         <image href="a&amp;b.png" xlink:href="data:,x"/>
         <feImage xlink:href="a&amp;b.png"/>
+        <feImage href="data:,x"/>
         <image href=" #here"/>
+        <image href="&#xA0;#there"/>
         <use href="a.png"/>
         <image xml:base="a.png"/>
     </svg>"##;
     let (named, references) = take_out(source).unwrap();
-    assert_eq!(references, ["a&b.png", "data:,x"]);
-    assert!(matches!(references[0], Cow::Owned(_)));
-    assert!(matches!(references[1], Cow::Borrowed(_)));
+    assert_eq!(
+        references,
+        [
+            Some(Cow::Borrowed("a&b.png")),
+            Some(Cow::Borrowed("data:,x")),
+            None,
+            Some(Cow::Borrowed("\u{A0}#there")),
+        ]
+    );
+    assert!(matches!(references[0], Some(Cow::Owned(_))));
+    assert!(matches!(references[1], Some(Cow::Borrowed(_))));
     assert_eq!(
         named,
         r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
         <image href="raikiri-picture:0" xlink:href="raikiri-picture:1"/>
-        <feImage xlink:href="raikiri-picture:0"/>
+        <feImage xlink:href="raikiri-picture:2"/>
+        <feImage href="raikiri-picture:2"/>
         <image href=" #here"/>
+        <image href="raikiri-picture:3"/>
         <use href="a.png"/>
         <image xml:base="a.png"/>
     </svg>"##
