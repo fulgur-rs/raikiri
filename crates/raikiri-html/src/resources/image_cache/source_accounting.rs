@@ -52,11 +52,16 @@ fn identity(source: &CachedBackgroundSource) -> Option<usize> {
 /// source document: the entry and its key, and for a raster source the
 /// decoded image and the counts of its `Arc`.
 pub(super) fn metadata(url: &Url, source: &CachedBackgroundSource) -> Option<u64> {
-    let image = match source {
-        CachedBackgroundSource::Raster(_) => {
-            std::mem::size_of::<DecodedImage>() + 2 * std::mem::size_of::<usize>()
-        }
-        CachedBackgroundSource::Svg(_) => 0,
+    entry_metadata(url, matches!(source, CachedBackgroundSource::Raster(_)))
+}
+
+/// [`metadata`] of an entry under `url` whose source is a raster image when
+/// `raster` is set, before that source exists.
+pub(super) fn entry_metadata(url: &Url, raster: bool) -> Option<u64> {
+    let image = if raster {
+        std::mem::size_of::<DecodedImage>() + 2 * std::mem::size_of::<usize>()
+    } else {
+        0
     };
     let fixed = std::mem::size_of::<CachedBackgroundImage>()
         + std::mem::size_of::<Url>()

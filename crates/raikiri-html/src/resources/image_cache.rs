@@ -310,6 +310,16 @@ impl DecodedImageCache {
     pub(super) fn prior_bytes(&self, url: &Url) -> u64 {
         self.entries.get(url).map(Self::raster_bytes).unwrap_or(0)
     }
+
+    /// What keeping a decoded raster under `url` costs besides its pixels:
+    /// nothing when `url` already has an entry, else the new entry with its
+    /// key and image.
+    pub(super) fn new_raster_entry_bytes(&self, url: &Url) -> u64 {
+        if self.entries.contains_key(url) {
+            return 0;
+        }
+        source_accounting::entry_metadata(url, true).unwrap_or(u64::MAX)
+    }
 }
 
 /// What a raster source of `pixels` bytes under `url` is charged: its pixels,
@@ -539,9 +549,13 @@ impl DecodedImageCache {
         self.work.record(1);
         let previous = self.entries.get(&url);
         let invalidate = previous.is_none() && matches!(source, CachedBackgroundSource::Svg(_));
+        // An SVG entry keeps its document; a decoded raster is replaced whole,
+        // so the old image is not held past its pixels' charge.
         let source = match previous {
-            Some(entry) => entry.source.clone(),
-            None => match source {
+            Some(entry) if matches!(entry.source, CachedBackgroundSource::Svg(_)) => {
+                entry.source.clone()
+            }
+            _ => match source {
                 CachedBackgroundSource::Svg(document) => {
                     CachedBackgroundSource::Svg(document.into_source_only())
                 }
