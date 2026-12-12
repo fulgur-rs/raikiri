@@ -60,6 +60,9 @@ pub struct LayoutOptions<'r, 'a> {
     max_running_layout_entries: usize,
     svg: SvgSettings,
     font_sources: Option<&'r crate::resources::FontSources>,
+    /// Whether `resources` already has a response byte budget of its own
+    /// for this layout, as a stream's resources have for all its layouts.
+    own_budget: bool,
 }
 
 impl Default for LayoutOptions<'_, '_> {
@@ -72,6 +75,7 @@ impl Default for LayoutOptions<'_, '_> {
             max_running_layout_entries: 128,
             svg: SvgSettings::default(),
             font_sources: None,
+            own_budget: false,
         }
     }
 }
@@ -89,9 +93,21 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
         self
     }
 
-    /// Share this resource configuration with the layout.
+    /// Count the response bytes of this layout against the budget of
+    /// `resources` instead of a fresh one, as the layouts of one stream do.
+    pub(crate) fn stream_resources(mut self, resources: &'r RenderResources<'a>) -> Self {
+        self.resources = Some(resources);
+        self.own_budget = true;
+        self
+    }
+
+    /// Share this resource configuration with the layout. The layout counts
+    /// its response bytes against a
+    /// [`max_aggregate_resource_bytes`](crate::ResourceLimits::max_aggregate_resource_bytes)
+    /// budget of its own.
     pub fn resources(mut self, resources: &'r RenderResources<'a>) -> Self {
         self.resources = Some(resources);
+        self.own_budget = false;
         self
     }
 
@@ -222,7 +238,18 @@ pub(crate) fn layout_resumed<'r>(
         max_running_layout_entries,
         svg,
         font_sources,
+        own_budget,
     } = options;
+    // A layout starts with the whole response byte budget, whatever earlier
+    // layouts on the same resources spent.
+    let operation;
+    let resources = match resources {
+        Some(resources) if !own_budget => {
+            operation = resources.for_operation();
+            Some(&operation)
+        }
+        resources => resources,
+    };
     let signal = config.signal.clone();
     let run = run_pipeline(
         doc,
@@ -231,7 +258,9 @@ pub(crate) fn layout_resumed<'r>(
         PipelineInputs {
             resources,
             consumer_properties,
-            property_observer,
+            // Coerced to the shorter borrow of `operation`.
+            property_observer: property_observer
+                .map(|observer| -> &mut dyn crate::ConsumerPropertyObserver { observer }),
             preload_background_images,
             resume,
             font_sources,

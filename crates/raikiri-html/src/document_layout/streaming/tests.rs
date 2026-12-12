@@ -1277,6 +1277,84 @@ fn font_face_sources_are_fetched_once_per_stream() {
     assert_eq!(requests, ["/a.woff2", "/b.woff2"]);
 }
 
+/// Resources over `provider` whose response byte budget holds `main.css`
+/// and `nested.css` together, less `short` bytes.
+fn sheet_budget_resources(provider: &SheetProvider, short: u64) -> RenderResources<'_> {
+    let sheets = "@import 'nested.css'; p { color: green }p { margin: 4px 0 }".len() as u64;
+    RenderResources::new()
+        .network_provider(provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap())
+        .resource_limits(
+            crate::ResourceLimits::new().max_aggregate_resource_bytes(Some(sheets - short)),
+        )
+}
+
+const SHEET_PAGE: &str = "<head><link rel=stylesheet href=main.css></head><body><p>text";
+
+/// The aggregate budget refusals among `warnings`.
+fn over_budget(warnings: &[RenderWarning]) -> usize {
+    warnings
+        .iter()
+        .filter(|warning| matches!(warning.kind, WarningKind::ResourceLimitExceeded { .. }))
+        .count()
+}
+
+/// Stream `html` on `resources` and return the stream's warnings.
+fn stream_warnings(resources: &RenderResources<'_>, html: &str) -> Vec<RenderWarning> {
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    completed(stream.finish().expect("finish")).warnings
+}
+
+#[test]
+fn each_parse_on_shared_resources_has_its_own_budget() {
+    let provider = SheetProvider::default();
+    let resources = sheet_budget_resources(&provider, 0);
+    for _ in 0..3 {
+        let document =
+            crate::parse_html_with_resources(SHEET_PAGE.as_bytes(), &resources).expect("parse");
+        let LayoutStatus::Completed(laid_out) = layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new().resources(&resources),
+        )
+        .expect("layout") else {
+            panic!("aborted");
+        };
+        assert_eq!(over_budget(laid_out.warnings()), 0);
+    }
+    // Every parse fetched both sheets again.
+    assert_eq!(provider.requests.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn each_stream_on_shared_resources_has_its_own_budget() {
+    let provider = SheetProvider::default();
+    let resources = sheet_budget_resources(&provider, 0);
+    let html = format!("{SHEET_PAGE}{}", paragraphs(60));
+    for _ in 0..3 {
+        assert_eq!(over_budget(&stream_warnings(&resources, &html)), 0);
+    }
+    assert_eq!(provider.requests.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn the_fetches_of_one_stream_share_its_budget() {
+    let provider = SheetProvider::default();
+    let resources = sheet_budget_resources(&provider, 1);
+    let html = format!("{SHEET_PAGE}{}", paragraphs(60));
+    // `nested.css` passes what `main.css` left of the budget.
+    assert_eq!(over_budget(&stream_warnings(&resources, &html)), 1);
+}
+
 #[test]
 fn late_absolute_elements_on_delivered_pages_are_skipped() {
     let stamp = "<div style='position: absolute; top: 0'>stamp</div>";

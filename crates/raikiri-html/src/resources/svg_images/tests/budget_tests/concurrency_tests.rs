@@ -106,7 +106,7 @@ fn joined_success_failure_and_panic_charge_the_encoded_key_once() {
         assert_eq!(images.state().attempts, 1);
         assert_eq!(images.state().data.len(), 1);
         assert!(images.state().data[0].pending.is_none());
-        assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+        assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
         assert_eq!(
             process.retained(),
             key_bytes(bytes) + if outcome == 0 { 4 } else { 0 }
@@ -146,7 +146,7 @@ fn registered_owner_reentry_never_waits_for_itself() {
         .unwrap();
     assert_eq!(image.rgba, [255, 0, 0, 255]);
     assert_eq!(images.state().attempts, 1);
-    assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+    assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
     assert_eq!(process.retained(), key_bytes(bytes) + 4);
 }
 
@@ -283,7 +283,7 @@ fn requests_racing_in_policy_callbacks_recheck_before_aggregate_charge() {
     assert!(Arc::ptr_eq(&results[0], &results[1]));
     assert_eq!(decodes.load(Ordering::SeqCst), 1);
     assert_eq!(images.state().data.len(), 1);
-    assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+    assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
     assert_eq!(process.retained(), key_bytes(bytes) + 4);
 }
 

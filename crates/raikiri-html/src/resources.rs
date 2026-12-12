@@ -43,7 +43,7 @@ use decode::{
 };
 use image_cache::{
     BackgroundInflight, CachedBackgroundImage, CachedBackgroundSource, DecodedImageCache,
-    InlineImageLease, ProcessDecodeGuard, ProcessImageBudget,
+    InflightOutcome, InlineImageLease, ProcessDecodeGuard, ProcessImageBudget,
 };
 pub(crate) use network::{FontSources, NetworkFontFaceLoader, ResourceNetworkProvider};
 pub use svg_images::RenderSvgImages;
@@ -66,7 +66,12 @@ const MAX_SVG_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub struct ResourceLimits {
     /// Maximum response bytes for one request. Defaults to 32 MiB.
     pub max_resource_bytes: Option<u64>,
-    /// Maximum response bytes across stylesheet, font, and image requests. Defaults to 128 MiB.
+    /// Maximum response bytes across the stylesheet, font, and image
+    /// requests of one parse, one layout, one streaming layout, or one
+    /// [`RenderSvgImages`], together with its inline `data:` images. Defaults
+    /// to 128 MiB. Every such operation starts with the whole budget, however
+    /// many came before it on the same resource set; a document's parse and
+    /// its layout each have one.
     pub max_aggregate_resource_bytes: Option<u64>,
 }
 
@@ -122,6 +127,13 @@ impl ResourceLimits {
 /// with the consumer provider, which receives the same abort signal on every
 /// background request.
 ///
+/// Each parse, layout, streaming layout, and [`RenderSvgImages`] counts its
+/// response bytes against its own
+/// [`ResourceLimits::max_aggregate_resource_bytes`] budget, so one document
+/// cannot spend the budget of later or concurrent renders on the same set. A
+/// render that waits on a background fetch another render could not afford
+/// fetches the image itself under its own budget.
+///
 /// Reconfiguring the provider, policy, replaced-resource source, or resource
 /// limits replaces the cache, aggregate budget, and in-flight map, preserving
 /// cache and policy isolation; the process-wide decode and retained budgets
@@ -138,7 +150,8 @@ impl ResourceLimits {
 /// fallback order.
 #[derive(Clone)]
 pub struct RenderResources<'a> {
-    extra_stylesheets: Vec<String>,
+    /// Shared with the per-operation copies, which never change them.
+    extra_stylesheets: Arc<Vec<String>>,
     network: Option<&'a dyn NetworkProvider>,
     policy: Option<&'a dyn ResourcePolicy>,
     base_url: Option<Url>,
@@ -186,7 +199,7 @@ impl<'a> RenderResources<'a> {
     pub fn new() -> Self {
         let process_budget = ProcessImageBudget::global();
         Self {
-            extra_stylesheets: Vec::new(),
+            extra_stylesheets: Arc::default(),
             network: None,
             policy: None,
             base_url: None,
@@ -225,7 +238,7 @@ impl<'a> RenderResources<'a> {
 
     /// Append a stylesheet source as a user stylesheet.
     pub fn stylesheet(mut self, source: impl Into<String>) -> Self {
-        self.extra_stylesheets.push(source.into());
+        Arc::make_mut(&mut self.extra_stylesheets).push(source.into());
         self
     }
 
@@ -409,7 +422,16 @@ impl<'a> RenderResources<'a> {
         self.image_pixel_source
     }
 
-    pub(crate) fn network_adapter(&self) -> Option<ResourceNetworkProvider<'_>> {
+    /// A copy for one parse, layout, or streaming layout: it keeps this set's
+    /// configuration, image cache, and in-flight fetches, and counts response
+    /// bytes against a budget of its own.
+    pub(crate) fn for_operation(&self) -> Self {
+        let mut operation = self.clone();
+        operation.budget = Arc::new(Mutex::new(0));
+        operation
+    }
+
+    pub(crate) fn network_adapter(&self) -> Option<ResourceNetworkProvider<'a>> {
         self.network.map(|inner| ResourceNetworkProvider {
             inner,
             policy: self.policy,
@@ -537,9 +559,9 @@ impl<'a> RenderResources<'a> {
         &self,
         url: &Url,
         entry: &Arc<BackgroundInflight>,
-        warning: Option<RenderWarning>,
+        outcome: InflightOutcome,
     ) {
-        entry.finish(warning);
+        entry.finish(outcome);
         self.background_inflight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -899,62 +921,87 @@ impl<'a> RenderResources<'a> {
         }
         let (entry, is_owner) = self.join_background_inflight(&url);
         if !is_owner {
-            if let Some(warning) = entry.wait_for_done() {
+            let warning = match entry.wait_for_done() {
+                InflightOutcome::Done(warning) => warning,
+                InflightOutcome::OwnerOverBudget => {
+                    self.fetch_and_decode_network_owned(url, signal).0
+                }
+            };
+            if let Some(warning) = warning {
                 push_resource_warning(warnings, warning);
             }
             return;
         }
-        let warning = self.fetch_and_decode_network_owned(url.clone(), signal);
+        let (warning, over_budget) = self.fetch_and_decode_network_owned(url.clone(), signal);
         if let Some(warning) = &warning {
             push_resource_warning(warnings, warning.clone());
         }
-        self.finish_background_inflight(&url, &entry, warning);
+        let outcome = if over_budget {
+            InflightOutcome::OwnerOverBudget
+        } else {
+            InflightOutcome::Done(warning)
+        };
+        self.finish_background_inflight(&url, &entry, outcome);
     }
 
     /// Fetch and decode one network background image, returning the warning
-    /// that explains a skipped image; the caller reports it.
+    /// that explains a skipped image, which the caller reports, and whether
+    /// this operation's response byte budget refused it.
     fn fetch_and_decode_network_owned(
         &self,
         url: Url,
         signal: Option<&AbortSignal>,
-    ) -> Option<RenderWarning> {
+    ) -> (Option<RenderWarning>, bool) {
         if signal.is_some_and(|signal| signal.is_aborted()) {
-            return Some(self.abort_warning(&url));
+            return (Some(self.abort_warning(&url)), false);
         }
         let Some(network) = self.network_adapter() else {
-            return Some(RenderWarning::new(
+            let warning = RenderWarning::new(
                 WarningKind::NetworkFallback {
                     url: redacted_url(&url),
                 },
                 "CSS background image was skipped because no network provider is configured".into(),
-            ));
+            );
+            return (Some(warning), false);
         };
         let fetched = match network.fetch(get_request(url.clone(), ResourceKind::Image, signal)) {
             Ok(fetched) => fetched,
             Err(NetworkError::PolicyViolation(violation)) => {
-                return Some(RenderWarning::new(
+                let warning = RenderWarning::new(
                     policy_violation_warning_kind(&violation, ResourceKind::Image),
                     "CSS background image was denied by the resource policy".into(),
-                ));
+                );
+                return (
+                    Some(warning),
+                    violation.details == network::AGGREGATE_REFUSAL,
+                );
             }
             Err(NetworkError::Aborted) => {
-                return Some(RenderWarning::new(
-                    WarningKind::NetworkFallback {
-                        url: redacted_url(&url),
-                    },
-                    "CSS background image fetch was aborted; the image was skipped".into(),
-                ));
+                return (
+                    Some(RenderWarning::new(
+                        WarningKind::NetworkFallback {
+                            url: redacted_url(&url),
+                        },
+                        "CSS background image fetch was aborted; the image was skipped".into(),
+                    )),
+                    false,
+                );
             }
             Err(_) => {
-                return Some(RenderWarning::new(
-                    WarningKind::NetworkFallback {
-                        url: redacted_url(&url),
-                    },
-                    "CSS background image fetch failed; the image was skipped".into(),
-                ));
+                return (
+                    Some(RenderWarning::new(
+                        WarningKind::NetworkFallback {
+                            url: redacted_url(&url),
+                        },
+                        "CSS background image fetch failed; the image was skipped".into(),
+                    )),
+                    false,
+                );
             }
         };
-        self.decode_and_cache_bytes(url, fetched.bytes.to_vec(), fetched.content_type, signal)
+        let warning =
+            self.decode_and_cache_bytes(url, fetched.bytes.to_vec(), fetched.content_type, signal);
+        (warning, false)
     }
 
     /// Decode and cache one background image, returning the warning that
@@ -1594,6 +1641,7 @@ fn parse_cascaded_with_resources<R: Read>(
         &RenderLimits,
     ) -> Result<crate::UncascadedDocument, raikiri_traits::ParseError>,
 ) -> Result<HtmlDocument, raikiri_traits::RenderError> {
+    let resources = &resources.for_operation();
     let network = resources.network_adapter();
     let network_ref = network
         .as_ref()

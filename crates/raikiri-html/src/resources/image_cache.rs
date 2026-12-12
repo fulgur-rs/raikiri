@@ -229,7 +229,18 @@ impl Drop for ProcessDecodeGuard {
 
 struct InflightState {
     done: bool,
-    warning: Option<RenderWarning>,
+    outcome: InflightOutcome,
+}
+
+/// What a finished background fetch tells the renders that waited on it.
+#[derive(Clone)]
+pub(super) enum InflightOutcome {
+    /// The fetch ran; the warning, if any, explains why the image was
+    /// skipped, and holds for every render.
+    Done(Option<RenderWarning>),
+    /// The owner's own response byte budget refused the image. Another
+    /// render has a budget of its own, so it fetches the image itself.
+    OwnerOverBudget,
 }
 
 pub(super) struct BackgroundInflight {
@@ -242,13 +253,13 @@ impl BackgroundInflight {
         Self {
             state: Mutex::new(InflightState {
                 done: false,
-                warning: None,
+                outcome: InflightOutcome::Done(None),
             }),
             cvar: Condvar::new(),
         }
     }
 
-    pub(super) fn wait_for_done(&self) -> Option<RenderWarning> {
+    pub(super) fn wait_for_done(&self) -> InflightOutcome {
         let mut state = self
             .state
             .lock()
@@ -259,15 +270,15 @@ impl BackgroundInflight {
                 .wait(state)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        state.warning.clone()
+        state.outcome.clone()
     }
 
-    pub(super) fn finish(&self, warning: Option<RenderWarning>) {
+    pub(super) fn finish(&self, outcome: InflightOutcome) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.warning = warning;
+        state.outcome = outcome;
         state.done = true;
         self.cvar.notify_all();
     }

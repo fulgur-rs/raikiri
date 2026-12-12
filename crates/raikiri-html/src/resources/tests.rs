@@ -3129,3 +3129,31 @@ fn background_raster_converts_a_tagged_image_to_srgb() {
 }
 #[cfg(feature = "cache-accounting-diagnostics")]
 mod accounting_probe_tests;
+
+#[test]
+fn a_render_waiting_on_a_fetch_its_owner_could_not_afford_fetches_it_itself() {
+    let bytes = png_bytes(1, 1);
+    let limit = bytes.len() as u64;
+    let provider = CountingPngProvider::new(bytes);
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(limit)));
+    let url = Url::parse("https://images.test/shared.png").unwrap();
+    // The owner already spent its budget, so its fetch is refused.
+    let owner = resources.for_operation();
+    *owner.budget.lock().unwrap() = 1;
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    owner.fetch_background_image(url.clone(), &warnings, None);
+    assert!(owner.cached_background_image(&url).is_none());
+    assert_eq!(warnings.lock().unwrap().len(), 1);
+    // A render that waited on such a fetch has its own budget to spend.
+    let waiter = resources.for_operation();
+    let (entry, is_owner) = waiter.join_background_inflight(&url);
+    assert!(is_owner);
+    entry.finish(InflightOutcome::OwnerOverBudget);
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    waiter.fetch_background_image(url.clone(), &warnings, None);
+    assert!(warnings.lock().unwrap().is_empty());
+    assert!(waiter.cached_background_image(&url).is_some());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+}
