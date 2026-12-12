@@ -2899,6 +2899,8 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
     budget.bytes(source.len())?;
     let xml = roxmltree::Document::parse(source)
         .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
+    // The end of the last outermost style element, in source bytes.
+    let mut outer_style_end = 0;
     for node in xml.descendants() {
         if node.pi().is_some_and(|pi| pi.target == "xml-stylesheet") {
             return Err(SvgError::ExternalReference);
@@ -2941,10 +2943,28 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
                 reject_external_css_references(attribute.value())?;
             }
         }
-        if node.tag_name().name() == "style"
-            && let Some(text) = node.text()
-        {
-            reject_external_css_references(text)?;
+        if node.tag_name().name() == "style" {
+            // usvg reads a stylesheet as `node.text()`, only the first child
+            // and only when it is text. Other consumers read the child text
+            // or the whole text content, which a child element or comment
+            // can split differently, so each reading is checked.
+            reject_external_css_references(node.text().unwrap_or_default())?;
+            let child_text = node
+                .children()
+                .filter(|child| child.is_text())
+                .filter_map(|child| child.text())
+                .collect::<String>();
+            reject_external_css_references(&child_text)?;
+            // The text content of a style element nested in another one is
+            // part of the outer one's, so each text node is joined once.
+            if node.range().start >= outer_style_end {
+                outer_style_end = node.range().end;
+                let text_content = node
+                    .descendants()
+                    .filter_map(|child| child.is_text().then(|| child.text()).flatten())
+                    .collect::<String>();
+                reject_external_css_references(&text_content)?;
+            }
         }
     }
     Ok(())
@@ -2994,7 +3014,9 @@ fn reject_external_css_tokens<'i>(
             cssparser::Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => {
                 return Err(input.new_custom_error(SvgError::ExternalReference));
             }
-            cssparser::Token::UnquotedUrl(url) if !is_local_css_url(&url) => {
+            cssparser::Token::UnquotedUrl(url) | cssparser::Token::BadUrl(url)
+                if !is_local_css_url(&url) =>
+            {
                 return Err(input.new_custom_error(SvgError::ExternalReference));
             }
             cssparser::Token::QuotedString(url) if in_image_set && !is_local_css_url(&url) => {
