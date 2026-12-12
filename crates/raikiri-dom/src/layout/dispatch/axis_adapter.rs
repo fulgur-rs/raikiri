@@ -343,7 +343,7 @@ impl LayoutSession<'_> {
             let padding_basis = child
                 .padding_basis
                 .or_else(|| {
-                    super::flex_item_percent_basis(tree, usize::from(node_id))
+                    super::flex_item_edge_basis(tree, usize::from(node_id))
                         .and_then(|basis| basis.height)
                 })
                 .filter(|_| pads_on_physical_axes);

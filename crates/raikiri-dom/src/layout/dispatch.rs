@@ -314,7 +314,7 @@ pub(crate) fn ifc_parent_inline_size(
     node: usize,
     parent_size: Size<Option<f32>>,
 ) -> Option<f32> {
-    let basis = flex_item_percent_basis(tree, node);
+    let basis = flex_item_edge_basis(tree, node);
     let width = || {
         parent_size
             .width
@@ -427,7 +427,7 @@ fn generated_box_basis(
     let vertical = tree
         .taffy_parent_of(idx)
         .is_some_and(|parent| tree.nodes[parent].used_writing_mode.is_vertical());
-    let flex = flex_item_percent_basis(tree, idx).unwrap_or(Size::NONE);
+    let flex = flex_item_edge_basis(tree, idx).unwrap_or(Size::NONE);
     let size = Size {
         width: inputs.parent_size.width.or(flex.width),
         height: inputs.parent_size.height.or(flex.height),
@@ -463,6 +463,34 @@ pub(crate) fn flex_item_percent_basis(
         .rev()
         .find(|&&(container, _)| container == parent)
         .map(|&(_, basis)| basis)
+}
+
+/// The content-box size of the flex container that the percentage padding and
+/// margins of its item `node` refer to; each axis is `None` where that size is
+/// not known yet.
+///
+/// That is the size of [`flex_item_percent_basis`], and on the inline axis of
+/// a vertical container whose inline size is `auto`, the size it settles on
+/// once it has measured its items: the percentages of the edges of an item
+/// count as zero while its contribution to that size is measured, and refer to
+/// the size it ends up with when it is laid out (CSS Sizing 3 §5.2).
+pub(crate) fn flex_item_edge_basis(
+    tree: &LayoutSession<'_>,
+    node: usize,
+) -> Option<Size<Option<f32>>> {
+    let basis = flex_item_percent_basis(tree, node)?;
+    let parent = tree.taffy_parent_of(node)?;
+    let settled = tree
+        .context
+        .settled_flex_inline_sizes
+        .iter()
+        .rev()
+        .find(|&&(container, _)| container == parent)
+        .map(|&(_, size)| size);
+    Some(Size {
+        width: basis.width,
+        height: basis.height.or(settled),
+    })
 }
 
 /// The height that a replaced item of a column flex container fills when it
@@ -1292,11 +1320,15 @@ impl LayoutSession<'_> {
         // edges take their basis from the flex container instead is measured
         // afresh: the same container may be laid out at another size.
         let idx = usize::from(node_id);
-        let flex_basis = flex_item_percent_basis(self, idx);
-        // The basis an ifc root item finds there in the axis taffy left out:
-        // the width, or the height in a vertical writing mode.
+        let flex_basis = flex_item_edge_basis(self, idx);
+        // The basis an item finds there in the axis taffy left out, the main
+        // axis of the container: its width, or its height when the container
+        // runs on the axes of a vertical writing mode.
+        let container_vertical = self
+            .taffy_parent_of(idx)
+            .is_some_and(|parent| self.nodes[parent].used_writing_mode.is_vertical());
         let ifc_basis = flex_basis.and_then(|basis| {
-            if self.has_vertical_writing_mode(idx) {
+            if container_vertical {
                 basis.height.filter(|_| inputs.parent_size.height.is_none())
             } else {
                 basis.width.filter(|_| inputs.parent_size.width.is_none())
@@ -1308,7 +1340,10 @@ impl LayoutSession<'_> {
         let uncached = block_ctx.is_some()
             || self.context.baseline_measure_owners.last() == Some(&idx)
             || std::mem::take(&mut self.context.group_child_uncached)
-            || (paragraph && ifc_basis.is_some() && has_percent_edge(&self.physical_style(idx)))
+            // A vertical item resolves its edges itself too (see below).
+            || ((paragraph || self.has_vertical_writing_mode(idx))
+                && ifc_basis.is_some()
+                && has_percent_edge(&self.physical_style(idx)))
             // Nor on the basis a layout-only box hands its pseudo-element.
             || generated_box_edge_basis(self, idx).is_some()
             || self.context.size_contained_measure.last() == Some(&idx)
@@ -5623,14 +5658,14 @@ fn flex_layout_items(
                         if block_right_to_left(tree, idx).is_some() {
                             // The container runs its algorithm on the axes of its own
                             // writing mode.
-                            // An atomic inline sizes its height to fit, from probes
+                            // An atomic inline or a float sizes its height to fit, from probes
                             // on its own axes, whose items are bounded by their flex
                             // base sizes and which the tallest item floors when it
                             // wraps its items; those are measured on their physical
                             // axes, before the container's frame is set up.
                             let intrinsic_height = measures_intrinsic_height(&inputs);
                             let cross_room = item_cross_room_across(basis.width, &inputs);
-                            let flex_row = (vertical_block::is_atomic_inline(tree, idx)
+                            let flex_row = (vertical_block::fits_offered_room(tree, idx)
                                 && tree.physical_style(idx).flex_direction_is_row())
                             .then(|| vertical_block::FlexRowFit {
                                 bounds_items: !intrinsic_height,
@@ -5644,6 +5679,7 @@ fn flex_layout_items(
                                     node_id,
                                     inputs,
                                     |tree, node_id, inputs| {
+                                        let given = inputs.known_dimensions.width;
                                         let inputs = vertical_block::with_atomic_fit_content(
                                             tree,
                                             node_id,
@@ -5651,11 +5687,19 @@ fn flex_layout_items(
                                             flex_row,
                                             compute_flexbox_layout,
                                         );
-                                        table_items::layout(
+                                        vertical_block::with_settled_inline_size(
                                             tree,
-                                            node_id,
-                                            inputs,
-                                            compute_flexbox_layout,
+                                            idx,
+                                            given,
+                                            inputs.known_dimensions.width,
+                                            |tree| {
+                                                table_items::layout(
+                                                    tree,
+                                                    node_id,
+                                                    inputs,
+                                                    compute_flexbox_layout,
+                                                )
+                                            },
                                         )
                                     },
                                 )

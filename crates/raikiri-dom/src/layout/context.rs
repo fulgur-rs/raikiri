@@ -186,6 +186,11 @@ pub(crate) struct LayoutContext {
     /// Owners whose size-only layout must also provide a first baseline.
     pub(crate) baseline_measure_owners: Vec<usize>,
     pub(crate) flex_item_percent_bases: Vec<(usize, Size<Option<f32>>)>,
+    /// The inner inline size that a flex container on the axes of its vertical
+    /// writing mode settled on from its items while it lays them out, by
+    /// container, where it was given no inline size (see
+    /// [`crate::layout::dispatch::flex_item_edge_basis`]).
+    pub(crate) settled_flex_inline_sizes: Vec<(usize, f32)>,
     /// The layout-only boxes of `::before` and `::after` being laid out, each
     /// with the inline size of its containing block (see
     /// [`crate::layout::dispatch::generated_box_edge_basis`]).

@@ -797,7 +797,7 @@ fn with_orthogonal_keyword_width(
 /// and bottom padding against the container's height, which is its
 /// physical width here, while percentages of padding refer to the inline
 /// size of the containing block on every side (CSS Writing Modes 4 §7.1).
-pub(super) fn resolve_child_padding(tree: &mut LayoutSession<'_>, width: f32) {
+pub(super) fn resolve_child_padding(tree: &mut LayoutSession<'_>, width: f32) -> f32 {
     let block = tree
         .context
         .transposed_blocks
@@ -814,6 +814,7 @@ pub(super) fn resolve_child_padding(tree: &mut LayoutSession<'_>, width: f32) {
     for input in block.child_views.values_mut() {
         input.resolve_padding(Some(candidate_inline_size));
     }
+    candidate_inline_size
 }
 
 pub(super) fn with_transposed_frame<R>(
@@ -846,7 +847,7 @@ pub(super) fn containing_inline_size(
 ) -> Option<f32> {
     // A flex item is measured without a main-axis parent size; the flex
     // container's definite size is recorded for its percentage edges.
-    let flex_basis = super::flex_item_percent_basis(tree, idx).unwrap_or(Size::NONE);
+    let flex_basis = super::flex_item_edge_basis(tree, idx).unwrap_or(Size::NONE);
     if tree
         .taffy_parent_of(idx)
         .is_some_and(|parent| is_vertical(tree, parent))
@@ -1074,10 +1075,10 @@ pub(super) fn paragraph_width_follows_content(
 /// as the root, it is an orthogonal flow, whose auto inline size is
 /// fit-content (CSS Writing Modes 4 §7.3.1). Under a vertical block
 /// container it fills the parent's inline size like any block-level box,
-/// unless it is an atomic inline, which shrinks to fit the room its line
-/// offers (CSS 2.1 §10.3.9). An atomic inline measured under an intrinsic
-/// constraint has no such room: it takes the min-content or max-content
-/// size that is asked for.
+/// unless it is an atomic inline or a float, which shrinks to fit the room
+/// its line or its block offers (CSS 2.1 §10.3.5, §10.3.9). One measured
+/// under an intrinsic constraint has no such room: it takes the min-content
+/// or max-content size that is asked for.
 fn shrinks_to_fit(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) -> bool {
     let under_vertical = tree
         .taffy_parent_of(idx)
@@ -1085,7 +1086,7 @@ fn shrinks_to_fit(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) ->
     inputs.sizing_mode == SizingMode::InherentSize
         && tree.physical_style(idx).size().height.is_auto()
         && (!under_vertical
-            || (is_atomic_inline(tree, idx)
+            || (fits_offered_room(tree, idx)
                 && inputs.available_space.width.into_option().is_some()))
 }
 
@@ -1094,6 +1095,22 @@ fn shrinks_to_fit(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) ->
 pub(super) fn is_atomic_inline(tree: &LayoutSession<'_>, idx: usize) -> bool {
     let display = tree.nodes[idx].display();
     display.is_atomic_inline_level() && display != DisplayValue::InlineTable
+}
+
+/// Whether `idx` shrinks to fit the room net of its margins that it is
+/// offered along its inline axis: an atomic inline (see [`is_atomic_inline`]),
+/// or a float in a vertical block, which offers it that room. A float in a
+/// horizontal block is an orthogonal flow, whose room is that of the block's
+/// height. `float` does not apply to a flex or grid item nor to an absolutely
+/// positioned box (CSS 2.1 §9.7, CSS Flexbox 1 §3).
+pub(super) fn fits_offered_room(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    is_atomic_inline(tree, idx)
+        || (tree.physical_style(idx).float().is_floated()
+            && tree.nodes[idx].layout_position() != Position::Absolute
+            && tree.taffy_parent_of(idx).is_some_and(|parent| {
+                is_vertical(tree, parent)
+                    && !tree.nodes[parent].display().is_flex_or_grid_container()
+            }))
 }
 
 /// The fit-content size of a box along its inline axis: the max-content
@@ -1138,10 +1155,10 @@ fn probe_inputs(inputs: LayoutInput, available: AvailableSpace) -> LayoutInput {
 
 /// What the inline margins of `idx` take of its available space. The
 /// transposed horizontal margins are the physical top and bottom. An atomic
-/// inline is offered the room that is left by them already, as long as the
-/// room is definite.
+/// inline or a float is offered the room that is left by them already, as
+/// long as the room is definite.
 fn inline_margin_off_available(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) -> f32 {
-    if is_atomic_inline(tree, idx) && inputs.available_space.width.into_option().is_some() {
+    if fits_offered_room(tree, idx) && inputs.available_space.width.into_option().is_some() {
         return 0.0;
     }
     let margin = tree
@@ -1281,9 +1298,35 @@ pub(crate) fn with_orthogonal_fit_content(
     }
 }
 
+/// Run `layout`, the algorithm of the flex container `idx` on its own axes,
+/// once [`with_atomic_fit_content`] settled its inline size at `settled` where
+/// it was `given` none. The percentage edges of the items counted as zero
+/// while that size was measured, and refer to it now: they are resolved
+/// against its inner size, which is recorded for the items that resolve their
+/// own (see [`super::flex_item_edge_basis`]). A size the container was given
+/// had them resolved by its frame already.
+pub(super) fn with_settled_inline_size<R>(
+    tree: &mut LayoutSession<'_>,
+    idx: usize,
+    given: Option<f32>,
+    settled: Option<f32>,
+    layout: impl FnOnce(&mut LayoutSession<'_>) -> R,
+) -> R {
+    let Some(width) = settled.filter(|_| given.is_none()) else {
+        return layout(tree);
+    };
+    let inline = resolve_child_padding(tree, width);
+    // Kept like the percentage bases of the container's items, which it pushes
+    // and pops around the same layout.
+    tree.context.settled_flex_inline_sizes.push((idx, inline));
+    let result = layout(tree);
+    tree.context.settled_flex_inline_sizes.pop();
+    result
+}
+
 /// `inputs` of the flex or grid container `node_id` on its own axes, with
 /// the fit-content inline size as the width when the container is an atomic
-/// inline whose inline size is `auto`. `algorithm` is the container's layout
+/// inline or a float whose inline size is `auto`. `algorithm` is the container's layout
 /// algorithm, which measures the sizes.
 ///
 /// `flex_row` is given for a row flex container, whose main axis runs along
@@ -1301,7 +1344,7 @@ pub(super) fn with_atomic_fit_content(
     // `auto`; the container measures the height its keyword stands for
     // itself, and is measured here only under that intrinsic request.
     if inputs.known_dimensions.width.is_some()
-        || !is_atomic_inline(tree, idx)
+        || !fits_offered_room(tree, idx)
         || !shrinks_to_fit(tree, idx, &inputs)
         || tree.retained_height_keyword(idx).is_some()
     {
