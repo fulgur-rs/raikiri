@@ -174,9 +174,35 @@ fn blocks_6to4_and_teredo_transition_prefixes() {
     assert!(!is_globally_routable(v6(
         "2001:0:4136:e378:8000:63bf:3fff:fdd2"
     ))); // Teredo
-    // Just outside each prefix is ordinary global-unicast space, unaffected.
+    // Just outside the 6to4 prefix is ordinary global-unicast space.
     assert!(is_globally_routable(v6("2003::1"))); // outside 2002::/16
-    assert!(is_globally_routable(v6("2001:1::1"))); // outside 2001:0000::/32
+}
+
+#[test]
+fn blocks_the_whole_ietf_protocol_assignments_block() {
+    // 2001::/23 sits inside 2000::/3, so the global-unicast gate alone
+    // lets it through. It is blocked as a whole like IPv4 192.0.0.0/24, and
+    // benchmarking is blocked like IPv4 198.18.0.0/15.
+    for blocked in [
+        "2001::",           // bottom of the block
+        "2001:2::1",        // benchmarking (RFC 5180)
+        "2001:10::1",       // deprecated ORCHID (RFC 4843)
+        "2001:1::1",        // PCP anycast, reaches the nearest (local) server
+        "2001:1::3",        // DNS-SD SRP anycast
+        "2001:3::1",        // AMT relays, anycast
+        "2001:4:112::1",    // AS112-v6, anycast
+        "2001:20::1",       // ORCHIDv2 identifiers
+        "2001:30::1",       // DRIP identifiers
+        "2001:1ff:ffff::1", // top of the block
+    ] {
+        assert!(!is_globally_routable(v6(blocked)), "{blocked}");
+    }
+    for allowed in [
+        "2001:200::1", // just above 2001::/23, ordinary global unicast
+        "2000::1",     // just below 2001::/23
+    ] {
+        assert!(is_globally_routable(v6(allowed)), "{allowed}");
+    }
 }
 
 /// Pins the `url` crate's WHATWG host parsing of non-canonical IPv4 host
