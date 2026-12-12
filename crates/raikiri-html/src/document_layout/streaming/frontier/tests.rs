@@ -481,3 +481,13 @@ fn an_open_inline_box_holds_from_the_earliest_run_it_reflows() {
         "\"c\""
     );
 }
+
+#[test]
+fn earlier_keeps_the_first_in_tree_order_and_skips_a_missing_side() {
+    let position = [0, 2, 1];
+    assert_eq!(earlier(&position, Some(1), Some(2)), Some(2));
+    assert_eq!(earlier(&position, Some(2), Some(1)), Some(2));
+    assert_eq!(earlier(&position, Some(1), None), Some(1));
+    assert_eq!(earlier(&position, None, Some(1)), Some(1));
+    assert_eq!(earlier(&position, None, None), None);
+}
