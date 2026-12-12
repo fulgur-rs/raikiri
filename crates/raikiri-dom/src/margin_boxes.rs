@@ -1213,31 +1213,33 @@ fn resolved_margin_content(
         text.len() < MAX_GENERATED_TEXT_BYTES
     };
     // The text keeps at most `MAX_GENERATED_TEXT_BYTES`: content lists can
-    // repeat `element()` and `string()` without limit. Once it is full the
-    // text items add nothing, while the images after them still count.
+    // repeat `element()` and `string()` without limit. Once an item is cut
+    // or left out the text is full, so it stays a prefix: the text items
+    // after it add nothing, while the images after them still count.
     let push = |text: &mut String, value: &str| push_capped(text, value, MAX_GENERATED_TEXT_BYTES);
+    let mut full = false;
     for component in components {
-        let _: bool = match component {
-            ContentComponent::Literal(value) => push(&mut text, value.as_str()),
-            ContentComponent::Counter { name, style } => {
+        let room = match component {
+            ContentComponent::Literal(value) if !full => push(&mut text, value.as_str()),
+            ContentComponent::Counter { name, style } if !full => {
                 push_counter(&mut text, name.as_str(), style)
             }
             ContentComponent::Counters {
                 name,
                 separator,
                 style,
-            } => {
+            } if !full => {
                 // A page-margin context has one counter scope in this
                 // implementation.  The separator is retained for the
                 // single-value fallback; nested author scopes are future work.
                 let _ = separator;
                 push_counter(&mut text, name.as_str(), style)
             }
-            ContentComponent::Element { name, .. } => push(
+            ContentComponent::Element { name, .. } if !full => push(
                 &mut text,
                 running_element_value(document, cascade, values, name.as_str()),
             ),
-            ContentComponent::String { name, fetch } => push(
+            ContentComponent::String { name, fetch } if !full => push(
                 &mut text,
                 named_string_value(
                     document,
@@ -1249,8 +1251,10 @@ fn resolved_margin_content(
                 )
                 .as_str(),
             ),
+            // A quote still moves the nesting depth once the text is full.
             ContentComponent::Quote(keyword) => {
-                push(&mut text, quote_depth.apply(*keyword, quotes, quotes_auto))
+                let quote = quote_depth.apply(*keyword, quotes, quotes_auto);
+                full || push(&mut text, quote)
             }
             // An image goes in the line of the text where it is listed.
             ContentComponent::Image { url, density }
@@ -1261,9 +1265,11 @@ fn resolved_margin_content(
             }
             // Attributes and target-dependent content need a document-wide
             // generated-content pass. They remain absent rather than leaking
-            // their function spelling.
+            // their function spelling. Text items after a full text land
+            // here too.
             _ => true,
         };
+        full |= !room;
     }
     ResolvedContent {
         text,

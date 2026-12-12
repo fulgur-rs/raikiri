@@ -172,4 +172,16 @@ fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_who
         text.consumer_value(dom, p, &parse("attr(data-x, \"fallback\")")),
         Some("ye".to_owned())
     );
+    // An item that is cut or left out ends the text, so the value stays a
+    // prefix: a short item after it adds nothing.
+    text.budget = 4;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"abc\" \"\u{2014}\" \"1\"")),
+        Some("abc".to_owned())
+    );
+    text.budget = 3;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"ab\" counter(c, cjk-decimal) \"x\"")),
+        Some("ab".to_owned())
+    );
 }

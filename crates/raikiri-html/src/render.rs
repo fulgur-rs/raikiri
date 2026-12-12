@@ -458,30 +458,36 @@ impl<'a> ConsumerTextContext<'a> {
         let mut output = String::new();
         // Repeated `content(text)` items share one walk of the element.
         let mut element_text = None;
-        // Once the text is full, later items add nothing, but an item with
-        // no text approximation still rejects the value.
-        let push = |output: &mut String, value: &str| {
-            raikiri_dom::push_capped(output, value, limit);
+        // Once an item is cut or left out, the text is full: later items add
+        // nothing, so the value stays a prefix, but an item with no text
+        // approximation still rejects the value.
+        let mut full = false;
+        let push = |output: &mut String, full: &mut bool, value: &str| {
+            if !*full {
+                *full = !raikiri_dom::push_capped(output, value, limit);
+            }
         };
-        // A counter value is not cut: one that does not fit is left out.
-        let push_whole = |output: &mut String, value: &str| {
-            if output.len() + value.len() <= limit {
+        // A counter value is not cut: one that does not fit ends the text.
+        let push_whole = |output: &mut String, full: &mut bool, value: &str| {
+            if !*full && output.len() + value.len() <= limit {
                 output.push_str(value);
+            } else {
+                *full = true;
             }
         };
         for component in components {
             match component {
                 ContentComponent::Literal(value) => {
-                    push(&mut output, value);
+                    push(&mut output, &mut full, value);
                 }
                 ContentComponent::Attr { name } => {
-                    push(&mut output, attribute(name).unwrap_or_default());
+                    push(&mut output, &mut full, attribute(name).unwrap_or_default());
                 }
                 ContentComponent::AttrFallback { name, fallback } => {
                     if let Some(value) = attribute(name) {
-                        push(&mut output, value);
+                        push(&mut output, &mut full, value);
                     } else if let Some(fallback) = fallback {
-                        push(&mut output, fallback);
+                        push(&mut output, &mut full, fallback);
                     }
                 }
                 ContentComponent::Content {
@@ -494,13 +500,14 @@ impl<'a> ConsumerTextContext<'a> {
                             element_text_value(document, node_id, limit)
                         }
                     });
-                    push(&mut output, value);
+                    push(&mut output, &mut full, value);
                 }
                 ContentComponent::Counter { name, style } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
                     push_whole(
                         &mut output,
+                        &mut full,
                         &format_counter_component(&counters, name, style, registry),
                     );
                 }
@@ -513,12 +520,13 @@ impl<'a> ConsumerTextContext<'a> {
                     let counters = self.counters_at(document, node_id)?;
                     push_whole(
                         &mut output,
+                        &mut full,
                         &format_counters_component(&counters, name, separator, style, registry),
                     );
                 }
                 ContentComponent::String { name, .. } => {
                     if let Some(value) = self.strings.get(name) {
-                        push(&mut output, value);
+                        push(&mut output, &mut full, value);
                     }
                 }
                 _ => return None,
