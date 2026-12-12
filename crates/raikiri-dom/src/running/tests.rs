@@ -461,16 +461,20 @@ fn a_string_assignment_begins_on_the_first_page_of_its_content() {
 fn the_text_of_a_string_assignment_is_its_last_value_for_the_name() {
     let (doc, cascade, [_, heading, hidden, ..]) = string_document();
     assert_eq!(
-        string_set_text(&doc, &cascade, heading, "title").as_deref(),
+        string_set_text(&doc, &cascade, heading, "title")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("Last introAlpha")
     );
     // An element that does not set the name, or does not exist, gives nothing.
-    assert_eq!(string_set_text(&doc, &cascade, heading, "other"), None);
-    assert_eq!(string_set_text(&doc, &cascade, usize::MAX, "title"), None);
+    assert!(string_set_text(&doc, &cascade, heading, "other").is_none());
+    assert!(string_set_text(&doc, &cascade, usize::MAX, "title").is_none());
     // The text is the element's, whether or not it has a box, and an
     // attribute it does not have adds nothing.
     assert_eq!(
-        string_set_text(&doc, &cascade, hidden, "title").as_deref(),
+        string_set_text(&doc, &cascade, hidden, "title")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("Last ")
     );
 }
@@ -532,7 +536,9 @@ fn counters_of_a_counter_that_does_not_exist_reads_zero_in_a_string_assignment()
     let rules = raikiri_style::build_rule_tree(&doc);
     let cascade = raikiri_style::cascade(&doc, &rules).expect("cascade Ok");
     assert_eq!(
-        string_set_text(&doc, &cascade, heading, "where").as_deref(),
+        string_set_text(&doc, &cascade, heading, "where")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("[0]")
     );
 }
@@ -540,7 +546,7 @@ fn counters_of_a_counter_that_does_not_exist_reads_zero_in_a_string_assignment()
 #[test]
 fn a_string_assignment_reads_the_attributes_and_counters_at_its_element() {
     let (doc, cascade, [titled, first, second, untitled, third, quiet]) = counted_document();
-    let text = |idx, name| string_set_text(&doc, &cascade, idx, name);
+    let text = |idx, name| string_set_text(&doc, &cascade, idx, name).map(|(text, _)| text);
     // `counter()` and `counters()` read the values after the element's own
     // directives, in the style they name, and a counter that does not exist
     // reads as zero.
@@ -708,8 +714,9 @@ fn string_set_values_with_repeated_items_stop_at_the_text_limit() {
         &element_counters(None::<&crate::target::CompactCounterSnapshots>, h1),
         &registry,
     );
-    assert_eq!(value.len(), MAX_GENERATED_TEXT_BYTES);
-    assert!(value.chars().all(|c| c == 'x'));
+    assert!(value.1);
+    assert_eq!(value.0.len(), MAX_GENERATED_TEXT_BYTES);
+    assert!(value.0.chars().all(|c| c == 'x'));
 }
 
 #[test]
@@ -730,7 +737,7 @@ fn a_counter_that_does_not_fit_ends_a_string_set_value_whole() {
     let registry = CounterStyleRegistry::default();
     let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
     let value = string_set_value(&doc, h1, &components, &counters, &registry);
-    assert_eq!(value, literal);
+    assert_eq!(value, (literal, true));
 }
 
 #[test]
@@ -751,5 +758,5 @@ fn text_the_element_walk_leaves_out_ends_a_string_set_value() {
     let registry = CounterStyleRegistry::default();
     let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
     let value = string_set_value(&doc, h1, &components, &counters, &registry);
-    assert_eq!(value, long);
+    assert_eq!(value, (long, true));
 }

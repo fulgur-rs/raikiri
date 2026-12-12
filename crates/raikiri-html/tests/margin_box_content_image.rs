@@ -329,3 +329,18 @@ fn text_after_a_cut_item_is_left_out_so_the_text_stays_a_prefix() {
     let margin_box = top_left(&pages[0]);
     assert_eq!(margin_box.content, long);
 }
+
+#[test]
+fn text_after_a_full_named_string_is_left_out() {
+    // The heading's dash does not fit, so the named string is full: the
+    // literal after `string()` must not fill the room.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) \"1\" } }",
+        &format!("<h1>{long}&#x2014;</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(margin_box.content, long);
+}

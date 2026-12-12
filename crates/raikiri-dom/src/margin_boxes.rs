@@ -983,14 +983,15 @@ pub struct MarginBoxNamedValues {
     /// The values of the `string-set` assignments that the page index has
     /// chosen so far, by element and name: every margin box of every page
     /// that shows one would otherwise rebuild it.
-    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), Arc<str>>>,
+    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), (Arc<str>, bool)>>,
 }
 
 #[derive(Debug, Default)]
 struct NamedValues {
     /// The text of each running element, and whether its walk left text out.
     elements: std::collections::HashMap<SmolStr, (String, bool)>,
-    strings: std::collections::HashMap<SmolStr, String>,
+    /// The value of each named string, and whether it is full.
+    strings: std::collections::HashMap<SmolStr, (String, bool)>,
 }
 
 impl MarginBoxNamedValues {
@@ -1009,28 +1010,29 @@ impl MarginBoxNamedValues {
         }
     }
 
-    /// The value element `idx` assigns to the named string `name`, built
-    /// once.
+    /// The value element `idx` assigns to the named string `name`, and
+    /// whether it is full, built once.
     fn assigned(
         &self,
         document: &Document,
         cascade: &CascadeResult,
         idx: usize,
         name: &str,
-    ) -> Option<Arc<str>> {
+    ) -> Option<(Arc<str>, bool)> {
         let key = (idx, SmolStr::new(name));
         let lock = || {
             self.assigned
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        if let Some(value) = lock().get(&key) {
-            return Some(Arc::clone(value));
+        if let Some((value, full)) = lock().get(&key) {
+            return Some((Arc::clone(value), *full));
         }
         // Built without the lock, so that boxes resolved in parallel do not
         // wait on each other; a value built twice is the same.
-        let value: Arc<str> = string_set_text(document, cascade, idx, name)?.into();
-        Some(Arc::clone(lock().entry(key).or_insert(value)))
+        let (value, full) = string_set_text(document, cascade, idx, name)?;
+        let (value, full) = lock().entry(key).or_insert((value.into(), full));
+        Some((Arc::clone(value), *full))
     }
 
     fn table(&self, document: &Document, cascade: &CascadeResult) -> &NamedValues {
@@ -1114,6 +1116,7 @@ fn running_element_value<'v>(
 /// assignment is chosen by `fetch` among those of the page, falling back to
 /// the entry value carried over from the earlier pages. Without it the pages
 /// are unknown, and this is the last `string-set` value in document order.
+/// The flag tells whether the value is full.
 fn named_string_value<'v>(
     document: &Document,
     cascade: &CascadeResult,
@@ -1121,20 +1124,22 @@ fn named_string_value<'v>(
     name: &str,
     fetch: StringFetchMode,
     page: u32,
-) -> NamedText<'v> {
+) -> (NamedText<'v>, bool) {
     if let Some(index) = &values.pages {
         return index
             .select_string(name, fetch, page)
             .and_then(|node| values.assigned(document, cascade, node.0 as usize, name))
-            .map_or(NamedText::Borrowed(""), NamedText::Shared);
+            .map_or((NamedText::Borrowed(""), false), |(text, full)| {
+                (NamedText::Shared(text), full)
+            });
     }
-    NamedText::Borrowed(
-        values
-            .table(document, cascade)
-            .strings
-            .get(name)
-            .map_or("", String::as_str),
-    )
+    values
+        .table(document, cascade)
+        .strings
+        .get(name)
+        .map_or((NamedText::Borrowed(""), false), |(text, full)| {
+            (NamedText::Borrowed(text), *full)
+        })
 }
 
 /// A named string value, borrowed from the document-wide table or shared
@@ -1241,18 +1246,18 @@ fn resolved_margin_content(
                 // Text the walk left out ends the text, so it stays a prefix.
                 push(&mut text, value) && !cut
             }
-            ContentComponent::String { name, fetch } if !full => push(
-                &mut text,
-                named_string_value(
+            ContentComponent::String { name, fetch } if !full => {
+                let (value, value_full) = named_string_value(
                     document,
                     cascade,
                     values,
                     name.as_str(),
                     *fetch,
                     context.page_index,
-                )
-                .as_str(),
-            ),
+                );
+                // A full named string ends the text, so it stays a prefix.
+                push(&mut text, value.as_str()) && !value_full
+            }
             // A quote still moves the nesting depth once the text is full.
             ContentComponent::Quote(keyword) => {
                 let quote = quote_depth.apply(*keyword, quotes, quotes_auto);

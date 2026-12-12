@@ -368,7 +368,8 @@ fn element_text_value(
 struct ConsumerTextContext<'a> {
     cascade: &'a raikiri_style::CascadeResult,
     counters: Option<Option<std::sync::Arc<raikiri_dom::CompactCounterSnapshots>>>,
-    strings: std::collections::HashMap<smol_str::SmolStr, String>,
+    /// The value of each named string, and whether it is full.
+    strings: std::collections::HashMap<smol_str::SmolStr, (String, bool)>,
     /// Bytes the consumer text values of the rest of the run may still take.
     /// Every value is kept until the events are delivered.
     budget: usize,
@@ -398,7 +399,7 @@ impl<'a> ConsumerTextContext<'a> {
         components: &[raikiri_style::property::ContentComponent],
     ) -> Option<String> {
         let limit = self.budget.min(raikiri_dom::MAX_GENERATED_TEXT_BYTES);
-        let value = self.resolve(document, node_id, components, false, limit)?;
+        let (value, _) = self.resolve(document, node_id, components, false, limit)?;
         self.budget -= value.len();
         Some(value)
     }
@@ -435,11 +436,11 @@ impl<'a> ConsumerTextContext<'a> {
         }
     }
 
-    /// The text of `components` at `node_id`, or `None` when a component has
-    /// no text approximation here. `string_set` selects the named-string
-    /// pipeline's element text, which collapses only CSS document white space.
-    /// The text keeps at most `limit` bytes: a content list can repeat its
-    /// items without limit.
+    /// The text of `components` at `node_id` and whether it is full, or
+    /// `None` when a component has no text approximation here. `string_set`
+    /// selects the named-string pipeline's element text, which collapses only
+    /// CSS document white space. The text keeps at most `limit` bytes: a
+    /// content list can repeat its items without limit.
     fn resolve(
         &mut self,
         document: &raikiri_dom::Document,
@@ -447,7 +448,7 @@ impl<'a> ConsumerTextContext<'a> {
         components: &[raikiri_style::property::ContentComponent],
         string_set: bool,
         limit: usize,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         use raikiri_dom::generated_content::{format_counter_component, format_counters_component};
         use raikiri_style::property::{ContentComponent, ContentTextKeyword};
 
@@ -533,14 +534,17 @@ impl<'a> ConsumerTextContext<'a> {
                     );
                 }
                 ContentComponent::String { name, .. } => {
-                    if let Some(value) = self.strings.get(name) {
+                    if let Some((value, value_full)) = self.strings.get(name) {
                         push(&mut output, &mut full, value);
+                        // A full named string ends the value, so it stays a
+                        // prefix.
+                        full |= *value_full;
                     }
                 }
                 _ => return None,
             }
         }
-        Some(output)
+        Some((output, full))
     }
 }
 

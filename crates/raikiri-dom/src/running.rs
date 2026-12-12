@@ -692,14 +692,16 @@ pub fn push_capped(out: &mut String, text: &str, limit: usize) -> bool {
 /// <https://www.w3.org/TR/css-gcpm-3/#content-list>): its literals, its
 /// `content()` as the element's string value, its attributes, and the values
 /// of the counters in `counters` in the styles of `registry`. Other
-/// components add nothing.
+/// components add nothing. The flag tells whether the value is full: an
+/// item was cut or left out, or the value reached the limit, so text that
+/// follows a reference to it must not fill the room.
 pub(crate) fn string_set_value(
     doc: &Document,
     idx: usize,
     components: &[ContentComponent],
     counters: &impl CounterSnapshotLookup,
     registry: &CounterStyleRegistry,
-) -> String {
+) -> (String, bool) {
     let mut value = String::new();
     // Repeated `content()` items share one walk of the element.
     let mut element_value = None;
@@ -729,7 +731,7 @@ pub(crate) fn string_set_value(
                     // A counter value is not cut: one that does not fit
                     // ends the value.
                     if value.len() + text.len() > MAX_GENERATED_TEXT_BYTES {
-                        break;
+                        return (value, true);
                     }
                     value.push_str(&text);
                     value.len() < MAX_GENERATED_TEXT_BYTES
@@ -739,21 +741,21 @@ pub(crate) fn string_set_value(
             }
         };
         if !room {
-            break;
+            return (value, true);
         }
     }
-    value
+    (value, false)
 }
 
-/// The text element `idx` gives the named string `name`, or `None` when it
-/// does not set that name. An element that sets a name more than once gives
-/// the value of the last assignment.
+/// The text element `idx` gives the named string `name`, and whether the
+/// value is full, or `None` when it does not set that name. An element that
+/// sets a name more than once gives the value of the last assignment.
 pub(crate) fn string_set_text(
     doc: &Document,
     cascade: &CascadeResult,
     idx: usize,
     name: &str,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     let (_, components) = cascade
         .computed
         .get(idx)?
