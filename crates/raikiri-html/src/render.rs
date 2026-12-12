@@ -311,9 +311,12 @@ fn parse_consumer_integer_or_none(raw: &str) -> Option<ConsumerPropertyValue> {
         .ok()
 }
 
-fn element_text_value(document: &raikiri_dom::Document, node_id: usize) -> String {
+/// The text of `node_id` with ASCII white space collapsed, keeping at most
+/// `limit` bytes; the walk stops once the text is full.
+fn element_text_value(document: &raikiri_dom::Document, node_id: usize, limit: usize) -> String {
     let mut pending = vec![node_id];
-    let mut raw = String::new();
+    let mut output = String::new();
+    let mut pending_space = false;
     while let Some(node_id) = pending.pop() {
         let Some(node) = document.get_node(node_id) else {
             continue; // cov:ignore: DOM child indices are validated by the document arena
@@ -325,26 +328,24 @@ fn element_text_value(document: &raikiri_dom::Document, node_id: usize) -> Strin
             continue;
         }
         if let Some(text) = node.text_content() {
-            raw.push_str(text);
+            for character in text.chars() {
+                if character.is_ascii_whitespace() {
+                    pending_space = !output.is_empty();
+                    continue;
+                }
+                let separator = usize::from(pending_space);
+                if output.len() + separator + character.len_utf8() > limit {
+                    return output;
+                }
+                if pending_space {
+                    output.push(' ');
+                    pending_space = false;
+                }
+                output.push(character);
+            }
             continue;
         }
         pending.extend(node.children.iter().rev().copied());
-    }
-
-    let mut output = String::new();
-    let mut pending_space = false;
-    for character in raw.chars() {
-        if character.is_ascii_whitespace() {
-            if !output.is_empty() {
-                pending_space = true;
-            }
-        } else {
-            if pending_space {
-                output.push(' ');
-                pending_space = false;
-            }
-            output.push(character);
-        }
     }
     output
 }
@@ -457,12 +458,18 @@ impl<'a> ConsumerTextContext<'a> {
         let mut output = String::new();
         // Repeated `content(text)` items share one walk of the element.
         let mut element_text = None;
-        let push =
-            |output: &mut String, value: &str| raikiri_dom::push_capped(output, value, limit);
-        for component in components {
-            if output.len() >= limit {
-                break;
+        // Once the text is full, later items add nothing, but an item with
+        // no text approximation still rejects the value.
+        let push = |output: &mut String, value: &str| {
+            raikiri_dom::push_capped(output, value, limit);
+        };
+        // A counter value is not cut: one that does not fit is left out.
+        let push_whole = |output: &mut String, value: &str| {
+            if output.len() + value.len() <= limit {
+                output.push_str(value);
             }
+        };
+        for component in components {
             match component {
                 ContentComponent::Literal(value) => {
                     push(&mut output, value);
@@ -484,7 +491,7 @@ impl<'a> ConsumerTextContext<'a> {
                         if string_set {
                             raikiri_dom::element_string_value(document, node_id)
                         } else {
-                            element_text_value(document, node_id)
+                            element_text_value(document, node_id, limit)
                         }
                     });
                     push(&mut output, value);
@@ -492,7 +499,7 @@ impl<'a> ConsumerTextContext<'a> {
                 ContentComponent::Counter { name, style } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    push(
+                    push_whole(
                         &mut output,
                         &format_counter_component(&counters, name, style, registry),
                     );
@@ -504,7 +511,7 @@ impl<'a> ConsumerTextContext<'a> {
                 } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    push(
+                    push_whole(
                         &mut output,
                         &format_counters_component(&counters, name, separator, style, registry),
                     );

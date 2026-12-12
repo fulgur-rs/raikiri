@@ -711,3 +711,24 @@ fn string_set_values_with_repeated_items_stop_at_the_text_limit() {
     assert_eq!(value.len(), MAX_GENERATED_TEXT_BYTES);
     assert!(value.chars().all(|c| c == 'x'));
 }
+
+#[test]
+fn a_counter_that_does_not_fit_ends_a_string_set_value_whole() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    // `cjk-decimal` shows 0 as U+3007, three bytes, which do not fit after
+    // the literal.
+    let literal = "y".repeat(MAX_GENERATED_TEXT_BYTES - 2);
+    let components = vec![
+        ContentComponent::Literal(literal.as_str().into()),
+        ContentComponent::Counter {
+            name: "c".into(),
+            style: raikiri_style::property::CounterStyle::Named("cjk-decimal".into()),
+        },
+        ContentComponent::Literal("z".into()),
+    ];
+    let registry = CounterStyleRegistry::default();
+    let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
+    let value = string_set_value(&doc, h1, &components, &counters, &registry);
+    assert_eq!(value, literal);
+}

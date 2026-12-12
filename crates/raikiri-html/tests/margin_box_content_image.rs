@@ -262,3 +262,23 @@ fn an_image_whose_url_cannot_be_resolved_is_named_by_its_authored_text() {
         ]
     );
 }
+
+#[test]
+fn an_image_after_text_at_the_text_limit_still_shows() {
+    let long = "a".repeat(5000);
+    let layout = lay_out(
+        &format!(
+            "h1 {{ string-set: title content(); margin: 0 }} \
+             @page {{ @top-left {{ content: string(title) 'tail' url({RED}) }} }}"
+        ),
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(
+        margin_box.content.len(),
+        raikiri_dom::MAX_GENERATED_TEXT_BYTES
+    );
+    assert!(!margin_box.content.ends_with("tail"));
+    assert_eq!(images(&margin_box).len(), 1);
+}

@@ -661,8 +661,7 @@ pub fn element_string_value(doc: &Document, idx: usize) -> String {
 /// element, the generated text of a page-margin box and a consumer text
 /// value keep. Content lists can repeat `content()`, `string()`,
 /// `element()` and `attr()` without limit, and each repeat would copy the
-/// whole referenced text again; the text beyond this is dropped. It is also
-/// the largest text whose shaping is memoized across margin boxes.
+/// whole referenced text again; the text beyond this is dropped.
 #[doc(hidden)]
 pub const MAX_GENERATED_TEXT_BYTES: usize = 4096;
 
@@ -706,9 +705,8 @@ pub(crate) fn string_set_value(
                 element_value.get_or_insert_with(|| element_string_value(doc, idx)),
                 MAX_GENERATED_TEXT_BYTES,
             ),
-            _ => push_capped(
-                &mut value,
-                &content_components_to_text_with_quotes::<&str, _>(
+            _ => {
+                let text = content_components_to_text_with_quotes::<&str, _>(
                     doc,
                     idx,
                     std::slice::from_ref(component),
@@ -717,9 +715,22 @@ pub(crate) fn string_set_value(
                     counters,
                     registry,
                 )
-                .unwrap_or_default(),
-                MAX_GENERATED_TEXT_BYTES,
-            ),
+                .unwrap_or_default();
+                if matches!(
+                    component,
+                    ContentComponent::Counter { .. } | ContentComponent::Counters { .. }
+                ) {
+                    // A counter value is not cut: one that does not fit
+                    // ends the value.
+                    if value.len() + text.len() > MAX_GENERATED_TEXT_BYTES {
+                        break;
+                    }
+                    value.push_str(&text);
+                    value.len() < MAX_GENERATED_TEXT_BYTES
+                } else {
+                    push_capped(&mut value, &text, MAX_GENERATED_TEXT_BYTES)
+                }
+            }
         };
         if !room {
             break;

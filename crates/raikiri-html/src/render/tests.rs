@@ -134,3 +134,31 @@ fn text_consumer_values_share_one_budget_per_run() {
         ]
     );
 }
+
+#[test]
+fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_whole() {
+    let doc = crate::parse_html(&b"<p>a</p>"[..], &crate::ParseOptions::default()).expect("parse");
+    let dom = &doc.uncascaded.dom;
+    let p = (0..dom.node_count())
+        .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .expect("p");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    text.budget = 5;
+    let parse =
+        |value: &str| raikiri_style::property::parse_consumer_text_value(value).expect("value");
+    // The counter does not fit after the five bytes, and is left out whole.
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"abcde\" counter(c)")),
+        Some("abcde".to_owned())
+    );
+    // The budget is used up, but an item without a text approximation
+    // still rejects the value.
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"x\" open-quote")),
+        None
+    );
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"x\"")),
+        Some(String::new())
+    );
+}

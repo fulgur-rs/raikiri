@@ -1018,16 +1018,18 @@ impl MarginBoxNamedValues {
         name: &str,
     ) -> Option<Arc<str>> {
         let key = (idx, SmolStr::new(name));
-        let mut assigned = self
-            .assigned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(value) = assigned.get(&key) {
+        let lock = || {
+            self.assigned
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(value) = lock().get(&key) {
             return Some(Arc::clone(value));
         }
+        // Built without the lock, so that boxes resolved in parallel do not
+        // wait on each other; a value built twice is the same.
         let value: Arc<str> = string_set_text(document, cascade, idx, name)?.into();
-        assigned.insert(key, Arc::clone(&value));
-        Some(value)
+        Some(Arc::clone(lock().entry(key).or_insert(value)))
     }
 
     fn table(&self, document: &Document, cascade: &CascadeResult) -> &NamedValues {
@@ -1118,22 +1120,36 @@ fn named_string_value<'v>(
     name: &str,
     fetch: StringFetchMode,
     page: u32,
-) -> Cow<'v, str> {
+) -> NamedText<'v> {
     if let Some(index) = &values.pages {
         return index
             .select_string(name, fetch, page)
             .and_then(|node| values.assigned(document, cascade, node.0 as usize, name))
-            .map_or(Cow::Borrowed(""), |value| {
-                Cow::Owned(value.as_ref().to_owned())
-            });
+            .map_or(NamedText::Borrowed(""), NamedText::Shared);
     }
-    Cow::Borrowed(
+    NamedText::Borrowed(
         values
             .table(document, cascade)
             .strings
             .get(name)
             .map_or("", String::as_str),
     )
+}
+
+/// A named string value, borrowed from the document-wide table or shared
+/// with the page-indexed cache.
+enum NamedText<'v> {
+    Borrowed(&'v str),
+    Shared(Arc<str>),
+}
+
+impl NamedText<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
 }
 
 /// How many characters per decimal digit a deferred page count placeholder
@@ -1197,10 +1213,11 @@ fn resolved_margin_content(
         text.len() < MAX_GENERATED_TEXT_BYTES
     };
     // The text keeps at most `MAX_GENERATED_TEXT_BYTES`: content lists can
-    // repeat `element()` and `string()` without limit.
+    // repeat `element()` and `string()` without limit. Once it is full the
+    // text items add nothing, while the images after them still count.
     let push = |text: &mut String, value: &str| push_capped(text, value, MAX_GENERATED_TEXT_BYTES);
     for component in components {
-        let room = match component {
+        let _: bool = match component {
             ContentComponent::Literal(value) => push(&mut text, value.as_str()),
             ContentComponent::Counter { name, style } => {
                 push_counter(&mut text, name.as_str(), style)
@@ -1222,14 +1239,15 @@ fn resolved_margin_content(
             ),
             ContentComponent::String { name, fetch } => push(
                 &mut text,
-                &named_string_value(
+                named_string_value(
                     document,
                     cascade,
                     values,
                     name.as_str(),
                     *fetch,
                     context.page_index,
-                ),
+                )
+                .as_str(),
             ),
             ContentComponent::Quote(keyword) => {
                 push(&mut text, quote_depth.apply(*keyword, quotes, quotes_auto))
@@ -1246,9 +1264,6 @@ fn resolved_margin_content(
             // their function spelling.
             _ => true,
         };
-        if !room {
-            break;
-        }
     }
     ResolvedContent {
         text,
