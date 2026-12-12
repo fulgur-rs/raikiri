@@ -601,10 +601,11 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             }
             // A shape that takes a pattern from an element above it in the
             // walk is one more copy of the pattern: `usvg` converts the paint
-            // of every shape.
-            let sets = |property: Property| {
-                own_paint.iter().any(|&(own, _)| own == property) || declares(node, property)
-            };
+            // of every shape. A paint the shape sets itself stops that only
+            // when no style rule can turn it into `inherit`, and when no
+            // declaration of the shape is `inherit`.
+            let ruled = self.rules_set_paint;
+            let sets = |property: Property| !ruled && declares(node, property);
             let taken: Vec<_> = paint
                 .iter()
                 .filter(|&&(property, _)| !sets(property))

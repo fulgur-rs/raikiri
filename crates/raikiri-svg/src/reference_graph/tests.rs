@@ -1240,6 +1240,30 @@ fn a_pattern_that_shapes_inherit_from_a_group_is_copied_for_each() {
     }
     body.push_str("</defs><rect width='1' height='1' fill='url(#r29)'/>");
     assert_drawn(&svg("", &body));
+    // A style rule may turn the shape's own paint into `inherit`, and so may
+    // its own `style` over a pattern it sets in an attribute.
+    for (shape, sheet) in [
+        (
+            "<rect class='takes' width='1' height='1' fill='red'/>",
+            "<style>.takes { fill: inherit }</style>",
+        ),
+        (
+            "<rect width='1' height='1' fill='url(#r0)' style='fill: inherit'/>",
+            "",
+        ),
+    ] {
+        let mut body =
+            format!("{sheet}<defs><pattern id='r0'><rect width='1' height='1'/></pattern>");
+        for index in 1..30 {
+            body.push_str(&format!(
+                "<pattern id='r{index}'><g fill='url(#r{})'>{}</g></pattern>",
+                index - 1,
+                shape.repeat(4)
+            ));
+        }
+        body.push_str("</defs><rect width='1' height='1' fill='url(#r29)'/>");
+        assert_refused(&svg("", &body), "make too many copies");
+    }
 }
 
 #[test]
