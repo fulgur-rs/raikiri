@@ -12,7 +12,9 @@ use crate::generated_content::{QuoteDepth, author_style_name, element_counters, 
 use crate::layout::{PageMargins, page_margins_for_page};
 use crate::page_projection::text_runs::standalone_runs;
 use crate::paint_rules::OverflowClipGeometry;
-use crate::running::{element_string_value, string_set_text, string_set_value};
+use crate::running::{
+    MAX_GENERATED_TEXT_BYTES, element_string_value, push_capped, string_set_text, string_set_value,
+};
 use crate::{
     Document, PositionedGlyphRun, RunSource, StandaloneAlign, StandaloneImage, StandaloneStyle,
     StandaloneText, TextShadow,
@@ -978,6 +980,10 @@ fn margin_counter_value(
 pub struct MarginBoxNamedValues {
     table: std::sync::OnceLock<NamedValues>,
     pages: Option<Arc<crate::RunningIndex>>,
+    /// The values of the `string-set` assignments that the page index has
+    /// chosen so far, by element and name: every margin box of every page
+    /// that shows one would otherwise rebuild it.
+    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), Arc<str>>>,
 }
 
 #[derive(Debug, Default)]
@@ -998,7 +1004,30 @@ impl MarginBoxNamedValues {
         Self {
             table: std::sync::OnceLock::new(),
             pages: Some(index),
+            assigned: std::sync::Mutex::default(),
         }
+    }
+
+    /// The value element `idx` assigns to the named string `name`, built
+    /// once.
+    fn assigned(
+        &self,
+        document: &Document,
+        cascade: &CascadeResult,
+        idx: usize,
+        name: &str,
+    ) -> Option<Arc<str>> {
+        let key = (idx, SmolStr::new(name));
+        let mut assigned = self
+            .assigned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(value) = assigned.get(&key) {
+            return Some(Arc::clone(value));
+        }
+        let value: Arc<str> = string_set_text(document, cascade, idx, name)?.into();
+        assigned.insert(key, Arc::clone(&value));
+        Some(value)
     }
 
     fn table(&self, document: &Document, cascade: &CascadeResult) -> &NamedValues {
@@ -1093,8 +1122,10 @@ fn named_string_value<'v>(
     if let Some(index) = &values.pages {
         return index
             .select_string(name, fetch, page)
-            .and_then(|node| string_set_text(document, cascade, node.0 as usize, name))
-            .map_or(Cow::Borrowed(""), Cow::Owned);
+            .and_then(|node| values.assigned(document, cascade, node.0 as usize, name))
+            .map_or(Cow::Borrowed(""), |value| {
+                Cow::Owned(value.as_ref().to_owned())
+            });
     }
     Cow::Borrowed(
         values
@@ -1155,59 +1186,68 @@ fn resolved_margin_content(
                 formatted = decimal;
             }
         }
+        // A counter value is not cut: one that does not fit ends the text.
+        if text.len() + formatted.len() > MAX_GENERATED_TEXT_BYTES {
+            return false;
+        }
         text.push_str(&formatted);
         if is_deferred {
             deferred.push((start..text.len(), style.clone()));
         }
+        text.len() < MAX_GENERATED_TEXT_BYTES
     };
+    // The text keeps at most `MAX_GENERATED_TEXT_BYTES`: content lists can
+    // repeat `element()` and `string()` without limit.
+    let push = |text: &mut String, value: &str| push_capped(text, value, MAX_GENERATED_TEXT_BYTES);
     for component in components {
-        match component {
-            ContentComponent::Literal(value) => text.push_str(value.as_str()),
+        let room = match component {
+            ContentComponent::Literal(value) => push(&mut text, value.as_str()),
             ContentComponent::Counter { name, style } => {
-                push_counter(&mut text, name.as_str(), style);
+                push_counter(&mut text, name.as_str(), style)
             }
             ContentComponent::Counters {
                 name,
                 separator,
                 style,
             } => {
-                push_counter(&mut text, name.as_str(), style);
                 // A page-margin context has one counter scope in this
                 // implementation.  The separator is retained for the
                 // single-value fallback; nested author scopes are future work.
                 let _ = separator;
+                push_counter(&mut text, name.as_str(), style)
             }
-            ContentComponent::Element { name, .. } => {
-                text.push_str(running_element_value(
-                    document,
-                    cascade,
-                    values,
-                    name.as_str(),
-                ));
-            }
-            ContentComponent::String { name, fetch } => {
-                text.push_str(&named_string_value(
+            ContentComponent::Element { name, .. } => push(
+                &mut text,
+                running_element_value(document, cascade, values, name.as_str()),
+            ),
+            ContentComponent::String { name, fetch } => push(
+                &mut text,
+                &named_string_value(
                     document,
                     cascade,
                     values,
                     name.as_str(),
                     *fetch,
                     context.page_index,
-                ));
-            }
+                ),
+            ),
             ContentComponent::Quote(keyword) => {
-                text.push_str(quote_depth.apply(*keyword, quotes, quotes_auto));
+                push(&mut text, quote_depth.apply(*keyword, quotes, quotes_auto))
             }
             // An image goes in the line of the text where it is listed.
             ContentComponent::Image { url, density }
                 if images.len() < crate::generated_content::MAX_GENERATED_IMAGES =>
             {
                 images.push((text.len(), url.clone(), *density));
+                true
             }
             // Attributes and target-dependent content need a document-wide
             // generated-content pass. They remain absent rather than leaking
             // their function spelling.
-            _ => {}
+            _ => true,
+        };
+        if !room {
+            break;
         }
     }
     ResolvedContent {

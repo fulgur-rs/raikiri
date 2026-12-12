@@ -613,14 +613,74 @@ pub fn layout_running_element(
 ///
 /// Does not include generated content (`::before`/`::after`) — that's
 /// `content(before)` / `content(after)`'s job.
+///
+/// The value keeps at most [`MAX_GENERATED_TEXT_BYTES`], and the walk stops
+/// once it is full.
 #[doc(hidden)]
 pub fn element_string_value(doc: &Document, idx: usize) -> String {
-    let mut raw = String::new();
-    collect_descendant_text(doc, idx, &mut raw);
-    raw.split(is_css_document_white_space)
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut value = String::new();
+    // Whether white space separates the text taken so far from the next
+    // character that is not white space.
+    let mut space = false;
+    let mut stack: Vec<usize> = vec![idx];
+    while let Some(idx) = stack.pop() {
+        let Some(node) = doc.get_node(idx) else {
+            continue;
+        };
+        if !node.is_in_document() {
+            continue;
+        }
+        if let NodeData::Text(t) = &node.data {
+            for character in t.text_content.as_str().chars() {
+                if is_css_document_white_space(character) {
+                    space = !value.is_empty();
+                    continue;
+                }
+                let separator = usize::from(space);
+                if value.len() + separator + character.len_utf8() > MAX_GENERATED_TEXT_BYTES {
+                    return value;
+                }
+                if space {
+                    value.push(' ');
+                    space = false;
+                }
+                value.push(character);
+            }
+        }
+        // Reverse-push children so that the stack pops them in document
+        // order; a stack rather than recursion keeps a deeply nested DOM
+        // from exhausting the call stack.
+        for &child in node.children.iter().rev() {
+            stack.push(child);
+        }
+    }
+    value
+}
+
+/// The most bytes of text that a named string, the text of a running
+/// element, the generated text of a page-margin box and a consumer text
+/// value keep. Content lists can repeat `content()`, `string()`,
+/// `element()` and `attr()` without limit, and each repeat would copy the
+/// whole referenced text again; the text beyond this is dropped. It is also
+/// the largest text whose shaping is memoized across margin boxes.
+#[doc(hidden)]
+pub const MAX_GENERATED_TEXT_BYTES: usize = 4096;
+
+/// Append `text` to `out` while `out` stays within `limit` bytes, cutting
+/// `text` at a character boundary. Returns whether `out` has room left.
+#[doc(hidden)]
+pub fn push_capped(out: &mut String, text: &str, limit: usize) -> bool {
+    let room = limit.saturating_sub(out.len());
+    if text.len() <= room {
+        out.push_str(text);
+        return out.len() < limit;
+    }
+    let mut end = room;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&text[..end]);
+    false
 }
 
 /// The text that the `string-set` value `components` of element `idx` gives a
@@ -637,10 +697,17 @@ pub(crate) fn string_set_value(
     registry: &CounterStyleRegistry,
 ) -> String {
     let mut value = String::new();
+    // Repeated `content()` items share one walk of the element.
+    let mut element_value = None;
     for component in components {
-        match component {
-            ContentComponent::Content { .. } => value.push_str(&element_string_value(doc, idx)),
-            _ => value.push_str(
+        let room = match component {
+            ContentComponent::Content { .. } => push_capped(
+                &mut value,
+                element_value.get_or_insert_with(|| element_string_value(doc, idx)),
+                MAX_GENERATED_TEXT_BYTES,
+            ),
+            _ => push_capped(
+                &mut value,
                 &content_components_to_text_with_quotes::<&str, _>(
                     doc,
                     idx,
@@ -651,7 +718,11 @@ pub(crate) fn string_set_value(
                     registry,
                 )
                 .unwrap_or_default(),
+                MAX_GENERATED_TEXT_BYTES,
             ),
+        };
+        if !room {
+            break;
         }
     }
     value
@@ -711,31 +782,6 @@ pub(crate) fn string_set_text(
 /// text, not collapsed or trimmed away.
 fn is_css_document_white_space(c: char) -> bool {
     matches!(c, '\u{0020}' | '\u{0009}' | '\u{000A}' | '\u{000D}')
-}
-
-/// DFS accumulator for [`element_string_value`] — appends every
-/// descendant [`NodeData::Text`] node's raw character data (pre-whitespace-
-/// collapse) to `out`, in document order.
-///
-/// Explicit-stack iterative DFS (reverse-push children so the `Vec` pops
-/// them in original, i.e. document, order) rather than recursion, so a
-/// deeply nested DOM cannot exhaust the call stack.
-fn collect_descendant_text(doc: &Document, root_idx: usize, out: &mut String) {
-    let mut stack: Vec<usize> = vec![root_idx];
-    while let Some(idx) = stack.pop() {
-        let Some(node) = doc.get_node(idx) else {
-            continue;
-        };
-        if !node.is_in_document() {
-            continue;
-        }
-        if let NodeData::Text(t) = &node.data {
-            out.push_str(t.text_content.as_str());
-        }
-        for &child in node.children.iter().rev() {
-            stack.push(child);
-        }
-    }
 }
 
 #[cfg(test)]

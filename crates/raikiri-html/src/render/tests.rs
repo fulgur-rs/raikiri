@@ -108,3 +108,29 @@ fn table_column_measurement_preserves_cancellation_limits_and_invalid_targets() 
         Err(RenderError::Layout(raikiri_traits::LayoutError::Aborted))
     ));
 }
+
+#[test]
+fn text_consumer_values_share_one_budget_per_run() {
+    let doc = crate::parse_html(
+        &b"<p>a</p><p>b</p><p>c</p>"[..],
+        &crate::ParseOptions::default(),
+    )
+    .expect("parse");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    text.budget = 7;
+    let components =
+        raikiri_style::property::parse_consumer_text_value("\"label\"").expect("value");
+    let dom = &doc.uncascaded.dom;
+    let values: Vec<_> = (0..dom.node_count())
+        .filter(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .map(|id| text.consumer_value(dom, id, &components))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            Some("label".to_owned()),
+            Some("la".to_owned()),
+            Some(String::new())
+        ]
+    );
+}

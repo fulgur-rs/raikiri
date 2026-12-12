@@ -196,3 +196,32 @@ fn a_named_string_joins_the_nested_values_of_a_counter() {
         ["1.1", "1.1"]
     );
 }
+
+#[test]
+fn repeated_named_strings_and_running_elements_stop_at_the_text_limit() {
+    // Each heading's text is far longer than the limit, and the margin
+    // boxes repeat it: every value and every box keeps at most the limit.
+    let long = "word ".repeat(2000);
+    let body = format!(
+        r#"<div style="position: running(header)">{long}</div><h2>{long}</h2><p>A</p>
+           <h2 style="break-before: page">{long}</h2><p>B</p>"#
+    );
+    let repeat = |item: &str| vec![item; 50].join(" ");
+    let result = lay_out(
+        &format!(
+            "@top-left {{ content: {} }} @top-right {{ content: {} }}",
+            repeat("string(title)"),
+            repeat("element(header)"),
+        ),
+        &body,
+    );
+    let limit = raikiri_dom::MAX_GENERATED_TEXT_BYTES;
+    let expected = &long.trim_end()[..limit - 1];
+    for text in top_left(&result) {
+        assert!(text.len() <= limit, "{}", text.len());
+        assert!(text.starts_with(expected), "{text:.40}");
+    }
+    for text in slot_texts(&result, PageMarginBoxSlot::TopRight) {
+        assert!(text.len() <= limit, "{}", text.len());
+    }
+}

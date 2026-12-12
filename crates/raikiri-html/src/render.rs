@@ -363,7 +363,15 @@ struct ConsumerTextContext<'a> {
     cascade: &'a raikiri_style::CascadeResult,
     counters: Option<Option<std::sync::Arc<raikiri_dom::CompactCounterSnapshots>>>,
     strings: std::collections::HashMap<smol_str::SmolStr, String>,
+    /// Bytes the consumer text values of the rest of the run may still take.
+    /// Every value is kept until the events are delivered.
+    budget: usize,
 }
+
+/// The most bytes that all the consumer text values of one run take
+/// together; each value also keeps at most
+/// [`raikiri_dom::MAX_GENERATED_TEXT_BYTES`]. Values past it are empty.
+const MAX_CONSUMER_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 impl<'a> ConsumerTextContext<'a> {
     fn new(cascade: &'a raikiri_style::CascadeResult) -> Self {
@@ -371,7 +379,22 @@ impl<'a> ConsumerTextContext<'a> {
             cascade,
             counters: None,
             strings: std::collections::HashMap::new(),
+            budget: MAX_CONSUMER_TEXT_BYTES,
         }
+    }
+
+    /// The text of the consumer property value `components` at `node_id`,
+    /// charged to the run's budget.
+    fn consumer_value(
+        &mut self,
+        document: &raikiri_dom::Document,
+        node_id: usize,
+        components: &[raikiri_style::property::ContentComponent],
+    ) -> Option<String> {
+        let limit = self.budget.min(raikiri_dom::MAX_GENERATED_TEXT_BYTES);
+        let value = self.resolve(document, node_id, components, false, limit)?;
+        self.budget -= value.len();
+        Some(value)
     }
 
     /// The counters at `node_id`, or `None` when the snapshots would exceed
@@ -394,7 +417,13 @@ impl<'a> ConsumerTextContext<'a> {
         };
         let assignments = computed.string_set.clone();
         for (name, components) in assignments.iter() {
-            if let Some(value) = self.resolve(document, node_id, components, true) {
+            if let Some(value) = self.resolve(
+                document,
+                node_id,
+                components,
+                true,
+                raikiri_dom::MAX_GENERATED_TEXT_BYTES,
+            ) {
                 self.strings.insert(name.clone(), value);
             }
         }
@@ -403,12 +432,15 @@ impl<'a> ConsumerTextContext<'a> {
     /// The text of `components` at `node_id`, or `None` when a component has
     /// no text approximation here. `string_set` selects the named-string
     /// pipeline's element text, which collapses only CSS document white space.
+    /// The text keeps at most `limit` bytes: a content list can repeat its
+    /// items without limit.
     fn resolve(
         &mut self,
         document: &raikiri_dom::Document,
         node_id: usize,
         components: &[raikiri_style::property::ContentComponent],
         string_set: bool,
+        limit: usize,
     ) -> Option<String> {
         use raikiri_dom::generated_content::{format_counter_component, format_counters_component};
         use raikiri_style::property::{ContentComponent, ContentTextKeyword};
@@ -423,31 +455,47 @@ impl<'a> ConsumerTextContext<'a> {
             })
         };
         let mut output = String::new();
+        // Repeated `content(text)` items share one walk of the element.
+        let mut element_text = None;
+        let push =
+            |output: &mut String, value: &str| raikiri_dom::push_capped(output, value, limit);
         for component in components {
+            if output.len() >= limit {
+                break;
+            }
             match component {
-                ContentComponent::Literal(value) => output.push_str(value),
+                ContentComponent::Literal(value) => {
+                    push(&mut output, value);
+                }
                 ContentComponent::Attr { name } => {
-                    output.push_str(attribute(name).unwrap_or_default());
+                    push(&mut output, attribute(name).unwrap_or_default());
                 }
                 ContentComponent::AttrFallback { name, fallback } => {
                     if let Some(value) = attribute(name) {
-                        output.push_str(value);
+                        push(&mut output, value);
                     } else if let Some(fallback) = fallback {
-                        output.push_str(fallback);
+                        push(&mut output, fallback);
                     }
                 }
                 ContentComponent::Content {
                     keyword: ContentTextKeyword::Text,
-                } if string_set => {
-                    output.push_str(&raikiri_dom::element_string_value(document, node_id));
+                } => {
+                    let value = element_text.get_or_insert_with(|| {
+                        if string_set {
+                            raikiri_dom::element_string_value(document, node_id)
+                        } else {
+                            element_text_value(document, node_id)
+                        }
+                    });
+                    push(&mut output, value);
                 }
-                ContentComponent::Content {
-                    keyword: ContentTextKeyword::Text,
-                } => output.push_str(&element_text_value(document, node_id)),
                 ContentComponent::Counter { name, style } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    output.push_str(&format_counter_component(&counters, name, style, registry));
+                    push(
+                        &mut output,
+                        &format_counter_component(&counters, name, style, registry),
+                    );
                 }
                 ContentComponent::Counters {
                     name,
@@ -456,13 +504,14 @@ impl<'a> ConsumerTextContext<'a> {
                 } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    output.push_str(&format_counters_component(
-                        &counters, name, separator, style, registry,
-                    ));
+                    push(
+                        &mut output,
+                        &format_counters_component(&counters, name, separator, style, registry),
+                    );
                 }
                 ContentComponent::String { name, .. } => {
                     if let Some(value) = self.strings.get(name) {
-                        output.push_str(value);
+                        push(&mut output, value);
                     }
                 }
                 _ => return None,
@@ -486,7 +535,7 @@ fn consumer_property_value(
         ConsumerPropertyGrammar::IntegerOrNone => parse_consumer_integer_or_none(raw),
         ConsumerPropertyGrammar::Text => {
             let components = raikiri_style::property::parse_consumer_text_value(raw)?;
-            text.resolve(document, node_id, &components, false)
+            text.consumer_value(document, node_id, &components)
                 .map(ConsumerPropertyValue::Text)
         }
         ConsumerPropertyGrammar::Keyword(keywords) => parse_consumer_keyword(raw, keywords),

@@ -76,8 +76,7 @@ fn element_string_value_content_text_concatenates_across_descendant_elements() {
 
 #[test]
 fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves_order() {
-    // collect_descendant_text (element_string_value's DFS
-    // accumulator) must be iterative, not recursive, so a deeply
+    // element_string_value's DFS must be iterative, not recursive, so a deeply
     // nested DOM cannot exhaust the call stack — same deep-DOM
     // regression shape as
     // crate::layout::find_body_iterative_no_stack_overflow_on_deep_dom
@@ -98,18 +97,26 @@ fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves
     // back out in original order) rather than, say, descending into
     // the nested child before visiting that level's own text — a
     // single-child chain wouldn't exercise that ordering at all.
+    //
+    // Only the deepest levels hold words, so that the value stays under
+    // the text limit and the walk has to reach the bottom of the chain.
     let mut doc = Document::new();
     let mut parent = doc.append_element(Some(0), "h1", None::<&str>);
     let root = parent;
     let depth = 200_000;
+    let worded = depth - 100;
     for i in 0..depth {
-        doc.append_text(parent, format!("t{i} "));
+        if i < worded {
+            doc.append_text(parent, " ");
+        } else {
+            doc.append_text(parent, format!("t{i} "));
+        }
         parent = doc.append_element(Some(parent), "span", None::<&str>);
     }
-    // Built independently of collect_descendant_text's own
+    // Built independently of element_string_value's own
     // whitespace-collapse pipeline, so this isn't just checking the
     // implementation against itself.
-    let expected = (0..depth)
+    let expected = (worded..depth)
         .map(|i| format!("t{i}"))
         .collect::<Vec<_>>()
         .join(" ");
@@ -120,7 +127,7 @@ fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves
 
 #[test]
 fn element_string_value_content_text_skips_template_descendants() {
-    // collect_descendant_text's `is_in_document()` check must skip a
+    // element_string_value's `is_in_document()` check must skip a
     // `<template>` element's detached contents fragment: the fragment is
     // unreachable from the Document root (the parser's shape), so the
     // walk never descends into it and the "hidden" text never leaks into
@@ -654,3 +661,53 @@ fn a_running_element_too_deep_to_lay_out_is_an_error() {
 }
 
 mod index_tests;
+
+#[test]
+fn element_string_value_stops_at_the_text_limit() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    for _ in 0..1000 {
+        doc.append_text(h1, " \u{e9}t\u{e9}  ");
+    }
+    let value = element_string_value(&doc, h1);
+    assert!(value.len() <= MAX_GENERATED_TEXT_BYTES);
+    assert!(value.len() > MAX_GENERATED_TEXT_BYTES - 8);
+    assert!(value.starts_with("\u{e9}t\u{e9} \u{e9}t\u{e9}"));
+    assert!(!value.ends_with(' '));
+}
+
+#[test]
+fn push_capped_cuts_at_a_character_boundary() {
+    let mut out = String::from("ab");
+    assert!(!push_capped(&mut out, "c\u{e9}d", 4));
+    assert_eq!(out, "abc");
+    assert!(!push_capped(&mut out, "x", 3));
+    assert_eq!(out, "abc");
+    let mut out = String::new();
+    assert!(push_capped(&mut out, "ab", 3));
+    assert!(!push_capped(&mut out, "c", 3));
+    assert_eq!(out, "abc");
+}
+
+#[test]
+fn string_set_values_with_repeated_items_stop_at_the_text_limit() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    doc.append_text(h1, &"x".repeat(3000));
+    let components = vec![
+        ContentComponent::Content {
+            keyword: raikiri_style::property::ContentTextKeyword::Text,
+        };
+        1000
+    ];
+    let registry = CounterStyleRegistry::default();
+    let value = string_set_value(
+        &doc,
+        h1,
+        &components,
+        &element_counters(None::<&crate::target::CompactCounterSnapshots>, h1),
+        &registry,
+    );
+    assert_eq!(value.len(), MAX_GENERATED_TEXT_BYTES);
+    assert!(value.chars().all(|c| c == 'x'));
+}
