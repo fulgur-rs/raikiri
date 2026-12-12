@@ -185,3 +185,26 @@ fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_who
         Some("ab".to_owned())
     );
 }
+
+#[test]
+fn text_the_element_walk_leaves_out_ends_a_consumer_value() {
+    let doc = crate::parse_html(
+        "<p>aaa\u{2014}</p>".as_bytes(),
+        &crate::ParseOptions::default(),
+    )
+    .expect("parse");
+    let dom = &doc.uncascaded.dom;
+    let p = (0..dom.node_count())
+        .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .expect("p");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    let parse =
+        |value: &str| raikiri_style::property::parse_consumer_text_value(value).expect("value");
+    // Four bytes are left: the walk keeps "aaa" and leaves the dash out, so
+    // the literal after it adds nothing.
+    text.budget = 4;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("content(text) \"1\"")),
+        Some("aaa".to_owned())
+    );
+}

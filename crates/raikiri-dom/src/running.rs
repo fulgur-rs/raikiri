@@ -618,6 +618,13 @@ pub fn layout_running_element(
 /// once it is full.
 #[doc(hidden)]
 pub fn element_string_value(doc: &Document, idx: usize) -> String {
+    element_string_text(doc, idx).0
+}
+
+/// The value of `element_string_value`, and whether the walk left text out
+/// because the value was full.
+#[doc(hidden)]
+pub fn element_string_text(doc: &Document, idx: usize) -> (String, bool) {
     let mut value = String::new();
     // Whether white space separates the text taken so far from the next
     // character that is not white space.
@@ -636,7 +643,7 @@ pub fn element_string_value(doc: &Document, idx: usize) -> String {
                 }
                 let separator = usize::from(space);
                 if value.len() + separator + character.len_utf8() > MAX_GENERATED_TEXT_BYTES {
-                    return value;
+                    return (value, true);
                 }
                 if space {
                     value.push(' ');
@@ -652,7 +659,7 @@ pub fn element_string_value(doc: &Document, idx: usize) -> String {
             stack.push(child);
         }
     }
-    value
+    (value, false)
 }
 
 /// The most bytes of text that a named string, the text of a running
@@ -698,11 +705,12 @@ pub(crate) fn string_set_value(
     let mut element_value = None;
     for component in components {
         let room = match component {
-            ContentComponent::Content { .. } => push_capped(
-                &mut value,
-                element_value.get_or_insert_with(|| element_string_value(doc, idx)),
-                MAX_GENERATED_TEXT_BYTES,
-            ),
+            ContentComponent::Content { .. } => {
+                let (text, cut) =
+                    element_value.get_or_insert_with(|| element_string_text(doc, idx));
+                // Text the walk left out ends the value, so it stays a prefix.
+                push_capped(&mut value, text, MAX_GENERATED_TEXT_BYTES) && !*cut
+            }
             _ => {
                 let text = content_components_to_text_with_quotes::<&str, _>(
                     doc,

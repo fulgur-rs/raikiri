@@ -312,8 +312,13 @@ fn parse_consumer_integer_or_none(raw: &str) -> Option<ConsumerPropertyValue> {
 }
 
 /// The text of `node_id` with ASCII white space collapsed, keeping at most
-/// `limit` bytes; the walk stops once the text is full.
-fn element_text_value(document: &raikiri_dom::Document, node_id: usize, limit: usize) -> String {
+/// `limit` bytes, and whether the walk left text out because the text was
+/// full.
+fn element_text_value(
+    document: &raikiri_dom::Document,
+    node_id: usize,
+    limit: usize,
+) -> (String, bool) {
     let mut pending = vec![node_id];
     let mut output = String::new();
     let mut pending_space = false;
@@ -335,7 +340,7 @@ fn element_text_value(document: &raikiri_dom::Document, node_id: usize, limit: u
                 }
                 let separator = usize::from(pending_space);
                 if output.len() + separator + character.len_utf8() > limit {
-                    return output;
+                    return (output, true);
                 }
                 if pending_space {
                     output.push(' ');
@@ -347,7 +352,7 @@ fn element_text_value(document: &raikiri_dom::Document, node_id: usize, limit: u
         }
         pending.extend(node.children.iter().rev().copied());
     }
-    output
+    (output, false)
 }
 
 /// Document-order state read by resolved-text consumer values.
@@ -493,14 +498,17 @@ impl<'a> ConsumerTextContext<'a> {
                 ContentComponent::Content {
                     keyword: ContentTextKeyword::Text,
                 } => {
-                    let value = element_text.get_or_insert_with(|| {
+                    let (value, cut) = element_text.get_or_insert_with(|| {
                         if string_set {
-                            raikiri_dom::element_string_value(document, node_id)
+                            raikiri_dom::element_string_text(document, node_id)
                         } else {
                             element_text_value(document, node_id, limit)
                         }
                     });
                     push(&mut output, &mut full, value);
+                    // Text the walk left out ends the value, so it stays a
+                    // prefix.
+                    full |= *cut;
                 }
                 ContentComponent::Counter { name, style } => {
                     let registry = &self.cascade.counter_styles;

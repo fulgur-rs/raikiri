@@ -732,3 +732,24 @@ fn a_counter_that_does_not_fit_ends_a_string_set_value_whole() {
     let value = string_set_value(&doc, h1, &components, &counters, &registry);
     assert_eq!(value, literal);
 }
+
+#[test]
+fn text_the_element_walk_leaves_out_ends_a_string_set_value() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    // The three-byte dash does not fit after the first bytes, so the walk
+    // leaves it out; the literal after `content()` must not fill the room.
+    let long = "x".repeat(MAX_GENERATED_TEXT_BYTES - 1);
+    doc.append_text(h1, format!("{long}\u{2014}"));
+    assert_eq!(element_string_text(&doc, h1), (long.clone(), true));
+    let components = vec![
+        ContentComponent::Content {
+            keyword: raikiri_style::property::ContentTextKeyword::Text,
+        },
+        ContentComponent::Literal("z".into()),
+    ];
+    let registry = CounterStyleRegistry::default();
+    let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
+    let value = string_set_value(&doc, h1, &components, &counters, &registry);
+    assert_eq!(value, long);
+}
