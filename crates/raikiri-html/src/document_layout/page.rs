@@ -680,7 +680,12 @@ impl<'a> Page<'a> {
     /// returned. [`InlineSvg`] says when the picture is a scene and when it is
     /// pixels. A picture is built once for roots with the same markup, style and
     /// viewport size, and shared by them and by the pages that show them, as
-    /// far as the cache has room for it.
+    /// far as the cache has room for it; an error is kept the same way. The
+    /// pixels of every picture of the [`super::DocumentLayout`], on its pages
+    /// and in its running elements, take their work from one budget. Once it
+    /// is spent, a root that asks for pixels is drawn as a scene, and one that
+    /// has no scene fails with
+    /// [`raikiri_svg::SvgDrawBudget::SharedWork`].
     /// Fixed boxes placed through other insets than `top` and `left` lengths
     /// are rejected, including when the fixed box is an ancestor. Their paint
     /// placement is not represented by the fragment projection yet.
@@ -706,11 +711,12 @@ impl<'a> Page<'a> {
                     rendering: prepared.rendering,
                     raster_scale: self.svg.raster_scale,
                     fonts: &fonts,
-                })?;
+                    work: self.svg_sources.shared().work(),
+                });
                 self.svg_sources.keep(key, &content);
                 content
             }
-        };
+        }?;
         Ok(Some(InlineSvg {
             content,
             viewport,
@@ -1255,7 +1261,7 @@ impl<'a> Page<'a> {
             source.cascade,
             node,
             super::running::used_width(content.width),
-            source.layouts.faces().clone(),
+            source.layouts.shared().clone(),
             source.svg,
         )?
         else {

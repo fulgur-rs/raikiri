@@ -3,13 +3,16 @@
 //! XML is charged once across root and picture ownership. The charge includes
 //! a three-word Arc/header/alignment allowance and actual Vec capacities, not
 //! allocator overhead or RSS. Font caches, transient builds and caller-owned
-//! images are separate. Only successful picture admission can evict pictures.
+//! images are separate. Only picture admission can evict pictures: the least
+//! recently used go first.
 
 use std::mem::size_of;
 use std::sync::Arc;
 
+use raikiri_svg::{SvgError, SvgSceneError};
+
 use super::{
-    ImageContent, InlineSvgCache, MAX_KEPT_RASTER_BYTES, MAX_KEPT_SCENE_BYTES,
+    Built, ImageContent, InlineSvgCache, MAX_KEPT_RASTER_BYTES, MAX_KEPT_SCENE_BYTES,
     MAX_KEPT_STORAGE_BYTES, MAX_PICTURES, MAX_PREPARED_ROOTS, PictureKey, PreparedSvg, SvgKey,
 };
 
@@ -41,10 +44,12 @@ enum Payload {
 }
 
 impl Payload {
-    fn of(content: &ImageContent) -> Self {
+    fn of(content: &Built) -> Self {
         match content {
-            ImageContent::Vector(scene) => Self::Scene(scene.estimated_heap_bytes()),
-            ImageContent::Raster(pixels) => Self::Raster(pixels.rgba.len()),
+            Ok(ImageContent::Vector(scene)) => Self::Scene(scene.estimated_heap_bytes()),
+            Ok(ImageContent::Raster(pixels)) => Self::Raster(pixels.rgba.len()),
+            // A build that failed holds no picture, only its error.
+            Err(_) => Self::Scene(0),
         }
     }
 }
@@ -52,7 +57,7 @@ impl Payload {
 #[derive(Debug)]
 struct KeptPicture {
     key: PictureKey,
-    content: ImageContent,
+    content: Built,
     payload: Payload,
 }
 
@@ -131,31 +136,42 @@ impl Storage {
             .position(|value| value.key.fingerprint == key.fingerprint && value.key == *key)
     }
 
-    pub(super) fn picture(&self, key: &PictureKey) -> Option<ImageContent> {
-        self.picture_index(key)
-            .map(|index| self.pictures[index].content.clone())
+    /// The picture kept for `key`, which becomes the most recently used.
+    pub(super) fn picture(&mut self, key: &PictureKey) -> Option<Built> {
+        let index = self.picture_index(key)?;
+        let kept = self.pictures.remove(index);
+        let content = kept.content.clone();
+        self.pictures.push(kept);
+        Some(content)
     }
 
-    pub(super) fn keep(&mut self, mut key: PictureKey, content: &ImageContent) {
-        if self.picture_index(&key).is_some() || self.limits.pictures == 0 {
+    pub(super) fn keep(&mut self, mut key: PictureKey, content: &Built) {
+        // Memory that could not be had may be there next time.
+        let transient = matches!(content, Err(SvgSceneError::Svg(SvgError::AllocationFailed)));
+        if transient || self.picture_index(&key).is_some() || self.limits.pictures == 0 {
             return;
         }
         key.source = self.canonical(&key.source, key.source_hash);
-        let payload = Payload::of(content);
-        let fits_payload = match payload {
-            Payload::Scene(bytes) => self
-                .scene_bytes
-                .checked_add(bytes)
-                .is_some_and(|sum| sum <= self.limits.scenes),
-            Payload::Raster(bytes) => self
-                .raster_bytes
-                .checked_add(bytes)
-                .is_some_and(|sum| sum <= self.limits.rasters),
-        };
-        // Preserve the existing payload-admission policy. Rejecting a single
-        // oversized source or payload cannot evict useful cached pictures.
-        if !fits_payload || !self.source_fits_alone(&key.source) {
+        if content.is_err() {
+            self.keep_failure(key, content);
             return;
+        }
+        let payload = Payload::of(content);
+        // A single oversized source or payload is refused without evicting
+        // the pictures kept so far.
+        if !self.payload_fits_alone(payload) || !self.source_fits_alone(&key.source) {
+            return;
+        }
+        // Pictures used longer ago make room for the new one, so a picture
+        // asked for again and again stays kept.
+        while !self.payload_fits(payload) {
+            let index = self
+                .pictures
+                .iter()
+                .position(|kept| same_kind(kept.payload, payload))
+                .expect("a payload that fits alone fits once its kind is evicted");
+            let old = self.pictures.remove(index);
+            self.uncharge(old.payload);
         }
         while self.pictures.len() >= self.limits.pictures {
             let old = self.pictures.remove(0);
@@ -178,6 +194,49 @@ impl Storage {
             content: content.clone(),
             payload,
         });
+    }
+
+    /// Keeps a failed build in a free slot, or in the slot of the failure
+    /// kept longest, when its source fits beside what is kept. A failure
+    /// never makes a picture be drawn again.
+    fn keep_failure(&mut self, key: PictureKey, content: &Built) {
+        let room = self.pictures.len() < self.limits.pictures || self.evict_failure();
+        if !room || self.storage_with(Some(&key.source), true) > self.limits.storage {
+            return;
+        }
+        self.pictures.push(KeptPicture {
+            key,
+            content: content.clone(),
+            payload: Payload::of(content),
+        });
+    }
+
+    /// Drops the failure kept longest, if there is one.
+    fn evict_failure(&mut self) -> bool {
+        let failure = self.pictures.iter().position(|kept| kept.content.is_err());
+        failure.map(|index| self.pictures.remove(index)).is_some()
+    }
+
+    /// Whether `payload` fits its budget with nothing else of its kind kept.
+    fn payload_fits_alone(&self, payload: Payload) -> bool {
+        match payload {
+            Payload::Scene(bytes) => bytes <= self.limits.scenes,
+            Payload::Raster(bytes) => bytes <= self.limits.rasters,
+        }
+    }
+
+    /// Whether `payload` fits its budget beside what is kept.
+    fn payload_fits(&self, payload: Payload) -> bool {
+        match payload {
+            Payload::Scene(bytes) => self
+                .scene_bytes
+                .checked_add(bytes)
+                .is_some_and(|sum| sum <= self.limits.scenes),
+            Payload::Raster(bytes) => self
+                .raster_bytes
+                .checked_add(bytes)
+                .is_some_and(|sum| sum <= self.limits.rasters),
+        }
     }
 
     fn uncharge(&mut self, payload: Payload) {
@@ -276,6 +335,11 @@ impl Storage {
     pub(super) fn limits_mut(&mut self) -> &mut Limits {
         &mut self.limits
     }
+}
+
+/// Whether `a` and `b` are charged to the same payload budget.
+fn same_kind(a: Payload, b: Payload) -> bool {
+    std::mem::discriminant(&a) == std::mem::discriminant(&b)
 }
 
 fn source_id(source: &Arc<str>) -> usize {

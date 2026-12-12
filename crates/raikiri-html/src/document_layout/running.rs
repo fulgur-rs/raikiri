@@ -8,14 +8,13 @@
 //! painter draws it with the code it already has.
 
 use std::cell::{Cell, OnceCell};
-use std::sync::Arc;
 
 use raikiri_dom::{Document, RunningElementPage, RunningIndex};
 use raikiri_style::CascadeResult;
 use raikiri_traits::{LimitKind, NodeId, RenderError};
 
 use super::Page;
-use crate::svg_fonts::FaceCache;
+use super::inline_svg::SharedSvg;
 use crate::svg_rendering::SvgSettings;
 
 /// Running-element layouts already made, kept as long as the document layout
@@ -27,7 +26,7 @@ use crate::svg_rendering::SvgSettings;
 pub(crate) struct LayoutCache {
     /// A boxed slice keeps the document layout enum small.
     chains: Box<[(NodeId, OnceCell<Box<CachedLayout>>)]>,
-    faces: Arc<FaceCache>,
+    shared: SharedSvg,
     budget: Box<EntryBudget>,
 }
 
@@ -56,7 +55,7 @@ struct CachedLayout {
 }
 
 impl LayoutCache {
-    pub(crate) fn new(index: &RunningIndex, faces: Arc<FaceCache>, limit: usize) -> Self {
+    pub(crate) fn new(index: &RunningIndex, shared: SharedSvg, limit: usize) -> Self {
         let mut nodes: Vec<NodeId> = index.nodes().collect();
         nodes.sort_unstable_by_key(|node| node.0);
         Self {
@@ -64,7 +63,7 @@ impl LayoutCache {
                 .into_iter()
                 .map(|node| (node, OnceCell::new()))
                 .collect(),
-            faces,
+            shared,
             budget: Box::new(EntryBudget {
                 limit,
                 reserved: Cell::new(0),
@@ -72,9 +71,9 @@ impl LayoutCache {
         }
     }
 
-    /// The faces handed out to the SVG text of the document's layouts.
-    pub(crate) fn faces(&self) -> &Arc<FaceCache> {
-        &self.faces
+    /// The faces and the raster work the SVG pictures of the document share.
+    pub(crate) fn shared(&self) -> &SharedSvg {
+        &self.shared
     }
 
     /// Return an exact hit or its vacant slot, in at most 33 comparisons.
@@ -210,7 +209,7 @@ impl<'a> RunningSource<'a> {
                 self.cascade,
                 node,
                 width,
-                self.layouts.faces().clone(),
+                self.layouts.shared().clone(),
                 self.svg,
             )
         })
@@ -313,14 +312,14 @@ pub(crate) fn layout_running_element(
     cascade: &CascadeResult,
     node: NodeId,
     width: f32,
-    faces: Arc<FaceCache>,
+    shared: SharedSvg,
     svg: SvgSettings,
 ) -> Result<Option<RunningElementLayout>, RenderError> {
     let laid_out = raikiri_dom::layout_running_element(source, cascade, node, width)?;
     Ok(laid_out.map(|laid_out| RunningElementLayout {
         node,
         laid_out,
-        svg_sources: super::inline_svg::InlineSvgCache::new(faces),
+        svg_sources: super::inline_svg::InlineSvgCache::new(shared),
         svg,
         margin_values: raikiri_dom::MarginBoxNamedValues::new(),
     }))

@@ -267,13 +267,14 @@ pub(crate) fn layout_resumed<'r>(
     let rendered = navigation::build_rendered(&out);
     let anchors = navigation::build_anchors(DomView::new(&out.document), &out);
     let running = build_running_index(&out);
-    // One set of SVG text faces for the whole layout: its continuations and
-    // running elements hand out the faces of the pages around them.
-    let svg_faces = std::sync::Arc::<crate::svg_fonts::FaceCache>::default();
+    // One set of SVG text faces and one raster work budget for the whole
+    // layout: its continuations and running elements share those of the
+    // pages around them.
+    let svg_shared = inline_svg::SharedSvg::default();
     let running_layouts =
-        running::LayoutCache::new(&running, svg_faces.clone(), max_running_layout_entries);
+        running::LayoutCache::new(&running, svg_shared.clone(), max_running_layout_entries);
     let caches = (0..=out.continuations.len())
-        .map(|_| DocumentCaches::new(svg_faces.clone(), running.clone()))
+        .map(|_| DocumentCaches::new(svg_shared.clone(), running.clone()))
         .collect();
     if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
         return Ok(Some(LayoutStatus::Aborted)); // cov:ignore: needs the abort signal to fire while the running elements are indexed
@@ -331,14 +332,14 @@ struct DocumentCaches {
 }
 
 impl DocumentCaches {
-    /// Empty caches whose SVG text takes its faces from `svg_faces` and whose
-    /// named strings follow the pages of `running`.
+    /// Empty caches whose SVG pictures take their faces and raster work from
+    /// `svg_shared` and whose named strings follow the pages of `running`.
     fn new(
-        svg_faces: std::sync::Arc<crate::svg_fonts::FaceCache>,
+        svg_shared: inline_svg::SharedSvg,
         running: std::sync::Arc<raikiri_dom::RunningIndex>,
     ) -> Self {
         Self {
-            svg_sources: inline_svg::InlineSvgCache::new(svg_faces),
+            svg_sources: inline_svg::InlineSvgCache::new(svg_shared),
             margin_values: raikiri_dom::MarginBoxNamedValues::with_page_index(running),
         }
     }

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn only_running_elements_are_laid_out() {
-    let cache = LayoutCache::new(&RunningIndex::default(), Arc::default(), 128);
+    let cache = LayoutCache::new(&RunningIndex::default(), Default::default(), 128);
     let none = cache.get_or_try_make(NodeId(2), 10.0, || -> Result<_, RenderError> {
         unreachable!("only running elements are laid out")
     });
@@ -78,7 +78,7 @@ fn make(
         source.cascade,
         node,
         width,
-        source.layouts.faces().clone(),
+        source.layouts.shared().clone(),
         source.svg,
     )
 }

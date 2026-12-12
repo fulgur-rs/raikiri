@@ -686,7 +686,7 @@ fn the_faces_of_svg_text_belong_to_the_whole_layout() {
         .unwrap(),
     );
     assert!(layout.caches.len() >= 2, "a continuation was laid out");
-    let faces = layout.running_layouts.faces();
+    let faces = layout.running_layouts.shared().faces();
     for caches in &layout.caches {
         assert!(std::sync::Arc::ptr_eq(caches.svg_sources.faces(), faces));
     }
@@ -709,6 +709,64 @@ fn the_faces_of_svg_text_belong_to_the_whole_layout() {
         owned.layout.svg_sources.faces(),
         faces
     ));
+}
+
+#[test]
+fn the_svg_rasters_of_a_layout_draw_from_one_budget() {
+    let document = dom(
+        "<style>@page {size:200px 100px;margin:30px 10px;@top-left{content:element(hdr)}} body {margin:0} .hdr {position:running(hdr)} p {break-after:page}</style><div class='hdr'><svg width='20' height='10'><mask id='m'><rect width='10' height='10' fill='white'/></mask><rect width='20' height='10' fill='red' mask='url(#m)'/></svg></div><p>a</p><p>b</p><p>c</p>",
+    );
+    let layout = completed(
+        layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap(),
+    );
+    let shared = layout.running_layouts.shared();
+    for caches in &layout.caches {
+        assert!(std::ptr::eq(
+            caches.svg_sources.shared().work(),
+            shared.work()
+        ));
+    }
+    let left = || shared.work().left();
+    let draw = |layout: &RunningElementLayout| {
+        let element = layout.page();
+        let fragment = element
+            .fragments()
+            .find(|f| element.dom().local_name(f.node()) == Some("svg"))
+            .unwrap();
+        let svg = element.inline_svg(&fragment).unwrap().unwrap();
+        assert!(matches!(svg.content, ImageContent::Raster(_)));
+    };
+    let before = left();
+    let mut spent = None;
+    assert!(layout.pages().count() >= 3);
+    for page in layout.pages() {
+        let margin_box = page.margin_boxes().into_iter().next().unwrap();
+        let placed = page
+            .margin_box_running_element(&margin_box)
+            .unwrap()
+            .unwrap();
+        draw(placed.layout);
+        // The picture is drawn once and kept for the other pages.
+        let after = left();
+        assert!(after < before);
+        assert_eq!(*spent.get_or_insert(after), after);
+    }
+    // A layout made apart from the document layout keeps a cache of its own,
+    // but its pictures take their work from the same budget.
+    let page = layout.pages().next().unwrap();
+    let margin_box = page.margin_boxes().into_iter().next().unwrap();
+    let owned = page
+        .owned_margin_box_running_element(&margin_box)
+        .unwrap()
+        .unwrap();
+    draw(&owned.layout);
+    assert!(left() < spent.unwrap());
 }
 
 #[test]
@@ -846,6 +904,30 @@ fn inline_svg_is_a_scene_unless_the_root_asks_for_pixels() {
                 svg_picture(page).unwrap().unwrap().content,
                 ImageContent::Raster(_)
             ));
+        },
+    );
+}
+
+#[test]
+fn inline_svg_reports_a_picture_that_cannot_be_drawn_each_time_it_is_asked_for() {
+    // Forty filter results of a viewport drawn a hundred times over ask for
+    // more pixels than a filter may hold.
+    let html = format!(
+        "{SVG_PAGE}<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><filter id='f'>{}</filter><rect width='40' height='20' filter='url(#f)'/></svg>",
+        "<feOffset dx='1'/>".repeat(40)
+    );
+    with_first_page(
+        &html,
+        LayoutOptions::new().svg_raster_scale(100.0),
+        |page| {
+            for _ in 0..2 {
+                assert!(matches!(
+                    svg_picture(page),
+                    Err(raikiri_svg::SvgSceneError::Svg(
+                        raikiri_svg::SvgError::FilterLimitExceeded { .. }
+                    ))
+                ));
+            }
         },
     );
 }

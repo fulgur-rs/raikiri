@@ -37,18 +37,20 @@ const LAYER_OFFSET_CANVASES: f64 = 3.0;
 const ROUNDING_SLACK: f64 = 4.0;
 
 /// Fails when the filters of `tree` drawn with `transform` on a canvas of
-/// `canvas` pixels would ask for more than their budgets.
+/// `canvas` pixels would ask for more than their budgets, and otherwise
+/// returns the work they ask for, in pixel operations.
 pub(crate) fn check(
     tree: &usvg::Tree,
     transform: usvg::Transform,
     canvas: (u32, u32),
-) -> Result<(), SvgError> {
-    Meter {
+) -> Result<u64, SvgError> {
+    let mut meter = Meter {
         canvas: (f64::from(canvas.0), f64::from(canvas.1)),
         work: 0.0,
         layers: 0,
-    }
-    .group(tree.root(), transform)
+    };
+    meter.group(tree.root(), transform)?;
+    Ok(meter.work as u64)
 }
 
 /// The layer resvg draws a group with filters on.

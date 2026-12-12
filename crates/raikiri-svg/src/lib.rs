@@ -174,6 +174,8 @@ struct RasterRequest<'a> {
     device_scale: f32,
     max_output_bytes: Option<u64>,
     css_pixel_scale: bool,
+    /// The work this picture draws from together with others, if any.
+    shared_work: Option<&'a SvgWorkBudget>,
 }
 
 /// The sources a vector scene draws on beyond the document: the fonts of its
@@ -239,6 +241,9 @@ pub enum SvgDrawBudget {
     /// Bytes of the layers, clip and mask buffers and pattern tiles that are
     /// alive at once.
     HeldBytes,
+    /// Pixel operations left in the `SvgWorkBudget` the picture shares
+    /// with others.
+    SharedWork,
 }
 
 impl SvgDrawBudget {
@@ -246,7 +251,57 @@ impl SvgDrawBudget {
         match self {
             Self::Work => "pixel operations",
             Self::HeldBytes => "bytes held at once",
+            Self::SharedWork => "pixel operations of the shared budget",
         }
+    }
+}
+
+/// Pixel operations that several pictures draw from together.
+///
+/// Each picture is held to budgets of its own, but nothing in one picture
+/// bounds how many pictures a caller draws. A caller that draws the pictures
+/// of one untrusted document, or draws the same picture again because it
+/// could not keep it, shares one of these among them: each raster drawn
+/// through `SvgDocument::rasterize_sharing_work` takes the work its checks
+/// count for it before anything is drawn, and a picture that asks for more
+/// than is left is refused and spends what is left, so the pictures after it
+/// are refused before they are parsed into a tree.
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct SvgWorkBudget {
+    left: std::sync::atomic::AtomicU64,
+}
+
+impl SvgWorkBudget {
+    /// A budget of `work` pixel operations.
+    pub const fn new(work: u64) -> Self {
+        Self {
+            left: std::sync::atomic::AtomicU64::new(work),
+        }
+    }
+
+    /// The pixel operations not spent yet.
+    pub fn left(&self) -> u64 {
+        self.left.load(Ordering::Relaxed)
+    }
+
+    /// Takes `work` pixel operations from the budget, or, when fewer are
+    /// left, takes what is left and fails.
+    pub fn spend(&self, work: u64) -> Result<(), SvgError> {
+        let before = self
+            .left
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                Some(left.saturating_sub(work))
+            })
+            .unwrap_or_else(|left| left);
+        if work > before {
+            return Err(SvgError::DrawLimitExceeded {
+                budget: SvgDrawBudget::SharedWork,
+                requested: work,
+                limit: before,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -263,7 +318,7 @@ impl SvgFilterBudget {
 }
 
 /// SVG parsing, viewport, or allocation failure.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum SvgError {
     /// The source is not a supported SVG document.
@@ -820,6 +875,7 @@ impl SvgDocument {
             device_scale: 1.0,
             max_output_bytes,
             css_pixel_scale: false,
+            shared_work: None,
         })
     }
 
@@ -842,6 +898,7 @@ impl SvgDocument {
             device_scale: 1.0,
             max_output_bytes,
             css_pixel_scale: true,
+            shared_work: None,
         })
     }
 
@@ -869,6 +926,7 @@ impl SvgDocument {
             device_scale: 1.0,
             max_output_bytes,
             css_pixel_scale: true,
+            shared_work: None,
         })
     }
 
@@ -905,6 +963,34 @@ impl SvgDocument {
             device_scale,
             max_output_bytes,
             css_pixel_scale: true,
+            shared_work: None,
+        })
+    }
+
+    /// Rasterizes the SVG like [`Self::rasterize_with_fonts`], taking the
+    /// work its checks count for it from `work` before it is drawn.
+    ///
+    /// The picture is refused with [`SvgDrawBudget::SharedWork`] when it asks
+    /// for more than `work` has left, and at once, before its tree is
+    /// prepared, when `work` has nothing left.
+    pub fn rasterize_sharing_work(
+        &self,
+        viewport: SvgViewport,
+        root_style: SvgRootStyle,
+        fonts: Option<&dyn SvgFontSource>,
+        device_scale: f32,
+        max_output_bytes: Option<u64>,
+        work: &SvgWorkBudget,
+    ) -> Result<DecodedImage, SvgError> {
+        self.rasterize_inner(RasterRequest {
+            viewport,
+            root_style,
+            source_style: None,
+            fonts,
+            device_scale,
+            max_output_bytes,
+            css_pixel_scale: true,
+            shared_work: Some(work),
         })
     }
 
@@ -917,6 +1003,7 @@ impl SvgDocument {
             device_scale,
             max_output_bytes,
             css_pixel_scale,
+            shared_work,
         } = request;
         if !root_style.opacity.is_finite() || !(0.0..=1.0).contains(&root_style.opacity) {
             return Err(SvgError::InvalidOpacity);
@@ -927,7 +1014,6 @@ impl SvgDocument {
         if !device_scale.is_finite() || device_scale <= 0.0 {
             return Err(SvgError::InvalidViewport);
         }
-
         let (width, height, byte_len) = checked_output_size(
             SvgViewport {
                 width: viewport.width * device_scale,
@@ -949,6 +1035,12 @@ impl SvgDocument {
         let prepared = source_style
             .map(|style| self.prepare_source(viewport, root_style, style, false))
             .transpose()?;
+        // A spent budget refuses a picture that would draw something before
+        // its output is allocated and its tree prepared.
+        if let Some(work) = shared_work.filter(|work| root_style.opacity > 0.0 && work.left() == 0)
+        {
+            work.spend(1)?;
+        }
         let mut pixels = allocate_transparent_pixels(byte_len)?;
 
         if root_style.opacity > 0.0 {
@@ -956,14 +1048,17 @@ impl SvgDocument {
                 viewport,
                 root_style,
                 prepared,
-                fonts,
+                (fonts, shared_work),
                 (width, height, device_scale),
                 &mut pixels,
             );
             // A root that is not visible keeps the blank raster it always
-            // had when its descendants cannot be drawn.
+            // had when its descendants cannot be drawn, but not when the
+            // budget it shares is spent: that refusal is the caller's to see.
             match drawn {
-                Err(_) if !root_style.visible => pixels = allocate_transparent_pixels(byte_len)?,
+                Err(error) if !root_style.visible && !spends_shared_work(&error) => {
+                    pixels = allocate_transparent_pixels(byte_len)?;
+                }
                 other => other?,
             }
         }
@@ -982,7 +1077,7 @@ impl SvgDocument {
         viewport: SvgViewport,
         root_style: SvgRootStyle,
         prepared: Option<String>,
-        fonts: Option<&dyn SvgFontSource>,
+        (fonts, shared_work): (Option<&dyn SvgFontSource>, Option<&SvgWorkBudget>),
         (width, height, device_scale): (u32, u32, f32),
         pixels: &mut Vec<u8>,
     ) -> Result<(), SvgError> {
@@ -1008,10 +1103,13 @@ impl SvgDocument {
                 width: viewport.width * device_scale,
                 height: viewport.height * device_scale,
             },
-            raster_opacity,
-            root_style
-                .neutralize_root_opacity
-                .then_some(root_style.opacity),
+            (
+                raster_opacity,
+                root_style
+                    .neutralize_root_opacity
+                    .then_some(root_style.opacity),
+            ),
+            shared_work,
             pixels,
         )
     }
@@ -5620,13 +5718,24 @@ fn allocate_transparent_pixels(byte_len: usize) -> Result<Vec<u8>, SvgError> {
 
 /// Draws `tree` stretched to `viewport`, in device pixels, on a `width` by
 /// `height` pixmap.
+/// Whether `error` refuses a picture because the budget it shares is spent.
+fn spends_shared_work(error: &SvgError) -> bool {
+    matches!(
+        error,
+        SvgError::DrawLimitExceeded {
+            budget: SvgDrawBudget::SharedWork,
+            ..
+        }
+    )
+}
+
 fn render_tree(
     tree: &usvg::Tree,
     width: u32,
     height: u32,
     viewport: SvgViewport,
-    opacity: f32,
-    neutralized_root_opacity: Option<f32>,
+    (opacity, neutralized_root_opacity): (f32, Option<f32>),
+    shared_work: Option<&SvgWorkBudget>,
     pixels: &mut Vec<u8>,
 ) -> Result<(), SvgError> {
     let size =
@@ -5641,8 +5750,11 @@ fn render_tree(
     );
     // The drawing check goes first: it stops after a bounded number of steps,
     // and it visits every node that the filter check visits.
-    drawing::check(tree, transform, (width, height))?;
-    filters::check(tree, transform, (width, height))?;
+    let drawing = drawing::check(tree, transform, (width, height))?;
+    let filtering = filters::check(tree, transform, (width, height))?;
+    if let Some(work) = shared_work {
+        work.spend(drawing.saturating_add(filtering))?;
+    }
     // resvg panics on some inputs that the checks do not foresee; such a
     // picture fails like a document that cannot be drawn.
     let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

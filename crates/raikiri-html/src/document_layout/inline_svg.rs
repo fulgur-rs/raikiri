@@ -6,12 +6,15 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use raikiri_svg::{SvgDocument, SvgFontSource, SvgResources, SvgRootStyle, SvgSceneError};
-use raikiri_svg::{SvgError, SvgViewport};
+use raikiri_svg::{SvgError, SvgViewport, SvgWorkBudget};
 use raikiri_traits::vector::{Group, Node};
 use raikiri_traits::{PaintRect, PaintTransform};
 use rustc_hash::FxHasher;
 
 mod storage;
+
+/// What building a picture came to: the picture, or why there is none.
+pub(super) type Built = Result<ImageContent, SvgSceneError>;
 
 use super::ImageContent;
 use crate::SvgRendering;
@@ -26,6 +29,51 @@ const MAX_KEPT_RASTER_BYTES: usize = 64 * 1024 * 1024;
 const MAX_KEPT_STORAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PREPARED_ROOTS: usize = 256;
 const MAX_PICTURES: usize = 256;
+
+/// The pixel operations the SVG rasters of one laid-out document may take
+/// together: eight times the most one picture may draw and filter, so a
+/// document's pictures, however often they are drawn again, end in a bounded
+/// time. Pictures the caches keep are not drawn again; those they cannot
+/// keep spend the budget again each time they are painted.
+const DOCUMENT_RASTER_WORK: u64 = 1 << 36;
+
+/// What the SVG pictures of a [`super::DocumentLayout`] share wherever they
+/// are drawn: on its pages, the pages it lays out at another width, and its
+/// running elements.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedSvg {
+    /// The faces handed out to SVG text, so a face is one allocation wherever
+    /// its text is.
+    faces: Arc<crate::svg_fonts::FaceCache>,
+    /// The raster work left to the document. A picture the caches cannot
+    /// keep is drawn again each time it is asked for, so the budget of each
+    /// picture does not bound the work of the document.
+    work: Arc<SvgWorkBudget>,
+}
+
+impl Default for SharedSvg {
+    fn default() -> Self {
+        Self::with_work(DOCUMENT_RASTER_WORK)
+    }
+}
+
+impl SharedSvg {
+    /// No faces yet, and `work` pixel operations of raster work.
+    pub(crate) fn with_work(work: u64) -> Self {
+        Self {
+            faces: Arc::default(),
+            work: Arc::new(SvgWorkBudget::new(work)),
+        }
+    }
+
+    pub(crate) fn faces(&self) -> &Arc<crate::svg_fonts::FaceCache> {
+        &self.faces
+    }
+
+    pub(crate) fn work(&self) -> &SvgWorkBudget {
+        &self.work
+    }
+}
 
 fn fingerprint<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = FxHasher::default();
@@ -112,25 +160,24 @@ impl PictureKey {
 pub(crate) struct InlineSvgCache {
     storage: RefCell<Option<storage::Storage>>,
     limits: storage::Limits,
-    /// The faces handed out to the SVG text of the document. The prepared
-    /// sources belong to one laid-out document, but the faces belong to the
-    /// whole [`super::DocumentLayout`]: its pages laid out at another width
-    /// and its running elements share them, so a face is one allocation
-    /// wherever its text is.
-    faces: Arc<crate::svg_fonts::FaceCache>,
+    /// The faces and the raster work of the SVG pictures. The prepared
+    /// sources belong to one laid-out document, but these belong to the
+    /// whole [`super::DocumentLayout`].
+    shared: SharedSvg,
 }
 
 impl InlineSvgCache {
-    /// An empty cache that hands out its SVG text faces from `faces`.
-    pub(super) fn new(faces: Arc<crate::svg_fonts::FaceCache>) -> Self {
-        Self::with_limits(faces, storage::Limits::default())
+    /// An empty cache that hands out its SVG text faces and raster work from
+    /// `shared`.
+    pub(super) fn new(shared: SharedSvg) -> Self {
+        Self::with_limits(shared, storage::Limits::default())
     }
 
-    fn with_limits(faces: Arc<crate::svg_fonts::FaceCache>, limits: storage::Limits) -> Self {
+    fn with_limits(shared: SharedSvg, limits: storage::Limits) -> Self {
         Self {
             storage: RefCell::new(None),
             limits,
-            faces,
+            shared,
         }
     }
 
@@ -141,7 +188,11 @@ impl InlineSvgCache {
     }
 
     pub(super) fn faces(&self) -> &Arc<crate::svg_fonts::FaceCache> {
-        &self.faces
+        self.shared.faces()
+    }
+
+    pub(super) fn shared(&self) -> &SharedSvg {
+        &self.shared
     }
 
     pub(super) fn get(&self, key: &SvgKey) -> Option<PreparedSvg> {
@@ -155,18 +206,21 @@ impl InlineSvgCache {
         self.with_storage(|storage| storage.insert(key, prepared))
     }
 
-    /// The picture kept for `key`.
-    pub(super) fn picture(&self, key: &PictureKey) -> Option<ImageContent> {
+    /// The picture kept for `key`, or the error building it failed with.
+    pub(super) fn picture(&self, key: &PictureKey) -> Option<Built> {
         self.storage
-            .borrow()
-            .as_ref()
+            .borrow_mut()
+            .as_mut()
             .and_then(|storage| storage.picture(key))
     }
 
-    /// Keeps `content` as the picture for `key`, when it fits the budget of
-    /// its kind. A picture that does not is built again each time it is asked
-    /// for.
-    pub(super) fn keep(&self, key: PictureKey, content: &ImageContent) {
+    /// Keeps `content`, a picture or the error building it failed with, for
+    /// `key`, when it fits the budget of its kind alone. Pictures used longer
+    /// ago make room for a picture, and failures kept longer for a failure.
+    /// A picture that is not kept, or a failure to allocate memory, is built
+    /// again each time it is asked for, within the raster work of the
+    /// document.
+    pub(super) fn keep(&self, key: PictureKey, content: &Built) {
         self.with_storage(|storage| storage.keep(key, content));
     }
 
@@ -206,6 +260,9 @@ pub(super) struct PictureRequest<'a> {
     /// Device pixels per CSS pixel of a picture drawn as pixels.
     pub(super) raster_scale: f32,
     pub(super) fonts: &'a dyn SvgFontSource,
+    /// The raster work the picture draws from with the others of its
+    /// document.
+    pub(super) work: &'a SvgWorkBudget,
 }
 
 /// The picture of `request`: a scene when the document is inside the vector
@@ -230,22 +287,13 @@ pub(super) fn build_picture(request: &PictureRequest<'_>) -> Result<ImageContent
         width: request.viewport.width,
         height: request.viewport.height,
     };
+    // Drawn at most once: a second try would take its work from the budget
+    // of the document again, and fail the same way.
+    let drawn = std::cell::OnceCell::new();
     let pixels = || -> Result<ImageContent, SvgError> {
-        let root_style = SvgRootStyle {
-            opacity: request.host_opacity.unwrap_or(1.0),
-            // The host opacity is applied around the image, which holds none.
-            neutralize_root_opacity: request.host_opacity.is_some(),
-            ..SvgRootStyle::default()
-        };
-        document
-            .rasterize_with_fonts(
-                viewport,
-                root_style,
-                Some(request.fonts),
-                request.raster_scale,
-                None,
-            )
-            .map(|pixels| ImageContent::Raster(Arc::new(pixels)))
+        drawn
+            .get_or_init(|| draw_pixels(&document, request, viewport))
+            .clone()
     };
     if request.rendering == SvgRendering::Raster
         && let Ok(content) = pixels()
@@ -275,6 +323,31 @@ pub(super) fn build_picture(request: &PictureRequest<'_>) -> Result<ImageContent
         Err(SvgSceneError::Unsupported(_)) => pixels().map_err(SvgSceneError::Svg),
         Err(error) => pixels().map_err(|_| error),
     }
+}
+
+/// The pixels of `document` drawn at the viewport, scale and fonts of
+/// `request`, with the work taken from its budget.
+fn draw_pixels(
+    document: &SvgDocument,
+    request: &PictureRequest<'_>,
+    viewport: SvgViewport,
+) -> Result<ImageContent, SvgError> {
+    let root_style = SvgRootStyle {
+        opacity: request.host_opacity.unwrap_or(1.0),
+        // The host opacity is applied around the image, which holds none.
+        neutralize_root_opacity: request.host_opacity.is_some(),
+        ..SvgRootStyle::default()
+    };
+    document
+        .rasterize_sharing_work(
+            viewport,
+            root_style,
+            Some(request.fonts),
+            request.raster_scale,
+            None,
+            request.work,
+        )
+        .map(|pixels| ImageContent::Raster(Arc::new(pixels)))
 }
 
 /// Whether some text of `group` is stroked with glyphs whose transform is not
