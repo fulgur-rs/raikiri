@@ -2852,7 +2852,9 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
     Ok(())
 }
 
-/// Deepest nesting of CSS blocks and functions the resource-reference scan reads.
+/// Deepest nesting of CSS blocks and functions that the resource-reference
+/// scan reads and that a rewritten inline style keeps. Each level costs a
+/// stack frame, and a source can nest without limit.
 const MAX_CSS_NESTING: usize = 64;
 
 fn reject_external_css_references(source: &str) -> Result<(), SvgError> {
@@ -5353,6 +5355,7 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
                 input,
                 &mut value,
                 cssparser::TokenSerializationType::default(),
+                0,
             )
             .map_err(|()| input.new_custom_error(()))?;
             let value = value.trim();
@@ -5403,15 +5406,21 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
 /// Serialize the remaining tokens of `input` into `out`, dropping comments,
 /// closing every block that the source leaves open, and separating tokens
 /// that would otherwise run together. Fails on a bad string or bad URL, which
-/// makes the declaration invalid anyway. Returns the serialization type of the
-/// last token written.
+/// makes the declaration invalid anyway, and on blocks nested deeper than
+/// [`MAX_CSS_NESTING`], which leaves the declaration out rather than follow
+/// them one stack frame each. Returns the serialization type of the last
+/// token written.
 fn serialize_declaration_value(
     input: &mut cssparser::Parser<'_, '_>,
     out: &mut String,
     mut previous: cssparser::TokenSerializationType,
+    depth: usize,
 ) -> Result<cssparser::TokenSerializationType, ()> {
     use cssparser::{ToCss, Token};
 
+    if depth >= MAX_CSS_NESTING {
+        return Err(());
+    }
     loop {
         let token = match input.next_including_whitespace() {
             Ok(token) => token.clone(),
@@ -5434,7 +5443,7 @@ fn serialize_declaration_value(
         if let Some(closing) = closing {
             let inner = input
                 .parse_nested_block(|input| {
-                    serialize_declaration_value(input, out, previous)
+                    serialize_declaration_value(input, out, previous, depth + 1)
                         .map_err(|()| input.new_custom_error::<(), ()>(()))
                 })
                 .map_err(|_| ())?;
