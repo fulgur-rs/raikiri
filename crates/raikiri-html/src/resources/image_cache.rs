@@ -312,6 +312,14 @@ impl DecodedImageCache {
     }
 }
 
+/// What a raster source of `pixels` bytes under `url` is charged: its pixels,
+/// the image that holds them, and the entry with its key.
+#[cfg(test)]
+pub(super) fn raster_entry_bytes(url: &Url, pixels: u64) -> u64 {
+    let raster = CachedBackgroundSource::Raster(Arc::new(DecodedImage::new(1, 1, vec![0; 4])));
+    pixels + source_accounting::metadata(url, &raster).expect("metadata fits")
+}
+
 impl Drop for DecodedImageCache {
     fn drop(&mut self) {
         // Every inline lease owns this cache, so all have already returned

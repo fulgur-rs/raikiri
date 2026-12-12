@@ -6,6 +6,7 @@ use url::Url;
 
 use super::accounting_work::AccountingWork;
 use super::{CachedBackgroundImage, CachedBackgroundSource};
+use raikiri_traits::DecodedImage;
 
 #[cfg(test)]
 mod tests;
@@ -47,10 +48,20 @@ fn identity(source: &CachedBackgroundSource) -> Option<usize> {
     }
 }
 
-fn metadata(url: &Url) -> Option<u64> {
+/// What an entry for `source` under `url` holds besides its pixels and its
+/// source document: the entry and its key, and for a raster source the
+/// decoded image and the counts of its `Arc`.
+pub(super) fn metadata(url: &Url, source: &CachedBackgroundSource) -> Option<u64> {
+    let image = match source {
+        CachedBackgroundSource::Raster(_) => {
+            std::mem::size_of::<DecodedImage>() + 2 * std::mem::size_of::<usize>()
+        }
+        CachedBackgroundSource::Svg(_) => 0,
+    };
     let fixed = std::mem::size_of::<CachedBackgroundImage>()
         + std::mem::size_of::<Url>()
-        + 2 * std::mem::size_of::<usize>();
+        + 2 * std::mem::size_of::<usize>()
+        + image;
     u64::try_from(fixed)
         .ok()?
         .checked_add(u64::try_from(url.as_str().len()).ok()?)
@@ -66,11 +77,17 @@ impl SourceLedger {
     ) -> Option<SourceChange> {
         let old_id = old.and_then(identity);
         let new_id = identity(new);
+        // Every entry pays for its key and metadata, whatever its source: a
+        // raster of a few bytes under a long URL is not almost free.
+        let removed = match old {
+            Some(old) => metadata(url, old)?,
+            None => 0,
+        };
         let mut change = SourceChange {
             old: None,
             new: None,
-            removed: 0,
-            added: 0,
+            removed,
+            added: metadata(url, new)?,
         };
         if old_id == new_id {
             return Some(change);
@@ -79,7 +96,6 @@ impl SourceLedger {
             work.record(1);
             let mut record = *self.records.get(&id)?;
             record.references = record.references.checked_sub(1)?;
-            change.removed = metadata(url)?;
             if record.references == 0 {
                 change.removed = change
                     .removed
@@ -98,14 +114,16 @@ impl SourceLedger {
                 },
                 None => {
                     let bytes = document.source_only_retained_bytes()?;
-                    change.added = bytes.checked_add(SOURCE_LEDGER_ENTRY_BYTES)?;
+                    change.added = change
+                        .added
+                        .checked_add(bytes)?
+                        .checked_add(SOURCE_LEDGER_ENTRY_BYTES)?;
                     SourceAllocation {
                         references: 1,
                         bytes,
                     }
                 }
             };
-            change.added = change.added.checked_add(metadata(url)?)?;
             change.new = Some((id, record));
         }
         Some(change)
