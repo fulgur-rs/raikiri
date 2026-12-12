@@ -68,35 +68,59 @@ impl PageLayout<'_, '_> {
 
     /// Whether two pages of the run can have page areas of different sizes.
     fn page_areas_can_differ(&self) -> bool {
-        differ(
-            self.page_geometries_of_the_run()
-                .map(|geometry| (geometry.content_box.width, geometry.content_box.height)),
-        )
+        self.page_geometries_of_the_run().is_none_or(|geometries| {
+            differ(
+                geometries
+                    .map(|geometry| (geometry.content_box.width, geometry.content_box.height)),
+            )
+        })
     }
 
     /// Whether two pages of the run can differ in their page box, margins or
     /// page area, which is what makes the pages be laid out again.
     fn page_geometries_can_differ(&self) -> bool {
-        differ(self.page_geometries_of_the_run())
+        self.page_geometries_of_the_run().is_none_or(differ)
     }
 
-    /// The geometry of every page context the run can ask for.
+    /// The geometry of every page context the run can ask for, or `None`
+    /// when there are too many to compare, which callers take as pages that
+    /// can differ.
     ///
     /// The page context of a page follows from its name, whether it is the
     /// first page, and its side (see [`page_query_for_slice`]), and a page
     /// takes its name from the `page` value of an element. Every page
     /// context the run can ask for is therefore known before layout.
-    fn page_geometries_of_the_run(&self) -> impl Iterator<Item = ResolvedPageGeometry> + '_ {
+    ///
+    /// A name that no `@page` rule selects gives the page context of an
+    /// unnamed page, so only the names some rule selects are compared. Each
+    /// comparison cascades the page context, and the cascader keeps the
+    /// result, so the number of names compared is bounded too: a document
+    /// can name a page on every element.
+    fn page_geometries_of_the_run(
+        &self,
+    ) -> Option<impl Iterator<Item = ResolvedPageGeometry> + '_> {
+        let selected: HashSet<&str> = self
+            .run
+            .tree
+            .page_rules
+            .iter()
+            .flat_map(|rule| &rule.selector.entries)
+            .filter_map(|entry| entry.ident.as_ref().map(|ident| ident.0.as_str()))
+            .collect();
         let mut names: Vec<Option<&str>> = vec![None];
         let mut seen = HashSet::new();
         for value in &self.first_cascade.page_values {
             if let PageValue::Named(name) = value
+                && selected.contains(name.0.as_str())
                 && seen.insert(name.0.as_str())
             {
+                if names.len() > MAX_COMPARED_PAGE_NAMES {
+                    return None;
+                }
                 names.push(Some(name.0.as_str()));
             }
         }
-        names.into_iter().flat_map(move |name| {
+        let geometries = names.into_iter().flat_map(move |name| {
             // The first page is a right page; later pages take either side.
             (0..3).map(move |page_index| {
                 let slice = PageSlice {
@@ -107,7 +131,8 @@ impl PageLayout<'_, '_> {
                 let page = self.page_cascader.page(&page_query_for_slice(&slice));
                 resolve_page_geometry(&page, page_box_for_page(&page, self.run.defaults))
             })
-        })
+        });
+        Some(geometries.take_while(|_| !(self.run.is_aborted)()))
     }
 
     /// A relayout of later pages runs the run's element cascade, on the same
@@ -439,6 +464,11 @@ pub(super) fn require_within_page_limit(
 }
 
 /// Whether `items` holds two values that are not equal.
+/// The most page names whose page contexts a run compares before layout.
+/// Past it the run lays out as when the page contexts differ, which costs
+/// time per page rather than per name.
+const MAX_COMPARED_PAGE_NAMES: usize = 64;
+
 fn differ<T: PartialEq>(mut items: impl Iterator<Item = T>) -> bool {
     let first = items.next();
     items.any(|item| Some(item) != first)
