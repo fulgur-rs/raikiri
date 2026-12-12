@@ -797,3 +797,28 @@ fn unbounded_rows_hold_an_unbreakable_box_whole() {
         ],
     );
 }
+
+#[test]
+fn rows_follow_the_height_a_flex_container_allocates() {
+    check(
+        "flex shrunk",
+        &format!(
+            "<div style='display:flex;flex-direction:column;height:40px;width:200px'>\
+             <div id=m style='height:100px;min-height:0;columns:2;column-gap:0;column-wrap:wrap;column-fill:auto;row-gap:10px'>\
+             <div id=a style='height:160px'></div></div></div>{AFTER}"
+        ),
+        &[
+            ("m", &[(8.0, 8.0, 200.0, 40.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 40.0),
+                    (108.0, 8.0, 100.0, 40.0),
+                    (8.0, 58.0, 100.0, 40.0),
+                    (108.0, 58.0, 100.0, 40.0),
+                ],
+            ),
+            after(48.0),
+        ],
+    );
+}

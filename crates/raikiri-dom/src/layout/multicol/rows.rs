@@ -520,20 +520,20 @@ pub(super) fn layout(
     } else {
         None
     };
-    let content_height = authored.or_else(|| {
-        inputs
-            .known_dimensions
-            .height
-            .filter(|_| inputs.known_dimensions_are_definite.height)
-            .map(|height| (height - vertical_edges).max(0.0))
-    });
+    // A definite height that the parent allocates, as a flex container
+    // does when it shrinks the box, wins over the authored one.
+    let allocated = inputs
+        .known_dimensions
+        .height
+        .filter(|_| inputs.known_dimensions_are_definite.height)
+        .map(|height| (height - vertical_edges).max(0.0));
     // A maximum height bounds the rows in ways this strategy does not follow.
     let maximum = multicol_definite_dimension(
         tree,
         css.max_size().height.into(),
         inputs.parent_size.height,
     );
-    if maximum.is_some() && content_height.is_none() && style.rows.height.is_none() {
+    if maximum.is_some() && allocated.or(authored).is_none() && style.rows.height.is_none() {
         restore(tree, placements);
         return None;
     }
@@ -553,9 +553,8 @@ pub(super) fn layout(
     // The rows overflow a container that a maximum height holds shorter.
     let maximum = maximum.map_or(f32::INFINITY, content_box);
     // An authored height obeys the minimum and the maximum too.
-    let content_height = authored
-        .map(|height| height.min(maximum).max(minimum))
-        .or(content_height);
+    let content_height =
+        allocated.or_else(|| authored.map(|height| height.min(maximum).max(minimum)));
     let Some(context) = FragmentationContext::resolve(content_width, None, style) else {
         restore(tree, placements);
         return None;
