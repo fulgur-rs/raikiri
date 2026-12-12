@@ -359,12 +359,16 @@ fn a_descriptor_the_layer_refuses_ends_its_rule_but_not_the_url() {
 
 #[test]
 fn an_oversized_source_is_loaded_once() {
+    struct Once(std::cell::Cell<usize>);
+    impl FontFaceLoader for Once {
+        fn load(&self, _url: &str) -> Option<Vec<u8>> {
+            self.0.set(self.0.get() + 1);
+            (self.0.get() == 1).then(|| vec![0; FONT_SIZE_CAP as usize + 1])
+        }
+    }
     let shared = shared_with_ahem();
     let doc = document_layer(&shared, &Limits::default());
-    let loader = CountingLoader {
-        bytes: vec![0; FONT_SIZE_CAP as usize + 1],
-        loads: Default::default(),
-    };
+    let loader = Once(Default::default());
     let report = register_font_faces(
         &doc,
         &registry(
@@ -373,8 +377,37 @@ fn an_oversized_source_is_loaded_once() {
         ),
         &loader,
     );
-    assert_eq!(loader.loads.get(), 1);
+    assert_eq!(loader.0.get(), 1);
     assert_eq!(report.skipped, ["A", "B"]);
+}
+
+#[test]
+fn a_container_is_charged_its_declared_size() {
+    let mut woff = b"wOF2".to_vec();
+    woff.resize(16, 0);
+    woff.extend_from_slice(&4096u32.to_be_bytes());
+    assert_eq!(web_font_decode_bound(&woff), 4096);
+    woff[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(web_font_decode_bound(&woff), FONT_SIZE_CAP);
+    assert_eq!(web_font_decode_bound(b"wOFF"), 0);
+    assert_eq!(web_font_decode_bound(AHEM), 0);
+}
+
+#[test]
+fn the_descriptor_message_matches_the_font_library() {
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    let error = doc
+        .register_face(
+            AHEM.to_vec(),
+            0,
+            FontFaceDescriptor {
+                family: " ".into(),
+                ..FontFaceDescriptor::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(rejection(&error), Rejection::Descriptor));
 }
 
 #[test]
@@ -400,7 +433,7 @@ fn rejections_are_classified_by_what_they_refuse() {
     ));
     assert!(matches!(
         rejection(&limit(LimitKind::LayerDescriptorBytes)),
-        Rejection::Layer
+        Rejection::Descriptor
     ));
     assert!(matches!(
         rejection(&limit(LimitKind::FacesPerLayer)),

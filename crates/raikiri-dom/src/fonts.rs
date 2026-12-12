@@ -600,6 +600,16 @@ fn woff_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
+/// The sfnt size a WOFF/WOFF2 header declares (`totalSfntSize`), capped at
+/// [`FONT_SIZE_CAP`]: an upper bound on what a decode of `bytes` writes
+/// before it succeeds or fails. Zero for bytes that are not a container.
+pub(crate) fn web_font_decode_bound(bytes: &[u8]) -> u64 {
+    if !(bytes.starts_with(b"wOFF") || bytes.starts_with(b"wOF2")) {
+        return 0;
+    }
+    woff_u32(bytes, 16).map_or(0, |size| u64::from(size).min(FONT_SIZE_CAP))
+}
+
 /// Validate the WOFF 1 table directory before calling the decoder.
 ///
 /// The header's `totalSfntSize` alone is not sufficient as an allocation

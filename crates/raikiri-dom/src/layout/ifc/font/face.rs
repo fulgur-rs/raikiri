@@ -5,7 +5,9 @@
 //! to another. Faces are registered under the authored family name, which
 //! makes rewriting computed `font-family` lists unnecessary.
 
-use crate::fonts::{FONT_SIZE_CAP, FontFaceApplyReport, FontFaceLoader, decode_web_font};
+use crate::fonts::{
+    FONT_SIZE_CAP, FontFaceApplyReport, FontFaceLoader, decode_web_font, web_font_decode_bound,
+};
 use raikiri_style::{
     FontFaceRegistry, FontFaceRule, FontFaceSource, FontFaceStyle, FontFaceWeight,
 };
@@ -49,6 +51,9 @@ fn descriptor(rule: &FontFaceRule) -> FontFaceDescriptor {
 pub(crate) const MAX_FAILED_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// What a rejected registration says about where its source can be tried.
+///
+/// `Layer` stops further `url()` loads, and is given only for the layer's face
+/// count, which registrations never lower.
 enum Rejection {
     /// The bytes themselves were refused: no rule can register them.
     Bytes,
@@ -62,8 +67,12 @@ fn rejection(error: &FontError) -> Rejection {
     match error {
         FontError::Malformed(what) if *what == INVALID_DESCRIPTOR => Rejection::Descriptor,
         FontError::Limit(limit) => match limit.kind {
-            LimitKind::FontDescriptorBytes => Rejection::Descriptor,
-            LimitKind::FacesPerLayer | LimitKind::LayerDescriptorBytes => Rejection::Layer,
+            // The layer's descriptor bytes are checked with this rule's
+            // added, so a shorter descriptor may still fit.
+            LimitKind::FontDescriptorBytes | LimitKind::LayerDescriptorBytes => {
+                Rejection::Descriptor
+            }
+            LimitKind::FacesPerLayer => Rejection::Layer,
             // The layer's blob bytes only grow, so a body that does not fit
             // now never will; every other limit is a property of the font.
             _ => Rejection::Bytes,
@@ -135,20 +144,16 @@ pub(crate) fn register_font_faces(
                     let loaded = bytes.len() as u64;
                     if loaded > FONT_SIZE_CAP {
                         unusable.insert(url.as_str());
-                        failed_bytes = failed_bytes.saturating_add(FONT_SIZE_CAP);
-                        continue;
-                    }
-                    // Only a WOFF/WOFF2 decode makes a second copy.
-                    let container = bytes.starts_with(b"wOFF") || bytes.starts_with(b"wOF2");
-                    let Some(bytes) = decode_web_font(bytes) else {
-                        unusable.insert(url.as_str());
                         failed_bytes = failed_bytes.saturating_add(loaded);
                         continue;
-                    };
-                    let spent = if container {
-                        loaded.saturating_add(bytes.len() as u64)
-                    } else {
-                        loaded
+                    }
+                    // A WOFF/WOFF2 decode writes up to the declared sfnt size,
+                    // whether or not it succeeds; a plain sfnt is not copied.
+                    let spent = loaded.saturating_add(web_font_decode_bound(&bytes));
+                    let Some(bytes) = decode_web_font(bytes) else {
+                        unusable.insert(url.as_str());
+                        failed_bytes = failed_bytes.saturating_add(spent);
+                        continue;
                     };
                     match document_fonts.register_face(bytes, 0, descriptor.clone()) {
                         Ok(_) => {
