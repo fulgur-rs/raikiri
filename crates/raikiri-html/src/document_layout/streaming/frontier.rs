@@ -53,7 +53,7 @@ use raikiri_style::computed::ComputedValues;
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, FloatValue, PositionValue};
 use raikiri_style::{CascadeResult, ComputedLengthPercentageOrAuto, ComputedTransformFunction};
 use raikiri_traits::NodeKind;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::document_layout::DocumentLayout;
 
@@ -108,6 +108,7 @@ pub(crate) fn stable_frontier(
     }
 
     let mut held = Vec::new();
+    let mut run_starts = RunStarts::default();
     for &id in &open {
         if !is_html_element_in_document(document, id) {
             // Foreign content such as SVG is laid out and painted as a
@@ -116,7 +117,7 @@ pub(crate) fn stable_frontier(
                 .parent_of(id)
                 .is_none_or(|parent| is_html_element_in_document(document, parent))
             {
-                held.push(surrounding_run_start(document, cascade, &position, id));
+                held.push(run_starts.surrounding(document, cascade, &position, id));
             }
             continue;
         }
@@ -124,21 +125,34 @@ pub(crate) fn stable_frontier(
             held.push(id);
         }
         if awaits_summary(document, id) {
-            held.push(surrounding_run_start(document, cascade, &position, id));
+            held.push(run_starts.surrounding(document, cascade, &position, id));
         }
         if computed(cascade, id)
             .is_none_or(|values| needs_all_children(values) || paints_from_whole_height(values))
         {
-            held.push(surrounding_run_start(document, cascade, &position, id));
+            held.push(run_starts.surrounding(document, cascade, &position, id));
         }
     }
-    let innermost_block = open
-        .iter()
-        .copied()
-        .filter(|&id| {
-            is_html_element_in_document(document, id) && !joins_inline_run(document, cascade, id)
-        })
-        .max_by_key(|&id| depth(document, id));
+    // `open` lists each element after its parent, so one pass finds every
+    // depth; walking the ancestors of each would be quadratic in a deep
+    // chain of open elements.
+    let mut depths = FxHashMap::default();
+    let mut innermost_block = None;
+    let mut innermost_depth = 0;
+    for &id in &open {
+        let depth = document
+            .parent_of(id)
+            .and_then(|parent| depths.get(&parent))
+            .map_or(1, |depth| depth + 1);
+        depths.insert(id, depth);
+        if depth >= innermost_depth
+            && is_html_element_in_document(document, id)
+            && !joins_inline_run(document, cascade, id)
+        {
+            innermost_block = Some(id);
+            innermost_depth = depth;
+        }
+    }
     held.extend(innermost_block.and_then(|block| trailing_inline_run(document, cascade, block)));
     match held.into_iter().min_by_key(|&id| position[id]) {
         Some(id) => Frontier::At(join_avoided_breaks(document, cascade, id)),
@@ -146,32 +160,65 @@ pub(crate) fn stable_frontier(
     }
 }
 
-/// Where the inline content that `id` belongs to starts: `id` itself, or,
-/// when `id` sits in the inline formatting context of its parent (as an
-/// inline-level box, a float or an absolutely positioned box), the start of
-/// the trailing inline run around it, climbing through inline ancestors. A
-/// box there that changes size reflows the lines before it.
-fn surrounding_run_start(
-    document: &Document,
-    cascade: &CascadeResult,
-    position: &[usize],
-    id: usize,
-) -> usize {
-    let root = document.root_index();
-    let mut held = id;
-    let mut current = id;
-    for parent in document.ancestors(id) {
-        if parent == root || !joins_inline_run(document, cascade, current) {
-            break;
+/// Where the inline content of open boxes starts, remembered per node so
+/// that a deep chain of open inline boxes climbs each ancestor once.
+#[derive(Default)]
+struct RunStarts {
+    /// For a node, the earliest trailing inline run start among the parents
+    /// it climbs through (see [`Self::surrounding`]).
+    above: FxHashMap<usize, Option<usize>>,
+}
+
+impl RunStarts {
+    /// Where the inline content that `id` belongs to starts: `id` itself, or,
+    /// when `id` sits in the inline formatting context of its parent (as an
+    /// inline-level box, a float or an absolutely positioned box), the start
+    /// of the trailing inline run around it, climbing through inline
+    /// ancestors. A box there that changes size reflows the lines before it.
+    fn surrounding(
+        &mut self,
+        document: &Document,
+        cascade: &CascadeResult,
+        position: &[usize],
+        id: usize,
+    ) -> usize {
+        let root = document.root_index();
+        let mut path = Vec::new();
+        let mut current = id;
+        let mut earliest = loop {
+            if let Some(&known) = self.above.get(&current) {
+                break known;
+            }
+            match document.parent_of(current) {
+                Some(parent) if parent != root && joins_inline_run(document, cascade, current) => {
+                    path.push((current, parent));
+                    current = parent;
+                }
+                _ => {
+                    self.above.insert(current, None);
+                    break None;
+                }
+            }
+        };
+        for (node, parent) in path.into_iter().rev() {
+            earliest = earlier(
+                position,
+                trailing_inline_run(document, cascade, parent),
+                earliest,
+            );
+            self.above.insert(node, earliest);
         }
-        if let Some(start) = trailing_inline_run(document, cascade, parent)
-            && position[start] < position[held]
-        {
-            held = start;
-        }
-        current = parent;
+        earlier(position, Some(id), earliest).unwrap_or(id)
     }
-    held
+}
+
+/// Whichever of `a` and `b` comes first in tree order; `a` on a tie.
+fn earlier(position: &[usize], a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match (a, b) {
+        (Some(a), Some(b)) if position[b] < position[a] => Some(b),
+        (Some(a), _) => Some(a),
+        (None, b) => b,
+    }
 }
 
 /// The HTML elements of `document` that may still receive children, given
@@ -276,10 +323,6 @@ fn is_html_element_in_document(document: &Document, id: usize) -> bool {
         .get_node(id)
         .is_some_and(|node| node.kind() == NodeKind::Element && node.is_in_document())
         && document.element_namespace_uri(id) == Some(XHTML)
-}
-
-fn depth(document: &Document, id: usize) -> usize {
-    document.ancestors(id).count()
 }
 
 /// Whether the box's layout, including the position of its first children,
