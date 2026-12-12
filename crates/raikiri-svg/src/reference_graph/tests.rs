@@ -1360,6 +1360,69 @@ fn a_shape_that_sets_a_marker_itself_takes_none_from_its_group() {
 }
 
 #[test]
+fn markers_count_the_segments_usvg_makes_of_arcs_and_basic_shapes() {
+    // The counts `svgtypes` makes of the same arcs.
+    let simplified = |data: &str| {
+        svgtypes::SimplifyingPathParser::from(data)
+            .take_while(Result::is_ok)
+            .count() as u64
+    };
+    for data in [
+        "M0 0A1000000 1000000 0 1 1 1 0",
+        "M0 0a5 5 0 0 0 10 0h3v3z m1 1 A0.001 0.0001 30 0 1 900 -40",
+        "M0 0 Q1 1 2 2 T4 4 C1 1 2 2 3 3 S5 5 6 6 L1 1 H9 V9 Z L3 3",
+        "M0 0A0 5 0 0 0 10 0",
+    ] {
+        assert!(path_vertices(data) >= simplified(data), "{data}");
+    }
+    assert_eq!(
+        path_vertices("M0 0A1000000 1000000 0 1 1 1 0"),
+        simplified("M0 0A1000000 1000000 0 1 1 1 0")
+    );
+    assert!(arc_segments(1e6, std::f64::consts::FRAC_PI_2) > 1);
+    assert!(
+        arc_segments(f64::from(f32::MAX), std::f64::consts::FRAC_PI_2) > 100_000,
+        "the largest radius makes about a million curves a quarter"
+    );
+    assert_eq!(arc_segments(f64::NAN, 1.0), 1);
+    assert_eq!(length_upper_bound("1in"), 96.0);
+    assert_eq!(length_upper_bound("-3"), 3.0);
+    assert_eq!(length_upper_bound("50%"), f64::from(f32::MAX));
+    assert_eq!(length_upper_bound("nonsense"), 0.0);
+    // A chain of markers that each hold a shape the next marker is drawn on
+    // many times is refused, for each shape `usvg` puts markers on.
+    let chain = |shape: &str| {
+        let mut body = String::from("<defs><marker id='m0'><rect width='1' height='1'/></marker>");
+        for index in 1..30 {
+            body.push_str(&format!(
+                "<marker id='m{index}'>{}</marker>",
+                shape.replace("PREV", &format!("m{}", index - 1))
+            ));
+        }
+        body.push_str("</defs><path d='M0 0L1 1L2 2' marker-mid='url(#m29)'/>");
+        svg("", &body)
+    };
+    for shape in [
+        "<rect width='1' height='1' marker-mid='url(#PREV)'/>",
+        "<rect width='1' height='1' rx='1' marker-mid='url(#PREV)'/>",
+        "<circle r='1' marker-mid='url(#PREV)'/>",
+        "<ellipse rx='1' ry='50%' marker-mid='url(#PREV)'/>",
+        "<polygon points='0 0 1 1' marker-mid='url(#PREV)'/>",
+        "<path d='M0 0A1000000 1000000 0 1 1 1 0' marker-mid='url(#PREV)'/>",
+    ] {
+        assert_refused(&chain(shape), "make too many copies");
+    }
+    // One huge arc on a path is drawn when its marker is small.
+    let source = svg(
+        "",
+        "<defs><marker id='m'><rect width='1' height='1'/></marker></defs>\
+         <path d='M0 0A1000000 1000000 0 1 1 1 0' marker-mid='url(#m)'/>\
+         <circle r='5' marker-start='url(#m)'/>",
+    );
+    assert_drawn(&source);
+}
+
+#[test]
 fn a_cycle_of_markers_is_copied_at_every_lap_usvg_makes() {
     // Three markers, each drawn at every vertex of a path in the one before,
     // and the last in the first: `usvg` follows the cycle once round.

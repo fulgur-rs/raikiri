@@ -692,16 +692,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         if let Some(&known) = self.vertices.get(&(node.id(), at)) {
             return known;
         }
-        let vertices = match node.tag_name().name() {
-            "path" => node
-                .attribute("d")
-                .map_or(0, |data| svgtypes::PathParser::from(data).count() as u64),
-            "polyline" | "polygon" => node.attribute("points").map_or(0, |points| {
-                svgtypes::PointsParser::from(points).count() as u64
-            }),
-            "line" => 2,
-            _ => 0,
-        };
+        let vertices = shape_vertices(node);
         let own = match at {
             MarkerAt::Start | MarkerAt::End => vertices.min(1),
             MarkerAt::Mid | MarkerAt::All => vertices,
@@ -957,6 +948,153 @@ fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
             .map(|attribute| attribute.value())
     });
     value.is_some_and(|value| !value.trim().eq_ignore_ascii_case("inherit"))
+}
+
+/// The vertices of the path that `usvg` makes of a shape, at which it draws
+/// the shape's markers: one per segment, where an arc is the cubic curves
+/// that approximate it. `usvg` also draws markers on a `rect`, a `circle` and
+/// an `ellipse`, whose rounded corners and sides it makes of arcs; their
+/// radius is taken at its largest, so a relative length counts as the largest
+/// radius `usvg` can hold. The count may be more than `usvg` makes, never
+/// less.
+fn shape_vertices(node: Node<'_, '_>) -> u64 {
+    let length = |name: &str| node.attribute(name).map(length_upper_bound);
+    let quarters = |radius: f64| 4 * arc_segments(radius, std::f64::consts::FRAC_PI_2);
+    match node.tag_name().name() {
+        "path" => node.attribute("d").map_or(0, path_vertices),
+        "polyline" => node.attribute("points").map_or(0, |points| {
+            svgtypes::PointsParser::from(points).count() as u64
+        }),
+        // The closing segment of a polygon is one more.
+        "polygon" => node.attribute("points").map_or(0, |points| {
+            svgtypes::PointsParser::from(points).count() as u64 + 1
+        }),
+        "line" => 2,
+        // A move, four sides and a close, and four corners when rounded.
+        "rect" => {
+            let radius = length("rx")
+                .into_iter()
+                .chain(length("ry"))
+                .fold(0.0, f64::max);
+            6 + if radius > 0.0 { quarters(radius) } else { 0 }
+        }
+        // A move, four quarters and a close.
+        "circle" | "ellipse" => {
+            let radius = length("r")
+                .into_iter()
+                .chain(length("rx"))
+                .chain(length("ry"))
+                .fold(0.0, f64::max);
+            2 + quarters(radius)
+        }
+        _ => 0,
+    }
+}
+
+/// The segments `svgtypes::SimplifyingPathParser`, which `usvg` reads path
+/// data with, makes of `data`, counted without making them: an arc becomes
+/// as many cubic curves as `kurbo` approximates it with, and a close may be
+/// followed by a move it adds.
+fn path_vertices(data: &str) -> u64 {
+    use svgtypes::PathSegment;
+    let (mut current, mut start) = ((0.0, 0.0), (0.0, 0.0));
+    let mut count = 0u64;
+    for segment in svgtypes::PathParser::from(data) {
+        let Ok(segment) = segment else {
+            break;
+        };
+        let to = |abs: bool, x: f64, y: f64| {
+            if abs {
+                (x, y)
+            } else {
+                (current.0 + x, current.1 + y)
+            }
+        };
+        let (next, segments) = match segment {
+            PathSegment::MoveTo { abs, x, y } => {
+                let next = to(abs, x, y);
+                start = next;
+                (next, 1)
+            }
+            PathSegment::LineTo { abs, x, y }
+            | PathSegment::CurveTo { abs, x, y, .. }
+            | PathSegment::SmoothCurveTo { abs, x, y, .. }
+            | PathSegment::Quadratic { abs, x, y, .. }
+            | PathSegment::SmoothQuadratic { abs, x, y } => (to(abs, x, y), 1),
+            PathSegment::HorizontalLineTo { abs, x } => {
+                (to(abs, x, if abs { current.1 } else { 0.0 }), 1)
+            }
+            PathSegment::VerticalLineTo { abs, y } => {
+                (to(abs, if abs { current.0 } else { 0.0 }, y), 1)
+            }
+            PathSegment::EllipticalArc {
+                abs,
+                rx,
+                ry,
+                x_axis_rotation,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => {
+                let next = to(abs, x, y);
+                let arc = kurbo::SvgArc {
+                    from: kurbo::Point::new(current.0, current.1),
+                    to: kurbo::Point::new(next.0, next.1),
+                    radii: kurbo::Vec2::new(rx, ry),
+                    x_rotation: x_axis_rotation.to_radians(),
+                    large_arc,
+                    sweep,
+                };
+                let segments = kurbo::Arc::from_svg_arc(&arc).map_or(1, |arc| {
+                    arc_segments(arc.radii.x.max(arc.radii.y), arc.sweep_angle)
+                });
+                (next, segments)
+            }
+            PathSegment::ClosePath { .. } => (start, 2),
+        };
+        current = next;
+        count = count.saturating_add(segments);
+    }
+    count
+}
+
+/// The cubic curves that `kurbo` approximates an arc of `radius` that sweeps
+/// `sweep` radians with, at the tolerance that `svgtypes` and `usvg` use.
+fn arc_segments(radius: f64, sweep: f64) -> u64 {
+    const TOLERANCE: f64 = 0.1;
+    let per_turn = (1.1163 * radius.abs() / TOLERANCE)
+        .powf(1.0 / 6.0)
+        .max(3.999_999);
+    let segments = (per_turn * sweep.abs() / std::f64::consts::TAU).ceil();
+    // A radius that is not a number makes no curve; one past any count is
+    // counted as the most there can be.
+    if segments.is_nan() {
+        1
+    } else {
+        (segments as u64).max(1)
+    }
+}
+
+/// The largest number of user units the length `value` can be: an absolute
+/// length converted to pixels, and the largest radius `usvg` can hold for a
+/// length relative to a font or a viewport.
+fn length_upper_bound(value: &str) -> f64 {
+    use svgtypes::LengthUnit;
+    let largest = f64::from(f32::MAX);
+    let Ok(length) = value.parse::<svgtypes::Length>() else {
+        return 0.0;
+    };
+    let pixels = match length.unit {
+        LengthUnit::None | LengthUnit::Px => 1.0,
+        LengthUnit::In => 96.0,
+        LengthUnit::Cm => 96.0 / 2.54,
+        LengthUnit::Mm => 96.0 / 25.4,
+        LengthUnit::Pt => 4.0 / 3.0,
+        LengthUnit::Pc => 16.0,
+        _ => return largest,
+    };
+    (length.number.abs() * pixels).min(largest)
 }
 
 /// The id a `use` or a pattern refers to in the same document.
