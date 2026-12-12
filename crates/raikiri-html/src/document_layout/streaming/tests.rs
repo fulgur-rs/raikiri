@@ -1278,6 +1278,88 @@ fn font_face_sources_are_fetched_once_per_stream() {
 }
 
 #[test]
+fn failed_images_are_requested_once_per_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // Each checkpoint lays out again the paragraphs of the pages it has not
+    // delivered, and preloads their images; none of these can be fetched.
+    let html: String = (0..100)
+        .map(|index| {
+            format!(
+                "<p style='background-image: url(i{index}.png)'>paragraph {index} \
+                 with enough text to fill a line</p>"
+            )
+        })
+        .collect();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    let summary = completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    let requests = provider.requests.lock().unwrap().clone();
+    let mut distinct = requests.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 100);
+    assert_eq!(requests.len(), 100, "{requests:?}");
+    // The last layout still reports why its images were skipped, though it
+    // did not ask for them again.
+    assert!(
+        summary.warnings.iter().any(|warning| matches!(
+            &warning.kind,
+            WarningKind::NetworkFallback { url } if url.path().ends_with("/i99.png")
+        )),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn image_request_limit_spans_the_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // More failing images than the limit, each on a paragraph of its own,
+    // so later checkpoints bring new URLs.
+    let html: String = (0..300)
+        .map(|index| {
+            format!(
+                "<p style='background-image: url(i{index}.png)'>paragraph {index} \
+                 with enough text to fill a line</p>"
+            )
+        })
+        .collect();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    let summary = completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    assert_eq!(provider.requests.lock().unwrap().len(), 256);
+    assert!(summary.warnings.iter().any(|warning| matches!(
+        warning.kind,
+        WarningKind::ResourceLimitExceeded {
+            kind: raikiri_traits::ResourceKind::Image,
+            ..
+        }
+    )));
+}
+
+#[test]
 fn late_absolute_elements_on_delivered_pages_are_skipped() {
     let stamp = "<div style='position: absolute; top: 0'>stamp</div>";
     let html = format!(

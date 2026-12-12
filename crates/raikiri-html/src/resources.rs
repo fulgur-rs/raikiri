@@ -45,7 +45,7 @@ use image_cache::{
     BackgroundInflight, CachedBackgroundImage, CachedBackgroundSource, DecodedImageCache,
     InlineImageLease, ProcessDecodeGuard, ProcessImageBudget,
 };
-pub(crate) use network::{FontSources, NetworkFontFaceLoader, ResourceNetworkProvider};
+pub(crate) use network::{NetworkFontFaceLoader, ResourceNetworkProvider, SharedFetches};
 pub use svg_images::RenderSvgImages;
 
 /// Default maximum response size accepted through [`RenderResources`].
@@ -55,6 +55,94 @@ pub const DEFAULT_MAX_AGGREGATE_RESOURCE_BYTES: u64 = 128 * 1024 * 1024;
 /// Maximum accounted background and SVG data-image bytes retained per resource set.
 const DEFAULT_MAX_DECODED_IMAGE_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_BACKGROUND_IMAGE_ATTEMPTS: usize = 256;
+
+/// The CSS image requests of a document, shared by every layout of it: how
+/// many were sent, and the warnings of those that failed.
+///
+/// A streamed document is laid out again at every checkpoint, and each layout
+/// preloads the images of the whole document. Keeping the count and the
+/// failures here makes the request limit span the document, and a failed URL
+/// is not requested again: a later layout reports the same warnings instead.
+#[derive(Default)]
+pub(crate) struct ImageRequests {
+    ledger: Mutex<ImageRequestLedger>,
+}
+
+#[derive(Default)]
+struct ImageRequestLedger {
+    attempts: usize,
+    failed: HashMap<Url, Vec<RenderWarning>>,
+}
+
+impl ImageRequests {
+    fn ledger(&self) -> std::sync::MutexGuard<'_, ImageRequestLedger> {
+        self.ledger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Whether a request fits the document's request limit.
+pub(crate) enum RequestSlot {
+    Granted,
+    /// The limit was reached; `first` is set for the first refusal of the
+    /// layout, which reports it.
+    Refused {
+        first: bool,
+    },
+}
+
+/// The warning kind that reports the image request limit.
+pub(crate) fn request_limit_kind() -> WarningKind {
+    WarningKind::ResourceLimitExceeded {
+        kind: ResourceKind::Image,
+        limit: MAX_BACKGROUND_IMAGE_ATTEMPTS as u64,
+        actual: MAX_BACKGROUND_IMAGE_ATTEMPTS as u64 + 1,
+    }
+}
+
+/// The CSS images one layout has preloaded: the URLs it tried, whether it
+/// reported the request limit, and the requests of the document it counts
+/// with.
+#[derive(Default)]
+pub(crate) struct ImagePreloads {
+    seen: std::collections::HashSet<Url>,
+    limit_reported: bool,
+    requests: Arc<ImageRequests>,
+}
+
+impl ImagePreloads {
+    /// Preloads that count with `requests`, which other layouts share.
+    pub(crate) fn sharing(requests: Arc<ImageRequests>) -> Self {
+        Self {
+            requests,
+            ..Self::default()
+        }
+    }
+
+    /// Count one more request against the document's limit.
+    pub(crate) fn take_request(&mut self) -> RequestSlot {
+        let mut ledger = self.requests.ledger();
+        if ledger.attempts < MAX_BACKGROUND_IMAGE_ATTEMPTS {
+            ledger.attempts += 1;
+            return RequestSlot::Granted;
+        }
+        let first = !self.limit_reported;
+        self.limit_reported = true;
+        RequestSlot::Refused { first }
+    }
+
+    /// How many requests the document has sent so far.
+    #[cfg(test)]
+    pub(crate) fn attempts(&self) -> usize {
+        self.requests.ledger().attempts
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_attempts(&mut self, attempts: usize) {
+        self.requests.ledger().attempts = attempts;
+    }
+}
 const MAX_SVG_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Network response byte limits for one render operation.
 ///
@@ -583,17 +671,15 @@ impl<'a> RenderResources<'a> {
         &self,
         cascade: &raikiri_style::CascadeResult,
         warnings: &SharedRenderWarnings,
-        seen: &mut std::collections::HashSet<Url>,
-        attempts: &mut usize,
+        preloads: &mut ImagePreloads,
         signal: Option<&AbortSignal>,
     ) {
-        self.preload_element_background_images(cascade, None, warnings, seen, attempts, signal);
+        self.preload_element_background_images(cascade, None, warnings, preloads, signal);
         self.preload_page_context_background_images(
             &cascade.page,
             None,
             warnings,
-            seen,
-            attempts,
+            preloads,
             signal,
         );
     }
@@ -603,16 +689,15 @@ impl<'a> RenderResources<'a> {
     ///
     /// Element computed values do not depend on the page query, so a paged
     /// caller scans them once and then calls
-    /// [`Self::preload_page_context_background_images`] per page. `seen` and
-    /// `attempts` are shared across those calls so deduplication and the
-    /// request limit span the whole document.
+    /// [`Self::preload_page_context_background_images`] per page. `preloads`
+    /// is shared across those calls so deduplication and the request limit
+    /// span the whole document.
     pub(crate) fn preload_element_background_images(
         &self,
         cascade: &raikiri_style::CascadeResult,
         base_url: Option<&Url>,
         warnings: &SharedRenderWarnings,
-        seen: &mut std::collections::HashSet<Url>,
-        attempts: &mut usize,
+        preloads: &mut ImagePreloads,
         signal: Option<&AbortSignal>,
     ) {
         // Generated pseudo-elements carry their own styles; visit them by
@@ -648,7 +733,7 @@ impl<'a> RenderResources<'a> {
                     .chain(std::iter::once(&computed.border_image.source))
             })
             .filter_map(background_url);
-        self.preload_background_urls(raw_urls, base_url, warnings, seen, attempts, signal);
+        self.preload_background_urls(raw_urls, base_url, warnings, preloads, signal);
     }
 
     /// Fetch image markers and the images of in-flow `::before` and `::after`
@@ -658,8 +743,7 @@ impl<'a> RenderResources<'a> {
         cascade: &raikiri_style::CascadeResult,
         base_url: Option<&Url>,
         warnings: &SharedRenderWarnings,
-        seen: &mut std::collections::HashSet<Url>,
-        attempts: &mut usize,
+        preloads: &mut ImagePreloads,
         signal: Option<&AbortSignal>,
     ) {
         let urls: Vec<String> = cascade
@@ -716,8 +800,7 @@ impl<'a> RenderResources<'a> {
             urls.iter().map(String::as_str).chain(content_urls),
             base_url,
             warnings,
-            seen,
-            attempts,
+            preloads,
             signal,
         );
     }
@@ -731,8 +814,7 @@ impl<'a> RenderResources<'a> {
         page: &PageCascadeResult,
         base_url: Option<&Url>,
         warnings: &SharedRenderWarnings,
-        seen: &mut std::collections::HashSet<Url>,
-        attempts: &mut usize,
+        preloads: &mut ImagePreloads,
         signal: Option<&AbortSignal>,
     ) -> Vec<String> {
         // The cascaded rule of each margin box slot, with `var()` substituted.
@@ -786,8 +868,7 @@ impl<'a> RenderResources<'a> {
                 .chain(content_urls.iter().map(String::as_str)),
             base_url,
             warnings,
-            seen,
-            attempts,
+            preloads,
             signal,
         );
         content_urls
@@ -806,8 +887,7 @@ impl<'a> RenderResources<'a> {
         raw_urls: impl IntoIterator<Item = &'u str>,
         base_url: Option<&Url>,
         warnings: &SharedRenderWarnings,
-        seen: &mut std::collections::HashSet<Url>,
-        attempts: &mut usize,
+        preloads: &mut ImagePreloads,
         signal: Option<&AbortSignal>,
     ) {
         for raw_url in raw_urls {
@@ -821,7 +901,7 @@ impl<'a> RenderResources<'a> {
                 continue;
             }
             let url = url_without_fragment(&original_url);
-            if !seen.insert(url.clone()) {
+            if !preloads.seen.insert(url.clone()) {
                 continue;
             }
             if let Some(violation_type) = self
@@ -854,25 +934,45 @@ impl<'a> RenderResources<'a> {
             if self.cached_background_image(&url).is_some() {
                 continue;
             }
-            if *attempts >= MAX_BACKGROUND_IMAGE_ATTEMPTS {
-                if *attempts == MAX_BACKGROUND_IMAGE_ATTEMPTS {
-                    push_resource_warning(
-                        warnings,
-                        RenderWarning::new(
-                            WarningKind::ResourceLimitExceeded {
-                                kind: ResourceKind::Image,
-                                limit: MAX_BACKGROUND_IMAGE_ATTEMPTS as u64,
-                                actual: (*attempts + 1) as u64,
-                            },
-                            "CSS background image request limit was reached".into(),
-                        ),
-                    );
-                    *attempts += 1;
+            // An earlier layout of the document requested this URL and it
+            // failed: report what it reported rather than ask again.
+            if let Some(earlier) = preloads.requests.ledger().failed.get(&url) {
+                for warning in earlier {
+                    push_resource_warning(warnings, warning.clone());
                 }
                 continue;
             }
-            *attempts += 1;
-            self.fetch_background_image(url, warnings, signal);
+            match preloads.take_request() {
+                RequestSlot::Granted => {}
+                RequestSlot::Refused { first } => {
+                    if first {
+                        push_resource_warning(
+                            warnings,
+                            RenderWarning::new(
+                                request_limit_kind(),
+                                "CSS background image request limit was reached".into(),
+                            ),
+                        );
+                    }
+                    continue;
+                }
+            }
+            let fetch_warnings = SharedRenderWarnings::default();
+            self.fetch_background_image(url.clone(), &fetch_warnings, signal);
+            let reported = std::mem::take(
+                &mut *fetch_warnings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            for warning in &reported {
+                push_resource_warning(warnings, warning.clone());
+            }
+            // An aborted fetch says nothing about the URL, so a later layout
+            // may ask again.
+            let aborted = signal.is_some_and(|signal| signal.is_aborted());
+            if !aborted && self.cached_background_image(&url).is_none() {
+                preloads.requests.ledger().failed.insert(url, reported);
+            }
         }
     }
 

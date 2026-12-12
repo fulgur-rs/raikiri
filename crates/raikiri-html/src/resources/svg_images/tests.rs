@@ -73,7 +73,7 @@ fn populate(images: &RenderSvgImages<'_, '_>, count: usize) -> Vec<(Vec<u8>, Arc
         let lease = fixture_lease(images, "image/png", bytes, Some(image));
         state.remember_data("image/png", bytes, Some(Arc::clone(image)), lease);
     }
-    state.attempts = count;
+    state.preloads.set_attempts(count);
     pictures
 }
 
@@ -152,14 +152,14 @@ fn same_bytes_with_different_mime_and_negative_results_remain_distinct() {
         state.remember_data("image/png", bytes, None, lease);
         let lease = fixture_lease(&images, "image/gif", bytes, Some(&expected));
         state.remember_data("image/gif", bytes, Some(Arc::clone(&expected)), lease);
-        state.attempts = 34;
+        state.preloads.set_attempts(34);
     }
     assert!(images.data("image/png", bytes).is_none());
     assert!(Arc::ptr_eq(
         &images.data("image/gif", bytes).unwrap(),
         &expected
     ));
-    assert_eq!(images.state().attempts, 34);
+    assert_eq!(images.state().preloads.attempts(), 34);
     assert_eq!(images.state().data.len(), 34);
     assert!(images.take_warnings().is_empty());
 }
@@ -202,7 +202,7 @@ fn cached_tail_is_available_after_request_limit_and_abort() {
         assert!(images.data("image/png", b"unknown").is_none());
     }
     assert_eq!(images.state().data.len(), 256);
-    assert_eq!(images.state().attempts, 257);
+    assert_eq!(images.state().preloads.attempts(), 256);
     let warnings = images.take_warnings();
     assert_eq!(warnings.len(), 1);
     assert!(matches!(
@@ -226,7 +226,7 @@ fn rejection_and_abort_do_not_remember_unchecked_data() {
     for _ in 0..2 {
         assert!(images.data("image/png", b"x").is_none());
     }
-    assert_eq!(images.state().attempts, 2);
+    assert_eq!(images.state().preloads.attempts(), 2);
     assert!(images.state().data.is_empty());
     assert!(!images.take_warnings().is_empty());
     let resources = RenderResources::new();
@@ -236,7 +236,7 @@ fn rejection_and_abort_do_not_remember_unchecked_data() {
         .abort_signal(controller.signal.clone());
     controller.abort();
     assert!(images.data("image/png", b"x").is_none());
-    assert_eq!(images.state().attempts, 1);
+    assert_eq!(images.state().preloads.attempts(), 1);
     assert!(images.state().data.is_empty());
     assert!(images.take_warnings().is_empty());
 }

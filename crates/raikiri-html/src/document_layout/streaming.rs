@@ -525,7 +525,7 @@ struct Settings<'r, 'a> {
     network: Option<StreamNetwork<'r>>,
     /// The `@font-face` sources every layout of the stream loads, fetched
     /// once per stream.
-    font_sources: crate::resources::FontSources,
+    shared_fetches: crate::resources::SharedFetches,
     /// Whether the last layout resumed after delivered pages.
     last_resumed: std::cell::Cell<bool>,
     /// How many layouts resumed after delivered pages.
@@ -938,7 +938,7 @@ impl Settings<'_, '_> {
         };
         let mut layout_options = LayoutOptions::new()
             .resources(self.resources)
-            .font_sources(&self.font_sources)
+            .shared_fetches(&self.shared_fetches)
             .preload_background_images(self.preload_background_images)
             .max_running_layout_entries(self.max_running_layout_entries);
         layout_options.svg = self.svg;
@@ -1112,7 +1112,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 max_running_layout_entries: 128,
                 svg: SvgSettings::default(),
                 network: resources.network_adapter().map(StreamNetwork::new),
-                font_sources: crate::resources::FontSources::default(),
+                shared_fetches: crate::resources::SharedFetches::default(),
                 last_resumed: std::cell::Cell::new(false),
                 #[cfg(test)]
                 resumed: std::cell::Cell::new(0),
@@ -1761,7 +1761,7 @@ fn stream_table_windows<S: PageSink>(
     let defaults = &settings.defaults;
     let config = &settings.config;
     let resources = settings.resources;
-    let font_sources = &settings.font_sources;
+    let shared_fetches = &settings.shared_fetches;
     let registrations = settings.consumer_properties;
     let extra = resources.extra_stylesheets();
     let network = settings
@@ -1810,7 +1810,7 @@ fn stream_table_windows<S: PageSink>(
                 defaults.clone(),
                 config,
                 resources,
-                Some(font_sources),
+                Some(shared_fetches),
                 layout_rules,
                 table,
             )
@@ -2269,8 +2269,9 @@ enum WarningSource {
 /// out, as the last layout to lay that content out reported them.
 ///
 /// The cascade and the preloads of every layout cover the whole document,
-/// so their warnings are not kept: a layout reports them again, or does not
-/// when a fetch that failed before succeeded. What a resumed layout does not
+/// so their warnings are not kept: a layout reports them again. A preload
+/// that failed is not requested again; the layout reports the warnings of the
+/// earlier request (see `ImageRequests`). What a resumed layout does not
 /// repeat is what laying out the content of delivered pages reports: the
 /// warnings about its elements, and those of resolving the replaced
 /// resources it shows.
