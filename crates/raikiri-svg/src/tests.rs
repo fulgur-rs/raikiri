@@ -478,6 +478,7 @@ fn selector_freezing_rejects_excessive_descendant_matcher_work() {
             bytes: usize::MAX,
             matches: usize::MAX,
             checks: 100,
+            scans: usize::MAX,
         };
 
         let result = freeze_svg_stylesheet_selectors(&source, &mut budget);
@@ -505,6 +506,7 @@ fn selector_freezing_limits_deep_child_matcher_recursion() {
         bytes: usize::MAX,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = freeze_svg_stylesheet_selectors(&source, &mut budget);
@@ -576,6 +578,7 @@ fn root_style_rewrite_obeys_the_shared_selector_match_budget() {
         bytes: usize::MAX,
         matches: 1,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -600,6 +603,7 @@ fn root_style_rewrite_charges_scoped_css_expansion_before_allocation() {
         bytes: source.len() * 8,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -623,6 +627,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_removing_root_attributes(
         bytes: source.len(),
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -646,6 +651,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_existing_style() 
         bytes: source.len(),
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -675,6 +681,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_replacing_existing_style(
         bytes: budget_bytes,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -699,6 +706,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_stylesheet_text()
         bytes: source.len() + scope_attribute.len(),
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -722,6 +730,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         bytes: usize::MAX,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
     let rewritten = with_root_style_overrides(
         source,
@@ -738,6 +747,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         bytes: bytes_through_scope_rewrite,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = with_root_style_overrides(
@@ -769,6 +779,7 @@ fn stylesheet_rewrite_charges_each_removed_range_as_work() {
         bytes: usize::MAX,
         matches: usize::MAX,
         checks: 1,
+        scans: usize::MAX,
     };
 
     let result = strip_stylesheet_properties(
@@ -789,6 +800,7 @@ fn stylesheet_rewrite_stops_when_declaration_storage_exceeds_budget() {
         bytes: prelude_storage,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = scope_stylesheet_properties(source, "scope", &["background"], &mut budget);
@@ -810,6 +822,7 @@ fn stylesheet_rewrite_stops_before_allocating_scoped_declaration_references() {
             - 1,
         matches: usize::MAX,
         checks: usize::MAX,
+        scans: usize::MAX,
     };
 
     let result = scope_stylesheet_properties(source, "scope", &["background"], &mut budget);

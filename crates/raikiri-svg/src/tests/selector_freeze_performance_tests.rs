@@ -81,6 +81,7 @@ fn candidate_preparation_charges_checks_and_reserved_bytes() {
             checks,
             bytes,
             matches: usize::MAX,
+            scans: usize::MAX,
         };
         assert!(super::super::selector_freeze_candidates(root, &[], &mut budget).is_err());
     }

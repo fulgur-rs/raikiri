@@ -135,13 +135,27 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
     // carries along the attributes of the primitive, and the flood of the clip
     // is as black and opaque as the rules of the sheet leave a flood.
     let mut tests_primitives = false;
+    // This reads more of a style than `usvg` does, which the limits checked
+    // before the parse do not see, so what it reads is held to the same
+    // limits here. A sheet past them leaves the document as written.
+    let mut style_budget = super::InitialParseSelectorBudget::new();
     for node in xml.descendants().filter(|node| node.has_tag_name("style")) {
         if node
             .attribute("type")
             .is_none_or(|kind| kind.is_empty() || kind == "text/css")
         {
             for css in node.children().filter_map(|child| child.text()) {
-                crate::css::parse_more(&mut sheet, css);
+                let before = sheet.rules.len();
+                if style_budget.charge_stylesheet_text(css).is_err() {
+                    return Cow::Borrowed(source);
+                }
+                crate::css::append(&mut sheet, css);
+                if style_budget
+                    .charge_selectors(sheet.rules.len() - before)
+                    .is_err()
+                {
+                    return Cow::Borrowed(source);
+                }
                 tests_style |= tests_attribute(css, "style");
                 tests_divisor |= tests_attribute(css, "divisor");
                 tests_geometry |= geometry::all()
@@ -154,12 +168,20 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
             }
         }
     }
+    if style_budget
+        .charge_stylesheet_sort_work(sheet.rules.len())
+        .is_err()
+    {
+        return Cow::Borrowed(source);
+    }
+    crate::css::sort(&mut sheet);
     // The rules that say something about a geometry property or a filter. The
-    // others cannot change what is read below, and are not matched.
-    let masks: Vec<u16> = sheet
+    // others cannot change what is read below, and are not looked at.
+    let rules: Vec<(&simplecss::Rule<'_>, u16)> = sheet
         .rules
         .iter()
-        .map(|rule| geometry::declared_mask(&rule.declarations))
+        .map(|rule| (rule, geometry::declared_mask(&rule.declarations)))
+        .filter(|(_, mask)| *mask != 0)
         .collect();
     let mut budget = super::SelectorFreezeBudget::new();
     let mut edits: Vec<Edit> = Vec::new();
@@ -202,7 +224,7 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
         } | if filtered { geometry::FILTER } else { 0 };
         let found = if wanted == 0 {
             Vec::new()
-        } else if let Some(found) = declarations(node, &sheet, &masks, wanted, &mut budget) {
+        } else if let Some(found) = declarations(node, &rules, wanted, &mut budget) {
             found
         } else {
             // Finding out takes more than the budget allows, which leaves the
@@ -438,13 +460,15 @@ fn set_attribute(source: &str, node: roxmltree::Node<'_, '_>, name: &str, value:
 /// `None` when finding out takes more than the budget allows.
 fn declarations<'a>(
     node: roxmltree::Node<'a, '_>,
-    sheet: &simplecss::StyleSheet<'a>,
-    masks: &[u16],
+    rules: &[(&simplecss::Rule<'a>, u16)],
     wanted: u16,
     budget: &mut super::SelectorFreezeBudget,
 ) -> Option<Vec<simplecss::Declaration<'a>>> {
     let mut found = Vec::new();
-    for (rule, mask) in sheet.rules.iter().zip(masks) {
+    // Each rule looked at is charged, whether its selector is checked or not,
+    // so the shapes times the rules stay within the budget.
+    budget.scan(rules.len()).ok()?;
+    for (rule, mask) in rules {
         if mask & wanted != 0
             && super::budgeted_selector_matches(&rule.selector, node, budget).ok()?
         {
