@@ -983,8 +983,11 @@ pub struct MarginBoxNamedValues {
     /// The values of the `string-set` assignments that the page index has
     /// chosen so far, by element and name: every margin box of every page
     /// that shows one would otherwise rebuild it.
-    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), (Arc<str>, bool)>>,
+    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), NamedString>>,
 }
+
+/// A named string value, and whether it is full.
+type NamedString = (Arc<str>, bool);
 
 #[derive(Debug, Default)]
 struct NamedValues {
@@ -1031,8 +1034,8 @@ impl MarginBoxNamedValues {
         // Built without the lock, so that boxes resolved in parallel do not
         // wait on each other; a value built twice is the same.
         let (value, full) = string_set_text(document, cascade, idx, name)?;
-        let (value, full) = lock().entry(key).or_insert((value.into(), full));
-        Some((Arc::clone(value), *full))
+        let (value, full) = lock().entry(key).or_insert((value.into(), full)).clone();
+        Some((value, full))
     }
 
     fn table(&self, document: &Document, cascade: &CascadeResult) -> &NamedValues {

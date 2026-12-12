@@ -1256,7 +1256,7 @@ fn text_after_a_full_named_string_is_left_out_of_a_consumer_value() {
     .expect("layout");
     assert_eq!(
         observer.0,
-        [raikiri_traits::ConsumerPropertyValue::Text(long.into())]
+        [raikiri_traits::ConsumerPropertyValue::Text(long)]
     );
 }
 
