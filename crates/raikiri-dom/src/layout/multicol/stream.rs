@@ -370,8 +370,16 @@ pub(super) fn unbroken_column_ends(items: &[Item]) -> Vec<f32> {
 
 /// The least length of a column that `items` balance in: the longest line,
 /// the orphans and the widows of each paragraph, and each box that avoids a
-/// break inside it.
-pub(super) fn least_column_length(items: &[Item]) -> f32 {
+/// break inside it. `keeps_margin` says whether the first item keeps its
+/// block-start margin, which a column break before it truncates.
+pub(super) fn least_column_length(items: &[Item], keeps_margin: bool) -> f32 {
+    let leading = |index: usize, item: &Item| {
+        if index == 0 && keeps_margin {
+            item.block_margins.0
+        } else {
+            0.0
+        }
+    };
     // A line never breaks, and the columns are first made long enough to
     // hold the orphans and the widows of each paragraph, as in Chromium.
     // The first piece of a paragraph holds its block-start edges, and the
@@ -389,11 +397,7 @@ pub(super) fn least_column_length(items: &[Item]) -> f32 {
                 .iter()
                 .map(|(start, end)| end - start)
                 .fold(0.0f32, f32::max);
-            let margin = if index == 0 {
-                item.block_margins.0
-            } else {
-                0.0
-            };
+            let margin = leading(index, item);
             let (spare, edge) = item.tail(lines[count - 1].1);
             let trailing = if spare > EPSILON { 0.0 } else { edge };
             Some(
@@ -403,12 +407,13 @@ pub(super) fn least_column_length(items: &[Item]) -> f32 {
             )
         })
         // A box that avoids a break inside it is first given a column of its
-        // own length.
+        // own length, and of its margin where the column keeps that.
         .chain(
             items
                 .iter()
-                .filter(|item| item.avoid_inside)
-                .map(Item::block_size),
+                .enumerate()
+                .filter(|(_, item)| item.avoid_inside)
+                .map(|(index, item)| leading(index, item) + item.block_size()),
         )
         .fold(0.0f32, f32::max)
 }
@@ -416,7 +421,7 @@ pub(super) fn least_column_length(items: &[Item]) -> f32 {
 /// The least column block size, up to `limit`, at which the stream of
 /// `items` fits `count` columns.
 pub(super) fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) -> f32 {
-    let floor = least_column_length(items);
+    let floor = least_column_length(items, true);
     // The stream in one column, which the columns share as evenly as
     // breaks allow.
     // Forced breaks split it into columns already: the content of each

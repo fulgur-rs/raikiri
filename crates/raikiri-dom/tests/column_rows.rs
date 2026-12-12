@@ -707,3 +707,44 @@ fn a_content_box_maximum_width_adds_the_padding() {
         ],
     );
 }
+
+#[test]
+fn balancing_keeps_the_leading_margin_of_an_unbreakable_box() {
+    for (name, style) in [
+        ("contained margin", "contain:size"),
+        ("avoid margin", "break-inside:avoid"),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='{TWO};column-height:40px'>\
+                 <div id=a style='height:15px;margin-top:10px;{style}'></div>\
+                 <div id=s style='column-span:all;height:5px'></div></div>{AFTER}"
+            ),
+            &[
+                ("a", &[(8.0, 18.0, 100.0, 15.0)]),
+                ("s", &[(8.0, 33.0, 200.0, 5.0)]),
+                after(48.0),
+            ],
+        );
+    }
+}
+
+#[test]
+fn balancing_drops_the_margin_a_column_break_truncates() {
+    check(
+        "truncated margin",
+        &format!(
+            "<div style='{TWO};column-height:40px'>\
+             <div id=x style='height:5px'></div>\
+             <div id=a style='height:15px;margin-top:10px;contain:size'></div>\
+             <div id=s style='column-span:all;height:5px'></div></div>{AFTER}"
+        ),
+        &[
+            ("x", &[(8.0, 8.0, 100.0, 5.0)]),
+            ("a", &[(108.0, 8.0, 100.0, 15.0)]),
+            ("s", &[(8.0, 23.0, 200.0, 5.0)]),
+            after(48.0),
+        ],
+    );
+}
