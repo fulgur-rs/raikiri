@@ -3778,10 +3778,11 @@ fn multicol_columns_takes_a_column_height_after_a_slash() {
         parse_entire("3 20px / 5px", "columns"),
         columns(ColumnCountValue::Count(3), px(20.0), px(5.0))
     );
-    for source in ["/ 5px", "2 / -1px", "2 / 3", "2 /", "2 / 5px 1"] {
-        // cov:ignore: assertion failure formatting is only evaluated on a regression.
-        assert_eq!(parse_entire(source, "columns"), None, "{source}");
-    }
+    let rejected = ["/ 5px", "2 / -1px", "2 / 3", "2 /", "2 / 5px 1"];
+    assert_eq!(
+        rejected.map(|source| (source, parse_entire(source, "columns"))),
+        rejected.map(|source| (source, None))
+    );
 }
 
 #[test]
