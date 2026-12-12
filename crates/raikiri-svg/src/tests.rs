@@ -1842,6 +1842,29 @@ fn styled_source_rejects_external_resources_before_exporting_xml() {
 }
 
 #[test]
+fn styled_source_exports_split_local_stylesheets_and_reads_nested_ones_once() {
+    let export = |content: &str| {
+        let source = format!("<svg xmlns='{SVG_NAMESPACE}' width='10' height='10'>{content}</svg>");
+        SvgDocument::parse(source.as_bytes())
+            .unwrap()
+            .styled_source(
+                SvgViewport {
+                    width: 10.0,
+                    height: 10.0,
+                },
+                SvgRootStyle::default(),
+            )
+    };
+    export("<style><!--x-->rect{fill:url(#p)}<g/>rect{}</style>").unwrap();
+    // A style element nested in another one passes the reference check with
+    // the outer one's text content, and is refused later as unsupported.
+    assert!(matches!(
+        export("<style>rect{fill:red}<style>rect{fill:url(#p)}</style></style>"),
+        Err(SvgError::InvalidDocument(_))
+    ));
+}
+
+#[test]
 fn exported_css_reference_validation_is_bounded_and_preserves_literal_strings() {
     use super::{MAX_CSS_NESTING, reject_external_css_references};
     reject_external_css_references(
