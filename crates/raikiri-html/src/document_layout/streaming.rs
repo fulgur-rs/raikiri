@@ -433,7 +433,10 @@ pub struct StreamingLayout<'r, 'a, S> {
     /// Input bytes fed since the last checkpoint.
     unchecked_bytes: usize,
     checkpoint_bytes: usize,
-    /// Value of `input_bytes` when the last checkpoint copied the document.
+    /// Input bytes that have reached the parser; `input_bytes` also counts
+    /// the rest of the chunk being fed.
+    parsed_bytes: u64,
+    /// Value of `parsed_bytes` when the last checkpoint copied the document.
     cascaded_bytes: u64,
     /// The style sheets hold selectors that depend on later content, so no
     /// page is final before the input ends: later checkpoints are skipped.
@@ -1117,6 +1120,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             input_bytes: 0,
             unchecked_bytes: 0,
             checkpoint_bytes: CHECKPOINT_BYTES,
+            parsed_bytes: 0,
             cascaded_bytes: 0,
             no_final_pages: false,
             #[cfg(test)]
@@ -1238,6 +1242,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             ParseOpts::default(),
                         )));
                         self.input_bytes = 0;
+                        self.parsed_bytes = 0;
                         self.cascaded_bytes = 0;
                         self.unchecked_bytes = 0;
                         bytes = &bytes[take..];
@@ -1302,6 +1307,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             let (piece, tail) = rest.split_at(room.min(rest.len()));
             rest = tail;
             self.input.feed(piece).map_err(RenderError::from)?;
+            self.parsed_bytes += piece.len() as u64;
             if let Some(error) = parse_limit_error(self.input.sink()) {
                 return Err(error);
             }
@@ -1387,7 +1393,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         });
         // The snapshot copies the whole document: space the next one out
         // as for a cascade.
-        self.cascaded_bytes = self.input_bytes;
+        self.cascaded_bytes = self.parsed_bytes;
         // Layout needs a body to lay out. Until it starts, in a long head for
         // one, no page can be final.
         if !may_have_body(&parsed.dom) {

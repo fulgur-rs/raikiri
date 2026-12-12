@@ -142,3 +142,15 @@ fn a_signal_fired_after_checkpoints_stop_ends_the_stream() {
         StreamStatus::Aborted
     ));
 }
+
+#[test]
+fn one_large_feed_spaces_checkpoints_by_the_parsed_input() {
+    // The whole document in one feed: each checkpoint counts only the
+    // input parsed before it, as with small feeds.
+    let html = long_document();
+    let resources = RenderResources::new();
+    let whole = fed(&resources, &html, html.len(), 256, LayoutConfig::default());
+    let pieces = fed(&resources, &html, 64, 256, LayoutConfig::default());
+    assert_eq!(whole.cascades, pieces.cascades);
+    assert_eq!(whole.cascaded_bytes, pieces.cascaded_bytes);
+}
