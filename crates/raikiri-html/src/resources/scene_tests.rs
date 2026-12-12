@@ -697,8 +697,9 @@ fn replacing_a_large_source_with_a_small_source_releases_the_difference() {
     cache
         .insert_source(url("a"), CachedBackgroundSource::Raster(image))
         .unwrap();
-    assert_eq!(budget.retained(), 4);
-    assert_eq!(cache.decoded_bytes, 4);
+    let charged = super::image_cache::raster_entry_bytes(&url("a"), 4);
+    assert_eq!(budget.retained(), charged);
+    assert_eq!(cache.decoded_bytes, charged);
     drop(cache);
     assert_eq!(budget.retained(), 0);
 }

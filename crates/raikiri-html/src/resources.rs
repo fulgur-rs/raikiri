@@ -447,14 +447,21 @@ impl<'a> RenderResources<'a> {
     }
 
     fn image_cache_effective_remaining(&self, url: &Url) -> u64 {
-        let (per_available, prior) = {
+        let (per_available, prior, entry) = {
             let cache = self
                 .image_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (cache.remaining_for(url), cache.prior_bytes(url))
+            (
+                cache.remaining_for(url),
+                cache.prior_bytes(url),
+                cache.new_raster_entry_bytes(url),
+            )
         };
-        per_available.min(self.process_budget.available_for(prior))
+        // A new entry also pays for its key and metadata when it is kept.
+        per_available
+            .min(self.process_budget.available_for(prior))
+            .saturating_sub(entry)
     }
 
     fn inline_image_remaining(&self) -> u64 {

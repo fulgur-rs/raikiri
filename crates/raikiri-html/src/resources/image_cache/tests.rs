@@ -92,17 +92,35 @@ fn rejected_source_replacement_preserves_scene_and_learned_state() {
     assert_eq!(budget.retained(), before_process);
 }
 
+/// What an entry pays for its key and metadata, and a raster source for its
+/// decoded image and the counts of its `Arc`.
+fn entry_bytes(url: &Url, source: &CachedBackgroundSource) -> u64 {
+    let image = match source {
+        CachedBackgroundSource::Raster(_) => {
+            std::mem::size_of::<DecodedImage>() + 2 * std::mem::size_of::<usize>()
+        }
+        CachedBackgroundSource::Svg(_) => 0,
+    };
+    (std::mem::size_of::<CachedBackgroundImage>()
+        + std::mem::size_of::<Url>()
+        + 2 * std::mem::size_of::<usize>()
+        + image
+        + url.as_str().len()) as u64
+}
+
+/// What a kept raster source of four pixel bytes under `url` is charged.
+fn tiny_raster_entry(url: &Url) -> u64 {
+    let raster = CachedBackgroundSource::Raster(Arc::new(DecodedImage::new(1, 1, vec![0; 4])));
+    4 + entry_bytes(url, &raster)
+}
+
 // This oracle deliberately scans entries without consulting the delta planner.
 fn assert_accounting(cache: &DecodedImageCache) {
     let mut identities = HashMap::new();
     let mut total = 0;
     for (url, entry) in &cache.entries {
-        total += DecodedImageCache::raster_bytes(entry);
+        total += DecodedImageCache::raster_bytes(entry) + entry_bytes(url, &entry.source);
         if let CachedBackgroundSource::Svg(document) = &entry.source {
-            total += (std::mem::size_of::<CachedBackgroundImage>()
-                + std::mem::size_of::<Url>()
-                + 2 * std::mem::size_of::<usize>()
-                + url.as_str().len()) as u64;
             identities.entry(Arc::as_ptr(document)).or_insert_with(|| {
                 document
                     .source_only_retained_bytes()
@@ -173,7 +191,10 @@ fn source_identity_transitions_match_independent_scan_and_release_all_bytes() {
         assert_accounting(&cache);
     }
     assert_eq!(cache.source_ledger.len(), 0);
-    assert_eq!(budget.retained(), urls.len() as u64 * 4);
+    assert_eq!(
+        budget.retained(),
+        urls.iter().map(tiny_raster_entry).sum::<u64>()
+    );
     drop(cache);
     assert_eq!(budget.retained(), 0);
 }
@@ -233,12 +254,12 @@ fn raster_eviction_and_source_replacement_keep_ledger_and_budget_consistent() {
     assert_accounting(&cache);
     cache
         .insert_source(
-            url,
+            url.clone(),
             CachedBackgroundSource::Raster(Arc::new(DecodedImage::new(1, 1, vec![0; 4]))),
         )
         .unwrap();
     assert_accounting(&cache);
-    assert_eq!(budget.retained(), 4);
+    assert_eq!(budget.retained(), tiny_raster_entry(&url));
 }
 
 #[test]
@@ -294,7 +315,7 @@ fn failed_source_admission_does_not_change_shared_identity_ownership() {
             )
             .unwrap();
         assert_accounting(&cache);
-        assert_eq!(budget.retained(), 4);
+        assert_eq!(budget.retained(), tiny_raster_entry(&url));
     }
 }
 
@@ -333,4 +354,98 @@ fn replacing_shared_sources_with_an_existing_identity_merges_ownership() {
     assert_eq!(budget.retained(), other.decoded_bytes);
     drop(other);
     assert_eq!(budget.retained(), 0);
+}
+
+#[test]
+fn a_raster_under_a_long_url_is_charged_its_key_and_refused_past_the_budget() {
+    let long = |index: usize| {
+        Url::parse(&format!(
+            "https://account.test/{index}.gif?{}",
+            "a".repeat(64 * 1024)
+        ))
+        .unwrap()
+    };
+    let raster = || CachedBackgroundSource::Raster(Arc::new(DecodedImage::new(1, 1, vec![0; 4])));
+    let cost = tiny_raster_entry(&long(0));
+    assert!(cost > 64 * 1024);
+    // Room for three such entries in the set, and for two in the process.
+    for (max, process, kept) in [(3 * cost, u64::MAX, 3), (u64::MAX, 2 * cost, 2)] {
+        let (mut cache, budget) = cache(max, process);
+        for index in 0..8 {
+            let admitted = cache.insert_source(long(index), raster()).is_ok();
+            assert_eq!(admitted, index < kept, "entry {index}");
+            assert_accounting(&cache);
+        }
+        assert_eq!(cache.entries.len(), kept);
+        assert_eq!(budget.retained(), kept as u64 * cost);
+    }
+}
+
+#[test]
+fn a_decoded_raster_is_charged_its_key_the_first_time_it_is_kept() {
+    let (mut cache, budget) = cache(u64::MAX, u64::MAX);
+    let url = Url::parse(&format!("https://account.test/a.png?{}", "q".repeat(4096))).unwrap();
+    let image = Arc::new(DecodedImage::new(1, 1, vec![0; 4]));
+    let size = ImageRasterSize {
+        width: 1.0,
+        height: 1.0,
+    };
+    for _ in 0..2 {
+        cache
+            .insert_raster(
+                url.clone(),
+                CachedBackgroundSource::Raster(Arc::clone(&image)),
+                size,
+                Arc::clone(&image),
+            )
+            .unwrap();
+        assert_accounting(&cache);
+    }
+    assert_eq!(budget.retained(), tiny_raster_entry(&url));
+}
+
+#[test]
+fn a_replaced_decoded_raster_lets_go_of_the_old_image() {
+    let (mut cache, budget) = cache(u64::MAX, u64::MAX);
+    let url = Url::parse("https://account.test/a.png").unwrap();
+    let old = Arc::new(DecodedImage::new(2, 2, vec![0; 16]));
+    let new = Arc::new(DecodedImage::new(1, 1, vec![0; 4]));
+    for (image, width) in [(&old, 2.0), (&new, 1.0)] {
+        let size = ImageRasterSize {
+            width,
+            height: width,
+        };
+        cache
+            .insert_raster(
+                url.clone(),
+                CachedBackgroundSource::Raster(Arc::clone(image)),
+                size,
+                Arc::clone(image),
+            )
+            .unwrap();
+        assert_accounting(&cache);
+    }
+    assert_eq!(Arc::strong_count(&old), 1);
+    let CachedBackgroundSource::Raster(kept) = &cache.entries[&url].source else {
+        panic!("a raster source");
+    };
+    assert!(Arc::ptr_eq(kept, &new));
+    assert_eq!(budget.retained(), tiny_raster_entry(&url));
+}
+
+#[test]
+fn a_new_raster_entry_costs_its_key_until_the_url_has_one() {
+    let (mut cache, _budget) = cache(u64::MAX, u64::MAX);
+    let url = Url::parse(&format!("https://account.test/b.png?{}", "q".repeat(512))).unwrap();
+    assert_eq!(
+        cache.new_raster_entry_bytes(&url),
+        tiny_raster_entry(&url) - 4
+    );
+    cache
+        .insert_source(
+            url.clone(),
+            CachedBackgroundSource::Raster(Arc::new(DecodedImage::new(1, 1, vec![0; 4]))),
+        )
+        .unwrap();
+    assert_eq!(cache.new_raster_entry_bytes(&url), 0);
 }

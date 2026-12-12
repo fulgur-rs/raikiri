@@ -1,5 +1,5 @@
 use super::*;
-use crate::resources::image_cache::{DecodedImageCache, ProcessImageBudget};
+use crate::resources::image_cache::{DecodedImageCache, ProcessImageBudget, raster_entry_bytes};
 use raikiri_traits::{ImageRasterSize, vector::VectorImage};
 
 mod concurrency_tests;
@@ -148,8 +148,9 @@ fn failed_decode_keeps_only_its_checked_key_and_never_charges_again() {
 #[test]
 fn inline_does_not_take_replacement_credit_from_the_data_stub_url() {
     let bytes = b"encoded";
-    let (resources, process) = isolated(key_bytes(bytes) + 7, u64::MAX);
     let stub = Url::parse("data:,").unwrap();
+    let stub_bytes = raster_entry_bytes(&stub, 4);
+    let (resources, process) = isolated(key_bytes(bytes) + stub_bytes + 3, u64::MAX);
     resources
         .cache_image_source(stub.clone(), CachedBackgroundSource::Raster(fresh()))
         .unwrap();
@@ -163,7 +164,8 @@ fn inline_does_not_take_replacement_credit_from_the_data_stub_url() {
             .is_none()
     );
     assert_eq!(used(&resources), key_bytes(bytes));
-    assert_eq!(process.retained(), key_bytes(bytes) + 4);
+    assert_eq!(process.retained(), key_bytes(bytes) + stub_bytes);
+    // The stub's own pixels are credited back; its entry is not.
     assert_eq!(resources.image_cache_effective_remaining(&stub), 7);
     assert!(
         images
@@ -174,7 +176,7 @@ fn inline_does_not_take_replacement_credit_from_the_data_stub_url() {
     );
     assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
     drop(images);
-    assert_eq!(process.retained(), 4);
+    assert_eq!(process.retained(), stub_bytes);
     drop(resources);
     assert_eq!(process.retained(), 0);
 }
@@ -218,9 +220,9 @@ fn inline_reservations_limit_background_source_raster_and_scene_admission() {
     drop(images);
     assert_eq!(process.retained(), 0);
     resources
-        .cache_image_source(url, CachedBackgroundSource::Raster(fresh()))
+        .cache_image_source(url.clone(), CachedBackgroundSource::Raster(fresh()))
         .unwrap();
-    assert_eq!(process.retained(), 4);
+    assert_eq!(process.retained(), raster_entry_bytes(&url, 4));
 }
 
 #[test]

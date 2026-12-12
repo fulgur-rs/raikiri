@@ -1358,15 +1358,17 @@ fn process_retained_bound_spans_independent_contexts() {
     let large = png_bytes(32, 32);
     let provider_small = CountingPngProvider::new(small);
     let provider_large = CountingPngProvider::new(large);
-    let shared = Arc::new(ProcessImageBudget::new(200, 4));
+    let first_url = Url::parse("https://images.test/first.png").unwrap();
+    let second_url = Url::parse("https://images.test/second.png").unwrap();
+    // Room for the 1x1 image and not for the 32x32 one beside it.
+    let room = image_cache::raster_entry_bytes(&first_url, 4) + 200;
+    let shared = Arc::new(ProcessImageBudget::new(room, 4));
     let first = RenderResources::new()
         .network_provider(&provider_small)
         .with_test_process_budget(Arc::clone(&shared));
     let second = RenderResources::new()
         .network_provider(&provider_large)
         .with_test_process_budget(Arc::clone(&shared));
-    let first_url = Url::parse("https://images.test/first.png").unwrap();
-    let second_url = Url::parse("https://images.test/second.png").unwrap();
     let warnings = Arc::new(Mutex::new(Vec::new()));
     first.fetch_background_image(first_url.clone(), &warnings, None);
     assert!(first.cached_background_image(&first_url).is_some());
@@ -1418,7 +1420,8 @@ fn cache_insert_paths_cover_per_context_and_replace_branches() {
         )
         .expect("small insert fits");
     assert_eq!(cache.prior_bytes(&url), 4);
-    assert_eq!(budget.retained(), 4);
+    let charged = image_cache::raster_entry_bytes(&url, 4);
+    assert_eq!(budget.retained(), charged);
     let tiny = Arc::new(DecodedImage::new(1, 1, vec![1, 2, 3, 4]));
     cache
         .insert_raster(
@@ -1431,7 +1434,7 @@ fn cache_insert_paths_cover_per_context_and_replace_branches() {
             Arc::clone(&tiny),
         )
         .expect("same-size replace succeeds");
-    assert_eq!(budget.retained(), 4);
+    assert_eq!(budget.retained(), charged);
     cache
         .insert_source(
             url.clone(),
@@ -2091,7 +2094,7 @@ fn cache_smaller_replace_releases_process_bytes() {
             Arc::clone(&big),
         )
         .expect("big insert fits");
-    assert_eq!(budget.retained(), 64);
+    assert_eq!(budget.retained(), image_cache::raster_entry_bytes(&url, 64));
     let small = Arc::new(DecodedImage::new(1, 1, vec![0; 4]));
     cache
         .insert_raster(
@@ -2104,13 +2107,18 @@ fn cache_smaller_replace_releases_process_bytes() {
             small,
         )
         .expect("smaller replace fits");
-    assert_eq!(budget.retained(), 4);
+    assert_eq!(budget.retained(), image_cache::raster_entry_bytes(&url, 4));
     assert_eq!(cache.prior_bytes(&url), 4);
 }
 
 #[test]
 fn concurrent_inserts_bound_process_retained_at_insert() {
-    let shared = Arc::new(ProcessImageBudget::new(100, 4));
+    // Room for one 4x4 image and not for two.
+    let cap = image_cache::raster_entry_bytes(
+        &Url::parse("https://images.test/concurrent-a.png").unwrap(),
+        64,
+    ) + 32;
+    let shared = Arc::new(ProcessImageBudget::new(cap, 4));
     let first_bytes = png_bytes(4, 4);
     let second_bytes = png_bytes(4, 4);
     let first_provider = CountingPngProvider::with_delay(first_bytes, Duration::from_millis(80));
@@ -2169,7 +2177,7 @@ fn concurrent_inserts_bound_process_retained_at_insert() {
         let _ = (first_warnings, second_warnings);
     });
     assert!(
-        shared.retained() <= 100,
+        shared.retained() <= cap,
         "process retained never exceeds the cap, got {}",
         shared.retained()
     );
