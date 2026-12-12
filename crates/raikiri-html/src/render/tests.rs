@@ -137,7 +137,8 @@ fn text_consumer_values_share_one_budget_per_run() {
 
 #[test]
 fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_whole() {
-    let doc = crate::parse_html(&b"<p>a</p>"[..], &crate::ParseOptions::default()).expect("parse");
+    let doc = crate::parse_html(&b"<p data-x=yes>a</p>"[..], &crate::ParseOptions::default())
+        .expect("parse");
     let dom = &doc.uncascaded.dom;
     let p = (0..dom.node_count())
         .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
@@ -165,5 +166,10 @@ fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_who
     assert_eq!(
         text.consumer_value(dom, p, &parse("attr(data-missing, \"fallback\")")),
         Some("fal".to_owned())
+    );
+    text.budget = 2;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("attr(data-x, \"fallback\")")),
+        Some("ye".to_owned())
     );
 }
