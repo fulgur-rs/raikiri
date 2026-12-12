@@ -578,7 +578,9 @@ pub struct FontFaceApplyReport {
     /// rationale as [`Self::applied`].
     pub aliased: Vec<(String, String)>,
     /// Families with no resolvable source left (every source unavailable,
-    /// oversized, unsupported-container, or rejected by the font library). Sorted, same
+    /// oversized, unsupported-container, or rejected by the font library,
+    /// or not tried because earlier sources used up the document's budget
+    /// for failed sources or filled its font layer). Sorted, same
     /// rationale. These families keep their existing behavior — typically
     /// the collection fallback — and never error.
     pub skipped: Vec<String>,

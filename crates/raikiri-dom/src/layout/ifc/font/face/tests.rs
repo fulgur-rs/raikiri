@@ -258,9 +258,8 @@ fn rejected_sources_stop_loading_once_their_bytes_pass_the_budget() {
     let shared = shared_with_ahem();
     let doc = document_layer(&shared, &Limits::default());
     // Distinct spellings defeat the per-URL memo; the byte budget still
-    // bounds the copies. Each rejected attempt spends the loaded and the
-    // (unchanged) decoded bytes.
-    let css: String = (0..200)
+    // bounds the copies.
+    let css: String = (0..1000)
         .map(|i| format!("@font-face {{ font-family: F{i}; src: url(junk?{i}); }}"))
         .collect();
     let loader = CountingLoader {
@@ -270,17 +269,43 @@ fn rejected_sources_stop_loading_once_their_bytes_pass_the_budget() {
     let report = register_font_faces(&doc, &registry(&css), &loader);
     assert_eq!(
         loader.loads.get() as u64,
-        MAX_FAILED_SOURCE_BYTES / (2 * 1024 * 1024)
+        MAX_FAILED_SOURCE_BYTES / (1024 * 1024)
     );
-    assert_eq!(report.skipped.len(), 200);
+    assert_eq!(report.skipped.len(), 1000);
     assert!(report.applied.is_empty());
 }
 
 #[test]
-fn a_rejected_registration_leaves_the_url_usable_for_other_rules() {
+fn bytes_the_font_library_rejects_are_loaded_once() {
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    let css: String = (0..50)
+        .map(|i| format!("@font-face {{ font-family: F{i}; src: url(junk), url(face.ttf); }}"))
+        .collect();
+    let loads = std::cell::RefCell::new(Vec::new());
+    struct Loader<'a>(&'a std::cell::RefCell<Vec<String>>);
+    impl FontFaceLoader for Loader<'_> {
+        fn load(&self, url: &str) -> Option<Vec<u8>> {
+            self.0.borrow_mut().push(url.to_owned());
+            Some(if url == "junk" {
+                vec![0; 64]
+            } else {
+                AHEM.to_vec()
+            })
+        }
+    }
+    let report = register_font_faces(&doc, &registry(&css), &Loader(&loads));
+    assert_eq!(report.applied.len(), 50);
+    let loads = loads.into_inner();
+    assert_eq!(loads.iter().filter(|url| *url == "junk").count(), 1);
+    assert_eq!(loads.len(), 51);
+}
+
+#[test]
+fn a_full_layer_stops_loading_url_sources() {
     let shared = shared_with_ahem();
     // A layer that takes one face: the second rule's registration is
-    // rejected by the layer limit, not by the font.
+    // rejected by the layer, not by the font.
     let limits = Limits {
         max_faces_per_layer: Some(1),
         ..Limits::default()
@@ -300,5 +325,89 @@ fn a_rejected_registration_leaves_the_url_usable_for_other_rules() {
         &loader,
     );
     assert_eq!(report.applied, ["A"]);
+    assert_eq!(report.skipped, ["B", "C"]);
+    assert_eq!(loader.loads.get(), 2);
+}
+
+#[test]
+fn a_descriptor_the_layer_refuses_ends_its_rule_but_not_the_url() {
+    let shared = shared_with_ahem();
+    // B's long family name makes its descriptor too large on its own.
+    let limits = Limits {
+        max_font_descriptor_bytes: Some(64),
+        ..Limits::default()
+    };
+    let doc = document_layer(&shared, &limits);
+    let long = "B".repeat(200);
+    let loader = CountingLoader {
+        bytes: AHEM.to_vec(),
+        loads: Default::default(),
+    };
+    let report = register_font_faces(
+        &doc,
+        &registry(&format!(
+            "@font-face {{ font-family: A; src: url(face.ttf); }}
+             @font-face {{ font-family: {long}; src: url(face.ttf), url(other.ttf); }}
+             @font-face {{ font-family: C; src: url(face.ttf); }}"
+        )),
+        &loader,
+    );
+    assert_eq!(report.applied, ["A", "C"]);
+    assert_eq!(report.skipped, [long]);
     assert_eq!(loader.loads.get(), 3);
+}
+
+#[test]
+fn an_oversized_source_is_loaded_once() {
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    let loader = CountingLoader {
+        bytes: vec![0; FONT_SIZE_CAP as usize + 1],
+        loads: Default::default(),
+    };
+    let report = register_font_faces(
+        &doc,
+        &registry(
+            "@font-face { font-family: A; src: url(big); }
+             @font-face { font-family: B; src: url(big); }",
+        ),
+        &loader,
+    );
+    assert_eq!(loader.loads.get(), 1);
+    assert_eq!(report.skipped, ["A", "B"]);
+}
+
+#[test]
+fn rejections_are_classified_by_what_they_refuse() {
+    let limit = |kind| {
+        FontError::Limit(shodo::limits::LimitExceeded {
+            kind,
+            limit: 1,
+            actual: 2,
+        })
+    };
+    assert!(matches!(
+        rejection(&FontError::Malformed(INVALID_DESCRIPTOR)),
+        Rejection::Descriptor
+    ));
+    assert!(matches!(
+        rejection(&FontError::Malformed("truncated or out of bounds")),
+        Rejection::Bytes
+    ));
+    assert!(matches!(
+        rejection(&limit(LimitKind::FontDescriptorBytes)),
+        Rejection::Descriptor
+    ));
+    assert!(matches!(
+        rejection(&limit(LimitKind::LayerDescriptorBytes)),
+        Rejection::Layer
+    ));
+    assert!(matches!(
+        rejection(&limit(LimitKind::FacesPerLayer)),
+        Rejection::Layer
+    ));
+    assert!(matches!(
+        rejection(&limit(LimitKind::LayerBlobBytes)),
+        Rejection::Bytes
+    ));
 }
