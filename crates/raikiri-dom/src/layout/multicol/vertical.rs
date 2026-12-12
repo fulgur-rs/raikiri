@@ -19,15 +19,19 @@
 //! size at which the stream fits the column count. A container whose content
 //! is its own lines breaks them the same way.
 //!
-//! Containers with other content (floats, out-of-flow boxes, nested column
-//! containers, boxes inside wrappers, atomic inlines) keep the ordinary block
-//! layout.
+//! A box that only holds blocks and adds nothing of its own puts them in the
+//! stream in its place, and a float at the end of the content takes its
+//! place in the stream like a block, at the line-left or line-right edge of
+//! its column. Containers with other content (floats before other content,
+//! out-of-flow boxes, nested column containers, other wrappers, atomic
+//! inlines) keep the ordinary block layout.
 
 use super::*;
 use crate::fragment::{FragmentRect, LayoutFragment};
 use crate::layout::ifc::projection::REPLACED_BOX_TAGS;
 use crate::layout::protocol::OverflowOrigin;
 use crate::node::{MulticolTextFragment, NodeData};
+use raikiri_layout_style::values::{ExpandedDimension, ExpandedLengthPercentageAuto};
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, WritingMode};
 
 #[cfg(test)]
@@ -68,6 +72,10 @@ struct Item {
     widows: usize,
     /// Whether the child spans all the columns (`column-span: all`).
     spanner: bool,
+    /// For a float, whether it floats to the line-right side of its column.
+    float: Option<bool>,
+    /// The plain wrapper that holds the child, if any.
+    wrapper: Option<usize>,
 }
 
 impl Item {
@@ -126,6 +134,8 @@ fn place(items: &[Item], height: f32) -> (Vec<Piece>, f32) {
             previous_end_margin = None;
         }
         let margin = match previous_end_margin {
+            // The margins of a float do not collapse (CSS 2, 8.3.1).
+            Some(previous) if item.float.is_some() => previous + start_margin,
             Some(previous) => collapse(previous, start_margin),
             None => start_margin,
         };
@@ -555,46 +565,178 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         return (!reversed && has_rendered_children(tree, index) && holds_only_text(tree, index))
             .then(|| vec![index]);
     }
-    let children = flow_children(tree, index);
-    let mut placed = Vec::with_capacity(children.len());
-    for child in children {
-        let node = layout_node(tree, child);
-        if !node.is_in_document() || node.is_display_none() {
-            continue;
-        }
-        match &node.data {
-            NodeData::Text(text) if text.text_content.trim().is_empty() => continue,
-            data => matches!(data, NodeData::Element(_)).then_some(())?,
-        }
-        let style = style_of(tree, child);
-        if node.display() != DisplayValue::Block
-            || style.float().is_floated()
-            || node.layout_position() != Position::Static
-            || style.overflow().x != Overflow::Visible
-            || style.overflow().y != Overflow::Visible
-            || node.has_before_or_after_content
-            || node.used_writing_mode != tree.nodes[index].used_writing_mode
-            || node.multicol.is_some()
-            // Cloned decorations repeat at each column edge, which a box
-            // placed whole at each column does not draw.
-            || node.clones_box_decorations
-            // Breaks avoided between siblings move them as a group, which
-            // this strategy does not do.
-            || [node.break_before, node.break_after]
-                .iter()
-                .any(|value| matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn))
-            || node
-                .tag_name()
-                .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))
-        {
-            return None;
-        }
-        if has_rendered_children(tree, child) && !holds_only_text(tree, child) {
-            return None;
-        }
-        placed.push(child);
+    let mut placed = Vec::new();
+    // Content after a float flows beside it, which this strategy does not
+    // do: a float stands only at the end of the content.
+    let mut floated = false;
+    for child in flow_children(tree, index) {
+        place_child(tree, index, child, true, (&mut placed, &mut floated))?;
     }
     (!placed.is_empty()).then_some(placed)
+}
+
+/// Add `child` of the container `index`, or of a wrapper in it, to the boxes
+/// `placed` in the stream of the columns, or the boxes a wrapper holds in its
+/// place, where `wrappers` allows one; `None` when the strategy does not
+/// take the child. `floated` records a float, after which nothing may come.
+fn place_child(
+    tree: &LayoutSession<'_>,
+    index: usize,
+    child: usize,
+    wrappers: bool,
+    (placed, floated): (&mut Vec<usize>, &mut bool),
+) -> Option<()> {
+    let node = layout_node(tree, child);
+    if !node.is_in_document() || node.is_display_none() {
+        return Some(());
+    }
+    match &node.data {
+        NodeData::Text(text) if text.text_content.trim().is_empty() => return Some(()),
+        data => matches!(data, NodeData::Element(_)).then_some(())?,
+    }
+    let style = style_of(tree, child);
+    let float = style.float().is_floated();
+    if *floated
+        // A spanner in a wrapper splits the wrapper between rows.
+        || !wrappers && spanning::is_spanner(tree, child)
+        || node.display() != DisplayValue::Block
+        // A float of an automatic inline size shrinks to fit its content,
+        // which the layout of the child here does not do.
+        || float && style.size().height == Dimension::auto()
+        || node.layout_position() != Position::Static
+        || style.overflow().x != Overflow::Visible
+        || style.overflow().y != Overflow::Visible
+        || node.has_before_or_after_content
+        || node.used_writing_mode != tree.nodes[index].used_writing_mode
+        || node.multicol.is_some()
+        // Cloned decorations repeat at each column edge, which a box
+        // placed whole at each column does not draw.
+        || node.clones_box_decorations
+        // Breaks avoided between siblings move them as a group, which
+        // this strategy does not do.
+        || [node.break_before, node.break_after]
+            .iter()
+            .any(|value| matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn))
+        || node
+            .tag_name()
+            .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))
+        || !wrappers && leans_on_its_wrapper(&style)
+    {
+        return None;
+    }
+    if has_rendered_children(tree, child) && !holds_only_text(tree, child) {
+        // A box that holds only blocks and takes no room of its own puts
+        // them in the stream in its place.
+        (wrappers && is_plain_wrapper(tree, index, child)).then_some(())?;
+        let before = placed.len();
+        for nested in flow_children(tree, child) {
+            // A box the wrapper holds through `display: contents` would not
+            // find the wrapper as its parent.
+            (tree.nodes[nested].parent == Some(child)).then_some(())?;
+            place_child(tree, index, nested, false, (&mut *placed, &mut *floated))?;
+        }
+        return (placed.len() > before).then_some(());
+    }
+    *floated = float;
+    placed.push(child);
+    Some(())
+}
+
+/// Whether a block that a plain wrapper holds needs the wrapper itself: a
+/// percentage of the wrapper's block size, which is automatic and so makes
+/// the percentage behave as `auto`, or a negative block margin, which pulls
+/// the block back over the ones before it so that they overflow the wrapper.
+/// Laid out against the container, with the wrapper spanning its blocks, the
+/// block would reproduce neither.
+fn leans_on_its_wrapper(style: &LayoutStyleView<'_>) -> bool {
+    let (size, min, max, margin) = (
+        style.size(),
+        style.min_size(),
+        style.max_size(),
+        style.margin(),
+    );
+    matches!(
+        size.width.expand(),
+        ExpandedDimension::Percent(_)
+            | ExpandedDimension::Calc(_)
+            | ExpandedDimension::FitContentPercent(_)
+            | ExpandedDimension::FitContentCalc(_)
+    ) || [min.width, max.width].iter().any(|value| {
+        matches!(
+            value.expand(),
+            ExpandedLengthPercentageAuto::Percent(_) | ExpandedLengthPercentageAuto::Calc(_)
+        )
+    }) || [margin.left, margin.right]
+        .iter()
+        .any(|margin| match margin.expand() {
+            ExpandedLengthPercentageAuto::Length(value)
+            | ExpandedLengthPercentageAuto::Percent(value) => value < 0.0,
+            // The sign of a `calc()` may change with its basis.
+            other => matches!(other, ExpandedLengthPercentageAuto::Calc(_)),
+        })
+}
+
+/// Whether `id`, a block in the container `index` that holds blocks, adds
+/// nothing to them: no margin, border or padding, no size of its own, no
+/// break before, after or inside it, no formatting context or containment of
+/// its own, no aspect ratio, the direction of the container, and it neither
+/// floats nor spans the columns. Its blocks then take its place in the stream
+/// of the columns.
+fn is_plain_wrapper(tree: &LayoutSession<'_>, index: usize, id: usize) -> bool {
+    let node = layout_node(tree, id);
+    let style = style_of(tree, id);
+    let (margin, padding, border) = (style.margin(), style.padding(), style.border());
+    let margins = [margin.left, margin.right, margin.top, margin.bottom];
+    let insets = [
+        padding.left,
+        padding.right,
+        padding.top,
+        padding.bottom,
+        border.left,
+        border.right,
+        border.top,
+        border.bottom,
+    ];
+    let (size, min, max) = (style.size(), style.min_size(), style.max_size());
+    !style.float().is_floated()
+        && !spanning::is_spanner(tree, id)
+        && !node.roots_block_context()
+        && !node.paints_whole_box_effects
+        && style.contain() == Contain::NONE
+        // A preferred aspect ratio gives the wrapper a block size of its own.
+        && style.aspect_ratio().is_none()
+        && style.direction() == style_of(tree, index).direction()
+        && node.break_before == BreakBetween::Auto
+        && node.break_after == BreakBetween::Auto
+        && node.break_inside == BreakInside::Auto
+        // Only a length or a percentage of zero is zero at every basis; a
+        // `calc()` may be zero at some and not at others.
+        && margins.iter().all(|margin| {
+            matches!(
+                margin.expand(),
+                ExpandedLengthPercentageAuto::Length(0.0) | ExpandedLengthPercentageAuto::Percent(0.0)
+            )
+        })
+        && insets.iter().all(|inset| {
+            matches!(
+                inset.expand(),
+                ExpandedLengthPercentage::Length(0.0) | ExpandedLengthPercentage::Percent(0.0)
+            )
+        })
+        && [size.width, size.height]
+            .iter()
+            .all(|value| *value == Dimension::auto())
+        && [min.width, min.height, max.width, max.height]
+            .iter()
+            .all(|value| value.is_auto())
+}
+
+/// The plain wrapper of `child` in the container `index`, whose blocks take
+/// its place in the stream (see [`is_plain_wrapper`]).
+fn wrapper_of(tree: &LayoutSession<'_>, index: usize, child: usize) -> Option<usize> {
+    tree.nodes[child].parent.filter(|&parent| {
+        parent != index && layout_node(tree, parent).display() == DisplayValue::Block
+    })
 }
 
 /// Whether `id` has a child that renders: an element or text that is not
@@ -776,6 +918,11 @@ pub(super) fn layout(
         let spanner = spanning::is_spanner(tree, child);
         // A spanner is as long as the container along the inline axis.
         let room = if spanner { inline_size } else { column_inline };
+        let float = match style_of(tree, child).float() {
+            Float::Left => Some(false),
+            Float::Right => Some(true),
+            Float::None => None,
+        };
         let (mut margin, auto_height, (lead, end_edge), auto_margins) = {
             let child_style = style_of(tree, child);
             let margin = child_style.margin();
@@ -783,9 +930,11 @@ pub(super) fn layout(
             // The child's own layout resolves percentages of its padding
             // against another basis than the column; such a child falls back.
             let edges = [padding.left, padding.right, padding.top, padding.bottom];
+            // A `calc()` may hold a percentage that two probes miss, as
+            // negative padding clamps to zero.
             if edges
                 .iter()
-                .any(|edge| edge.resolve_or_zero(Some(0.0)) != edge.resolve_or_zero(Some(100.0)))
+                .any(|edge| !matches!(edge.expand(), ExpandedLengthPercentage::Length(_)))
             {
                 return None;
             }
@@ -811,7 +960,11 @@ pub(super) fn layout(
                 },
                 child_style.size().height == Dimension::auto(),
                 edges,
-                (margin.top.is_auto(), margin.bottom.is_auto()),
+                // The auto margins of a float are zero (CSS 2, 10.3.5).
+                (
+                    float.is_none() && margin.top.is_auto(),
+                    float.is_none() && margin.bottom.is_auto(),
+                ),
             )
         };
         tree.nodes[child].cache.clear();
@@ -897,6 +1050,8 @@ pub(super) fn layout(
             orphans: node.paragraph_orphans.max(1),
             widows: node.paragraph_widows.max(1),
             spanner,
+            float,
+            wrapper: wrapper_of(tree, index, child),
         });
     }
 
@@ -965,6 +1120,82 @@ pub(super) fn layout(
         top: 0.0f32,
         bottom: size.height,
     };
+    // A wrapper takes, in each column, the block range its blocks take there.
+    let mut wrapper_ranges: Vec<(usize, usize, usize, f32, f32)> = Vec::new();
+    for piece in &pieces {
+        let Some(wrapper) = items[piece.item].wrapper else {
+            continue;
+        };
+        // A float, with its margins, adds nothing to the block size of its
+        // wrapper: in a column of its own, the wrapper only starts there.
+        let float = items[piece.item].float.is_some();
+        let (start, end) = if float {
+            (rows[piece.row].start, rows[piece.row].start)
+        } else {
+            let start = rows[piece.row].start + piece.top;
+            (start, start + piece.size)
+        };
+        let key = (wrapper, piece.row, piece.column);
+        let range = wrapper_ranges
+            .iter_mut()
+            .find(|range| (range.0, range.1, range.2) == key);
+        match (range, float) {
+            (Some(_), true) => {}
+            (Some(range), false) => (range.3, range.4) = (range.3.min(start), range.4.max(end)),
+            (None, _) => wrapper_ranges.push((wrapper, piece.row, piece.column, start, end)),
+        }
+    }
+    let mut wrapper_origins: Vec<(usize, Point<f32>)> = Vec::new();
+    // The fragment of each wrapper in each column and where it stands.
+    let mut wrapper_fragments: Vec<((usize, usize, usize), usize, FragmentRect)> = Vec::new();
+    for (position, &(wrapper, row, column, start, end)) in wrapper_ranges.iter().enumerate() {
+        let own: Vec<_> = wrapper_ranges
+            .iter()
+            .filter(|range| range.0 == wrapper)
+            .collect();
+        let fragment_index = own
+            .iter()
+            .position(|range| (range.1, range.2) == (row, column))
+            .unwrap_or(0);
+        let rect = FragmentRect {
+            x: block_left(start, end - start),
+            y: column_top(column),
+            width: end - start,
+            height: column_inline,
+        };
+        let record = tree.fragment_tree.try_push(LayoutFragment {
+            node_id: wrapper,
+            parent: Some(container),
+            fragmentainer: rows[row].first_column + column,
+            rect,
+            fragmentainer_clip: None,
+            fragment_index,
+            fragment_count: own.len(),
+            line_start: None,
+            line_end: None,
+        })?;
+        wrapper_fragments.push(((wrapper, row, column), record, rect));
+        if fragment_index == 0 {
+            let mut layout = tree.nodes[wrapper].layout;
+            layout.order = items
+                .iter()
+                .position(|item| item.wrapper == Some(wrapper))
+                .unwrap_or(position) as u32;
+            layout.size = Size {
+                width: own.iter().map(|range| range.4 - range.3).sum(),
+                height: column_inline,
+            };
+            layout.padding = Edges::default();
+            layout.border = Edges::default();
+            layout.margin = Edges::default();
+            layout.location = Point {
+                x: rect.x,
+                y: rect.y,
+            };
+            tree.set_unrounded_layout(NodeId::from(wrapper), &layout);
+            wrapper_origins.push((wrapper, layout.location));
+        }
+    }
     for (order, item) in items.iter().enumerate() {
         let own: Vec<Piece> = pieces
             .iter()
@@ -980,7 +1211,17 @@ pub(super) fn layout(
         } else {
             column_inline
         };
-        let inline_offset = if style.rtl {
+        // A float stands at the line-left or line-right edge of its column,
+        // which in a vertical writing mode is the top or the bottom.
+        let inline_offset = if let Some(right) = item.float {
+            // The line-left edge is the bottom where the inline axis runs up
+            // the page.
+            if right != (writing_mode == WritingMode::SidewaysLr) {
+                room - item.margin.bottom - item.size.height
+            } else {
+                item.margin.top
+            }
+        } else if style.rtl {
             room - item.margin.bottom - item.size.height
         } else {
             item.margin.top
@@ -1041,6 +1282,14 @@ pub(super) fn layout(
             x: block_left(row_start(&first) + first.origin, whole),
             y: top_of(&first) + inline_offset,
         };
+        // A box in a wrapper stands where it does in the wrapper.
+        if let Some(&(_, origin)) = wrapper_origins
+            .iter()
+            .find(|(wrapper, _)| Some(*wrapper) == item.wrapper)
+        {
+            layout.location.x -= origin.x;
+            layout.location.y -= origin.y;
+        }
         tree.set_unrounded_layout(NodeId::from(item.child), &layout);
         // A box broken between columns paints as the whole box clipped to
         // each column, so a paragraph draws its lines where they lie in it.
@@ -1066,6 +1315,18 @@ pub(super) fn layout(
                 shown
             };
             extend(&mut reach, shown);
+            // A box in a wrapper hangs from the wrapper's fragment in its
+            // column, from where that fragment stands.
+            let (parent, shift) = item
+                .wrapper
+                .and_then(|wrapper| {
+                    wrapper_fragments
+                        .iter()
+                        .find(|(key, _, _)| *key == (wrapper, piece.row, piece.column))
+                })
+                .map_or((container, (0.0, 0.0)), |&(_, record, rect)| {
+                    (record, (rect.x, rect.y))
+                });
             let clip = (own.len() > 1).then(|| {
                 let column_y = column_top(piece.column);
                 // A piece the box goes on after ends where it does, which
@@ -1077,8 +1338,8 @@ pub(super) fn layout(
                     rows[piece.row].block.max(piece.top + piece.size)
                 };
                 FragmentRect {
-                    x: block_left(start, block),
-                    y: column_y.min(y),
+                    x: block_left(start, block) - shift.0,
+                    y: column_y.min(y) - shift.1,
                     width: block,
                     height: (y + item.size.height).max(column_y + column_inline) - column_y.min(y),
                 }
@@ -1086,9 +1347,13 @@ pub(super) fn layout(
             });
             let fragment = LayoutFragment {
                 node_id: item.child,
-                parent: Some(container),
+                parent: Some(parent),
                 fragmentainer: rows[piece.row].first_column + piece.column,
-                rect,
+                rect: FragmentRect {
+                    x: rect.x - shift.0,
+                    y: rect.y - shift.1,
+                    ..rect
+                },
                 fragmentainer_clip: clip,
                 fragment_index: order_in_item,
                 fragment_count: own.len(),
@@ -1220,6 +1485,8 @@ fn own_paragraph(
         orphans: node.paragraph_orphans.max(1),
         widows: node.paragraph_widows.max(1),
         spanner: false,
+        float: None,
+        wrapper: None,
     })
 }
 
