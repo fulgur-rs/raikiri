@@ -314,3 +314,12 @@ fn balancing_keeps_a_box_that_avoids_breaks_whole_where_it_fits() {
     assert_eq!(pieces(&arrangement), [(0, 0, 0.0, 15.0)]);
     assert_eq!(arrangement.rows[0].length, 15.0);
 }
+
+#[test]
+fn balancing_keeps_a_row_as_long_as_its_lines() {
+    let mut paragraph = block(10.0);
+    paragraph.lines = Some(vec![(0.0, 10.0)]);
+    let arrangement = arrange(&[paragraph, spanner(5.0)], wrapping(Some(20.0), 10.0));
+    assert_eq!(arrangement.rows[0].length, 10.0);
+    assert_eq!(arrangement.placed[1].start, 10.0);
+}

@@ -273,15 +273,20 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                     let fits = |balanced: f32| {
                         columns_taken(&place_in(segment, &lengths(balanced)).0) <= room
                     };
-                    // A box that avoids breaks inside it, or that nothing
-                    // breaks, keeps a column of its length where it fits one.
-                    let whole = greedy
+                    // The last row is no shorter than its lines, the orphans
+                    // and widows of its paragraphs, and a box that avoids
+                    // breaks inside it or that nothing breaks, where a row
+                    // holds that.
+                    let first_in_row = greedy
                         .iter()
-                        .filter(|piece| piece.column >= prefix)
-                        .map(|piece| &segment[piece.item])
-                        .filter(|item| item.avoid_inside || item.monolithic)
+                        .find(|piece| piece.column >= prefix)
+                        .map_or(segment.len(), |piece| piece.item);
+                    let in_row = &segment[first_in_row..];
+                    let whole = in_row
+                        .iter()
+                        .filter(|item| item.monolithic)
                         .map(Item::block_size)
-                        .fold(0.0f32, f32::max);
+                        .fold(least_column_length(in_row), f32::max);
                     let guess = (shared / count as f32).max(whole);
                     last_length = least_length(&fits, guess, last_length);
                     place_in(segment, &lengths(last_length)).0

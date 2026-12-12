@@ -368,15 +368,16 @@ pub(super) fn unbroken_column_ends(items: &[Item]) -> Vec<f32> {
     column_ends
 }
 
-/// The least column block size, up to `limit`, at which the stream of
-/// `items` fits `count` columns.
-pub(super) fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) -> f32 {
+/// The least length of a column that `items` balance in: the longest line,
+/// the orphans and the widows of each paragraph, and each box that avoids a
+/// break inside it.
+pub(super) fn least_column_length(items: &[Item]) -> f32 {
     // A line never breaks, and the columns are first made long enough to
     // hold the orphans and the widows of each paragraph, as in Chromium.
     // The first piece of a paragraph holds its block-start edges, and the
     // first item of the stream its block-start margin too; the last piece
     // holds the block-end edges.
-    let floor = items
+    items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
@@ -409,7 +410,13 @@ pub(super) fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) 
                 .filter(|item| item.avoid_inside)
                 .map(Item::block_size),
         )
-        .fold(0.0f32, f32::max);
+        .fold(0.0f32, f32::max)
+}
+
+/// The least column block size, up to `limit`, at which the stream of
+/// `items` fits `count` columns.
+pub(super) fn balanced_height(items: &[Item], count: usize, limit: Option<f32>) -> f32 {
+    let floor = least_column_length(items);
     // The stream in one column, which the columns share as evenly as
     // breaks allow.
     // Forced breaks split it into columns already: the content of each

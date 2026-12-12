@@ -657,3 +657,19 @@ fn a_size_contained_paragraph_keeps_its_lines_together() {
         ],
     );
 }
+
+#[test]
+fn a_line_before_a_spanner_keeps_its_row_tall_enough() {
+    check(
+        "line before a spanner",
+        &format!(
+            "<div style='{TWO};column-height:20px'><p style='margin:0'><span id=l0>x</span></p>\
+             <div id=s style='column-span:all;height:5px'></div></div>{AFTER}"
+        ),
+        &[
+            ("l0", &[(8.0, 8.0, 10.0, 10.0)]),
+            ("s", &[(8.0, 18.0, 200.0, 5.0)]),
+            after(28.0),
+        ],
+    );
+}
