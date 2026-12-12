@@ -37,11 +37,35 @@ const NAME_PREFIX: &str = "raikiri-picture:";
 /// comes from here: a document that writes a name itself has it replaced too.
 /// Elements of every namespace are covered, a superset of those `usvg`
 /// converts, and so are both `href` and `xlink:href`, whichever `usvg` keeps.
+///
+/// A stylesheet may select an element by its `href`, and `usvg` matches the
+/// stylesheets against what it reads. When a stylesheet names `href`, the
+/// matches are frozen first, with the same selector freezing as an exported
+/// source, so they no longer depend on the references.
 pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, References<'_>), SvgError> {
+    let (named, references, selected) = name_references(source)?;
+    if !selected {
+        return Ok((named, references));
+    }
+    let (frozen, _) =
+        crate::freeze_svg_stylesheet_selectors(source, &mut crate::SelectorFreezeBudget::new())?;
+    let (named, references, _) = name_references(&frozen)?;
+    Ok((
+        Cow::Owned(named.into_owned()),
+        references
+            .into_iter()
+            .map(|reference| reference.map(|reference| Cow::Owned(reference.into_owned())))
+            .collect(),
+    ))
+}
+
+/// What [`take_out`] makes of `source` as it is, and whether a stylesheet of
+/// it names `href` when a reference was replaced.
+fn name_references(source: &str) -> Result<(Cow<'_, str>, References<'_>, bool), SvgError> {
     // The elements have this in their names. No entity can supply a name,
     // since a document type other than the inert SVG 1.1 one is refused.
     if !source.contains("mage") {
-        return Ok((Cow::Borrowed(source), Vec::new()));
+        return Ok((Cow::Borrowed(source), Vec::new(), false));
     }
     let xml = roxmltree::Document::parse_with_options(
         source,
@@ -91,8 +115,15 @@ pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, References<'_>), S
         }
     }
     if replaced.is_empty() {
-        return Ok((Cow::Borrowed(source), references));
+        return Ok((Cow::Borrowed(source), references, false));
     }
+    let selected = xml.descendants().any(|node| {
+        node.tag_name().name() == "style"
+            && node
+                .descendants()
+                .filter_map(|text| text.text().filter(|_| text.is_text()))
+                .any(|text| text.contains("href"))
+    });
     // Attributes come in document order, element after element, so the
     // ranges are sorted and apart.
     let name = |index: usize| format!("{NAME_PREFIX}{index}");
@@ -109,7 +140,7 @@ pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, References<'_>), S
         copied = range.end;
     }
     output.push_str(&source[copied..]);
-    Ok((Cow::Owned(output), references))
+    Ok((Cow::Owned(output), references, selected))
 }
 
 /// The references a source named, by their names: `None` for the name that

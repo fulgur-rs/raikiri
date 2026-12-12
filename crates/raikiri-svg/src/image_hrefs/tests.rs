@@ -164,3 +164,55 @@ fn a_picture_usvg_decodes_itself_goes_to_the_inner_resolver() {
         [("image/png".to_owned(), vec![1])]
     );
 }
+
+/// The fill of each path of `tree`, in order.
+fn fills(tree: &usvg::Tree) -> Vec<Option<usvg::Color>> {
+    fn walk(group: &usvg::Group, fills: &mut Vec<Option<usvg::Color>>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(group) => walk(group, fills),
+                usvg::Node::Path(path) => {
+                    fills.push(path.fill().and_then(|fill| match fill.paint() {
+                        usvg::Paint::Color(color) => Some(*color),
+                        _ => None,
+                    }))
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut fills = Vec::new();
+    walk(tree.root(), &mut fills);
+    fills
+}
+
+#[test]
+fn a_stylesheet_still_selects_by_the_reference() {
+    let red = Some(usvg::Color::new_rgb(255, 0, 0));
+    let black = Some(usvg::Color::black());
+    for (style, expected) in [
+        (r#"image[href="a.png"] + rect { fill: red }"#, [red, black]),
+        (
+            r#"image[href="data:image/png;base64,AA=="] + rect { fill: red }"#,
+            [black, red],
+        ),
+        // A stylesheet that names no reference is left to the parser.
+        (r#"image + rect { fill: red }"#, [red, red]),
+    ] {
+        let source = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+                  <style>{style}</style>
+                  <image href="a.png" width="1" height="1"/>
+                  <rect width="1" height="1"/>
+                  <image href="data:image/png;base64,AA==" width="1" height="1"/>
+                  <rect width="1" height="1"/>
+                </svg>"##
+        );
+        let asked = Arc::new(Asked::default());
+        let tree =
+            parse_tree_with(&source, usvg::FontResolver::default(), recording(&asked)).unwrap();
+        assert_eq!(fills(&tree), expected, "{style}");
+        assert_eq!(*asked.strings.lock().unwrap(), ["a.png"], "{style}");
+        assert_eq!(asked.data.load(Ordering::Relaxed), 1, "{style}");
+    }
+}
