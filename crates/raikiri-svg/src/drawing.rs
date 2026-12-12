@@ -159,18 +159,14 @@ impl Meter {
         target: Area,
     ) -> Result<(), SvgError> {
         self.charge(NODE_WORK)?;
-        if let Node::Group(group) = node {
-            return self.group(group, transform, target);
+        match node {
+            Node::Group(group) => self.group(group, transform, target),
+            Node::Text(text) => self.group(text.flattened(), transform, target),
+            Node::Path(path) if path.is_visible() => self.path(path, transform, target),
+            // A hidden shape draws nothing, and the raster path takes no
+            // document with pictures.
+            Node::Path(_) | Node::Image(_) => Ok(()),
         }
-        if let Node::Text(text) = node {
-            return self.group(text.flattened(), transform, target);
-        }
-        // The raster path takes no document with pictures, so the rest are
-        // shapes.
-        if let Node::Path(path) = node {
-            self.path(path, transform, target)?;
-        }
-        Ok(())
     }
 
     /// Charges `group` as resvg draws it: on its own layer when it is
@@ -266,19 +262,17 @@ impl Meter {
                 }
                 Node::Text(text) => self.clip_shapes(text.flattened(), transform, target)?,
                 Node::Group(inner) => {
+                    // A group with a clip path of its own is drawn on a
+                    // buffer of its own, clipped, and drawn back.
                     let transform = transform.pre_concat(inner.transform());
-                    if let Some(clip) = inner.clip_path() {
-                        let pixels = target.pixels();
-                        let bytes = pixels * PIXMAP_BYTES;
-                        self.hold(bytes)?;
-                        self.clip_shapes(inner, transform, target)?;
-                        self.clip_path(clip, transform, target)?;
-                        // Drawing the clipped shapes back on `target`.
-                        self.charge(pixels)?;
-                        self.release(bytes);
-                    } else {
-                        self.clip_shapes(inner, transform, target)?;
-                    }
+                    let clip = inner.clip_path();
+                    let pixels = clip.map_or(0.0, |_| target.pixels());
+                    let bytes = pixels * PIXMAP_BYTES;
+                    self.hold(bytes)?;
+                    self.clip_shapes(inner, transform, target)?;
+                    clip.map_or(Ok(()), |clip| self.clip_path(clip, transform, target))?;
+                    self.charge(pixels)?;
+                    self.release(bytes);
                 }
                 Node::Path(_) | Node::Image(_) => {}
             }
@@ -330,9 +324,6 @@ impl Meter {
         transform: usvg::Transform,
         target: Area,
     ) -> Result<(), SvgError> {
-        if !path.is_visible() {
-            return Ok(());
-        }
         if let Some(fill) = path.fill() {
             self.paint(fill.paint(), transform)?;
             self.fill(path, transform, target)?;

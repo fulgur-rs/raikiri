@@ -140,6 +140,7 @@ fn nested_opacity_groups_within_the_canvas_are_drawn() {
         body.push_str("<g opacity='1' style='isolation:isolate'>");
     }
     body.push_str("<rect width='50' height='50' fill='red'/>");
+    body.push_str("<rect width='50' height='50' fill='blue' visibility='hidden'/>");
     // A layer this far from the canvas is one resvg cannot place.
     body.push_str("<g opacity='.5'><rect x='1e7' width='10' height='10'/></g>");
     body.push_str(&"</g>".repeat(20));
@@ -204,7 +205,7 @@ fn clip_paths_and_masks_within_their_budgets_are_drawn() {
            <clipPath id='c' clip-path='url(#inner)'>\
              <g clip-path='url(#inner)'><rect width='40' height='20'/></g>\
              <text x='0' y='40' font-size='10'>a</text>\
-             <g><rect y='30' width='40' height='5'/></g>\
+             <g transform='translate(0 30)'><rect width='40' height='5'/></g>\
              <rect width='40' height='20' visibility='hidden'/>\
            </clipPath>\
          </defs>\
