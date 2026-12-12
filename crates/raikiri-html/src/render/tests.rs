@@ -161,4 +161,9 @@ fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_who
         text.consumer_value(dom, p, &parse("\"x\"")),
         Some(String::new())
     );
+    text.budget = 3;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("attr(data-missing, \"fallback\")")),
+        Some("fal".to_owned())
+    );
 }

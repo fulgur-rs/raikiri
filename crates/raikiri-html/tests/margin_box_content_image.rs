@@ -282,3 +282,19 @@ fn an_image_after_text_at_the_text_limit_still_shows() {
     assert!(!margin_box.content.ends_with("tail"));
     assert_eq!(images(&margin_box).len(), 1);
 }
+
+#[test]
+fn a_counter_after_text_at_the_text_limit_is_left_out() {
+    let long = "a".repeat(5000);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) counter(page) } }",
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(
+        margin_box.content,
+        "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES)
+    );
+}

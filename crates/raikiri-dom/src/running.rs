@@ -624,12 +624,10 @@ pub fn element_string_value(doc: &Document, idx: usize) -> String {
     let mut space = false;
     let mut stack: Vec<usize> = vec![idx];
     while let Some(idx) = stack.pop() {
-        let Some(node) = doc.get_node(idx) else {
+        // Subtrees out of the document add nothing.
+        let Some(node) = doc.get_node(idx).filter(|node| node.is_in_document()) else {
             continue;
         };
-        if !node.is_in_document() {
-            continue;
-        }
         if let NodeData::Text(t) = &node.data {
             for character in t.text_content.as_str().chars() {
                 if is_css_document_white_space(character) {
