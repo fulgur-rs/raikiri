@@ -154,7 +154,7 @@ impl SvgSceneLimit {
 }
 
 /// Why a vector scene could not be built.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum SvgSceneError {
     /// The request or the document is invalid, or over a parser or style

@@ -8,6 +8,9 @@ const AHEM: &[u8] = include_bytes!(concat!(
     "/../raikiri-dom/tests/data/text-autospace/Ahem.ttf"
 ));
 
+/// Raster work for pictures that are not about the document's budget.
+static UNLIMITED: SvgWorkBudget = SvgWorkBudget::new(u64::MAX);
+
 /// Answers every request with Ahem.
 struct Ahem(FontFace);
 
@@ -60,6 +63,7 @@ fn request<'a>(source: &'a str, fonts: &'a Ahem) -> PictureRequest<'a> {
         rendering: SvgRendering::Vector,
         raster_scale: 1.0,
         fonts,
+        work: &UNLIMITED,
     }
 }
 
@@ -348,15 +352,15 @@ fn picture_key(source: &str, rendering: SvgRendering) -> PictureKey {
 
 #[test]
 fn a_picture_is_kept_for_the_next_request_while_there_is_room_for_it() {
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     let source = document(RECT);
     let key = picture_key(&source, SvgRendering::Vector);
     assert!(cache.picture(&key).is_none());
     let content = picture(&source, |_| {}).unwrap();
-    cache.keep(key.clone(), &content);
+    cache.keep(key.clone(), &Ok(content.clone()));
     assert_eq!(cache.kept_pictures(), 1);
     let (ImageContent::Vector(kept), ImageContent::Vector(built)) =
-        (cache.picture(&key).unwrap(), content)
+        (cache.picture(&key).unwrap().unwrap(), content)
     else {
         panic!("expected scenes");
     };
@@ -389,17 +393,72 @@ fn a_picture_is_told_by_its_markup_opacity_size_and_rendering_and_not_by_its_pla
 }
 
 #[test]
-fn a_raster_is_not_kept_past_the_budget_of_rasters() {
-    let cache = InlineSvgCache::new(Arc::default());
-    let first = picture_key("a", SvgRendering::Vector);
-    let second = picture_key("b", SvgRendering::Vector);
-    cache.keep(first.clone(), &raster_of(MAX_KEPT_RASTER_BYTES - 1));
-    // One byte of room is left, and the second picture needs more.
-    cache.keep(second.clone(), &raster_of(2));
-    assert_eq!(cache.kept_pictures(), 1);
-    assert!(cache.picture(&second).is_none());
+fn rasters_used_longer_ago_make_room_for_a_new_one() {
+    let cache = InlineSvgCache::new(SharedSvg::default());
+    let half = MAX_KEPT_RASTER_BYTES / 2;
+    let [a, b, c] = ["a", "b", "c"].map(|source| picture_key(source, SvgRendering::Vector));
+    cache.keep(a.clone(), &Ok(raster_of(half)));
+    cache.keep(b.clone(), &Ok(raster_of(half)));
+    // Asking for the first picture again makes it the most recently used.
+    assert!(cache.picture(&a).is_some());
+    cache.keep(c.clone(), &Ok(raster_of(half)));
+    assert_eq!(cache.kept_pictures(), 2);
+    assert!(cache.picture(&b).is_none());
+    assert!(cache.picture(&a).is_some() && cache.picture(&c).is_some());
+    assert_eq!(cache.charges().3, 2 * half);
     // A kept picture is not replaced.
-    cache.keep(first.clone(), &raster_of(1));
+    cache.keep(a.clone(), &Ok(raster_of(1)));
+    assert_eq!(cache.charges().3, 2 * half);
+    // A raster over the whole budget is not kept, and evicts nothing.
+    cache.keep(b.clone(), &Ok(raster_of(MAX_KEPT_RASTER_BYTES + 1)));
+    assert!(cache.picture(&b).is_none());
+    assert_eq!(cache.kept_pictures(), 2);
+}
+
+#[test]
+fn a_failed_build_is_kept_and_answered_again() {
+    let cache = InlineSvgCache::new(SharedSvg::default());
+    let key = picture_key("<svg", SvgRendering::Raster);
+    let failed = picture("<svg", |request| request.rendering = SvgRendering::Raster);
+    assert!(failed.is_err());
+    cache.keep(key.clone(), &failed);
     assert_eq!(cache.kept_pictures(), 1);
-    assert!(cache.picture(&first).is_some());
+    assert_eq!(cache.charges().2 + cache.charges().3, 0);
+    assert!(matches!(
+        cache.picture(&key),
+        Some(Err(SvgSceneError::Svg(SvgError::InvalidDocument(_))))
+    ));
+}
+
+#[test]
+fn a_spent_document_budget_leaves_scenes_and_refuses_pixels() {
+    let spent = SvgWorkBudget::new(0);
+    let raster = |source: &str, rendering| {
+        let fonts = Ahem::new();
+        let mut request = request(source, &fonts);
+        request.rendering = rendering;
+        request.work = &spent;
+        build_picture(&request)
+    };
+    // A root that asks for pixels is drawn as a scene instead.
+    assert!(is_scene(&raster(&document(RECT), SvgRendering::Raster)));
+    // A mask has no scene, so it has no picture.
+    assert!(matches!(
+        raster(&document(MASKED), SvgRendering::Vector),
+        Err(SvgSceneError::Svg(SvgError::DrawLimitExceeded {
+            budget: raikiri_svg::SvgDrawBudget::SharedWork,
+            ..
+        }))
+    ));
+    // A picture that fits takes its work from the budget.
+    let work = SvgWorkBudget::new(u64::MAX);
+    let fonts = Ahem::new();
+    let source = document(MASKED);
+    let mut request = request(&source, &fonts);
+    request.work = &work;
+    assert!(matches!(
+        build_picture(&request),
+        Ok(ImageContent::Raster(_))
+    ));
+    assert!(work.left() < u64::MAX);
 }

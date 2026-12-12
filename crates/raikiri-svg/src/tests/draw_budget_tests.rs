@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::{
     SvgDocument, SvgDrawBudget, SvgError, SvgFontRequest, SvgFontSource, SvgRootStyle, SvgViewport,
+    SvgWorkBudget,
 };
 use raikiri_traits::DecodedImage;
 use raikiri_traits::vector::FontFace;
@@ -342,4 +343,88 @@ fn a_panic_in_resvg_fails_the_picture() {
         Err(other) => panic!("expected the panic as an error, got {other:?}"),
         Ok(_) => panic!("expected the panic as an error, got a picture"),
     }
+}
+
+/// Rasterizes `svg` at `size` pixels a side, taking its work from `work`.
+fn rasterize_sharing(
+    svg: &SvgDocument,
+    size: u32,
+    root_style: SvgRootStyle,
+    work: &SvgWorkBudget,
+) -> Result<DecodedImage, SvgError> {
+    let viewport = SvgViewport {
+        width: size as f32,
+        height: size as f32,
+    };
+    svg.rasterize_sharing_work(viewport, root_style, Some(&Ahem), 1.0, None, work)
+}
+
+#[test]
+fn pictures_that_share_a_budget_are_refused_once_it_is_spent() {
+    let svg = document(64, 64, "<rect width='100%' height='100%' fill='red'/>");
+    let probe = SvgWorkBudget::new(u64::MAX);
+    rasterize_sharing(&svg, 64, SvgRootStyle::default(), &probe).unwrap();
+    let cost = u64::MAX - probe.left();
+    // A fill of every pixel and the visit of the root and the shape.
+    assert!(cost >= 64 * 64, "{cost}");
+    let work = SvgWorkBudget::new(2 * cost);
+    for _ in 0..2 {
+        let image = rasterize_sharing(&svg, 64, SvgRootStyle::default(), &work).unwrap();
+        assert_eq!(red_pixels(&image), 64 * 64);
+    }
+    assert_eq!(work.left(), 0);
+    assert_eq!(
+        exceeded(rasterize_sharing(&svg, 64, SvgRootStyle::default(), &work)),
+        SvgDrawBudget::SharedWork
+    );
+    // A picture that draws nothing asks for no work.
+    let transparent = SvgRootStyle {
+        opacity: 0.0,
+        ..SvgRootStyle::default()
+    };
+    assert!(rasterize_sharing(&svg, 64, transparent, &work).is_ok());
+}
+
+#[test]
+fn a_picture_over_what_is_left_spends_the_rest() {
+    let svg = document(64, 64, "<rect width='100%' height='100%' fill='red'/>");
+    let work = SvgWorkBudget::new(100);
+    assert_eq!(
+        exceeded(rasterize_sharing(&svg, 64, SvgRootStyle::default(), &work)),
+        SvgDrawBudget::SharedWork
+    );
+    assert_eq!(work.left(), 0);
+    // A small picture after it is refused before it is drawn.
+    let small = document(1, 1, "");
+    let refused = rasterize_sharing(&small, 1, SvgRootStyle::default(), &work);
+    assert!(matches!(
+        refused,
+        Err(SvgError::DrawLimitExceeded {
+            budget: SvgDrawBudget::SharedWork,
+            requested: 1,
+            limit: 0,
+        })
+    ));
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "drawing the SVG asks for 1 pixel operations of the shared budget, exceeding the limit of 0"
+    );
+}
+
+#[test]
+fn the_work_of_filters_is_taken_from_the_shared_budget() {
+    let plain = document(64, 64, "<rect width='100%' height='100%' fill='red'/>");
+    let filtered = document(
+        64,
+        64,
+        "<filter id='f'><feMorphology radius='8'/></filter>\
+         <rect width='100%' height='100%' fill='red' filter='url(#f)'/>",
+    );
+    let cost = |svg: &SvgDocument| {
+        let work = SvgWorkBudget::new(u64::MAX);
+        rasterize_sharing(svg, 64, SvgRootStyle::default(), &work).unwrap();
+        u64::MAX - work.left()
+    };
+    // The morphology compares every pixel of its layer with 16 by 16 others.
+    assert!(cost(&filtered) > cost(&plain) + 64 * 64 * 256);
 }

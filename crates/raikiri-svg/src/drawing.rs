@@ -36,19 +36,21 @@ const PIXMAP_BYTES: f64 = 4.0;
 const MASK_BYTES: f64 = 1.0;
 
 /// Fails when drawing `tree` with `transform` on a canvas of `canvas` pixels
-/// would ask for more work or memory than a picture may use.
+/// would ask for more work or memory than a picture may use, and otherwise
+/// returns the work drawing it asks for, in pixel operations.
 pub(crate) fn check(
     tree: &usvg::Tree,
     transform: usvg::Transform,
     canvas: (u32, u32),
-) -> Result<(), SvgError> {
+) -> Result<u64, SvgError> {
     let canvas = (f64::from(canvas.0), f64::from(canvas.1));
     let mut meter = Meter {
         canvas,
         work: 0.0,
         held: 0.0,
     };
-    meter.nodes(tree.root(), transform, Area::of_size(canvas))
+    meter.nodes(tree.root(), transform, Area::of_size(canvas))?;
+    Ok(meter.work as u64)
 }
 
 /// Pixels of a pixmap, in the coordinates that the transforms of the walk

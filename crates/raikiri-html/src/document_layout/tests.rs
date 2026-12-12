@@ -686,7 +686,7 @@ fn the_faces_of_svg_text_belong_to_the_whole_layout() {
         .unwrap(),
     );
     assert!(layout.caches.len() >= 2, "a continuation was laid out");
-    let faces = layout.running_layouts.faces();
+    let faces = layout.running_layouts.shared().faces();
     for caches in &layout.caches {
         assert!(std::sync::Arc::ptr_eq(caches.svg_sources.faces(), faces));
     }
@@ -709,6 +709,64 @@ fn the_faces_of_svg_text_belong_to_the_whole_layout() {
         owned.layout.svg_sources.faces(),
         faces
     ));
+}
+
+#[test]
+fn the_svg_rasters_of_a_layout_draw_from_one_budget() {
+    let document = dom(
+        "<style>@page {size:200px 100px;margin:30px 10px;@top-left{content:element(hdr)}} body {margin:0} .hdr {position:running(hdr)} p {break-after:page}</style><div class='hdr'><svg width='20' height='10'><mask id='m'><rect width='10' height='10' fill='white'/></mask><rect width='20' height='10' fill='red' mask='url(#m)'/></svg></div><p>a</p><p>b</p><p>c</p>",
+    );
+    let layout = completed(
+        layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap(),
+    );
+    let shared = layout.running_layouts.shared();
+    for caches in &layout.caches {
+        assert!(std::ptr::eq(
+            caches.svg_sources.shared().work(),
+            shared.work()
+        ));
+    }
+    let left = || shared.work().left();
+    let draw = |layout: &RunningElementLayout| {
+        let element = layout.page();
+        let fragment = element
+            .fragments()
+            .find(|f| element.dom().local_name(f.node()) == Some("svg"))
+            .unwrap();
+        let svg = element.inline_svg(&fragment).unwrap().unwrap();
+        assert!(matches!(svg.content, ImageContent::Raster(_)));
+    };
+    let before = left();
+    let mut spent = None;
+    assert!(layout.pages().count() >= 3);
+    for page in layout.pages() {
+        let margin_box = page.margin_boxes().into_iter().next().unwrap();
+        let placed = page
+            .margin_box_running_element(&margin_box)
+            .unwrap()
+            .unwrap();
+        draw(placed.layout);
+        // The picture is drawn once and kept for the other pages.
+        let after = left();
+        assert!(after < before);
+        assert_eq!(*spent.get_or_insert(after), after);
+    }
+    // A layout made apart from the document layout keeps a cache of its own,
+    // but its pictures take their work from the same budget.
+    let page = layout.pages().next().unwrap();
+    let margin_box = page.margin_boxes().into_iter().next().unwrap();
+    let owned = page
+        .owned_margin_box_running_element(&margin_box)
+        .unwrap()
+        .unwrap();
+    draw(&owned.layout);
+    assert!(left() < spent.unwrap());
 }
 
 #[test]

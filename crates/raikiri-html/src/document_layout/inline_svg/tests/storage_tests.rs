@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn equal_prepared_xml_is_one_allocation_across_roots() {
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     let source = document(RECT);
     let first_key = (0, 40f32.to_bits(), 20f32.to_bits());
     cache.insert(
@@ -23,7 +23,7 @@ fn equal_prepared_xml_is_one_allocation_across_roots() {
 
 #[test]
 fn prepared_root_metadata_has_a_fixed_entry_bound() {
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     for root in 0..300 {
         cache.insert(
             (root, 1f32.to_bits(), 1f32.to_bits()),
@@ -37,7 +37,7 @@ use crate::document_layout::inline_svg::storage::{Limits, source_charge};
 
 fn small_cache(roots: usize, pictures: usize, xml_bytes: usize) -> InlineSvgCache {
     let cache = InlineSvgCache::with_limits(
-        Arc::default(),
+        SharedSvg::default(),
         Limits {
             roots,
             pictures,
@@ -68,7 +68,7 @@ fn source_union_counts_root_and_picture_owners_once_and_releases_last_cache_owne
     );
     let key_a = PictureKey::new(&canonical, PaintRect::new(0.0, 0.0, 1.0, 1.0));
     let caller = raster_of(4);
-    cache.keep(key_a.clone(), &caller);
+    cache.keep(key_a.clone(), &Ok(caller.clone()));
     assert_eq!(cache.charges().1, charge);
     cache.insert(
         root_key(1),
@@ -81,8 +81,8 @@ fn source_union_counts_root_and_picture_owners_once_and_releases_last_cache_owne
     assert!(cache.get(&root_key(0)).is_none());
     assert!(cache.picture(&key_a).is_some());
     assert_eq!(cache.charges().1, 2 * charge);
-    cache.keep(picture_key(&b, SvgRendering::Vector), &raster_of(7));
-    cache.keep(picture_key(&c, SvgRendering::Vector), &raster_of(9));
+    cache.keep(picture_key(&b, SvgRendering::Vector), &Ok(raster_of(7)));
+    cache.keep(picture_key(&c, SvgRendering::Vector), &Ok(raster_of(9)));
     assert!(cache.picture(&key_a).is_none());
     assert_eq!(cache.charges().1, 2 * charge);
     assert_eq!(cache.charges().3, 16);
@@ -99,7 +99,7 @@ fn returned_canonical_xml_preserves_candidate_metadata_and_picture_key_dimension
     let cache = small_cache(0, 4, source_charge(&source));
     let first = PreparedSvg::new(source.clone(), None, SvgRendering::Vector);
     let key = PictureKey::new(&first, PaintRect::new(0.0, 0.0, 40.0, 20.0));
-    cache.keep(key.clone(), &raster_of(4));
+    cache.keep(key.clone(), &Ok(raster_of(4)));
     let candidate = cache.insert(
         root_key(1),
         PreparedSvg::new(source.clone(), Some(0.5), SvgRendering::Raster),
@@ -110,13 +110,13 @@ fn returned_canonical_xml_preserves_candidate_metadata_and_picture_key_dimension
     assert_eq!(candidate.rendering, SvgRendering::Raster);
     let other = PictureKey::new(&candidate, PaintRect::new(0.0, 0.0, 40.0, 20.0));
     let wider = PictureKey::new(&candidate, PaintRect::new(0.0, 0.0, 41.0, 20.0));
-    cache.keep(other.clone(), &raster_of(5));
-    cache.keep(wider.clone(), &raster_of(6));
+    cache.keep(other.clone(), &Ok(raster_of(5)));
+    cache.keep(wider.clone(), &Ok(raster_of(6)));
     assert_eq!(cache.kept_pictures(), 3);
     assert_eq!(cache.charges().1, source_charge(&source));
     assert_eq!(cache.charges().3, 15);
     for (key, bytes) in [(key, 4), (other, 5), (wider, 6)] {
-        let ImageContent::Raster(pixels) = cache.picture(&key).unwrap() else {
+        let ImageContent::Raster(pixels) = cache.picture(&key).unwrap().unwrap() else {
             panic!("pixels")
         };
         assert_eq!(pixels.rgba.len(), bytes);
@@ -126,14 +126,14 @@ fn returned_canonical_xml_preserves_candidate_metadata_and_picture_key_dimension
 #[test]
 fn root_count_pressure_preserves_the_single_shared_picture() {
     let source = document(RECT);
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     let canonical = cache.insert(
         root_key(0),
         PreparedSvg::new(source.clone(), None, SvgRendering::Vector),
     );
     let key = PictureKey::new(&canonical, PaintRect::new(0.0, 0.0, 40.0, 20.0));
     let content = picture(&source, |_| {}).unwrap();
-    cache.keep(key.clone(), &content);
+    cache.keep(key.clone(), &Ok(content.clone()));
     for root in 1..MAX_PREPARED_ROOTS + 32 {
         let returned = cache.insert(
             root_key(root),
@@ -145,7 +145,7 @@ fn root_count_pressure_preserves_the_single_shared_picture() {
     assert_eq!(cache.kept_pictures(), 1);
     assert_eq!(cache.charges().1, source_charge(&source));
     let (ImageContent::Vector(cached), ImageContent::Vector(caller)) =
-        (cache.picture(&key).unwrap(), content)
+        (cache.picture(&key).unwrap().unwrap(), content)
     else {
         panic!("scene")
     };
@@ -154,7 +154,7 @@ fn root_count_pressure_preserves_the_single_shared_picture() {
 
 #[test]
 fn source_hash_collisions_do_not_merge_xml_or_pictures() {
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     let mut a = PreparedSvg::new("a".into(), None, SvgRendering::Vector);
     let mut b = PreparedSvg::new("b".into(), None, SvgRendering::Vector);
     a.source_hash = 17;
@@ -165,10 +165,10 @@ fn source_hash_collisions_do_not_merge_xml_or_pictures() {
     let key_a = PictureKey::new(&a, PaintRect::new(0.0, 0.0, 1.0, 1.0));
     let key_b = PictureKey::new(&b, PaintRect::new(0.0, 0.0, 1.0, 1.0));
     assert_eq!(key_a.fingerprint, key_b.fingerprint);
-    cache.keep(key_a.clone(), &raster_of(4));
-    cache.keep(key_b.clone(), &raster_of(8));
+    cache.keep(key_a.clone(), &Ok(raster_of(4)));
+    cache.keep(key_b.clone(), &Ok(raster_of(8)));
     for (key, bytes) in [(key_a, 4), (key_b, 8)] {
-        let ImageContent::Raster(pixels) = cache.picture(&key).unwrap() else {
+        let ImageContent::Raster(pixels) = cache.picture(&key).unwrap().unwrap() else {
             panic!("pixels")
         };
         assert_eq!(pixels.rgba.len(), bytes);
@@ -184,7 +184,7 @@ fn oversized_source_and_payload_bypass_without_evicting_useful_entries() {
         PreparedSvg::new(source.clone(), None, SvgRendering::Vector),
     );
     let key = PictureKey::new(&kept, PaintRect::new(0.0, 0.0, 1.0, 1.0));
-    cache.keep(key.clone(), &raster_of(4));
+    cache.keep(key.clone(), &Ok(raster_of(4)));
     let before = cache.charges();
     let huge = "x".repeat(1024);
     let unkept = cache.insert(
@@ -193,13 +193,13 @@ fn oversized_source_and_payload_bypass_without_evicting_useful_entries() {
     );
     assert_eq!(unkept.source.as_ref(), huge);
     assert!(cache.get(&root_key(1)).is_none());
-    cache.keep(picture_key(&huge, SvgRendering::Vector), &raster_of(4));
+    cache.keep(picture_key(&huge, SvgRendering::Vector), &Ok(raster_of(4)));
     cache.with_storage(|storage| storage.limits_mut().rasters = 4);
-    cache.keep(picture_key("b", SvgRendering::Vector), &raster_of(1));
+    cache.keep(picture_key("b", SvgRendering::Vector), &Ok(raster_of(5)));
     cache.with_storage(|storage| storage.limits_mut().scenes = 0);
     cache.keep(
         picture_key("b", SvgRendering::Vector),
-        &picture(&document(RECT), |_| {}).unwrap(),
+        &picture(&document(RECT), |_| {}),
     );
     assert!(cache.get(&root_key(0)).is_some());
     assert!(cache.picture(&key).is_some());
@@ -218,13 +218,13 @@ fn picture_owned_xml_can_bypass_root_admission_then_admit_a_successful_picture()
     );
     let key_a = PictureKey::new(&a, PaintRect::new(0.0, 0.0, 40.0, 20.0));
     let caller = picture(&a.source, |_| {}).unwrap();
-    cache.keep(key_a.clone(), &caller);
+    cache.keep(key_a.clone(), &Ok(caller.clone()));
     let b = cache.insert(root_key(1), PreparedSvg::new(b, None, SvgRendering::Vector));
     assert!(cache.get(&root_key(0)).is_some());
     assert!(cache.get(&root_key(1)).is_none());
     let key_b = PictureKey::new(&b, PaintRect::new(0.0, 0.0, 40.0, 20.0));
     let built = picture(&b.source, |_| {}).unwrap();
-    cache.keep(key_b.clone(), &built);
+    cache.keep(key_b.clone(), &Ok(built.clone()));
     assert!(cache.picture(&key_a).is_none());
     assert!(cache.picture(&key_b).is_some());
     assert_eq!(cache.charges().1, source_charge(&b.source));
@@ -248,7 +248,7 @@ fn failed_picture_build_after_root_bypass_preserves_successful_pictures() {
         PreparedSvg::new(source.clone(), None, SvgRendering::Vector),
     );
     let key = PictureKey::new(&prepared, PaintRect::new(0.0, 0.0, 40.0, 20.0));
-    cache.keep(key.clone(), &picture(&source, |_| {}).unwrap());
+    cache.keep(key.clone(), &picture(&source, |_| {}));
     let failed = cache.insert(
         root_key(1),
         PreparedSvg::new(broken, None, SvgRendering::Vector),
@@ -262,7 +262,7 @@ fn failed_picture_build_after_root_bypass_preserves_successful_pictures() {
 #[test]
 fn picture_count_eviction_updates_scene_and_raster_accounting() {
     let cache = small_cache(0, 1, 1024);
-    cache.keep(picture_key("a", SvgRendering::Vector), &raster_of(10));
+    cache.keep(picture_key("a", SvgRendering::Vector), &Ok(raster_of(10)));
     assert_eq!((cache.charges().2, cache.charges().3), (0, 10));
     let source = document(RECT);
     let scene = picture(&source, |_| {}).unwrap();
@@ -270,9 +270,12 @@ fn picture_count_eviction_updates_scene_and_raster_accounting() {
         panic!("scene")
     };
     let bytes = vector.estimated_heap_bytes();
-    cache.keep(picture_key(&source, SvgRendering::Vector), &scene);
+    cache.keep(
+        picture_key(&source, SvgRendering::Vector),
+        &Ok(scene.clone()),
+    );
     assert_eq!((cache.charges().2, cache.charges().3), (bytes, 0));
-    cache.keep(picture_key("c", SvgRendering::Vector), &raster_of(7));
+    cache.keep(picture_key("c", SvgRendering::Vector), &Ok(raster_of(7)));
     assert_eq!((cache.charges().2, cache.charges().3), (0, 7));
 }
 
@@ -287,7 +290,7 @@ fn distinct_sources_stay_under_storage_and_entry_limits_across_revisits() {
                 PreparedSvg::new(source, None, SvgRendering::Vector),
             );
             let key = PictureKey::new(&prepared, PaintRect::new(0.0, 0.0, 1.0, 1.0));
-            cache.keep(key, &raster_of(4));
+            cache.keep(key, &Ok(raster_of(4)));
             let (metadata, xml, _, pixels) = cache.charges();
             assert!(metadata + xml <= cache.with_storage(|storage| storage.limits_mut().storage));
             assert!(cache.len() <= 8 && cache.kept_pictures() <= 8);
@@ -309,7 +312,10 @@ fn root_only_byte_pressure_releases_sources_without_charging_caller_arcs() {
     assert!(cache.get(&root_key(0)).is_none());
     assert!(cache.get(&root_key(1)).is_some() && cache.get(&root_key(2)).is_some());
     assert_eq!(cache.charges().1, 2 * source_charge(&caller.source));
-    cache.keep(picture_key("unused", SvgRendering::Vector), &raster_of(4));
+    cache.keep(
+        picture_key("unused", SvgRendering::Vector),
+        &Ok(raster_of(4)),
+    );
     assert_eq!(cache.kept_pictures(), 0);
     assert_eq!(cache.charges().3, 0);
     let before_metadata = cache.charges().0;
@@ -326,7 +332,7 @@ fn root_only_byte_pressure_releases_sources_without_charging_caller_arcs() {
 
 #[test]
 fn unused_svg_caches_do_not_allocate_slot_arrays() {
-    let cache = InlineSvgCache::new(Arc::default());
+    let cache = InlineSvgCache::new(SharedSvg::default());
     assert!(cache.get(&root_key(0)).is_none());
     assert!(
         cache
