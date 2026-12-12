@@ -372,6 +372,7 @@ fn inside_marker_fetch_is_independent_of_background_preloading() {
             property_observer: None,
             preload_background_images: false,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap() else {
@@ -411,6 +412,7 @@ fn relative_background_urls_preload_against_the_document_base() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap() else {
@@ -478,6 +480,7 @@ fn stylesheet_background_urls_resolve_against_the_stylesheet() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap() else {
@@ -644,6 +647,7 @@ fn marker_display_does_not_suppress_or_duplicate_image_requests() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap() else {
@@ -684,6 +688,7 @@ fn render_preloads_only_effective_marker_images() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap() else {
@@ -2782,6 +2787,39 @@ fn font_loader_failures_warn_and_successes_are_reused() {
     assert_eq!(loader.load(url).as_deref(), Some(&b"font"[..]));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     assert!(warnings_of(&warnings).is_empty());
+}
+
+#[test]
+fn font_loaders_sharing_sources_fetch_once_and_each_warn_once() {
+    use raikiri_dom::FontFaceLoader;
+
+    /// Fails every request, counting them.
+    #[derive(Default)]
+    struct CountingFailures(AtomicUsize);
+    impl NetworkProvider for CountingFailures {
+        fn fetch_one_hop(&self, _request: Request) -> Result<FetchOutcome, NetworkError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(NetworkError::Other("unreachable".to_owned()))
+        }
+    }
+
+    let failing = CountingFailures::default();
+    let sources = crate::resources::FontSources::default();
+    let url = "https://fonts.test/d.woff2";
+    for _ in 0..3 {
+        let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
+        let loader = NetworkFontFaceLoader::new(Some(&failing), None, Arc::clone(&warnings))
+            .sharing(&sources);
+        assert!(loader.load(url).is_none());
+        assert!(loader.load(url).is_none());
+        let seen = warnings_of(&warnings);
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(matches!(
+            &seen[0].kind,
+            WarningKind::NetworkFallback { url: warned } if warned.as_str() == url
+        ));
+    }
+    assert_eq!(failing.0.load(Ordering::SeqCst), 1);
 }
 
 #[test]

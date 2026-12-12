@@ -79,6 +79,7 @@ fn table_column_measurement_preserves_cancellation_limits_and_invalid_targets() 
             Default::default(),
             config,
             &resources,
+            None,
             &crate::cascade::build_rule_tree(&doc.uncascaded),
             id,
         )

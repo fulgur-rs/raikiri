@@ -1240,6 +1240,39 @@ fn style_sheets_are_fetched_once_per_stream() {
 }
 
 #[test]
+fn font_face_sources_are_fetched_once_per_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // A long table makes the stream measure row chunks and lay out table
+    // windows besides its checkpoints; every one of those loads the faces.
+    let rows: String = (0..700)
+        .map(|row| format!("<tr><td>row {row}</td><td>cell</td></tr>"))
+        .collect();
+    let html = format!(
+        "<head><style>@font-face {{ font-family: Remote; \
+           src: url(a.woff2), url(b.woff2) }} body {{ font-family: Remote }}</style></head>\
+         <body>{}<table>{rows}</table>",
+        paragraphs(60)
+    );
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    let mut requests = provider.requests.lock().unwrap().clone();
+    requests.sort();
+    assert_eq!(requests, ["/a.woff2", "/b.woff2"]);
+}
+
+#[test]
 fn late_absolute_elements_on_delivered_pages_are_skipped() {
     let stamp = "<div style='position: absolute; top: 0'>stamp</div>";
     let html = format!(

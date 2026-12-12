@@ -25,7 +25,8 @@ use crate::fetch::{redacted_url, sanitize_policy_violation, url_policy_violation
 #[cfg(doc)]
 use crate::parse_html_with_resources;
 use crate::resources::{
-    NetworkFontFaceLoader, RenderResources, SharedRenderWarnings, push_resource_warning,
+    FontSources, NetworkFontFaceLoader, RenderResources, SharedRenderWarnings,
+    push_resource_warning,
 };
 
 pub(crate) mod continuation;
@@ -762,6 +763,8 @@ pub(crate) struct PipelineInputs<'r, 'a> {
     pub(crate) property_observer: Option<&'r mut dyn ConsumerPropertyObserver>,
     pub(crate) preload_background_images: bool,
     pub(crate) resume: Option<&'r ResumePoint>,
+    /// Font sources that outlive this layout, as a stream's layouts share.
+    pub(crate) font_sources: Option<&'r FontSources>,
 }
 
 /// Where a layout begins when an earlier layout of the same document's
@@ -794,7 +797,7 @@ pub(crate) fn run_pipeline(
         doc,
         defaults,
         config,
-        inputs.resources,
+        (inputs.resources, inputs.font_sources),
         || {
             build_rule_tree_with_limits(
                 &doc.uncascaded,
@@ -815,6 +818,7 @@ pub(crate) fn measure_table_columns(
     defaults: PageDefaults,
     config: &LayoutConfig,
     resources: &RenderResources<'_>,
+    font_sources: Option<&FontSources>,
     rules: &RuleTree,
     table: usize,
 ) -> Result<(), RenderError> {
@@ -822,7 +826,7 @@ pub(crate) fn measure_table_columns(
         doc,
         defaults,
         config,
-        Some(resources),
+        (Some(resources), font_sources),
         || Ok(rules),
         |run| {
             let first = run.first_page(None)?;
@@ -842,7 +846,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     doc: &HtmlDocument,
     defaults: PageDefaults,
     config: &LayoutConfig,
-    resource_input: Option<&RenderResources<'_>>,
+    (resource_input, font_sources): (Option<&RenderResources<'_>>, Option<&FontSources>),
     rules: impl FnOnce() -> Result<R, raikiri_style::CascadeError>,
     execute: impl FnOnce(&Run<'_, '_>) -> Result<T, RenderError>,
 ) -> Result<Option<T>, RenderError> {
@@ -865,11 +869,14 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     let effective_base_url =
         crate::effective_document_base_url(&doc.uncascaded, resources.fallback_base_url())
             .or_else(|| doc.effective_base_url().cloned());
-    let font_loader = NetworkFontFaceLoader::new(
+    let mut font_loader = NetworkFontFaceLoader::new(
         network_ref,
         effective_base_url.as_ref(),
         Arc::clone(&warnings),
     );
+    if let Some(sources) = font_sources {
+        font_loader = font_loader.sharing(sources);
+    }
     let noop_resolver = NoopReplacedResolver;
     let inner_resolver = resources.resolver().unwrap_or(&noop_resolver);
     let resolver = FallbackRecordingResolver {

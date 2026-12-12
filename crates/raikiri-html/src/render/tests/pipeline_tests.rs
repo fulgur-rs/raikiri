@@ -17,6 +17,7 @@ fn run(doc: &HtmlDocument) -> PipelineOutput {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .expect("pipeline")
@@ -67,6 +68,7 @@ fn pipeline_propagates_a_resolver_error_during_initial_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -119,6 +121,7 @@ fn pipeline_rejects_excess_pages_at_the_first_excess_page() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -164,6 +167,7 @@ fn pipeline_rejects_excess_pages_from_break_after() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -205,6 +209,7 @@ fn pipeline_reports_a_passed_cascade_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -239,6 +244,7 @@ fn pipeline_reports_a_passed_rule_tree_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -273,6 +279,7 @@ fn pipeline_rejects_a_zero_page_limit_before_layout() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -332,6 +339,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_before_initial_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -390,6 +398,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_during_scheduled_pagination() 
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -456,6 +465,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_during_strict_page_confirmatio
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -519,6 +529,7 @@ fn pipeline_rechecks_the_page_limit_when_strict_confirmation_changes_page_names(
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -563,6 +574,7 @@ fn pipeline_rejects_page_limit_during_scheduled_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -600,6 +612,7 @@ fn pipeline_applies_page_limit_after_geometry_stabilizes() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -639,6 +652,7 @@ fn pipeline_error_under_limits(html: &str, pages: u32, fragments: Option<usize>)
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     ) {
         Err(error) => error,
@@ -730,6 +744,7 @@ fn pipeline_rejects_columns_that_fill_in_turn_past_the_fragment_limit() {
                 property_observer: None,
                 preload_background_images: true,
                 resume: None,
+                font_sources: None,
             },
         )
     };
@@ -767,6 +782,7 @@ fn pipeline_discovers_nested_named_page_before_enforcing_page_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -805,6 +821,7 @@ fn pipeline_discovers_named_page_of_oversized_text_before_enforcing_page_limit()
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -846,6 +863,7 @@ fn pipeline_counts_distant_absolute_boxes_as_pages() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
 
@@ -1056,6 +1074,7 @@ fn pipeline_preloads_element_backgrounds_once_then_page_images_in_page_order() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .expect("pipeline")
@@ -1121,6 +1140,7 @@ fn pipeline_selects_font_faces_using_layout_media_dimensions() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap();
@@ -1150,6 +1170,7 @@ fn pipeline_keeps_the_media_page_box_independent_of_authored_page_geometry() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap()
@@ -1208,6 +1229,7 @@ fn pipeline_honors_cancellation_before_final_page_projection() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
+            font_sources: None,
         },
     );
     assert!(provider.0.signal.is_aborted());
@@ -1242,6 +1264,7 @@ fn pipeline_reports_a_column_projection_work_limit() {
                 property_observer: None,
                 preload_background_images: false,
                 resume: None,
+                font_sources: None,
             },
         )
     };
@@ -1278,6 +1301,7 @@ fn many_columns_with_generated_decoration_prepare_one_source_piece() {
             property_observer: None,
             preload_background_images: false,
             resume: None,
+            font_sources: None,
         },
     )
     .unwrap()
