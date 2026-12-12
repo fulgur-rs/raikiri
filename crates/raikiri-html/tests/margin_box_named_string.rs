@@ -225,3 +225,18 @@ fn repeated_named_strings_and_running_elements_stop_at_the_text_limit() {
         assert!(text.len() <= limit, "{}", text.len());
     }
 }
+
+#[test]
+fn text_after_a_cut_running_element_is_left_out() {
+    // The three-byte dash does not fit after the running element's first
+    // bytes, so its walk leaves the dash out; the literal after `element()`
+    // must not fill the room.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let body = format!(r#"<div style="position: running(header)">{long}&#x2014;</div><p>A</p>"#);
+    let result = lay_out("@top-right { content: element(header) \"1\" }", &body);
+    let texts = slot_texts(&result, PageMarginBoxSlot::TopRight);
+    assert!(!texts.is_empty());
+    for text in texts {
+        assert_eq!(text, long);
+    }
+}

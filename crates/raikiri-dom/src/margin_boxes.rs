@@ -13,7 +13,7 @@ use crate::layout::{PageMargins, page_margins_for_page};
 use crate::page_projection::text_runs::standalone_runs;
 use crate::paint_rules::OverflowClipGeometry;
 use crate::running::{
-    MAX_GENERATED_TEXT_BYTES, element_string_value, push_capped, string_set_text, string_set_value,
+    MAX_GENERATED_TEXT_BYTES, element_string_text, push_capped, string_set_text, string_set_value,
 };
 use crate::{
     Document, PositionedGlyphRun, RunSource, StandaloneAlign, StandaloneImage, StandaloneStyle,
@@ -988,7 +988,8 @@ pub struct MarginBoxNamedValues {
 
 #[derive(Debug, Default)]
 struct NamedValues {
-    elements: std::collections::HashMap<SmolStr, String>,
+    /// The text of each running element, and whether its walk left text out.
+    elements: std::collections::HashMap<SmolStr, (String, bool)>,
     strings: std::collections::HashMap<SmolStr, String>,
 }
 
@@ -1068,7 +1069,7 @@ impl NamedValues {
         }
         let elements = last_elements
             .into_iter()
-            .map(|(name, idx)| (name.clone(), element_string_value(document, idx)))
+            .map(|(name, idx)| (name.clone(), element_string_text(document, idx)))
             .collect();
         // Counters are only read for the document that sets strings.
         let snapshots = (!last_strings.is_empty())
@@ -1092,18 +1093,18 @@ impl NamedValues {
 }
 
 /// The text of the last element in document order whose running template
-/// is named `name`.
+/// is named `name`, and whether its walk left text out.
 fn running_element_value<'v>(
     document: &Document,
     cascade: &CascadeResult,
     values: &'v MarginBoxNamedValues,
     name: &str,
-) -> &'v str {
+) -> (&'v str, bool) {
     values
         .table(document, cascade)
         .elements
         .get(name)
-        .map_or("", String::as_str)
+        .map_or(("", false), |(text, cut)| (text.as_str(), *cut))
 }
 
 /// The value a page-margin `string(<name>, <fetch>)` reference shows on page
@@ -1235,10 +1236,11 @@ fn resolved_margin_content(
                 let _ = separator;
                 push_counter(&mut text, name.as_str(), style)
             }
-            ContentComponent::Element { name, .. } if !full => push(
-                &mut text,
-                running_element_value(document, cascade, values, name.as_str()),
-            ),
+            ContentComponent::Element { name, .. } if !full => {
+                let (value, cut) = running_element_value(document, cascade, values, name.as_str());
+                // Text the walk left out ends the text, so it stays a prefix.
+                push(&mut text, value) && !cut
+            }
             ContentComponent::String { name, fetch } if !full => push(
                 &mut text,
                 named_string_value(
