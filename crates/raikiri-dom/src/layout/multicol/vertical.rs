@@ -31,7 +31,7 @@ use crate::fragment::{FragmentRect, LayoutFragment};
 use crate::layout::ifc::projection::REPLACED_BOX_TAGS;
 use crate::layout::protocol::OverflowOrigin;
 use crate::node::{MulticolTextFragment, NodeData};
-use raikiri_layout_style::values::ExpandedLengthPercentageAuto;
+use raikiri_layout_style::values::{ExpandedDimension, ExpandedLengthPercentageAuto};
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, WritingMode};
 
 #[cfg(test)]
@@ -620,6 +620,7 @@ fn place_child(
         || node
             .tag_name()
             .is_some_and(|tag| REPLACED_BOX_TAGS.contains(&tag))
+        || !wrappers && leans_on_its_wrapper(&style)
     {
         return None;
     }
@@ -639,6 +640,40 @@ fn place_child(
     *floated = float;
     placed.push(child);
     Some(())
+}
+
+/// Whether a block that a plain wrapper holds needs the wrapper itself: a
+/// percentage of the wrapper's block size, which is automatic and so makes
+/// the percentage behave as `auto`, or a negative block margin, which pulls
+/// the block back over the ones before it so that they overflow the wrapper.
+/// Laid out against the container, with the wrapper spanning its blocks, the
+/// block would reproduce neither.
+fn leans_on_its_wrapper(style: &LayoutStyleView<'_>) -> bool {
+    let (size, min, max, margin) = (
+        style.size(),
+        style.min_size(),
+        style.max_size(),
+        style.margin(),
+    );
+    matches!(
+        size.width.expand(),
+        ExpandedDimension::Percent(_)
+            | ExpandedDimension::Calc(_)
+            | ExpandedDimension::FitContentPercent(_)
+            | ExpandedDimension::FitContentCalc(_)
+    ) || [min.width, max.width].iter().any(|value| {
+        matches!(
+            value.expand(),
+            ExpandedLengthPercentageAuto::Percent(_) | ExpandedLengthPercentageAuto::Calc(_)
+        )
+    }) || [margin.left, margin.right]
+        .iter()
+        .any(|margin| match margin.expand() {
+            ExpandedLengthPercentageAuto::Length(value)
+            | ExpandedLengthPercentageAuto::Percent(value) => value < 0.0,
+            // The sign of a `calc()` may change with its basis.
+            other => matches!(other, ExpandedLengthPercentageAuto::Calc(_)),
+        })
 }
 
 /// Whether `id`, a block in the container `index` that holds blocks, adds

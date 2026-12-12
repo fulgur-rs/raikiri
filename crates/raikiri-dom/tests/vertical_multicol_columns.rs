@@ -1084,16 +1084,28 @@ fn wrappers_that_add_something_of_their_own_keep_the_block_layout() {
         r#"<div id=w style="padding-left:calc(20px - 20%)"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="padding-left:calc(20% - 20px)"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="margin-left:calc(20% - 20px)"><div style="width:50px"></div></div>"#,
-        r#"<div style="width:50px;padding-left:calc(20% - 20px)"></div>"#,
+        r#"<div id=w style="width:50px;padding-left:calc(20% - 20px)"></div>"#,
         r#"<div id=w style="margin-left:5px"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="width:60px"><div style="width:50px"></div></div>"#,
         r#"<div id=w style="break-inside:avoid"><div style="width:50px"></div></div>"#,
         r#"<div id=w><div style="width:50px;column-span:all"></div></div>"#,
         r#"<div id=w><div><div style="width:50px"></div></div></div>"#,
+        r#"<div id=w><div style="width:50%"></div><div style="width:10px"></div></div>"#,
+        r#"<div id=w><div style="width:calc(10px + 10%)"></div><div style="width:10px"></div></div>"#,
+        r#"<div id=w><div style="width:fit-content(50%)"></div><div style="width:10px"></div></div>"#,
+        r#"<div id=w><div style="width:20px;min-width:50%"></div></div>"#,
+        r#"<div id=w><div style="width:80px;max-width:calc(50% + 1px)"></div></div>"#,
+        r#"<div id=w><div style="width:80px"></div><div style="width:20px;margin-left:-60px"></div></div>"#,
+        r#"<div id=w><div style="width:80px;margin-right:-10%"></div><div style="width:20px"></div></div>"#,
+        r#"<div id=w><div style="width:80px;margin-right:calc(5px - 10%)"></div></div>"#,
     ] {
         let body =
             format!(r#"<div id=m style="{column}"><div style="width:30px"></div>{wrapper}</div>"#);
-        let (pieces, _) = painted(STYLE, &body);
-        assert!(pieces.iter().any(|(id, _)| id == "m"), "{body}: {pieces:?}");
+        // Columns would give the wrapper the 95px inline size of a column.
+        let (pieces, _) = painted(&format!("{STYLE}#w{{background:blue}}"), &body);
+        assert!(
+            !pieces.iter().any(|(id, rect)| id == "w" && rect.3 == 95.0),
+            "{body}: {pieces:?}"
+        );
     }
 }
