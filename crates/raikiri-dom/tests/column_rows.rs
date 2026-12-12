@@ -673,3 +673,37 @@ fn a_line_before_a_spanner_keeps_its_row_tall_enough() {
         ],
     );
 }
+
+#[test]
+fn minimum_and_maximum_widths_bound_an_automatic_width_in_a_column() {
+    check(
+        "min/max width",
+        &format!(
+            "<div style='{TWO};column-height:20px'>\
+             <div id=a style='height:10px;max-width:30px'></div>\
+             <div id=b style='height:10px;min-width:150px'></div>\
+             <div id=c style='height:10px;max-width:30px;margin-left:auto'></div></div>{AFTER}"
+        ),
+        &[
+            ("a", &[(8.0, 8.0, 30.0, 10.0)]),
+            ("b", &[(8.0, 18.0, 150.0, 5.0), (108.0, 8.0, 150.0, 5.0)]),
+            ("c", &[(178.0, 13.0, 30.0, 10.0)]),
+            after(28.0),
+        ],
+    );
+}
+
+#[test]
+fn a_content_box_maximum_width_adds_the_padding() {
+    check(
+        "content-box max-width",
+        &format!(
+            "<div style='{TWO};column-height:20px'>\
+             <p id=d style='margin:0;height:10px;max-width:20px;padding:0 5px'></p></div>{AFTER}"
+        ),
+        &[
+            ("d", &[(8.0, 8.0, 30.0, 5.0), (108.0, 8.0, 30.0, 5.0)]),
+            after(28.0),
+        ],
+    );
+}

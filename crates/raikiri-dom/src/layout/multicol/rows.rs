@@ -663,13 +663,35 @@ fn column_item(
     let end_edge =
         padding.bottom.resolve_or_zero(Some(room)) + border.bottom.resolve_or_zero(Some(room));
     let auto_width = child_style.size().width == Dimension::auto();
+    // An automatic width fills the column between the margins, within the
+    // minimum and maximum widths.
+    let inline_insets = padding.left.resolve_or_zero(Some(room))
+        + padding.right.resolve_or_zero(Some(room))
+        + border.left.resolve_or_zero(Some(room))
+        + border.right.resolve_or_zero(Some(room));
+    let border_box = |width: f32| {
+        if child_style.box_sizing() == TaffyBoxSizing::BorderBox {
+            width
+        } else {
+            width + inline_insets
+        }
+    };
+    let (min_width, max_width) = (child_style.min_size().width, child_style.max_size().width);
+    let filled = (room - margins.left - margins.right)
+        .min(
+            max_width
+                .maybe_resolve(Some(room))
+                .map_or(f32::INFINITY, border_box),
+        )
+        .max(min_width.maybe_resolve(Some(room)).map_or(0.0, border_box))
+        .max(inline_insets);
     tree.nodes[child].cache.clear();
     let input = LayoutInput {
         run_mode: RunMode::PerformLayout,
         sizing_mode: SizingMode::InherentSize,
         axis: RequestedAxis::Both,
         known_dimensions: Size {
-            width: auto_width.then(|| (room - margins.left - margins.right).max(0.0)),
+            width: auto_width.then_some(filled),
             height: None,
         },
         known_dimensions_are_definite: Size {
