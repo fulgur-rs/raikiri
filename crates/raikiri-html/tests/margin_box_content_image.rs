@@ -300,6 +300,21 @@ fn a_counter_after_text_at_the_text_limit_is_left_out() {
 }
 
 #[test]
+fn a_counter_that_does_not_fit_is_left_out_whole_and_ends_the_text() {
+    // One byte is left, and the page number in `cjk-decimal` takes three:
+    // the counter is not cut, and the literal after it adds nothing.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) counter(page, cjk-decimal) \"x\" } }",
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(margin_box.content, long);
+}
+
+#[test]
 fn text_after_a_cut_item_is_left_out_so_the_text_stays_a_prefix() {
     // The named string fills all but two bytes, so the three-byte dash is
     // left out. The short items after it must not fill those two bytes: a
