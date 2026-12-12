@@ -693,7 +693,7 @@ fn push_capped_cuts_at_a_character_boundary() {
 fn string_set_values_with_repeated_items_stop_at_the_text_limit() {
     let mut doc = Document::new();
     let h1 = doc.append_element(Some(0), "h1", None::<&str>);
-    doc.append_text(h1, &"x".repeat(3000));
+    doc.append_text(h1, "x".repeat(3000));
     let components = vec![
         ContentComponent::Content {
             keyword: raikiri_style::property::ContentTextKeyword::Text,
