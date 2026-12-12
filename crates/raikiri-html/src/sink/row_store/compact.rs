@@ -107,7 +107,10 @@ impl Tracer for Live {
 }
 
 pub(super) fn reclaim(builder: &TreeBuilder<Handle, CompactSink>, state: &RefCell<RowCapture>) {
-    if !matches!(&*state.borrow(), RowCapture::Recording(store) if store.closed.len() >= 64) {
+    let arena = builder.sink.document.borrow().node_count();
+    if !matches!(&*state.borrow(), RowCapture::Recording(store)
+        if store.closed.len() >= 64 && arena >= store.retained_nodes.saturating_mul(2))
+    {
         return;
     }
     let live = Live::default();
@@ -173,6 +176,11 @@ fn compact(sink: &CompactSink, state: &RefCell<RowCapture>, handles: Vec<Handle>
     };
     store.retained_source_ids = keys.iter().map(|id| store.source_id(*id)).collect();
     store.removed_nodes += dom.node_count() - keys.len();
+    store.retained_nodes = keys.len();
+    #[cfg(test)]
+    {
+        store.compactions += 1;
+    }
     *dom = dom.extract_nodes(&keys);
     for (handle, id) in handles.into_iter().zip(new_ids) {
         handle.set(id);

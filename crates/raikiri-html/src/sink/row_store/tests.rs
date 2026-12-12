@@ -105,6 +105,8 @@ fn finish_reports_a_buffered_disk_write_failure() {
         closed: Vec::new(),
         retained_source_ids: Vec::new(),
         removed_nodes: 0,
+        retained_nodes: 0,
+        compactions: 0,
         row_source_ids: Vec::new(),
     };
     store.append(b"buffered").unwrap();
@@ -205,6 +207,50 @@ fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
             encoded_cells(&[&last.to_string(), "item", "2"])
         );
     }
+}
+
+#[test]
+fn comments_kept_beside_rows_do_not_make_every_chunk_recopy_them() {
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    probe.feed(b"<table><tbody>").unwrap();
+    let rows = |from: usize| -> String {
+        (from..from + 64)
+            .map(|i| format!("<tr><td>{i}</tr>\n"))
+            .collect()
+    };
+    assert!(probe.feed(rows(0).as_bytes()).unwrap());
+    assert!(probe.feed(rows(64).as_bytes()).unwrap());
+    assert!(probe.feed("<!---->".repeat(20_000).as_bytes()).unwrap());
+    let compactions = |probe: &TableInput| match &*probe.capture.borrow() {
+        RowCapture::Recording(store) => store.compactions,
+        _ => panic!("capture disabled"),
+    };
+    let before = compactions(&probe);
+    let chunks = 200;
+    for chunk in 2..2 + chunks {
+        assert!(probe.feed(rows(chunk * 64).as_bytes()).unwrap());
+    }
+    // Every chunk closes 64 rows. Without the growth rule each one would
+    // copy the 20,000 comments again.
+    let passes = compactions(&probe) - before;
+    assert!((1..=8).contains(&passes), "{passes} compactions");
+    let arena = probe
+        .parser
+        .parser()
+        .tokenizer
+        .sink
+        .sink
+        .document
+        .borrow()
+        .node_count();
+    assert!(arena < 2 * 20_000 + 64 * 8, "{arena} nodes kept");
+    let total = (2 + chunks) * 64;
+    let (_, rows, _) = probe.finish().unwrap();
+    let last = total - 1;
+    assert_eq!(
+        cell_payloads(&rows.unwrap().read_rows(last..total).unwrap()),
+        encoded_cells(&[&last.to_string()])
+    );
 }
 
 #[test]
