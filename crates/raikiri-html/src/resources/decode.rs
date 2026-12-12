@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{ColorType, DynamicImage, ImageDecoder, ImageReader, Limits};
 use raikiri_svg::SvgDocument;
 use raikiri_traits::image::{convert_rgba8_to_srgb, png_with_repaired_crcs};
 use raikiri_traits::{
@@ -65,9 +65,31 @@ pub(super) fn decode_background_raster(
             actual: expected_bytes,
         });
     }
+    let native_bytes = decoder.total_bytes();
+    let working_bytes = decode_working_bytes(
+        native_bytes,
+        decoder.color_type() == ColorType::Rgba8,
+        turns_a_quarter(orientation),
+        expected_bytes,
+    );
+    // The result is held to the limit, and the pixel buffers the decode
+    // holds at once to twice that: room for an image at the limit and one
+    // copy of it, but not for a 16-bit native buffer next to its RGBA8
+    // conversion.
+    let working_limit = max_decoded_bytes.saturating_mul(2);
+    if working_bytes > working_limit {
+        return Err(BackgroundImageDecodeError::DecodedTooLarge {
+            limit: working_limit,
+            actual: working_bytes,
+        });
+    }
 
     let mut image =
         DynamicImage::from_decoder(decoder).map_err(|_| BackgroundImageDecodeError::Decode)?;
+    // Whichever of the native and RGBA8 buffers is smaller is the one turned.
+    if native_bytes > expected_bytes {
+        image = DynamicImage::ImageRgba8(image.into_rgba8());
+    }
     image.apply_orientation(orientation);
     // A quarter turn swaps the sides.
     let (width, height) = (image.width(), image.height());
@@ -86,6 +108,42 @@ pub(super) fn decode_background_raster(
         });
     }
     Ok(DecodedImage::new(width, height, pixels))
+}
+
+/// The most pixel bytes a raster decode holds at once, apart from the
+/// decoder's own working state: the native buffer of `native_bytes` while it
+/// is converted to an RGBA8 buffer of `rgba8_bytes` (reused when it already
+/// is RGBA8), and the smaller of the two with its copy while a quarter turn
+/// is applied to it. A half turn or a flip happens in place.
+pub(super) fn decode_working_bytes(
+    native_bytes: u64,
+    native_is_rgba8: bool,
+    quarter_turn: bool,
+    rgba8_bytes: u64,
+) -> u64 {
+    let converting = if native_is_rgba8 {
+        native_bytes
+    } else {
+        native_bytes.saturating_add(rgba8_bytes)
+    };
+    let turned = native_bytes.min(rgba8_bytes);
+    let turning = if quarter_turn {
+        turned.saturating_mul(2)
+    } else {
+        turned
+    };
+    converting.max(turning)
+}
+
+/// Whether applying `orientation` swaps the sides, which copies the pixels.
+fn turns_a_quarter(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
 }
 
 pub(super) fn image_intrinsic_size(image: &DecodedImage) -> ImageIntrinsicSize {

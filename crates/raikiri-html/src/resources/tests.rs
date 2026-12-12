@@ -3013,6 +3013,99 @@ fn background_raster_turns_an_image_by_its_exif_orientation() {
     assert_eq!(pixels(&turned), [cyan, red, magenta, green, yellow, blue]);
 }
 
+/// A PNG with 16-bit RGBA channels of `width` x `height` opaque pixels,
+/// each given by its high bytes `pixels`, tagged with the EXIF orientation
+/// `orientation` when there is one.
+fn rgba16_png(width: u32, height: u32, pixels: &[[u8; 3]], orientation: Option<u16>) -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut encoded = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
+    if let Some(orientation) = orientation {
+        let mut exif = b"II*\0\x08\0\0\0".to_vec();
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&orientation.to_le_bytes());
+        exif.extend_from_slice(&[0, 0]);
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        encoder.set_exif_metadata(exif).unwrap();
+    }
+    // Native-endian 16-bit samples whose two bytes are equal read the same
+    // either way round.
+    let samples: Vec<u8> = pixels
+        .iter()
+        .flat_map(|&[r, g, b]| [r, r, g, g, b, b, 0xFF, 0xFF])
+        .collect();
+    encoder
+        .write_image(&samples, width, height, image::ExtendedColorType::Rgba16)
+        .unwrap();
+    encoded
+}
+
+#[test]
+fn background_raster_counts_a_wide_native_buffer_and_its_conversion() {
+    // 16x16 pixels are 1024 bytes as RGBA8 but 2048 as stored, and the
+    // decode holds both while it converts them: 3072 bytes, more than twice
+    // a 1024-byte limit, though the result itself would fit.
+    let red = rgba16_png(16, 16, &[[0xFF, 0, 0]; 256], None);
+    let error = decode_background_raster(&red, 1024).unwrap_err();
+    assert!(matches!(
+        error,
+        BackgroundImageDecodeError::DecodedTooLarge {
+            limit: 2048,
+            actual: 3072,
+        }
+    ));
+    // Twice a 1536-byte limit leaves room for both buffers.
+    let decoded = decode_background_raster(&red, 1536).unwrap();
+    assert_eq!((decoded.width, decoded.height), (16, 16));
+    assert_eq!(&decoded.rgba[..4], [255, 0, 0, 255]);
+}
+
+#[test]
+fn background_raster_turns_a_wide_image_after_converting_it() {
+    let pixels = |image: &DecodedImage| -> Vec<[u8; 4]> {
+        image
+            .rgba
+            .chunks_exact(4)
+            .map(|pixel| pixel.try_into().unwrap())
+            .collect()
+    };
+    let (red, green, blue) = ([0xFF, 0, 0], [0, 0xFF, 0], [0, 0, 0xFF]);
+    let (cyan, magenta, yellow) = ([0, 0xFF, 0xFF], [0xFF, 0, 0xFF], [0xFF, 0xFF, 0]);
+    let png = rgba16_png(3, 2, &[red, green, blue, cyan, magenta, yellow], Some(6));
+    // 24 bytes as RGBA8 and 48 as stored: the quarter turn copies the 24
+    // converted bytes, so 72 bytes at most are held at once.
+    let turned = decode_background_raster(&png, 36).unwrap();
+    assert_eq!((turned.width, turned.height), (2, 3));
+    let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 0xFF];
+    assert_eq!(
+        pixels(&turned),
+        [cyan, red, magenta, green, yellow, blue].map(opaque)
+    );
+    assert!(matches!(
+        decode_background_raster(&png, 35).unwrap_err(),
+        BackgroundImageDecodeError::DecodedTooLarge {
+            limit: 70,
+            actual: 72,
+        }
+    ));
+}
+
+#[test]
+fn decode_working_bytes_counts_the_buffers_held_together() {
+    use super::decode::decode_working_bytes;
+    // An RGBA8 image is reused, and a quarter turn copies it.
+    assert_eq!(decode_working_bytes(1024, true, false, 1024), 1024);
+    assert_eq!(decode_working_bytes(1024, true, true, 1024), 2048);
+    // A narrower native buffer is turned before it is converted.
+    assert_eq!(decode_working_bytes(768, false, true, 1024), 1792);
+    assert_eq!(decode_working_bytes(256, false, true, 1024), 1280);
+    // A wider one is converted first, and the RGBA8 copy is turned.
+    assert_eq!(decode_working_bytes(2048, false, true, 1024), 3072);
+}
+
 /// A 1x1 PNG whose only pixel is stored as (0x99, 0, 0) and tagged with an
 /// sRGB profile whose red and green primaries trade places, so it really is
 /// sRGB (0, 0x99, 0).
