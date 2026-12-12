@@ -2,12 +2,14 @@
 //! receive the laid-out pages in order through a [`PageSink`].
 //!
 //! [`StreamingLayout`] parses each chunk as soon as it is fed. After every
-//! [`CHECKPOINT_BYTES`] of input it lays out the document parsed so far and
-//! hands the sink every page that no later input can change (see the
-//! `frontier` module for what makes a page final). The remaining pages
-//! arrive from [`StreamingLayout::finish`]. Content that holds the whole
-//! document back, such as an open table or a selector like `:last-child`,
-//! delays delivery but never changes the pages already delivered.
+//! [`CHECKPOINT_BYTES`] of input (a growing share of the input in long
+//! streams, see [`CHECKPOINT_GROWTH_DIVISOR`]) it lays out the document
+//! parsed so far and hands the sink every page that no later input can
+//! change (see the `frontier` module for what makes a page final). The
+//! remaining pages arrive from [`StreamingLayout::finish`]. Content that
+//! holds the whole document back, such as an open table or a selector like
+//! `:last-child`, delays delivery but never changes the pages already
+//! delivered.
 //!
 //! The pages are those of a batch layout of the whole input, except where
 //! later content would have to change pages already delivered: that content
@@ -56,6 +58,14 @@ pub use diagnostics::StreamingDiagnostics;
 
 /// Input bytes between two layouts of the document parsed so far.
 const CHECKPOINT_BYTES: usize = 64 * 1024;
+
+/// Every checkpoint cascades the whole document parsed so far, so a fixed
+/// interval would make the cascade work of a stream grow with the square of
+/// its length. Once the input passes this many intervals, the next
+/// checkpoint waits for an eighth of the input cascaded last: the cascaded
+/// prefixes then grow geometrically and their total stays below about nine
+/// times the input.
+const CHECKPOINT_GROWTH_DIVISOR: u64 = 8;
 
 /// A plain body cell with its original document identities.
 #[non_exhaustive]
@@ -349,7 +359,10 @@ pub enum StreamStatus<T> {
 /// Feed the document with [`StreamingLayout::feed`] or through
 /// [`std::io::Write`], then call [`StreamingLayout::finish`]. Every 64 KiB
 /// of input, the document parsed so far is laid out and the pages no later
-/// input can change are delivered. Once pages are delivered, later layouts
+/// input can change are delivered. Past 512 KiB the interval grows to an
+/// eighth of the input, so that the total layout work stays proportional
+/// to the input, and style sheets with selectors that depend on later
+/// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
 /// usually resume after them, so the content of delivered pages takes no
 /// more layout time or layout memory; the parsed document itself is kept
 /// whole. Documents with running elements or `target-counter()`-style
@@ -420,6 +433,14 @@ pub struct StreamingLayout<'r, 'a, S> {
     /// Input bytes fed since the last checkpoint.
     unchecked_bytes: usize,
     checkpoint_bytes: usize,
+    /// Value of `input_bytes` when the last checkpoint copied the document.
+    cascaded_bytes: u64,
+    /// The style sheets hold selectors that depend on later content, so no
+    /// page is final before the input ends: later checkpoints are skipped.
+    no_final_pages: bool,
+    /// Checkpoints that cascaded the document.
+    #[cfg(test)]
+    cascades: usize,
     /// What the pages delivered so far fix for later layouts.
     progress: Progress,
     /// The abort signal fired during a checkpoint.
@@ -1096,6 +1117,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             input_bytes: 0,
             unchecked_bytes: 0,
             checkpoint_bytes: CHECKPOINT_BYTES,
+            cascaded_bytes: 0,
+            no_final_pages: false,
+            #[cfg(test)]
+            cascades: 0,
             progress: Progress::default(),
             aborted: false,
             failure: Failure::None,
@@ -1213,6 +1238,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             ParseOpts::default(),
                         )));
                         self.input_bytes = 0;
+                        self.cascaded_bytes = 0;
                         self.unchecked_bytes = 0;
                         bytes = &bytes[take..];
                     }
@@ -1255,12 +1281,23 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         // the input however the caller chunks it.
         let mut rest = bytes;
         while !rest.is_empty() {
-            let room = if self.aborted {
-                CHECKPOINT_BYTES
+            if self.no_final_pages
+                && !self.aborted
+                && self
+                    .settings
+                    .config
+                    .signal
+                    .as_ref()
+                    .is_some_and(|signal| signal.is_aborted())
+            {
+                self.aborted = true;
+            }
+            let checkpoints = !self.aborted && !self.no_final_pages;
+            let interval = self.checkpoint_interval();
+            let room = if checkpoints {
+                interval.saturating_sub(self.unchecked_bytes).max(1)
             } else {
-                self.checkpoint_bytes
-                    .saturating_sub(self.unchecked_bytes)
-                    .max(1)
+                CHECKPOINT_BYTES
             };
             let (piece, tail) = rest.split_at(room.min(rest.len()));
             rest = tail;
@@ -1268,11 +1305,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             if let Some(error) = parse_limit_error(self.input.sink()) {
                 return Err(error);
             }
-            if self.aborted {
+            if !checkpoints {
                 continue;
             }
             self.unchecked_bytes += piece.len();
-            if self.unchecked_bytes >= self.checkpoint_bytes {
+            if self.unchecked_bytes >= interval {
                 self.unchecked_bytes = 0;
                 self.checkpoint()?;
             }
@@ -1280,8 +1317,33 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         Ok(())
     }
 
+    /// Input bytes from one checkpoint to the next: the configured interval
+    /// until the input passes [`CHECKPOINT_GROWTH_DIVISOR`] of them, then a
+    /// fixed share of the input cascaded last (see there).
+    fn checkpoint_interval(&self) -> usize {
+        let base = self.checkpoint_bytes as u64;
+        let grown = if self.cascaded_bytes > base.saturating_mul(CHECKPOINT_GROWTH_DIVISOR) {
+            self.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR
+        } else {
+            0
+        };
+        usize::try_from(base.max(grown)).unwrap_or(usize::MAX)
+    }
+
     /// Lay out the document parsed so far and deliver its final pages.
     fn checkpoint(&mut self) -> Result<(), RenderError> {
+        // A fired signal stops the stream before any more work, also when
+        // this checkpoint would deliver nothing.
+        if self
+            .settings
+            .config
+            .signal
+            .as_ref()
+            .is_some_and(|signal| signal.is_aborted())
+        {
+            self.aborted = true;
+            return Ok(());
+        }
         // No page can be final before a body candidate exists. Avoid tracing
         // and cloning a growing head; the reachable-body check below still
         // rejects detached candidates and other conservative false positives.
@@ -1323,11 +1385,18 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             stats.snapshot_copied_nodes += _copied as u64;
             stats
         });
+        // The snapshot copies the whole document: space the next one out
+        // as for a cascade.
+        self.cascaded_bytes = self.input_bytes;
         // Layout needs a body to lay out. Until it starts, in a long head for
         // one, no page can be final.
         if !may_have_body(&parsed.dom) {
             self.recycled_snapshot = Some(parsed.dom);
             return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.cascades += 1;
         }
         let Cascaded {
             document,
@@ -1346,8 +1415,15 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             &traced,
             forward_dependent,
         );
+        if forward_dependent {
+            // Style sheets are only ever added to while the input grows, so
+            // these selectors stay, and every later checkpoint would cascade
+            // the whole document to deliver nothing.
+            self.no_final_pages = true;
+        }
         if frontier == Frontier::At(document.uncascaded.dom.root_index()) {
-            if !source_modified {
+            // No later checkpoint reuses the snapshot once they stop.
+            if !source_modified && !self.no_final_pages {
                 self.recycled_snapshot = Some(document.uncascaded.dom);
             }
             return Ok(());
