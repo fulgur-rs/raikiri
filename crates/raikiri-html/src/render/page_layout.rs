@@ -73,18 +73,19 @@ impl PageLayout<'_, '_> {
                 geometries
                     .map(|geometry| (geometry.content_box.width, geometry.content_box.height)),
             )
-        })
+        }) || (self.run.is_aborted)()
     }
 
     /// Whether two pages of the run can differ in their page box, margins or
     /// page area, which is what makes the pages be laid out again.
     fn page_geometries_can_differ(&self) -> bool {
-        self.page_geometries_of_the_run().is_none_or(differ)
+        self.page_geometries_of_the_run().is_none_or(differ) || (self.run.is_aborted)()
     }
 
     /// The geometry of every page context the run can ask for, or `None`
     /// when there are too many to compare, which callers take as pages that
-    /// can differ.
+    /// can differ. The geometries stop when the run is aborted; callers then
+    /// also take the pages as ones that can differ.
     ///
     /// The page context of a page follows from its name, whether it is the
     /// first page, and its side (see [`page_query_for_slice`]), and a page
@@ -463,12 +464,12 @@ pub(super) fn require_within_page_limit(
     }
 }
 
-/// Whether `items` holds two values that are not equal.
 /// The most page names whose page contexts a run compares before layout.
 /// Past it the run lays out as when the page contexts differ, which costs
 /// time per page rather than per name.
 const MAX_COMPARED_PAGE_NAMES: usize = 64;
 
+/// Whether `items` holds two values that are not equal.
 fn differ<T: PartialEq>(mut items: impl Iterator<Item = T>) -> bool {
     let first = items.next();
     items.any(|item| Some(item) != first)
