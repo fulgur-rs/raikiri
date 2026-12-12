@@ -137,19 +137,24 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
     let mut tests_primitives = false;
     // This reads more of a style than `usvg` does: the texts after the first
     // child, which the limits checked before the parse do not see. Those are
-    // held to the same limits here. Past them the rules of the sheet are not
-    // known, so nothing that depends on them is rewritten.
+    // held to the same limits here, apart from the first texts, which the
+    // check before the parse held to them: the sheet has at most twice the
+    // rules those limits allow. Past them the rules of the sheet are not
+    // known, so nothing that depends on them is rewritten. A comment or an
+    // element in a style is not part of its text.
     let mut style_budget = super::InitialParseSelectorBudget::new();
     let mut opaque = false;
-    for node in xml
-        .descendants()
-        .filter(|node| node.has_tag_name("style") && super::svg_style_has_css_type(*node))
-    {
+    for node in xml.descendants().filter(|node| {
+        node.has_tag_name("style")
+            && node
+                .attribute("type")
+                .is_none_or(|kind| kind.is_empty() || kind == "text/css")
+    }) {
         for (index, child) in node.children().enumerate() {
-            let Some(css) = child.text() else {
+            let Some(css) = child.text().filter(|_| child.is_text()) else {
                 continue;
             };
-            let checked = index == 0 && child.is_text();
+            let checked = index == 0;
             if !opaque {
                 let before = sheet.rules.len();
                 opaque = !checked && style_budget.charge_stylesheet_text(css).is_err();
@@ -176,6 +181,8 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
         sheet.rules.clear();
     }
     crate::css::sort(&mut sheet);
+    // A length that a rule of an unknown sheet may declare is left as well.
+    let calculated = calculated && !(opaque && styled_geometry);
     let styled_geometry = styled_geometry && !opaque;
     // The rules that say something about a geometry property or a filter. The
     // others cannot change what is read below, and are not looked at.

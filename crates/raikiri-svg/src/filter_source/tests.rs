@@ -1589,7 +1589,23 @@ fn a_style_past_the_limits_on_selectors_is_not_read() {
 }
 
 #[test]
-fn a_style_of_css_with_parameters_is_read() {
-    let body = "<style type=\" Text/CSS; charset=utf-8\">rect{filter:url(#f)}</style><rect/>";
-    assert!(rewritten(body).contains(NO_FILTER));
+fn a_comment_in_a_style_is_not_part_of_its_text() {
+    let rule = "rect{filter:url(#f)}";
+    let body = format!("<style>{rule}<!-- {rule} --></style><rect/>");
+    assert!(rewritten(&body).contains(NO_FILTER));
+    let body = format!("<style><!-- {rule} --></style><rect/>");
+    assert!(!rewritten(&body).contains(NO_FILTER));
+    // A comment past the limits does not hide the rules.
+    let list = vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(",");
+    let body = format!("<style>{rule}<!-- {list}{{fill:red}} --></style><rect/>");
+    assert!(rewritten(&body).contains(NO_FILTER));
+}
+
+#[test]
+fn a_length_that_an_unknown_sheet_may_declare_is_left() {
+    let list = vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(",");
+    let body = format!(
+        "<style><!-- c -->{list}{{fill:red}}rect{{x:100px}}</style><rect x=\"calc(10px + 5px)\"/>"
+    );
+    assert!(rewritten(&body).contains("calc(10px + 5px)"));
 }
