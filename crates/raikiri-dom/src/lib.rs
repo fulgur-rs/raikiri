@@ -63,8 +63,9 @@ mod page_projection;
 mod running;
 // cov:ignore: public re-exports have no runtime behavior to measure.
 pub use running::{
-    ResolvedPageGeometry, RunningElementPage, RunningIndex, element_string_value,
-    layout_running_element, resolve_page_geometry, used_running_element_width,
+    MAX_GENERATED_TEXT_BYTES, ResolvedPageGeometry, RunningElementPage, RunningIndex,
+    element_string_text, element_string_value, layout_running_element, push_capped,
+    resolve_page_geometry, used_running_element_width,
 };
 mod target;
 

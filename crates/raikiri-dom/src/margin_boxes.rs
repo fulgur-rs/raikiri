@@ -12,7 +12,9 @@ use crate::generated_content::{QuoteDepth, author_style_name, element_counters, 
 use crate::layout::{PageMargins, page_margins_for_page};
 use crate::page_projection::text_runs::standalone_runs;
 use crate::paint_rules::OverflowClipGeometry;
-use crate::running::{element_string_value, string_set_text, string_set_value};
+use crate::running::{
+    MAX_GENERATED_TEXT_BYTES, element_string_text, push_capped, string_set_text, string_set_value,
+};
 use crate::{
     Document, PositionedGlyphRun, RunSource, StandaloneAlign, StandaloneImage, StandaloneStyle,
     StandaloneText, TextShadow,
@@ -978,12 +980,21 @@ fn margin_counter_value(
 pub struct MarginBoxNamedValues {
     table: std::sync::OnceLock<NamedValues>,
     pages: Option<Arc<crate::RunningIndex>>,
+    /// The values of the `string-set` assignments that the page index has
+    /// chosen so far, by element and name: every margin box of every page
+    /// that shows one would otherwise rebuild it.
+    assigned: std::sync::Mutex<std::collections::HashMap<(usize, SmolStr), NamedString>>,
 }
+
+/// A named string value, and whether it is full.
+type NamedString = (Arc<str>, bool);
 
 #[derive(Debug, Default)]
 struct NamedValues {
-    elements: std::collections::HashMap<SmolStr, String>,
-    strings: std::collections::HashMap<SmolStr, String>,
+    /// The text of each running element, and whether its walk left text out.
+    elements: std::collections::HashMap<SmolStr, (String, bool)>,
+    /// The value of each named string, and whether it is full.
+    strings: std::collections::HashMap<SmolStr, (String, bool)>,
 }
 
 impl MarginBoxNamedValues {
@@ -998,7 +1009,33 @@ impl MarginBoxNamedValues {
         Self {
             table: std::sync::OnceLock::new(),
             pages: Some(index),
+            assigned: std::sync::Mutex::default(),
         }
+    }
+
+    /// The value element `idx` assigns to the named string `name`, and
+    /// whether it is full, built once.
+    fn assigned(
+        &self,
+        document: &Document,
+        cascade: &CascadeResult,
+        idx: usize,
+        name: &str,
+    ) -> Option<(Arc<str>, bool)> {
+        let key = (idx, SmolStr::new(name));
+        let lock = || {
+            self.assigned
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some((value, full)) = lock().get(&key) {
+            return Some((Arc::clone(value), *full));
+        }
+        // Built without the lock, so that boxes resolved in parallel do not
+        // wait on each other; a value built twice is the same.
+        let (value, full) = string_set_text(document, cascade, idx, name)?;
+        let (value, full) = lock().entry(key).or_insert((value.into(), full)).clone();
+        Some((value, full))
     }
 
     fn table(&self, document: &Document, cascade: &CascadeResult) -> &NamedValues {
@@ -1037,7 +1074,7 @@ impl NamedValues {
         }
         let elements = last_elements
             .into_iter()
-            .map(|(name, idx)| (name.clone(), element_string_value(document, idx)))
+            .map(|(name, idx)| (name.clone(), element_string_text(document, idx)))
             .collect();
         // Counters are only read for the document that sets strings.
         let snapshots = (!last_strings.is_empty())
@@ -1061,18 +1098,18 @@ impl NamedValues {
 }
 
 /// The text of the last element in document order whose running template
-/// is named `name`.
+/// is named `name`, and whether its walk left text out.
 fn running_element_value<'v>(
     document: &Document,
     cascade: &CascadeResult,
     values: &'v MarginBoxNamedValues,
     name: &str,
-) -> &'v str {
+) -> (&'v str, bool) {
     values
         .table(document, cascade)
         .elements
         .get(name)
-        .map_or("", String::as_str)
+        .map_or(("", false), |(text, cut)| (text.as_str(), *cut))
 }
 
 /// The value a page-margin `string(<name>, <fetch>)` reference shows on page
@@ -1082,6 +1119,7 @@ fn running_element_value<'v>(
 /// assignment is chosen by `fetch` among those of the page, falling back to
 /// the entry value carried over from the earlier pages. Without it the pages
 /// are unknown, and this is the last `string-set` value in document order.
+/// The flag tells whether the value is full.
 fn named_string_value<'v>(
     document: &Document,
     cascade: &CascadeResult,
@@ -1089,20 +1127,38 @@ fn named_string_value<'v>(
     name: &str,
     fetch: StringFetchMode,
     page: u32,
-) -> Cow<'v, str> {
+) -> (NamedText<'v>, bool) {
     if let Some(index) = &values.pages {
         return index
             .select_string(name, fetch, page)
-            .and_then(|node| string_set_text(document, cascade, node.0 as usize, name))
-            .map_or(Cow::Borrowed(""), Cow::Owned);
+            .and_then(|node| values.assigned(document, cascade, node.0 as usize, name))
+            .map_or((NamedText::Borrowed(""), false), |(text, full)| {
+                (NamedText::Shared(text), full)
+            });
     }
-    Cow::Borrowed(
-        values
-            .table(document, cascade)
-            .strings
-            .get(name)
-            .map_or("", String::as_str),
-    )
+    values
+        .table(document, cascade)
+        .strings
+        .get(name)
+        .map_or((NamedText::Borrowed(""), false), |(text, full)| {
+            (NamedText::Borrowed(text), *full)
+        })
+}
+
+/// A named string value, borrowed from the document-wide table or shared
+/// with the page-indexed cache.
+enum NamedText<'v> {
+    Borrowed(&'v str),
+    Shared(Arc<str>),
+}
+
+impl NamedText<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
 }
 
 /// How many characters per decimal digit a deferred page count placeholder
@@ -1155,60 +1211,75 @@ fn resolved_margin_content(
                 formatted = decimal;
             }
         }
+        // A counter value is not cut: one that does not fit ends the text.
+        if text.len() + formatted.len() > MAX_GENERATED_TEXT_BYTES {
+            return false;
+        }
         text.push_str(&formatted);
         if is_deferred {
             deferred.push((start..text.len(), style.clone()));
         }
+        text.len() < MAX_GENERATED_TEXT_BYTES
     };
+    // The text keeps at most `MAX_GENERATED_TEXT_BYTES`: content lists can
+    // repeat `element()` and `string()` without limit. Once an item is cut
+    // or left out the text is full, so it stays a prefix: the text items
+    // after it add nothing, while the images after them still count.
+    let push = |text: &mut String, value: &str| push_capped(text, value, MAX_GENERATED_TEXT_BYTES);
+    let mut full = false;
     for component in components {
-        match component {
-            ContentComponent::Literal(value) => text.push_str(value.as_str()),
-            ContentComponent::Counter { name, style } => {
-                push_counter(&mut text, name.as_str(), style);
+        let room = match component {
+            ContentComponent::Literal(value) if !full => push(&mut text, value.as_str()),
+            ContentComponent::Counter { name, style } if !full => {
+                push_counter(&mut text, name.as_str(), style)
             }
             ContentComponent::Counters {
                 name,
                 separator,
                 style,
-            } => {
-                push_counter(&mut text, name.as_str(), style);
+            } if !full => {
                 // A page-margin context has one counter scope in this
                 // implementation.  The separator is retained for the
                 // single-value fallback; nested author scopes are future work.
                 let _ = separator;
+                push_counter(&mut text, name.as_str(), style)
             }
-            ContentComponent::Element { name, .. } => {
-                text.push_str(running_element_value(
-                    document,
-                    cascade,
-                    values,
-                    name.as_str(),
-                ));
+            ContentComponent::Element { name, .. } if !full => {
+                let (value, cut) = running_element_value(document, cascade, values, name.as_str());
+                // Text the walk left out ends the text, so it stays a prefix.
+                push(&mut text, value) && !cut
             }
-            ContentComponent::String { name, fetch } => {
-                text.push_str(&named_string_value(
+            ContentComponent::String { name, fetch } if !full => {
+                let (value, value_full) = named_string_value(
                     document,
                     cascade,
                     values,
                     name.as_str(),
                     *fetch,
                     context.page_index,
-                ));
+                );
+                // A full named string ends the text, so it stays a prefix.
+                push(&mut text, value.as_str()) && !value_full
             }
+            // A quote still moves the nesting depth once the text is full.
             ContentComponent::Quote(keyword) => {
-                text.push_str(quote_depth.apply(*keyword, quotes, quotes_auto));
+                let quote = quote_depth.apply(*keyword, quotes, quotes_auto);
+                full || push(&mut text, quote)
             }
             // An image goes in the line of the text where it is listed.
             ContentComponent::Image { url, density }
                 if images.len() < crate::generated_content::MAX_GENERATED_IMAGES =>
             {
                 images.push((text.len(), url.clone(), *density));
+                true
             }
             // Attributes and target-dependent content need a document-wide
             // generated-content pass. They remain absent rather than leaking
-            // their function spelling.
-            _ => {}
-        }
+            // their function spelling. Text items after a full text land
+            // here too.
+            _ => true,
+        };
+        full |= !room;
     }
     ResolvedContent {
         text,

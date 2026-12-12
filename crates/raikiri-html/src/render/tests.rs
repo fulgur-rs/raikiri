@@ -108,3 +108,103 @@ fn table_column_measurement_preserves_cancellation_limits_and_invalid_targets() 
         Err(RenderError::Layout(raikiri_traits::LayoutError::Aborted))
     ));
 }
+
+#[test]
+fn text_consumer_values_share_one_budget_per_run() {
+    let doc = crate::parse_html(
+        &b"<p>a</p><p>b</p><p>c</p>"[..],
+        &crate::ParseOptions::default(),
+    )
+    .expect("parse");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    text.budget = 7;
+    let components =
+        raikiri_style::property::parse_consumer_text_value("\"label\"").expect("value");
+    let dom = &doc.uncascaded.dom;
+    let values: Vec<_> = (0..dom.node_count())
+        .filter(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .map(|id| text.consumer_value(dom, id, &components))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            Some("label".to_owned()),
+            Some("la".to_owned()),
+            Some(String::new())
+        ]
+    );
+}
+
+#[test]
+fn a_full_consumer_value_still_rejects_items_without_text_and_keeps_counters_whole() {
+    let doc = crate::parse_html(&b"<p data-x=yes>a</p>"[..], &crate::ParseOptions::default())
+        .expect("parse");
+    let dom = &doc.uncascaded.dom;
+    let p = (0..dom.node_count())
+        .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .expect("p");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    text.budget = 5;
+    let parse =
+        |value: &str| raikiri_style::property::parse_consumer_text_value(value).expect("value");
+    // The counter does not fit after the five bytes, and is left out whole.
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"abcde\" counter(c)")),
+        Some("abcde".to_owned())
+    );
+    // The budget is used up, but an item without a text approximation
+    // still rejects the value.
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"x\" open-quote")),
+        None
+    );
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"x\"")),
+        Some(String::new())
+    );
+    text.budget = 3;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("attr(data-missing, \"fallback\")")),
+        Some("fal".to_owned())
+    );
+    text.budget = 2;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("attr(data-x, \"fallback\")")),
+        Some("ye".to_owned())
+    );
+    // An item that is cut or left out ends the text, so the value stays a
+    // prefix: a short item after it adds nothing.
+    text.budget = 4;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"abc\" \"\u{2014}\" \"1\"")),
+        Some("abc".to_owned())
+    );
+    text.budget = 3;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("\"ab\" counter(c, cjk-decimal) \"x\"")),
+        Some("ab".to_owned())
+    );
+}
+
+#[test]
+fn text_the_element_walk_leaves_out_ends_a_consumer_value() {
+    let doc = crate::parse_html(
+        "<p>aaa\u{2014}</p>".as_bytes(),
+        &crate::ParseOptions::default(),
+    )
+    .expect("parse");
+    let dom = &doc.uncascaded.dom;
+    let p = (0..dom.node_count())
+        .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("p"))
+        .expect("p");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    let parse =
+        |value: &str| raikiri_style::property::parse_consumer_text_value(value).expect("value");
+    // Four bytes are left: the walk keeps "aaa" and leaves the dash out, so
+    // the literal after it adds nothing.
+    text.budget = 4;
+    assert_eq!(
+        text.consumer_value(dom, p, &parse("content(text) \"1\"")),
+        Some("aaa".to_owned())
+    );
+}

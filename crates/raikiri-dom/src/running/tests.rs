@@ -76,8 +76,7 @@ fn element_string_value_content_text_concatenates_across_descendant_elements() {
 
 #[test]
 fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves_order() {
-    // collect_descendant_text (element_string_value's DFS
-    // accumulator) must be iterative, not recursive, so a deeply
+    // element_string_value's DFS must be iterative, not recursive, so a deeply
     // nested DOM cannot exhaust the call stack — same deep-DOM
     // regression shape as
     // crate::layout::find_body_iterative_no_stack_overflow_on_deep_dom
@@ -98,18 +97,26 @@ fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves
     // back out in original order) rather than, say, descending into
     // the nested child before visiting that level's own text — a
     // single-child chain wouldn't exercise that ordering at all.
+    //
+    // Only the deepest levels hold words, so that the value stays under
+    // the text limit and the walk has to reach the bottom of the chain.
     let mut doc = Document::new();
     let mut parent = doc.append_element(Some(0), "h1", None::<&str>);
     let root = parent;
     let depth = 200_000;
+    let worded = depth - 100;
     for i in 0..depth {
-        doc.append_text(parent, format!("t{i} "));
+        if i < worded {
+            doc.append_text(parent, " ");
+        } else {
+            doc.append_text(parent, format!("t{i} "));
+        }
         parent = doc.append_element(Some(parent), "span", None::<&str>);
     }
-    // Built independently of collect_descendant_text's own
+    // Built independently of element_string_value's own
     // whitespace-collapse pipeline, so this isn't just checking the
     // implementation against itself.
-    let expected = (0..depth)
+    let expected = (worded..depth)
         .map(|i| format!("t{i}"))
         .collect::<Vec<_>>()
         .join(" ");
@@ -120,7 +127,7 @@ fn element_string_value_content_text_no_stack_overflow_on_deep_dom_and_preserves
 
 #[test]
 fn element_string_value_content_text_skips_template_descendants() {
-    // collect_descendant_text's `is_in_document()` check must skip a
+    // element_string_value's `is_in_document()` check must skip a
     // `<template>` element's detached contents fragment: the fragment is
     // unreachable from the Document root (the parser's shape), so the
     // walk never descends into it and the "hidden" text never leaks into
@@ -454,16 +461,20 @@ fn a_string_assignment_begins_on_the_first_page_of_its_content() {
 fn the_text_of_a_string_assignment_is_its_last_value_for_the_name() {
     let (doc, cascade, [_, heading, hidden, ..]) = string_document();
     assert_eq!(
-        string_set_text(&doc, &cascade, heading, "title").as_deref(),
+        string_set_text(&doc, &cascade, heading, "title")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("Last introAlpha")
     );
     // An element that does not set the name, or does not exist, gives nothing.
-    assert_eq!(string_set_text(&doc, &cascade, heading, "other"), None);
-    assert_eq!(string_set_text(&doc, &cascade, usize::MAX, "title"), None);
+    assert!(string_set_text(&doc, &cascade, heading, "other").is_none());
+    assert!(string_set_text(&doc, &cascade, usize::MAX, "title").is_none());
     // The text is the element's, whether or not it has a box, and an
     // attribute it does not have adds nothing.
     assert_eq!(
-        string_set_text(&doc, &cascade, hidden, "title").as_deref(),
+        string_set_text(&doc, &cascade, hidden, "title")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("Last ")
     );
 }
@@ -525,7 +536,9 @@ fn counters_of_a_counter_that_does_not_exist_reads_zero_in_a_string_assignment()
     let rules = raikiri_style::build_rule_tree(&doc);
     let cascade = raikiri_style::cascade(&doc, &rules).expect("cascade Ok");
     assert_eq!(
-        string_set_text(&doc, &cascade, heading, "where").as_deref(),
+        string_set_text(&doc, &cascade, heading, "where")
+            .map(|(text, _)| text)
+            .as_deref(),
         Some("[0]")
     );
 }
@@ -533,7 +546,7 @@ fn counters_of_a_counter_that_does_not_exist_reads_zero_in_a_string_assignment()
 #[test]
 fn a_string_assignment_reads_the_attributes_and_counters_at_its_element() {
     let (doc, cascade, [titled, first, second, untitled, third, quiet]) = counted_document();
-    let text = |idx, name| string_set_text(&doc, &cascade, idx, name);
+    let text = |idx, name| string_set_text(&doc, &cascade, idx, name).map(|(text, _)| text);
     // `counter()` and `counters()` read the values after the element's own
     // directives, in the style they name, and a counter that does not exist
     // reads as zero.
@@ -654,3 +667,96 @@ fn a_running_element_too_deep_to_lay_out_is_an_error() {
 }
 
 mod index_tests;
+
+#[test]
+fn element_string_value_stops_at_the_text_limit() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    for _ in 0..1000 {
+        doc.append_text(h1, " \u{e9}t\u{e9}  ");
+    }
+    let value = element_string_value(&doc, h1);
+    assert!(value.len() <= MAX_GENERATED_TEXT_BYTES);
+    assert!(value.len() > MAX_GENERATED_TEXT_BYTES - 8);
+    assert!(value.starts_with("\u{e9}t\u{e9} \u{e9}t\u{e9}"));
+    assert!(!value.ends_with(' '));
+}
+
+#[test]
+fn push_capped_cuts_at_a_character_boundary() {
+    let mut out = String::from("ab");
+    assert!(!push_capped(&mut out, "c\u{e9}d", 4));
+    assert_eq!(out, "abc");
+    assert!(!push_capped(&mut out, "x", 3));
+    assert_eq!(out, "abc");
+    let mut out = String::new();
+    assert!(push_capped(&mut out, "ab", 3));
+    assert!(!push_capped(&mut out, "c", 3));
+    assert_eq!(out, "abc");
+}
+
+#[test]
+fn string_set_values_with_repeated_items_stop_at_the_text_limit() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    doc.append_text(h1, "x".repeat(3000));
+    let components = vec![
+        ContentComponent::Content {
+            keyword: raikiri_style::property::ContentTextKeyword::Text,
+        };
+        1000
+    ];
+    let registry = CounterStyleRegistry::default();
+    let value = string_set_value(
+        &doc,
+        h1,
+        &components,
+        &element_counters(None::<&crate::target::CompactCounterSnapshots>, h1),
+        &registry,
+    );
+    assert!(value.1);
+    assert_eq!(value.0.len(), MAX_GENERATED_TEXT_BYTES);
+    assert!(value.0.chars().all(|c| c == 'x'));
+}
+
+#[test]
+fn a_counter_that_does_not_fit_ends_a_string_set_value_whole() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    // `cjk-decimal` shows 0 as U+3007, three bytes, which do not fit after
+    // the literal.
+    let literal = "y".repeat(MAX_GENERATED_TEXT_BYTES - 2);
+    let components = vec![
+        ContentComponent::Literal(literal.as_str().into()),
+        ContentComponent::Counter {
+            name: "c".into(),
+            style: raikiri_style::property::CounterStyle::Named("cjk-decimal".into()),
+        },
+        ContentComponent::Literal("z".into()),
+    ];
+    let registry = CounterStyleRegistry::default();
+    let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
+    let value = string_set_value(&doc, h1, &components, &counters, &registry);
+    assert_eq!(value, (literal, true));
+}
+
+#[test]
+fn text_the_element_walk_leaves_out_ends_a_string_set_value() {
+    let mut doc = Document::new();
+    let h1 = doc.append_element(Some(0), "h1", None::<&str>);
+    // The three-byte dash does not fit after the first bytes, so the walk
+    // leaves it out; the literal after `content()` must not fill the room.
+    let long = "x".repeat(MAX_GENERATED_TEXT_BYTES - 1);
+    doc.append_text(h1, format!("{long}\u{2014}"));
+    assert_eq!(element_string_text(&doc, h1), (long.clone(), true));
+    let components = vec![
+        ContentComponent::Content {
+            keyword: raikiri_style::property::ContentTextKeyword::Text,
+        },
+        ContentComponent::Literal("z".into()),
+    ];
+    let registry = CounterStyleRegistry::default();
+    let counters = element_counters(None::<&crate::target::CompactCounterSnapshots>, h1);
+    let value = string_set_value(&doc, h1, &components, &counters, &registry);
+    assert_eq!(value, (long, true));
+}

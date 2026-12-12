@@ -1203,6 +1203,64 @@ fn text_consumer_properties_resolve_counters_and_named_strings() {
 }
 
 #[test]
+fn text_consumer_values_stop_at_the_text_limit() {
+    // Repeated items would copy the element's text once each.
+    let long = "word ".repeat(2000);
+    let repeat = |item: &str| vec![item; 50].join(" ");
+    let doc = dom(&format!(
+        "<style>h1 {{ string-set: title {} }} \
+         h1 {{ bookmark-label: {} }} h2 {{ bookmark-label: {} }}</style>\
+         <h1>{long}</h1><h2>x</h2>",
+        repeat("content()"),
+        repeat("content(text)"),
+        repeat("string(title)"),
+    ));
+    let registrations = [crate::ConsumerPropertyRegistration::text("bookmark-label")];
+    let mut observer = CollectProperties::default();
+    layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().consumer_properties(&registrations, &mut observer),
+    )
+    .expect("layout");
+    let limit = raikiri_dom::MAX_GENERATED_TEXT_BYTES;
+    assert_eq!(observer.0.len(), 2);
+    for value in &observer.0 {
+        let raikiri_traits::ConsumerPropertyValue::Text(text) = value else {
+            panic!("{value:?}");
+        };
+        assert_eq!(text.len(), limit);
+        assert!(text.starts_with("word word"));
+    }
+}
+
+#[test]
+fn text_after_a_full_named_string_is_left_out_of_a_consumer_value() {
+    // The heading's dash does not fit, so the named string is full: the
+    // literal after `string()` must not fill the room.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let doc = dom(&format!(
+        "<style>h1 {{ string-set: title content() }} \
+         h2 {{ bookmark-label: string(title) \"1\" }}</style>\
+         <h1>{long}&#x2014;</h1><h2>x</h2>"
+    ));
+    let registrations = [crate::ConsumerPropertyRegistration::text("bookmark-label")];
+    let mut observer = CollectProperties::default();
+    layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().consumer_properties(&registrations, &mut observer),
+    )
+    .expect("layout");
+    assert_eq!(
+        observer.0,
+        [raikiri_traits::ConsumerPropertyValue::Text(long)]
+    );
+}
+
+#[test]
 fn layout_returns_observer_errors() {
     let doc = dom("<h1 style='bookmark-level: 1'>x</h1>");
     let registrations = [crate::ConsumerPropertyRegistration::integer(

@@ -311,9 +311,17 @@ fn parse_consumer_integer_or_none(raw: &str) -> Option<ConsumerPropertyValue> {
         .ok()
 }
 
-fn element_text_value(document: &raikiri_dom::Document, node_id: usize) -> String {
+/// The text of `node_id` with ASCII white space collapsed, keeping at most
+/// `limit` bytes, and whether the walk left text out because the text was
+/// full.
+fn element_text_value(
+    document: &raikiri_dom::Document,
+    node_id: usize,
+    limit: usize,
+) -> (String, bool) {
     let mut pending = vec![node_id];
-    let mut raw = String::new();
+    let mut output = String::new();
+    let mut pending_space = false;
     while let Some(node_id) = pending.pop() {
         let Some(node) = document.get_node(node_id) else {
             continue; // cov:ignore: DOM child indices are validated by the document arena
@@ -325,28 +333,26 @@ fn element_text_value(document: &raikiri_dom::Document, node_id: usize) -> Strin
             continue;
         }
         if let Some(text) = node.text_content() {
-            raw.push_str(text);
+            for character in text.chars() {
+                if character.is_ascii_whitespace() {
+                    pending_space = !output.is_empty();
+                    continue;
+                }
+                let separator = usize::from(pending_space);
+                if output.len() + separator + character.len_utf8() > limit {
+                    return (output, true);
+                }
+                if pending_space {
+                    output.push(' ');
+                    pending_space = false;
+                }
+                output.push(character);
+            }
             continue;
         }
         pending.extend(node.children.iter().rev().copied());
     }
-
-    let mut output = String::new();
-    let mut pending_space = false;
-    for character in raw.chars() {
-        if character.is_ascii_whitespace() {
-            if !output.is_empty() {
-                pending_space = true;
-            }
-        } else {
-            if pending_space {
-                output.push(' ');
-                pending_space = false;
-            }
-            output.push(character);
-        }
-    }
-    output
+    (output, false)
 }
 
 /// Document-order state read by resolved-text consumer values.
@@ -362,8 +368,17 @@ fn element_text_value(document: &raikiri_dom::Document, node_id: usize) -> Strin
 struct ConsumerTextContext<'a> {
     cascade: &'a raikiri_style::CascadeResult,
     counters: Option<Option<std::sync::Arc<raikiri_dom::CompactCounterSnapshots>>>,
-    strings: std::collections::HashMap<smol_str::SmolStr, String>,
+    /// The value of each named string, and whether it is full.
+    strings: std::collections::HashMap<smol_str::SmolStr, (String, bool)>,
+    /// Bytes the consumer text values of the rest of the run may still take.
+    /// Every value is kept until the events are delivered.
+    budget: usize,
 }
+
+/// The most bytes that all the consumer text values of one run take
+/// together; each value also keeps at most
+/// [`raikiri_dom::MAX_GENERATED_TEXT_BYTES`]. Values past it are empty.
+const MAX_CONSUMER_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 impl<'a> ConsumerTextContext<'a> {
     fn new(cascade: &'a raikiri_style::CascadeResult) -> Self {
@@ -371,7 +386,22 @@ impl<'a> ConsumerTextContext<'a> {
             cascade,
             counters: None,
             strings: std::collections::HashMap::new(),
+            budget: MAX_CONSUMER_TEXT_BYTES,
         }
+    }
+
+    /// The text of the consumer property value `components` at `node_id`,
+    /// charged to the run's budget.
+    fn consumer_value(
+        &mut self,
+        document: &raikiri_dom::Document,
+        node_id: usize,
+        components: &[raikiri_style::property::ContentComponent],
+    ) -> Option<String> {
+        let limit = self.budget.min(raikiri_dom::MAX_GENERATED_TEXT_BYTES);
+        let (value, _) = self.resolve(document, node_id, components, false, limit)?;
+        self.budget -= value.len();
+        Some(value)
     }
 
     /// The counters at `node_id`, or `None` when the snapshots would exceed
@@ -394,22 +424,31 @@ impl<'a> ConsumerTextContext<'a> {
         };
         let assignments = computed.string_set.clone();
         for (name, components) in assignments.iter() {
-            if let Some(value) = self.resolve(document, node_id, components, true) {
+            if let Some(value) = self.resolve(
+                document,
+                node_id,
+                components,
+                true,
+                raikiri_dom::MAX_GENERATED_TEXT_BYTES,
+            ) {
                 self.strings.insert(name.clone(), value);
             }
         }
     }
 
-    /// The text of `components` at `node_id`, or `None` when a component has
-    /// no text approximation here. `string_set` selects the named-string
-    /// pipeline's element text, which collapses only CSS document white space.
+    /// The text of `components` at `node_id` and whether it is full, or
+    /// `None` when a component has no text approximation here. `string_set`
+    /// selects the named-string pipeline's element text, which collapses only
+    /// CSS document white space. The text keeps at most `limit` bytes: a
+    /// content list can repeat its items without limit.
     fn resolve(
         &mut self,
         document: &raikiri_dom::Document,
         node_id: usize,
         components: &[raikiri_style::property::ContentComponent],
         string_set: bool,
-    ) -> Option<String> {
+        limit: usize,
+    ) -> Option<(String, bool)> {
         use raikiri_dom::generated_content::{format_counter_component, format_counters_component};
         use raikiri_style::property::{ContentComponent, ContentTextKeyword};
 
@@ -423,31 +462,63 @@ impl<'a> ConsumerTextContext<'a> {
             })
         };
         let mut output = String::new();
+        // Repeated `content(text)` items share one walk of the element.
+        let mut element_text = None;
+        // Once an item is cut or left out, the text is full: later items add
+        // nothing, so the value stays a prefix, but an item with no text
+        // approximation still rejects the value.
+        let mut full = false;
+        let push = |output: &mut String, full: &mut bool, value: &str| {
+            if !*full {
+                *full = !raikiri_dom::push_capped(output, value, limit);
+            }
+        };
+        // A counter value is not cut: one that does not fit ends the text.
+        let push_whole = |output: &mut String, full: &mut bool, value: &str| {
+            if !*full && output.len() + value.len() <= limit {
+                output.push_str(value);
+            } else {
+                *full = true;
+            }
+        };
         for component in components {
             match component {
-                ContentComponent::Literal(value) => output.push_str(value),
+                ContentComponent::Literal(value) => {
+                    push(&mut output, &mut full, value);
+                }
                 ContentComponent::Attr { name } => {
-                    output.push_str(attribute(name).unwrap_or_default());
+                    push(&mut output, &mut full, attribute(name).unwrap_or_default());
                 }
                 ContentComponent::AttrFallback { name, fallback } => {
                     if let Some(value) = attribute(name) {
-                        output.push_str(value);
+                        push(&mut output, &mut full, value);
                     } else if let Some(fallback) = fallback {
-                        output.push_str(fallback);
+                        push(&mut output, &mut full, fallback);
                     }
                 }
                 ContentComponent::Content {
                     keyword: ContentTextKeyword::Text,
-                } if string_set => {
-                    output.push_str(&raikiri_dom::element_string_value(document, node_id));
+                } => {
+                    let (value, cut) = element_text.get_or_insert_with(|| {
+                        if string_set {
+                            raikiri_dom::element_string_text(document, node_id)
+                        } else {
+                            element_text_value(document, node_id, limit)
+                        }
+                    });
+                    push(&mut output, &mut full, value);
+                    // Text the walk left out ends the value, so it stays a
+                    // prefix.
+                    full |= *cut;
                 }
-                ContentComponent::Content {
-                    keyword: ContentTextKeyword::Text,
-                } => output.push_str(&element_text_value(document, node_id)),
                 ContentComponent::Counter { name, style } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    output.push_str(&format_counter_component(&counters, name, style, registry));
+                    push_whole(
+                        &mut output,
+                        &mut full,
+                        &format_counter_component(&counters, name, style, registry),
+                    );
                 }
                 ContentComponent::Counters {
                     name,
@@ -456,19 +527,24 @@ impl<'a> ConsumerTextContext<'a> {
                 } => {
                     let registry = &self.cascade.counter_styles;
                     let counters = self.counters_at(document, node_id)?;
-                    output.push_str(&format_counters_component(
-                        &counters, name, separator, style, registry,
-                    ));
+                    push_whole(
+                        &mut output,
+                        &mut full,
+                        &format_counters_component(&counters, name, separator, style, registry),
+                    );
                 }
                 ContentComponent::String { name, .. } => {
-                    if let Some(value) = self.strings.get(name) {
-                        output.push_str(value);
+                    if let Some((value, value_full)) = self.strings.get(name) {
+                        push(&mut output, &mut full, value);
+                        // A full named string ends the value, so it stays a
+                        // prefix.
+                        full |= *value_full;
                     }
                 }
                 _ => return None,
             }
         }
-        Some(output)
+        Some((output, full))
     }
 }
 
@@ -486,7 +562,7 @@ fn consumer_property_value(
         ConsumerPropertyGrammar::IntegerOrNone => parse_consumer_integer_or_none(raw),
         ConsumerPropertyGrammar::Text => {
             let components = raikiri_style::property::parse_consumer_text_value(raw)?;
-            text.resolve(document, node_id, &components, false)
+            text.consumer_value(document, node_id, &components)
                 .map(ConsumerPropertyValue::Text)
         }
         ConsumerPropertyGrammar::Keyword(keywords) => parse_consumer_keyword(raw, keywords),

@@ -262,3 +262,85 @@ fn an_image_whose_url_cannot_be_resolved_is_named_by_its_authored_text() {
         ]
     );
 }
+
+#[test]
+fn an_image_after_text_at_the_text_limit_still_shows() {
+    let long = "a".repeat(5000);
+    let layout = lay_out(
+        &format!(
+            "h1 {{ string-set: title content(); margin: 0 }} \
+             @page {{ @top-left {{ content: string(title) 'tail' url({RED}) }} }}"
+        ),
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(
+        margin_box.content.len(),
+        raikiri_dom::MAX_GENERATED_TEXT_BYTES
+    );
+    assert!(!margin_box.content.ends_with("tail"));
+    assert_eq!(images(&margin_box).len(), 1);
+}
+
+#[test]
+fn a_counter_after_text_at_the_text_limit_is_left_out() {
+    let long = "a".repeat(5000);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) counter(page) } }",
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(
+        margin_box.content,
+        "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES)
+    );
+}
+
+#[test]
+fn a_counter_that_does_not_fit_is_left_out_whole_and_ends_the_text() {
+    // One byte is left, and the page number in `cjk-decimal` takes three:
+    // the counter is not cut, and the literal after it adds nothing.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) counter(page, cjk-decimal) \"x\" } }",
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(margin_box.content, long);
+}
+
+#[test]
+fn text_after_a_cut_item_is_left_out_so_the_text_stays_a_prefix() {
+    // The named string fills all but two bytes, so the three-byte dash is
+    // left out. The short items after it must not fill those two bytes: a
+    // counter, a literal and a quote all add nothing.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 2);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) \"\\2014\" counter(page) \"1\" open-quote } }",
+        &format!("<h1>{long}</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(margin_box.content, long);
+}
+
+#[test]
+fn text_after_a_full_named_string_is_left_out() {
+    // The heading's dash does not fit, so the named string is full: the
+    // literal after `string()` must not fill the room.
+    let long = "a".repeat(raikiri_dom::MAX_GENERATED_TEXT_BYTES - 1);
+    let layout = lay_out(
+        "h1 { string-set: title content(); margin: 0 } \
+         @page { @top-left { content: string(title) \"1\" } }",
+        &format!("<h1>{long}&#x2014;</h1>"),
+    );
+    let pages: Vec<_> = layout.pages().collect();
+    let margin_box = top_left(&pages[0]);
+    assert_eq!(margin_box.content, long);
+}

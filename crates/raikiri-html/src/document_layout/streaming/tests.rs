@@ -1379,11 +1379,13 @@ fn the_text_events_of_a_deep_stack_of_open_elements_are_found_in_linear_time() {
 
 #[test]
 fn text_events_of_open_elements_wait_for_their_content() {
+    // Tall boxes fill pages without adding text, so the whole label stays
+    // under the text limit.
     let open = format!(
-        "<section style='bookmark-label: content()'>{}",
-        paragraphs(60)
+        "<section style='bookmark-label: content()'><p>first words</p>{}",
+        "<div style='height: 2000px'></div>".repeat(4)
     );
-    let html = format!("{open}<p>last words</p></section>");
+    let html = format!("{open} <p>last words</p></section>");
     let resources = RenderResources::new();
     let registrations = [ConsumerPropertyRegistration::text("bookmark-label")];
     let shared = SharedEvents::default();
@@ -1409,7 +1411,7 @@ fn text_events_of_open_elements_wait_for_their_content() {
     let ConsumerPropertyValue::Text(text) = &event.value else {
         panic!("text value: {event:?}");
     };
-    assert!(text.ends_with("last words"), "{text:?}");
+    assert_eq!(text, "first words last words");
 }
 
 #[test]
