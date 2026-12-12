@@ -1189,7 +1189,8 @@ fn rebuilt_margin_boxes_come_with_their_running_elements() {
     assert!(pages.len() > early);
 }
 
-/// Serves `main.css`, which imports `nested.css`, counting the requests.
+/// Serves `main.css`, which imports `nested.css`, and `a.woff2`, which is not
+/// a font, counting the requests.
 #[derive(Default)]
 struct SheetProvider {
     requests: std::sync::Mutex<Vec<String>>,
@@ -1204,6 +1205,7 @@ impl NetworkProvider for SheetProvider {
         let css = match request.url.path() {
             "/main.css" => "@import 'nested.css'; p { color: green }",
             "/nested.css" => "p { margin: 4px 0 }",
+            "/a.woff2" => "not a font",
             _ => return Err(NetworkError::Other("not found".to_owned())),
         };
         Ok(FetchOutcome::Body(
@@ -1247,6 +1249,8 @@ fn font_face_sources_are_fetched_once_per_stream() {
         .base_url(url::Url::parse("https://page.example/").unwrap());
     // A long table makes the stream measure row chunks and lay out table
     // windows besides its checkpoints; every one of those loads the faces.
+    // `a.woff2` arrives but does not register, so `b.woff2`, which fails, is
+    // tried too.
     let rows: String = (0..700)
         .map(|row| format!("<tr><td>row {row}</td><td>cell</td></tr>"))
         .collect();

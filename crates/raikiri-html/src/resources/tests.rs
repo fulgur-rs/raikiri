@@ -2749,12 +2749,15 @@ fn font_loader_failures_warn_and_successes_are_reused() {
     let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
     let loader = NetworkFontFaceLoader::new(None, None, Arc::clone(&warnings));
     assert!(loader.load("relative.woff2").is_none());
+    assert!(loader.load("relative.woff2").is_none());
     assert!(
         loader
             .load("https://fonts.test/a.woff2?key=secret")
             .is_none()
     );
     let seen = warnings_of(&warnings);
+    // One warning for each source, however often it is read.
+    assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(matches!(
         seen[0].kind,
         WarningKind::ResourceFallback {

@@ -1,7 +1,7 @@
 //! Policy-checked network access for stylesheets, images and fonts.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use raikiri_dom::FontFaceLoader;
 use raikiri_traits::{
@@ -248,13 +248,30 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
 /// again at every checkpoint, measured table chunk and table window. Without
 /// these outcomes each read would fetch again and spend the aggregate budget
 /// again, so the requests sent would grow with the document rather than with
-/// its distinct font URLs.
+/// its distinct font URLs. Failures are kept too: a source that cannot be
+/// fetched is not asked for again by the same document.
 #[derive(Default)]
 pub(crate) struct FontSources {
-    outcomes: Mutex<HashMap<Url, FontSourceOutcome>>,
+    outcomes: Mutex<HashMap<Url, Arc<OnceLock<FontSourceOutcome>>>>,
 }
 
-type FontSourceOutcome = (Option<Vec<u8>>, Option<RenderWarning>);
+type FontSourceOutcome = (Option<Arc<[u8]>>, Option<RenderWarning>);
+
+impl FontSources {
+    /// The outcome of `url`, fetched by `fetch` unless another reader has.
+    /// Readers of the same URL wait for one fetch; readers of other URLs do
+    /// not wait for it.
+    fn outcome(&self, url: &Url, fetch: impl FnOnce() -> FontSourceOutcome) -> FontSourceOutcome {
+        let cell = Arc::clone(
+            self.outcomes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(url.clone())
+                .or_default(),
+        );
+        cell.get_or_init(fetch).clone()
+    }
+}
 
 /// The outcomes a loader reads and keeps: its own, or ones that outlive it.
 enum Sources<'a> {
@@ -280,7 +297,7 @@ pub(crate) struct NetworkFontFaceLoader<'a> {
     sources: Sources<'a>,
     /// The sources whose warning this loader already reported, so a layout
     /// warns once for each, however many times it reads it.
-    reported: Mutex<HashSet<Url>>,
+    reported: Mutex<HashSet<String>>,
 }
 
 impl<'a> NetworkFontFaceLoader<'a> {
@@ -304,13 +321,25 @@ impl<'a> NetworkFontFaceLoader<'a> {
         self.sources = Sources::Shared(sources);
         self
     }
+
+    /// Reports `warning` unless this loader already reported one for `key`.
+    fn report_once(&self, key: &str, warning: RenderWarning) {
+        let first = self
+            .reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.to_owned());
+        if first {
+            push_resource_warning(&self.warnings, warning);
+        }
+    }
 }
 
 impl FontFaceLoader for NetworkFontFaceLoader<'_> {
     fn load(&self, source: &str) -> Option<Vec<u8>> {
         let Some(url) = resolve_url(source, self.base_url) else {
-            push_resource_warning(
-                &self.warnings,
+            self.report_once(
+                source,
                 RenderWarning::new(
                     WarningKind::ResourceFallback {
                         kind: ResourceKind::Font,
@@ -321,27 +350,14 @@ impl FontFaceLoader for NetworkFontFaceLoader<'_> {
             );
             return None;
         };
-        // The lock is held across the fetch so that loaders sharing the
-        // outcomes on other threads wait for it instead of fetching again.
         let (outcome, warning) = self
             .sources
             .get()
-            .outcomes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(url.clone())
-            .or_insert_with(|| self.fetch_uncached(&url))
-            .clone();
-        if let Some(warning) = warning
-            && self
-                .reported
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(url)
-        {
-            push_resource_warning(&self.warnings, warning);
+            .outcome(&url, || self.fetch_uncached(&url));
+        if let Some(warning) = warning {
+            self.report_once(url.as_str(), warning);
         }
-        outcome
+        outcome.map(|bytes| bytes.to_vec())
     }
 }
 
@@ -359,7 +375,7 @@ impl NetworkFontFaceLoader<'_> {
         };
 
         match network.fetch(get_request(url.clone(), ResourceKind::Font, None)) {
-            Ok(fetched) => (Some(fetched.bytes.to_vec()), None),
+            Ok(fetched) => (Some(Arc::from(&fetched.bytes[..])), None),
             Err(NetworkError::PolicyViolation(violation)) => {
                 let warning = RenderWarning::new(
                     policy_violation_warning_kind(&violation, ResourceKind::Font),
