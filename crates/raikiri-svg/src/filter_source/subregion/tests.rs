@@ -655,3 +655,37 @@ fn the_work_of_a_math_function_and_a_clip_go_together() {
     assert_eq!(pixel(&drawn, 35, 35), SOLID_RED);
     assert_eq!(pixel(&drawn, 25, 25), CLEAR);
 }
+
+/// The elements of the filter of `source`, once it is rewritten.
+fn filter_elements(source: &str) -> usize {
+    let rewritten = like_browsers(source);
+    let xml = roxmltree::Document::parse(&rewritten).unwrap();
+    let filter = xml
+        .descendants()
+        .find(|node| node.has_tag_name("filter"))
+        .unwrap();
+    filter
+        .descendants()
+        .skip(1)
+        .filter(|node| node.is_element())
+        .count()
+}
+
+#[test]
+fn clips_keep_a_filter_within_the_limit_on_its_elements() {
+    let clipped = |count: usize| {
+        let body: String = (0..count)
+            .map(|_| format!("<feColorMatrix {RED} x='.25' y='.25' width='.5' height='.5'/>"))
+            .collect();
+        fractions(&body)
+    };
+    // Each clip adds two primitives: as many clips as fit are written.
+    let fits = crate::MAX_FILTER_ELEMENTS / 3;
+    assert_eq!(filter_elements(&clipped(fits)), 3 * fits);
+    // One more would take the filter past the limit, so it is left as it is.
+    assert_eq!(filter_elements(&clipped(fits + 1)), fits + 1);
+    assert!(matches!(
+        like_browsers(&clipped(fits + 1)),
+        Cow::Borrowed(_)
+    ));
+}
