@@ -9,7 +9,9 @@ mod lineless;
 mod paged_spanning;
 mod paragraph_group;
 pub(super) mod paragraph_spanners;
+mod rows;
 pub(super) mod spanning;
+mod stream;
 mod vertical;
 
 pub(crate) use column_line_boxes::record_out_of_flow_boxes_on_column_lines;
@@ -275,6 +277,7 @@ pub(crate) fn vertical_own_paragraph(
 fn clear_vertical_gaps(tree: &mut LayoutSession<'_>, index: usize, inputs: LayoutInput) {
     if inputs.run_mode == RunMode::PerformLayout {
         tree.nodes[index].vertical_column_gaps.clear();
+        tree.nodes[index].row_column_gaps = None;
     }
 }
 
@@ -303,6 +306,12 @@ pub(crate) fn compute_multicol_layout(
     // A vertical container divides its physical height into columns.
     if let Some(children) = vertical::supported(tree, index)
         && let Some(output) = vertical::layout(tree, node_id, inputs, style, &children)
+    {
+        return output;
+    }
+    // Columns of a height of their own, or that wrap, form rows.
+    if let Some(children) = rows::supported(tree, index)
+        && let Some(output) = rows::layout(tree, node_id, inputs, style, &children)
     {
         return output;
     }

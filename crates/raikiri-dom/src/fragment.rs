@@ -35,6 +35,33 @@ pub(crate) struct MulticolStyle {
     pub(crate) orphans: usize,
     /// Minimum line boxes retained after a line break.
     pub(crate) widows: usize,
+    /// The rows of columns that `column-height` and `column-wrap` make.
+    pub(crate) rows: ColumnRows,
+}
+
+/// How the columns of a multicol container form rows (CSS Multi-column
+/// Layout 2 §3): the used `column-height`, whether full rows wrap to a new
+/// row below (`column-wrap`, with `auto` resolved), and the `row-gap`
+/// between rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ColumnRows {
+    /// `column-height`, or `None` for `auto`.
+    pub(crate) height: Option<f32>,
+    /// Whether a row that is full continues in a new row below it.
+    pub(crate) wrap: bool,
+    /// Absolute part of the used `row-gap` in CSS px; the whole gap when the
+    /// authored value is absolute or `normal`.
+    pub(crate) gap: f32,
+    /// Percentage part of the authored `row-gap`, resolved against the
+    /// block size of the container's content box.
+    pub(crate) gap_percent: Option<f32>,
+}
+
+impl ColumnRows {
+    /// Whether the rows differ from the one row of CSS Multi-column 1.
+    pub(crate) fn is_active(self) -> bool {
+        self.height.is_some() || self.wrap
+    }
 }
 
 impl MulticolStyle {

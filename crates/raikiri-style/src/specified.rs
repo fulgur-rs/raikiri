@@ -38,12 +38,12 @@ use crate::property::{
     BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderRadius,
     BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing, BreakBetween,
     BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue, ColumnFillValue,
-    ColumnSpanValue, ColumnWidthValue, Contain, ContainIntrinsicSize, ContainerType,
-    ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue, CssColor, CssPosition,
-    CssPositionOffset, Direction, DisplayValue, EmptyCellsValue, FilterFunction, FlexBasisValue,
-    FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyName, FontFeatureSettings,
-    FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue, FontStyle,
-    FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
+    ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain, ContainIntrinsicSize,
+    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
+    CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue, EmptyCellsValue,
+    FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyName,
+    FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue,
+    FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
     FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
     GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
     HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, Isolation, Length,
@@ -775,6 +775,10 @@ pub struct SpecifiedValues {
     pub aspect_ratio: AspectRatioValue,
     /// `column-width` specified value; non-inherited.
     pub column_width: ColumnWidthValue,
+    /// `column-height` specified value; non-inherited, initial `auto`.
+    pub column_height: ColumnWidthValue,
+    /// `column-wrap` specified value; non-inherited, initial `auto`.
+    pub column_wrap: ColumnWrapValue,
     /// Non-inherited column rule; resolves without contributing to box geometry.
     pub column_rule: Border,
     /// Whether the element is blockified whatever its `float`, as Chromium
@@ -1250,6 +1254,8 @@ impl SpecifiedValues {
             aspect_ratio: AspectRatioValue::AUTO,
             column_rule: INITIAL_BORDER,
             column_width: ColumnWidthValue::Auto,
+            column_height: ColumnWidthValue::Auto,
+            column_wrap: ColumnWrapValue::Auto,
             blockified: false,
             inside_multicol: false,
             parent_horizontal_block_children: true,
@@ -1417,6 +1423,8 @@ impl SpecifiedValues {
             aspect_ratio: AspectRatioValue::AUTO,
             column_rule: INITIAL_BORDER,
             column_width: ColumnWidthValue::Auto,
+            column_height: ColumnWidthValue::Auto,
+            column_wrap: ColumnWrapValue::Auto,
             blockified: false,
             inside_multicol: parent.multicol_flow,
             parent_horizontal_block_children: parent.horizontal_block_children,
@@ -2243,6 +2251,8 @@ impl SpecifiedValues {
         let own_line_height =
             used_line_height_length_or(line_height, font_size, normal_line_height);
         let column_width = resolve_column_width(self.column_width, font_size, own_line_height, ctx);
+        let column_height =
+            resolve_column_width(self.column_height, font_size, own_line_height, ctx);
         let letter_spacing_computed =
             resolve_letter_spacing(self.letter_spacing, font_size, own_line_height, ctx);
         // A percentage is of the font size of the text the spacing applies
@@ -2352,7 +2362,10 @@ impl SpecifiedValues {
         let multicol_flow = (self.inside_multicol && !orthogonal_root)
             || (generates_box
                 && (matches!(self.column_count, ColumnCountValue::Count(count) if count > 0)
-                    || matches!(column_width, crate::resolve::ComputedColumnWidth::Px(width) if width > 0.0)));
+                    || matches!(column_width, crate::resolve::ComputedColumnWidth::Px(width) if width > 0.0)
+                    // A column height makes columns too (CSS Multi-column
+                    // Layout 2 §3.2), as in Chromium.
+                    || matches!(column_height, crate::resolve::ComputedColumnWidth::Px(_))));
         // Table boxes and horizontal multicol flows place their children on
         // horizontal axes. A vertical multicol flow places them in columns
         // across its own block axis, and a flex or grid container lays them
@@ -3000,6 +3013,8 @@ impl SpecifiedValues {
                 rule
             },
             column_width,
+            column_height,
+            column_wrap: self.column_wrap,
             multicol_flow,
             height_keyword: self.height_keyword,
             horizontal_children,

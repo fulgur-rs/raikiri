@@ -5647,3 +5647,29 @@ css/css-flexbox/justify-content-sideways-001.html
 # Pass once a percentage or calc() letter-spacing is used as the share of the font size of the text it spaces (CSS Text 4 section 8.2), the font size of each element an inherited percentage reaches. KEEP in audit-vacuous-passes.
 css/CSS2/css1/c542-letter-sp-001.xht
 css/css-text/letter-spacing/letter-spacing-percent-001.html
+
+# --- column-height and column-wrap rows of columns (WPT pin, EXACT, Linux, 2026-12-12) ---
+# Pass once columns with a column-height, or that wrap, form rows a row-gap apart on a fixed grid, spanners take room from their row, and rules run across each row (CSS Multi-column 2 section 3). KEEP in audit-vacuous-passes; column-height-026 and column-wrap-no-constraints-001 are VACUOUS-UNSTYLED.
+css/css-multicol/column-height-001.html
+css/css-multicol/column-height-002.html
+css/css-multicol/column-height-003.html
+css/css-multicol/column-height-004.html
+css/css-multicol/column-height-005.html
+css/css-multicol/column-height-006.html
+css/css-multicol/column-height-009.html
+css/css-multicol/column-height-010.html
+css/css-multicol/column-height-012.html
+css/css-multicol/column-height-013.html
+css/css-multicol/column-height-014.html
+css/css-multicol/column-height-015.html
+css/css-multicol/column-height-016.html
+css/css-multicol/column-height-017.html
+css/css-multicol/column-height-018.html
+css/css-multicol/column-height-019.html
+css/css-multicol/column-height-020.html
+css/css-multicol/column-height-021.html
+css/css-multicol/column-height-022.html
+css/css-multicol/column-height-023.html
+css/css-multicol/column-height-024.html
+css/css-multicol/column-height-030.html
+css/css-multicol/column-wrap-no-constraints-002.html

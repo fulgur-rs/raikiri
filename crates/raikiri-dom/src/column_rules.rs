@@ -159,8 +159,31 @@ pub(crate) fn prepare(
                     .collect(),
             );
         }
+        // Layout places the rows of the columns of a horizontal container
+        // with a column height or that wraps, and records their gaps.
+        if node.multicol.is_some()
+            && !vertical
+            && values.column_rule.width().px() > 0.0
+            && let Some(gaps) = node
+                .row_column_gaps
+                .as_ref()
+                .filter(|gaps| !gaps.is_empty())
+        {
+            charge(gaps.len())?;
+            let width = values.column_rule.width().px();
+            result.insert(
+                node_id,
+                gaps.iter()
+                    .map(|&(middle, top, length)| {
+                        PaintRect::new(middle - width / 2.0, top, width, length)
+                    })
+                    .collect(),
+            );
+        }
         let owner = if let Some(style) = node.multicol {
             if style.horizontal
+                // Rows of columns record their own gaps, none or some.
+                && node.row_column_gaps.is_none()
                 && !vertical
                 && values.column_rule.width().px() > 0.0
                 && height > 0.0

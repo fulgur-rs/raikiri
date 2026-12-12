@@ -47,3 +47,16 @@ fn column_span_does_not_inherit_without_explicit_inherit() {
     assert_eq!(span(&result.computed[unset]), "none");
     assert_eq!(span(&result.computed[variable]), "all");
 }
+
+#[test]
+fn column_height_and_column_wrap_take_variables() {
+    let values = cascade_doc(
+        "",
+        "div",
+        Some("--h:30px;--w:nowrap;column-height:var(--h);column-wrap:var(--w)"),
+    );
+    assert_eq!(values.column_height, crate::ComputedColumnWidth::Px(30.0));
+    assert_eq!(values.column_wrap, crate::property::ColumnWrapValue::Nowrap);
+    assert!(values.asks_for_columns());
+    assert!(!cascade_doc("", "div", None).asks_for_columns());
+}

@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 205;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 206;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5495,6 +5495,8 @@ property_key_samples! {
     SvgRy => PropertyValue::SvgRy("6px".into()),
     SvgD => PropertyValue::SvgD("path(\"M0 0\")".into()),
     ColumnSpan => PropertyValue::ColumnSpan(crate::property::ColumnSpanValue::All),
+    ColumnHeight => PropertyValue::ColumnHeight(ColumnWidthValue::Length(Length::Em(2.0))),
+    ColumnWrap => PropertyValue::ColumnWrap(crate::property::ColumnWrapValue::Wrap),
     AspectRatio => PropertyValue::AspectRatio(crate::property::AspectRatioValue::AUTO),
     BorderImageSource => PropertyValue::BorderImageSource(BackgroundImage::Url("frame.png".into())),
     BorderImageSlice => PropertyValue::BorderImageSlice(crate::property::BorderImageSlice::INITIAL),
@@ -5510,6 +5512,7 @@ property_key_samples! {
     Columns => PropertyValue::Columns(ColumnsShorthand {
         width: ColumnWidthValue::Length(Length::Em(2.0)),
         count: ColumnCountValue::Count(3),
+        height: ColumnWidthValue::Length(Length::Em(2.0)),
     }),
     WhiteSpaceCollapse => {
         PropertyValue::WhiteSpaceCollapse(WhiteSpaceCollapse::PreserveSpaces)
@@ -6003,6 +6006,8 @@ property_value_variant_registry! {
     SvgRy,
     SvgD,
     ColumnSpan,
+    ColumnHeight,
+    ColumnWrap,
     AspectRatio,
     BorderImageSource,
     BorderImageSlice,
@@ -6420,6 +6425,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // that phase.
             | PropertyValue::ColumnCount(_)
             | PropertyValue::ColumnFill(_)
+            | PropertyValue::ColumnWrap(_)
             | PropertyValue::TextGroupAlign(_)
             // SVG presentation values are text; the page context keeps them as written.
             | PropertyValue::Fill(_)
@@ -6473,10 +6479,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {
                 length(*l)
             }
+            PropertyValue::ColumnHeight(ColumnWidthValue::Auto) => None,
+            PropertyValue::ColumnHeight(ColumnWidthValue::Length(l)) => length(*l),
             // cov:ignore: shorthand auto width has no length residue to report.
-            PropertyValue::Columns(shorthand) => match shorthand.width {
-                ColumnWidthValue::Auto => None,
-                ColumnWidthValue::Length(l) => length(l),
+            PropertyValue::Columns(shorthand) => match (shorthand.width, shorthand.height) {
+                (ColumnWidthValue::Length(l), _) | (_, ColumnWidthValue::Length(l)) => length(l),
+                (ColumnWidthValue::Auto, ColumnWidthValue::Auto) => None,
             },
             PropertyValue::LineHeight(lh) => line_height(*lh),
             // Only `font-size` also treats `%` as residue (the explicit §5.5.1 exception).

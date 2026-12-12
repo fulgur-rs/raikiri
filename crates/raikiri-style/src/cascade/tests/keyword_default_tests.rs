@@ -174,6 +174,8 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
     ("text-overflow", false, &["ellipsis", "ellipsis", "clip"]),
     ("column-count", false, &["2", "3", "4"]),
     ("column-fill", false, &["auto", "auto", "balance"]),
+    ("column-wrap", false, &["wrap", "wrap", "auto"]),
+    ("column-height", false, &["10px", "10px", "auto"]),
     (
         "border-collapse",
         true,

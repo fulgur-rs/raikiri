@@ -204,6 +204,7 @@ fn two_columns() -> crate::fragment::MulticolStyle {
         horizontal: true,
         orphans: 2,
         widows: 2,
+        rows: crate::fragment::ColumnRows::default(),
     }
 }
 

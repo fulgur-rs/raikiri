@@ -835,7 +835,12 @@ pub(super) fn multicol_clip_height(
     } = *element;
     let own_multicol_clip_height = match cv.column_count {
         ColumnCountValue::Count(count)
-            if count > 1 && node.is_multicol_container() && layout.size.height > 0.0 =>
+            if count > 1
+                && node.is_multicol_container()
+                && layout.size.height > 0.0
+                // Rows of columns overflow the container below it.
+                && matches!(cv.column_height, raikiri_style::ComputedColumnWidth::Auto)
+                && cv.column_wrap != raikiri_style::property::ColumnWrapValue::Wrap =>
         {
             Some(layout.size.height)
         }

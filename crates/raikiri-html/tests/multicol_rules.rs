@@ -701,3 +701,34 @@ fn a_page_whose_lines_fill_one_column_has_no_rule() {
     );
     assert!(page_rules(1).is_empty());
 }
+
+#[test]
+fn public_rules_of_wrapped_rows_cross_each_row_between_its_used_columns() {
+    // Rows of 20px columns 10px apart: the rule of each row is as long as
+    // the row, and the last row, with content in one column, has none.
+    let document = lay_out(
+        "<div class=mc><div style='height:85px'></div></div>",
+        ".mc{column-height:20px;row-gap:10px;column-fill:auto;column-rule:2px solid red}",
+    );
+    assert_eq!(
+        rules(&document),
+        [(49.0, 0.0, 2.0, 20.0), (49.0, 30.0, 2.0, 20.0)]
+    );
+    // Rules stop at spanners, and the balanced last row is as long as its
+    // columns.
+    let document = lay_out(
+        "<div class=mc><div style='height:10px'></div><div style='column-span:all;height:5px'></div><div style='height:20px'></div></div>",
+        ".mc{column-height:20px;row-gap:10px;column-rule:2px solid red}",
+    );
+    assert_eq!(
+        rules(&document),
+        [(49.0, 0.0, 2.0, 5.0), (49.0, 10.0, 2.0, 10.0)]
+    );
+    // Rows with no two used columns side by side have no rule, though the
+    // columns they use follow one another across the rows and spanners.
+    let document = lay_out(
+        "<div class=mc><div style='height:15px;contain:size'></div><div style='column-span:all;height:5px'></div><div style='height:15px;contain:size'></div></div>",
+        ".mc{height:60px;column-height:20px;row-gap:10px;column-fill:auto;column-rule:2px solid red}",
+    );
+    assert!(rules(&document).is_empty());
+}

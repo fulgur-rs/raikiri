@@ -239,7 +239,11 @@ fn deferred_shorthand_expands_to_each_longhand_key() {
         ),
         (
             PropertyKey::Columns,
-            &[PropertyKey::ColumnWidth, PropertyKey::ColumnCount],
+            &[
+                PropertyKey::ColumnWidth,
+                PropertyKey::ColumnCount,
+                PropertyKey::ColumnHeight,
+            ],
         ),
         (
             PropertyKey::Gap,
