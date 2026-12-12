@@ -60,19 +60,13 @@ fn multicol_style_from_computed(cv: &ComputedValues) -> Option<MulticolStyle> {
     };
     // `normal` is 1em between rows of columns as well, as in Chromium.
     let (row_gap, row_gap_percent) = match cv.row_gap {
-        ComputedLengthPercentageOrNormal::Px(value) if value.is_finite() => (value.max(0.0), None),
-        ComputedLengthPercentageOrNormal::Percent(value) if value.is_finite() => (0.0, Some(value)),
-        ComputedLengthPercentageOrNormal::Calc(calc)
-            if calc.px.is_finite() && calc.percent.is_finite() =>
-        {
-            (calc.px, Some(calc.percent))
-        }
-        ComputedLengthPercentageOrNormal::Normal => {
-            let em = cv.font_size.px();
-            (if em.is_finite() { em.max(0.0) } else { 0.0 }, None)
-        }
-        _ => (0.0, None),
+        ComputedLengthPercentageOrNormal::Px(value) => (value, None),
+        ComputedLengthPercentageOrNormal::Percent(value) => (0.0, Some(value)),
+        ComputedLengthPercentageOrNormal::Calc(calc) => (calc.px, Some(calc.percent)),
+        ComputedLengthPercentageOrNormal::Normal => (cv.font_size.px(), None),
     };
+    let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
+    let (row_gap, row_gap_percent) = (finite(row_gap), row_gap_percent.map(finite));
     // `auto` wraps when the columns have a height of their own (CSS
     // Multi-column Layout 2 §3.3).
     let wrap = match cv.column_wrap {

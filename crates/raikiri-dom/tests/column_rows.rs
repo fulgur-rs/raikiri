@@ -593,3 +593,25 @@ fn a_percentage_height_in_a_wrapper_resolves_against_the_wrapper() {
         ],
     );
 }
+
+#[test]
+fn a_calc_row_gap_mixes_a_length_and_a_percentage() {
+    check(
+        "row-gap calc",
+        &format!(
+            "<div style='{TWO};height:100px;column-wrap:wrap;row-gap:calc(5% + 5px)'><div id=a style='height:300px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (108.0, 8.0, 100.0, 100.0),
+                    (8.0, 118.0, 100.0, 50.0),
+                    (108.0, 118.0, 100.0, 50.0),
+                ],
+            ),
+            after(108.0),
+        ],
+    );
+}
