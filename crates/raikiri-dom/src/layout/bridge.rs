@@ -1127,8 +1127,7 @@ pub(super) fn honors_content_limits(
     let table = matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable);
     if table
         || (!block_sized && !non_block_sized && !out_of_flow)
-        || (cv.multicol_flow
-            && (uses_vertical_writing_mode(cv) || multicol_style_from_computed(cv).is_some()))
+        || (cv.multicol_flow && uses_vertical_writing_mode(cv))
         || !sized_by_content_keyword(doc, cascade, idx, cv)
     {
         return false;

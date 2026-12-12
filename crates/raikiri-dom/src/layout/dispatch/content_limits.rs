@@ -36,7 +36,7 @@ use crate::node::arena::BoxKey;
 use raikiri_layout_geometry::{Line, Size};
 use raikiri_layout_style::BoxStyle as Style;
 use raikiri_layout_style::{LayoutStyleView, LengthProperty, OwnedPropertyOverride};
-use raikiri_style::property::{PositionValue, TableLayoutValue};
+use raikiri_style::property::{ColumnFillValue, PositionValue, TableLayoutValue};
 
 /// The `min-*` and `max-*` sizes of a box that are intrinsic sizing keywords
 /// (`min-content`, `max-content`, `fit-content`, `fit-content(<length-percentage>)`)
@@ -95,6 +95,7 @@ fn applies(tree: &LayoutSession<'_>, idx: usize, limits: &ContentLimits) -> bool
                 | FormattingContext::Inline
                 | FormattingContext::Flex
                 | FormattingContext::Grid
+                | FormattingContext::Multicol
         )
 }
 
@@ -4444,7 +4445,10 @@ fn height_bounds(
     );
     let measured = (keyword(limits.min.height) && line.is_none()
         || keyword(limits.max.height) && !keeps_maximum)
-        .then(|| automatic_height(tree, node_id, inputs, width));
+        .then(|| {
+            multicol_column_extent(tree, node_id, inputs, width)
+                .unwrap_or_else(|| automatic_height(tree, node_id, inputs, width))
+        });
     let bound = |size: Dimension, maximum: bool| {
         if is_stretch(size) {
             stretch
@@ -4460,6 +4464,57 @@ fn height_bounds(
         min: bound(limits.min.height, false),
         max: bound(limits.max.height, true),
     }
+}
+
+/// The border-box block size that the intrinsic keywords of the multicol
+/// container `node_id` stand for: the block size of its columns, as browsers
+/// measure the keywords at the height the container has. Without a stated
+/// height that is the height of its balanced columns. Columns that fill
+/// sequentially down a stated height are as long as that height, and
+/// balanced ones as long as their content, up to that height: so
+/// `height: 200px; max-height: min-content` keeps balanced columns of 50px at
+/// 50px, and `height: 10px; min-height: min-content` keeps 10px. `None` for
+/// any other box.
+fn multicol_column_extent(
+    tree: &mut LayoutSession<'_>,
+    node_id: NodeId,
+    inputs: &LayoutInput,
+    width: Bounds,
+) -> Option<f32> {
+    let idx = usize::from(node_id);
+    let multicol = tree.nodes[idx].multicol?;
+    let stated = tree
+        .physical_style(idx)
+        .size()
+        .height
+        .maybe_resolve(inputs.parent_size.height)
+        .map(|height| {
+            height
+                + box_sizing_height_adjustment(tree, idx, inputs.parent_size.width.unwrap_or(0.0))
+        });
+    if multicol.column_fill == ColumnFillValue::Auto
+        && let Some(stated) = stated
+    {
+        return Some(stated);
+    }
+    // Only a layout balances the columns: a measure of the block axis alone
+    // lays them out (see `compute_multicol_layout`).
+    let mut along = *inputs;
+    along.run_mode = RunMode::ComputeSize;
+    along.axis = RequestedAxis::Vertical;
+    along.known_dimensions.height = None;
+    along.known_dimensions_are_definite.height = false;
+    along.vertical_margins_are_collapsible = Line::FALSE;
+    let key = MeasureKey::new(tree, idx, false, &along, width, None);
+    use LengthProperty::*;
+    let balanced = probe(
+        tree,
+        node_id,
+        key,
+        along,
+        neutral_size_overrides(&[Height, MinHeight, MaxHeight]),
+    );
+    Some(stated.map_or(balanced, |stated| balanced.min(stated)))
 }
 
 /// The border-box block size that the intrinsic keywords of the flex

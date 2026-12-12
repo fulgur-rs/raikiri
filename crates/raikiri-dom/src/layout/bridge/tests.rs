@@ -2200,8 +2200,7 @@ fn unsupported_generic_box_content_limits_record_none() {
     let cases: Vec<(&str, &str, String)> = vec![
         // An inline-level box.
         ("display:block", "span", format!("display:inline;{keyword}")),
-        // A multicol container, in either writing mode.
-        ("display:block", "div", format!("{block};column-count:2")),
+        // A multicol container in a vertical writing mode.
         (
             "display:block",
             "div",
