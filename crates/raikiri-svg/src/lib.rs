@@ -5403,18 +5403,14 @@ fn strip_inline_style_properties(style: &str, properties: &[&str]) -> String {
         match item {
             Ok(Some(declaration)) => kept.push(declaration),
             Ok(None) => {}
-            // The SVG parser stops reading a style at a value nested this
-            // deep, so the declarations after it are left out too and the
-            // rewritten style reads as the original did.
-            Err((error, _))
-                if matches!(
-                    error.kind,
-                    cssparser::ParseErrorKind::Custom(DeclarationValueError::TooDeep)
-                ) =>
-            {
-                break;
+            Err((error, _)) => {
+                // The SVG parser stops reading a style at a value nested this
+                // deep, so the declarations after it are left out too and the
+                // rewritten style reads as the original did.
+                if declaration_value_error(&error) == DeclarationValueError::TooDeep {
+                    break;
+                }
             }
-            Err(_) => {}
         }
     }
     kept.join(";")
@@ -5427,6 +5423,15 @@ enum DeclarationValueError {
     Invalid,
     /// Blocks nested deeper than [`MAX_CSS_NESTING`].
     TooDeep,
+}
+
+fn declaration_value_error(
+    error: &cssparser::ParseError<'_, DeclarationValueError>,
+) -> DeclarationValueError {
+    match error.kind {
+        cssparser::ParseErrorKind::Custom(error) => error,
+        cssparser::ParseErrorKind::Basic(_) => DeclarationValueError::Invalid,
+    }
 }
 
 /// Serialize the remaining tokens of `input` into `out`, dropping comments,
@@ -5471,10 +5476,7 @@ fn serialize_declaration_value(
                     serialize_declaration_value(input, out, previous, depth + 1)
                         .map_err(|error| input.new_custom_error(error))
                 })
-                .map_err(|error| match error.kind {
-                    cssparser::ParseErrorKind::Custom(error) => error,
-                    cssparser::ParseErrorKind::Basic(_) => DeclarationValueError::Invalid,
-                })?;
+                .map_err(|error| declaration_value_error(&error))?;
             let kind = closing.serialization_type();
             if inner.needs_separator_when_before(kind) {
                 out.push_str("/**/");

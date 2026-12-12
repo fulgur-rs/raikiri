@@ -59,6 +59,19 @@ fn a_declaration_past_the_nesting_limit_ends_the_rewritten_style() {
 }
 
 #[test]
+fn an_invalid_declaration_is_left_out_and_the_rest_kept() {
+    // A string ends, bad, at a newline.
+    for invalid in ["fill red", "foo:'a\n", "foo:url(a b)", "foo:(('a\n))"] {
+        let style = format!("stroke:blue;{invalid};fill:red");
+        assert_eq!(
+            strip_inline_style_properties(&style, &[]),
+            "stroke:blue;fill:red",
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
 fn the_nesting_limit_counts_blocks_of_every_kind() {
     let mixed = format!("{}{}", "([{".repeat(DEEP / 3), "}])".repeat(DEEP / 3));
     let style = format!("fill:red;foo:{mixed}");
