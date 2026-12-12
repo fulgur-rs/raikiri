@@ -3013,6 +3013,69 @@ fn background_raster_turns_an_image_by_its_exif_orientation() {
     assert_eq!(pixels(&turned), [cyan, red, magenta, green, yellow, blue]);
 }
 
+/// A `size` x `size` PNG with 16-bit RGBA channels, every pixel opaque red,
+/// tagged with the EXIF orientation `orientation` when there is one.
+fn rgba16_png(size: u32, orientation: Option<u16>) -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut encoded = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
+    if let Some(orientation) = orientation {
+        let mut exif = b"II*\0\x08\0\0\0".to_vec();
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&orientation.to_le_bytes());
+        exif.extend_from_slice(&[0, 0]);
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        encoder.set_exif_metadata(exif).unwrap();
+    }
+    let pixel = [0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF];
+    let samples = pixel.repeat((size * size) as usize);
+    encoder
+        .write_image(&samples, size, size, image::ExtendedColorType::Rgba16)
+        .unwrap();
+    encoded
+}
+
+#[test]
+fn background_raster_counts_a_wide_native_buffer_and_its_conversion() {
+    // 16x16 pixels are 1024 bytes as RGBA8 but 2048 as stored, and the
+    // decode holds both while it converts them: 3072 bytes, more than twice
+    // a 1024-byte limit, though the result itself would fit.
+    let error = decode_background_raster(&rgba16_png(16, None), 1024).unwrap_err();
+    assert!(matches!(
+        error,
+        BackgroundImageDecodeError::DecodedTooLarge {
+            limit: 1024,
+            actual: 3072,
+        }
+    ));
+    // Twice a 1536-byte limit leaves room for both buffers.
+    let decoded = decode_background_raster(&rgba16_png(16, None), 1536).unwrap();
+    assert_eq!((decoded.width, decoded.height), (16, 16));
+    assert_eq!(&decoded.rgba[..4], [255, 0, 0, 255]);
+}
+
+#[test]
+fn background_raster_turns_a_wide_image_after_converting_it() {
+    // The quarter turn copies the 1024-byte RGBA8 pixels, not the 2048-byte
+    // native ones, so a turned 16-bit image needs no more than an upright one.
+    let decoded = decode_background_raster(&rgba16_png(16, Some(6)), 1536).unwrap();
+    assert_eq!((decoded.width, decoded.height), (16, 16));
+    assert!(
+        decoded
+            .rgba
+            .chunks_exact(4)
+            .all(|pixel| pixel == [255, 0, 0, 255])
+    );
+    let error = decode_background_raster(&rgba16_png(16, Some(6)), 1024).unwrap_err();
+    assert!(matches!(
+        error,
+        BackgroundImageDecodeError::DecodedTooLarge { actual: 3072, .. }
+    ));
+}
+
 /// A 1x1 PNG whose only pixel is stored as (0x99, 0, 0) and tagged with an
 /// sRGB profile whose red and green primaries trade places, so it really is
 /// sRGB (0, 0x99, 0).
