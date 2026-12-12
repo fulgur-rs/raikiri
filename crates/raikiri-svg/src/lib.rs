@@ -27,6 +27,7 @@ mod drawing;
 mod filter_source;
 mod filters;
 mod fonts;
+mod image_hrefs;
 mod images;
 mod reference_graph;
 mod scene;
@@ -1307,7 +1308,9 @@ fn parse_tree_with(
 ) -> Result<usvg::Tree, SvgError> {
     let geometry_source = filter_source::like_browsers(source);
     let backend_source = css::backend_source(&geometry_source)?;
-    let backend_source = without_tref_links(&backend_source)?;
+    let linked_source = without_tref_links(&backend_source)?;
+    let (backend_source, image_hrefs) = image_hrefs::take_out(&linked_source)?;
+    let image_href_resolver = image_hrefs::resolver(image_hrefs, image_href_resolver);
     // `usvg` maps an `objectBoundingBox` filter, mask or pattern region onto
     // the box of its element in `f32` and unwraps the rectangle, so a box
     // near the `f32` limit makes it panic. That box is only known once

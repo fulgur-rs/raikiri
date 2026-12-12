@@ -1,0 +1,153 @@
+//! Picture references taken out of a source before `usvg` reads it.
+//!
+//! `usvg` resolves the reference of an `<image>` or an `feImage` each time it
+//! converts the element, and it decodes a `data:` URL before it asks for the
+//! picture. A filter is converted once for every element that uses it, and a
+//! `<use>` converts what it copies once per copy, so a document that repeats a
+//! large `data:` picture through either would have the parser decode the same
+//! payload once per copy: its size times the number of copies, which no limit
+//! on the source bounds.
+//!
+//! [`take_out`] puts a short name in place of each such reference, and
+//! [`resolver`] resolves each name once, the first time `usvg` asks for it,
+//! and hands out the same answer for every copy after that. The work is then
+//! bounded by the size of the source.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use crate::{SvgError, XLINK_NAMESPACE};
+
+/// How the name of a reference begins. `usvg` reads it as a URL, not as a
+/// fragment or a `data:` URL, so it hands it to the string resolver as it is.
+const NAME_PREFIX: &str = "raikiri-picture:";
+
+/// `source` with every picture reference of an `<image>` or `feImage` that
+/// is not a fragment replaced by a name, and the references by their names.
+///
+/// Every such reference is replaced, so a name in what `usvg` reads always
+/// comes from here: a document that writes a name itself has it replaced too.
+/// Elements of every namespace are covered, a superset of those `usvg`
+/// converts, and so are both `href` and `xlink:href`, whichever `usvg` keeps.
+pub(crate) fn take_out(source: &str) -> Result<(Cow<'_, str>, Vec<Cow<'_, str>>), SvgError> {
+    // The elements have this in their names. No entity can supply a name,
+    // since a document type other than the inert SVG 1.1 one is refused.
+    if !source.contains("mage") {
+        return Ok((Cow::Borrowed(source), Vec::new()));
+    }
+    let xml = roxmltree::Document::parse_with_options(
+        source,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut references = Vec::new();
+    let mut replaced = Vec::new();
+    for node in xml
+        .descendants()
+        .filter(|node| matches!(node.tag_name().name(), "image" | "feImage"))
+    {
+        for attribute in node.attributes().filter(|attribute| {
+            attribute.name() == "href"
+                && attribute
+                    .namespace()
+                    .is_none_or(|namespace| namespace == XLINK_NAMESPACE)
+        }) {
+            let value = attribute.value();
+            if value.trim_start().starts_with('#') {
+                continue;
+            }
+            let range = attribute.range_value();
+            let index = *names.entry(value).or_insert_with(|| {
+                // The value is borrowed from the source unless an entity or a
+                // line break in it made the parser write it out anew.
+                let written = &source[range.clone()];
+                references.push(if written == value {
+                    Cow::Borrowed(written)
+                } else {
+                    Cow::Owned(value.to_owned())
+                });
+                references.len() - 1
+            });
+            replaced.push((range, index));
+        }
+    }
+    if replaced.is_empty() {
+        return Ok((Cow::Borrowed(source), references));
+    }
+    // Attributes come in document order, element after element, so the
+    // ranges are sorted and apart.
+    let name = |index: usize| format!("{NAME_PREFIX}{index}");
+    let length = replaced
+        .iter()
+        .fold(source.len(), |length, (range, index)| {
+            length - range.len() + name(*index).len()
+        });
+    let mut output = String::with_capacity(length);
+    let mut copied = 0;
+    for (range, index) in replaced {
+        output.push_str(&source[copied..range.start]);
+        output.push_str(&name(index));
+        copied = range.end;
+    }
+    output.push_str(&source[copied..]);
+    Ok((Cow::Owned(output), references))
+}
+
+/// A resolver that answers a name from [`take_out`] as `inner` answers the
+/// reference it stands for, asking `inner` once per name.
+///
+/// A `data:` reference is decoded and its type read as `usvg` does, and
+/// anything else goes to `inner` as written. A string that is not a name,
+/// such as a fragment, goes to `inner` unchanged.
+pub(crate) fn resolver<'a>(
+    references: Vec<Cow<'a, str>>,
+    inner: usvg::ImageHrefResolver<'a>,
+) -> usvg::ImageHrefResolver<'a> {
+    let inner = Arc::new(inner);
+    let answers: Vec<OnceLock<Option<usvg::ImageKind>>> =
+        references.iter().map(|_| OnceLock::new()).collect();
+    let data_inner = Arc::clone(&inner);
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |mime, data, options| {
+            (data_inner.resolve_data)(mime, data, options)
+        }),
+        resolve_string: Box::new(move |href, options| {
+            let Some(index) = href
+                .strip_prefix(NAME_PREFIX)
+                .and_then(|index| index.parse::<usize>().ok())
+                .filter(|index| *index < references.len())
+            else {
+                return (inner.resolve_string)(href, options);
+            };
+            answers[index]
+                .get_or_init(|| resolve(&inner, &references[index], options))
+                .clone()
+        }),
+    }
+}
+
+/// What `inner` answers for `href`, read as `usvg` reads it.
+fn resolve(
+    inner: &usvg::ImageHrefResolver<'_>,
+    href: &str,
+    options: &usvg::Options<'_>,
+) -> Option<usvg::ImageKind> {
+    let Ok(url) = data_url::DataUrl::process(href) else {
+        return (inner.resolve_string)(href, options);
+    };
+    let (data, _) = url.decode_to_vec().ok()?;
+    let mime = format!(
+        "{}/{}",
+        url.mime_type().type_.as_str(),
+        url.mime_type().subtype.as_str()
+    );
+    (inner.resolve_data)(&mime, Arc::new(data), options)
+}
+
+#[cfg(test)]
+mod tests;
