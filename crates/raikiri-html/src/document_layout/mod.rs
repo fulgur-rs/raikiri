@@ -82,8 +82,9 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
         Self::default()
     }
 
-    /// Keep the outcomes of `@font-face` fetches in `sources`, which outlive
-    /// this layout, instead of in the layout's own.
+    /// Keep the outcomes of `@font-face` fetches, and the count and failures
+    /// of CSS image requests, in `sources`, which outlive this layout,
+    /// instead of in the layout's own.
     pub(crate) fn shared_fetches(mut self, sources: &'r crate::resources::SharedFetches) -> Self {
         self.shared_fetches = Some(sources);
         self

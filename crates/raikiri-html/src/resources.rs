@@ -63,6 +63,11 @@ const MAX_BACKGROUND_IMAGE_ATTEMPTS: usize = 256;
 /// preloads the images of the whole document. Keeping the count and the
 /// failures here makes the request limit span the document, and a failed URL
 /// is not requested again: a later layout reports the same warnings instead.
+///
+/// Every layout cascades the document received so far, so a request can be
+/// spent on an image that only an earlier, partial cascade selected (for
+/// example through `:last-child`). A stream can thus reach the limit sooner
+/// than a layout of the whole document at once.
 #[derive(Default)]
 pub(crate) struct ImageRequests {
     ledger: Mutex<ImageRequestLedger>,
@@ -90,6 +95,23 @@ pub(crate) enum RequestSlot {
     Refused {
         first: bool,
     },
+}
+
+/// Whether `warnings`, those of a fetch that left no image, describe a
+/// failure that fetching the same URL again would repeat: the request
+/// failed, policy refused the URL or its response, or the bytes are not a
+/// picture. A limit or time that depends on what else is loading is not
+/// lasting.
+fn lasting_failure(warnings: &[RenderWarning]) -> bool {
+    !warnings.is_empty()
+        && warnings.iter().all(|warning| match &warning.kind {
+            WarningKind::NetworkFallback { .. } | WarningKind::ResourceFallback { .. } => true,
+            WarningKind::PolicyWarning { violation } => !matches!(
+                violation.violation_type,
+                ViolationType::Timeout | ViolationType::DecodedTooLarge { .. }
+            ),
+            _ => false,
+        })
 }
 
 /// The warning kind that reports the image request limit.
@@ -958,7 +980,7 @@ impl<'a> RenderResources<'a> {
                 }
             }
             let fetch_warnings = SharedRenderWarnings::default();
-            self.fetch_background_image(url.clone(), &fetch_warnings, signal);
+            let own = self.fetch_background_image(url.clone(), &fetch_warnings, signal);
             let reported = std::mem::take(
                 &mut *fetch_warnings
                     .lock()
@@ -967,48 +989,59 @@ impl<'a> RenderResources<'a> {
             for warning in &reported {
                 push_resource_warning(warnings, warning.clone());
             }
-            // An aborted fetch says nothing about the URL, so a later layout
-            // may ask again.
+            // Only a failure that asking again would repeat is kept. An
+            // aborted fetch, one that ran under another caller's signal, or
+            // one that ran out of a shared budget or time says nothing lasting
+            // about the URL, so a later layout may ask again; the request
+            // limit still bounds how often.
             let aborted = signal.is_some_and(|signal| signal.is_aborted());
-            if !aborted && self.cached_background_image(&url).is_none() {
+            if own
+                && !aborted
+                && lasting_failure(&reported)
+                && self.cached_background_image(&url).is_none()
+            {
                 preloads.requests.ledger().failed.insert(url, reported);
             }
         }
     }
 
+    /// Fetch and decode one background image unless the cache holds it.
+    /// Returns false when the outcome came from a fetch that another caller
+    /// had in flight, which ran under that caller's signal.
     fn fetch_background_image(
         &self,
         url: Url,
         warnings: &SharedRenderWarnings,
         signal: Option<&AbortSignal>,
-    ) {
+    ) -> bool {
         if self.cached_background_image(&url).is_some() {
-            return;
+            return true;
         }
         if url.scheme() == "data" {
             let Some((bytes, content_type)) = self.decode_data_background_image(&url, warnings)
             else {
-                return;
+                return true;
             };
             if let Some(warning) =
                 self.decode_and_cache_bytes(url, bytes, Some(content_type), signal)
             {
                 push_resource_warning(warnings, warning);
             }
-            return;
+            return true;
         }
         let (entry, is_owner) = self.join_background_inflight(&url);
         if !is_owner {
             if let Some(warning) = entry.wait_for_done() {
                 push_resource_warning(warnings, warning);
             }
-            return;
+            return false;
         }
         let warning = self.fetch_and_decode_network_owned(url.clone(), signal);
         if let Some(warning) = &warning {
             push_resource_warning(warnings, warning.clone());
         }
         self.finish_background_inflight(&url, &entry, warning);
+        true
     }
 
     /// Fetch and decode one network background image, returning the warning

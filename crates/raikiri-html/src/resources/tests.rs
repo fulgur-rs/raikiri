@@ -3015,3 +3015,39 @@ fn background_raster_converts_a_tagged_image_to_srgb() {
 }
 #[cfg(feature = "cache-accounting-diagnostics")]
 mod accounting_probe_tests;
+
+#[test]
+fn only_failures_that_repeat_are_kept_for_later_layouts() {
+    let url = Url::parse("https://page.example/a.png").unwrap();
+    let warning = |kind| RenderWarning::new(kind, String::new());
+    let policy = |violation_type| {
+        warning(WarningKind::PolicyWarning {
+            violation: PolicyViolation::new(
+                ResourceKind::Image,
+                url.clone(),
+                violation_type,
+                String::new(),
+            ),
+        })
+    };
+    let fetch_failed = warning(WarningKind::NetworkFallback {
+        url: redacted_url(&url),
+    });
+    let undecodable = warning(WarningKind::ResourceFallback {
+        kind: ResourceKind::Image,
+        url: Some(redacted_url(&url)),
+    });
+    assert!(lasting_failure(std::slice::from_ref(&fetch_failed)));
+    assert!(lasting_failure(&[undecodable]));
+    assert!(lasting_failure(&[policy(ViolationType::HostNotAllowed)]));
+    assert!(!lasting_failure(&[]));
+    assert!(!lasting_failure(&[policy(ViolationType::Timeout)]));
+    assert!(!lasting_failure(&[
+        fetch_failed,
+        policy(ViolationType::DecodedTooLarge {
+            limit: 1,
+            actual: 2,
+        }),
+    ]));
+    assert!(!lasting_failure(&[warning(request_limit_kind())]));
+}

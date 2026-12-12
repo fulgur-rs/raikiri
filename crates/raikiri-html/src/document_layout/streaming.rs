@@ -524,7 +524,8 @@ struct Settings<'r, 'a> {
     /// The network every cascade fetches style sheets through.
     network: Option<StreamNetwork<'r>>,
     /// The `@font-face` sources every layout of the stream loads, fetched
-    /// once per stream.
+    /// once per stream, and the CSS image requests of the stream, which its
+    /// layouts count with.
     shared_fetches: crate::resources::SharedFetches,
     /// Whether the last layout resumed after delivered pages.
     last_resumed: std::cell::Cell<bool>,

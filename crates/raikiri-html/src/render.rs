@@ -834,7 +834,8 @@ pub(crate) struct PipelineInputs<'r, 'a> {
     pub(crate) property_observer: Option<&'r mut dyn ConsumerPropertyObserver>,
     pub(crate) preload_background_images: bool,
     pub(crate) resume: Option<&'r ResumePoint>,
-    /// Font sources that outlive this layout, as a stream's layouts share.
+    /// The `@font-face` sources and the CSS image requests that outlive this
+    /// layout, as a stream's layouts share.
     pub(crate) shared_fetches: Option<&'r SharedFetches>,
 }
 
