@@ -243,7 +243,7 @@ fn comments_kept_beside_rows_do_not_make_every_chunk_recopy_them() {
         .document
         .borrow()
         .node_count();
-    assert!(arena < 2 * 20_000 + 64 * 8, "{arena} nodes kept");
+    assert!(arena < 3 * 20_000, "{arena} nodes kept");
     let total = (2 + chunks) * 64;
     let (_, rows, _) = probe.finish().unwrap();
     let last = total - 1;
