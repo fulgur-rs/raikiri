@@ -161,3 +161,65 @@ fn keeps_an_image_whose_profile_cannot_be_used_as_stored() {
         .unwrap();
     assert_eq!(decoded.rgba, [0x99, 0, 0, 255]);
 }
+
+/// A PNG with 16-bit RGBA channels of `width` x `height` opaque pixels,
+/// each given by its high bytes `pixels`, tagged with the EXIF orientation
+/// `orientation` when there is one.
+fn rgba16_png(width: u32, height: u32, pixels: &[[u8; 3]], orientation: Option<u16>) -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut encoded = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
+    if let Some(orientation) = orientation {
+        let mut exif = b"II*\0\x08\0\0\0".to_vec();
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&orientation.to_le_bytes());
+        exif.extend_from_slice(&[0, 0]);
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        encoder.set_exif_metadata(exif).unwrap();
+    }
+    // Native-endian 16-bit samples whose two bytes are equal read the same
+    // either way round.
+    let samples: Vec<u8> = pixels
+        .iter()
+        .flat_map(|&[r, g, b]| [r, r, g, g, b, b, 0xFF, 0xFF])
+        .collect();
+    encoder
+        .write_image(&samples, width, height, image::ExtendedColorType::Rgba16)
+        .unwrap();
+    encoded
+}
+
+#[test]
+fn counts_a_wide_native_buffer_and_turns_it_after_converting() {
+    let (red, green, blue) = ([0xFF, 0, 0], [0, 0xFF, 0], [0, 0, 0xFF]);
+    let (cyan, magenta, yellow) = ([0, 0xFF, 0xFF], [0xFF, 0, 0xFF], [0xFF, 0xFF, 0]);
+    let png = rgba16_png(3, 2, &[red, green, blue, cyan, magenta, yellow], Some(6));
+    // 24 bytes as RGBA8 and 48 as stored: converting holds 72 bytes, and
+    // the quarter turn then copies the 24 converted bytes.
+    let turned = ImageDecoder.decode(&png, 36).unwrap();
+    assert_eq!((turned.width, turned.height), (2, 3));
+    let expected: Vec<u8> = [cyan, red, magenta, green, yellow, blue]
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 0xFF])
+        .collect();
+    assert_eq!(turned.rgba, expected);
+    // The 24-byte result fits a 35-byte budget, but 72 bytes are more than
+    // twice that.
+    let error = ImageDecoder.decode(&png, 35).unwrap_err();
+    assert!(error.contains("twice its byte budget"), "{error}");
+}
+
+#[test]
+fn decode_working_bytes_counts_the_buffers_held_together() {
+    // An RGBA8 image is reused, and a quarter turn copies it.
+    assert_eq!(decode_working_bytes(1024, true, false, 1024), 1024);
+    assert_eq!(decode_working_bytes(1024, true, true, 1024), 2048);
+    // A narrower native buffer is turned before it is converted.
+    assert_eq!(decode_working_bytes(768, false, true, 1024), 1792);
+    assert_eq!(decode_working_bytes(256, false, true, 1024), 1280);
+    // A wider one is converted first, and the RGBA8 copy is turned.
+    assert_eq!(decode_working_bytes(2048, false, true, 1024), 3072);
+}
