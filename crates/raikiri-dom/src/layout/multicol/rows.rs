@@ -545,6 +545,10 @@ pub(super) fn layout(
     .map_or(0.0, content_box);
     // The rows overflow a container that a maximum height holds shorter.
     let maximum = maximum.map_or(f32::INFINITY, content_box);
+    // An authored height obeys the minimum and the maximum too.
+    let content_height = authored
+        .map(|height| height.min(maximum).max(minimum))
+        .or(content_height);
     let Some(context) = FragmentationContext::resolve(content_width, None, style) else {
         restore(tree, placements);
         return None;
@@ -712,6 +716,7 @@ fn column_item(
         return None;
     }
     let node = layout_node(tree, child);
+    let monolithic = node.size_containment.height;
     Some(Item {
         child,
         size: output.size,
@@ -724,9 +729,10 @@ fn column_item(
             node.break_inside,
             BreakInside::Avoid | BreakInside::AvoidColumn
         ),
-        // Nothing breaks a box with size containment, as in Chromium.
-        monolithic: node.size_containment.height,
-        lines,
+        // Nothing breaks a box with size containment, as in Chromium, not
+        // even between its lines.
+        monolithic,
+        lines: lines.filter(|_| !monolithic),
         end_edge,
         orphans: node.paragraph_orphans.max(1),
         widows: node.paragraph_widows.max(1),

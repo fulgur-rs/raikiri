@@ -615,3 +615,45 @@ fn a_calc_row_gap_mixes_a_length_and_a_percentage() {
         ],
     );
 }
+
+#[test]
+fn a_maximum_height_bounds_the_rows_of_a_container_with_a_height() {
+    check(
+        "height and max-height",
+        &format!(
+            "<div style='{TWO};column-wrap:wrap;column-fill:auto;height:100px;max-height:40px;row-gap:10px'>\
+             <div id=a style='height:160px'></div></div>{AFTER}"
+        ),
+        &[
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 100.0, 40.0),
+                    (108.0, 8.0, 100.0, 40.0),
+                    (8.0, 58.0, 100.0, 40.0),
+                    (108.0, 58.0, 100.0, 40.0),
+                ],
+            ),
+            after(48.0),
+        ],
+    );
+}
+
+#[test]
+fn a_size_contained_paragraph_keeps_its_lines_together() {
+    let line = |y: f32| -> &'static [Piece] { Box::leak(Box::new([(8.0, y, 10.0, 10.0)])) };
+    check(
+        "contained paragraph",
+        &format!(
+            "<div style='{TWO};column-height:20px;row-gap:10px;column-fill:auto'>\
+             <p id=p style='margin:0;contain:size;height:30px'><span id=l0>x</span><br><span id=l1>x</span><br><span id=l2>x</span></p></div>{AFTER}"
+        ),
+        &[
+            ("p", &[(8.0, 8.0, 100.0, 30.0)]),
+            ("l0", line(8.0)),
+            ("l1", line(18.0)),
+            ("l2", line(28.0)),
+            after(28.0),
+        ],
+    );
+}
