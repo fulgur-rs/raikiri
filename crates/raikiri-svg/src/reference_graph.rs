@@ -300,8 +300,9 @@ struct GraphBuilder<'a, 'input: 'a> {
     inherited: HashMap<(NodeId, Inheritance), Inherited<'a>>,
     budget: InitialParseSelectorBudget,
     visits_left: usize,
-    /// The vertices of the shapes in an element, by the element.
-    vertices: HashMap<NodeId, u64>,
+    /// The marker copies of the shapes in an element, by the element and
+    /// the vertices a marker is drawn at.
+    vertices: HashMap<(NodeId, MarkerAt), u64>,
 }
 
 impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
@@ -646,22 +647,20 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
     /// shapes in it, which are counted by their vertices either way.
     fn copies(&mut self, node: Node<'a, 'input>, property: Property) -> u64 {
         match property {
-            Property::Marker(MarkerAt::End) if !node.children().any(is_drawn) => {
-                self.vertices(node).min(1)
-            }
-            Property::Marker(_) => self.vertices(node),
+            Property::Marker(at) => self.marked(node, at),
             _ => 1,
         }
     }
 
-    /// The vertices of the shapes `usvg` may draw a marker at in `node`: those
-    /// of the shape itself, or of the shapes below an element that holds
-    /// some, which take its markers.
-    fn vertices(&mut self, node: Node<'a, 'input>) -> u64 {
-        if let Some(&known) = self.vertices.get(&node.id()) {
+    /// The marker copies `usvg` may draw for a marker property on `node`:
+    /// one per vertex of the shape itself and of the shapes below an element
+    /// that holds some, which take its markers, or one per such shape with
+    /// any vertex for `marker-start` and `marker-end`.
+    fn marked(&mut self, node: Node<'a, 'input>, at: MarkerAt) -> u64 {
+        if let Some(&known) = self.vertices.get(&(node.id(), at)) {
             return known;
         }
-        let own = match node.tag_name().name() {
+        let vertices = match node.tag_name().name() {
             "path" => node
                 .attribute("d")
                 .map_or(0, |data| svgtypes::PathParser::from(data).count() as u64),
@@ -671,9 +670,13 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             "line" => 2,
             _ => 0,
         };
+        let own = match at {
+            MarkerAt::End => vertices.min(1),
+            MarkerAt::Many => vertices,
+        };
         // A `use` that refers back to an element around it counts nothing
         // there: `usvg` does not draw it.
-        self.vertices.insert(node.id(), 0);
+        self.vertices.insert((node.id(), at), 0);
         let copied: Vec<Node<'a, 'input>> = if node.tag_name().name() == "use" {
             href_id(node)
                 .and_then(|id| self.copyable_by_id.get(id))
@@ -688,10 +691,12 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             .children()
             .chain(copied)
             .filter(|child| is_drawn(*child))
-            .fold(0u64, |sum, child| sum.saturating_add(self.vertices(child)));
-        let vertices = own.saturating_add(below);
-        self.vertices.insert(node.id(), vertices);
-        vertices
+            .fold(0u64, |sum, child| {
+                sum.saturating_add(self.marked(child, at))
+            });
+        let marked = own.saturating_add(below);
+        self.vertices.insert((node.id(), at), marked);
+        marked
     }
 
     fn add_edges(

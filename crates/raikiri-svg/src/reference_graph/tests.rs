@@ -1258,6 +1258,25 @@ fn markers_that_a_group_passes_to_its_uses_are_copied_at_their_vertices() {
 }
 
 #[test]
+fn endpoint_markers_that_a_group_passes_on_are_copied_once_per_shape() {
+    // `usvg` draws a `marker-start` or `marker-end` once per shape, however
+    // many vertices the shape has, also when a group passes it on.
+    let vertices: String = (0..10_000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..100).map(|_| "<rect width='1' height='1'/>").collect();
+    let uses = "<use href='#p'/>".repeat(100);
+    for property in ["marker-start", "marker-end"] {
+        let source = svg(
+            "",
+            &format!(
+                "<defs><marker id='m'>{inner}</marker><path id='p' d='M0 0{vertices}'/></defs>\
+                 <g {property}='url(#m)'><path d='M0 0{vertices}'/><g>{uses}</g></g>"
+            ),
+        );
+        assert_drawn(&source);
+    }
+}
+
+#[test]
 fn a_cycle_of_markers_is_copied_at_every_lap_usvg_makes() {
     // Three markers, each drawn at every vertex of a path in the one before,
     // and the last in the first: `usvg` follows the cycle once round.
