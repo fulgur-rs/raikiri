@@ -2941,10 +2941,23 @@ fn reject_exported_external_references(source: &str) -> Result<(), SvgError> {
                 reject_external_css_references(attribute.value())?;
             }
         }
-        if node.tag_name().name() == "style"
-            && let Some(text) = node.text()
-        {
-            reject_external_css_references(text)?;
+        if node.tag_name().name() == "style" {
+            // `node.text()` is only the first child, and only when it is
+            // text. A consumer may read the stylesheet as the style
+            // element's child text or as its whole text content, so both
+            // are checked: a child element or comment can split either one.
+            let mut child_text = String::new();
+            let mut text_content = String::new();
+            for text_node in node.descendants().filter(|child| child.is_text()) {
+                let text = text_node.text().unwrap_or_default();
+                budget.bytes(text.len() * 2)?;
+                if text_node.parent() == Some(node) {
+                    child_text.push_str(text);
+                }
+                text_content.push_str(text);
+            }
+            reject_external_css_references(&child_text)?;
+            reject_external_css_references(&text_content)?;
         }
     }
     Ok(())
