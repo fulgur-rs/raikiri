@@ -155,10 +155,27 @@ enum Property {
 /// The vertices of a shape that a marker property draws its marker at.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum MarkerAt {
-    /// The first or the last, by `marker-start` or `marker-end`.
+    /// The first, by `marker-start`.
+    Start,
+    /// All but the first and the last, by `marker-mid`.
+    Mid,
+    /// The last, by `marker-end`.
     End,
-    /// All but those, by `marker-mid`, or all of them, by `marker`.
-    Many,
+    /// All of them, by the `marker` shorthand.
+    All,
+}
+
+impl MarkerAt {
+    /// The longhand that sets this marker property, which `usvg` reads by
+    /// this exact name. The shorthand has none.
+    fn longhand(self) -> Option<&'static str> {
+        match self {
+            Self::Start => Some("marker-start"),
+            Self::Mid => Some("marker-mid"),
+            Self::End => Some("marker-end"),
+            Self::All => None,
+        }
+    }
 }
 
 impl Property {
@@ -168,9 +185,9 @@ impl Property {
             ("clip-path", Self::ClipPath),
             ("fill", Self::Fill),
             ("stroke", Self::Stroke),
-            ("marker", Self::Marker(MarkerAt::Many)),
-            ("marker-start", Self::Marker(MarkerAt::End)),
-            ("marker-mid", Self::Marker(MarkerAt::Many)),
+            ("marker", Self::Marker(MarkerAt::All)),
+            ("marker-start", Self::Marker(MarkerAt::Start)),
+            ("marker-mid", Self::Marker(MarkerAt::Mid)),
             ("marker-end", Self::Marker(MarkerAt::End)),
         ]
         .into_iter()
@@ -655,7 +672,9 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
     /// The marker copies `usvg` may draw for a marker property on `node`:
     /// one per vertex of the shape itself and of the shapes below an element
     /// that holds some, which take its markers, or one per such shape with
-    /// any vertex for `marker-start` and `marker-end`.
+    /// any vertex for `marker-start` and `marker-end`. An element that sets
+    /// the property itself takes none of `node`'s; one that sets it only in
+    /// a style sheet rule is still counted.
     fn marked(&mut self, node: Node<'a, 'input>, at: MarkerAt) -> u64 {
         if let Some(&known) = self.vertices.get(&(node.id(), at)) {
             return known;
@@ -671,8 +690,8 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
             _ => 0,
         };
         let own = match at {
-            MarkerAt::End => vertices.min(1),
-            MarkerAt::Many => vertices,
+            MarkerAt::Start | MarkerAt::End => vertices.min(1),
+            MarkerAt::Mid | MarkerAt::All => vertices,
         };
         // A `use` that refers back to an element around it counts nothing
         // there: `usvg` does not draw it.
@@ -690,7 +709,7 @@ impl<'a, 'input: 'a> GraphBuilder<'a, 'input> {
         let below = node
             .children()
             .chain(copied)
-            .filter(|child| is_drawn(*child))
+            .filter(|child| is_drawn(*child) && !sets_marker(*child, at))
             .fold(0u64, |sum, child| {
                 sum.saturating_add(self.marked(child, at))
             });
@@ -900,6 +919,24 @@ fn ids_of<'a>(node: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
     node.attributes()
         .filter(|attribute| attribute.name() == "id" && is_read_by_usvg(attribute.namespace()))
         .map(|attribute| attribute.value())
+}
+
+/// Whether `node` sets the marker property `at` again, so that it takes
+/// none from its parent: in an attribute, or in its `style` attribute, where
+/// `usvg` also reads the `marker` shorthand. A shape below an element that
+/// sets the shorthand is only left out when it sets the shorthand itself.
+fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
+    let longhand = at.longhand();
+    let in_attribute = longhand.is_some_and(|name| {
+        node.attributes()
+            .any(|attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
+    });
+    in_attribute
+        || node.attribute("style").is_some_and(|style| {
+            simplecss::DeclarationTokenizer::from(style).any(|declaration| {
+                declaration.name == "marker" || Some(declaration.name) == longhand
+            })
+        })
 }
 
 /// The id a `use` or a pattern refers to in the same document.

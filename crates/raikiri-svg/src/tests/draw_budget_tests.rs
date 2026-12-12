@@ -271,6 +271,21 @@ fn a_huge_pattern_tile_exceeds_the_held_bytes_budget() {
 }
 
 #[test]
+fn a_line_fills_nothing_and_makes_no_pattern_tile() {
+    // resvg skips the fill of a path with no height, so the huge tile of the
+    // test above is never made; the stroke is still drawn.
+    let svg = document(
+        10,
+        10,
+        "<defs><pattern id='p' width='10' height='10' patternUnits='userSpaceOnUse' \
+         patternTransform='scale(2000)'><rect width='10' height='10' fill='red'/></pattern></defs>\
+         <path d='M0 5H10' fill='url(#p)' stroke='red' stroke-width='2'/>",
+    );
+    let image = rasterize(&svg, 10, 10).unwrap();
+    assert!(red_pixels(&image) >= 10);
+}
+
+#[test]
 fn patterns_within_their_budgets_are_drawn() {
     let svg = document(
         20,

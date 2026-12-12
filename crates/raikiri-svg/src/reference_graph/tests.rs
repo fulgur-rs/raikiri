@@ -844,7 +844,7 @@ fn a_property_is_known_by_any_spelling_of_its_name() {
     );
     assert_eq!(
         Property::from_name("marker"),
-        Some(Property::Marker(MarkerAt::Many))
+        Some(Property::Marker(MarkerAt::All))
     );
     assert_eq!(Property::from_name("opacity"), None);
 }
@@ -1273,6 +1273,41 @@ fn endpoint_markers_that_a_group_passes_on_are_copied_once_per_shape() {
             ),
         );
         assert_drawn(&source);
+    }
+}
+
+#[test]
+fn a_shape_that_sets_a_marker_itself_takes_none_from_its_group() {
+    let vertices: String = (0..10_000).map(|index| format!(" L{index} 1")).collect();
+    let inner: String = (0..100).map(|_| "<rect width='1' height='1'/>").collect();
+    let source = |group: &str, path: &str| {
+        svg(
+            "",
+            &format!(
+                "<defs><marker id='m'>{inner}</marker></defs>\
+                 <g {group}><path d='M0 0{vertices}' {path}/></g>"
+            ),
+        )
+    };
+    // The longhand in an attribute or in a style, and the shorthand in a
+    // style, set the marker again.
+    for (group, path) in [
+        ("marker-mid='url(#m)'", "marker-mid='none'"),
+        ("marker-mid='url(#m)'", "style='marker-mid: none'"),
+        ("marker-mid='url(#m)'", "style='marker: none'"),
+        ("style='marker: url(#m)'", "style='marker: none'"),
+    ] {
+        assert_drawn(&source(group, path));
+    }
+    // `usvg` reads the shorthand only in a style, a longhand only by its own
+    // name, and the shorthand on the group is not undone by one longhand.
+    for (group, path) in [
+        ("marker-mid='url(#m)'", "marker='none'"),
+        ("marker-mid='url(#m)'", "Marker-Mid='none'"),
+        ("marker-mid='url(#m)'", "marker-end='none'"),
+        ("style='marker: url(#m)'", "marker-mid='none'"),
+    ] {
+        assert_refused(&source(group, path), "make too many copies");
     }
 }
 

@@ -324,7 +324,11 @@ impl Meter {
         transform: usvg::Transform,
         target: Area,
     ) -> Result<(), SvgError> {
-        if let Some(fill) = path.fill() {
+        // `resvg` fills nothing, and makes no pattern tile, for a path with no
+        // width or no height.
+        let bounds = path.data().bounds();
+        let fills = bounds.width() != 0.0 && bounds.height() != 0.0;
+        if let Some(fill) = path.fill().filter(|_| fills) {
             self.paint(fill.paint(), transform)?;
             self.fill(path, transform, target)?;
         }
