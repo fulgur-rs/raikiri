@@ -1541,6 +1541,40 @@ fn link_areas_and_anchors_are_reported_inside_the_root_transform() {
     );
 }
 
+// spec: https://www.w3.org/TR/css-transforms-1/#transform-rendering
+// On a later page, a link inside a transformed box is reported with that
+// box's transform and inside the root's, like its paint events; the root's
+// transform then moves both it and the anchor of the box with the page.
+#[test]
+fn link_areas_and_anchors_on_a_later_page_nest_inside_the_root_transform() {
+    let layout = laid_out(
+        "<style>@page{size:200px 100px;margin:0} body{margin:0} \
+         html{transform:translate(30px,10px)} .s{height:150px} \
+         .t{transform:translate(7px,3px)} a{display:block;width:20px;height:10px}</style>\
+         <div class=s></div><div class=t id=t><a href=/go></a></div>",
+    );
+    assert_eq!(layout.page(0).unwrap().links().count(), 0);
+    let page = layout.page(1).unwrap();
+    let links: Vec<_> = page.links().collect();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].quads, &[PaintRect::new(0.0, 50.0, 20.0, 10.0)]);
+    let inside = [(7.0, 53.0), (27.0, 53.0), (27.0, 63.0), (7.0, 63.0)];
+    assert_quad_near(links[0].paint_quads[0], inside);
+    let anchor = layout.anchors().get("t").expect("anchor");
+    assert_eq!((anchor.page_index, anchor.point), (1, (7.0, 53.0)));
+    // Every page carries the same root transform, which the caller applies.
+    for index in 0..layout.page_count() {
+        let root = layout.page(index).unwrap().root_box().expect("root box");
+        assert_eq!(root.transform, Some(PaintTransform::translate(30.0, 10.0)));
+    }
+    let root = page.root_box().unwrap().transform.unwrap();
+    assert_eq!(root.apply(anchor.point), (37.0, 63.0));
+    assert_quad_near(
+        links[0].paint_quads[0].map(|point| root.apply(point)),
+        [(37.0, 63.0), (57.0, 63.0), (57.0, 73.0), (37.0, 73.0)],
+    );
+}
+
 // A mixed calc() resolves its percentage against the transformed box.
 #[test]
 fn a_paint_transform_resolves_a_mixed_calc_translation() {
@@ -2318,6 +2352,52 @@ fn a_layout_without_a_base_url_uses_the_parse_time_base_url() {
     // Images, fonts and paint all resolve against it.
     assert_eq!(layout.base_url(), Some(&base));
     assert_eq!(layout.out.document.base_url(), Some(&base));
+}
+
+/// The pages of a named page with another page area come from a layout of
+/// their own, and the root box on each comes from the layout of its page:
+/// it spans that page area and continues the flow of the pages before it.
+#[test]
+fn the_root_box_on_a_named_page_comes_from_the_layout_of_that_page() {
+    let layout = laid_out(
+        "<style>@page{size:200px 100px;margin:0} @page wide{size:300px 150px;margin:10px} \
+         body{margin:0} html{border-top:4px solid}</style>\
+         <div style=\"height:146px\"></div><div style=\"page:wide;height:200px\"></div>",
+    );
+    assert_eq!(layout.page_count(), 4);
+    let boxes: Vec<PaintRect> = (0..4)
+        .map(|index| layout.page(index).unwrap().root_box().unwrap().border_box)
+        .collect();
+    // The first two pages: the root starts at the top of the first page and
+    // goes on past the second. Only its start is pinned here: their layout
+    // ends it after the named page's content, which it places on a page of
+    // its own size.
+    assert_eq!((boxes[0].x, boxes[0].y, boxes[0].width), (0.0, 0.0, 200.0));
+    assert_eq!(
+        (boxes[1].x, boxes[1].y, boxes[1].width),
+        (0.0, -100.0, 200.0)
+    );
+    assert!(boxes[1].y + boxes[1].height > 100.0, "{:?}", boxes[1]);
+    // The wide pages: the root spans their page area, starts the 150px of
+    // flow before them above it, and ends after the 200px block on them.
+    assert_eq!(boxes[2], PaintRect::new(10.0, -140.0, 280.0, 350.0));
+    assert_eq!(boxes[3], PaintRect::new(10.0, -270.0, 280.0, 350.0));
+}
+
+/// A root whose top margin a page break cuts keeps its place on the first
+/// page: a later page sees the box continue from above it, the margin not
+/// repeated.
+#[test]
+fn a_later_page_sees_the_root_continue_without_its_top_margin() {
+    let layout = laid_out(
+        "<style>@page{size:200px 100px;margin:0} body{margin:0} html{margin-top:30px}</style>\
+         <div style=\"height:50px;break-after:page\"></div><div style=\"height:50px\"></div>",
+    );
+    assert_eq!(layout.page_count(), 2);
+    let first = layout.page(0).unwrap().root_box().unwrap().border_box;
+    let second = layout.page(1).unwrap().root_box().unwrap().border_box;
+    assert_eq!((first.y, first.height), (30.0, 120.0));
+    assert_eq!((second.y, second.height), (-70.0, 120.0));
 }
 
 #[test]
