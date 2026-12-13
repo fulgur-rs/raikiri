@@ -1358,14 +1358,31 @@ fn a_large_stylesheet_does_not_decline_table_windows() {
 #[test]
 fn fixed_candidates_use_width_instead_of_encoded_length() {
     let column = SampleColumn {
+        lines: 1,
         width: 170.0,
         font_size: 10.0,
         text: None,
         advances: Some(Box::new([6.0; 128])),
     };
-    assert!(column.predicts_single_line(&"a".repeat(33)));
-    assert!(column.predicts_single_line(&"商".repeat(17)));
-    assert!(column.predicts_single_line(&"商a".repeat(11)));
-    assert!(!column.predicts_single_line(&"商a".repeat(12)));
-    assert!(!column.predicts_single_line(&"a".repeat(35)));
+    assert!(column.predicts_sample_lines(&"a".repeat(33)));
+    assert!(column.predicts_sample_lines(&"商".repeat(17)));
+    assert!(column.predicts_sample_lines(&"商a".repeat(11)));
+    assert!(!column.predicts_sample_lines(&"商a".repeat(12)));
+    assert!(!column.predicts_sample_lines(&"a".repeat(35)));
+}
+
+#[test]
+fn wrapped_candidates_flag_shorter_and_longer_rows() {
+    let column = SampleColumn {
+        lines: 2,
+        width: 100.0,
+        font_size: 10.0,
+        text: None,
+        advances: Some(Box::new([4.0; 128])),
+    };
+    assert!(!column.predicts_sample_lines(&"a".repeat(25)));
+    assert!(column.predicts_sample_lines(&"a".repeat(26)));
+    assert!(column.predicts_sample_lines(&"商".repeat(20)));
+    assert!(!column.predicts_sample_lines(&"商".repeat(21)));
+    assert!(column.predicts_sample_lines(&"商品a".repeat(5)));
 }

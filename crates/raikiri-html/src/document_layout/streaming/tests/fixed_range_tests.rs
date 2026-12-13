@@ -4,6 +4,7 @@ use super::*;
 struct CheckedRanges<'a> {
     batch: &'a DocumentLayout,
     validate: bool,
+    wrapped: bool,
     staged: u32,
     accepted_ranges: usize,
     discarded: u32,
@@ -46,6 +47,9 @@ impl PageSink for &mut CheckedRanges<'_> {
     }
     fn validates_fixed_table_sample_ranges(&self) -> bool {
         self.validate
+    }
+    fn validates_wrapped_cells(&self) -> bool {
+        self.wrapped
     }
     fn stage_table_page(&mut self, page: StreamPage<'_>) -> std::io::Result<bool> {
         assert_eq!(page.index(), self.staged);
@@ -142,6 +146,24 @@ fn exercise_text(
     validate: bool,
     ordinary: &str,
 ) -> (Vec<usize>, usize, u32) {
+    exercise_with_wrapping(
+        page_height,
+        exceptional,
+        late_text,
+        validate,
+        ordinary,
+        false,
+    )
+}
+
+fn exercise_with_wrapping(
+    page_height: usize,
+    exceptional: bool,
+    late_text: Option<&str>,
+    validate: bool,
+    ordinary: &str,
+    wrapped: bool,
+) -> (Vec<usize>, usize, u32) {
     let rows: String = (0..1400)
         .map(|i| {
             let text = if exceptional && i == 600 {
@@ -162,6 +184,7 @@ fn exercise_text(
     let mut sink = CheckedRanges {
         batch: &batch,
         validate,
+        wrapped,
         staged: 0,
         accepted_ranges: 0,
         discarded: 0,
@@ -205,6 +228,7 @@ fn a_short_wrapping_replacement_declines_and_replays_all_fixed_pages() {
 #[test]
 fn fixed_ranges_require_opt_in_and_an_interior_sample_page() {
     assert!(!Shared::default().validates_fixed_table_sample_ranges());
+    assert!(!Shared::default().validates_wrapped_cells());
     for (height, exceptional, validate) in
         [(300, true, false), (300, false, false), (12000, true, true)]
     {
@@ -268,4 +292,13 @@ fn measured_narrow_letters_keep_a_different_value_in_the_same_range() {
         exercise_text(300, false, Some("iiiiiiiiiiil"), true, "iiiiiiiiiiii"),
         (vec![144], 1, 0)
     );
+}
+
+#[test]
+fn a_short_row_in_a_wrapped_column_reuses_both_neighboring_ranges() {
+    let (samples, accepted, discarded) =
+        exercise_with_wrapping(300, false, Some("ok"), true, "long word long", true);
+    assert_eq!(samples, [144, 144]);
+    assert_eq!(accepted, 2);
+    assert_eq!(discarded, 0);
 }
