@@ -68,8 +68,8 @@ pub struct RaikiriTreeSink {
     /// Buffer of nonfatal parse errors reported by html5ever. Move these to
     /// UncascadedDocument.warnings on `finish()`.
     warnings: RefCell<Vec<RenderWarning>>,
-    /// The parse error entries in `warnings`, kept so that a parse error does
-    /// not recount the vector.
+    /// How many parse error entries `parse_error` pushed to `warnings`, kept
+    /// so that a parse error does not recount the vector.
     parse_errors: Cell<usize>,
     /// Document-wide quirks mode, intended for use by the cascade.
     quirks_mode: Cell<QuirksMode>,
