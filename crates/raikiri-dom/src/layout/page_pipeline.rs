@@ -25136,6 +25136,7 @@ fn is_flex_or_grid_item(document: &super::context::LayoutSession<'_>, node_id: u
             document.nodes[container]
                 .formatting_context
                 .is_flex_or_grid()
+                && !super::page::in_details_content(document, container, node_id)
         })
 }
 

@@ -2064,7 +2064,7 @@ fn relative_offset_of(
 /// positioned or establishes the containing block of fixed boxes, for a fixed
 /// box the latter only. Only a non-atomic inline element can be one there, as
 /// an atomic inline lays its own children out.
-fn positioned_inline_ancestor(
+pub(crate) fn positioned_inline_ancestor(
     tree: &Document,
     idx: usize,
     owner: usize,

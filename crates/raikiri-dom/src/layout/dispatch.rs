@@ -723,6 +723,10 @@ impl<'a> TaffyChildIter<'a> {
             wraps_text_runs: node.display().is_flex_or_grid_container(),
             current: if hidden {
                 [].iter()
+            } else if let Some(items) = doc.table_objects.details_items(parent) {
+                // A flex or grid `details` has its summary and the block
+                // around the rest of its contents as its items.
+                items.iter()
             } else {
                 node.layout_children().iter()
             },
@@ -1166,6 +1170,15 @@ impl LayoutSession<'_> {
         }
         if let Some(height) = self.table_cell_replaced_height_basis(idx) {
             inputs.parent_size.height = Some(height);
+        }
+        if self.is_details_content(idx) && self.nodes[idx].layout.location != Point::ZERO {
+            // Its layout stores the boxes it holds against its own origin:
+            // they follow it again once its parent places it. The write
+            // drops the final layout of the parent from its cache when this
+            // is a measure.
+            let mut layout = self.nodes[idx].layout;
+            layout.location = Point::ZERO;
+            self.store_layout(idx, &layout);
         }
         inputs = super::quirks_fill::with_filled_parent(self, idx, inputs);
         if let Some(parent) = self.nodes[idx].parent

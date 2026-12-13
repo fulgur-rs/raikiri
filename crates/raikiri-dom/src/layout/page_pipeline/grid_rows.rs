@@ -97,6 +97,9 @@ fn first_row_below(
         || has_mandatory_break_inside(document, cascade, grid)
         || plain_ancestors && !plain_block_ancestors(document, cascade, body_id, grid)
         || !readable_subtree(document, cascade, grid)
+        // The block around the contents of a `details` is a layout-only
+        // item, with no style of its own to read.
+        || document.details_content(grid).is_some()
     {
         return None;
     }

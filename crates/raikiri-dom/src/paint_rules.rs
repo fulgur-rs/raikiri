@@ -2324,6 +2324,37 @@ pub fn sort_document_paint_children(
         .sort_by_key(|&child| document_paint_child_key(document, child, parent_display, cascade));
 }
 
+/// [`sort_document_paint_children`] for the children of `parent` when it is
+/// a flex or grid `details`, whose children other than its first summary and
+/// its `::before` and `::after` are laid out by one block item. They paint
+/// together at the place of that item, as the children of a block: their
+/// own `order` and the `z-index` of a static box do not apply, and floats
+/// paint after the in-flow boxes. Returns
+/// `false`, leaving `children` as they are, for any other `parent`.
+pub fn sort_details_paint_children(
+    document: &Document,
+    parent: usize,
+    children: &mut [usize],
+    cascade: &CascadeResult,
+) -> bool {
+    if document.details_content(parent).is_none() {
+        return false;
+    }
+    let display = document.nodes[parent].display();
+    children.sort_by_key(|&child| {
+        if !document.paints_in_details_content(parent, child) {
+            let (stack, _, order) = document_paint_child_key(document, child, display, cascade);
+            return (stack, order, 0);
+        }
+        // In-flow boxes and floats paint with the block, at its place
+        // among the items, and floats after the in-flow boxes of the block.
+        let (stack, float, _) =
+            document_paint_child_key(document, child, DisplayValue::Block, cascade);
+        (stack, 0, float)
+    });
+    true
+}
+
 /// The key [`sort_paint_children`] sorts a child by: its stacking bucket and
 /// z-index, then floats after other boxes of the same level, then the flex or
 /// grid `order`, or for a table's child, header and footer groups after the

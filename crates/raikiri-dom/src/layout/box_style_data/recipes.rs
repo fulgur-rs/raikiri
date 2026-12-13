@@ -19,6 +19,11 @@ pub(crate) enum RecipeKind {
     AnonymousCell {
         owner: usize,
     },
+    /// The block around the contents of `owner`, a flex or grid `details`,
+    /// other than its summary.
+    DetailsContent {
+        owner: usize,
+    },
     /// The flex or grid item of the `::before` or `::after` of `owner`.
     GeneratedItem {
         owner: usize,
@@ -161,6 +166,17 @@ pub(crate) fn anonymous_cell(facts: TableFacts) -> Recipe {
     table(
         RecipeKind::AnonymousCell { owner: facts.owner },
         DisplayValue::TableCell,
+        facts,
+    )
+}
+
+/// The block around the contents of `facts.owner`, a flex or grid
+/// `details`, other than its summary: a block with initial values but for
+/// the inherited table properties every anonymous box of `owner` copies.
+pub(crate) fn details_content(facts: TableFacts) -> Recipe {
+    table(
+        RecipeKind::DetailsContent { owner: facts.owner },
+        DisplayValue::Block,
         facts,
     )
 }
@@ -517,21 +533,23 @@ pub(crate) fn refresh(
                 Some(facts),
             )
         }
-        RecipeKind::AnonymousCell { owner } => {
+        RecipeKind::AnonymousCell { owner } | RecipeKind::DetailsContent { owner } => {
             let BoxKey::AnonymousCell(slot) = key else {
                 panic!("anonymous cell identity")
             };
-            let owner = document
-                .table_objects
-                .cells
-                .get(slot)
-                .map_or(owner, |cell| cell.owner);
+            let cell = document.table_objects.cells.get(slot);
+            let owner = cell.map_or(owner, |cell| cell.owner);
+            let details_content = cell.map_or(
+                matches!(old_kind, RecipeKind::DetailsContent { .. }),
+                |cell| cell.details_content,
+            );
             let facts = TableFacts::from_owner(document, cascade, index, owner);
-            (
-                RecipeKind::AnonymousCell { owner },
-                facts.box_facts,
-                Some(facts),
-            )
+            let kind = if details_content {
+                RecipeKind::DetailsContent { owner }
+            } else {
+                RecipeKind::AnonymousCell { owner }
+            };
+            (kind, facts.box_facts, Some(facts))
         }
         RecipeKind::GeneratedItem { owner, pseudo } => {
             let facts = TableFacts::from_owner(document, cascade, index, owner);
@@ -626,6 +644,7 @@ pub(crate) fn refresh(
         }
         RecipeKind::AnonymousTable { .. } => anonymous_table(table_facts.unwrap()),
         RecipeKind::AnonymousCell { .. } => anonymous_cell(table_facts.unwrap()),
+        RecipeKind::DetailsContent { .. } => details_content(table_facts.unwrap()),
         RecipeKind::GeneratedItem { pseudo, .. } => {
             let (facts, cv, container) = item_values.unwrap();
             generated_item(facts, pseudo, cv, container)
