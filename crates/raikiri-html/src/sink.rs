@@ -324,9 +324,10 @@ impl RaikiriTreeSink {
         if !self.try_allocate_dom_node() {
             // One tree-builder token can reconstruct several formatting
             // elements. Keep their identities and names distinct until the
-            // driver suspends (fragments) or stops passing input on
-            // (documents, at most a kilobyte later), without allocating any
-            // DOM arena nodes.
+            // driver suspends (HTML fragments), stops passing input on (HTML
+            // documents, at most a kilobyte later) or reaches the end of the
+            // current piece of input (XHTML, where each start tag creates one
+            // element), without allocating any DOM arena nodes.
             let handle = self.overflow_element_handle.get();
             self.overflow_element_handle.set(handle.saturating_sub(1));
             self.qual_names.borrow_mut().insert(handle, name);
