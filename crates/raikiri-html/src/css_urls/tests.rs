@@ -2,7 +2,9 @@ use super::*;
 
 fn resolve(source: &str) -> String {
     let base = Url::parse("https://example.test/css/print.css").unwrap();
-    absolutize_urls(source, &base).into_owned()
+    absolutize_urls(source, &base, &mut { usize::MAX })
+        .text
+        .into_owned()
 }
 
 #[test]
@@ -57,7 +59,10 @@ fn namespace_blocks_and_unjoinable_bases_are_left_alone() {
     assert_eq!(resolve(source), source);
     let data = Url::parse("data:text/css,a{}").unwrap();
     let source = "a { background: url(a.png) }";
-    assert_eq!(absolutize_urls(source, &data), source);
+    assert_eq!(
+        absolutize_urls(source, &data, &mut { usize::MAX }).text,
+        source
+    );
 }
 
 #[test]
@@ -101,4 +106,38 @@ fn url_modifiers_follow_the_url_grammar() {
     ] {
         assert_eq!(resolve(source), source);
     }
+}
+
+#[test]
+fn urls_past_the_allowance_are_emptied() {
+    let base = Url::parse("https://example.test/css/print.css").unwrap();
+    let source = "a { background: url(a) } b { background: image-set(\"b\" 1x, url(#c) 2x) } \
+                  c { mask: src(\"c\" m) url(https://cdn.test/c) }";
+    let first_growth = r#"url("https://example.test/css/a")"#.len() - "url(a)".len();
+    let emptied = "b { background: image-set(\"\" 1x, url(#c) 2x) } \
+                   c { mask: src(\"\" m) url(https://cdn.test/c) }";
+
+    let mut allowance = first_growth + 1;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    // The overflow is the first URL's growth plus the second's.
+    let second_growth = r#""https://example.test/css/b""#.len() - r#""b""#.len();
+    assert_eq!(result.overflow, Some(first_growth + second_growth));
+    assert_eq!(allowance, 0);
+    assert_eq!(
+        result.text,
+        format!("a {{ background: url(\"https://example.test/css/a\") }} {emptied}")
+    );
+
+    // Nothing fits: every relative URL is emptied.
+    let mut allowance = first_growth - 1;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    assert_eq!(result.overflow, Some(first_growth));
+    assert_eq!(result.text, format!("a {{ background: url() }} {emptied}"));
+
+    // Enough for every URL: the growth is charged and nothing is emptied.
+    let mut allowance = 1024;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    assert_eq!(result.overflow, None);
+    assert_eq!(1024 - allowance, result.text.len() - source.len());
+    assert!(!result.text.contains("\"\""));
 }

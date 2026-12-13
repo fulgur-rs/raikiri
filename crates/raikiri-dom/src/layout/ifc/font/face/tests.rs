@@ -224,6 +224,28 @@ fn a_local_source_matches_the_postscript_name() {
     assert_eq!(report.aliased.len(), 1);
 }
 
+#[test]
+fn empty_and_fragment_url_sources_are_not_loaded() {
+    struct Recording(std::sync::Mutex<Vec<String>>);
+    impl FontFaceLoader for Recording {
+        fn load(&self, url: &str) -> Option<Vec<u8>> {
+            self.0.lock().unwrap().push(url.to_owned());
+            (url == "a.ttf").then(|| AHEM.to_vec())
+        }
+    }
+
+    let shared = shared_with_ahem();
+    let doc = document_layer(&shared, &Limits::default());
+    let loader = Recording(std::sync::Mutex::new(Vec::new()));
+    let report = register_font_faces(
+        &doc,
+        &registry(r#"@font-face { font-family: F; src: url(""), url(" #f"), url(a.ttf); }"#),
+        &loader,
+    );
+    assert_eq!(report.applied, vec!["F"]);
+    assert_eq!(*loader.0.lock().unwrap(), ["a.ttf"]);
+}
+
 /// Serves `bytes` for every source and counts the loads.
 struct CountingLoader {
     bytes: Vec<u8>,

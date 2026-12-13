@@ -3176,6 +3176,39 @@ fn a_render_waiting_on_a_fetch_its_own_budget_refused_reports_the_refusal() {
 }
 
 #[test]
+fn empty_and_fragment_marker_urls_request_nothing() {
+    let provider = SvgNetworkProvider::default();
+    let resources = RenderResources::new().network_provider(&provider);
+    let html = br#"<!doctype html><style>li { list-style-position:inside }</style>
+        <li style="list-style-image:url()"></li>
+        <li style="list-style-image:url('#m')"></li>
+        <li style="list-style-image:url(marker.svg)"></li>"#;
+    let options = ParseOptions {
+        extra_stylesheets: &[],
+        network: None,
+        base_url: None,
+    };
+    let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
+    let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
+    let base = Url::parse("https://images.test/page.html").unwrap();
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    resources.preload_list_marker_images(
+        &cascade,
+        Some(&base),
+        &warnings,
+        &mut Default::default(),
+        None,
+    );
+    assert_eq!(
+        *provider.requests.lock().unwrap(),
+        [(
+            Url::parse("https://images.test/marker.svg").unwrap(),
+            ResourceKind::Image
+        )]
+    );
+}
+
+#[test]
 fn only_failures_that_repeat_are_kept_for_later_layouts() {
     let url = Url::parse("https://page.example/a.png").unwrap();
     let warning = |kind| RenderWarning::new(kind, String::new());

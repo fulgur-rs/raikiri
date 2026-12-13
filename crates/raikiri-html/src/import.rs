@@ -41,6 +41,12 @@ const MAX_IMPORT_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// Refuse unreasonably large provider-controlled URL tokens before parsing or
 /// handing them to a network implementation.
 const MAX_IMPORT_URL_LENGTH: usize = 8 * 1024;
+/// Bound the bytes that resolving relative `url()` values may add to the
+/// stylesheets of one parse operation. Each resolved URL can be as long as
+/// its base, so without a shared bound the few bytes of each `url(a)` would
+/// grow a sheet under a long base by thousands of times.
+/// Once the bound is reached the remaining URLs keep their relative text.
+const MAX_URL_RESOLUTION_GROWTH_BYTES: usize = MAX_IMPORT_EXPANSION_BYTES;
 /// Deepest block nesting accepted in an `@import` media list. Validation
 /// recurses once per block, so the bound keeps stack use fixed.
 const MAX_MEDIA_NESTING: usize = 32;
@@ -61,6 +67,68 @@ pub(crate) struct ImportBudget {
     response_bytes: usize,
     /// Total bytes introduced by successful imports for one parse operation.
     expansion_bytes: usize,
+    /// Total bytes added by resolving relative `url()` values.
+    url_growth_bytes: usize,
+    /// Index in the warnings of the one warning recorded when the `url()`
+    /// growth budget ran out.
+    url_growth_warning: Option<usize>,
+}
+
+impl ImportBudget {
+    /// `source` with its relative `url()` values resolved against `base_url`,
+    /// charging the growth to this budget. Once the budget is spent the
+    /// remaining relative URLs are emptied, and the first time that happens
+    /// a warning is recorded in `warnings`.
+    fn with_absolute_urls(
+        &mut self,
+        source: &str,
+        base_url: Option<&Url>,
+        warnings: &mut Vec<RenderWarning>,
+    ) -> String {
+        let Some(base) = base_url else {
+            return source.to_owned();
+        };
+        let charged = self.url_growth_bytes;
+        let mut allowance = MAX_URL_RESOLUTION_GROWTH_BYTES - charged;
+        let absolutized = crate::css_urls::absolutize_urls(source, base, &mut allowance);
+        self.url_growth_bytes = MAX_URL_RESOLUTION_GROWTH_BYTES - allowance;
+        if let Some(overflow) = absolutized.overflow
+            && self.url_growth_warning.is_none()
+        {
+            self.url_growth_warning = Some(warnings.len());
+            warnings.push(RenderWarning::new(
+                WarningKind::ResourceLimitExceeded {
+                    kind: ResourceKind::Other,
+                    limit: MAX_URL_RESOLUTION_GROWTH_BYTES as u64,
+                    actual: charged.saturating_add(overflow) as u64,
+                },
+                "stylesheet url() resolution exceeded its byte budget; \
+                 later relative URLs are dropped"
+                    .to_owned(),
+            ));
+        }
+        absolutized.text.into_owned()
+    }
+
+    /// The `url()` growth state, to restore with [`Self::restore_url_growth`]
+    /// when the text it was charged for is discarded.
+    fn url_growth(&self) -> (usize, Option<usize>) {
+        (self.url_growth_bytes, self.url_growth_warning)
+    }
+
+    fn restore_url_growth(
+        &mut self,
+        (bytes, warning): (usize, Option<usize>),
+        warnings: &mut Vec<RenderWarning>,
+    ) {
+        if warning.is_none()
+            && let Some(index) = self.url_growth_warning
+        {
+            warnings.remove(index);
+        }
+        self.url_growth_bytes = bytes;
+        self.url_growth_warning = warning;
+    }
 }
 
 struct ImportExpander<'a> {
@@ -114,14 +182,14 @@ pub(crate) fn expand_stylesheet_imports_with_budget(
     budget: &mut ImportBudget,
 ) -> Vec<StylesheetPart> {
     let Some(network) = network else {
-        return unexpanded_parts(source, base_url);
+        return unexpanded_parts(source, base_url, budget, warnings);
     };
 
     let normalized_base = normalize_base_url(base_url);
     let normalized_root = normalize_base_url(root_url);
     let max_depth = network.max_import_depth().unwrap_or(MAX_IMPORT_DEPTH);
     if root_url.is_some() && normalized_root.is_none() {
-        return unexpanded_parts(source, None);
+        return unexpanded_parts(source, None, budget, warnings);
     }
     let mut expander = ImportExpander {
         network,
@@ -175,29 +243,27 @@ pub fn expand_live_stylesheet_imports(
 
 /// One part holding `source`, with relative `url()` values resolved against
 /// the stylesheet's `base_url` when it is known.
-fn unexpanded_parts(source: &str, base_url: Option<&Url>) -> Vec<StylesheetPart> {
+fn unexpanded_parts(
+    source: &str,
+    base_url: Option<&Url>,
+    budget: &mut ImportBudget,
+    warnings: &mut Vec<RenderWarning>,
+) -> Vec<StylesheetPart> {
     vec![StylesheetPart {
-        source: with_absolute_urls(source, base_url),
+        source: budget.with_absolute_urls(source, base_url, warnings),
         media: Vec::new(),
     }]
-}
-
-fn with_absolute_urls(source: &str, base_url: Option<&Url>) -> String {
-    match base_url {
-        Some(base) => crate::css_urls::absolutize_urls(source, base).into_owned(),
-        None => source.to_owned(),
-    }
 }
 
 impl ImportExpander<'_> {
     fn expand(&mut self, source: &str, base_url: Option<&Url>, depth: u32) -> Vec<StylesheetPart> {
         if depth >= self.max_depth {
-            return unexpanded_parts(source, base_url);
+            return unexpanded_parts(source, base_url, self.budget, self.warnings);
         }
 
         let imports = scan_leading_imports(source);
         if imports.is_empty() {
-            return unexpanded_parts(source, base_url);
+            return unexpanded_parts(source, base_url, self.budget, self.warnings);
         }
 
         let mut expanded = Vec::new();
@@ -208,7 +274,11 @@ impl ImportExpander<'_> {
             if let Some(mut child) = self.resolve_import(&import, base_url, depth) {
                 if !pending.is_empty() {
                     expanded.push(StylesheetPart {
-                        source: with_absolute_urls(&std::mem::take(&mut pending), base_url),
+                        source: self.budget.with_absolute_urls(
+                            &std::mem::take(&mut pending),
+                            base_url,
+                            self.warnings,
+                        ),
                         media: Vec::new(),
                     });
                 }
@@ -221,7 +291,9 @@ impl ImportExpander<'_> {
         pending.push_str(&source[cursor..]);
         if !pending.is_empty() {
             expanded.push(StylesheetPart {
-                source: with_absolute_urls(&pending, base_url),
+                source: self
+                    .budget
+                    .with_absolute_urls(&pending, base_url, self.warnings),
                 media: Vec::new(),
             });
         }
@@ -268,8 +340,15 @@ impl ImportExpander<'_> {
     ) -> Option<Vec<StylesheetPart>> {
         let requested_url = self.requested_import_url(import, base_url)?;
         let (fetched_url, css) = self.fetch_import(&requested_url)?;
+        let url_growth = self.budget.url_growth();
         let child = self.expand_within_chain(requested_url, fetched_url, &css, depth);
-        self.charge_expansion(import, child)
+        let charged = self.charge_expansion(import, child);
+        if charged.is_none() {
+            // The child's text is discarded, so give back the `url()` growth
+            // charged for it.
+            self.budget.restore_url_growth(url_growth, self.warnings);
+        }
+        charged
     }
 
     /// The URL `import` asks for, or `None` when it must stay an opaque

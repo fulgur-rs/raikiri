@@ -18,23 +18,106 @@ use url::Url;
 /// the same way. Absolute URLs, fragment-only references (`url(#id)`, which
 /// name an element of the document) and empty URLs are left as written, as
 /// is the `@namespace` prelude, whose URL is a name rather than a resource.
-pub(crate) fn absolutize_urls<'s>(source: &'s str, base: &Url) -> Cow<'s, str> {
+///
+/// Resolving can make a URL as long as `base`, so a short relative URL grows
+/// by up to the length of the base. `allowance` is the number of bytes the
+/// rewritten text may grow by; each rewrite is charged against it before the
+/// URL is copied into the output. When a URL does not fit, the allowance is
+/// spent, [`Absolutized::overflow`] is set, and that URL and every relative
+/// URL after it are emptied: left relative they would later resolve against
+/// the document rather than this stylesheet, and could load another resource.
+pub(crate) fn absolutize_urls<'s>(
+    source: &'s str,
+    base: &Url,
+    allowance: &mut usize,
+) -> Absolutized<'s> {
     let mut input = ParserInput::new(source);
     let mut parser = Parser::new(&mut input);
-    let mut edits = Vec::new();
-    collect(&mut parser, base, &mut edits, false);
-    if edits.is_empty() {
-        return Cow::Borrowed(source);
+    let mut edits = Edits {
+        base,
+        list: Vec::new(),
+        allowance,
+        spent: 0,
+        overflow: None,
+    };
+    collect(&mut parser, &mut edits, false);
+    let overflow = edits.overflow;
+    if edits.list.is_empty() {
+        return Absolutized {
+            text: Cow::Borrowed(source),
+            overflow,
+        };
     }
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0;
-    for (start, end, replacement) in edits {
+    for (start, end, replacement) in edits.list {
         out.push_str(&source[cursor..start]);
         out.push_str(&replacement);
         cursor = end;
     }
     out.push_str(&source[cursor..]);
-    Cow::Owned(out)
+    Absolutized {
+        text: Cow::Owned(out),
+        overflow,
+    }
+}
+
+/// The result of [`absolutize_urls`].
+pub(crate) struct Absolutized<'s> {
+    /// The stylesheet text with its relative URLs resolved or emptied.
+    pub(crate) text: Cow<'s, str>,
+    /// When a URL did not fit the allowance, the growth this call would have
+    /// reached with it: the growth charged before it plus its own.
+    pub(crate) overflow: Option<usize>,
+}
+
+/// The rewrites collected for one stylesheet and the growth they may add.
+struct Edits<'a> {
+    base: &'a Url,
+    /// Byte range of the source and its replacement, in source order.
+    list: Vec<(usize, usize, String)>,
+    allowance: &'a mut usize,
+    /// Growth charged by this call.
+    spent: usize,
+    /// Set once a rewrite did not fit `allowance`; see
+    /// [`Absolutized::overflow`].
+    overflow: Option<usize>,
+}
+
+impl Edits<'_> {
+    /// Rewrite the relative URL `value` at `start..end`: `wrap` turns its
+    /// absolute form, serialized as a CSS string, into the replacement, and
+    /// `empty` replaces it once the allowance is spent.
+    fn rewrite(
+        &mut self,
+        start: usize,
+        end: usize,
+        value: &str,
+        wrap: impl FnOnce(String) -> String,
+        empty: &str,
+    ) {
+        // The URL parser strips leading and trailing C0 controls and spaces.
+        let value = value.trim_matches(|c: char| c <= ' ');
+        if value.is_empty() || value.starts_with('#') || Url::parse(value).is_ok() {
+            return;
+        }
+        if self.overflow.is_none() {
+            let Some(string) = absolute_string(value, self.base) else {
+                return;
+            };
+            let replacement = wrap(string);
+            let growth = replacement.len().saturating_sub(end - start);
+            if growth <= *self.allowance {
+                *self.allowance -= growth;
+                self.spent += growth;
+                self.list.push((start, end, replacement));
+                return;
+            }
+            self.overflow = Some(self.spent.saturating_add(growth));
+            *self.allowance = 0;
+        }
+        self.list.push((start, end, empty.to_owned()));
+    }
 }
 
 /// Collect the edits for the URLs in `parser`.
@@ -42,12 +125,7 @@ pub(crate) fn absolutize_urls<'s>(source: &'s str, base: &Url) -> Cow<'s, str> {
 /// `in_image_set` is true directly inside `image-set()` or
 /// `-webkit-image-set()`, whose bare `<string>` arguments are URLs
 /// (CSS Images 4 §2.2).
-fn collect(
-    parser: &mut Parser<'_, '_>,
-    base: &Url,
-    edits: &mut Vec<(usize, usize, String)>,
-    in_image_set: bool,
-) {
+fn collect(parser: &mut Parser<'_, '_>, edits: &mut Edits<'_>, in_image_set: bool) {
     let mut in_namespace = false;
     loop {
         let start = parser.position().byte_index();
@@ -59,17 +137,17 @@ fn collect(
             Token::Semicolon | Token::CurlyBracketBlock if in_namespace => {
                 in_namespace = false;
                 if matches!(token, Token::CurlyBracketBlock) {
-                    nested(parser, base, edits, false);
+                    nested(parser, edits, false);
                 }
             }
             _ if in_namespace => skip_block(parser, &token),
             Token::UnquotedUrl(value) => {
                 let end = parser.position().byte_index();
-                push_url(edits, start, end, &value, base);
+                push_url(edits, start, end, &value);
             }
             Token::QuotedString(value) if in_image_set => {
                 let end = parser.position().byte_index();
-                push_string(edits, start, end, &value, base);
+                push_string(edits, start, end, &value);
             }
             Token::Function(name)
                 if name.eq_ignore_ascii_case("url") || name.eq_ignore_ascii_case("src") =>
@@ -79,20 +157,20 @@ fn collect(
                 };
                 if name.eq_ignore_ascii_case("url") && !argument.has_modifiers {
                     let end = parser.position().byte_index();
-                    push_url(edits, start, end, &argument.value, base);
+                    push_url(edits, start, end, &argument.value);
                 } else {
                     // Rewrite only the string so the function name and any
                     // `<url-modifier>`s stay as written.
-                    push_string(edits, argument.start, argument.end, &argument.value, base);
+                    push_string(edits, argument.start, argument.end, &argument.value);
                 }
             }
             Token::Function(name) => {
                 let image_set = name.eq_ignore_ascii_case("image-set")
                     || name.eq_ignore_ascii_case("-webkit-image-set");
-                nested(parser, base, edits, image_set);
+                nested(parser, edits, image_set);
             }
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
-                nested(parser, base, edits, false)
+                nested(parser, edits, false)
             }
             _ => {}
         }
@@ -139,14 +217,9 @@ fn url_argument<'i>(input: &mut Parser<'i, '_>) -> Result<UrlArgument, ParseErro
     })
 }
 
-fn nested(
-    parser: &mut Parser<'_, '_>,
-    base: &Url,
-    edits: &mut Vec<(usize, usize, String)>,
-    in_image_set: bool,
-) {
+fn nested(parser: &mut Parser<'_, '_>, edits: &mut Edits<'_>, in_image_set: bool) {
     let _ = parser.parse_nested_block(|input| {
-        collect(input, base, edits, in_image_set);
+        collect(input, edits, in_image_set);
         Ok::<_, ParseError<'_, ()>>(())
     });
 }
@@ -168,39 +241,24 @@ fn skip_block(parser: &mut Parser<'_, '_>, token: &Token<'_>) {
 }
 
 /// Replace `start..end` with `url("<absolute>")`.
-fn push_url(
-    edits: &mut Vec<(usize, usize, String)>,
-    start: usize,
-    end: usize,
-    value: &str,
-    base: &Url,
-) {
-    if let Some(string) = absolute_string(value, base) {
-        edits.push((start, end, format!("url({string})")));
-    }
+fn push_url(edits: &mut Edits<'_>, start: usize, end: usize, value: &str) {
+    edits.rewrite(
+        start,
+        end,
+        value,
+        |string| format!("url({string})"),
+        "url()",
+    );
 }
 
 /// Replace the string token at `start..end` with `"<absolute>"`.
-fn push_string(
-    edits: &mut Vec<(usize, usize, String)>,
-    start: usize,
-    end: usize,
-    value: &str,
-    base: &Url,
-) {
-    if let Some(string) = absolute_string(value, base) {
-        edits.push((start, end, string));
-    }
+fn push_string(edits: &mut Edits<'_>, start: usize, end: usize, value: &str) {
+    edits.rewrite(start, end, value, |string| string, "\"\"");
 }
 
-/// `value` resolved against `base` and serialized as a CSS string, or
-/// `None` when it is kept as written.
+/// `value`, a relative URL, resolved against `base` and serialized as a CSS
+/// string, or `None` when it does not resolve and is kept as written.
 fn absolute_string(value: &str, base: &Url) -> Option<String> {
-    // The URL parser strips leading and trailing C0 controls and spaces.
-    let value = value.trim_matches(|c: char| c <= ' ');
-    if value.is_empty() || value.starts_with('#') || Url::parse(value).is_ok() {
-        return None;
-    }
     let absolute = base.join(value).ok()?;
     let mut string = String::new();
     cssparser::serialize_string(absolute.as_str(), &mut string).ok()?;
