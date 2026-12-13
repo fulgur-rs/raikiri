@@ -526,7 +526,11 @@ fn fetch_link_stylesheet(
         links.outcomes.insert(url.clone(), outcome);
     }
     let parts = links.outcomes.get(&url)?.as_ref()?;
-    let bytes = parts.iter().map(|part| part.source.len()).sum::<usize>();
+    // Each link keeps its own copy of the parts, media lists included.
+    let bytes = parts
+        .iter()
+        .map(|part| part.source.len() + part.media.iter().map(String::len).sum::<usize>())
+        .sum::<usize>();
     let kept = links.kept_bytes.saturating_add(bytes);
     if kept > MAX_LINK_STYLESHEET_BYTES {
         links.refuse(doc, node_id, true, MAX_LINK_STYLESHEET_BYTES, kept);

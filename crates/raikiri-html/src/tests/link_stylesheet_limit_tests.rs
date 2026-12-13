@@ -37,6 +37,21 @@ impl NetworkProvider for SizedSheets {
         if request.url.path().starts_with("/missing") {
             return Err(NetworkError::Other("not found".to_owned()));
         }
+        if request.url.path() == "/media.css" {
+            // A tiny import guarded by a media list of `size` bytes.
+            let media = format!("screen{}", ", print".repeat(self.size / 7));
+            let css = format!("@import \"tiny.css\" {media};");
+            return Ok(FetchOutcome::Body(
+                FetchedResource::new(bytes::Bytes::from(css), request.url)
+                    .content_type(Some("text/css".to_owned())),
+            ));
+        }
+        if request.url.path() == "/tiny.css" {
+            return Ok(FetchOutcome::Body(
+                FetchedResource::new(bytes::Bytes::from("p{}"), request.url)
+                    .content_type(Some("text/css".to_owned())),
+            ));
+        }
         let mut css = String::from("p{color:red}");
         css.push_str(&" ".repeat(self.size.saturating_sub(css.len())));
         Ok(FetchOutcome::Body(
@@ -138,5 +153,19 @@ fn a_document_keeps_a_bounded_amount_of_linked_stylesheet_text() {
     let doc = parse_links(&provider, &links);
     assert_eq!(provider.requests().len(), 3);
     assert_eq!(doc.stylesheet_sources.len(), 2);
+    assert_eq!(limit_warnings(&doc), 1);
+}
+
+#[test]
+fn the_media_lists_of_imports_count_toward_the_kept_text() {
+    let provider = SizedSheets::new(MAX_LINK_STYLESHEET_BYTES / 4);
+    let links: String = (0..10).map(|_| link("media.css")).collect();
+    let doc = parse_links(&provider, &links);
+    assert_eq!(provider.requests().len(), 2, "the sheet and its import");
+    assert!(
+        doc.stylesheet_sources.len() < 4,
+        "{}",
+        doc.stylesheet_sources.len()
+    );
     assert_eq!(limit_warnings(&doc), 1);
 }
