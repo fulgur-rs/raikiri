@@ -1,6 +1,17 @@
 use super::{Edit, attribute_bytes, escaped_len, like_browsers, set_attribute};
 use crate::{SvgDocument, SvgRootStyle, SvgViewport};
 use std::borrow::Cow;
+use std::cell::Cell;
+
+thread_local! {
+    /// The bytes of declaration values parsed on this thread.
+    static PARSED_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Count `bytes` of a declaration value as parsed.
+pub(super) fn record_parsed_bytes(bytes: usize) {
+    PARSED_BYTES.with(|parsed| parsed.set(parsed.get() + bytes));
+}
 
 /// The attribute that turns a filter off, which a shape without a `style`
 /// attribute is given.
@@ -875,6 +886,28 @@ fn reading_a_long_value_is_charged_to_each_shape_that_it_applies_to() {
     let written = out.matches(" width=\"10px\"").count();
     assert!(0 < written && written < 60, "{written}");
     assert!(out.ends_with(&format!("{}</svg>", "<rect/>".repeat(60 - written))));
+}
+
+#[test]
+fn a_value_repeated_past_the_budget_is_not_parsed() {
+    // A selector list repeats the rule's declarations once per selector, so
+    // one shape reads the value once for each of them.
+    let data = format!("M0 0{}", " L1 1".repeat(200_000));
+    let rule = |selectors: usize| {
+        let selectors = vec!["path"; selectors].join(",");
+        plain(&format!(
+            "<style>{selectors}{{d:path('{data}')}}</style><path/>"
+        ))
+    };
+    // Read once, the value fits and is written.
+    PARSED_BYTES.with(|parsed| parsed.set(0));
+    assert!(like_browsers(&rule(1)).contains(" d=\""));
+    assert!(PARSED_BYTES.with(Cell::get) >= data.len());
+    // Read past the budget, it is not parsed at all.
+    let source = rule(crate::MAX_SELECTOR_FREEZE_BYTES / data.len() + 2);
+    PARSED_BYTES.with(|parsed| parsed.set(0));
+    assert_eq!(like_browsers(&source), source);
+    assert_eq!(PARSED_BYTES.with(Cell::get), 0);
 }
 
 #[test]

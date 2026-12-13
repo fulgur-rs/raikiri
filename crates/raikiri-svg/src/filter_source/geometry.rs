@@ -210,6 +210,8 @@ pub(super) fn cascade<'a>(
 
 /// How the `value` of a declaration of `property` reads.
 fn parse(property: &str, value: &str) -> Parsed {
+    #[cfg(test)]
+    super::tests::record_parsed_bytes(value.len());
     let value = value.trim();
     // Every property here is reset by `initial`, and so is it by `unset`,
     // because none of them is inherited.
