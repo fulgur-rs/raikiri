@@ -12,6 +12,7 @@ repository.workspace = true
 
 [dependencies]
 cssparser = { workspace = true }
+data-url = { workspace = true }
 simplecss = { workspace = true }
 raikiri-traits = { workspace = true }
 resvg = { workspace = true }
