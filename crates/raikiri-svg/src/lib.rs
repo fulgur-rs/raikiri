@@ -1314,6 +1314,16 @@ fn parse_tree_with(
     font_resolver: usvg::FontResolver<'_>,
     image_href_resolver: usvg::ImageHrefResolver<'_>,
 ) -> Result<usvg::Tree, SvgError> {
+    // The parser matches selectors against the source it reads, which has
+    // no `tref` references (see `without_tref_links`). A selector that reads
+    // one is matched first against the source as written.
+    let frozen;
+    let source = if matches!(without_tref_links(source)?, Cow::Owned(_)) {
+        frozen = freeze_svg_stylesheet_selectors(source, &mut SelectorFreezeBudget::new())?.0;
+        frozen.as_str()
+    } else {
+        source
+    };
     let geometry_source = filter_source::like_browsers(source);
     let backend_source = css::backend_source(&geometry_source)?;
     let linked_source = without_tref_links(&backend_source)?;
