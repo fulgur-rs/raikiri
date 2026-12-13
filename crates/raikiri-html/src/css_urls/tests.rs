@@ -141,3 +141,29 @@ fn urls_past_the_allowance_are_emptied() {
     assert_eq!(1024 - allowance, result.text.len() - source.len());
     assert!(!result.text.contains("\"\""));
 }
+
+#[test]
+fn deeply_nested_blocks_are_skipped_without_recursion() {
+    // Within the bound, URLs at every depth resolve.
+    let source = format!(
+        "{}url(a){}",
+        "(".repeat(MAX_URL_BLOCK_DEPTH),
+        ")".repeat(MAX_URL_BLOCK_DEPTH)
+    );
+    assert!(resolve(&source).contains(r#"url("https://example.test/css/a")"#));
+
+    // Past it, the block is left as written and the URLs after it resolve.
+    for (open, close) in [("(", ")"), ("[", "]"), ("{", "}"), ("f(", ")")] {
+        let unclosed = format!("{}url(a)", open.repeat(200_000));
+        assert_eq!(resolve(&unclosed), unclosed);
+        let closed = format!(
+            "{}url(a){} b {{ background: url(b) }}",
+            open.repeat(MAX_URL_BLOCK_DEPTH + 1),
+            close.repeat(MAX_URL_BLOCK_DEPTH + 1)
+        );
+        assert_eq!(
+            resolve(&closed),
+            closed.replace("url(b)", r#"url("https://example.test/css/b")"#)
+        );
+    }
+}
