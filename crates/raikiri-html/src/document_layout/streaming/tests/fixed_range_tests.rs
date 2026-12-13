@@ -180,7 +180,46 @@ fn exercise_with_wrapping(
         "<!doctype html><style>@page{{size:300px {page_height}px;margin:0}}body{{margin:0;font-size:12px}}table{{width:120px;table-layout:fixed;border-spacing:0}}td{{height:16px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID<th>Value</thead><tbody>{rows}</tbody></table>",
         " ".repeat(55000)
     );
-    let batch = batch_layout(&html);
+    let resources = if wrapped {
+        // Fix the advance at one em so the two three-letter words occupy
+        // separate lines regardless of the host's font configuration.
+        let fonts = crate::FontCollectionBuilder::new()
+            .system_fonts(false)
+            .font_bytes(
+                "Ahem",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../raikiri-dom/tests/data/text-autospace/Ahem.ttf"
+                ))
+                .to_vec(),
+            )
+            .build()
+            .unwrap();
+        RenderResources::new()
+            .fonts(fonts)
+            .stylesheet("body { font-family: Ahem }")
+    } else {
+        RenderResources::new()
+    };
+    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+    let LayoutStatus::Completed(batch) = layout(
+        &doc,
+        Default::default(),
+        Default::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .unwrap() else {
+        panic!("batch layout aborted")
+    };
+    if wrapped {
+        assert!(
+            batch
+                .page_at(1)
+                .text_runs()
+                .iter()
+                .any(|run| run.line.index == 1)
+        );
+    }
     let mut sink = CheckedRanges {
         batch: &batch,
         validate,
@@ -191,7 +230,6 @@ fn exercise_with_wrapping(
         delivered: 0,
         sample_rows: vec![],
     };
-    let resources = RenderResources::new();
     let mut stream = StreamingLayout::new(
         &resources,
         Default::default(),
@@ -297,7 +335,7 @@ fn measured_narrow_letters_keep_a_different_value_in_the_same_range() {
 #[test]
 fn a_short_row_in_a_wrapped_column_reuses_both_neighboring_ranges() {
     let (samples, accepted, discarded) =
-        exercise_with_wrapping(300, false, Some("ok"), true, "long word long", true);
+        exercise_with_wrapping(300, false, Some("ok"), true, "aaa bbb", true);
     assert_eq!(samples, [144, 144]);
     assert_eq!(accepted, 2);
     assert_eq!(discarded, 0);
