@@ -245,8 +245,9 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
     }
 }
 
-/// The outcome of every `@font-face` source fetched so far, failures
-/// included, with the warning its fetch gave.
+/// The outcomes of the fetches that outlive one layout: every `@font-face`
+/// source fetched so far, failures included, with the warning its fetch
+/// gave, and the CSS images requested so far.
 ///
 /// One layout reads each source several times (once per cascade, and once
 /// more for the inline engine's font layer), and a streamed document lays out
@@ -256,13 +257,16 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
 /// its distinct font URLs. Failures are kept too: a source that cannot be
 /// fetched is not asked for again by the same document.
 #[derive(Default)]
-pub(crate) struct FontSources {
+pub(crate) struct SharedFetches {
     outcomes: Mutex<HashMap<Url, Arc<OnceLock<FontSourceOutcome>>>>,
+    /// The CSS image requests of every layout that shares these fetches,
+    /// so the request limit and the failed URLs span all of them.
+    pub(crate) images: Arc<super::ImageRequests>,
 }
 
 type FontSourceOutcome = (Option<Arc<[u8]>>, Option<RenderWarning>);
 
-impl FontSources {
+impl SharedFetches {
     /// The outcome of `url`, fetched by `fetch` unless another reader has.
     /// Readers of the same URL wait for one fetch; readers of other URLs do
     /// not wait for it.
@@ -280,12 +284,12 @@ impl FontSources {
 
 /// The outcomes a loader reads and keeps: its own, or ones that outlive it.
 enum Sources<'a> {
-    Own(FontSources),
-    Shared(&'a FontSources),
+    Own(SharedFetches),
+    Shared(&'a SharedFetches),
 }
 
 impl Sources<'_> {
-    fn get(&self) -> &FontSources {
+    fn get(&self) -> &SharedFetches {
         match self {
             Self::Own(sources) => sources,
             Self::Shared(sources) => sources,
@@ -315,14 +319,14 @@ impl<'a> NetworkFontFaceLoader<'a> {
             network,
             base_url,
             warnings,
-            sources: Sources::Own(FontSources::default()),
+            sources: Sources::Own(SharedFetches::default()),
             reported: Mutex::new(HashSet::new()),
         }
     }
 
     /// Reads and keeps outcomes in `sources`, which other loaders share.
     /// Each loader still reports the warning of a failed source once.
-    pub(crate) fn sharing(mut self, sources: &'a FontSources) -> Self {
+    pub(crate) fn sharing(mut self, sources: &'a SharedFetches) -> Self {
         self.sources = Sources::Shared(sources);
         self
     }

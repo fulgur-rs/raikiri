@@ -284,3 +284,111 @@ fn collection_face_indices_keep_separate_ids_and_correct_mapped_faces() {
     assert!(map.get(a).unwrap().is_same_face(&first));
     assert!(map.get(b).unwrap().is_same_face(&second));
 }
+
+#[test]
+fn a_face_enters_the_database_without_its_names_and_shares_its_bytes() {
+    let faces = Faces::new(&NoSource);
+    let face = ahem();
+    let mut database = Arc::new(fontdb::Database::new());
+    let first = faces
+        .load(face.clone(), Cow::Owned(request_for(0)), &mut database)
+        .unwrap();
+    let second = faces
+        .load(face.clone(), Cow::Owned(request_for(1)), &mut database)
+        .unwrap();
+    assert_ne!(first, second);
+    for id in [first, second] {
+        let info = database.face(id).unwrap();
+        assert_eq!(
+            info.families,
+            [(String::new(), fontdb::Language::English_UnitedStates)]
+        );
+        assert!(info.post_script_name.is_empty());
+        assert_eq!(info.index, 0);
+        assert_eq!(
+            database.with_face_data(id, |bytes, _| bytes.as_ptr()),
+            Some(face.bytes().as_ptr())
+        );
+    }
+}
+
+#[test]
+fn a_face_of_a_collection_adds_only_itself_to_the_database() {
+    let bytes = ttc(&[
+        include_bytes!("../../tests/data/Ahem.ttf"),
+        include_bytes!("../../tests/data/CanvasTest-nospace.ttf"),
+        include_bytes!("../../tests/data/Ahem.ttf"),
+    ]);
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes);
+    let faces = Faces::new(&NoSource);
+    let mut database = Arc::new(fontdb::Database::new());
+    let id = faces
+        .load(
+            FontFace::new(data, 1),
+            Cow::Owned(request_for(0)),
+            &mut database,
+        )
+        .unwrap();
+    assert_eq!(database.len(), 1);
+    assert_eq!(database.face(id).unwrap().index, 1);
+}
+
+#[test]
+fn a_face_with_no_font_at_its_index_is_read_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    struct Counted {
+        bytes: Vec<u8>,
+        reads: AtomicUsize,
+    }
+    impl AsRef<[u8]> for Counted {
+        fn as_ref(&self) -> &[u8] {
+            self.reads.fetch_add(1, SeqCst);
+            &self.bytes
+        }
+    }
+    let data = Arc::new(Counted {
+        bytes: include_bytes!("../../tests/data/Ahem.ttf").to_vec(),
+        reads: AtomicUsize::new(0),
+    });
+    // Ahem is a single font, so it has no face at index 3.
+    let face = FontFace::new(Arc::clone(&data) as Arc<dyn AsRef<[u8]> + Send + Sync>, 3);
+    let faces = Faces::new(&NoSource);
+    let mut database = Arc::new(fontdb::Database::new());
+    for i in 0..64 {
+        assert_eq!(
+            faces.load(face.clone(), Cow::Owned(request_for(i)), &mut database),
+            None
+        );
+    }
+    assert_eq!(data.reads.load(SeqCst), 1);
+    assert!(database.is_empty());
+    let entries = faces.entries();
+    assert!(entries.list.is_empty() && entries.faces.is_empty());
+    assert_eq!(entries.unusable.len(), 1);
+}
+
+#[test]
+fn requests_past_the_context_limit_share_the_first_context_of_their_face() {
+    let faces = Faces::new(&NoSource);
+    let face = ahem();
+    let mut database = Arc::new(fontdb::Database::new());
+    let first = faces
+        .load(face.clone(), Cow::Owned(request_for(0)), &mut database)
+        .unwrap();
+    for i in 1..MAX_FONT_CONTEXTS {
+        faces
+            .load(face.clone(), Cow::Owned(request_for(i)), &mut database)
+            .unwrap();
+    }
+    assert_eq!(database.len(), MAX_FONT_CONTEXTS);
+    for i in MAX_FONT_CONTEXTS..MAX_FONT_CONTEXTS + 8 {
+        assert_eq!(
+            faces.load(face.clone(), Cow::Owned(request_for(i)), &mut database),
+            Some(first)
+        );
+    }
+    assert_eq!(database.len(), MAX_FONT_CONTEXTS);
+    let entries = faces.entries();
+    assert_eq!(entries.list.len(), MAX_FONT_CONTEXTS);
+    assert_eq!(entries.contexts.len(), MAX_FONT_CONTEXTS);
+}

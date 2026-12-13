@@ -1150,7 +1150,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
         panic!("aborted");
     };
     let pages = laid_out.page_count();
-    let (rebuilt, running) = page_count_margin_boxes(&laid_out, pages, None)
+    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None)
         .expect("layout")
         .expect("not aborted");
     assert_eq!(rebuilt.len(), pages as usize);
@@ -1162,6 +1162,38 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
             .expect("layout")
             .is_none()
     );
+}
+
+#[test]
+fn rebuilt_running_layouts_are_shared_across_pages_and_boxes() {
+    let html = format!(
+        "<style>h1 {{ position: running(title) }} \
+         @page {{ margin: 40px; @top-left {{ content: element(title) }} \
+           @top-right {{ content: element(title) }} \
+           @bottom-center {{ content: counter(pages) }} }}</style><h1>Title</h1>{}",
+        paragraphs(60)
+    );
+    let resources = RenderResources::new();
+    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let LayoutStatus::Completed(laid_out) = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout") else {
+        panic!("aborted");
+    };
+    let pages = laid_out.page_count();
+    assert!(pages > 1);
+    // The two boxes have one width, so every box of every page shares one
+    // layout.
+    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None)
+        .expect("layout")
+        .expect("not aborted");
+    assert_eq!(running.len(), 2 * pages as usize);
+    assert_eq!(layouts.len(), 1);
+    assert!(running.iter().all(|element| element.layout == 0));
 }
 
 #[test]
@@ -1184,9 +1216,12 @@ fn rebuilt_margin_boxes_come_with_their_running_elements() {
             .expect("rebuilt page");
         let margin_box = &boxes[element.margin_box];
         let running = margin_box.running.as_ref().expect("running box");
-        assert_eq!(element.layout.width(), running.content_box.width);
-        assert!(element.layout.height() > 0.0);
+        let layout = &summary.page_count_running_layouts[element.layout];
+        assert_eq!(layout.width(), running.content_box.width);
+        assert!(layout.height() > 0.0);
     }
+    // Every page shows the title at one width, so the pages share one layout.
+    assert_eq!(summary.page_count_running_layouts.len(), 1);
     assert!(pages.len() > early);
 }
 
@@ -1353,6 +1388,88 @@ fn the_fetches_of_one_stream_share_its_budget() {
     let html = format!("{SHEET_PAGE}{}", paragraphs(60));
     // `nested.css` passes what `main.css` left of the budget.
     assert_eq!(over_budget(&stream_warnings(&resources, &html)), 1);
+}
+
+#[test]
+fn failed_images_are_requested_once_per_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // Each checkpoint lays out again the paragraphs of the pages it has not
+    // delivered, and preloads their images; none of these can be fetched.
+    let html: String = (0..100)
+        .map(|index| {
+            format!(
+                "<p style='background-image: url(i{index}.png)'>paragraph {index} \
+                 with enough text to fill a line</p>"
+            )
+        })
+        .collect();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    let summary = completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    let requests = provider.requests.lock().unwrap().clone();
+    let mut distinct = requests.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 100);
+    assert_eq!(requests.len(), 100, "{requests:?}");
+    // The last layout still reports why its images were skipped, though it
+    // did not ask for them again.
+    assert!(
+        summary.warnings.iter().any(|warning| matches!(
+            &warning.kind,
+            WarningKind::NetworkFallback { url } if url.path().ends_with("/i99.png")
+        )),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+#[test]
+fn image_request_limit_spans_the_stream() {
+    let provider = SheetProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .base_url(url::Url::parse("https://page.example/").unwrap());
+    // More failing images than the limit, each on a paragraph of its own,
+    // so later checkpoints bring new URLs.
+    let html: String = (0..300)
+        .map(|index| {
+            format!(
+                "<p style='background-image: url(i{index}.png)'>paragraph {index} \
+                 with enough text to fill a line</p>"
+            )
+        })
+        .collect();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    )
+    .checkpoint_bytes(1000);
+    stream.feed(html.as_bytes()).expect("feed");
+    let summary = completed(stream.finish().expect("finish"));
+    assert!(record.pages.len() > 1);
+    assert_eq!(provider.requests.lock().unwrap().len(), 256);
+    assert!(summary.warnings.iter().any(|warning| matches!(
+        warning.kind,
+        WarningKind::ResourceLimitExceeded {
+            kind: raikiri_traits::ResourceKind::Image,
+            ..
+        }
+    )));
 }
 
 #[test]

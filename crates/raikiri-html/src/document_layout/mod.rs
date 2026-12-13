@@ -59,7 +59,7 @@ pub struct LayoutOptions<'r, 'a> {
     preload_background_images: bool,
     max_running_layout_entries: usize,
     svg: SvgSettings,
-    font_sources: Option<&'r crate::resources::FontSources>,
+    shared_fetches: Option<&'r crate::resources::SharedFetches>,
     /// Whether `resources` already has a response byte budget of its own
     /// for this layout, as a stream's resources have for all its layouts.
     own_budget: bool,
@@ -74,7 +74,7 @@ impl Default for LayoutOptions<'_, '_> {
             preload_background_images: true,
             max_running_layout_entries: 128,
             svg: SvgSettings::default(),
-            font_sources: None,
+            shared_fetches: None,
             own_budget: false,
         }
     }
@@ -86,10 +86,11 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
         Self::default()
     }
 
-    /// Keep the outcomes of `@font-face` fetches in `sources`, which outlive
-    /// this layout, instead of in the layout's own.
-    pub(crate) fn font_sources(mut self, sources: &'r crate::resources::FontSources) -> Self {
-        self.font_sources = Some(sources);
+    /// Keep the outcomes of `@font-face` fetches, and the count and failures
+    /// of CSS image requests, in `sources`, which outlive this layout,
+    /// instead of in the layout's own.
+    pub(crate) fn shared_fetches(mut self, sources: &'r crate::resources::SharedFetches) -> Self {
+        self.shared_fetches = Some(sources);
         self
     }
 
@@ -238,7 +239,7 @@ pub(crate) fn layout_resumed<'r>(
         preload_background_images,
         max_running_layout_entries,
         svg,
-        font_sources,
+        shared_fetches,
         own_budget,
     } = options;
     // A layout spends what is left of its document's response byte budget,
@@ -264,7 +265,7 @@ pub(crate) fn layout_resumed<'r>(
                 .map(|observer| -> &mut dyn crate::ConsumerPropertyObserver { observer }),
             preload_background_images,
             resume,
-            font_sources,
+            shared_fetches,
         },
     )?;
     let mut out = match run {

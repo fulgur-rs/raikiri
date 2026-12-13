@@ -53,6 +53,13 @@ use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 ///   input byte count exceeds [`RenderLimits::max_input_bytes`].
 /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }`:
 ///   parsed DOM node count exceeds [`RenderLimits::max_dom_nodes`].
+/// - `RenderError::LimitExceeded { kind: LimitKind::DomDepth, limit, actual }`:
+///   elements nested past about 512 levels, `<template>` contents included:
+///   the HTML tree builder held more than 512 distinct elements on its stack
+///   of open elements and in its active formatting list. `actual` is the
+///   count parsing stopped at. A body tree deeper than 256 elements but
+///   within this bound parses, and layout rejects it with
+///   [`LayoutError::TreeDepthLimitExceeded`](raikiri_traits::LayoutError::TreeDepthLimitExceeded).
 /// - `RenderError::LimitExceeded { kind: LimitKind::Style*, .. }`: the
 ///   document's stylesheets passed one of [`RenderLimits::rule_tree_limits`].
 /// - `RenderError::LimitExceeded { kind: LimitKind::Cascade*, .. }`: the
@@ -127,6 +134,12 @@ pub fn parse_html<R: Read>(
 /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, limit, actual }`:
 ///   the next DOM node allocation would exceed `limits.max_dom_nodes.unwrap()`.
 ///   `actual` is the first arena node count beyond the cap, including the virtual root.
+/// - `RenderError::LimitExceeded { kind: LimitKind::DomDepth, limit, actual }`:
+///   elements nested past about 512 levels, `<template>` contents included:
+///   the HTML tree builder held more than 512 distinct elements on its stack
+///   of open elements and in its active formatting list. `actual` is the
+///   count parsing stopped at. This bound is fixed and does not come from
+///   `limits`.
 /// - `RenderError::LimitExceeded { kind: LimitKind::Style*, .. }`: the
 ///   document's stylesheets passed one of [`RenderLimits::rule_tree_limits`];
 ///   `actual` is the count parsing stopped at.

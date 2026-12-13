@@ -72,7 +72,7 @@ impl Run<'_, '_> {
         let font_report =
             enable_inline_engine(&mut dom, self.resources, self.font_faces, self.font_loader);
         let mut cascade_options = self.element_cascade_options(&dom, &first_query);
-        let mut preloads = ImagePreloads::default();
+        let mut preloads = ImagePreloads::sharing(std::sync::Arc::clone(&self.image_requests));
         let mut element_cascade = self.element_cascade(&cascade_options, &first_query)?;
         // The first class-A box can select a named page. Resolve that name
         // before the initial layout so a named `:first` page is not flattened
@@ -290,8 +290,7 @@ impl Run<'_, '_> {
             cascade,
             self.base_url,
             self.warnings,
-            &mut preloads.seen,
-            &mut preloads.attempts,
+            preloads,
             self.signal,
         );
         if let Some(source) = self.resources.image_pixel_source_ref() {
