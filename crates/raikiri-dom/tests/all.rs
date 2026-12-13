@@ -154,6 +154,7 @@ mod multicol_grid_row_breaks;
 mod multicol_intrinsic_inline_size;
 mod multicol_keyword_sizes;
 mod multicol_moved_spanner_pages;
+mod multicol_nested_paragraph_columns;
 mod multicol_out_of_flow_children;
 mod multicol_out_of_flow_on_lines;
 mod multicol_page_break_values;
