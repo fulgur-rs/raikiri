@@ -109,6 +109,14 @@ pub(crate) struct Faces<'a> {
     entries: Mutex<Entries>,
 }
 
+/// Most (face, request) contexts one parse keeps. Each costs a database
+/// entry and an index entry, so a document of many distinct font requests
+/// would otherwise grow them with its size. Past the limit, a request for a
+/// face that is already loaded shares the face's first context: the text is
+/// still drawn in the face selected for it, and its fallback follows the
+/// request that first loaded the face.
+pub(crate) const MAX_FONT_CONTEXTS: usize = 4096;
+
 #[derive(Default)]
 struct Entries {
     list: Vec<Entry>,
@@ -213,9 +221,28 @@ impl<'a> Faces<'a> {
         #[cfg(test)]
         tests::record_entry_visit();
         let id = match entries.faces.get(&identity).copied() {
+            Some(loaded) if entries.list.len() >= MAX_FONT_CONTEXTS => return Some(loaded),
             Some(loaded) => {
-                let mut info = database.face(loaded)?.clone();
-                info.id = fontdb::ID::dummy();
+                // The parser matches nothing against the names of a face it
+                // was handed by id, so a context's copy leaves them out. A
+                // font's name table can hold any number of long names, and
+                // the copy would repeat all of them for every request.
+                let info = database.face(loaded)?;
+                let info = fontdb::FaceInfo {
+                    id: fontdb::ID::dummy(),
+                    source: info.source.clone(),
+                    index: info.index,
+                    families: info
+                        .families
+                        .first()
+                        .map(|(_, language)| vec![(String::new(), *language)])
+                        .unwrap_or_default(),
+                    post_script_name: String::new(),
+                    style: info.style,
+                    weight: info.weight,
+                    stretch: info.stretch,
+                    monospaced: info.monospaced,
+                };
                 Arc::make_mut(database).push_face_info(info)
             }
             None => {

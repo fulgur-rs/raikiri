@@ -284,3 +284,68 @@ fn collection_face_indices_keep_separate_ids_and_correct_mapped_faces() {
     assert!(map.get(a).unwrap().is_same_face(&first));
     assert!(map.get(b).unwrap().is_same_face(&second));
 }
+
+#[test]
+fn a_context_copy_leaves_the_names_of_its_face_out() {
+    let faces = Faces::new(&NoSource);
+    let face = ahem();
+    let mut database = Arc::new(fontdb::Database::new());
+    let first = faces
+        .load(face.clone(), Cow::Owned(request_for(0)), &mut database)
+        .unwrap();
+    let second = faces
+        .load(face.clone(), Cow::Owned(request_for(1)), &mut database)
+        .unwrap();
+    let loaded = database.face(first).unwrap();
+    assert!(!loaded.families[0].0.is_empty());
+    assert!(!loaded.post_script_name.is_empty());
+    let copy = database.face(second).unwrap();
+    assert_eq!(copy.families, [(String::new(), loaded.families[0].1)]);
+    assert!(copy.post_script_name.is_empty());
+    assert_eq!(
+        (
+            copy.index,
+            copy.style,
+            copy.weight,
+            copy.stretch,
+            copy.monospaced
+        ),
+        (
+            loaded.index,
+            loaded.style,
+            loaded.weight,
+            loaded.stretch,
+            loaded.monospaced
+        )
+    );
+    assert_eq!(
+        database.with_face_data(second, |bytes, _| bytes.as_ptr()),
+        Some(face.bytes().as_ptr())
+    );
+}
+
+#[test]
+fn requests_past_the_context_limit_share_the_first_context_of_their_face() {
+    let faces = Faces::new(&NoSource);
+    let face = ahem();
+    let mut database = Arc::new(fontdb::Database::new());
+    let first = faces
+        .load(face.clone(), Cow::Owned(request_for(0)), &mut database)
+        .unwrap();
+    for i in 1..MAX_FONT_CONTEXTS {
+        faces
+            .load(face.clone(), Cow::Owned(request_for(i)), &mut database)
+            .unwrap();
+    }
+    assert_eq!(database.len(), MAX_FONT_CONTEXTS);
+    for i in MAX_FONT_CONTEXTS..MAX_FONT_CONTEXTS + 8 {
+        assert_eq!(
+            faces.load(face.clone(), Cow::Owned(request_for(i)), &mut database),
+            Some(first)
+        );
+    }
+    assert_eq!(database.len(), MAX_FONT_CONTEXTS);
+    let entries = faces.entries();
+    assert_eq!(entries.list.len(), MAX_FONT_CONTEXTS);
+    assert_eq!(entries.contexts.len(), MAX_FONT_CONTEXTS);
+}
