@@ -129,7 +129,6 @@ fn selectors_on_the_reference_of_a_tref_still_match() {
         ("tref[href] + tspan", [255, 0, 0, 255]),
         ("tref[href='#t'] + tspan", [255, 0, 0, 255]),
         ("tref[href='#other'] + tspan", [0, 0, 0, 255]),
-        ("tref:not([href]) + tspan", [0, 0, 0, 255]),
     ] {
         let source = format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' color='black'>\

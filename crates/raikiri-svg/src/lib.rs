@@ -1197,6 +1197,33 @@ fn resolved_source_style<'a>(
     })
 }
 
+/// `source` with its selectors matched against it, when a stylesheet reads
+/// an `href` and a `tref` has one that [`without_tref_links`] leaves out of
+/// the parser's source. The parser matches selectors against the source it
+/// reads, so a selector such as `tref[href] + tspan` would no longer match
+/// there; matched here first, it matches as on the document as written.
+///
+/// A source whose selectors cannot be matched within the limits of the
+/// match stays as it is, and is drawn as if the reference were not there.
+fn with_tref_reference_selectors_frozen(source: &str) -> Cow<'_, str> {
+    if !source.contains("tref") {
+        return Cow::Borrowed(source);
+    }
+    let reads_href = roxmltree::Document::parse(source).is_ok_and(|xml| {
+        xml.descendants().any(|node| {
+            node.has_tag_name("style")
+                && node
+                    .children()
+                    .any(|child| child.text().is_some_and(|text| text.contains("href")))
+        })
+    });
+    if !reads_href || matches!(without_tref_links(source), Ok(Cow::Borrowed(_))) {
+        return Cow::Borrowed(source);
+    }
+    freeze_svg_stylesheet_selectors(source, &mut SelectorFreezeBudget::new())
+        .map_or(Cow::Borrowed(source), |(frozen, _)| Cow::Owned(frozen))
+}
+
 /// Leaves the reference of every `tref` element out of `source`.
 ///
 /// SVG 2 dropped `tref`, and browsers draw nothing for it. `usvg` still
@@ -1314,17 +1341,8 @@ fn parse_tree_with(
     font_resolver: usvg::FontResolver<'_>,
     image_href_resolver: usvg::ImageHrefResolver<'_>,
 ) -> Result<usvg::Tree, SvgError> {
-    // The parser matches selectors against the source it reads, which has
-    // no `tref` references (see `without_tref_links`). A selector that reads
-    // one is matched first against the source as written.
-    let frozen;
-    let source = if matches!(without_tref_links(source)?, Cow::Owned(_)) {
-        frozen = freeze_svg_stylesheet_selectors(source, &mut SelectorFreezeBudget::new())?.0;
-        frozen.as_str()
-    } else {
-        source
-    };
     let geometry_source = filter_source::like_browsers(source);
+    let geometry_source = with_tref_reference_selectors_frozen(&geometry_source);
     let backend_source = css::backend_source(&geometry_source)?;
     let linked_source = without_tref_links(&backend_source)?;
     let (backend_source, image_hrefs) = image_hrefs::take_out(&linked_source)?;
