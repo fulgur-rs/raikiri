@@ -11452,14 +11452,10 @@ fn grown_auto_height(
                     float_shifted = true;
                 }
                 let end = top + child_node.layout.size.height;
-                let size_ends = shift(child, end, size_delta, &mut shifted);
-                let flow_moved_by = if contains_floats {
-                    size_delta
-                } else {
-                    flow_delta
-                };
-                let flow_ends = shift(child, end, flow_moved_by, &mut shifted);
-                child_ends.push((child, [flow_ends, size_ends]));
+                // A table or a row group holds its floats, so the flow after
+                // the row follows its border box.
+                let ends = shift(child, end, size_delta, &mut shifted);
+                child_ends.push((child, [ends, ends]));
                 continue;
             }
             if document.nodes[child].display() == DisplayValue::Contents
