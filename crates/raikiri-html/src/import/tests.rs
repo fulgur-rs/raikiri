@@ -1316,3 +1316,66 @@ fn refreshed_cssom_sources_share_the_consumer_import_budget() {
     assert!(!requests.iter().any(|url| url.ends_with("original.css")));
     assert_eq!(document.user_stylesheet_sources.len(), 1);
 }
+
+#[test]
+fn url_resolution_growth_is_bounded_across_the_roots_of_one_parse() {
+    let provider = MapProvider::new(&[]);
+    let base = Url::parse(&format!(
+        "https://example.test/{}/main.css",
+        "d".repeat(4000)
+    ))
+    .unwrap();
+    let growth_per_url =
+        format!("url({:?})", base.join("a").unwrap().as_str()).len() - "url(a)".len();
+    let urls = MAX_URL_RESOLUTION_GROWTH_BYTES / growth_per_url * 2 / 3;
+    let sheet = "p { background: url(a) }\n".repeat(urls);
+    let mut warnings = Vec::new();
+    let mut budget = ImportBudget::default();
+
+    // The first root fits and resolves every URL.
+    let first = expand_stylesheet_imports_with_budget(
+        &sheet,
+        Some(&base),
+        None,
+        Some(&provider),
+        &mut warnings,
+        &mut budget,
+    );
+    assert!(!first[0].source.contains("url(a)"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(budget.url_growth_bytes, urls * growth_per_url);
+
+    // The second root, parsed without a provider, shares the budget: the
+    // URLs past it keep their relative text and one warning is recorded.
+    let second = expand_stylesheet_imports_with_budget(
+        &sheet,
+        Some(&base),
+        None,
+        None,
+        &mut warnings,
+        &mut budget,
+    );
+    let resolved = urls - second[0].source.matches("url(a)").count();
+    assert!(resolved > 0 && resolved < urls, "{resolved}");
+    assert!(budget.url_growth_bytes <= MAX_URL_RESOLUTION_GROWTH_BYTES);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(matches!(
+        warnings[0].kind,
+        WarningKind::ResourceLimitExceeded {
+            kind: ResourceKind::Other,
+            ..
+        }
+    ));
+
+    // A third root resolves nothing and adds no second warning.
+    let third = expand_stylesheet_imports_with_budget(
+        &sheet,
+        Some(&base),
+        None,
+        Some(&provider),
+        &mut warnings,
+        &mut budget,
+    );
+    assert_eq!(third[0].source, sheet);
+    assert_eq!(warnings.len(), 1);
+}

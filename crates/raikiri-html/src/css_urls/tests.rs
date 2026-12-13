@@ -2,7 +2,9 @@ use super::*;
 
 fn resolve(source: &str) -> String {
     let base = Url::parse("https://example.test/css/print.css").unwrap();
-    absolutize_urls(source, &base).into_owned()
+    absolutize_urls(source, &base, &mut { usize::MAX })
+        .text
+        .into_owned()
 }
 
 #[test]
@@ -57,7 +59,10 @@ fn namespace_blocks_and_unjoinable_bases_are_left_alone() {
     assert_eq!(resolve(source), source);
     let data = Url::parse("data:text/css,a{}").unwrap();
     let source = "a { background: url(a.png) }";
-    assert_eq!(absolutize_urls(source, &data), source);
+    assert_eq!(
+        absolutize_urls(source, &data, &mut { usize::MAX }).text,
+        source
+    );
 }
 
 #[test]
@@ -101,4 +106,34 @@ fn url_modifiers_follow_the_url_grammar() {
     ] {
         assert_eq!(resolve(source), source);
     }
+}
+
+#[test]
+fn growth_past_the_allowance_leaves_later_urls_relative() {
+    let base = Url::parse("https://example.test/css/print.css").unwrap();
+    let source =
+        "a { background: url(a) } b { background: image-set(\"b\" 1x) } c { mask: url(c) }";
+    let first_growth = r#"url("https://example.test/css/a")"#.len() - "url(a)".len();
+    let mut allowance = first_growth;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    assert!(result.exhausted);
+    assert_eq!(allowance, 0);
+    assert_eq!(
+        result.text,
+        "a { background: url(\"https://example.test/css/a\") } \
+         b { background: image-set(\"b\" 1x) } c { mask: url(c) }"
+    );
+
+    // Nothing fits: the source is borrowed unchanged.
+    let mut allowance = first_growth - 1;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    assert!(result.exhausted);
+    assert_eq!(allowance, first_growth - 1);
+    assert!(matches!(result.text, Cow::Borrowed(text) if text == source));
+
+    // Enough for every URL: the growth is charged and nothing is left over.
+    let mut allowance = 1024;
+    let result = absolutize_urls(source, &base, &mut allowance);
+    assert!(!result.exhausted);
+    assert_eq!(1024 - allowance, result.text.len() - source.len());
 }
