@@ -1278,6 +1278,17 @@ fn page_value_parses_auto_and_custom_ident() {
     assert_eq!(parse_entire("default", "page"), None);
     // two idents / dimension are grammar-outside (caller drops).
     assert_eq!(parse_entire("not valid", "page"), None);
+    // Names past the length bound are refused, so pagination never copies
+    // an author-sized string into every break opportunity.
+    // The bound counts UTF-8 bytes: 128 two-byte characters fit exactly.
+    let longest = "é".repeat(MAX_PAGE_NAME_BYTES / 2);
+    assert_eq!(
+        parse_entire(&longest, "page"),
+        Some(PropertyValue::Page(PageValue::Named(Atom::from(
+            longest.as_str()
+        ))))
+    );
+    assert_eq!(parse_entire(&format!("{longest}é"), "page"), None);
     assert_eq!(parse_entire("123px", "page"), None);
 }
 

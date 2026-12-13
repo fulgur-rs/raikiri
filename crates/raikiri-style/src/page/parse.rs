@@ -83,6 +83,11 @@ pub(crate) fn parse_compound_selector<'i>(
     let first = input.next()?.clone();
     match first {
         Token::Ident(name) => {
+            // A page name the `page` property refuses could never select a
+            // page, so the selector is invalid too.
+            if name.len() > crate::property::MAX_PAGE_NAME_BYTES {
+                return Err(input.new_custom_error(()));
+            }
             entry.ident = Some(Atom::from(name.as_ref()));
         }
         Token::Colon => {
