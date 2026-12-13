@@ -22,9 +22,11 @@ pub(crate) const MAX_SCENE_IMAGES: usize = 256;
 
 /// Which `<image>` references a document may carry.
 ///
-/// A reference the access does not cover is rejected when the document is
-/// parsed, so a source is never asked for anything the host did not allow.
-/// Fragment references (`#id`) name no resource and are always allowed.
+/// An `<image>` reference the access does not cover is rejected when the
+/// document is parsed, and the parser's image resolver holds every reference
+/// it is handed, an `feImage` one included, to the access again, so a source
+/// is never asked for anything the host did not allow. Fragment references
+/// (`#id`) name no resource and are always allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 #[doc(hidden)]
@@ -234,7 +236,9 @@ impl<'a> Images<'a> {
             }),
             resolve_string: Box::new(move |href, _| {
                 let href = href.trim();
-                if href.is_empty() || href.starts_with('#') || !self.access.allows(href) {
+                // The parser decodes every `data:` URL it can read itself, so
+                // only a document that may name URLs asks the source for one.
+                if href.is_empty() || href.starts_with('#') || self.access != SvgImageAccess::Any {
                     return None;
                 }
                 self.resolve(Key::Url(Cow::Borrowed(href)), || self.source.url(href))

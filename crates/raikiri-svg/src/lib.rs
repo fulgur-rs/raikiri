@@ -2763,13 +2763,8 @@ fn check_image_references(
 
         // `usvg` keeps whichever `href` comes last among those in the
         // namespaces it reads, so every one of them must be allowed.
-        for href in node
-            .attributes()
-            .filter(|attribute| {
-                attribute.name() == "href"
-                    && reference_graph::is_read_by_usvg(attribute.namespace())
-            })
-            .map(|attribute| attribute.value().trim())
+        for href in reference_graph::usvg_attributes(node, "href")
+            .map(str::trim)
             .filter(|href| !href.starts_with('#'))
         {
             if !access.allows(href) {
@@ -2878,15 +2873,10 @@ fn check_filter_size(filter: roxmltree::Node<'_, '_>) -> Result<(), SvgError> {
 /// filters overflows its stack while it reads them, and finding such a cycle
 /// takes the cascade, which only `usvg` applies.
 fn check_fe_image_target(fe_image: roxmltree::Node<'_, '_>) -> Result<(), SvgError> {
-    // `usvg` keeps whichever of `href` and `xlink:href` comes last, so either
-    // may be the one that counts.
-    let refers_to_element = [
-        fe_image.attribute("href"),
-        fe_image.attribute((XLINK_NAMESPACE, "href")),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|href| href.trim().starts_with('#'));
+    // `usvg` keeps whichever `href` of the namespaces it reads comes last, so
+    // any of them may be the one that counts.
+    let refers_to_element =
+        reference_graph::usvg_attributes(fe_image, "href").any(|href| href.trim().starts_with('#'));
     if refers_to_element {
         return Err(SvgError::InvalidDocument(
             "an feImage that refers to an element of the document is not supported".to_owned(),

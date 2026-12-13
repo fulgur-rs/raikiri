@@ -691,22 +691,49 @@ fn the_resolver_asks_for_nothing_the_access_does_not_allow() {
         &pictures,
         SceneLimits::default(),
     );
-    assert!(
-        pictures
-            .asked()
-            .iter()
-            .all(|asked| asked.starts_with("data ")),
-        "{:?}",
-        pictures.asked()
+    assert_eq!(pictures.asked(), ["data image/png [1, 2, 3]"]);
+}
+
+#[test]
+fn the_resolver_holds_every_reference_to_the_access() {
+    let options = usvg::Options::default();
+    let ask = |access: SvgImageAccess| {
+        let pictures = Pictures::new()
+            .data(quad())
+            .url("https://example.test/a.png", Some(quad()));
+        let images = crate::images::Images::new(&pictures, usize::MAX, access);
+        let resolver = images.resolver();
+        let data = (resolver.resolve_data)("image/png", Arc::new(vec![1, 2, 3]), &options);
+        // A `data:` URL the parser could not decode reaches the string
+        // resolver as it is written.
+        let broken = (resolver.resolve_string)("data:abc", &options);
+        let url = (resolver.resolve_string)("https://example.test/a.png", &options);
+        drop(resolver);
+        (
+            [data.is_some(), broken.is_some(), url.is_some()],
+            pictures.asked(),
+        )
+    };
+    assert_eq!(
+        ask(SvgImageAccess::None),
+        ([false; 3], Vec::<String>::new())
     );
-    // With nothing allowed, not even a `data:` URL reaches the source.
-    let pictures = Pictures::new().data(quad());
-    let body = r##"<filter id="f"><feImage href="data:image/png;base64,AQID"/></filter>
-        <rect width="10" height="10" filter="url(#f)"/>"##;
-    let _ = build(
-        &parse(SvgImageAccess::None, body),
-        &pictures,
-        SceneLimits::default(),
+    assert_eq!(
+        ask(SvgImageAccess::Data),
+        (
+            [true, false, false],
+            vec!["data image/png [1, 2, 3]".to_owned()]
+        )
     );
-    assert!(pictures.asked().is_empty(), "{:?}", pictures.asked());
+    assert_eq!(
+        ask(SvgImageAccess::Any),
+        (
+            [true, false, true],
+            vec![
+                "data image/png [1, 2, 3]".to_owned(),
+                "url data:abc".to_owned(),
+                "url https://example.test/a.png".to_owned(),
+            ]
+        )
+    );
 }

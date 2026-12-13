@@ -421,6 +421,11 @@ fn an_fe_image_that_refers_to_an_element_is_refused_at_parse() {
             "href='x.png' xlink:href='#g2'",
             "xlink:href='x.png' href='#g1'",
         ),
+        // `usvg` also reads the attribute in the SVG and XML namespaces.
+        (
+            "svg:href='#g2' xmlns:svg='http://www.w3.org/2000/svg'",
+            "xml:href='#g1'",
+        ),
     ] {
         let filters =
             format!("<filter id='a'><feImage {a}/></filter><filter id='b'><feImage {b}/></filter>");
