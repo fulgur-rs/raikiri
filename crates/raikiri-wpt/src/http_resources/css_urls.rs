@@ -1,6 +1,11 @@
 use cssparser::{ParseError, Parser, ParserInput, Token};
 use raikiri::Url;
 
+/// Deepest block nesting whose URLs are rewritten. Each level costs a few
+/// stack frames, so the bound keeps stack use fixed however deeply a
+/// stylesheet nests; a deeper block is skipped as written.
+const MAX_URL_BLOCK_DEPTH: usize = 256;
+
 #[derive(Debug)]
 struct Replacement {
     start: usize,
@@ -21,7 +26,7 @@ pub(super) fn absolutize_stylesheet_urls(source: &str, base_url: &Url) -> String
     let mut input = ParserInput::new(source);
     let mut parser = Parser::new(&mut input);
     let mut replacements = Vec::new();
-    let _ = collect_urls(&mut parser, &mut replacements, false);
+    let _ = collect_urls(&mut parser, &mut replacements, false, 0);
     if replacements.is_empty() {
         return source.to_owned();
     }
@@ -61,11 +66,14 @@ pub(super) fn absolutize_stylesheet_urls(source: &str, base_url: &Url) -> String
 ///
 /// `in_image_set` is true directly inside `image-set()` or
 /// `-webkit-image-set()`, whose bare `<string>` arguments are URLs
-/// (CSS Images 4 §2.2).
+/// (CSS Images 4 §2.2). `depth` is the number of blocks `parser` is inside;
+/// a block nested deeper than [`MAX_URL_BLOCK_DEPTH`] is not entered, and
+/// the parser skips it, without recursion, at its next token.
 fn collect_urls<'i, 't>(
     parser: &mut Parser<'i, 't>,
     replacements: &mut Vec<Replacement>,
     in_image_set: bool,
+    depth: usize,
 ) -> Result<(), ParseError<'i, ()>> {
     loop {
         let start = parser.position().byte_index();
@@ -102,14 +110,22 @@ fn collect_urls<'i, 't>(
                     replacements.push(replacement);
                 }
             }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock
+                if depth >= MAX_URL_BLOCK_DEPTH => {}
             Token::Function(name) => {
                 let image_set = name.eq_ignore_ascii_case("image-set")
                     || name.eq_ignore_ascii_case("-webkit-image-set");
-                parser
-                    .parse_nested_block(|nested| collect_urls(nested, replacements, image_set))?;
+                parser.parse_nested_block(|nested| {
+                    collect_urls(nested, replacements, image_set, depth + 1)
+                })?;
             }
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
-                parser.parse_nested_block(|nested| collect_urls(nested, replacements, false))?;
+                parser.parse_nested_block(|nested| {
+                    collect_urls(nested, replacements, false, depth + 1)
+                })?;
             }
             _ => {}
         }

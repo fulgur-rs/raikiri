@@ -12,11 +12,11 @@ use std::borrow::Cow;
 use cssparser::{ParseError, Parser, ParserInput, Token};
 use url::Url;
 
-/// Deepest block nesting whose URLs are rewritten. Each level is one stack
-/// frame, so the bound keeps stack use fixed however deeply a stylesheet
-/// nests. The style engine accepts at most 75 levels of rule nesting and 75
-/// of component values, so a URL nested deeper than this is never used and
-/// its block is skipped as written.
+/// Deepest block nesting whose URLs are rewritten. Each level costs a few
+/// stack frames, so the bound keeps stack use fixed however deeply a
+/// stylesheet nests. The style engine accepts at most 75 levels of rule
+/// nesting and 75 of component values, so a URL nested deeper than this is
+/// never used and its block is skipped as written.
 const MAX_URL_BLOCK_DEPTH: usize = 256;
 
 /// `source` with every relative `url()` resolved against `base`.
