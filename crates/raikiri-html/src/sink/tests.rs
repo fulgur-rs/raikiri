@@ -12,6 +12,34 @@ mod stylesheet_link_tests;
 mod subtree_watch_tests;
 
 #[test]
+fn parse_errors_past_the_cap_cost_no_scan_of_the_warnings() {
+    // A full vector of the default cap's size, then two million more errors:
+    // recounting the vector on each would take some two billion steps.
+    let sink = RaikiriTreeSink::new(Some(1024));
+    let start = std::time::Instant::now();
+    for _ in 0..2_000_000 {
+        sink.parse_error("Unexpected token".into());
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "took {elapsed:?}"
+    );
+    assert_eq!(sink.warnings.borrow().len(), 1024);
+    assert_eq!(sink.parse_errors.get(), 1024);
+}
+
+#[test]
+fn unlimited_parse_errors_are_all_counted() {
+    let sink = RaikiriTreeSink::new(None);
+    for _ in 0..3 {
+        sink.parse_error("Unexpected token".into());
+    }
+    assert_eq!(sink.warnings.borrow().len(), 3);
+    assert_eq!(sink.parse_errors.get(), 3);
+}
+
+#[test]
 fn streaming_warnings_do_not_use_up_the_parse_error_cap() {
     let sink = RaikiriTreeSink::new(Some(2));
     sink.freeze_root_attributes();

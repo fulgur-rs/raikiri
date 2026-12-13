@@ -19,7 +19,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
-use html5ever::driver::{ParseOpts, Parser, parse_document};
+use html5ever::driver::Parser;
 use raikiri_dom::generated_content::generated_origin;
 use raikiri_style::property::{DisplayValue, PositionValue};
 use raikiri_traits::{
@@ -36,6 +36,7 @@ use super::{
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
+use crate::open_elements::{OpenElementLimit, html_document_parser};
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
 use crate::sink::{collect_body_inline_stylesheet_ids, traced_handles, traced_xml_handles};
@@ -318,11 +319,14 @@ pub struct StreamSummary {
     /// in page order. The page count can change the size of a margin box and
     /// of its neighbours, so these replace all margin boxes of the page.
     pub page_count_margin_boxes: Vec<(u32, Vec<MarginBox>)>,
-    /// The running elements that [`Self::page_count_margin_boxes`] show,
-    /// laid out at the width of their margin boxes, in page and box order.
-    /// Draw them in place of the boxes' [`MarginBox::text`], as
-    /// [`Page::margin_box_running_element`] describes.
+    /// The running elements that [`Self::page_count_margin_boxes`] show, in
+    /// page and box order. Draw them in place of the boxes'
+    /// [`MarginBox::text`], as [`Page::margin_box_running_element`]
+    /// describes.
     pub page_count_running_elements: Vec<PageCountRunningElement>,
+    /// The layouts that [`Self::page_count_running_elements`] place: each
+    /// running element laid out once for each width it is shown at.
+    pub page_count_running_layouts: Vec<RunningElementLayout>,
 }
 
 /// A running element shown by one of
@@ -335,8 +339,10 @@ pub struct PageCountRunningElement {
     /// Index into the page's margin boxes in
     /// [`StreamSummary::page_count_margin_boxes`].
     pub margin_box: usize,
-    /// The element laid out at the width of the margin box's content box.
-    pub layout: RunningElementLayout,
+    /// Index into [`StreamSummary::page_count_running_layouts`] of the
+    /// element laid out at the width of the margin box's content box. Pages
+    /// showing an element at the same width share its layout.
+    pub layout: usize,
     /// Where the origin of [`RunningElementLayout::page`] goes on the page,
     /// in CSS px.
     pub origin: (f32, f32),
@@ -524,8 +530,9 @@ struct Settings<'r, 'a> {
     /// The network every cascade fetches style sheets through.
     network: Option<StreamNetwork<'r>>,
     /// The `@font-face` sources every layout of the stream loads, fetched
-    /// once per stream.
-    font_sources: crate::resources::FontSources,
+    /// once per stream, and the CSS image requests of the stream, which its
+    /// layouts count with.
+    shared_fetches: crate::resources::SharedFetches,
     /// Whether the last layout resumed after delivered pages.
     last_resumed: std::cell::Cell<bool>,
     /// How many layouts resumed after delivered pages.
@@ -938,7 +945,7 @@ impl Settings<'_, '_> {
         };
         let mut layout_options = LayoutOptions::new()
             .resources(self.resources)
-            .font_sources(&self.font_sources)
+            .shared_fetches(&self.shared_fetches)
             .preload_background_images(self.preload_background_images)
             .max_running_layout_entries(self.max_running_layout_entries);
         layout_options.svg = self.svg;
@@ -980,7 +987,7 @@ enum Failure {
 
 /// The parser a stream feeds, by document syntax.
 enum StreamInput {
-    Html(Utf8Feed<Parser<RaikiriTreeSink>>),
+    Html(Utf8Feed<OpenElementLimit<Parser<RaikiriTreeSink>>>),
     Xhtml(Utf8Feed<XhtmlParser>),
 }
 
@@ -995,7 +1002,7 @@ impl StreamInput {
     /// The sink the parser builds the document in.
     fn sink(&self) -> &RaikiriTreeSink {
         match self {
-            Self::Html(feed) => &feed.parser().tokenizer.sink.sink,
+            Self::Html(feed) => &feed.parser().parser().tokenizer.sink.sink,
             Self::Xhtml(feed) => &feed.parser().parser().tokenizer.sink.sink,
         }
     }
@@ -1006,8 +1013,17 @@ impl StreamInput {
         #[cfg(test)]
         self.sink().traced_handle_calls.update(|calls| calls + 1);
         match self {
-            Self::Html(feed) => traced_handles(&feed.parser().tokenizer.sink),
+            Self::Html(feed) => traced_handles(&feed.parser().parser().tokenizer.sink),
             Self::Xhtml(feed) => traced_xml_handles(&feed.parser().parser().tokenizer.sink),
+        }
+    }
+
+    /// The open-element limit and the count over it, once an HTML parse
+    /// went past it. An XHTML parse counts its depth in the sink instead.
+    fn open_element_error(&self) -> Option<(u64, u64)> {
+        match self {
+            Self::Html(feed) => feed.parser().limit_error(),
+            Self::Xhtml(_) => None,
         }
     }
 
@@ -1032,8 +1048,9 @@ fn may_have_body(dom: &raikiri_dom::Document) -> bool {
     })
 }
 
-/// The error for a budget that `sink`'s parse went past, if one was.
-fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
+/// The error for a budget that `input`'s parse went past, if one was.
+fn parse_limit_error(input: &StreamInput) -> Option<RenderError> {
+    let sink = input.sink();
     if let Some((limit, actual)) = sink.dom_node_limit_error() {
         return Some(RenderError::LimitExceeded {
             kind: LimitKind::DomNodes,
@@ -1042,6 +1059,7 @@ fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
         });
     }
     sink.open_depth_limit_error()
+        .or_else(|| input.open_element_error())
         .map(|(limit, actual)| RenderError::LimitExceeded {
             kind: LimitKind::DomDepth,
             limit,
@@ -1052,6 +1070,10 @@ fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
 impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// Start a layout of an HTML document that uses `resources` for parsing
     /// and layout and delivers pages to `sink`.
+    ///
+    /// Elements nested past about 512 levels, `<template>` contents
+    /// included, stop the layout with [`LimitKind::DomDepth`], as they stop
+    /// [`crate::parse_html_with_resources`].
     pub fn new(
         resources: &'r RenderResources<'a>,
         defaults: PageDefaults,
@@ -1063,7 +1085,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             parse_limits.max_parse_warnings,
             parse_limits.max_dom_nodes,
         );
-        let input = StreamInput::Html(Utf8Feed::new(parse_document(tree, ParseOpts::default())));
+        let input = StreamInput::Html(Utf8Feed::new(html_document_parser(tree)));
         Self::with_input(resources, defaults, config, sink, input)
     }
 
@@ -1112,7 +1134,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 max_running_layout_entries: 128,
                 svg: SvgSettings::default(),
                 network: resources.network_adapter().map(StreamNetwork::new),
-                font_sources: crate::resources::FontSources::default(),
+                shared_fetches: crate::resources::SharedFetches::default(),
                 last_resumed: std::cell::Cell::new(false),
                 #[cfg(test)]
                 resumed: std::cell::Cell::new(0),
@@ -1196,6 +1218,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// - `RenderError::Parse(ParseError::Encoding)`: the input is not UTF-8.
     /// - `RenderError::LimitExceeded { kind: LimitKind::InputBytes, .. }`:
     ///   more input than the configured input byte cap.
+    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }` or
+    ///   `{ kind: LimitKind::DomDepth, .. }`: the parse went past the DOM
+    ///   node budget or nested elements past the parser's depth limit.
     /// - The cascade and layout errors of [`layout`](super::layout) at a
     ///   checkpoint, and [`RenderError::Io`] when the sink fails.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), RenderError> {
@@ -1239,12 +1264,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             stats
                         });
                         self.table_input = Some(probe);
-                        self.input = StreamInput::Html(Utf8Feed::new(parse_document(
+                        self.input = StreamInput::Html(Utf8Feed::new(html_document_parser(
                             RaikiriTreeSink::with_limits(
                                 limits.max_parse_warnings,
                                 limits.max_dom_nodes,
                             ),
-                            ParseOpts::default(),
                         )));
                         self.input_bytes = 0;
                         self.parsed_bytes = 0;
@@ -1313,7 +1337,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             rest = tail;
             self.input.feed(piece).map_err(RenderError::from)?;
             self.parsed_bytes += piece.len() as u64;
-            if let Some(error) = parse_limit_error(self.input.sink()) {
+            if let Some(error) = parse_limit_error(&self.input) {
                 return Err(error);
             }
             if !checkpoints {
@@ -1572,6 +1596,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             unplaced_events: Vec::new(),
                             page_count_margin_boxes: Vec::new(),
                             page_count_running_elements: Vec::new(),
+                            page_count_running_layouts: Vec::new(),
                         };
                         return self
                             .sink
@@ -1627,8 +1652,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         let mut delivered = progress.delivered;
         let signal = settings.config.signal.clone();
         let (mut by_page, unplaced_events) = events_by_first_page(&laid_out, events);
-        let Some((page_count_margin_boxes, page_count_running_elements)) =
-            page_count_margin_boxes(&laid_out, delivered, signal.as_ref())?
+        let Some((
+            page_count_margin_boxes,
+            page_count_running_elements,
+            page_count_running_layouts,
+        )) = page_count_margin_boxes(&laid_out, delivered, signal.as_ref())?
         else {
             return Ok(StreamStatus::Aborted);
         };
@@ -1668,6 +1696,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             unplaced_events,
             page_count_margin_boxes,
             page_count_running_elements,
+            page_count_running_layouts,
         };
         sink.finish(summary)
             .map(StreamStatus::Completed)
@@ -1761,7 +1790,7 @@ fn stream_table_windows<S: PageSink>(
     let defaults = &settings.defaults;
     let config = &settings.config;
     let resources = settings.resources;
-    let font_sources = &settings.font_sources;
+    let shared_fetches = &settings.shared_fetches;
     let registrations = settings.consumer_properties;
     let extra = resources.extra_stylesheets();
     let network = settings
@@ -1810,7 +1839,7 @@ fn stream_table_windows<S: PageSink>(
                 defaults.clone(),
                 config,
                 resources,
-                Some(font_sources),
+                Some(shared_fetches),
                 layout_rules,
                 table,
             )
@@ -2196,6 +2225,8 @@ fn page_count_placeholder(config: &LayoutConfig) -> u32 {
 /// The margin boxes of the first `delivered` pages, with the real page count,
 /// for the pages whose margin boxes showed a page count placeholder when
 /// delivered. Returns `None` when the abort signal fires.
+///
+/// Each running element is laid out once for each width it is shown at.
 fn page_count_margin_boxes(
     laid_out: &DocumentLayout,
     delivered: u32,
@@ -2203,6 +2234,7 @@ fn page_count_margin_boxes(
 ) -> Result<Option<RebuiltMarginBoxes>, RenderError> {
     let mut boxes = Vec::new();
     let mut running = Vec::new();
+    let mut layouts = super::page::OwnedRunningLayouts::default();
     for index in 0..delivered.min(laid_out.page_count()) {
         if signal.is_some_and(|signal| signal.is_aborted()) {
             return Ok(None);
@@ -2219,7 +2251,9 @@ fn page_count_margin_boxes(
         if deferred {
             let margin_boxes = page.margin_boxes();
             for (position, margin_box) in margin_boxes.iter().enumerate() {
-                if let Some(element) = page.owned_margin_box_running_element(margin_box)? {
+                if let Some(element) =
+                    page.owned_margin_box_running_element(margin_box, &mut layouts)?
+                {
                     running.push(PageCountRunningElement {
                         page: index,
                         margin_box: position,
@@ -2231,11 +2265,16 @@ fn page_count_margin_boxes(
             boxes.push((index, margin_boxes));
         }
     }
-    Ok(Some((boxes, running)))
+    Ok(Some((boxes, running, layouts.layouts)))
 }
 
-/// Rebuilt margin boxes per page, and the running elements they show.
-type RebuiltMarginBoxes = (Vec<(u32, Vec<MarginBox>)>, Vec<PageCountRunningElement>);
+/// Rebuilt margin boxes per page, the running elements they show, and the
+/// layouts those elements place.
+type RebuiltMarginBoxes = (
+    Vec<(u32, Vec<MarginBox>)>,
+    Vec<PageCountRunningElement>,
+    Vec<RunningElementLayout>,
+);
 
 /// The elements a layout left out, laid out as `display: none` because
 /// they lie wholly on delivered pages.
@@ -2269,8 +2308,9 @@ enum WarningSource {
 /// out, as the last layout to lay that content out reported them.
 ///
 /// The cascade and the preloads of every layout cover the whole document,
-/// so their warnings are not kept: a layout reports them again, or does not
-/// when a fetch that failed before succeeded. What a resumed layout does not
+/// so their warnings are not kept: a layout reports them again. A preload
+/// that failed is not requested again; the layout reports the warnings of the
+/// earlier request (see `ImageRequests`). What a resumed layout does not
 /// repeat is what laying out the content of delivered pages reports: the
 /// warnings about its elements, and those of resolving the replaced
 /// resources it shows.

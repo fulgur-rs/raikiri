@@ -298,6 +298,24 @@ fn input_and_xml_depth_limits_are_checked_without_a_body_candidate() {
 }
 
 #[test]
+fn html_nesting_past_the_open_element_limit_stops_streaming() {
+    let resources = RenderResources::new();
+    let mut record = Record::default();
+    let mut stream = head_stream(false, &resources, &mut record);
+    let error = stream
+        .feed(format!("<html><body>{}", "<div>".repeat(600)).as_bytes())
+        .expect_err("open-element cap");
+    assert!(matches!(
+        error,
+        RenderError::LimitExceeded {
+            kind: LimitKind::DomDepth,
+            limit: 512,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_detached_candidate_keeps_the_reachable_body_guard() {
     let resources = RenderResources::new();
     let mut record = Record::default();

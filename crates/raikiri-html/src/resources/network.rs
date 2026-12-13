@@ -241,8 +241,9 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
     }
 }
 
-/// The outcome of every `@font-face` source fetched so far, failures
-/// included, with the warning its fetch gave.
+/// The outcomes of the fetches that outlive one layout: every `@font-face`
+/// source fetched so far, failures included, with the warning its fetch
+/// gave, and the CSS images requested so far.
 ///
 /// One layout reads each source several times (once per cascade, and once
 /// more for the inline engine's font layer), and a streamed document lays out
@@ -252,15 +253,18 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
 /// its distinct font URLs. Failures are kept too: a source that cannot be
 /// fetched is not asked for again by the same document.
 ///
-/// At most [`MAX_FONT_SOURCE_FETCHES`] requests are made of the provider,
+/// At most [`MAX_FONT_SOURCE_FETCHES`] font source requests are made of the provider,
 /// counting those its policy refuses. Every request can
 /// take as long as the provider allows, and author CSS can list many
 /// `@font-face` rules of many sources each.
 #[derive(Default)]
-pub(crate) struct FontSources {
+pub(crate) struct SharedFetches {
     outcomes: Mutex<HashMap<Url, Arc<OnceLock<Fetched>>>>,
-    /// Requests sent, and refused past the limit, so far.
+    /// Font source requests sent, and refused past the limit, so far.
     requests: AtomicUsize,
+    /// The CSS image requests of every layout that shares these fetches,
+    /// so the request limit and the failed URLs span all of them.
+    pub(crate) images: Arc<super::ImageRequests>,
 }
 
 type FontSourceOutcome = (Option<Arc<[u8]>>, Option<RenderWarning>);
@@ -281,7 +285,7 @@ enum Fetched {
 /// request limits of background images and `@import`.
 pub(super) const MAX_FONT_SOURCE_FETCHES: usize = 256;
 
-impl FontSources {
+impl SharedFetches {
     /// What reading `url` gives, fetched by `fetch` unless another reader
     /// has. Readers of the same URL wait for one fetch; readers of other URLs
     /// do not wait for it. Only a [`Fetched::Kept`] outcome is kept, so a
@@ -324,12 +328,12 @@ impl FontSources {
 
 /// The outcomes a loader reads and keeps: its own, or ones that outlive it.
 enum Sources<'a> {
-    Own(FontSources),
-    Shared(&'a FontSources),
+    Own(SharedFetches),
+    Shared(&'a SharedFetches),
 }
 
 impl Sources<'_> {
-    fn get(&self) -> &FontSources {
+    fn get(&self) -> &SharedFetches {
         match self {
             Self::Own(sources) => sources,
             Self::Shared(sources) => sources,
@@ -364,7 +368,7 @@ impl<'a> NetworkFontFaceLoader<'a> {
             network,
             base_url,
             warnings,
-            sources: Sources::Own(FontSources::default()),
+            sources: Sources::Own(SharedFetches::default()),
             signal: None,
             reported: Mutex::new(HashSet::new()),
             reported_limit: AtomicBool::new(false),
@@ -379,7 +383,7 @@ impl<'a> NetworkFontFaceLoader<'a> {
 
     /// Reads and keeps outcomes in `sources`, which other loaders share.
     /// Each loader still reports the warning of a failed source once.
-    pub(crate) fn sharing(mut self, sources: &'a FontSources) -> Self {
+    pub(crate) fn sharing(mut self, sources: &'a SharedFetches) -> Self {
         self.sources = Sources::Shared(sources);
         self
     }

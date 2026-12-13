@@ -241,8 +241,8 @@ pub enum LimitKind {
     Pages,
     /// Exceeded `max_dom_nodes`.
     DomNodes,
-    /// Exceeded the element nesting depth that `raikiri_html::parse_xhtml`
-    /// accepts.
+    /// Exceeded the element nesting depth that the `raikiri_html` HTML and
+    /// XHTML parsers accept.
     DomDepth,
     /// Reserved classification for [`crate::RenderLimits::max_target_slots`].
     /// Built-in stages do not enforce that field or emit this kind.
