@@ -1128,3 +1128,114 @@ fn outside_image_uses_the_item_direction_even_when_the_marker_overrides_it() {
         assert_eq!(rect.x, expected, "item {direction}, marker {marker}");
     }
 }
+
+/// A list item whose 50px image marker sits on the first line of a child
+/// box `root` (Ahem 10px, the given line height), below a `block` tall empty
+/// block, with a `prefix` tall block before the child. The line holds an
+/// inline-block 26px tall when `atomic`, or the text "X" and a span with
+/// "Y" otherwise. Returns
+/// the document, the marker owner, `root`, the empty block and the line's
+/// item.
+fn marker_line_fixture(
+    prefix: u32,
+    block: u32,
+    line_height: u32,
+    atomic: bool,
+) -> (Document, usize, usize, usize, usize) {
+    let (mut root, mut first, mut item) = (0, 0, 0);
+    let (doc, _, owner) = fixture_with_page(prefix, 50, 100.0, |doc, owner| {
+        let text = *doc.nodes[owner].children.last().unwrap();
+        doc.detach_from_parent(text);
+        root = doc.append_element(
+            Some(owner),
+            "div",
+            Some(format!(
+                "display:block;font-family:Ahem;font-size:10px;line-height:{line_height}px"
+            )),
+        );
+        first = doc.append_element(
+            Some(root),
+            "div",
+            Some(format!("display:block;height:{block}px")),
+        );
+        if atomic {
+            item = doc.append_element(
+                Some(root),
+                "div",
+                Some("display:inline-block;width:30px;padding-top:6px"),
+            );
+            doc.append_element(
+                Some(item),
+                "div",
+                Some("display:block;height:20px;break-inside:avoid"),
+            );
+        } else {
+            item = doc.append_text(root, "X ");
+            let span = doc.append_element(Some(root), "span", None::<&str>);
+            doc.append_text(span, "Y");
+        }
+    });
+    (doc, owner, root, first, item)
+}
+
+fn first_line_top(doc: &Document, root: usize) -> f32 {
+    let node = doc.ifc_layout_node(root).unwrap();
+    crate::layout::test_support::absolute_rect(doc, root).1
+        + node.layout.border.top
+        + node.layout.padding.top
+        + node
+            .ifc
+            .as_ref()
+            .unwrap()
+            .lines
+            .as_ref()
+            .unwrap()
+            .line_top(0)
+}
+
+#[test]
+fn a_marker_line_on_the_next_page_starts_below_the_marker() {
+    // Chromium moves the line down from the top of the next page until the
+    // marker's bottom meets its baseline.
+    for prefix in [70, 75] {
+        let (doc, owner, _, _, atomic) = marker_line_fixture(prefix, 5, 10, true);
+        assert_eq!(
+            crate::layout::test_support::absolute_rect(&doc, atomic).1,
+            124.0
+        );
+        let owner = NodeId::new(owner as u64);
+        assert!(doc.page_marker_image(0, owner).is_none());
+        assert_eq!(doc.page_marker_image(1, owner).unwrap().1.y, 0.0);
+    }
+}
+
+#[test]
+fn a_marker_line_without_a_gap_still_takes_its_leading_on_the_next_page() {
+    for prefix in [50, 60] {
+        let (doc, owner, _, first, atomic) = marker_line_fixture(prefix, 30, 10, true);
+        assert_eq!(
+            crate::layout::test_support::absolute_rect(&doc, first).1,
+            prefix as f32
+        );
+        assert_eq!(
+            crate::layout::test_support::absolute_rect(&doc, atomic).1,
+            124.0
+        );
+        let (_, marker) = doc.page_marker_image(1, NodeId::new(owner as u64)).unwrap();
+        assert_eq!(marker.y, 0.0);
+    }
+}
+
+#[test]
+fn a_text_line_of_the_marker_on_the_next_page_starts_below_the_marker() {
+    // Chromium places the text's line box at 132 (30px lines) or 142 (10px
+    // lines): its baseline meets the marker's bottom at 150.
+    for (prefix, block, line_height, top) in
+        [(66, 5, 30, 132.0), (70, 5, 30, 132.0), (65, 30, 10, 142.0)]
+    {
+        let (doc, owner, root, _, _) = marker_line_fixture(prefix, block, line_height, false);
+        assert_eq!(first_line_top(&doc, root), top, "{prefix} {line_height}");
+        let (_, marker) = doc.page_marker_image(1, NodeId::new(owner as u64)).unwrap();
+        assert_eq!(marker.y, 0.0, "{prefix} {line_height}");
+    }
+}

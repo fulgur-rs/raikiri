@@ -21653,6 +21653,33 @@ fn floats_on_moved_lines(
         .collect()
 }
 
+/// How far the line `line` of the paragraph `root` moves down when a shift
+/// of `shift` takes it to the top of a later page. When it is the first line
+/// of an outside marker, Chromium places it further down, so that the
+/// marker fits above its baseline below the top of that page.
+pub(super) fn marker_line_to_new_page(
+    document: &super::context::LayoutSession<'_>,
+    root: usize,
+    line: usize,
+    shift: f32,
+) -> f32 {
+    if shift <= 0.0 {
+        return shift;
+    }
+    document
+        .ifc_layout_node(root)
+        .and_then(|node| node.ifc.as_ref()?.lines.as_ref()?.lines.get(line))
+        .and_then(|first| {
+            super::ifc::outside_marker::moved_line_leading(
+                document,
+                root,
+                line,
+                first.baseline(shodo::geometry::BaselineKind::Alphabetic),
+            )
+        })
+        .map_or(shift, |leading| shift + leading)
+}
+
 /// Moves the lines of a paragraph from `moved.line` on down by `moved.shift`
 /// and brings along what has to follow them: the flex lines after a flex
 /// item paragraph, and the ancestors that hold the paragraph, which grow to

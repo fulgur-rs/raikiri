@@ -1453,6 +1453,10 @@ pub(super) fn layout(
         };
         // Chromium translates the accepted child after ordinary float and
         // margin placement; feeding marker leading back into it can cycle.
+        // The child that gives the first baseline carries the marker's line.
+        let marker_child = flow.baselines.first.is_none()
+            && output.baselines.first.is_some()
+            && marker_height.is_some();
         let marker_gap = if flow.baselines.first.is_none() {
             output.baselines.first.map_or(0.0, |baseline| {
                 crate::layout::ifc::outside_marker::leading(marker_height, baseline)
@@ -1522,7 +1526,7 @@ pub(super) fn layout(
         flow.overflow = flow
             .overflow
             .union(overflow(&style, child_metrics, &output, location));
-        if inputs.run_mode == RunMode::PerformLayout && marker_gap > 0.0 {
+        if inputs.run_mode == RunMode::PerformLayout && marker_child {
             let source = crate::page_projection::text_runs::first_line(
                 tree,
                 tree.style_views.cascade(),
@@ -1535,6 +1539,7 @@ pub(super) fn layout(
                 usize::from(child),
                 marker_gap,
                 source,
+                marker_height,
             );
         }
         if let Some(baseline) = output.baselines.first {

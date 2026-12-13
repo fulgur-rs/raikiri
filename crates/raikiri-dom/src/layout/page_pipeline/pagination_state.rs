@@ -1455,6 +1455,11 @@ impl PaginationState {
         if moved_whole > 0.0 {
             return self.place_leading_atomic_line(document, env, candidate, entry, requested);
         }
+        let shift = if target > natural {
+            super::marker_line_to_new_page(document, owner.root, owner.line, shift)
+        } else {
+            shift
+        };
         if shift > 0.0 {
             self.move_delegated_line(
                 document,
@@ -6959,6 +6964,12 @@ impl PaginationState {
             text_lines,
             ..
         } = *env;
+        // A block moved along with the line puts it below its own top.
+        let shift = if with_block_before {
+            shift
+        } else {
+            super::marker_line_to_new_page(document, root, line, shift)
+        };
         let growth = move_paragraph_lines(
             document,
             cascade,
@@ -7623,6 +7634,7 @@ impl PaginationState {
             .flatten();
         for (line, shift, page) in moves {
             reach_page(control, page)?;
+            let shift = super::marker_line_to_new_page(document, block_id, line, shift);
             if let Some(row) = row {
                 self.place_line_move_copies(env.page_origins, row, shift, page);
             }

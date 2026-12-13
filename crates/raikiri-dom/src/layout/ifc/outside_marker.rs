@@ -116,10 +116,22 @@ pub(crate) struct LeadingStore {
     owners: std::collections::HashMap<usize, ChildLeading>,
     lines: std::collections::HashMap<(usize, usize), (f32, usize)>,
     boxes: std::collections::HashMap<usize, (f32, usize)>,
+    /// The owners whose markers sit on each first line, with the height
+    /// each marker reaches above the line's baseline.
+    markers: std::collections::HashMap<(usize, usize), Vec<(usize, f32)>>,
+    /// The first line each owner's marker sits on.
+    marker_lines: std::collections::HashMap<usize, (usize, usize)>,
 }
 
 impl LeadingStore {
     pub(crate) fn clear(&mut self, owner: usize) {
+        if let Some(source) = self.marker_lines.remove(&owner) {
+            let markers = self.markers.get_mut(&source).expect("recorded marker line");
+            markers.retain(|&(marker_owner, _)| marker_owner != owner);
+            if markers.is_empty() {
+                self.markers.remove(&source);
+            }
+        }
         if let Some(applied) = self.owners.remove(&owner) {
             if let Some(source) = applied.source {
                 let value = self.lines.get_mut(&source).expect("recorded marker line");
@@ -141,8 +153,22 @@ impl LeadingStore {
         }
     }
 
-    fn record(&mut self, owner: usize, child: usize, gap: f32, source: Option<(usize, usize)>) {
+    fn record(
+        &mut self,
+        owner: usize,
+        child: usize,
+        gap: f32,
+        source: Option<(usize, usize)>,
+        marker: Option<f32>,
+    ) {
         self.clear(owner);
+        if let (Some(source), Some(marker)) = (source, marker) {
+            self.markers
+                .entry(source)
+                .or_default()
+                .push((owner, marker));
+            self.marker_lines.insert(owner, source);
+        }
         if gap > 0.0 {
             self.owners
                 .insert(owner, ChildLeading { child, source, gap });
@@ -158,14 +184,19 @@ impl LeadingStore {
     }
 }
 
+/// Records that the outside marker of `owner`, `marker` tall above its
+/// baseline, moved its child box `child` down by `gap` to align with the
+/// first line `source` of the box.
 pub(crate) fn record_child(
     doc: &mut Document,
     owner: usize,
     child: usize,
     gap: f32,
     source: Option<(usize, usize)>,
+    marker: Option<f32>,
 ) {
-    doc.outside_marker_leading.record(owner, child, gap, source);
+    doc.outside_marker_leading
+        .record(owner, child, gap, source, marker);
 }
 
 /// Translation of a child box excluded from its escaped floats' normal geometry.
@@ -181,6 +212,27 @@ pub(crate) fn fit_leading(doc: &Document, root: usize, line: usize) -> f32 {
         .lines
         .get(&(root, line))
         .map_or(0.0, |value| value.0)
+}
+
+/// How far the line `line` of `root`, moved to the top of a later page,
+/// moves on below it, as Chromium places it: until the tallest outside
+/// marker whose first line it is fits above its baseline, `baseline` below
+/// the line's top. Its fit extent already starts below the line's top by
+/// its fit leading. `None` when no marker sits on the line.
+pub(crate) fn moved_line_leading(
+    doc: &Document,
+    root: usize,
+    line: usize,
+    baseline: f32,
+) -> Option<f32> {
+    let marker = doc
+        .outside_marker_leading
+        .markers
+        .get(&(root, line))?
+        .iter()
+        .map(|&(_, marker)| marker)
+        .fold(f32::NEG_INFINITY, f32::max);
+    Some((marker - baseline - fit_leading(doc, root, line)).max(0.0))
 }
 
 #[cfg(test)]
