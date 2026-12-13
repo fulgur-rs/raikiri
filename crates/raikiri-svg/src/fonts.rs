@@ -102,19 +102,22 @@ pub trait SvgFontSource: Send + Sync {
 /// for a character and the ids already used. So an id stands for a face in the
 /// context of one request: the same face selected by two requests with
 /// different fallback families, weights or styles has two ids, and the
-/// fallback of each finds its own request. The font bytes are loaded into the
-/// database once and shared by all the ids of a face.
+/// fallback of each finds its own request, up to [`MAX_FONT_CONTEXTS`]. The
+/// font bytes are loaded into the database once and shared by all the ids of
+/// a face.
 pub(crate) struct Faces<'a> {
     source: &'a dyn SvgFontSource,
     entries: Mutex<Entries>,
 }
 
-/// Most (face, request) contexts one parse keeps. Each costs a database
-/// entry and an index entry, so a document of many distinct font requests
-/// would otherwise grow them with its size. Past the limit, a request for a
-/// face that is already loaded shares the face's first context: the text is
-/// still drawn in the face selected for it, and its fallback follows the
-/// request that first loaded the face.
+/// Most (face, request) contexts one parse makes for the faces it has already
+/// loaded. Each costs a database entry and an index entry, so a document of
+/// many distinct font requests would otherwise grow them with its size. Past
+/// the limit, a request for a loaded face shares the face's first context:
+/// the text is still drawn in the face selected for it, but its fallback
+/// follows the request that first loaded the face. A face loaded for the first
+/// time still gets its context, so the faces the source hands out bound the
+/// rest.
 pub(crate) const MAX_FONT_CONTEXTS: usize = 4096;
 
 #[derive(Default)]
