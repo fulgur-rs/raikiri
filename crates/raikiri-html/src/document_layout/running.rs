@@ -25,9 +25,23 @@ use crate::svg_rendering::SvgSettings;
 /// normalized width bits. Set boxes never move, preserving borrowed layouts.
 pub(crate) struct LayoutCache {
     /// A boxed slice keeps the document layout enum small.
-    chains: Box<[(NodeId, OnceCell<Box<CachedLayout>>)]>,
+    chains: Box<[(NodeId, Chain)]>,
     shared: SharedSvg,
     budget: Box<EntryBudget>,
+}
+
+/// Copied nodes that one cache entry pays for. A layout that copies more
+/// nodes charges one entry for each started block of this many nodes, so the
+/// budget bounds the nodes the cache keeps as well as its entries.
+pub(crate) const NODES_PER_ENTRY: usize = 4096;
+
+/// One running element's layouts.
+#[derive(Default)]
+struct Chain {
+    /// The root of the element's width tree.
+    root: OnceCell<Box<CachedLayout>>,
+    /// The entries one of its layouts charges, counted on its first miss.
+    cost: OnceCell<usize>,
 }
 
 struct EntryBudget {
@@ -37,13 +51,16 @@ struct EntryBudget {
 
 struct Reservation<'a> {
     budget: &'a EntryBudget,
+    entries: usize,
     committed: bool,
 }
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            self.budget.reserved.set(self.budget.reserved.get() - 1);
+            self.budget
+                .reserved
+                .set(self.budget.reserved.get() - self.entries);
         }
     }
 }
@@ -61,7 +78,7 @@ impl LayoutCache {
         Self {
             chains: nodes
                 .into_iter()
-                .map(|node| (node, OnceCell::new()))
+                .map(|node| (node, Chain::default()))
                 .collect(),
             shared,
             budget: Box::new(EntryBudget {
@@ -103,24 +120,31 @@ impl LayoutCache {
     }
 
     /// Unknown nodes and failed/absent layouts consume no entry. A new
-    /// node-width pair reserves capacity before invoking the builder.
+    /// node-width pair reserves its whole charge before invoking the builder.
+    ///
+    /// `copied` counts the nodes a layout of `node` copies; it is called once
+    /// per element, on its first miss. A layout charges one entry for each
+    /// started block of [`NODES_PER_ENTRY`] copied nodes, but never more
+    /// than the limit, so one copy of any element fits in an empty cache.
     pub(crate) fn get_or_try_make(
         &self,
         node: NodeId,
         width: f32,
+        copied: impl FnOnce() -> usize,
         make: impl FnOnce() -> Result<Option<RunningElementLayout>, RenderError>,
     ) -> Result<Option<&RunningElementLayout>, RenderError> {
         #[cfg(any(test, feature = "running-cache-diagnostics"))]
         if crate::running_cache_diagnostics::enabled() {
-            return self.get_or_try_make_impl::<true>(node, width, make);
+            return self.get_or_try_make_impl::<true>(node, width, copied, make);
         }
-        self.get_or_try_make_impl::<false>(node, width, make)
+        self.get_or_try_make_impl::<false>(node, width, copied, make)
     }
 
     fn get_or_try_make_impl<const COUNT: bool>(
         &self,
         node: NodeId,
         width: f32,
+        copied: impl FnOnce() -> usize,
         make: impl FnOnce() -> Result<Option<RunningElementLayout>, RenderError>,
     ) -> Result<Option<&RunningElementLayout>, RenderError> {
         let mut meter = crate::running_cache_diagnostics::Meter::<COUNT>::new();
@@ -130,29 +154,33 @@ impl LayoutCache {
         else {
             return Ok(None);
         };
-        let root = &self.chains[position].1;
+        let Chain { root, cost } = &self.chains[position].1;
         let width_bits = width.to_bits();
         if let Some(link) = Self::slot(root, width_bits, &mut meter).get() {
             return Ok(Some(&link.layout));
         }
+        let limit = self.budget.limit;
+        let entries =
+            *cost.get_or_init(|| copied().div_ceil(NODES_PER_ENTRY).clamp(1, limit.max(1)));
         let reserved = self.budget.reserved.get();
-        if reserved >= self.budget.limit {
+        if limit - reserved.min(limit) < entries {
             if COUNT {
                 meter.work.budget_denials += 1;
             }
             return Err(RenderError::LimitExceeded {
                 kind: LimitKind::RunningLayoutEntries,
-                limit: self.budget.limit as u64,
-                actual: (reserved as u64).saturating_add(1),
+                limit: limit as u64,
+                actual: (reserved as u64).saturating_add(entries as u64),
             });
         }
-        self.budget.reserved.set(reserved + 1);
+        self.budget.reserved.set(reserved + entries);
         let mut reservation = Reservation {
             budget: &self.budget,
+            entries,
             committed: false,
         };
         if COUNT {
-            meter.work.max_reserved_entries = reserved + 1;
+            meter.work.max_reserved_entries = reserved + entries;
             meter.work.make_calls += 1;
         }
         let Some(layout) = make()? else {
@@ -203,7 +231,12 @@ impl<'a> RunningSource<'a> {
         width: f32,
     ) -> Result<Option<&'a RunningElementLayout>, RenderError> {
         let width = used_width(width);
-        self.layouts.get_or_try_make(node, width, || {
+        let copied = || {
+            let index = node.0 as usize;
+            let document = self.document;
+            document.ancestors(index).count() + document.preorder(index).count()
+        };
+        self.layouts.get_or_try_make(node, width, copied, || {
             layout_running_element(
                 self.document,
                 self.cascade,

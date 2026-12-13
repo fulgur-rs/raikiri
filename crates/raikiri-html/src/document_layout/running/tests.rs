@@ -3,16 +3,24 @@ use super::*;
 #[test]
 fn only_running_elements_are_laid_out() {
     let cache = LayoutCache::new(&RunningIndex::default(), Default::default(), 128);
-    let none = cache.get_or_try_make(NodeId(2), 10.0, || -> Result<_, RenderError> {
-        unreachable!("only running elements are laid out")
-    });
+    let none = cache.get_or_try_make(
+        NodeId(2),
+        10.0,
+        || 1,
+        || -> Result<_, RenderError> { unreachable!("only running elements are laid out") },
+    );
     assert!(matches!(none, Ok(None)));
 }
 
 fn fixture(limit: Option<usize>) -> (crate::DocumentLayout, Vec<NodeId>) {
+    fixture_with("alpha", limit)
+}
+
+/// Running element `a` holds `heading`; `b` holds "beta".
+fn fixture_with(heading: &str, limit: Option<usize>) -> (crate::DocumentLayout, Vec<NodeId>) {
     let resources = crate::RenderResources::new();
     let parsed = crate::parse_html_with_resources(
-        "<style>h1{position:running(a)}h2{position:running(b)}</style><h1 id=a>alpha</h1><h2 id=b>beta</h2><p>body</p>".as_bytes(),
+        format!("<style>h1{{position:running(a)}}h2{{position:running(b)}}</style><h1 id=a>{heading}</h1><h2 id=b>beta</h2><p>body</p>").as_bytes(),
         &resources,
     ).unwrap();
     let nodes = parsed
@@ -139,21 +147,24 @@ fn absent_error_and_unwind_release_reservations() {
     let node = nodes[0];
     assert!(
         cache
-            .get_or_try_make(node, 200.0, || Ok(None))
+            .get_or_try_make(node, 200.0, || 1, || Ok(None))
             .unwrap()
             .is_none()
     );
     assert_eq!(cache.budget.reserved.get(), 0);
     assert!(
         cache
-            .get_or_try_make(node, 200.0, || Err(RenderError::Configuration(
-                "test".into()
-            )))
+            .get_or_try_make(
+                node,
+                200.0,
+                || 1,
+                || Err(RenderError::Configuration("test".into()))
+            )
             .is_err()
     );
     assert_eq!(cache.budget.reserved.get(), 0);
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        cache.get_or_try_make(node, 200.0, || panic!("builder panic"))
+        cache.get_or_try_make(node, 200.0, || 1, || panic!("builder panic"))
     }));
     assert!(panic.is_err());
     assert_eq!(cache.budget.reserved.get(), 0);
@@ -174,16 +185,29 @@ fn reentry_rechecks_same_and_different_widths_after_construction() {
         let inner_width = if same { 200.0 } else { 201.0 };
         let mut inner_ptr = None;
         let result = cache
-            .get_or_try_make(node, 200.0, || {
-                let inner = cache
-                    .get_or_try_make(node, inner_width, || {
-                        denied(cache.get_or_try_make(node, 202.0, || unreachable!()), 2);
-                        make(&out, node, inner_width)
-                    })?
-                    .unwrap();
-                inner_ptr = Some(inner as *const _);
-                make(&out, node, 200.0)
-            })
+            .get_or_try_make(
+                node,
+                200.0,
+                || 1,
+                || {
+                    let inner = cache
+                        .get_or_try_make(
+                            node,
+                            inner_width,
+                            || 1,
+                            || {
+                                denied(
+                                    cache.get_or_try_make(node, 202.0, || 1, || unreachable!()),
+                                    2,
+                                );
+                                make(&out, node, inner_width)
+                            },
+                        )?
+                        .unwrap();
+                    inner_ptr = Some(inner as *const _);
+                    make(&out, node, 200.0)
+                },
+            )
             .unwrap()
             .unwrap();
         assert_eq!(result.width(), 200.0);
@@ -235,7 +259,7 @@ fn longest_digital_path_has_at_most_33_comparisons_per_hit() {
         .collect::<Vec<_>>();
     for &bits in &keys {
         cache
-            .get_or_try_make(node, f32::from_bits(bits), || make(&out, node, 200.0))
+            .get_or_try_make(node, f32::from_bits(bits), || 1, || make(&out, node, 200.0))
             .unwrap()
             .unwrap();
     }
@@ -244,7 +268,7 @@ fn longest_digital_path_has_at_most_33_comparisons_per_hit() {
     for (index, &bits) in keys.iter().enumerate() {
         crate::running_cache_diagnostics::begin_running_cache_diagnostics();
         cache
-            .get_or_try_make(node, f32::from_bits(bits), || unreachable!())
+            .get_or_try_make(node, f32::from_bits(bits), || 1, || unreachable!())
             .unwrap()
             .unwrap();
         let work = crate::running_cache_diagnostics::finish_running_cache_diagnostics();
@@ -253,4 +277,64 @@ fn longest_digital_path_has_at_most_33_comparisons_per_hit() {
         assert_eq!(work.make_calls, 0);
     }
     assert_eq!(keys.len(), 33);
+}
+
+#[test]
+fn large_copies_charge_one_entry_per_started_block_of_nodes() {
+    // Two blocks of `NODES_PER_ENTRY` children, plus the heading and its
+    // ancestors, make three blocks of copied nodes.
+    let heading = "<i></i>".repeat(2 * NODES_PER_ENTRY);
+    let (out, nodes) = fixture_with(&heading, Some(4));
+    let cache = out.running_source().layouts;
+    let first = out
+        .layout_running_element(nodes[0], 200.0)
+        .unwrap()
+        .unwrap();
+    assert!(first.laid_out.source_nodes.len() > 2 * NODES_PER_ENTRY);
+    assert_eq!(cache.budget.reserved.get(), 3);
+    // A second width of the large element would keep three more blocks,
+    // and is refused before it is laid out.
+    crate::running_cache_diagnostics::begin_running_cache_diagnostics();
+    assert!(matches!(
+        out.layout_running_element(nodes[0], 201.0),
+        Err(RenderError::LimitExceeded {
+            kind: LimitKind::RunningLayoutEntries,
+            limit: 4,
+            actual: 6,
+        })
+    ));
+    let work = crate::running_cache_diagnostics::finish_running_cache_diagnostics();
+    assert_eq!((work.budget_denials, work.make_calls), (1, 0));
+    assert_eq!(cache.budget.reserved.get(), 3);
+    // A small element still fits in the entry that is left.
+    out.layout_running_element(nodes[1], 200.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cache.budget.reserved.get(), 4);
+    denied(out.layout_running_element(nodes[1], 201.0), 4);
+    assert!(std::ptr::eq(
+        first,
+        out.layout_running_element(nodes[0], 200.0)
+            .unwrap()
+            .unwrap()
+    ));
+}
+
+#[test]
+fn one_copy_of_a_large_element_fits_in_an_empty_cache() {
+    let heading = "<i></i>".repeat(2 * NODES_PER_ENTRY);
+    let (out, nodes) = fixture_with(&heading, Some(1));
+    let first = out
+        .layout_running_element(nodes[0], 200.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.running_source().layouts.budget.reserved.get(), 1);
+    denied(out.layout_running_element(nodes[0], 201.0), 1);
+    denied(out.layout_running_element(nodes[1], 200.0), 1);
+    assert!(std::ptr::eq(
+        first,
+        out.layout_running_element(nodes[0], 200.0)
+            .unwrap()
+            .unwrap()
+    ));
 }
