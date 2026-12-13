@@ -677,6 +677,12 @@ struct PageCascader<'a> {
     cache: std::cell::RefCell<PageCascadeCache>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many page contexts the page cascaders of this thread cascaded.
+    static PAGE_CASCADES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `@page` cascade results by page name, each with the query it answers.
 type PageCascadeCache =
     rustc_hash::FxHashMap<Option<Atom>, Vec<(PageContextQuery, PageCascadeResult)>>;
@@ -700,6 +706,8 @@ impl<'a> PageCascader<'a> {
         {
             return page.clone();
         }
+        #[cfg(test)]
+        PAGE_CASCADES.with(|count| count.set(count.get() + 1));
         let page = cascade_page_for_query(self.tree, self.base, self.media_context, query);
         self.cache
             .borrow_mut()

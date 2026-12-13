@@ -2688,3 +2688,49 @@ fn pages_of_one_geometry_still_use_the_paragraphs_of_the_placement_probe() {
     assert_eq!(kept, Some(false));
     assert_eq!(last_build, Some(raikiri_dom::IfcBuildMode::Retained));
 }
+
+/// How many page contexts laying out `html` cascades, and whether the layout
+/// took its pages as ones that can differ.
+fn page_cascades(html: &str) -> (usize, Option<bool>) {
+    super::super::PAGE_CASCADES.with(|count| count.set(0));
+    let (kept, _) = paragraph_reuse(html);
+    (super::super::PAGE_CASCADES.with(std::cell::Cell::get), kept)
+}
+
+#[test]
+fn page_names_no_rule_selects_are_not_cascaded_one_by_one() {
+    // Inline elements start no page, but their names are still in the
+    // document; no `@page` rule selects them.
+    let names: String = (0..200)
+        .map(|index| format!("<i style='page:n{index}'>{index}</i>"))
+        .collect();
+    let (cascades, kept) = page_cascades(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 10px; @top-left {{ content: 'a' }} }}\
+             p {{ height: 150px }}</style><p>{names}</p><p>two</p>"
+    ));
+    assert_eq!(kept, Some(false));
+    assert!(cascades < 10, "{cascades}");
+}
+
+#[test]
+fn too_many_selected_page_names_lay_out_as_pages_that_differ() {
+    let rules: String = (0..100)
+        .map(|index| format!("@page n{index} {{ }}"))
+        .collect();
+    let names: String = (0..100)
+        .map(|index| format!("<i style='page:n{index}'>{index}</i>"))
+        .collect();
+    let (cascades, kept) = page_cascades(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 10px }} {rules}\
+             p {{ height: 150px }}</style><p>{names}</p><p>two</p>"
+    ));
+    assert_eq!(kept, Some(true));
+    assert!(cascades < 10, "{cascades}");
+    // Under the limit the names are compared, and the pages are found alike.
+    let (_, kept) = page_cascades(
+        "<style>@page { size: 200px 100px; margin: 10px } @page n1 { } @page n2 { }\
+             p { height: 150px }</style><p><i style='page:n1'>1</i><i style='page:n2'>2</i></p>\
+             <p>two</p>",
+    );
+    assert_eq!(kept, Some(false));
+}
