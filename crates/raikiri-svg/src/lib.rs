@@ -2263,19 +2263,7 @@ fn preflight_initial_svg_selectors(xml: &roxmltree::Document<'_>) -> Result<(), 
         let Some(stylesheet_text) = node.text() else {
             continue;
         };
-        budget.charge_bytes(stylesheet_text.len())?;
-        let mut estimate = estimate_initial_stylesheet_resources(stylesheet_text)?;
-        let recovered = css::estimate(stylesheet_text);
-        estimate.selector_count = estimate.selector_count.max(recovered.selector_count);
-        estimate.selector_ast_bytes = estimate
-            .selector_ast_bytes
-            .max(recovered.selector_ast_bytes);
-        estimate.declaration_storage_bytes = estimate
-            .declaration_storage_bytes
-            .max(recovered.declaration_storage_bytes);
-        budget.check_selector_capacity(estimate.selector_count)?;
-        budget.charge_selector_ast_bytes(estimate.selector_ast_bytes)?;
-        budget.charge_declaration_storage(estimate.declaration_storage_bytes)?;
+        budget.charge_stylesheet_text(stylesheet_text)?;
         let stylesheet = css::parse(stylesheet_text);
         budget.charge_selectors(stylesheet.rules.len())?;
         total_rules = total_rules
@@ -3958,6 +3946,24 @@ impl InitialParseSelectorBudget {
             .checked_sub(amount)
             .ok_or_else(initial_parse_selector_limit_error)?;
         Ok(())
+    }
+
+    /// Charge the bytes of `text`, one stylesheet, and what parsing it can
+    /// make: selectors, their storage and the storage of the declarations.
+    fn charge_stylesheet_text(&mut self, text: &str) -> Result<(), SvgError> {
+        self.charge_bytes(text.len())?;
+        let mut estimate = estimate_initial_stylesheet_resources(text)?;
+        let recovered = css::estimate(text);
+        estimate.selector_count = estimate.selector_count.max(recovered.selector_count);
+        estimate.selector_ast_bytes = estimate
+            .selector_ast_bytes
+            .max(recovered.selector_ast_bytes);
+        estimate.declaration_storage_bytes = estimate
+            .declaration_storage_bytes
+            .max(recovered.declaration_storage_bytes);
+        self.check_selector_capacity(estimate.selector_count)?;
+        self.charge_selector_ast_bytes(estimate.selector_ast_bytes)?;
+        self.charge_declaration_storage(estimate.declaration_storage_bytes)
     }
 
     fn check_selector_capacity(&self, upper_bound: usize) -> Result<(), SvgError> {
