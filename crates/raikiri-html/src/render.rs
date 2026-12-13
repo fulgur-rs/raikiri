@@ -949,7 +949,8 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         network_ref,
         effective_base_url.as_ref(),
         Arc::clone(&warnings),
-    );
+    )
+    .abort_signal(config.signal.as_ref());
     if let Some(sources) = font_sources {
         font_loader = font_loader.sharing(sources);
     }

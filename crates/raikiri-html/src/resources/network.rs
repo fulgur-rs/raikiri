@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use raikiri_dom::FontFaceLoader;
 use raikiri_traits::{
-    FetchOutcome, FetchedResource, NetworkError, NetworkProvider, PolicyViolation, RenderWarning,
-    Request, ResourceKind, ResourcePolicy, ViolationType, WarningKind,
+    AbortSignal, FetchOutcome, FetchedResource, NetworkError, NetworkProvider, PolicyViolation,
+    RenderWarning, Request, ResourceKind, ResourcePolicy, ViolationType, WarningKind,
 };
 use url::Url;
 
@@ -250,6 +250,10 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
 /// again, so the requests sent would grow with the document rather than with
 /// its distinct font URLs. Failures are kept too: a source that cannot be
 /// fetched is not asked for again by the same document.
+///
+/// At most [`MAX_FONT_SOURCE_FETCHES`] distinct sources are fetched. Every
+/// source is a request that can take as long as the provider allows, and
+/// author CSS can list many `@font-face` rules of many sources each.
 #[derive(Default)]
 pub(crate) struct FontSources {
     outcomes: Mutex<HashMap<Url, Arc<OnceLock<FontSourceOutcome>>>>,
@@ -257,19 +261,32 @@ pub(crate) struct FontSources {
 
 type FontSourceOutcome = (Option<Arc<[u8]>>, Option<RenderWarning>);
 
+/// Distinct `@font-face` sources fetched for one document, like the request
+/// limits of background images and `@import`.
+pub(super) const MAX_FONT_SOURCE_FETCHES: usize = 256;
+
 impl FontSources {
     /// The outcome of `url`, fetched by `fetch` unless another reader has.
     /// Readers of the same URL wait for one fetch; readers of other URLs do
-    /// not wait for it.
-    fn outcome(&self, url: &Url, fetch: impl FnOnce() -> FontSourceOutcome) -> FontSourceOutcome {
-        let cell = Arc::clone(
-            self.outcomes
+    /// not wait for it. Past [`MAX_FONT_SOURCE_FETCHES`] distinct URLs, a new
+    /// URL is not fetched, its outcome is not kept, and the result is `None`.
+    fn outcome(
+        &self,
+        url: &Url,
+        fetch: impl FnOnce() -> FontSourceOutcome,
+    ) -> Option<FontSourceOutcome> {
+        let cell = {
+            let mut outcomes = self
+                .outcomes
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(url.clone())
-                .or_default(),
-        );
-        cell.get_or_init(fetch).clone()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match outcomes.get(url) {
+                Some(cell) => Arc::clone(cell),
+                None if outcomes.len() >= MAX_FONT_SOURCE_FETCHES => return None,
+                None => Arc::clone(outcomes.entry(url.clone()).or_default()),
+            }
+        };
+        Some(cell.get_or_init(fetch).clone())
     }
 }
 
@@ -295,6 +312,9 @@ pub(crate) struct NetworkFontFaceLoader<'a> {
     base_url: Option<&'a Url>,
     warnings: SharedRenderWarnings,
     sources: Sources<'a>,
+    /// The render's abort signal: once it is raised no source is fetched, and
+    /// a fetch in progress can stop.
+    signal: Option<&'a AbortSignal>,
     /// The sources whose warning this loader already reported, so a layout
     /// warns once for each, however many times it reads it.
     reported: Mutex<HashSet<String>>,
@@ -311,8 +331,15 @@ impl<'a> NetworkFontFaceLoader<'a> {
             base_url,
             warnings,
             sources: Sources::Own(FontSources::default()),
+            signal: None,
             reported: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Stops fetching sources once `signal` is raised.
+    pub(crate) fn abort_signal(mut self, signal: Option<&'a AbortSignal>) -> Self {
+        self.signal = signal;
+        self
     }
 
     /// Reads and keeps outcomes in `sources`, which other loaders share.
@@ -350,10 +377,31 @@ impl FontFaceLoader for NetworkFontFaceLoader<'_> {
             );
             return None;
         };
-        let (outcome, warning) = self
+        // An aborted render needs no font, and the outcome of a source it
+        // did not fetch must not be kept for later readers.
+        if self.signal.is_some_and(AbortSignal::is_aborted) {
+            return None;
+        }
+        let Some((outcome, warning)) = self
             .sources
             .get()
-            .outcome(&url, || self.fetch_uncached(&url));
+            .outcome(&url, || self.fetch_uncached(&url))
+        else {
+            // One warning for the limit, not one for each source past it.
+            // CSS turns U+0000 into U+FFFD, so no source spells this key.
+            self.report_once(
+                "\0",
+                RenderWarning::new(
+                    WarningKind::ResourceLimitExceeded {
+                        kind: ResourceKind::Font,
+                        limit: MAX_FONT_SOURCE_FETCHES as u64,
+                        actual: MAX_FONT_SOURCE_FETCHES as u64 + 1,
+                    },
+                    "font-face source request limit was reached".into(),
+                ),
+            );
+            return None;
+        };
         if let Some(warning) = warning {
             self.report_once(url.as_str(), warning);
         }
@@ -374,7 +422,7 @@ impl NetworkFontFaceLoader<'_> {
             return (None, Some(warning));
         };
 
-        match network.fetch(get_request(url.clone(), ResourceKind::Font, None)) {
+        match network.fetch(get_request(url.clone(), ResourceKind::Font, self.signal)) {
             Ok(fetched) => (Some(Arc::from(&fetched.bytes[..])), None),
             Err(NetworkError::PolicyViolation(violation)) => {
                 let warning = RenderWarning::new(
