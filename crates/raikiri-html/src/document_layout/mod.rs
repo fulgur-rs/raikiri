@@ -430,9 +430,9 @@ impl DocumentLayout {
         let paired_style = if self.out.slices[i].page_index % 2 == 1 {
             None
         } else if i > 0 {
-            self.out.page_styles.get(i - 1)
+            self.out.page_styles.get(i - 1).map(|style| &**style)
         } else {
-            self.out.page_styles.get(i + 1)
+            self.out.page_styles.get(i + 1).map(|style| &**style)
         };
         Page {
             window_node_ids: false,

@@ -1006,7 +1006,7 @@ fn pipeline_resolves_a_named_first_page_from_the_first_page_cascade() {
         &query,
     )
     .expect("cascade");
-    assert_eq!(out.page_styles[0], full.page);
+    assert_eq!(*out.page_styles[0], full.page);
     // The reference cascade measures `line-height: normal` in the installed
     // fonts, not the pipeline's; everything else must match.
     let without_normal = |computed: &raikiri_style::ComputedStyles| {
@@ -2687,6 +2687,32 @@ fn pages_of_one_geometry_still_use_the_paragraphs_of_the_placement_probe() {
     );
     assert_eq!(kept, Some(false));
     assert_eq!(last_build, Some(raikiri_dom::IfcBuildMode::Retained));
+}
+
+#[test]
+fn pages_with_one_page_context_share_its_cascade_result() {
+    let doc = parse(
+        "<style>body { margin: 0 }\
+             @page { size: 400px 300px; margin: 10px; @top-left { content: 'a' } }\
+             div { height: 10px; break-after: page }</style>\
+             <div>1</div><div>2</div><div>3</div><div>4</div><div>5</div>",
+    );
+    let out = run(&doc);
+    assert_eq!(out.page_styles.len(), 5);
+    // Pages 3 and 5 are right pages after the first, and 2 and 4 are left
+    // pages: each pair asks for one page context and gets one result.
+    assert!(std::sync::Arc::ptr_eq(
+        &out.page_styles[2],
+        &out.page_styles[4]
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &out.page_styles[1],
+        &out.page_styles[3]
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &out.page_styles[0],
+        &out.page_styles[2]
+    ));
 }
 
 /// How many page contexts laying out `html` cascades, and whether the layout

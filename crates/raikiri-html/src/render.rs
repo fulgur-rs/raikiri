@@ -667,9 +667,9 @@ fn page_box_for_page(page: &PageCascadeResult, defaults: &PageDefaults) -> PageB
 /// and media context are fixed for the run, so per-page geometry and styles
 /// only need the page-context cascade inheriting from `base`'s root element.
 /// Pages share few distinct queries (a name, whether the page is the first,
-/// and its side), so each query's result is computed once and reused. The
-/// results are grouped by page name, and a cached result is reused only for
-/// an equal query.
+/// and its side), so each query's result is computed once and shared by
+/// every page that asks for it. The results are grouped by page name, and a
+/// cached result is reused only for an equal query.
 struct PageCascader<'a> {
     tree: &'a RuleTree,
     base: &'a CascadeResult,
@@ -685,7 +685,7 @@ thread_local! {
 
 /// `@page` cascade results by page name, each with the query it answers.
 type PageCascadeCache =
-    rustc_hash::FxHashMap<Option<Atom>, Vec<(PageContextQuery, PageCascadeResult)>>;
+    rustc_hash::FxHashMap<Option<Atom>, Vec<(PageContextQuery, std::sync::Arc<PageCascadeResult>)>>;
 
 impl<'a> PageCascader<'a> {
     fn new(tree: &'a RuleTree, base: &'a CascadeResult, media_context: &'a MediaContext) -> Self {
@@ -697,23 +697,32 @@ impl<'a> PageCascader<'a> {
         }
     }
 
-    fn page(&self, query: &PageContextQuery) -> PageCascadeResult {
+    /// The `@page` cascade for `query`, shared with every other page that
+    /// asks for an equal query rather than copied: a result holds every
+    /// margin-box rule that matches, so a copy per page would multiply the
+    /// author's margin-box rules by the page count.
+    fn page(&self, query: &PageContextQuery) -> std::sync::Arc<PageCascadeResult> {
         if let Some((_, page)) = self
             .cache
             .borrow()
             .get(&query.page_name)
             .and_then(|cached| cached.iter().find(|(cached, _)| cached == query))
         {
-            return page.clone();
+            return std::sync::Arc::clone(page);
         }
         #[cfg(test)]
         PAGE_CASCADES.with(|count| count.set(count.get() + 1));
-        let page = cascade_page_for_query(self.tree, self.base, self.media_context, query);
+        let page = std::sync::Arc::new(cascade_page_for_query(
+            self.tree,
+            self.base,
+            self.media_context,
+            query,
+        ));
         self.cache
             .borrow_mut()
             .entry(query.page_name.clone())
             .or_default()
-            .push((query.clone(), page.clone()));
+            .push((query.clone(), std::sync::Arc::clone(&page)));
         page
     }
 }
@@ -732,7 +741,10 @@ fn resolve_page_geometries(
     cascader: &PageCascader<'_>,
     defaults: &PageDefaults,
     slices: &[PageSlice],
-) -> (Vec<ResolvedPageGeometry>, Vec<PageCascadeResult>) {
+) -> (
+    Vec<ResolvedPageGeometry>,
+    Vec<std::sync::Arc<PageCascadeResult>>,
+) {
     let mut geometries = Vec::with_capacity(slices.len());
     let mut styles = Vec::with_capacity(slices.len());
     for slice in slices {
@@ -820,7 +832,7 @@ pub(crate) struct PipelineOutput {
     pub(crate) continuations: Vec<Continuation>,
     pub(crate) slices: Vec<PageSlice>,
     pub(crate) geometries: Vec<ResolvedPageGeometry>,
-    pub(crate) page_styles: Vec<raikiri_style::PageCascadeResult>,
+    pub(crate) page_styles: Vec<std::sync::Arc<raikiri_style::PageCascadeResult>>,
     pub(crate) warnings: Vec<RenderWarning>,
     /// The replaced resources this layout resolved, with the warnings each
     /// reported. They are among `warnings` too.
