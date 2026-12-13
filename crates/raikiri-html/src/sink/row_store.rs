@@ -64,6 +64,16 @@ pub(super) struct RowStore {
     closed: Vec<usize>,
     retained_source_ids: Vec<usize>,
     removed_nodes: usize,
+    /// Arena size right after the last compaction. Comments and other
+    /// non-row nodes stay behind, so the next compaction waits until the
+    /// arena has at least doubled: each pass then copies no more nodes than
+    /// were added since the previous one, which keeps the total linear. The
+    /// price is that closed rows can wait in the arena until it doubles, so
+    /// the arena peaks at about twice the retained nodes; the parser's node
+    /// limit counts every allocation and still bounds both.
+    retained_nodes: usize,
+    #[cfg(test)]
+    compactions: usize,
     row_source_ids: Vec<usize>,
 }
 
@@ -134,6 +144,9 @@ impl RowStore {
             closed: Vec::new(),
             retained_source_ids: Vec::new(),
             removed_nodes: 0,
+            retained_nodes: 0,
+            #[cfg(test)]
+            compactions: 0,
             row_source_ids: Vec::new(),
         })
     }
