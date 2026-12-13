@@ -578,7 +578,9 @@ pub struct FontFaceApplyReport {
     /// rationale as [`Self::applied`].
     pub aliased: Vec<(String, String)>,
     /// Families with no resolvable source left (every source unavailable,
-    /// oversized, unsupported-container, or rejected by the font library). Sorted, same
+    /// oversized, unsupported-container, or rejected by the font library,
+    /// or not tried because earlier sources used up the document's budget
+    /// for failed sources or filled its font layer). Sorted, same
     /// rationale. These families keep their existing behavior — typically
     /// the collection fallback — and never error.
     pub skipped: Vec<String>,
@@ -596,6 +598,16 @@ fn woff_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_be_bytes(
         bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?,
     ))
+}
+
+/// The sfnt size a WOFF/WOFF2 header declares (`totalSfntSize`), capped at
+/// [`FONT_SIZE_CAP`]: an upper bound on what a decode of `bytes` writes
+/// before it succeeds or fails. Zero for bytes that are not a container.
+pub(crate) fn web_font_decode_bound(bytes: &[u8]) -> u64 {
+    if !(bytes.starts_with(b"wOFF") || bytes.starts_with(b"wOF2")) {
+        return 0;
+    }
+    woff_u32(bytes, 16).map_or(0, |size| u64::from(size).min(FONT_SIZE_CAP))
 }
 
 /// Validate the WOFF 1 table directory before calling the decoder.
