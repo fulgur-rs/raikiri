@@ -119,7 +119,11 @@ impl<'r, 'a> LayoutOptions<'r, 'a> {
     /// A first width counts, so 129 different nodes can also exhaust the default.
     /// Existing hits remain usable. New entries beyond the limit return
     /// [`RenderError::LimitExceeded`]; in-progress constructions reserve entries.
-    /// This bounds entries, not bytes or RSS. Owned margin-box layouts are
+    /// A layout copies the element's subtree and ancestors, and one that
+    /// copies more than 4096 nodes counts as one entry for each started block
+    /// of 4096 nodes, up to the whole limit, so the limit also bounds the
+    /// copied nodes the cache keeps: about half a million at the default, or
+    /// one copy of a larger element. Owned margin-box layouts are
     /// independent and do not consume this cache budget.
     pub fn max_running_layout_entries(mut self, limit: usize) -> Self {
         self.max_running_layout_entries = limit;
