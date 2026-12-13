@@ -732,13 +732,23 @@ fn anonymous_text_runs(doc: &Document, container: usize) -> Vec<TextRun> {
             None => members.clear(),
         }
     };
+    // The text of a `details` outside its first summary is laid out by
+    // another item than the text of the summary, so a run ends where the
+    // text moves between them.
+    let mut in_details_content = None;
     for child in doc.children_through_contents(container) {
         let node = &doc.nodes[child];
         if !node.is_in_document() {
             continue;
         }
         match node.kind() {
-            NodeKind::Text if node.display() != DisplayValue::None => members.push(child),
+            NodeKind::Text if node.display() != DisplayValue::None => {
+                let side = crate::layout::page::in_details_content(doc, container, child);
+                if in_details_content.replace(side) != Some(side) {
+                    close(&mut members);
+                }
+                members.push(child);
+            }
             NodeKind::Element
                 if node.display() != DisplayValue::None && !node.is_unrendered_html_element() =>
             {

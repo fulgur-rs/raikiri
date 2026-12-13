@@ -600,3 +600,19 @@ fn the_block_around_the_rest_follows_a_details_laid_out_again() {
     assert_eq!(origin_of(&runs, "S"), (105.0, 13.0), "{runs:?}");
     assert_eq!(origin_of(&runs, "AB"), (115.0, 13.0), "{runs:?}");
 }
+
+#[test]
+fn the_text_of_a_summary_without_a_box_is_an_item_before_the_block() {
+    let runs = unmarked_runs(
+        "<details open style='display:flex'>XY<summary style='display:contents'>S</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "S"), (0.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "XY"), (10.0, 13.0), "{runs:?}");
+    let runs = unmarked_runs(
+        "<details open style='display:flex'>XY<summary style='display:contents'>S<b>T</b></summary>Z</details>",
+    );
+    assert_eq!(origin_of(&runs, "S"), (0.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "T"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "XY"), (20.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "Z"), (40.0, 13.0), "{runs:?}");
+}
