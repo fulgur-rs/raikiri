@@ -500,7 +500,9 @@ fn fetch_link_stylesheet(
 ) -> Option<StylesheetSource> {
     // A relative URL without a base, or otherwise invalid href: there is no
     // request to report and the link contributes no stylesheet source.
-    let url = resolve_url(href, base_url)?;
+    // A fragment is not part of the request, so links that differ only by
+    // fragment share one fetch and one entry in the URL count.
+    let url = crate::fetch::url_without_fragment(&resolve_url(href, base_url)?);
     if !links.outcomes.contains_key(&url) {
         if links.outcomes.len() >= MAX_LINK_STYLESHEET_FETCHES {
             let requested = links.outcomes.len() + 1;

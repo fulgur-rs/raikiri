@@ -91,12 +91,12 @@ fn limit_warnings(doc: &UncascadedDocument) -> usize {
 }
 
 #[test]
-fn links_to_one_url_share_one_request() {
+fn links_to_one_url_share_one_request_whatever_their_fragment() {
     let provider = SizedSheets::new(16);
     let links = format!(
-        "{}<link rel=stylesheet href=a.css media=print>{}",
+        "{}<link rel=stylesheet href=a.css#print media=print>{}",
         link("a.css"),
-        link("a.css")
+        link("a.css#again")
     );
     let doc = parse_links(&provider, &links);
     assert_eq!(provider.requests(), ["https://page.example/a.css"]);
