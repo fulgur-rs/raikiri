@@ -209,6 +209,16 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
             // shape to `usvg`.
             continue;
         };
+        // Reading the declarations is charged before they are parsed: a
+        // selector list repeats a rule's declarations once per selector, so a
+        // long value would otherwise be parsed and copied that many times
+        // before the budget turns the shape away. A shape that goes over the
+        // budget is left to `usvg`, with the ones after it.
+        let read = geometry::declared_bytes(&found, wanted);
+        if budget.bytes(read).is_err() {
+            spent = true;
+            continue;
+        }
         let mut declared = if styled {
             geometry::cascade(found.iter().copied(), properties)
         } else {
@@ -221,11 +231,9 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
                 *value = Declared::Opaque;
             }
         }
-        // Reading the declarations and writing the attributes is charged before
-        // anything is written: a long value that a rule gives to many shapes
-        // is copied for each of them, so the source could grow without bound.
-        // A shape that goes over the budget is left to `usvg`, with the ones
-        // after it.
+        // Writing the attributes is charged before anything is written: a
+        // long value that a rule gives to many shapes is copied for each of
+        // them, so the source could grow without bound.
         let written = declared
             .iter()
             .filter_map(|(property, value)| match value {
@@ -233,8 +241,7 @@ pub(crate) fn like_browsers(source: &str) -> Cow<'_, str> {
                 Declared::Opaque => None,
             })
             .fold(0, usize::saturating_add);
-        let read = geometry::declared_bytes(&found, wanted);
-        if budget.bytes(read.saturating_add(written)).is_err() {
+        if budget.bytes(written).is_err() {
             spent = true;
             continue;
         }
