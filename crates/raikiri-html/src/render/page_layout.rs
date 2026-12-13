@@ -21,7 +21,7 @@ pub(super) struct LaidOut {
     pub(super) document: Document,
     pub(super) slices: Vec<PageSlice>,
     pub(super) geometries: Vec<ResolvedPageGeometry>,
-    pub(super) page_styles: Vec<PageCascadeResult>,
+    pub(super) page_styles: Vec<std::sync::Arc<PageCascadeResult>>,
     pub(super) continuations: Vec<Continuation>,
 }
 
