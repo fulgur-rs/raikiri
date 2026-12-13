@@ -310,7 +310,7 @@ impl GeneratedBlock {
     pub(crate) fn into_item(mut self, cv: &ComputedValues, percent_padding: bool) -> Self {
         // The item takes each size it has a border-box value for, and the
         // box fills it there.
-        let taken = crate::layout::box_style_data::recipes::item_sizes(cv, percent_padding);
+        let taken = crate::layout::box_style_data::recipes::item_sizes(cv, percent_padding, false);
         for (size, taken) in [
             &mut self.width,
             &mut self.min_width,

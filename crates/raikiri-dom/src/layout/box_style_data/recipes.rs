@@ -245,7 +245,7 @@ fn copy_float_properties(
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
     let neutral = neutral_initial_values();
     let [width, min_width, max_width, height, min_height, max_height] =
-        item_sizes(cv, percent_padding);
+        item_sizes(cv, percent_padding, false);
     values.width = width.unwrap_or(neutral.width);
     values.min_width = min_width.unwrap_or(neutral.min_width);
     values.max_width = max_width.unwrap_or(neutral.max_width);
@@ -288,7 +288,7 @@ fn copy_item_properties(
     values.margin = cv.margin.clone();
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
     let [width, min_width, max_width, height, min_height, max_height] =
-        item_sizes(cv, percent_padding);
+        item_sizes(cv, percent_padding, container.display.is_flex_container());
     // A row runs along the container's inline axis, a column across it.
     let row = matches!(
         container.flex_direction,
@@ -329,8 +329,15 @@ fn copy_item_properties(
 /// max-height]`: each one that has a border-box value here, which the item
 /// takes in place of the box. A length, a percentage, or `auto`, with
 /// padding of lengths, has one; a size the box keeps resolves against the
-/// item instead of the container.
-pub(crate) fn item_sizes(cv: &ComputedValues, percent_padding: bool) -> [Option<L>; 6] {
+/// item instead of the container. Where `percent_padding` holds, a
+/// percentage of the horizontal padding is folded into the widths (see
+/// [`takes_percent_padding`]); `flex_item` tells whether the item is a flex
+/// item, which may shrink below its width.
+pub(crate) fn item_sizes(
+    cv: &ComputedValues,
+    percent_padding: bool,
+    flex_item: bool,
+) -> [Option<L>; 6] {
     let edges = item_edges(cv, percent_padding);
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
     let size = |value: &L, edges: Option<Edges>| {
@@ -372,9 +379,11 @@ pub(crate) fn item_sizes(cv: &ComputedValues, percent_padding: bool) -> [Option<
     // A percentage of the padding counts as zero while the container's size
     // is not known (CSS Sizing 3 §5.2.1), where the item's `calc()` width
     // would count as `auto`: the length and the rest of the edges stay a
-    // floor of the item.
+    // floor of a float or grid item, which never shrinks below its width. A
+    // flex item may shrink below it, so it takes no floor.
     if let (L::Px(width), Some(edges), Some(minimum)) = (&cv.width, edges[0], &mut sizes[1])
         && !border_box
+        && !flex_item
         && edges.percent != 0.0
     {
         raise_minimum(minimum, width + edges.px);

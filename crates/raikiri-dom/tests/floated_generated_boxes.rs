@@ -573,6 +573,17 @@ fn floats_of_an_inline_element_are_floats_of_its_paragraph() {
             ],
             &[("xx", [0.0, 8.0])],
         ),
+        // The anonymous cell of the paragraph follows a cell, or a row.
+        (
+            r#"<style>.w::before{content:"xx";float:left}</style><div id=w style="display:table;width:200px"><div id=c style="display:table-cell;width:50px;height:30px">C</div><span class=w id=s>A</span></div>"#,
+            &[("s", [70.0, 0.0, 10.0, 10.0])],
+            &[("xx", [50.0, 8.0])],
+        ),
+        (
+            r#"<style>.w::before{content:"xx";float:left}</style><div id=w style="display:table;width:200px"><div style="display:table-row"><div id=c style="display:table-cell;height:30px">C</div></div><span class=w id=s>A</span></div>"#,
+            &[("s", [20.0, 30.0, 10.0, 10.0])],
+            &[("xx", [0.0, 38.0])],
+        ),
         // The paragraph of an inline-block holds the float.
         (
             r#"<style>.w::before{content:"";float:left;width:30px;height:20px}</style><div id=w style="display:inline-block;width:100px"><span class=w id=s>A</span></div>"#,
@@ -636,20 +647,12 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
             ],
             &[],
         ),
-        // The length stays the floor of the float's width where the
-        // container is sized from its content, and the percentage counts as
-        // zero there.
+        // The length stays the floor of the float's or grid item's width
+        // where the container is sized from its content, and the percentage
+        // counts as zero there.
         (
             r#"<style>.w::before{content:"";float:left;width:20px;padding-left:10%;height:10px}</style><div id=o style="float:left"><div id=w class=w></div></div>"#,
             &[("o", [0.0, 0.0, 20.0, 10.0])],
-            &[],
-        ),
-        (
-            r#"<style>.w::before{content:"";width:20px;padding-left:10%;height:10px}</style><div id=w class=w style="display:inline-flex"><span id=s>A</span></div>"#,
-            &[
-                ("w", [0.0, 0.0, 30.0, 10.0]),
-                ("s", [20.0, 0.0, 10.0, 10.0]),
-            ],
             &[],
         ),
         (
@@ -658,6 +661,23 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
                 ("w", [0.0, 0.0, 20.0, 20.0]),
                 ("s", [0.0, 10.0, 20.0, 10.0]),
             ],
+            &[],
+        ),
+        // A flex item with a length and a percentage padding, which shrinks
+        // to fit, also as a scroll container.
+        (
+            r#"<style>.w::before{content:"";width:20px;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [40.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:200px;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:100px"><span id=s>A</span></div>"#,
+            &[("s", [90.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:200px;padding-left:10%;overflow:hidden;height:10px}</style><div id=w class=w style="display:flex;width:100px"><span id=s>A</span></div>"#,
+            &[("s", [90.0, 0.0, 10.0, 10.0])],
             &[],
         ),
         // A flex item in a vertical writing mode.
