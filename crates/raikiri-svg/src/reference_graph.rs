@@ -977,7 +977,10 @@ fn sets_marker(node: Node<'_, '_>, at: MarkerAt) -> bool {
 /// The values of the attributes named `name` that `usvg` may read on `node`:
 /// those in no namespace and in the namespaces it reads. A document can give
 /// an element more than one, so a count takes the largest.
-fn usvg_attributes<'a>(node: Node<'a, '_>, name: &'a str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn usvg_attributes<'a>(
+    node: Node<'a, '_>,
+    name: &'a str,
+) -> impl Iterator<Item = &'a str> {
     node.attributes()
         .filter(move |attribute| attribute.name() == name && is_read_by_usvg(attribute.namespace()))
         .map(|attribute| attribute.value())

@@ -26,6 +26,7 @@ mod fetch;
 mod font_collection;
 mod import;
 mod input;
+mod open_elements;
 pub use import::expand_live_stylesheet_imports;
 mod parse;
 mod render;

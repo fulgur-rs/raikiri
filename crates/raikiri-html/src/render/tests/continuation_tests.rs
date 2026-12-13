@@ -26,7 +26,7 @@ fn run(html: &str) -> PipelineOutput {
             property_observer: None,
             preload_background_images: false,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .expect("layout")
@@ -56,7 +56,7 @@ fn run_with_page_limit(html: &str, max_pages: u32) -> PipelineOutput {
             property_observer: None,
             preload_background_images: false,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .expect("layout")
@@ -345,7 +345,7 @@ fn narrower_later_pages_count_toward_the_page_limit() {
             property_observer: None,
             preload_background_images: false,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
     assert!(matches!(
@@ -794,7 +794,7 @@ fn a_cancellation_while_measuring_a_continuation_aborts_the_run() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
     assert!(matches!(result, Ok(PipelineRun::Aborted)));

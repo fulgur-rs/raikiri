@@ -136,7 +136,7 @@ fn failed_decode_keeps_only_its_checked_key_and_never_charges_again() {
             ))
             .is_none()
     );
-    assert_eq!(images.state().attempts, 1);
+    assert_eq!(images.state().preloads.attempts(), 1);
     assert_eq!(images.state().data.len(), 1);
     assert_eq!(used(&resources), key_bytes(bytes));
     assert_eq!(process.retained(), key_bytes(bytes));
