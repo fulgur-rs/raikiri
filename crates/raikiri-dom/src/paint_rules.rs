@@ -2328,7 +2328,8 @@ pub fn sort_document_paint_children(
 /// a flex or grid `details`, whose children other than its first summary and
 /// its `::before` and `::after` are laid out by one block item. They paint
 /// together at the place of that item, as the children of a block: their
-/// own `order` and the `z-index` of a static box do not apply. Returns
+/// own `order` and the `z-index` of a static box do not apply, and floats
+/// paint after the in-flow boxes. Returns
 /// `false`, leaving `children` as they are, for any other `parent`.
 pub fn sort_details_paint_children(
     document: &Document,
@@ -2342,12 +2343,14 @@ pub fn sort_details_paint_children(
     let display = document.nodes[parent].display();
     children.sort_by_key(|&child| {
         if !document.paints_in_details_content(parent, child) {
-            return document_paint_child_key(document, child, display, cascade);
+            let (stack, _, order) = document_paint_child_key(document, child, display, cascade);
+            return (stack, order, 0);
         }
-        let (stack, _, _) = document_paint_child_key(document, child, DisplayValue::Block, cascade);
         // In-flow boxes and floats paint with the block, at its place
-        // among the items.
-        (stack, 0, 0)
+        // among the items, and floats after the in-flow boxes of the block.
+        let (stack, float, _) =
+            document_paint_child_key(document, child, DisplayValue::Block, cascade);
+        (stack, 0, float)
     });
     true
 }

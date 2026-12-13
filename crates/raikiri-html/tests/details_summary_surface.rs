@@ -577,6 +577,12 @@ fn the_summary_paints_before_the_block_around_the_rest() {
         "summary{list-style:none}",
     );
     assert_eq!(boxes[boxes.len() - 2..], [(0.0, 10.0), (-10.0, 30.0)]);
+    // A float in the block paints over the block after it.
+    let boxes = painted_boxes(
+        "<details open style='display:flex'><summary style='width:10px;height:20px'></summary><div style='float:left;width:20px;height:20px;background:red'></div><div style='width:30px;height:20px;background:blue'></div></details>",
+        "summary{list-style:none}",
+    );
+    assert_eq!(boxes[boxes.len() - 2..], [(10.0, 30.0), (10.0, 20.0)]);
     // With a `::before` item before the summary too.
     let boxes = painted_boxes(
         "<details open class=q style='display:flex'><summary style='width:10px;height:20px;background:blue'></summary><div style='width:30px;height:20px;margin-left:-15px;background:red'></div></details>",
