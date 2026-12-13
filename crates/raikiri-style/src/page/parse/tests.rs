@@ -21,3 +21,12 @@ fn page_rule_drops_viewport_lengths_outside_custom_properties() {
     assert!(!page_rule_drops_value("bleed", "6pt"));
     assert!(!is_valid_page_descriptor("bleed", "1vh"));
 }
+
+#[test]
+fn page_names_past_the_property_bound_make_the_selector_invalid() {
+    let longest = "a".repeat(crate::property::MAX_PAGE_NAME_BYTES);
+    assert!(is_valid_page_selector(&longest));
+    assert!(is_valid_page_selector(&format!("{longest}:first")));
+    assert!(!is_valid_page_selector(&format!("{longest}a")));
+    assert!(!is_valid_page_selector(&format!(":left, {longest}a")));
+}

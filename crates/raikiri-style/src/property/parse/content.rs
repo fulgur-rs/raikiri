@@ -22,10 +22,10 @@ pub(crate) const MAX_PAGE_NAME_BYTES: usize = 256;
 /// Compare ASCII-case-insensitively, but preserve the authored spelling
 /// (Atom is case-sensitive).
 ///
-/// A name longer than [`MAX_PAGE_NAME_BYTES`] makes the declaration invalid.
-/// Pagination copies the page name of a box into every break opportunity and
-/// every page under it, so an unbounded name would multiply its length by
-/// the number of boxes.
+/// A name longer than [`MAX_PAGE_NAME_BYTES`] makes the declaration invalid,
+/// as it makes an `@page` selector invalid. Pagination copies the page name
+/// of a box into every break opportunity and every page under it, so the
+/// bound keeps each copy small instead of as long as the author likes.
 pub(super) fn parse_page_value(input: &mut Parser<'_, '_>) -> Option<PageValue> {
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Some(PageValue::Auto);
