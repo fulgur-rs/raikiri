@@ -88,6 +88,59 @@ struct Rows {
     /// Whether the last row fills its columns in turn (`column-fill: auto`)
     /// rather than balance them.
     fills: bool,
+    /// The ends of the fragmentainers of an outer fragmentation context that
+    /// the container is broken across, which move and cut its rows.
+    outer: Option<OuterBreaks>,
+}
+
+/// Where the fragmentainers of an outer fragmentation context end, along the
+/// block axis from the top of the content box of a container broken across
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct OuterBreaks {
+    /// The room the first fragmentainer leaves the content box.
+    first: f32,
+    /// The block size of each later fragmentainer.
+    later: f32,
+}
+
+impl OuterBreaks {
+    /// Where the fragmentainer `index` ends.
+    fn end(self, index: usize) -> f32 {
+        self.first + index as f32 * self.later
+    }
+
+    /// Where the fragmentainer `index` starts.
+    fn start(self, index: usize) -> f32 {
+        index
+            .checked_sub(1)
+            .map_or(0.0, |previous| self.end(previous))
+    }
+
+    /// The fragmentainer that holds what starts at `offset`: one that ends
+    /// there holds nothing that starts at its end.
+    fn index_of(self, offset: f32) -> usize {
+        if offset < self.first - EPSILON {
+            return 0;
+        }
+        (((offset - self.first + EPSILON) / self.later)
+            .floor()
+            .max(0.0) as usize
+            + 1)
+        .min(MAX_COLUMNS)
+    }
+
+    /// The fragmentainer whose end `offset` reaches: the last one that what
+    /// ends at `offset` takes room in.
+    fn index_reaching(self, offset: f32) -> usize {
+        if offset <= self.first + EPSILON {
+            return 0;
+        }
+        (((offset - self.first - EPSILON) / self.later)
+            .ceil()
+            .max(0.0) as usize)
+            .min(MAX_COLUMNS)
+    }
 }
 
 impl Arrangement {
@@ -127,6 +180,95 @@ impl Arrangement {
             start: self.rows[base + piece.column / count].start,
             row: base + piece.column / count,
         }));
+    }
+}
+
+impl Rows {
+    /// The row of columns `height` long that holds `offset`, or the next one
+    /// when `offset` lies in the gap after a row, from its start to its end.
+    fn row_around(self, offset: f32, height: f32) -> (f32, f32) {
+        let Some(breaks) = self.outer.filter(|_| self.wrap) else {
+            return row_around(offset, height, self);
+        };
+        // Each row starts at least `height` after the one before it, which
+        // is no less than a pixel here (see [`breaks_in_outer_columns`]).
+        let mut start = 0.0f32;
+        while offset > start + height + EPSILON {
+            start = self.next_row(start, height, breaks);
+        }
+        (start, start + height)
+    }
+
+    /// Where the row after the one that starts at `start` starts: a row gap
+    /// below it, at the start of the next outer fragmentainer when the gap
+    /// reaches that, and there too when the row does not fit in what is left
+    /// of the fragmentainer it would start in, as in Chromium.
+    fn next_row(self, start: f32, height: f32, breaks: OuterBreaks) -> f32 {
+        let end = start + height;
+        let next = end + self.gap;
+        let boundary = breaks.end(breaks.index_reaching(end));
+        if boundary <= next + EPSILON || next + height > boundary + EPSILON {
+            boundary
+        } else {
+            next
+        }
+    }
+
+    /// The row after the one that starts at `start`, with the columns
+    /// `height` long that `self` gives.
+    fn following(self, start: f32, height: f32) -> f32 {
+        match self.outer.filter(|_| self.wrap) {
+            Some(breaks) => self.next_row(start, height, breaks),
+            None => start + height + self.gap,
+        }
+    }
+
+    /// The pieces of the rows of columns `height` long from `cursor` on, in
+    /// the row `row` (its start and its end): the rest of that row, then
+    /// each row after it, each cut where an outer fragmentainer ends. Each
+    /// piece holds a row of columns, from its start, as long as it is.
+    fn pieces_from(self, cursor: f32, row: (f32, f32), height: f32) -> RowPieces {
+        RowPieces {
+            rows: self,
+            height,
+            pieces: Vec::new(),
+            next: (cursor, row.0, row.1),
+        }
+    }
+}
+
+/// The pieces of rows that [`Rows::pieces_from`] gives, found as they are
+/// asked for.
+struct RowPieces {
+    rows: Rows,
+    height: f32,
+    /// The start and the length of each piece found so far.
+    pieces: Vec<(f32, f32)>,
+    /// Where the next piece starts, with the start and the end of its row.
+    next: (f32, f32, f32),
+}
+
+impl RowPieces {
+    /// The start and the length of the piece `index`.
+    fn get(&mut self, index: usize) -> (f32, f32) {
+        let index = index.min(MAX_COLUMNS);
+        while self.pieces.len() <= index {
+            let (from, row_start, row_end) = self.next;
+            let cut = self
+                .rows
+                .outer
+                .filter(|_| self.rows.wrap)
+                .map_or(f32::INFINITY, |breaks| breaks.end(breaks.index_of(from)));
+            let end = row_end.min(cut);
+            self.pieces.push((from, (end - from).max(0.0)));
+            self.next = if end < row_end - EPSILON {
+                (end, row_start, row_end)
+            } else {
+                let start = self.rows.following(row_start, self.height);
+                (start, start, start + self.height)
+            };
+        }
+        self.pieces[index]
     }
 }
 
@@ -175,39 +317,54 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
             }
             let size = before + item.block_size() + after;
             if let Some(height) = rows.height {
-                let (start, end) = row_around(cursor, height, rows);
+                let (start, end) = rows.row_around(cursor, height);
                 // A spanner that an earlier one left in the gap after a row
                 // starts the next row, and so does one that the rest of a
                 // row holding content does not hold.
                 if cursor < start {
                     cursor = start;
                 } else if cursor > start + EPSILON && cursor + size > end + EPSILON && rows.wrap {
-                    cursor = start + height + rows.gap;
+                    cursor = rows.following(start, height);
                 }
-                row_end = row_end.max(row_around(cursor, height, rows).1);
+                row_end = row_end.max(rows.row_around(cursor, height).1);
             }
-            out.rows.push(RowBox {
-                start: cursor,
-                length: size,
-                first_column: out
-                    .rows
-                    .last()
-                    .map_or(0, |row| row.first_column + row.columns),
-                columns: 1,
-            });
-            out.placed.push(Placed {
-                piece: Piece {
-                    item: index,
-                    column: 0,
-                    top: before,
-                    size: item.block_size(),
-                    origin: before,
-                    lines: None,
-                    row: 0,
-                },
-                start: cursor,
-                row: out.rows.len() - 1,
-            });
+            // An outer column end cuts a spanner that reaches past it: the
+            // rest of it goes on at the top of the next outer column, as in
+            // Chromium.
+            let breaks = rows.outer.filter(|_| rows.wrap);
+            let end = cursor + size;
+            let (top, bottom) = (cursor + before, cursor + before + item.block_size());
+            let mut from = cursor;
+            for _ in 0..MAX_COLUMNS {
+                let to = breaks.map_or(end, |breaks| breaks.end(breaks.index_of(from)).min(end));
+                out.rows.push(RowBox {
+                    start: from,
+                    length: to - from,
+                    first_column: out
+                        .rows
+                        .last()
+                        .map_or(0, |row| row.first_column + row.columns),
+                    columns: 1,
+                });
+                let shown = top.max(from);
+                out.placed.push(Placed {
+                    piece: Piece {
+                        item: index,
+                        column: 0,
+                        top: shown - from,
+                        size: (bottom.min(to) - shown).max(0.0),
+                        origin: top - from,
+                        lines: None,
+                        row: 0,
+                    },
+                    start: from,
+                    row: out.rows.len() - 1,
+                });
+                if to >= end - EPSILON {
+                    break;
+                }
+                from = to;
+            }
             cursor += size;
             spanner_end_margin = Some(after);
             index += 1;
@@ -225,25 +382,29 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
         let balances = end < items.len() || !rows.fills;
         match rows.height {
             Some(height) => {
-                let (start, mut end_of_row) = row_around(cursor, height, rows);
+                let (start, mut end_of_row) = rows.row_around(cursor, height);
+                let mut row_start = start;
                 // Content that a spanner left in the gap after a row starts
                 // the next row, and so does content that finds no room left
                 // in its row.
                 if cursor < start {
                     cursor = start;
                 } else if rows.wrap && cursor > start + EPSILON && cursor >= end_of_row - EPSILON {
-                    cursor = start + height + rows.gap;
+                    cursor = rows.following(start, height);
+                    row_start = cursor;
                     end_of_row = cursor + height;
                 }
-                let first = (end_of_row - cursor).max(0.0);
                 let count = rows.count;
-                let length = |column: usize| {
-                    if !rows.wrap || column < count {
-                        first
-                    } else {
-                        height
-                    }
-                };
+                // The pieces of rows the columns of the segment fill, `count`
+                // columns to a piece, or all of them in the one row of a
+                // container that does not wrap.
+                let slots = std::cell::RefCell::new(rows.pieces_from(
+                    cursor,
+                    (row_start, end_of_row),
+                    height,
+                ));
+                let slot_of = |column: usize| if rows.wrap { column / count } else { 0 };
+                let length = |column: usize| slots.borrow_mut().get(slot_of(column)).1;
                 let breaking = |column: usize| length(column).max(MIN_PROGRESS);
                 let (greedy, _) = place_in(segment, &breaking);
                 let taken = columns_taken(&greedy);
@@ -295,13 +456,6 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                 } else {
                     greedy
                 };
-                let row_start = |row: usize| {
-                    if row == 0 {
-                        cursor
-                    } else {
-                        start_of_row(cursor, height, rows) + row as f32 * (height + rows.gap)
-                    }
-                };
                 let row_count = if rows.wrap {
                     columns_taken(&pieces).div_ceil(count)
                 } else {
@@ -309,19 +463,20 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                 };
                 let unwrapped = (!rows.wrap).then(|| columns_taken(&pieces).max(1));
                 out.record(index, &pieces, unwrapped.unwrap_or(count), &|row| {
-                    let length = if row + 1 == row_count {
-                        last_length
-                    } else {
-                        length(row * count)
-                    };
-                    (row_start(row), length)
+                    let (start, length) = slots.borrow_mut().get(row);
+                    (
+                        start,
+                        if row + 1 == row_count {
+                            last_length
+                        } else {
+                            length
+                        },
+                    )
                 });
-                let last_start = row_start(row_count - 1);
-                row_end = row_end.max(if row_count == 1 {
-                    end_of_row
-                } else {
-                    last_start + height
-                });
+                // The content ends in the last piece it fills, which ends
+                // the row where it is the last piece of it.
+                let (last_start, last_room) = slots.borrow_mut().get(row_count - 1);
+                row_end = row_end.max(last_start + last_room);
                 cursor = last_start + last_length;
             }
             None => {
@@ -414,7 +569,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
     if !style.rows.is_active()
         || !style.horizontal
         || tree.nodes[index].used_writing_mode.is_vertical()
-        || !tree.context.fragmentation_stack.is_empty()
+        || !tree.context.fragmentation_stack.is_empty() && !breaks_in_outer_columns(tree, index, style)
         || multicol_has_out_of_flow_descendant(tree, index)
         || multicol_has_nested_descendant(tree, index)
         // The container's own lines would need a paragraph of their own.
@@ -443,6 +598,37 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
     (!floated && !placed.is_empty()).then_some(placed)
 }
 
+/// Whether the rows of the container `index`, in the columns of another,
+/// go on in those columns as [`plan_nested`] breaks them: rows of a column
+/// height of their own that wrap, in a container whose height follows them,
+/// in outer columns of a set height that no other column container holds,
+/// with no minimum block size, generated content or break avoidance of its
+/// own.
+/// Other containers there keep the ordinary layout, which fills columns as
+/// tall as the outer ones, as Chromium does when the rows do not wrap or
+/// have no height.
+fn breaks_in_outer_columns(tree: &LayoutSession<'_>, index: usize, style: MulticolStyle) -> bool {
+    let css = style_of(tree, index);
+    let node = layout_node(tree, index);
+    let stack = &tree.context.fragmentation_stack;
+    stack.len() == 1
+        && stack[0].available_height.is_some()
+        // Only the outer container's own children go on in its columns.
+        && tree
+            .taffy_parent_of(index)
+            .is_some_and(|parent| tree.nodes[parent].multicol.is_some())
+        && style.rows.wrap
+        && style.rows.height.is_some_and(|height| height >= MIN_PROGRESS)
+        && !style.height_definite
+        && css.size().height.is_auto()
+        && css.min_size().height.is_auto()
+        && css.max_size().height.is_auto()
+        && !node.clones_box_decorations
+        && !node.has_logical_min_block_size
+        && !node.has_before_or_after_content
+        && node.break_inside == BreakInside::Auto
+}
+
 /// The used rows of the container: its column height, or, for a container
 /// that wraps without one, the height of its content box when that is
 /// definite.
@@ -458,6 +644,7 @@ fn used_rows(rows: ColumnRows, content_height: Option<f32>, count: usize, fills:
         wrap: rows.wrap,
         gap,
         fills,
+        outer: None,
     }
 }
 
@@ -479,20 +666,7 @@ pub(super) fn layout(
     let placements: Vec<LinePlacement> = if perform {
         Vec::new()
     } else {
-        children
-            .iter()
-            .filter_map(|&child| {
-                let root = tree.nodes[child].ifc.as_ref()?;
-                Some((
-                    child,
-                    root.multicol_fragments.clone(),
-                    root.multicol_fragment_origins_recorded,
-                    root.multicol_fragment_physical_offsets,
-                    root.multicol_piece_extents.clone(),
-                    root.columns_last_baseline,
-                ))
-            })
-            .collect()
+        line_placements(tree, children)
     };
     // The block layout of the container sizes its border box and finds the
     // static positions of its own out-of-flow boxes, which leave the columns.
@@ -610,6 +784,231 @@ pub(super) fn layout(
     Some(output)
 }
 
+/// The rows of a column container that the columns of an outer container
+/// break: where they go once a row that does not fit in what is left of an
+/// outer column moves to the next one, and a row taller than an outer column
+/// is cut at its end, as in Chromium.
+pub(super) struct NestedRows {
+    items: Vec<Item>,
+    arrangement: Arrangement,
+    context: FragmentationContext,
+    insets: Edges<f32>,
+    /// The inline size of the container's border box.
+    width: f32,
+    breaks: OuterBreaks,
+    /// The block size of the container's box in each outer column it
+    /// reaches.
+    heights: Vec<f32>,
+    /// The block size of the container's box in the first outer column.
+    pub(super) first_height: f32,
+    /// The outer columns it reaches after the first.
+    pub(super) columns: usize,
+    /// Where its border box ends in the last outer column it reaches, from
+    /// the top of that column.
+    pub(super) end: f32,
+}
+
+/// Plan how the rows of the column container `index`, whose border box its
+/// own layout made `size` and which starts `offset` below the top of an
+/// outer column `height` long, go on in the following outer columns.
+/// Percentages of its padding resolve against `basis`. A bottom padding and
+/// border that the outer column holding the last row has no room for move
+/// on to the next one, as Chromium's do. `None` when this strategy does not
+/// lay the rows out (see [`breaks_in_outer_columns`]).
+pub(super) fn plan_nested(
+    tree: &mut LayoutSession<'_>,
+    index: usize,
+    size: Size<f32>,
+    offset: f32,
+    height: f32,
+    basis: f32,
+) -> Option<NestedRows> {
+    let style = tree.nodes[index].multicol?;
+    let children = supported(tree, index)?;
+    let insets = container_insets(tree, index, basis);
+    let width = size.width;
+    let content_width = (width - insets.left - insets.right).max(0.0);
+    let first = height - offset - insets.top;
+    let context = FragmentationContext::resolve(content_width, None, style)?;
+    let mut rows = used_rows(
+        style.rows,
+        None,
+        context.column_count,
+        style.column_fill == ColumnFillValue::Auto,
+    );
+    // A top padding and border that reach past the outer column, or outer
+    // columns shorter than a pixel, leave the container's own layout.
+    (first >= 0.0 && height >= MIN_PROGRESS).then_some(())?;
+    let breaks = OuterBreaks {
+        first,
+        later: height,
+    };
+    rows.outer = Some(breaks);
+    // The children are laid out again below; where that gives up, they get
+    // back the placements of the container's own layout, which stays.
+    let kept = keep_placements(tree, &children);
+    let mut items = Vec::with_capacity(children.len());
+    for &child in &children {
+        let Some(item) = column_item(
+            tree,
+            index,
+            child,
+            (context.column_width, content_width),
+            None,
+        ) else {
+            kept.put_back(tree);
+            return None;
+        };
+        items.push(item);
+    }
+    let arrangement = arrange(&items, rows);
+    let mut columns = breaks.index_reaching(arrangement.end);
+    let mut heights: Vec<f32> = (0..=columns)
+        .map(|column| breaks.end(column) - breaks.start(column))
+        .collect();
+    heights[0] += insets.top;
+    let last = heights[columns] - (breaks.end(columns) - arrangement.end);
+    if arrangement.end + insets.bottom > breaks.end(columns) + EPSILON {
+        heights[columns] = last;
+        heights.push(insets.bottom);
+        columns += 1;
+    } else {
+        heights[columns] = last + insets.bottom;
+    }
+    Some(NestedRows {
+        first_height: heights[0],
+        end: heights[columns],
+        heights,
+        items,
+        arrangement,
+        context,
+        insets,
+        width,
+        breaks,
+        columns,
+    })
+}
+
+/// What a layout of the rows left in the children of a container: where
+/// each stands, and where the lines of a paragraph are in the columns.
+struct KeptPlacements {
+    layouts: Vec<(usize, BoxLayout)>,
+    lines: Vec<LinePlacement>,
+}
+
+impl KeptPlacements {
+    /// Put back what [`keep_placements`] kept.
+    fn put_back(self, tree: &mut LayoutSession<'_>) {
+        for (child, layout) in self.layouts {
+            tree.nodes[child].layout = layout;
+        }
+        restore(tree, self.lines);
+    }
+}
+
+/// Keep where the last layout of the rows placed `children`, to put back
+/// after a layout of them that is not used.
+fn keep_placements(tree: &LayoutSession<'_>, children: &[usize]) -> KeptPlacements {
+    KeptPlacements {
+        layouts: children
+            .iter()
+            .map(|&child| (child, tree.nodes[child].layout))
+            .collect(),
+        lines: line_placements(tree, children),
+    }
+}
+
+/// Record the rows that `plan` breaks across outer columns, in place of the
+/// records of the container's own layout of them: its box `root` in the
+/// first outer column, and a box of its own in each later one, which stands
+/// `row_step` further along the inline axis and starts `row_top` from the
+/// top of the first box, at the top of its outer column.
+pub(super) fn apply_nested(
+    tree: &mut LayoutSession<'_>,
+    root: usize,
+    plan: &NestedRows,
+    row_top: f32,
+    row_step: f32,
+) -> Option<()> {
+    let first = tree.fragment_tree.fragments[root];
+    tree.fragment_tree.fragments[root].rect.height = plan.first_height;
+    let stale: Vec<usize> = tree
+        .fragment_tree
+        .fragments
+        .iter()
+        .enumerate()
+        .filter(|(_, fragment)| fragment.parent == Some(root))
+        .map(|(index, _)| index)
+        .collect();
+    tree.fragment_tree.retire_subtrees(stale);
+    let mut records = vec![(root, Point::ZERO)];
+    // Each box is a slice of the whole box, which its border and background
+    // follow (CSS Fragmentation 3, 5.4): the group of its outer column names
+    // the slice.
+    let mut slices = Vec::with_capacity(plan.columns + 1);
+    let mut slice_start = 0.0f32;
+    for column in 0..=plan.columns {
+        let height = plan.heights[column];
+        slices.push(crate::fragment::MulticolGroup {
+            context: FragmentationContext {
+                origin_x: plan.insets.left,
+                origin_y: if column == 0 { plan.insets.top } else { 0.0 },
+                available_height: Some(height),
+                column_index: first.fragmentainer + column,
+                ..plan.context
+            },
+            height,
+            occupied: std::collections::BTreeSet::new(),
+            slice: Some((slice_start, slice_start + height)),
+            run_start: None,
+            min_height: 0.0,
+        });
+        slice_start += height;
+    }
+    tree.nodes[first.node_id].multicol_rows = slices;
+    for (column, &height) in plan.heights.iter().enumerate().skip(1) {
+        let origin = Point {
+            x: column as f32 * row_step,
+            y: row_top,
+        };
+        let record = tree.fragment_tree.try_push(LayoutFragment {
+            node_id: first.node_id,
+            parent: first.parent,
+            fragmentainer: first.fragmentainer + column,
+            rect: FragmentRect {
+                x: first.rect.x + origin.x,
+                y: first.rect.y + origin.y,
+                width: first.rect.width,
+                height,
+            },
+            fragmentainer_clip: None,
+            fragment_index: 0,
+            fragment_count: 1,
+            line_start: None,
+            line_end: None,
+        })?;
+        records.push((record, origin));
+    }
+    let boxes = Boxes {
+        records,
+        breaks: Some(plan.breaks),
+        top: plan.insets.top,
+    };
+    record_in(
+        tree,
+        first.node_id,
+        (&plan.items, &plan.arrangement),
+        plan.context,
+        plan.insets,
+        Size {
+            width: plan.width,
+            height: plan.first_height,
+        },
+        &boxes,
+    )
+    .map(drop)
+}
+
 /// Where the last layout placed the lines of a paragraph in the columns:
 /// the paragraph and what its root records of that.
 type LinePlacement = (
@@ -620,6 +1019,25 @@ type LinePlacement = (
     Vec<Option<(f32, f32)>>,
     Option<Option<f32>>,
 );
+
+/// Where the last layout placed the lines of the paragraphs among
+/// `children` in the columns.
+fn line_placements(tree: &LayoutSession<'_>, children: &[usize]) -> Vec<LinePlacement> {
+    children
+        .iter()
+        .filter_map(|&child| {
+            let root = tree.nodes[child].ifc.as_ref()?;
+            Some((
+                child,
+                root.multicol_fragments.clone(),
+                root.multicol_fragment_origins_recorded,
+                root.multicol_fragment_physical_offsets,
+                root.multicol_piece_extents.clone(),
+                root.columns_last_baseline,
+            ))
+        })
+        .collect()
+}
 
 /// Put back the line placements of the paragraphs that a measure laid out
 /// again (see [`layout`]).
@@ -781,10 +1199,6 @@ fn record(
     insets: Edges<f32>,
     size: Size<f32>,
 ) -> Option<Edges<f32>> {
-    let column_width = context.column_width;
-    let content_width = (size.width - insets.left - insets.right).max(0.0);
-    let column_left = |column: usize| insets.left + context.column_offset_x(column);
-    let rows = &arrangement.rows;
     tree.fragment_tree.retire_previous_roots(index);
     let container = tree.fragment_tree.try_push(LayoutFragment {
         node_id: index,
@@ -802,6 +1216,77 @@ fn record(
         line_start: None,
         line_end: None,
     })?;
+    // The container is one box, not a slice of a box broken across outer
+    // columns.
+    tree.nodes[index].multicol_rows.clear();
+    let boxes = Boxes {
+        records: vec![(container, Point::ZERO)],
+        breaks: None,
+        top: insets.top,
+    };
+    record_in(
+        tree,
+        index,
+        (items, arrangement),
+        context,
+        insets,
+        size,
+        &boxes,
+    )
+}
+
+/// The boxes of a container that hold its rows: its one box, or one in each
+/// outer fragmentainer that it is broken across.
+struct Boxes {
+    /// The record of each box, with where the box stands from the first.
+    records: Vec<(usize, Point<f32>)>,
+    /// Where the outer fragmentainers end, when there is more than one box.
+    breaks: Option<OuterBreaks>,
+    /// Where the content box starts in the first box.
+    top: f32,
+}
+
+impl Boxes {
+    /// The box that holds what starts at `offset` along the block axis from
+    /// the top of the content box.
+    fn of(&self, offset: f32) -> usize {
+        self.breaks
+            .map_or(0, |breaks| breaks.index_of(offset))
+            .min(self.records.len() - 1)
+    }
+
+    /// Where `offset` lies in the box `index`. The content of a box after
+    /// the first goes on from its top, as the box has no block-start padding
+    /// or border.
+    fn y(&self, index: usize, offset: f32) -> f32 {
+        match self.breaks {
+            Some(breaks) if index > 0 => offset - breaks.start(index),
+            _ => self.top + offset,
+        }
+    }
+}
+
+/// [`record`] in the boxes `boxes` of the container, whose records exist:
+/// the fragments of the boxes in its columns, and the rules in the gaps of
+/// its rows. How far the columns reach from the first box.
+fn record_in(
+    tree: &mut LayoutSession<'_>,
+    index: usize,
+    (items, arrangement): (&[Item], &Arrangement),
+    context: FragmentationContext,
+    insets: Edges<f32>,
+    size: Size<f32>,
+    boxes: &Boxes,
+) -> Option<Edges<f32>> {
+    let column_width = context.column_width;
+    let content_width = (size.width - insets.left - insets.right).max(0.0);
+    let column_left = |column: usize| insets.left + context.column_offset_x(column);
+    let rows = &arrangement.rows;
+    // The box that holds each row, and where the row starts in it.
+    let row_box = |row: usize| {
+        let at = boxes.of(rows[row].start);
+        (at, boxes.y(at, rows[row].start))
+    };
     let mut reach = Edges {
         left: 0.0f32,
         right: size.width,
@@ -845,15 +1330,17 @@ fn record(
             .iter()
             .position(|range| (range.1, range.2) == (row, column))
             .unwrap_or(0);
+        let (at, row_top) = row_box(row);
         let rect = FragmentRect {
             x: column_left(column),
-            y: insets.top + start,
+            y: row_top + start - rows[row].start,
             width: column_width,
             height: end - start,
         };
+        let (parent, origin) = boxes.records[at];
         let record = tree.fragment_tree.try_push(LayoutFragment {
             node_id: wrapper,
-            parent: Some(container),
+            parent: Some(parent),
             fragmentainer: rows[row].first_column + column,
             rect,
             fragmentainer_clip: None,
@@ -877,8 +1364,8 @@ fn record(
             layout.border = Edges::default();
             layout.margin = Edges::default();
             layout.location = Point {
-                x: rect.x,
-                y: rect.y,
+                x: origin.x + rect.x,
+                y: origin.y + rect.y,
             };
             tree.set_unrounded_layout(NodeId::from(wrapper), &layout);
             wrapper_origins.push((wrapper, layout.location));
@@ -919,9 +1406,11 @@ fn record(
         layout.padding = child_style.padding().resolve_or_zero(Some(room));
         layout.border = child_style.border().resolve_or_zero(Some(room));
         layout.margin = item.margin;
+        let (first_box, first_top) = row_box(first.row);
+        let first_origin = boxes.records[first_box].1;
         layout.location = Point {
-            x: left_of(&first) + inline_offset,
-            y: insets.top + first.start + first.piece.origin,
+            x: first_origin.x + left_of(&first) + inline_offset,
+            y: first_origin.y + first_top + first.piece.origin,
         };
         // A box in a wrapper stands where it does in the wrapper.
         if let Some(&(_, origin)) = wrapper_origins
@@ -939,16 +1428,17 @@ fn record(
         for (order_in_item, placed) in own.iter().enumerate() {
             let piece = placed.piece;
             let x = left_of(placed) + inline_offset;
+            let (at, row_top) = row_box(placed.row);
             // The part of the box that the piece shows in its column.
             let shown = FragmentRect {
                 x,
-                y: insets.top + placed.start + piece.top,
+                y: row_top + piece.top,
                 width: item.size.width,
                 height: piece.size,
             };
             let rect = if sliced {
                 FragmentRect {
-                    y: insets.top + placed.start + piece.origin,
+                    y: row_top + piece.origin,
                     height: whole,
                     ..shown
                 }
@@ -965,7 +1455,7 @@ fn record(
                         .iter()
                         .find(|(key, _, _)| *key == (wrapper, placed.row, piece.column))
                 })
-                .map_or((container, (0.0, 0.0)), |&(_, record, rect)| {
+                .map_or((boxes.records[at].0, (0.0, 0.0)), |&(_, record, rect)| {
                     (record, (rect.x, rect.y))
                 });
             let clip = (own.len() > 1).then(|| {
@@ -980,7 +1470,7 @@ fn record(
                 };
                 FragmentRect {
                     x: column_x.min(x) - shift.0,
-                    y: insets.top + placed.start - shift.1,
+                    y: row_top - shift.1,
                     width: (x + item.size.width).max(column_x + room) - column_x.min(x),
                     height: block,
                 }
@@ -1043,10 +1533,25 @@ fn record(
                 } else {
                     column_width + context.column_gap / 2.0
                 };
+                let (at, row_top) = row_box(row_index);
+                // The rule of the last row of an outer column that the rows
+                // go on after runs to the end of that column, as in
+                // Chromium.
+                let length = match boxes.breaks {
+                    Some(breaks)
+                        if rows
+                            .get(row_index + 1)
+                            .is_some_and(|next| boxes.of(next.start) > at) =>
+                    {
+                        row.length.max(breaks.end(at) - row.start)
+                    }
+                    _ => row.length,
+                };
                 gaps.push((
                     column_left(column) + middle,
-                    insets.top + row.start,
-                    row.length,
+                    row_top,
+                    length,
+                    tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
                 ));
             }
         }

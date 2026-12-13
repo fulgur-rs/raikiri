@@ -732,3 +732,23 @@ fn public_rules_of_wrapped_rows_cross_each_row_between_its_used_columns() {
     );
     assert!(rules(&document).is_empty());
 }
+
+#[test]
+fn rows_broken_across_outer_columns_draw_their_rules_in_the_outer_column_that_holds_them() {
+    // Rows of 40px columns 10px apart in outer columns 100px high: the
+    // third row moves to the next outer column, and the rule of the row it
+    // leaves runs to the end of the outer column, as in Chromium.
+    let document = lay_out(
+        "<div class=outer><div class=rows><div style='height:240px'></div></div></div>",
+        ".outer{columns:2;column-gap:20px;width:220px;height:100px;column-fill:auto}\
+         .rows{columns:2;gap:10px;column-height:40px;column-fill:auto;column-rule:4px solid red}",
+    );
+    assert_eq!(
+        rules(&document),
+        [
+            (48.0, 0.0, 4.0, 40.0),
+            (48.0, 50.0, 4.0, 50.0),
+            (168.0, 0.0, 4.0, 40.0)
+        ]
+    );
+}

@@ -41,6 +41,7 @@ fn wrapping(height: Option<f32>, gap: f32) -> Rows {
         wrap: true,
         gap,
         fills: false,
+        outer: None,
     }
 }
 
@@ -93,6 +94,7 @@ fn content_wraps_into_rows_a_gap_apart() {
 fn the_last_row_fills_its_columns_in_turn_with_column_fill_auto() {
     let rows = Rows {
         fills: true,
+        outer: None,
         ..wrapping(Some(20.0), 10.0)
     };
     let arrangement = arrange(&[block(50.0)], rows);
@@ -185,6 +187,7 @@ fn a_container_that_does_not_wrap_adds_columns_to_its_one_row() {
     let rows = Rows {
         wrap: false,
         fills: true,
+        outer: None,
         ..wrapping(Some(20.0), 10.0)
     };
     let arrangement = arrange(&[block(70.0)], rows);
@@ -242,6 +245,7 @@ fn without_a_height_forced_breaks_fill_the_rows() {
 fn without_a_height_the_last_row_fills_with_column_fill_auto() {
     let rows = Rows {
         fills: true,
+        outer: None,
         ..wrapping(None, 10.0)
     };
     let arrangement = arrange(&[block(30.0)], rows);
@@ -255,6 +259,7 @@ fn a_box_with_size_containment_moves_whole_to_the_next_column() {
     contained.monolithic = true;
     let rows = Rows {
         fills: true,
+        outer: None,
         ..wrapping(Some(20.0), 10.0)
     };
     let arrangement = arrange(&[block(10.0), contained], rows);
