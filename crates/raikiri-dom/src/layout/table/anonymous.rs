@@ -1213,6 +1213,16 @@ impl Document {
         self.table_objects.details_contents.get(&details).copied()
     }
 
+    /// Whether `child`, a box that paints among the children of the flex or
+    /// grid `details`, is laid out by the block around its contents: the
+    /// block itself or a box in it, rather than the summary or the item of
+    /// a `::before` or `::after`.
+    pub(crate) fn paints_in_details_content(&self, details: usize, child: usize) -> bool {
+        self.is_details_content(child)
+            || (!self.generated_items(details).contains(&Some(child))
+                && crate::layout::page::in_details_content(self, details, child))
+    }
+
     /// Whether the layout key `key` is the block around the contents of a
     /// flex or grid `details` (see [`details_contents`]).
     pub(crate) fn is_details_content(&self, key: usize) -> bool {

@@ -1002,9 +1002,9 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
 }
 
 /// Lay the items of each flex or grid `details` out as its summary and the
-/// block around the rest of its contents (see
-/// `layout::table::anonymous::details_contents`), in `order`. Returns whether
-/// any of them changed.
+/// block around the rest of its contents (see `details_contents` in
+/// [`mod@crate::layout::table::anonymous`]), in `order`. Returns whether any
+/// of them changed.
 ///
 /// Only layout takes these items: pagination and the other walks over the
 /// children keep the source boxes, which the block lays out.
@@ -1092,8 +1092,8 @@ pub(crate) fn first_summary(doc: &Document, details: usize) -> Option<usize> {
 /// Whether the box `idx`, whose box parent is the flex or grid container
 /// `container`, is laid out by the block around the contents of a `details`
 /// rather than as an item of `container`: `container` is a `details` and
-/// `idx` is no part of its first summary (see
-/// `layout::table::anonymous::details_contents`).
+/// `idx` is no part of its first summary (see `details_contents` in
+/// [`mod@crate::layout::table::anonymous`]).
 pub(crate) fn in_details_content(doc: &Document, container: usize, idx: usize) -> bool {
     if !is_html_details(&doc.nodes[container]) {
         return false;

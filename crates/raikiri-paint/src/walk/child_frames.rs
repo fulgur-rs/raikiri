@@ -814,12 +814,19 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             } else {
                 document.with_generated_items(node_id, node.children.clone())
             };
-        raikiri_dom::paint_rules::sort_document_paint_children(
+        if !raikiri_dom::paint_rules::sort_details_paint_children(
             document,
+            node_id,
             &mut children,
-            cv.display,
             cascade,
-        );
+        ) {
+            raikiri_dom::paint_rules::sort_document_paint_children(
+                document,
+                &mut children,
+                cv.display,
+                cascade,
+            );
+        }
         children
     }
 }

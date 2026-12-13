@@ -1051,7 +1051,9 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         } else {
             node.children.clone()
         };
-        paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+        if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade) {
+            paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+        }
         self.stack.extend(
             children
                 .into_iter()
