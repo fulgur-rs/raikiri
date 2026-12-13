@@ -68,6 +68,9 @@ pub struct RaikiriTreeSink {
     /// Buffer of nonfatal parse errors reported by html5ever. Move these to
     /// UncascadedDocument.warnings on `finish()`.
     warnings: RefCell<Vec<RenderWarning>>,
+    /// The parse error entries in `warnings`, kept so that a parse error does
+    /// not recount the vector.
+    parse_errors: Cell<usize>,
     /// Document-wide quirks mode, intended for use by the cascade.
     quirks_mode: Cell<QuirksMode>,
     /// Maximum number of warnings recorded by `parse_error` (`None` = unlimited).
@@ -175,6 +178,7 @@ impl RaikiriTreeSink {
             #[cfg(test)]
             attribute_name_sets_built: Cell::new(0),
             warnings: RefCell::new(Vec::new()),
+            parse_errors: Cell::new(0),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
             max_parse_warnings,
             max_dom_nodes,
@@ -549,67 +553,38 @@ impl TreeSink for RaikiriTreeSink {
     }
 
     fn parse_error(&self, msg: Cow<'static, str>) {
-        let mut warnings = self.warnings.borrow_mut();
-
-        let Some(cap) = self.max_parse_warnings else {
-            // Unlimited (only reached when a consumer explicitly sets
-            // `max_parse_warnings = None`).
-            warnings.push(RenderWarning::new(
-                WarningKind::HtmlParseError {
-                    message: msg.into_owned(),
-                },
-                String::new(),
-            ));
-            return;
-        };
         // Streaming warnings share the vector; only parse errors count
         // toward the cap.
-        let recorded = warnings
-            .iter()
-            .filter(|warning| matches!(warning.kind, WarningKind::HtmlParseError { .. }))
-            .count();
-        if cap == 0 {
-            // There is no slot for a real warning, but—as for cap > 0—add a synthetic
-            // entry on the first call indicating that at least one parse error occurred
-            // and was suppressed. An unconditional no-op would make this case
-            // indistinguishable from zero parse errors and would silently disable the
-            // trip-and-record behavior used for cap > 0.
-            if recorded == 0 {
-                warnings.push(RenderWarning::new(
-                    WarningKind::HtmlParseError {
-                        message: "parse errors suppressed (max_parse_warnings = 0)".to_string(),
-                    },
-                    String::new(),
-                ));
+        let recorded = self.parse_errors.get();
+        let message = match self.max_parse_warnings {
+            // Unlimited (only reached when a consumer explicitly sets
+            // `max_parse_warnings = None`).
+            None => msg.into_owned(),
+            // There is no slot for a real warning, but, as for cap > 0, add a
+            // synthetic entry on the first call indicating that at least one
+            // parse error occurred and was suppressed. An unconditional no-op
+            // would make this case indistinguishable from zero parse errors
+            // and would silently disable the trip-and-record behavior used
+            // for cap > 0.
+            Some(0) if recorded == 0 => {
+                "parse errors suppressed (max_parse_warnings = 0)".to_owned()
             }
-            return;
-        }
-
-        // Reserve the last slot for a synthetic entry indicating that later errors
-        // were suppressed. Without it, consumers could not distinguish exactly cap
-        // errors from many more. Record at most cap - 1 real parse errors.
-        let last_real_slot = cap - 1;
-        match recorded.cmp(&last_real_slot) {
-            std::cmp::Ordering::Less => {
-                warnings.push(RenderWarning::new(
-                    WarningKind::HtmlParseError {
-                        message: msg.into_owned(),
-                    },
-                    String::new(),
-                ));
+            // Reserve the last slot for a synthetic entry indicating that
+            // later errors were suppressed. Without it, consumers could not
+            // distinguish exactly cap errors from many more. Record at most
+            // cap - 1 real parse errors.
+            Some(cap) if recorded + 1 < cap => msg.into_owned(),
+            Some(cap) if recorded + 1 == cap => {
+                format!("further parse errors suppressed after reaching the {cap}-warning cap")
             }
-            std::cmp::Ordering::Equal => {
-                warnings.push(RenderWarning::new(
-                    WarningKind::HtmlParseError {
-                        message: format!(
-                            "further parse errors suppressed after reaching the {cap}-warning cap"
-                        ),
-                    },
-                    String::new(),
-                ));
-            }
-            std::cmp::Ordering::Greater => {}
-        }
+            // Past the cap: nothing more is recorded.
+            Some(_) => return,
+        };
+        self.parse_errors.set(recorded + 1);
+        self.warnings.borrow_mut().push(RenderWarning::new(
+            WarningKind::HtmlParseError { message },
+            String::new(),
+        ));
     }
 
     fn get_document(&self) -> usize {
