@@ -2860,7 +2860,8 @@ fn font_sources_past_the_request_limit_are_not_fetched() {
         seen[0].kind,
         WarningKind::ResourceLimitExceeded {
             kind: ResourceKind::Font,
-            ..
+            limit: 256,
+            actual: 257,
         }
     ));
 
@@ -2908,6 +2909,48 @@ fn an_aborted_render_fetches_no_font_source_and_keeps_no_outcome() {
         NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
     assert!(later.load("https://fonts.test/b.woff2").is_none());
     assert_eq!(*provider.0.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn a_font_fetch_aborted_in_flight_is_not_kept() {
+    use raikiri_dom::FontFaceLoader;
+
+    /// Aborts the render while the first request is in flight; serves the
+    /// font afterwards.
+    struct AbortingOnce {
+        controller: raikiri_traits::AbortController,
+        calls: AtomicUsize,
+    }
+    impl NetworkProvider for AbortingOnce {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.controller.abort();
+                return Err(NetworkError::Aborted);
+            }
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                b"font".as_slice().into(),
+                request.url,
+            )))
+        }
+    }
+
+    let provider = AbortingOnce {
+        controller: raikiri_traits::AbortController::new(),
+        calls: AtomicUsize::new(0),
+    };
+    let sources = crate::resources::FontSources::default();
+    let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
+    let loader = NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings))
+        .sharing(&sources)
+        .abort_signal(Some(&provider.controller.signal));
+    let url = "https://fonts.test/a.woff2";
+    assert!(loader.load(url).is_none());
+    assert!(warnings_of(&warnings).is_empty());
+
+    let later =
+        NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
+    assert_eq!(later.load(url).as_deref(), Some(&b"font"[..]));
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
