@@ -1240,6 +1240,35 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
         })
     }
 
+    /// Pushes the candidate of an anonymous row that holds only generated
+    /// content (see [`generated_row_candidates`]): a row of its table.
+    fn push_generated_row(
+        &mut self,
+        (cell, (raw_y, height)): (usize, (f32, f32)),
+        page_name: Option<&str>,
+    ) {
+        self.out.push(PageCandidate {
+            node_id: cell,
+            raw_y,
+            height,
+            context: BoxContext::element(
+                CandidateFlowContext {
+                    is_float_descendant: false,
+                    is_out_of_flow_descendant: false,
+                    page_name_in_flow: true,
+                    lines_closing_edges: 0.0,
+                },
+                ElementContext {
+                    is_table_row: true,
+                    ..ElementContext::default()
+                },
+            ),
+            page_name: page_name_to_owned(page_name),
+            named_flex_context: None,
+            ifc_root: None,
+        });
+    }
+
     #[inline(never)]
     fn collect(&mut self, node_id: usize, frame: CandidateFrame<'a>) -> Result<(), LayoutError> {
         // The walk goes down the children of the tree, whose depth
@@ -3025,7 +3054,25 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     || frame.lone_in_edges;
                 let flow_caption = inside_table
                     && is_flow_table_caption(document, cascade, node_id, roots.element);
+                // The `::before` and `::after` of a table or a row group that
+                // stand alone in an anonymous row of their own have no source
+                // box of the row to place them: the row's anonymous cell
+                // stands for it among the rows, where layout put it.
+                let mut generated_rows = generated_row_candidates(
+                    document,
+                    node_id,
+                    raw_y,
+                    !inside_float && !inside_flex && !out_of_flow_subtree,
+                )
+                .into_iter()
+                .peekable();
                 for (index, child_id) in child_order.iter().copied().enumerate() {
+                    let child_top = super::current_abs_y(document, child_id);
+                    while let Some(&(cell, _)) = generated_rows.peek()
+                        && super::current_abs_y(document, cell) <= child_top + 0.001
+                    {
+                        self.push_generated_row(generated_rows.next().expect("peeked"), page_name);
+                    }
                     let at_chain_start = chain_run.filter(|&(first, ..)| index == first);
                     let lines_tail = chain_lines
                         .filter(|&(first, _)| index == first)
@@ -3203,6 +3250,9 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                         },
                     )?;
                 }
+                for row in generated_rows {
+                    self.push_generated_row(row, page_name);
+                }
                 // The padding and border at the bottom of a block whose height
                 // is that of its flow content begin where that content ends
                 // (at the top of the block when it holds none), and the page
@@ -3249,6 +3299,43 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
         }
         Ok(())
     }
+}
+
+/// The anonymous rows of the table or row group `owner`, whose border box
+/// starts at `owner_y`, that hold only its own generated content (see
+/// `generated_row_cells`): the anonymous cell of each, with where it starts
+/// and its block size, in the order layout placed them. None when the rows of
+/// `owner` are not placed in the page flow (`in_flow` false), or when the
+/// document is paginated on transposed axes.
+fn generated_row_candidates(
+    document: &LayoutSession<'_>,
+    owner: usize,
+    owner_y: f32,
+    in_flow: bool,
+) -> Vec<(usize, (f32, f32))> {
+    if !in_flow
+        || document.context.pagination_on_transposed_axes
+        || !matches!(
+            document.nodes[owner].display(),
+            DisplayValue::Table
+                | DisplayValue::TableRowGroup
+                | DisplayValue::TableHeaderGroup
+                | DisplayValue::TableFooterGroup
+        )
+    {
+        return Vec::new();
+    }
+    let mut rows: Vec<_> = document
+        .generated_row_cells(owner)
+        .into_iter()
+        .filter_map(|cell| {
+            let layout = &document.nodes[cell].layout;
+            (layout.size.height > 0.0)
+                .then_some((cell, (owner_y + layout.location.y, layout.size.height)))
+        })
+        .collect();
+    rows.sort_by(|left, right| left.1.0.total_cmp(&right.1.0));
+    rows
 }
 
 /// Whether the text node `node_id` is a line of a vertical paragraph inside an

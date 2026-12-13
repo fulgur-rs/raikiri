@@ -244,6 +244,11 @@ impl HeaderRepeats {
                     }
                 }
             }
+            // And those that hold only generated content of the table or of
+            // one of its body groups, which no child of theirs names.
+            for &part in &parts {
+                anonymous_cells.extend(document.generated_row_cells(part));
+            }
             if body_rows.is_empty() && anonymous_cells.is_empty() {
                 continue;
             }

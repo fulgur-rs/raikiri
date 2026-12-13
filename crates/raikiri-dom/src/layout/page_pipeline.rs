@@ -4835,6 +4835,24 @@ fn ends_in_break_after(document: &Document, cascade: &CascadeResult, id: usize) 
     }
 }
 
+/// The computed values that pagination reads for the box `node_id`. An
+/// anonymous table cell has no source node: the properties that pagination
+/// reads of a box (breaks, margins, overflow) are not inherited, so it takes
+/// their initial values (CSS 2.1 §17.2.1).
+fn pagination_computed<'c>(
+    document: &Document,
+    cascade: &'c CascadeResult,
+    node_id: usize,
+) -> &'c raikiri_style::ComputedValues {
+    static INITIAL: std::sync::LazyLock<raikiri_style::ComputedValues> =
+        std::sync::LazyLock::new(raikiri_style::ComputedValues::initial);
+    if document.is_source_node(node_id) {
+        &cascade.computed[node_id]
+    } else {
+        &INITIAL
+    }
+}
+
 /// Whether `node_id` forces a page break before (`before`) or after itself
 /// in the page flow: its own forced break, or a change of page type at that
 /// edge in the flow of a float (see `clear_floats_at_forced_breaks`), unless
@@ -4863,6 +4881,10 @@ fn forces_own_break(
     node_id: usize,
     before: bool,
 ) -> bool {
+    // An anonymous box takes the initial break values: it forces none.
+    if !document.is_source_node(node_id) {
+        return false;
+    }
     let computed = &cascade.computed[node_id];
     let property = if before {
         page_break_is_forced(document, cascade, node_id, computed.break_before)
@@ -5142,6 +5164,10 @@ fn page_edge_constraint(
     mut id: usize,
     before: bool,
 ) -> (bool, bool) {
+    // An anonymous box takes the initial break values: `auto`.
+    if !document.is_source_node(id) {
+        return (false, false);
+    }
     let mut forced = false;
     let mut avoided = false;
     for _ in 0..128 {
@@ -7268,7 +7294,7 @@ fn may_break_inside(
     cascade: &CascadeResult,
     node_id: usize,
 ) -> bool {
-    !avoids_page_break_inside(cascade.computed[node_id].break_inside)
+    !avoids_page_break_inside(pagination_computed(document, cascade, node_id).break_inside)
         && !clips_at_bounded_height(document, cascade, node_id)
         && !is_monolithic_for_pagination_with_transposed_axes(
             document,
@@ -7456,9 +7482,15 @@ fn tied_rows_start(
 }
 
 /// The rows of the table `table` outside its header and footer groups, each
-/// with the row group that holds it, if any, in visual order.
+/// with the row group that holds it, if any, in visual order. The anonymous
+/// cell of a row that holds only generated content of the table or of a group
+/// stands for that row (see `generated_row_cells`).
 fn body_rows(document: &Document, table: usize) -> Vec<(usize, Option<usize>)> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<_> = document
+        .generated_row_cells(table)
+        .into_iter()
+        .map(|cell| (cell, None))
+        .collect();
     for child in document.children_through_contents(table) {
         match document.nodes[child].display() {
             DisplayValue::TableRowGroup => rows.extend(
@@ -7466,7 +7498,13 @@ fn body_rows(document: &Document, table: usize) -> Vec<(usize, Option<usize>)> {
                     .children_through_contents(child)
                     .into_iter()
                     .filter(|&row| document.nodes[row].display() == DisplayValue::TableRow)
-                    .map(|row| (row, Some(child))),
+                    .map(|row| (row, Some(child)))
+                    .chain(
+                        document
+                            .generated_row_cells(child)
+                            .into_iter()
+                            .map(|cell| (cell, Some(child))),
+                    ),
             ),
             DisplayValue::TableRow => rows.push((child, None)),
             _ => {}
@@ -8055,7 +8093,7 @@ fn held_step(
 ) -> HeldStep {
     let node = &document.nodes[current];
     let is_table = is_plain_table_box(document, current);
-    if avoids_page_break_inside(cascade.computed[current].break_inside) {
+    if avoids_page_break_inside(pagination_computed(document, cascade, current).break_inside) {
         // A break forced inside the box still breaks it (see
         // `forced_break_inside`): only the content before it is held.
         let page_name = std::iter::once(current)
@@ -8963,8 +9001,11 @@ impl AvoidedBreaks {
                         || flow_y + line.start + cell_footer > page_end + 0.001
                         || follows_box_on_page(document, cascade, body_id, node_id, page_start))
             });
-        let avoids_break_inside =
-            box_avoids_page_break_inside(document, node_id, cascade.computed[node_id].break_inside);
+        let avoids_break_inside = box_avoids_page_break_inside(
+            document,
+            node_id,
+            pagination_computed(document, cascade, node_id).break_inside,
+        );
         // Content that runs out past the end of a box whose height is held
         // below it, and that nothing clips, has to fit as well: a break
         // through it is a break inside the box.
@@ -20974,7 +21015,7 @@ fn break_margins(
     content_width: f32,
 ) -> (f32, f32) {
     let block_axis = document.block_axis(node_id);
-    let computed = &cascade.computed[node_id];
+    let computed = pagination_computed(document, cascade, node_id);
     let margin_top = used_style_length_percentage_auto(block_axis.margin_top(), content_width)
         .or_else(|| used_computed_length_percentage_or_auto(&computed.margin.top, content_width))
         .unwrap_or(0.0);
@@ -25321,8 +25362,10 @@ fn clips_at_bounded_height(
     cascade: &CascadeResult,
     id: usize,
 ) -> bool {
-    !matches!(cascade.computed[id].overflow.y, OverflowValue::Visible)
-        && crate::paint_rules::clips_element_overflow(document, cascade, id)
+    !matches!(
+        pagination_computed(document, cascade, id).overflow.y,
+        OverflowValue::Visible
+    ) && crate::paint_rules::clips_element_overflow(document, cascade, id)
         && (definite_content_height(document, id).is_some()
             || max_height_is_reached(document, cascade, id))
 }

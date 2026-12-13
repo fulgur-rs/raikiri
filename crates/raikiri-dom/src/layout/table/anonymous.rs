@@ -1221,6 +1221,28 @@ impl Document {
             })
     }
 
+    /// The anonymous cells of `owner`, a table or a row group, that hold only
+    /// its own `::before` or `::after`: each stands for an anonymous row of
+    /// its own, which no source box of the row places.
+    pub(crate) fn generated_row_cells(&self, owner: usize) -> Vec<usize> {
+        self.table_objects
+            .cells_by_owner
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .filter(|&&index| {
+                let cell = &self.table_objects.cells[index];
+                cell.item.is_none()
+                    && !cell.content.is_empty()
+                    && cell
+                        .content
+                        .iter()
+                        .all(|content| content.generated_pseudo(owner).is_some())
+            })
+            .map(|&index| self.nodes.anonymous_cell_key(index))
+            .collect()
+    }
+
     /// Source boxes beside anonymous paragraphs, followed by pseudo overlays.
     #[doc(hidden)]
     pub fn anonymous_table_paint_children(&self, owner: usize) -> Option<Vec<usize>> {

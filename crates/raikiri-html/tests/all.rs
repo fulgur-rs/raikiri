@@ -216,6 +216,7 @@ mod table_cell_edge_forced_break_surface;
 mod table_defaults_surface;
 mod table_empty_cells_surface;
 mod table_footer_header_avoided_break_surface;
+mod table_generated_row_page_break_surface;
 mod table_header_repeat_surface;
 mod table_in_float_page_break_surface;
 mod table_last_row_avoided_break_surface;
