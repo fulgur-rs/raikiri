@@ -997,8 +997,8 @@ fn compute_scroll_content_extents(
 /// anonymous table cells, and the boxes of a `::before` or `::after` that is
 /// a flex or grid item or a float among block children. Each such box sits
 /// in the border box of the element. The floats of the `::before` and
-/// `::after` of inline elements sit in the border box of the root of the
-/// paragraph they are floats of. Absolutely positioned generated boxes,
+/// `::after` of inline elements in the paragraphs of the element sit in its
+/// border box as well. Absolutely positioned generated boxes,
 /// and the floats of an element whose own paragraph holds its lines, have no
 /// layout box to report.
 fn collect_generated_boxes(
@@ -1031,9 +1031,11 @@ fn collect_generated_boxes(
         // elements and the paragraphs of the `inline-block` `::before` and
         // `::after` boxes placed in them.
         let mut roots: Vec<_> = own.into_iter().chain(items).collect();
+        // The location of such a float is measured from the element, also
+        // where its paragraph is that of an anonymous cell.
         let inline_floats: Vec<_> = roots
             .iter()
-            .flat_map(|&(root, corner)| {
+            .flat_map(|&(root, _)| {
                 document
                     .generated_inline_float_nodes(root)
                     .map(move |(_, node)| {
@@ -1041,8 +1043,8 @@ fn collect_generated_boxes(
                         (
                             node,
                             (
-                                corner.0 + f64::from(location.x),
-                                corner.1 + f64::from(location.y),
+                                owner_box.left + f64::from(location.x),
+                                owner_box.top + f64::from(location.y),
                             ),
                         )
                     })

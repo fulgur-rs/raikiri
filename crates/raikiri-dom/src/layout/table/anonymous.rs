@@ -1277,7 +1277,8 @@ impl Document {
 
     /// The floats of the floated `::before` and `::after` boxes of the
     /// inline elements in the paragraph of `root`, with their layout keys.
-    /// Each box is positioned against the border box of `root`.
+    /// Each box is positioned against the border box of the element whose
+    /// paragraph `root` is: `root` itself, or the owner of an anonymous cell.
     #[doc(hidden)]
     pub fn generated_inline_float_nodes<'a>(
         &'a self,
