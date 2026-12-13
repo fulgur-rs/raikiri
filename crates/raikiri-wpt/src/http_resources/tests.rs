@@ -211,7 +211,10 @@ fn generated_content_images_that_layout_cannot_place_are_not_prefetched() {
     let gone = doc.append_element(Some(0), "p", Some("display:none"));
     doc.set_element_attribute(gone, "class", "gone".to_string())
         .unwrap();
-    let floated = doc.append_element(Some(0), "p", None::<&str>);
+    // Columns place their content by the source tree, which has no box for
+    // a floated `::before` or `::after`.
+    let columns = doc.append_element(Some(0), "div", Some("column-count:2"));
+    let floated = doc.append_element(Some(columns), "p", None::<&str>);
     doc.set_element_attribute(floated, "class", "floated".to_string())
         .unwrap();
     doc.append_element(Some(0), "p", None::<&str>);

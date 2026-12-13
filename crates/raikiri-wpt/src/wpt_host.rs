@@ -996,7 +996,9 @@ fn compute_scroll_content_extents(
 /// the paragraphs of the boxes it owns that are not DOM nodes are read: its
 /// anonymous table cells, and the boxes of a `::before` or `::after` that is
 /// a flex or grid item or a float among block children. Each such box sits
-/// in the border box of the element. Absolutely positioned generated boxes,
+/// in the border box of the element. The floats of the `::before` and
+/// `::after` of inline elements sit in the border box of the root of the
+/// paragraph they are floats of. Absolutely positioned generated boxes,
 /// and the floats of an element whose own paragraph holds its lines, have no
 /// layout box to report.
 fn collect_generated_boxes(
@@ -1025,9 +1027,28 @@ fn collect_generated_boxes(
                 (node, corner)
             });
         // Each paragraph root with the top left corner of its border box,
-        // then the paragraphs of the `inline-block` `::before` and `::after`
-        // boxes placed in them.
-        let roots: Vec<_> = own.into_iter().chain(items).collect();
+        // then the floats of the `::before` and `::after` of the inline
+        // elements and the paragraphs of the `inline-block` `::before` and
+        // `::after` boxes placed in them.
+        let mut roots: Vec<_> = own.into_iter().chain(items).collect();
+        let inline_floats: Vec<_> = roots
+            .iter()
+            .flat_map(|&(root, corner)| {
+                document
+                    .generated_inline_float_nodes(root)
+                    .map(move |(_, node)| {
+                        let location = node.layout().location;
+                        (
+                            node,
+                            (
+                                corner.0 + f64::from(location.x),
+                                corner.1 + f64::from(location.y),
+                            ),
+                        )
+                    })
+            })
+            .collect();
+        roots.extend(inline_floats);
         let atomics: Vec<_> = roots
             .iter()
             .flat_map(|&(root, corner)| {

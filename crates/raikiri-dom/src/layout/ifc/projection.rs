@@ -376,9 +376,6 @@ pub(super) struct GeneratedImages {
     /// The paragraph is the one of the layout-only box of a floated
     /// `::before` or `::after` (see `generated_items` in [`crate::layout::table::anonymous`]).
     float_box: bool,
-    /// The paragraph is that of a layout-only box, whose content its
-    /// owner's is.
-    anonymous: bool,
     /// The floats of floated `::before` and `::after` boxes in the
     /// paragraph, not yet among its boxes.
     floats: Vec<usize>,
@@ -452,10 +449,7 @@ pub(super) fn push_generated(
     let item = doc.nodes[element].display().is_flex_or_grid_container() || images.float_box;
     // The paragraph of a block container that lays out lines holds the
     // float of its floated `::before` or `::after` as a float of its own.
-    if !item
-        && !images.anonymous
-        && let Some(float) = doc.generated_float(element, pseudo)
-    {
+    if !item && let Some(float) = doc.generated_float(element, pseudo) {
         builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
         images.floats.push(float);
         return Ok(());
@@ -549,7 +543,15 @@ pub(super) fn push_generated(
                 super::generated_blocks::align_physically(&mut options, rtl);
             }
             let block = GeneratedBlock::new(id.0, end, cv, (options, indent), orthogonal);
-            let block = if item { block.into_item(cv) } else { block };
+            let block = if item {
+                // The container's writing mode is the pseudo-element's
+                // unless the box is an orthogonal flow.
+                let percent_padding = !orthogonal
+                    && crate::layout::box_style_data::recipes::takes_percent_padding(cv, false);
+                block.into_item(cv, percent_padding)
+            } else {
+                block
+            };
             Some(block.on_root_axes(images.writing_mode, images.rtl))
         }
         None => None,
@@ -1425,7 +1427,6 @@ fn project_children_builder_as(
                     if doc.is_generated_item_content(content)
             )
         }) && !root_node.display().is_flex_or_grid_container(),
-        anonymous: anonymous_children.is_some(),
         floats: Vec::new(),
         atomic_boxes: Vec::new(),
         ruby_part: false,

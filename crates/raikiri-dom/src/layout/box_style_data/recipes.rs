@@ -225,7 +225,7 @@ fn copy_generated_box_properties(
     if container.display.is_flex_or_grid_container() {
         copy_item_properties(values, cv, container);
     } else {
-        copy_float_properties(values, cv);
+        copy_float_properties(values, cv, container);
     }
 }
 
@@ -233,13 +233,19 @@ fn copy_generated_box_properties(
 /// block container among the container's children: the box floats and
 /// clears as the pseudo-element does, with its margins and border-box sizes
 /// (CSS 2.1 §9.5), and the block-level box it holds fills it.
-fn copy_float_properties(values: &mut ComputedValues, cv: &ComputedValues) {
+fn copy_float_properties(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) {
+    let percent_padding = takes_percent_padding(cv, container.cssom_writing_mode.is_vertical());
     values.float = cv.float;
     values.clear = cv.clear;
     values.margin = cv.margin.clone();
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
     let neutral = neutral_initial_values();
-    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(cv);
+    let [width, min_width, max_width, height, min_height, max_height] =
+        item_sizes(cv, percent_padding);
     values.width = width.unwrap_or(neutral.width);
     values.min_width = min_width.unwrap_or(neutral.min_width);
     values.max_width = max_width.unwrap_or(neutral.max_width);
@@ -269,6 +275,7 @@ fn copy_item_properties(
     if cv.display == DisplayValue::Contents {
         return;
     }
+    let percent_padding = takes_percent_padding(cv, container.cssom_writing_mode.is_vertical());
     values.order = cv.order;
     values.flex_grow = cv.flex_grow;
     values.flex_shrink = cv.flex_shrink;
@@ -280,7 +287,8 @@ fn copy_item_properties(
     values.grid_column_end = cv.grid_column_end.clone();
     values.margin = cv.margin.clone();
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
-    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(cv);
+    let [width, min_width, max_width, height, min_height, max_height] =
+        item_sizes(cv, percent_padding);
     // A row runs along the container's inline axis, a column across it.
     let row = matches!(
         container.flex_direction,
@@ -288,7 +296,7 @@ fn copy_item_properties(
             | raikiri_style::property::FlexDirectionValue::RowReverse
     );
     let main_horizontal = row != container.cssom_writing_mode.is_vertical();
-    let main_edges = item_edges(cv)[usize::from(!main_horizontal)];
+    let main_edges = item_edges(cv, percent_padding)[usize::from(!main_horizontal)];
     values.flex_basis =
         item_flex_basis(cv, main_edges).unwrap_or(neutral_initial_values().flex_basis);
     let neutral = neutral_initial_values();
@@ -322,10 +330,10 @@ fn copy_item_properties(
 /// takes in place of the box. A length, a percentage, or `auto`, with
 /// padding of lengths, has one; a size the box keeps resolves against the
 /// item instead of the container.
-pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
-    let edges = item_edges(cv);
+pub(crate) fn item_sizes(cv: &ComputedValues, percent_padding: bool) -> [Option<L>; 6] {
+    let edges = item_edges(cv, percent_padding);
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
-    let size = |value: &L, edges: Option<f32>| {
+    let size = |value: &L, edges: Option<Edges>| {
         // The content of the item is the box, so a content keyword sizes the
         // item to the box's border box.
         if matches!(
@@ -334,66 +342,135 @@ pub(crate) fn item_sizes(cv: &ComputedValues) -> [Option<L>; 6] {
         ) {
             return Some(value.clone());
         }
-        let edges = if border_box { 0.0 } else { edges? };
+        let edges = if border_box { NO_EDGES } else { edges? };
+        let calc = |percent, px| {
+            if px == 0.0 {
+                L::Percent(percent)
+            } else {
+                L::Calc(Edges { percent, px })
+            }
+        };
         match value {
-            L::Px(px) => Some(L::Px(px + edges)),
-            L::Percent(percent) if edges == 0.0 => Some(L::Percent(*percent)),
-            L::Percent(percent) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
-                percent: *percent,
-                px: edges,
-            })),
-            L::Calc(calc) => Some(L::Calc(raikiri_style::property::CalcLengthPercentage {
-                percent: calc.percent,
-                px: calc.px + edges,
+            L::Px(px) if edges.percent == 0.0 => Some(L::Px(px + edges.px)),
+            L::Px(px) => Some(calc(edges.percent, px + edges.px)),
+            L::Percent(percent) => Some(calc(percent + edges.percent, edges.px)),
+            L::Calc(value) => Some(L::Calc(Edges {
+                percent: value.percent + edges.percent,
+                px: value.px + edges.px,
             })),
             _ => None,
         }
     };
-    [
+    let mut sizes = [
         size(&cv.width, edges[0]),
         size(&cv.min_width, edges[0]),
         size(&cv.max_width, edges[0]),
         size(&cv.height, edges[1]),
         size(&cv.min_height, edges[1]),
         size(&cv.max_height, edges[1]),
-    ]
+    ];
+    // A percentage of the padding counts as zero while the container's size
+    // is not known (CSS Sizing 3 §5.2.1), where the item's `calc()` width
+    // would count as `auto`: the length and the rest of the edges stay a
+    // floor of the item.
+    if let (L::Px(width), Some(edges), Some(minimum)) = (&cv.width, edges[0], &mut sizes[1])
+        && !border_box
+        && edges.percent != 0.0
+    {
+        raise_minimum(minimum, width + edges.px);
+    }
+    sizes
 }
 
+/// Whether the item of a `::before` or `::after` styled by `cv` takes a
+/// percentage of its horizontal padding into its width: where the padding
+/// and the width resolve against the same size, the width of the container,
+/// whose writing mode is vertical where `container_vertical` holds (CSS Box
+/// 4 §3.2).
+pub(crate) fn takes_percent_padding(cv: &ComputedValues, container_vertical: bool) -> bool {
+    !cv.cssom_writing_mode.is_vertical() && !container_vertical
+}
+
+/// The padding and border of a box along one axis: a percentage of the
+/// containing block's inline size plus a length.
+type Edges = raikiri_style::property::CalcLengthPercentage;
+
+/// No padding and border.
+const NO_EDGES: Edges = Edges {
+    percent: 0.0,
+    px: 0.0,
+};
+
 /// The horizontal and the vertical padding and border of the box styled by
-/// `cv`, where its padding is of lengths.
-fn item_edges(cv: &ComputedValues) -> [Option<f32>; 2] {
+/// `cv`, where the item can take them on: padding of lengths on either
+/// axis, and a percentage of the padding on the axis whose sizes resolve
+/// against the same inline size as the padding (CSS Box 4 §3.2), the
+/// horizontal one in a horizontal writing mode.
+fn item_edges(cv: &ComputedValues, percent_padding: bool) -> [Option<Edges>; 2] {
     use raikiri_style::{ComputedLengthPercentageOrCalc as P, ComputedPadding};
-    let padding = |sides: [&ComputedPadding; 2]| {
-        sides.iter().try_fold(0.0, |sum, side| match side {
-            ComputedPadding::Linear(P::Px(px)) => Some(sum + px),
+    let padding = |sides: [&ComputedPadding; 2], percent_allowed: bool| {
+        sides.iter().try_fold(NO_EDGES, |sum, side| match side {
+            ComputedPadding::Linear(P::Px(px)) => Some(Edges {
+                px: sum.px + px,
+                ..sum
+            }),
+            ComputedPadding::Linear(P::Percent(percent)) if percent_allowed => Some(Edges {
+                percent: sum.percent + percent,
+                ..sum
+            }),
+            ComputedPadding::Linear(P::Calc(calc)) if percent_allowed => Some(Edges {
+                percent: sum.percent + calc.percent,
+                px: sum.px + calc.px,
+            }),
             _ => None,
         })
     };
     let border = &cv.border;
+    let with_border = |edges: Edges, border: f32| Edges {
+        px: edges.px + border,
+        ..edges
+    };
     [
-        padding([&cv.padding.left, &cv.padding.right])
-            .map(|px| px + border.left.width().px() + border.right.width().px()),
-        padding([&cv.padding.top, &cv.padding.bottom])
-            .map(|px| px + border.top.width().px() + border.bottom.width().px()),
+        padding([&cv.padding.left, &cv.padding.right], percent_padding)
+            .map(|edges| with_border(edges, border.left.width().px() + border.right.width().px())),
+        padding([&cv.padding.top, &cv.padding.bottom], false)
+            .map(|edges| with_border(edges, border.top.width().px() + border.bottom.width().px())),
     ]
+}
+
+/// The padding and border of `edges`, where they are lengths alone.
+fn edges_px(edges: Option<Edges>) -> Option<f32> {
+    edges
+        .filter(|edges| edges.percent == 0.0)
+        .map(|edges| edges.px)
 }
 
 /// The border-box `flex-basis` of the box styled by `cv`, whose padding and
 /// border along the main axis are `edges`, where it has one (see
 /// [`item_sizes`]).
-fn item_flex_basis(cv: &ComputedValues, edges: Option<f32>) -> Option<FlexBasis> {
+fn item_flex_basis(cv: &ComputedValues, edges: Option<Edges>) -> Option<FlexBasis> {
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
-    let edges = || if border_box { Some(0.0) } else { edges };
-    let calc = |percent, px| {
-        FlexBasis::Calc(raikiri_style::property::CalcLengthPercentage { percent, px })
+    let edges = || if border_box { Some(NO_EDGES) } else { edges };
+    let calc = |percent, px| match px {
+        0.0 => FlexBasis::Percent(percent),
+        px => FlexBasis::Calc(Edges { percent, px }),
     };
     Some(match cv.flex_basis {
-        FlexBasis::Px(px) => FlexBasis::Px(px + edges()?),
-        FlexBasis::Percent(percent) => match edges()? {
-            0.0 => FlexBasis::Percent(percent),
-            edges => calc(percent, edges),
+        FlexBasis::Px(px) => match edges()? {
+            edges if edges.percent == 0.0 => FlexBasis::Px(px + edges.px),
+            edges => calc(edges.percent, px + edges.px),
         },
-        FlexBasis::Calc(value) => calc(value.percent, value.px + edges()?),
+        FlexBasis::Percent(percent) => {
+            let edges = edges()?;
+            calc(percent + edges.percent, edges.px)
+        }
+        FlexBasis::Calc(value) => {
+            let edges = edges()?;
+            FlexBasis::Calc(Edges {
+                percent: value.percent + edges.percent,
+                px: value.px + edges.px,
+            })
+        }
         keyword => keyword,
     })
 }
@@ -428,7 +505,7 @@ fn item_aspect_ratio(
     let edges = if border_box {
         [Some(0.0); 2]
     } else {
-        item_edges(cv)
+        item_edges(cv, false).map(edges_px)
     };
     let (horizontal, vertical) = (edges[0]?, edges[1]?);
     if horizontal == 0.0 && vertical == 0.0 {

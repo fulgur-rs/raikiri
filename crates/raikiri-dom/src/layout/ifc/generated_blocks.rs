@@ -307,10 +307,10 @@ impl GeneratedBlock {
     /// set in the paragraph of the item that stands for it: the item takes
     /// the margins, and the box fills the item, which a stretch or a
     /// flexible length may have sized (CSS Flexbox 1 §9.4, §9.7).
-    pub(crate) fn into_item(mut self, cv: &ComputedValues) -> Self {
+    pub(crate) fn into_item(mut self, cv: &ComputedValues, percent_padding: bool) -> Self {
         // The item takes each size it has a border-box value for, and the
         // box fills it there.
-        let taken = crate::layout::box_style_data::recipes::item_sizes(cv);
+        let taken = crate::layout::box_style_data::recipes::item_sizes(cv, percent_padding);
         for (size, taken) in [
             &mut self.width,
             &mut self.min_width,

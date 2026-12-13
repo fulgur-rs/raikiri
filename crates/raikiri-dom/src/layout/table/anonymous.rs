@@ -444,8 +444,9 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
     }
 }
 
-/// Whether a box of layout `display` is a block container, which may lay
-/// out floated `::before` and `::after` boxes among its block-level children.
+/// Whether a box of layout `display` may have floated `::before` and
+/// `::after` boxes: a block container, among its block-level children or in
+/// its paragraph, or an inline element, in the paragraph it sits in.
 fn holds_generated_floats(display: DisplayValue) -> bool {
     matches!(
         display,
@@ -455,6 +456,7 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
             | DisplayValue::InlineBlock
             | DisplayValue::TableCell
             | DisplayValue::TableCaption
+            | DisplayValue::Inline
     )
 }
 
@@ -1151,9 +1153,9 @@ impl Document {
     }
 
     /// The layout key of the float of the floated `pseudo` of `owner`, a
-    /// block container that is no flex or grid container, if it has one.
-    /// Where `owner` lays out lines of its own, the float is a float of its
-    /// paragraph.
+    /// block container that is no flex or grid container or an inline
+    /// element, if it has one. Where `owner` lays out lines of its own, or
+    /// sits in a paragraph, the float is a float of that paragraph.
     pub(crate) fn generated_float(&self, owner: usize, pseudo: PseudoElem) -> Option<usize> {
         let [before, after] = self.generated_items(owner);
         match pseudo {
@@ -1257,12 +1259,39 @@ impl Document {
     /// (see [`Self::generated_items`]), with internal keys and their layout
     /// views: the flex or grid items of a flex or grid container, and the
     /// floats of a block container. Each box is positioned against the border
-    /// box of `owner`.
+    /// box of `owner`. The floats of an inline element are those of the
+    /// paragraph it sits in, and are left out here (see
+    /// [`Self::generated_inline_float_nodes`]).
     #[doc(hidden)]
     pub fn generated_item_nodes(&self, owner: usize) -> impl Iterator<Item = (usize, &Node)> {
-        self.generated_items(owner)
+        let items = if self.nodes[owner].in_ifc_subtree() {
+            [None, None]
+        } else {
+            self.generated_items(owner)
+        };
+        items
             .into_iter()
             .flatten()
+            .map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The floats of the floated `::before` and `::after` boxes of the
+    /// inline elements in the paragraph of `root`, with their layout keys.
+    /// Each box is positioned against the border box of `root`.
+    #[doc(hidden)]
+    pub fn generated_inline_float_nodes<'a>(
+        &'a self,
+        root: &Node,
+    ) -> impl Iterator<Item = (usize, &'a Node)> + 'a {
+        root.ifc_boxes()
+            .into_iter()
+            .filter(|&key| {
+                self.generated_box_origin(key)
+                    .is_some_and(|(owner, pseudo)| {
+                        self.nodes[owner].in_ifc_subtree()
+                            && self.generated_float(owner, pseudo) == Some(key)
+                    })
+            })
             .map(|key| (key, &self.nodes[key]))
     }
 
