@@ -736,7 +736,12 @@ impl PaginationState {
         let ifc_root = candidate.ifc_root.filter(|_| moves_ifc_root);
         self.settle_shifts(document, env, candidate);
         self.track_spanner(document, env, node_id);
-        if !document.is_source_node(node_id) {
+        // The anonymous cell of a row of generated content stands for that
+        // row (see `generated_row_candidates`); no other box without a
+        // source node is placed.
+        if !(document.is_source_node(node_id)
+            || (candidate.context.is_table_row() && document.nodes.is_anonymous_cell(node_id)))
+        {
             return Ok(None);
         }
         let participates_in_margin_adjacency =
@@ -786,7 +791,10 @@ impl PaginationState {
         if float.page > self.current_page || !float.beside(candidate) {
             return comparison_page_name;
         }
-        if super::clears_float(cascade, candidate.node_id, float.float) {
+        // An anonymous row has no style of its own and clears nothing.
+        if document.is_source_node(candidate.node_id)
+            && super::clears_float(cascade, candidate.node_id, float.float)
+        {
             // The candidate starts below the float, and the pages the float
             // reaches take its type; a change of page type at the candidate
             // opens the next page after them.
@@ -1544,7 +1552,9 @@ impl PaginationState {
         } = *entry;
         let node_id = candidate.node_id;
 
-        if matches!(cascade.computed[node_id].float, FloatValue::Footnote) {
+        if document.is_source_node(node_id)
+            && matches!(cascade.computed[node_id].float, FloatValue::Footnote)
+        {
             return self.place_footnote(document, env, candidate);
         }
         let raw_y = candidate.raw_y;
@@ -3219,7 +3229,7 @@ impl PaginationState {
             ..
         } = *entry;
         let node_id = candidate.node_id;
-        let computed = &cascade.computed[node_id];
+        let computed = super::pagination_computed(document, cascade, node_id);
         // Copy layout data before any break adjustment so the immutable node
         // borrow does not overlap the in-place location update below.
         let raw_y = candidate.raw_y;
@@ -3508,7 +3518,7 @@ impl PaginationState {
             && (box_avoids_page_break_inside(
                 document,
                 node_id,
-                cascade.computed[node_id].break_inside,
+                super::pagination_computed(document, cascade, node_id).break_inside,
             ) || super::has_flex_trailing_space(document, node_id))
             && is_block_flow_box(document, cascade, candidate)
             && !candidate.context.is_float_descendant()

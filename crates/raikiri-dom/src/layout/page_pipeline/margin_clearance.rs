@@ -29,6 +29,7 @@ impl ClearanceFree {
     ) -> Self {
         if !candidates
             .iter()
+            .filter(|candidate| document.is_source_node(candidate.node_id))
             .any(|candidate| cascade.computed[candidate.node_id].clear != ClearValue::None)
         {
             return Self::default();

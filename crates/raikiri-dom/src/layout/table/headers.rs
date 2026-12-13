@@ -247,6 +247,15 @@ impl HeaderRepeats {
             if body_rows.is_empty() && anonymous_cells.is_empty() {
                 continue;
             }
+            // And those that hold only generated content of the table or of
+            // one of its body groups, which no child of theirs names.
+            for &part in &parts {
+                for cell in document.generated_row_cells(part) {
+                    if seen_cells.insert(cell) {
+                        anonymous_cells.push(cell);
+                    }
+                }
+            }
             // Spanning-row breaks need their own table fragmentation pass.
             // Preserve the existing source geometry.
             let spans_rows = grid_rows

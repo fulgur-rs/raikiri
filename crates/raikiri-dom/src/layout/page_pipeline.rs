@@ -4835,6 +4835,24 @@ fn ends_in_break_after(document: &Document, cascade: &CascadeResult, id: usize) 
     }
 }
 
+/// The computed values that pagination reads for the box `node_id`. An
+/// anonymous table cell has no source node: the properties that pagination
+/// reads of a box (breaks, margins, overflow) are not inherited, so it takes
+/// their initial values (CSS 2.1 §17.2.1).
+fn pagination_computed<'c>(
+    document: &Document,
+    cascade: &'c CascadeResult,
+    node_id: usize,
+) -> &'c raikiri_style::ComputedValues {
+    static INITIAL: std::sync::LazyLock<raikiri_style::ComputedValues> =
+        std::sync::LazyLock::new(raikiri_style::ComputedValues::initial);
+    if document.is_source_node(node_id) {
+        &cascade.computed[node_id]
+    } else {
+        &INITIAL
+    }
+}
+
 /// Whether `node_id` forces a page break before (`before`) or after itself
 /// in the page flow: its own forced break, or a change of page type at that
 /// edge in the flow of a float (see `clear_floats_at_forced_breaks`), unless
@@ -4863,6 +4881,10 @@ fn forces_own_break(
     node_id: usize,
     before: bool,
 ) -> bool {
+    // An anonymous box takes the initial break values: it forces none.
+    if !document.is_source_node(node_id) {
+        return false;
+    }
     let computed = &cascade.computed[node_id];
     let property = if before {
         page_break_is_forced(document, cascade, node_id, computed.break_before)
@@ -5142,6 +5164,10 @@ fn page_edge_constraint(
     mut id: usize,
     before: bool,
 ) -> (bool, bool) {
+    // An anonymous box takes the initial break values: `auto`.
+    if !document.is_source_node(id) {
+        return (false, false);
+    }
     let mut forced = false;
     let mut avoided = false;
     for _ in 0..128 {
@@ -7268,7 +7294,7 @@ fn may_break_inside(
     cascade: &CascadeResult,
     node_id: usize,
 ) -> bool {
-    !avoids_page_break_inside(cascade.computed[node_id].break_inside)
+    !avoids_page_break_inside(pagination_computed(document, cascade, node_id).break_inside)
         && !clips_at_bounded_height(document, cascade, node_id)
         && !is_monolithic_for_pagination_with_transposed_axes(
             document,
@@ -7380,11 +7406,22 @@ fn footer_rows(document: &Document, table: usize) -> Vec<usize> {
         .into_iter()
         .find(|&child| document.nodes[child].display() == DisplayValue::TableFooterGroup)
         .map(|footer| {
-            document
+            let mut rows: Vec<usize> = document
                 .children_through_contents(footer)
                 .into_iter()
                 .filter(|&row| document.nodes[row].display() == DisplayValue::TableRow)
-                .collect()
+                .collect();
+            // The rows of the footer's own `::before` and `::after` stand
+            // where layout put them among its rows.
+            for cell in document.generated_row_cells(footer) {
+                let y = current_abs_y(document, cell);
+                let at = rows
+                    .iter()
+                    .position(|&row| current_abs_y(document, row) > y)
+                    .unwrap_or(rows.len());
+                rows.insert(at, cell);
+            }
+            rows
         })
         .unwrap_or_default()
 }
@@ -7456,9 +7493,15 @@ fn tied_rows_start(
 }
 
 /// The rows of the table `table` outside its header and footer groups, each
-/// with the row group that holds it, if any, in visual order.
+/// with the row group that holds it, if any, in visual order. The anonymous
+/// cell of a row that holds only generated content of the table or of a group
+/// stands for that row (see `generated_row_cells`).
 fn body_rows(document: &Document, table: usize) -> Vec<(usize, Option<usize>)> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<_> = document
+        .generated_row_cells(table)
+        .into_iter()
+        .map(|cell| (cell, None))
+        .collect();
     for child in document.children_through_contents(table) {
         match document.nodes[child].display() {
             DisplayValue::TableRowGroup => rows.extend(
@@ -7466,7 +7509,13 @@ fn body_rows(document: &Document, table: usize) -> Vec<(usize, Option<usize>)> {
                     .children_through_contents(child)
                     .into_iter()
                     .filter(|&row| document.nodes[row].display() == DisplayValue::TableRow)
-                    .map(|row| (row, Some(child))),
+                    .map(|row| (row, Some(child)))
+                    .chain(
+                        document
+                            .generated_row_cells(child)
+                            .into_iter()
+                            .map(|cell| (cell, Some(child))),
+                    ),
             ),
             DisplayValue::TableRow => rows.push((child, None)),
             _ => {}
@@ -8055,7 +8104,7 @@ fn held_step(
 ) -> HeldStep {
     let node = &document.nodes[current];
     let is_table = is_plain_table_box(document, current);
-    if avoids_page_break_inside(cascade.computed[current].break_inside) {
+    if avoids_page_break_inside(pagination_computed(document, cascade, current).break_inside) {
         // A break forced inside the box still breaks it (see
         // `forced_break_inside`): only the content before it is held.
         let page_name = std::iter::once(current)
@@ -8963,8 +9012,11 @@ impl AvoidedBreaks {
                         || flow_y + line.start + cell_footer > page_end + 0.001
                         || follows_box_on_page(document, cascade, body_id, node_id, page_start))
             });
-        let avoids_break_inside =
-            box_avoids_page_break_inside(document, node_id, cascade.computed[node_id].break_inside);
+        let avoids_break_inside = box_avoids_page_break_inside(
+            document,
+            node_id,
+            pagination_computed(document, cascade, node_id).break_inside,
+        );
         // Content that runs out past the end of a box whose height is held
         // below it, and that nothing clips, has to fit as well: a break
         // through it is a break inside the box.
@@ -11364,7 +11416,21 @@ fn grown_auto_height(
         // Contents and non-offset inline wrappers contribute their children to
         // this box's layout, matching the layout-parent walk. A grid's items
         // follow one another in the order of their rows.
-        let ordered = pagination_child_order_borrowed(document, cascade, parent);
+        let mut ordered = pagination_child_order_borrowed(document, cascade, parent);
+        // The anonymous rows that hold only the table's or row group's own
+        // `::before` or `::after` stack among its rows by their places.
+        let generated = document.generated_row_cells(parent);
+        for &cell in &generated {
+            let y = document.pagination_local_y(cell);
+            let at = ordered
+                .iter()
+                .position(|&child| {
+                    document.stacks_with_generated_rows(child)
+                        && document.pagination_local_y(child) > y
+                })
+                .unwrap_or(ordered.len());
+            ordered.to_mut().insert(at, cell);
+        }
         // The children of `display: contents` boxes found so far, last first:
         // they come before the rest of `ordered`.
         let mut unwrapped = Vec::new();
@@ -11373,6 +11439,25 @@ fn grown_auto_height(
             #[cfg(test)]
             tests::record_normal_sibling_work(2, 1);
             let child_node = &document.nodes[child];
+            if generated.contains(&child) {
+                // An anonymous row has no style of its own: no float, offset
+                // or margin moves its end.
+                let top = pagination_child_parent_y(
+                    document,
+                    parent,
+                    child,
+                    document.pagination_local_y(child),
+                );
+                if child == moved {
+                    float_shifted = true;
+                }
+                let end = top + child_node.layout.size.height;
+                // A table or a row group holds its floats, so the flow after
+                // the row follows its border box.
+                let ends = shift(child, end, size_delta, &mut shifted);
+                child_ends.push((child, [ends, ends]));
+                continue;
+            }
             if document.nodes[child].display() == DisplayValue::Contents
                 || !document.contributes_layout_offset(child)
             {
@@ -11466,6 +11551,9 @@ fn grown_auto_height(
         // (CSS 2 §10.6.3), with its bottom margin, which may be negative,
         // below it; what the boxes before it reach overflows the box.
         let end = child_ends.last().map(|&(last, last_ends)| {
+            if generated.contains(&last) {
+                return (last_ends, 0.0);
+            }
             end_box(last)
                 .and_then(|(end, margin)| {
                     child_ends
@@ -16871,9 +16959,16 @@ fn container_can_be_judged(
     node_id: usize,
 ) -> bool {
     let node = &document.nodes[node_id];
+    // The generated content of a table that stands alone in rows of its own
+    // is rows of the table (see `generated_row_cells`).
+    let generated_rows_only = || {
+        node.display() == DisplayValue::Table
+            && document.anonymous_table_cells(node_id).count()
+                == document.generated_row_cells(node_id).len()
+    };
     is_plain_container_box(document, node_id)
         && node.multicol.is_none()
-        && !node.has_before_or_after_content
+        && (!node.has_before_or_after_content || generated_rows_only())
         && !is_floating_box_for_pagination(document, cascade, node_id)
         && !has_mandatory_break_inside(document, cascade, node_id)
 }
@@ -16913,11 +17008,12 @@ fn container_moves_whole(
                     .into_iter()
                     .filter(|&child| document.nodes[child].kind() == NodeKind::Element)
             };
-            let mut rows = 0;
+            let mut rows = document.generated_row_cells(node_id).len();
             for child in elements(node_id) {
                 match document.nodes[child].display() {
                     DisplayValue::TableRow => rows += 1,
                     DisplayValue::TableRowGroup => {
+                        rows += document.generated_row_cells(child).len();
                         for row in elements(child) {
                             if document.nodes[row].display() != DisplayValue::TableRow {
                                 return false;
@@ -17049,10 +17145,18 @@ fn container_item_tail(
                     .filter(|&child| document.nodes[child].kind() == NodeKind::Element)
                     .filter(|&child| document.nodes[child].display() != DisplayValue::None)
             };
-            if document.anonymous_table_cells(node_id).next().is_some() {
-                return None;
-            }
+            // Content outside the rows takes no part, but the generated content
+            // that stands alone in rows of its own is a row (see
+            // `generated_row_cells`).
+            let generated = |owner: usize| {
+                let cells = document.generated_row_cells(owner);
+                (document.anonymous_table_cells(owner).count() == cells.len()).then_some(cells)
+            };
             // Each visual row or bottom caption, with its row group if any.
+            let mut cells: Vec<(usize, Option<usize>)> = generated(node_id)?
+                .into_iter()
+                .map(|cell| (cell, None))
+                .collect();
             let mut rows: Vec<(usize, Option<usize>)> = Vec::new();
             for child in pagination_child_order(document, cascade, node_id)
                 .into_iter()
@@ -17063,9 +17167,11 @@ fn container_item_tail(
                     DisplayValue::TableRowGroup
                     | DisplayValue::TableHeaderGroup
                     | DisplayValue::TableFooterGroup => {
-                        if document.anonymous_table_cells(child).next().is_some() {
-                            return None;
-                        }
+                        cells.extend(
+                            generated(child)?
+                                .into_iter()
+                                .map(|cell| (cell, Some(child))),
+                        );
                         // A box in the group that is no row is not a candidate
                         // for the edges, so a table that ends with one has no
                         // last row to move.
@@ -17087,6 +17193,21 @@ fn container_item_tail(
                     }
                     _ => return None,
                 }
+            }
+            // A generated row stands among the others where layout put it.
+            for (cell, group) in cells {
+                let y = current_abs_y(document, cell);
+                let at = rows
+                    .iter()
+                    .position(|&(row, _)| {
+                        // The generated rows placed before count too: those of
+                        // the table and of its row groups interleave.
+                        (document.stacks_with_generated_rows(row)
+                            || document.nodes.is_anonymous_cell(row))
+                            && current_abs_y(document, row) > y
+                    })
+                    .unwrap_or(rows.len());
+                rows.insert(at, (cell, group));
             }
             let (&(mut last, group), mut before) = rows.split_last()?;
             let mut fallback = None;
@@ -20974,7 +21095,7 @@ fn break_margins(
     content_width: f32,
 ) -> (f32, f32) {
     let block_axis = document.block_axis(node_id);
-    let computed = &cascade.computed[node_id];
+    let computed = pagination_computed(document, cascade, node_id);
     let margin_top = used_style_length_percentage_auto(block_axis.margin_top(), content_width)
         .or_else(|| used_computed_length_percentage_or_auto(&computed.margin.top, content_width))
         .unwrap_or(0.0);
@@ -22666,7 +22787,7 @@ fn grow_ancestors_walk(
         // reached it.
         if floats_hold_growth
             && matches!(
-                cascade.computed[child].float,
+                pagination_computed(document, cascade, child).float,
                 FloatValue::Left | FloatValue::Right
             )
             && is_floating_box_for_pagination(document, cascade, child)
@@ -25322,8 +25443,10 @@ fn clips_at_bounded_height(
     cascade: &CascadeResult,
     id: usize,
 ) -> bool {
-    !matches!(cascade.computed[id].overflow.y, OverflowValue::Visible)
-        && crate::paint_rules::clips_element_overflow(document, cascade, id)
+    !matches!(
+        pagination_computed(document, cascade, id).overflow.y,
+        OverflowValue::Visible
+    ) && crate::paint_rules::clips_element_overflow(document, cascade, id)
         && (definite_content_height(document, id).is_some()
             || max_height_is_reached(document, cascade, id))
 }

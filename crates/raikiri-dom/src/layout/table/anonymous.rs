@@ -1340,6 +1340,53 @@ impl Document {
             })
     }
 
+    /// The anonymous cells of `owner`, a table or a row group, that hold only
+    /// its own `::before` or `::after` and take block space: each stands for
+    /// an anonymous row of its own, which no source box of the row places.
+    pub(crate) fn generated_row_cells(&self, owner: usize) -> Vec<usize> {
+        if !matches!(
+            self.nodes[owner].display(),
+            DisplayValue::Table
+                | DisplayValue::TableRowGroup
+                | DisplayValue::TableHeaderGroup
+                | DisplayValue::TableFooterGroup
+        ) {
+            return Vec::new();
+        }
+        self.table_objects
+            .cells_by_owner
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .filter(|&&index| {
+                let cell = &self.table_objects.cells[index];
+                cell.item.is_none()
+                    && !cell.content.is_empty()
+                    && cell
+                        .content
+                        .iter()
+                        .all(|content| content.generated_pseudo(owner).is_some())
+            })
+            .map(|&index| self.nodes.anonymous_cell_key(index))
+            .filter(|&cell| self.nodes[cell].layout.size.height > 0.0)
+            .collect()
+    }
+
+    /// Whether `node` is a row, a row group or a caption, a box that the rows
+    /// of [`Self::generated_row_cells`] stack in order with. An out-of-flow
+    /// box is blockified (CSS 2.1 §9.7) and stacks with none of them.
+    pub(crate) fn stacks_with_generated_rows(&self, node: usize) -> bool {
+        self.nodes[node].kind() == NodeKind::Element
+            && matches!(
+                self.nodes[node].display(),
+                DisplayValue::TableRow
+                    | DisplayValue::TableRowGroup
+                    | DisplayValue::TableHeaderGroup
+                    | DisplayValue::TableFooterGroup
+                    | DisplayValue::TableCaption
+            )
+    }
+
     /// Source boxes beside anonymous paragraphs, followed by pseudo overlays.
     #[doc(hidden)]
     pub fn anonymous_table_paint_children(&self, owner: usize) -> Option<Vec<usize>> {
