@@ -225,7 +225,36 @@ fn a_row_after_the_rows_keeps_its_ties() {
             r#"<div style="height:10px">Y</div><table><tr><td>R<tr><td>S<tfoot class=q></tfoot></table><div style="break-before:avoid">Z</div>"#,
             "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,Z,35)",
         ),
+        (
+            r#"<div style="height:0px">Y</div><table class=m style="break-after:avoid;orphans:1;widows:1"><tr><td>R</table><div>Z</div>"#,
+            "(0,R,5) (0,Y,5) (1,Q,5) (1,Q,35) (1,Z,65)",
+        ),
     ] {
         assert_eq!(glyph_tops(body), expected, "{body}");
+    }
+}
+
+/// A row that starts below the end of a box that clips the table is no place
+/// to break at: the rows above it and the box after the clipping box keep
+/// their places. The clipped row's glyphs, drawn outside the clip, are left
+/// out.
+#[test]
+fn a_row_below_the_clip_takes_no_part() {
+    for (body, expected) in [
+        (
+            r#"<div style="height:0px">Y</div><div style="height:60px;overflow:hidden"><table class=q><tr><td>R<tr><td>S</table></div><div>Z</div>"#,
+            "(0,R,5) (0,S,35) (0,Y,5) (0,Z,65)",
+        ),
+        (
+            r#"<div style="height:20px">Y</div><div style="height:60px;overflow:hidden"><table class=q><tr><td>R<tr><td>S</table></div><div>Z</div>"#,
+            "(0,R,25) (0,S,55) (0,Y,5) (1,Z,5)",
+        ),
+    ] {
+        let tops = glyph_tops(body)
+            .split(' ')
+            .filter(|item| !item.contains(",Q,"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(tops, expected, "{body}");
     }
 }

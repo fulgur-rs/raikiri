@@ -8263,14 +8263,7 @@ fn held_lines_end(
         return None;
     }
     let total = lines.lines.len();
-    // An anonymous table cell inherits `orphans` and `widows` from its table
-    // or row group (CSS 2.1 §17.2.1).
-    let styled = if document.is_source_node(current) {
-        current
-    } else {
-        document.parent_of(current).unwrap_or(current)
-    };
-    let computed = &cascade.computed[styled];
+    let computed = &cascade.computed[current];
     let breaks_between = total > computed.orphans.max(1) as usize;
     // A paragraph that cannot move its lines down inside it breaks where they
     // naturally fall, or moves whole when that break leaves too few of them on
@@ -11460,11 +11453,12 @@ fn grown_auto_height(
                 }
                 let end = top + child_node.layout.size.height;
                 let size_ends = shift(child, end, size_delta, &mut shifted);
-                let flow_ends = if contains_floats {
-                    size_ends
+                let flow_moved_by = if contains_floats {
+                    size_delta
                 } else {
-                    shift(child, end, flow_delta, &mut shifted)
+                    flow_delta
                 };
+                let flow_ends = shift(child, end, flow_moved_by, &mut shifted);
                 child_ends.push((child, [flow_ends, size_ends]));
                 continue;
             }
