@@ -110,7 +110,10 @@ pub struct StylesheetPart {
 /// extra, and external stylesheets when `network` is available. It also uses
 /// `network` and `base_url` to fetch `<head>` links with `rel="stylesheet"` and
 /// resolve relative URLs in stylesheet `@import` rules
-/// (`parse.rs::fetch_external_stylesheets`). Failed fetches record a warning.
+/// (`parse.rs::fetch_external_stylesheets`). Failed fetches record a warning,
+/// once per URL. Links to one URL share one request, and a document fetches at
+/// most 256 stylesheet URLs and keeps at most 32 MiB of linked stylesheet
+/// text; links past either limit are skipped with a warning.
 /// Imports for which no request can be made (such as a missing base or unsafe URL),
 /// or which hit cycle, depth, or resource limits, remain opaque at-rules while
 /// parsing continues. Fetching external resources for replaced elements
