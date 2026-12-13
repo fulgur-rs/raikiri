@@ -183,6 +183,21 @@ fn probe_enforces_input_limits_and_rejects_truncated_utf8() {
 }
 
 #[test]
+fn probe_stops_at_the_open_element_limit() {
+    use raikiri_traits::{LimitKind, ParseError};
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    let html = format!("<table>{}", "<div>".repeat(1_000));
+    assert!(matches!(
+        probe.feed(html.as_bytes()),
+        Err(ParseError::LimitExceeded {
+            kind: LimitKind::DomDepth,
+            limit: 512,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
     for total in [4_000, 40_000] {
         let mut probe = TableInput::new(&Default::default()).unwrap();
@@ -194,7 +209,15 @@ fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
                     .feed(format!("<tr><td>{i}<td>item<td>2</tr>\n").as_bytes())
                     .unwrap()
             );
-            let arena = probe.parser.parser().tokenizer.sink.sink.document.borrow();
+            let arena = probe
+                .parser
+                .parser()
+                .parser()
+                .tokenizer
+                .sink
+                .sink
+                .document
+                .borrow();
             peak_nodes = peak_nodes.max(arena.node_count());
         }
         assert!(peak_nodes < 520, "{total} rows kept {peak_nodes} nodes");

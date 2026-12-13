@@ -36,6 +36,7 @@ use super::{
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
+use crate::open_elements::OpenElementLimit;
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
 use crate::sink::{collect_body_inline_stylesheet_ids, traced_handles, traced_xml_handles};
@@ -980,7 +981,7 @@ enum Failure {
 
 /// The parser a stream feeds, by document syntax.
 enum StreamInput {
-    Html(Utf8Feed<Parser<RaikiriTreeSink>>),
+    Html(Utf8Feed<OpenElementLimit<Parser<RaikiriTreeSink>>>),
     Xhtml(Utf8Feed<XhtmlParser>),
 }
 
@@ -995,7 +996,7 @@ impl StreamInput {
     /// The sink the parser builds the document in.
     fn sink(&self) -> &RaikiriTreeSink {
         match self {
-            Self::Html(feed) => &feed.parser().tokenizer.sink.sink,
+            Self::Html(feed) => &feed.parser().parser().tokenizer.sink.sink,
             Self::Xhtml(feed) => &feed.parser().parser().tokenizer.sink.sink,
         }
     }
@@ -1006,8 +1007,17 @@ impl StreamInput {
         #[cfg(test)]
         self.sink().traced_handle_calls.update(|calls| calls + 1);
         match self {
-            Self::Html(feed) => traced_handles(&feed.parser().tokenizer.sink),
+            Self::Html(feed) => traced_handles(&feed.parser().parser().tokenizer.sink),
             Self::Xhtml(feed) => traced_xml_handles(&feed.parser().parser().tokenizer.sink),
+        }
+    }
+
+    /// The open-element limit and the count over it, once an HTML parse
+    /// went past it. An XHTML parse counts its depth in the sink instead.
+    fn open_element_error(&self) -> Option<(u64, u64)> {
+        match self {
+            Self::Html(feed) => feed.parser().limit_error(),
+            Self::Xhtml(_) => None,
         }
     }
 
@@ -1032,8 +1042,9 @@ fn may_have_body(dom: &raikiri_dom::Document) -> bool {
     })
 }
 
-/// The error for a budget that `sink`'s parse went past, if one was.
-fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
+/// The error for a budget that `input`'s parse went past, if one was.
+fn parse_limit_error(input: &StreamInput) -> Option<RenderError> {
+    let sink = input.sink();
     if let Some((limit, actual)) = sink.dom_node_limit_error() {
         return Some(RenderError::LimitExceeded {
             kind: LimitKind::DomNodes,
@@ -1042,6 +1053,7 @@ fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
         });
     }
     sink.open_depth_limit_error()
+        .or_else(|| input.open_element_error())
         .map(|(limit, actual)| RenderError::LimitExceeded {
             kind: LimitKind::DomDepth,
             limit,
@@ -1052,6 +1064,10 @@ fn parse_limit_error(sink: &RaikiriTreeSink) -> Option<RenderError> {
 impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// Start a layout of an HTML document that uses `resources` for parsing
     /// and layout and delivers pages to `sink`.
+    ///
+    /// Elements nested deep enough that the HTML tree builder holds more than
+    /// 512 of them open stop the layout with [`LimitKind::DomDepth`], as they
+    /// stop [`crate::parse_html_with_resources`].
     pub fn new(
         resources: &'r RenderResources<'a>,
         defaults: PageDefaults,
@@ -1063,7 +1079,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             parse_limits.max_parse_warnings,
             parse_limits.max_dom_nodes,
         );
-        let input = StreamInput::Html(Utf8Feed::new(parse_document(tree, ParseOpts::default())));
+        let input = StreamInput::Html(Utf8Feed::new(OpenElementLimit::new(parse_document(
+            tree,
+            ParseOpts::default(),
+        ))));
         Self::with_input(resources, defaults, config, sink, input)
     }
 
@@ -1239,12 +1258,14 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             stats
                         });
                         self.table_input = Some(probe);
-                        self.input = StreamInput::Html(Utf8Feed::new(parse_document(
-                            RaikiriTreeSink::with_limits(
-                                limits.max_parse_warnings,
-                                limits.max_dom_nodes,
+                        self.input = StreamInput::Html(Utf8Feed::new(OpenElementLimit::new(
+                            parse_document(
+                                RaikiriTreeSink::with_limits(
+                                    limits.max_parse_warnings,
+                                    limits.max_dom_nodes,
+                                ),
+                                ParseOpts::default(),
                             ),
-                            ParseOpts::default(),
                         )));
                         self.input_bytes = 0;
                         self.parsed_bytes = 0;
@@ -1313,7 +1334,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             rest = tail;
             self.input.feed(piece).map_err(RenderError::from)?;
             self.parsed_bytes += piece.len() as u64;
-            if let Some(error) = parse_limit_error(self.input.sink()) {
+            if let Some(error) = parse_limit_error(&self.input) {
                 return Err(error);
             }
             if !checkpoints {

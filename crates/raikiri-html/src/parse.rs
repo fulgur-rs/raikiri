@@ -24,6 +24,7 @@ use crate::fetch::{
 };
 use crate::import::{ImportBudget, expand_stylesheet_imports_with_budget};
 use crate::input::Utf8Feed;
+use crate::open_elements::{OpenElementLimit, open_element_error};
 use crate::sink::RaikiriTreeSink;
 use crate::types::{ParseOptions, StylesheetSource, UncascadedDocument};
 
@@ -33,7 +34,9 @@ use crate::types::{ParseOptions, StylesheetSource, UncascadedDocument};
 /// Treat `input` as a UTF-8 byte stream. Read failures return
 /// [`ParseError::Io`]; input that is not valid UTF-8 returns [`ParseError::Encoding`].
 /// The default input-byte and DOM-node budgets return
-/// [`ParseError::LimitExceeded`] when reached. This is the current scope;
+/// [`ParseError::LimitExceeded`] when reached, and so does a tree builder
+/// holding more than 512 elements open, as elements nested that deep make
+/// it do ([`LimitKind::DomDepth`]). This is the current scope;
 /// encoding_rs support may be added later.
 ///
 /// # Example
@@ -60,7 +63,9 @@ pub fn parse<R: Read>(
 /// `type Output = UncascadedDocument` and propagate the inner sink's
 /// `finish(self)` result.
 ///
-/// Input reads use the default `max_input_bytes` cap. A caller-supplied sink
+/// Input reads use the default `max_input_bytes` cap, and a tree builder
+/// holding more than 512 elements open stops the parse with
+/// [`LimitKind::DomDepth`], as [`parse`] does. A caller-supplied sink
 /// owns its DOM allocation policy. The public `RaikiriTreeSink::new` is a raw
 /// sink without a node budget, so callers must supply another allocation
 /// boundary or use [`parse`] for the built-in sink with both default caps.
@@ -84,9 +89,15 @@ where
     R: Read,
     S: TreeSink<Handle = usize, Output = UncascadedDocument>,
 {
-    let mut feed = Utf8Feed::new(parse_document(sink, ParseOpts::default()));
-    feed.feed_reader_limited(input, RenderLimits::default().max_input_bytes, |_| true)?;
-    finish_document(feed.finish()?, options)
+    let parser = OpenElementLimit::new(parse_document(sink, ParseOpts::default()));
+    let depth_signal = parser.signal();
+    parse_with_budgets_and_parser(
+        input,
+        parser,
+        options,
+        RenderLimits::default().max_input_bytes,
+        || open_element_error(&depth_signal),
+    )
 }
 
 pub(crate) fn parse_with_budgets<R: Read>(
@@ -96,9 +107,11 @@ pub(crate) fn parse_with_budgets<R: Read>(
 ) -> Result<UncascadedDocument, ParseError> {
     let sink = RaikiriTreeSink::with_limits(limits.max_parse_warnings, limits.max_dom_nodes);
     let node_limit_signal = sink.dom_node_limit_signal();
-    let parser = parse_document(sink, ParseOpts::default());
+    let parser = OpenElementLimit::new(parse_document(sink, ParseOpts::default()));
+    let depth_signal = parser.signal();
     parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
         dom_node_budget_error(limits.max_dom_nodes, &node_limit_signal)
+            .or_else(|| open_element_error(&depth_signal))
     })
 }
 
@@ -175,7 +188,9 @@ pub fn parse_fragment<R: Read>(
 /// Detached nodes discarded during error recovery still consume both budgets.
 /// Arena allocation stops at the cap; tree building stops after the current
 /// token, and input processing stops by the next tag or bounded read chunk.
-/// This is a node-count bound, not a byte-memory bound.
+/// This is a node-count bound, not a byte-memory bound. A tree builder
+/// holding more than 512 elements open stops the parse with
+/// [`LimitKind::DomDepth`], as [`parse`] does.
 pub fn parse_fragment_with_limits<R: Read>(
     input: R,
     options: &ParseOptions<'_>,
@@ -201,8 +216,12 @@ pub fn parse_fragment_with_limits<R: Read>(
     };
     let sink = RaikiriTreeSink::with_limits(limits.max_parse_warnings, arena_limit);
     let node_limit_signal = sink.dom_node_limit_signal();
-    let parser =
-        fragment::BudgetedFragmentParser::new(sink, context_name, context_element_allows_scripting);
+    let parser = OpenElementLimit::new(fragment::BudgetedFragmentParser::new(
+        sink,
+        context_name,
+        context_element_allows_scripting,
+    ));
+    let depth_signal = parser.signal();
     let mut doc =
         parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
             node_limit_signal
@@ -212,6 +231,7 @@ pub fn parse_fragment_with_limits<R: Read>(
                     limit: arena_limit.unwrap_or(u64::MAX),
                     actual,
                 })
+                .or_else(|| open_element_error(&depth_signal))
         })?;
     flatten_fragment_root(&mut doc.dom);
     Ok(doc)

@@ -76,6 +76,12 @@ impl BudgetedFragmentParser {
     }
 }
 
+impl crate::open_elements::HeldElements for BudgetedFragmentParser {
+    fn held_elements(&self) -> usize {
+        crate::open_elements::distinct_held_elements(&self.tokenizer.sink.0)
+    }
+}
+
 impl TendrilSink<UTF8> for BudgetedFragmentParser {
     type Output = UncascadedDocument;
 
