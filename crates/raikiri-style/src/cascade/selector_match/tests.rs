@@ -6,6 +6,7 @@ use crate::property::BorderStyle;
 use crate::ruletree::{Origin, RuleTree, build_rule_tree};
 use crate::test_dom::TestDoc;
 
+mod attribute_value_tests;
 mod budget_boundary_tests;
 mod class_index_tests;
 mod direction_cache_tests;

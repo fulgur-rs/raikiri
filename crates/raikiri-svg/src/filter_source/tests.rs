@@ -1551,3 +1551,61 @@ fn every_geometry_property_but_the_path_is_a_length_attribute() {
         );
     }
 }
+
+#[test]
+fn a_style_past_the_limits_on_selectors_is_not_read() {
+    let rule = "rect{filter:url(#f)}";
+    // The text after the comment is read here though `usvg` does not read
+    // it, so the limits checked before the parse never saw it.
+    let many = |count: usize| {
+        let list = vec!["g"; count].join(",");
+        format!(
+            "<style><!-- c -->{list}{{fill:red}}{rule}</style><rect/>\
+             <filter><feConvolveMatrix kernelMatrix=\"1\" divisor=\"0\"/></filter>"
+        )
+    };
+    let fits = rewritten(&many(crate::MAX_INITIAL_PARSE_SELECTORS - 1));
+    assert!(fits.contains(NO_FILTER));
+    assert!(!fits.contains("divisor"));
+    // Past the limits nothing that depends on the rules is rewritten, and
+    // what does not still is.
+    let past = rewritten(&many(crate::MAX_INITIAL_PARSE_SELECTORS + 1));
+    assert!(!past.contains(NO_FILTER));
+    assert!(!past.contains("divisor"));
+    // The texts of a style count together.
+    let split = rewritten(&format!(
+        "<style><!-- a -->{}{{fill:red}}<!-- b -->{}{{fill:red}}{rule}</style><rect/>",
+        vec!["g"; 3000].join(","),
+        vec!["g"; 3000].join(","),
+    ));
+    assert!(!split.contains(NO_FILTER));
+    // The first text is the one `usvg` reads, which the limits checked
+    // before the parse saw.
+    let first = rewritten(&format!(
+        "<style>{}{{fill:red}}{rule}</style><rect/>",
+        vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(","),
+    ));
+    assert!(first.contains(NO_FILTER));
+}
+
+#[test]
+fn a_comment_in_a_style_is_not_part_of_its_text() {
+    let rule = "rect{filter:url(#f)}";
+    let body = format!("<style>{rule}<!-- {rule} --></style><rect/>");
+    assert!(rewritten(&body).contains(NO_FILTER));
+    let body = format!("<style><!-- {rule} --></style><rect/>");
+    assert!(!rewritten(&body).contains(NO_FILTER));
+    // A comment past the limits does not hide the rules.
+    let list = vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(",");
+    let body = format!("<style>{rule}<!-- {list}{{fill:red}} --></style><rect/>");
+    assert!(rewritten(&body).contains(NO_FILTER));
+}
+
+#[test]
+fn a_length_that_an_unknown_sheet_may_declare_is_left() {
+    let list = vec!["g"; crate::MAX_INITIAL_PARSE_SELECTORS + 1].join(",");
+    let body = format!(
+        "<style><!-- c -->{list}{{fill:red}}rect{{x:100px}}</style><rect x=\"calc(10px + 5px)\"/>"
+    );
+    assert!(rewritten(&body).contains("calc(10px + 5px)"));
+}

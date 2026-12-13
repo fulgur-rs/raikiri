@@ -25,8 +25,8 @@ use crate::fetch::{redacted_url, sanitize_policy_violation, url_policy_violation
 #[cfg(doc)]
 use crate::parse_html_with_resources;
 use crate::resources::{
-    FontSources, NetworkFontFaceLoader, RenderResources, SharedRenderWarnings,
-    push_resource_warning,
+    ImagePreloads, ImageRequests, NetworkFontFaceLoader, RenderResources, SharedFetches,
+    SharedRenderWarnings, push_resource_warning,
 };
 
 pub(crate) mod continuation;
@@ -56,14 +56,9 @@ struct Run<'r, 'a> {
     page_control: &'r PageLayoutControl<'r>,
     /// The control of a provisional pass that discovers the page geometry.
     discovery_control: &'r PageLayoutControl<'r>,
-}
-
-/// The images a run has fetched, which later fetches of the run count with:
-/// the URLs tried and how many tries were made.
-#[derive(Default)]
-struct ImagePreloads {
-    seen: HashSet<url::Url>,
-    attempts: usize,
+    /// The CSS image requests of the document, which the run's preloads
+    /// count with.
+    image_requests: Arc<ImageRequests>,
 }
 
 struct FallbackRecordingResolver<'a> {
@@ -682,6 +677,12 @@ struct PageCascader<'a> {
     cache: std::cell::RefCell<PageCascadeCache>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many page contexts the page cascaders of this thread cascaded.
+    static PAGE_CASCADES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `@page` cascade results by page name, each with the query it answers.
 type PageCascadeCache =
     rustc_hash::FxHashMap<Option<Atom>, Vec<(PageContextQuery, std::sync::Arc<PageCascadeResult>)>>;
@@ -709,6 +710,8 @@ impl<'a> PageCascader<'a> {
         {
             return std::sync::Arc::clone(page);
         }
+        #[cfg(test)]
+        PAGE_CASCADES.with(|count| count.set(count.get() + 1));
         let page = std::sync::Arc::new(cascade_page_for_query(
             self.tree,
             self.base,
@@ -851,8 +854,9 @@ pub(crate) struct PipelineInputs<'r, 'a> {
     pub(crate) property_observer: Option<&'r mut dyn ConsumerPropertyObserver>,
     pub(crate) preload_background_images: bool,
     pub(crate) resume: Option<&'r ResumePoint>,
-    /// Font sources that outlive this layout, as a stream's layouts share.
-    pub(crate) font_sources: Option<&'r FontSources>,
+    /// The `@font-face` sources and the CSS image requests that outlive this
+    /// layout, as a stream's layouts share.
+    pub(crate) shared_fetches: Option<&'r SharedFetches>,
 }
 
 /// Where a layout begins when an earlier layout of the same document's
@@ -885,7 +889,7 @@ pub(crate) fn run_pipeline(
         doc,
         defaults,
         config,
-        (inputs.resources, inputs.font_sources),
+        (inputs.resources, inputs.shared_fetches),
         || {
             build_rule_tree_with_limits(
                 &doc.uncascaded,
@@ -906,7 +910,7 @@ pub(crate) fn measure_table_columns(
     defaults: PageDefaults,
     config: &LayoutConfig,
     resources: &RenderResources<'_>,
-    font_sources: Option<&FontSources>,
+    shared_fetches: Option<&SharedFetches>,
     rules: &RuleTree,
     table: usize,
 ) -> Result<(), RenderError> {
@@ -914,7 +918,7 @@ pub(crate) fn measure_table_columns(
         doc,
         defaults,
         config,
-        (Some(resources), font_sources),
+        (Some(resources), shared_fetches),
         || Ok(rules),
         |run| {
             let first = run.first_page(None)?;
@@ -934,7 +938,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     doc: &HtmlDocument,
     defaults: PageDefaults,
     config: &LayoutConfig,
-    (resource_input, font_sources): (Option<&RenderResources<'_>>, Option<&FontSources>),
+    (resource_input, shared_fetches): (Option<&RenderResources<'_>>, Option<&SharedFetches>),
     rules: impl FnOnce() -> Result<R, raikiri_style::CascadeError>,
     execute: impl FnOnce(&Run<'_, '_>) -> Result<T, RenderError>,
 ) -> Result<Option<T>, RenderError> {
@@ -962,7 +966,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         effective_base_url.as_ref(),
         Arc::clone(&warnings),
     );
-    if let Some(sources) = font_sources {
+    if let Some(sources) = shared_fetches {
         font_loader = font_loader.sharing(sources);
     }
     let noop_resolver = NoopReplacedResolver;
@@ -1023,6 +1027,8 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         is_aborted: &is_aborted,
         page_control: &page_control,
         discovery_control: &discovery_control,
+        image_requests: shared_fetches
+            .map_or_else(Arc::default, |fetches| Arc::clone(&fetches.images)),
     };
     execute(&run).map(Some)
 }

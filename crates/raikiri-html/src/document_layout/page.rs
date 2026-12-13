@@ -107,10 +107,46 @@ pub struct PlacedRunningElement<'a> {
     pub origin: (f32, f32),
 }
 
-/// A [`PlacedRunningElement`] that owns its layout.
+/// A running element placed on a page: the index of its layout in
+/// [`OwnedRunningLayouts::layouts`] and where the layout's origin goes.
 pub(crate) struct OwnedRunningElement {
-    pub(crate) layout: super::RunningElementLayout,
+    pub(crate) layout: usize,
     pub(crate) origin: (f32, f32),
+}
+
+/// Running elements laid out on their own, each element and width once, so
+/// that they can outlive the document layout.
+///
+/// Pages that show the same element in margin boxes of the same width share
+/// one layout, so the number of layouts is bounded by the document's running
+/// elements and the widths they are shown at, not by the page count.
+#[derive(Default)]
+pub(crate) struct OwnedRunningLayouts {
+    pub(crate) layouts: Vec<super::RunningElementLayout>,
+    index: std::collections::HashMap<(u64, u32), usize>,
+}
+
+impl OwnedRunningLayouts {
+    /// The index in [`Self::layouts`] of `node` laid out at `width`, made by
+    /// `make` unless it was made before.
+    fn get_or_try_make(
+        &mut self,
+        node: NodeId,
+        width: f32,
+        make: impl FnOnce() -> Result<Option<super::RunningElementLayout>, RenderError>,
+    ) -> Result<Option<usize>, RenderError> {
+        let key = (node.0, width.to_bits());
+        if let Some(&index) = self.index.get(&key) {
+            return Ok(Some(index));
+        }
+        let made = make()?;
+        Ok(made.map(|layout| {
+            let index = self.layouts.len();
+            self.layouts.push(layout);
+            self.index.insert(key, index);
+            index
+        }))
+    }
 }
 
 /// Resolved raster pixels and their complete object placement on a page.
@@ -1239,12 +1275,13 @@ impl<'a> Page<'a> {
         }))
     }
 
-    /// [`Self::margin_box_running_element`], laid out anew rather than
-    /// borrowed from the document layout's cache, so that it can outlive
-    /// the layout.
+    /// [`Self::margin_box_running_element`], laid out in `layouts` rather
+    /// than borrowed from the document layout's cache, so that it can
+    /// outlive the layout.
     pub(crate) fn owned_margin_box_running_element(
         &self,
         margin_box: &MarginBox,
+        layouts: &mut OwnedRunningLayouts,
     ) -> Result<Option<OwnedRunningElement>, RenderError> {
         let (Some(source), Some(running)) = (self.running, margin_box.running.as_ref()) else {
             return Ok(None);
@@ -1256,20 +1293,26 @@ impl<'a> Page<'a> {
             return Ok(None);
         };
         let content = running.content_box;
-        let Some(layout) = super::running::layout_running_element(
-            source.document,
-            source.cascade,
-            node,
-            super::running::used_width(content.width),
-            source.layouts.shared().clone(),
-            source.svg,
-        )?
+        let width = super::running::used_width(content.width);
+        let Some(index) = layouts.get_or_try_make(node, width, || {
+            super::running::layout_running_element(
+                source.document,
+                source.cascade,
+                node,
+                width,
+                source.layouts.shared().clone(),
+                source.svg,
+            )
+        })?
         else {
             return Ok(None); // cov:ignore: a selected node is always a running element.
         };
-        let free = (content.height - layout.height()).max(0.0);
+        let free = (content.height - layouts.layouts[index].height()).max(0.0);
         let origin = (content.x, content.y + free * running.block_align);
-        Ok(Some(OwnedRunningElement { layout, origin }))
+        Ok(Some(OwnedRunningElement {
+            layout: index,
+            origin,
+        }))
     }
 
     /// Structure and attributes of the document.

@@ -17,7 +17,7 @@ fn run(doc: &HtmlDocument) -> PipelineOutput {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .expect("pipeline")
@@ -68,7 +68,7 @@ fn pipeline_propagates_a_resolver_error_during_initial_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -121,7 +121,7 @@ fn pipeline_rejects_excess_pages_at_the_first_excess_page() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -167,7 +167,7 @@ fn pipeline_rejects_excess_pages_from_break_after() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -209,7 +209,7 @@ fn pipeline_reports_a_passed_cascade_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -244,7 +244,7 @@ fn pipeline_reports_a_passed_rule_tree_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -279,7 +279,7 @@ fn pipeline_rejects_a_zero_page_limit_before_layout() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -339,7 +339,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_before_initial_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -398,7 +398,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_during_scheduled_pagination() 
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -465,7 +465,7 @@ fn pipeline_returns_aborted_when_resolver_cancels_during_strict_page_confirmatio
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -529,7 +529,7 @@ fn pipeline_rechecks_the_page_limit_when_strict_confirmation_changes_page_names(
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -574,7 +574,7 @@ fn pipeline_rejects_page_limit_during_scheduled_pagination() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -612,7 +612,7 @@ fn pipeline_applies_page_limit_after_geometry_stabilizes() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -652,7 +652,7 @@ fn pipeline_error_under_limits(html: &str, pages: u32, fragments: Option<usize>)
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     ) {
         Err(error) => error,
@@ -744,7 +744,7 @@ fn pipeline_rejects_columns_that_fill_in_turn_past_the_fragment_limit() {
                 property_observer: None,
                 preload_background_images: true,
                 resume: None,
-                font_sources: None,
+                shared_fetches: None,
             },
         )
     };
@@ -782,7 +782,7 @@ fn pipeline_discovers_nested_named_page_before_enforcing_page_limit() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -821,7 +821,7 @@ fn pipeline_discovers_named_page_of_oversized_text_before_enforcing_page_limit()
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -863,7 +863,7 @@ fn pipeline_counts_distant_absolute_boxes_as_pages() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
 
@@ -1074,7 +1074,7 @@ fn pipeline_preloads_element_backgrounds_once_then_page_images_in_page_order() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .expect("pipeline")
@@ -1140,7 +1140,7 @@ fn pipeline_selects_font_faces_using_layout_media_dimensions() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap();
@@ -1170,7 +1170,7 @@ fn pipeline_keeps_the_media_page_box_independent_of_authored_page_geometry() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap()
@@ -1229,7 +1229,7 @@ fn pipeline_honors_cancellation_before_final_page_projection() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     );
     assert!(provider.0.signal.is_aborted());
@@ -1264,7 +1264,7 @@ fn pipeline_reports_a_column_projection_work_limit() {
                 property_observer: None,
                 preload_background_images: false,
                 resume: None,
-                font_sources: None,
+                shared_fetches: None,
             },
         )
     };
@@ -1301,7 +1301,7 @@ fn many_columns_with_generated_decoration_prepare_one_source_piece() {
             property_observer: None,
             preload_background_images: false,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap()
@@ -2713,4 +2713,50 @@ fn pages_with_one_page_context_share_its_cascade_result() {
         &out.page_styles[0],
         &out.page_styles[2]
     ));
+}
+
+/// How many page contexts laying out `html` cascades, and whether the layout
+/// took its pages as ones that can differ.
+fn page_cascades(html: &str) -> (usize, Option<bool>) {
+    super::super::PAGE_CASCADES.with(|count| count.set(0));
+    let (kept, _) = paragraph_reuse(html);
+    (super::super::PAGE_CASCADES.with(std::cell::Cell::get), kept)
+}
+
+#[test]
+fn page_names_no_rule_selects_are_not_cascaded_one_by_one() {
+    // Inline elements start no page, but their names are still in the
+    // document; no `@page` rule selects them.
+    let names: String = (0..200)
+        .map(|index| format!("<i style='page:n{index}'>{index}</i>"))
+        .collect();
+    let (cascades, kept) = page_cascades(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 10px; @top-left {{ content: 'a' }} }}\
+             p {{ height: 150px }}</style><p>{names}</p><p>two</p>"
+    ));
+    assert_eq!(kept, Some(false));
+    assert!(cascades < 10, "{cascades}");
+}
+
+#[test]
+fn too_many_selected_page_names_lay_out_as_pages_that_differ() {
+    let rules: String = (0..100)
+        .map(|index| format!("@page n{index} {{ }}"))
+        .collect();
+    let names: String = (0..100)
+        .map(|index| format!("<i style='page:n{index}'>{index}</i>"))
+        .collect();
+    let (cascades, kept) = page_cascades(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 10px }} {rules}\
+             p {{ height: 150px }}</style><p>{names}</p><p>two</p>"
+    ));
+    assert_eq!(kept, Some(true));
+    assert!(cascades < 10, "{cascades}");
+    // Under the limit the names are compared, and the pages are found alike.
+    let (_, kept) = page_cascades(
+        "<style>@page { size: 200px 100px; margin: 10px } @page n1 { } @page n2 { }\
+             p { height: 150px }</style><p><i style='page:n1'>1</i><i style='page:n2'>2</i></p>\
+             <p>two</p>",
+    );
+    assert_eq!(kept, Some(false));
 }

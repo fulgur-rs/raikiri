@@ -108,8 +108,7 @@ impl Run<'_, '_> {
                 cascader.base,
                 self.base_url,
                 self.warnings,
-                &mut preloads.seen,
-                &mut preloads.attempts,
+                preloads,
                 self.signal,
             );
         });
@@ -121,8 +120,7 @@ impl Run<'_, '_> {
                 &page,
                 self.base_url,
                 self.warnings,
-                &mut preloads.seen,
-                &mut preloads.attempts,
+                preloads,
                 self.signal,
             );
             content_images.extend(urls.into_iter().filter(|url| listed.insert(url.clone())));
