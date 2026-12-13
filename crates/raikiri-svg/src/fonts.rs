@@ -102,12 +102,23 @@ pub trait SvgFontSource: Send + Sync {
 /// for a character and the ids already used. So an id stands for a face in the
 /// context of one request: the same face selected by two requests with
 /// different fallback families, weights or styles has two ids, and the
-/// fallback of each finds its own request. The font bytes are loaded into the
-/// database once and shared by all the ids of a face.
+/// fallback of each finds its own request, up to [`MAX_FONT_CONTEXTS`]. The
+/// font bytes are loaded into the database once and shared by all the ids of
+/// a face.
 pub(crate) struct Faces<'a> {
     source: &'a dyn SvgFontSource,
     entries: Mutex<Entries>,
 }
+
+/// Most (face, request) contexts one parse makes for the faces it has already
+/// loaded. Each costs a database entry and an index entry, so a document of
+/// many distinct font requests would otherwise grow them with its size. Past
+/// the limit, a request for a loaded face shares the face's first context:
+/// the text is still drawn in the face selected for it, but its fallback
+/// follows the request that first loaded the face. A face loaded for the first
+/// time still gets its context, so the faces the source hands out bound the
+/// rest.
+pub(crate) const MAX_FONT_CONTEXTS: usize = 4096;
 
 #[derive(Default)]
 struct Entries {
@@ -213,9 +224,28 @@ impl<'a> Faces<'a> {
         #[cfg(test)]
         tests::record_entry_visit();
         let id = match entries.faces.get(&identity).copied() {
+            Some(loaded) if entries.list.len() >= MAX_FONT_CONTEXTS => return Some(loaded),
             Some(loaded) => {
-                let mut info = database.face(loaded)?.clone();
-                info.id = fontdb::ID::dummy();
+                // The parser matches nothing against the names of a face it
+                // was handed by id, so a context's copy leaves them out. A
+                // font's name table can hold any number of long names, and
+                // the copy would repeat all of them for every request.
+                let info = database.face(loaded)?;
+                let info = fontdb::FaceInfo {
+                    id: fontdb::ID::dummy(),
+                    source: info.source.clone(),
+                    index: info.index,
+                    families: info
+                        .families
+                        .first()
+                        .map(|(_, language)| vec![(String::new(), *language)])
+                        .unwrap_or_default(),
+                    post_script_name: String::new(),
+                    style: info.style,
+                    weight: info.weight,
+                    stretch: info.stretch,
+                    monospaced: info.monospaced,
+                };
                 Arc::make_mut(database).push_face_info(info)
             }
             None => {
