@@ -3280,6 +3280,47 @@ fn a_render_waiting_on_a_fetch_another_budget_refused_fetches_it_itself() {
 }
 
 #[test]
+fn a_finished_fetch_leaves_the_in_flight_map_before_its_waiters_wake() {
+    use std::sync::atomic::AtomicBool;
+    let resources = RenderResources::new();
+    let url = Url::parse("https://images.test/shared.png").unwrap();
+    let (entry, is_owner) = resources.join_background_inflight(&url);
+    assert!(is_owner);
+    let map_held = AtomicBool::new(false);
+    let woke_while_map_held = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| {
+            let (joined, is_owner) = resources.join_background_inflight(&url);
+            assert!(!is_owner);
+            joined.wait_for_done();
+            map_held.load(Ordering::SeqCst)
+        });
+        while Arc::strong_count(&entry) < 3 {
+            std::thread::yield_now();
+        }
+        // While this thread holds the map, the owner cannot leave it, so it
+        // must not wake the waiter either.
+        let map = resources.background_inflight.lock().unwrap();
+        map_held.store(true, Ordering::SeqCst);
+        let owner = scope.spawn(|| {
+            resources.finish_background_inflight(&url, &entry, InflightOutcome::Done(None));
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        map_held.store(false, Ordering::SeqCst);
+        drop(map);
+        owner.join().unwrap();
+        waiter.join().unwrap()
+    });
+    assert!(!woke_while_map_held);
+    assert!(
+        !resources
+            .background_inflight
+            .lock()
+            .unwrap()
+            .contains_key(&url)
+    );
+}
+
+#[test]
 fn a_render_waiting_on_a_fetch_its_own_budget_refused_reports_the_refusal() {
     let provider = CountingPngProvider::new(png_bytes(1, 1));
     let resources = one_image_budget(&provider);

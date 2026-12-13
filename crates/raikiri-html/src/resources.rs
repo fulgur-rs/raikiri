@@ -687,11 +687,14 @@ impl<'a> RenderResources<'a> {
         entry: &Arc<BackgroundInflight>,
         outcome: InflightOutcome,
     ) {
-        entry.finish(outcome);
+        // Leave the map before waking the waiters: a waiter that has to fetch
+        // the image itself looks the URL up again at once, and must not find
+        // this finished entry and wait on it again.
         self.background_inflight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(url);
+        entry.finish(outcome);
     }
 
     fn decode_timed_out(&self, elapsed: std::time::Duration) -> bool {
