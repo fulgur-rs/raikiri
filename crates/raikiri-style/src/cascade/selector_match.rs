@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use selectors::attr::{CaseSensitivity, ParsedCaseSensitivity};
+use selectors::attr::{AttrSelectorOperator, CaseSensitivity, ParsedCaseSensitivity};
 use selectors::parser::{
     Combinator, NthOfSelectorData, NthSelectorData, RelativeSelector, Selector, SelectorIter,
     SelectorList,
@@ -643,7 +643,7 @@ pub(crate) fn compound_matches<D: StyleDom, E: StyleElement>(
                 // so no namespace branch is needed here.
                 Some(attr_value) => {
                     let case = resolve_case_sensitivity(*case_sensitivity, elem);
-                    operator.eval_str(attr_value, value.0.as_str(), case)
+                    attribute_value_matches(*operator, attr_value, value.0.as_str(), case)
                 }
                 None => false,
             },
@@ -2352,6 +2352,34 @@ fn match_from_element<'s, D: StyleDom>(
 // `ancestors` is walked from `.last()` (immediate parent) toward `.first()`
 // (document root).
 // ---------------------------------------------------------------------------
+
+/// Whether an attribute value matches an attribute selector's `operator` and
+/// `value`, as `AttrSelectorOperator::eval_str` decides.
+///
+/// The `selectors` crate searches for a case-insensitive substring by
+/// comparing the whole selector value at every position of the attribute
+/// whose byte matches its first, so `[a*="…" i]` costs the product of the two
+/// lengths, which one unit of selector work does not cover. Here both sides
+/// are folded to ASCII lowercase, the same folding its comparison applies, and
+/// searched with `str::contains`, which takes time linear in their lengths.
+/// Every other operator compares at most one slice per position or per
+/// whitespace-separated part and stays with the crate.
+fn attribute_value_matches(
+    operator: AttrSelectorOperator,
+    attribute: &str,
+    value: &str,
+    case: CaseSensitivity,
+) -> bool {
+    match (operator, case) {
+        (AttrSelectorOperator::Substring, CaseSensitivity::AsciiCaseInsensitive) => {
+            !value.is_empty()
+                && attribute
+                    .to_ascii_lowercase()
+                    .contains(&value.to_ascii_lowercase())
+        }
+        _ => operator.eval_str(attribute, value, case),
+    }
+}
 
 /// Resolve `Component::AttributeInNoNamespace`'s `ParsedCaseSensitivity`
 /// (a spec-level "language depends on this" placeholder for the
