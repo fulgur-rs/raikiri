@@ -791,7 +791,10 @@ impl PaginationState {
         if float.page > self.current_page || !float.beside(candidate) {
             return comparison_page_name;
         }
-        if super::clears_float(cascade, candidate.node_id, float.float) {
+        // An anonymous row has no style of its own and clears nothing.
+        if document.is_source_node(candidate.node_id)
+            && super::clears_float(cascade, candidate.node_id, float.float)
+        {
             // The candidate starts below the float, and the pages the float
             // reaches take its type; a change of page type at the candidate
             // opens the next page after them.
