@@ -4,6 +4,7 @@ mod fragment;
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::io::Read;
 
 #[cfg(test)]
@@ -81,7 +82,11 @@ pub fn parse<R: Read>(
 /// `UncascadedDocument.stylesheet_sources` as Author after head sources
 /// (see `fetch_external_stylesheets`). External stylesheets resolve nested
 /// imports against the response `final_url`. Failed imports keep their original
-/// at-rules; fetch failures record `NetworkFallback` or `PolicyWarning`.
+/// at-rules; fetch failures record `NetworkFallback` or `PolicyWarning`, once
+/// per URL. Links to one URL share one request; a document requests at most
+/// 256 stylesheet URLs and keeps at most 32 MiB of linked stylesheet text,
+/// and a link past either limit is skipped with a `ResourceLimitExceeded`
+/// warning.
 pub fn parse_with_sink<R, S>(
     input: R,
     sink: S,
@@ -311,6 +316,67 @@ fn resolve_stylesheet_sources(doc: &mut UncascadedDocument, options: &ParseOptio
     fetch_external_stylesheets(doc, options, &mut import_budget);
 }
 
+/// Distinct `<link rel=stylesheet>` URLs one document requests. A link to a
+/// URL already requested shares that response and sends no request.
+pub(crate) const MAX_LINK_STYLESHEET_FETCHES: usize = 256;
+/// Stylesheet text the `<link rel=stylesheet>` elements of one document keep,
+/// counting each link that shares a response again, with what its imports
+/// add. No request is sent once this much is kept.
+pub(crate) const MAX_LINK_STYLESHEET_BYTES: usize = 32 * 1024 * 1024;
+
+/// The `<link rel=stylesheet>` requests of one document: the outcome of each
+/// URL, and what they spent of the limits above.
+#[derive(Default)]
+struct LinkStylesheets {
+    /// The expanded parts of each URL requested; `None` when it gave none.
+    outcomes: HashMap<Url, Option<Vec<crate::types::StylesheetPart>>>,
+    kept_bytes: usize,
+    /// Whether the URL limit was reported.
+    count_reported: bool,
+    /// Whether the byte limit was reported.
+    bytes_reported: bool,
+}
+
+impl LinkStylesheets {
+    /// Reports, once per limit, a link skipped because the document reached
+    /// its limit of `limit` stylesheet URLs, or of `limit` kept bytes when
+    /// `bytes` is set.
+    fn refuse(
+        &mut self,
+        doc: &mut UncascadedDocument,
+        node_id: raikiri_traits::NodeId,
+        bytes: bool,
+        limit: usize,
+        actual: usize,
+    ) {
+        let (reported, message) = if bytes {
+            (
+                &mut self.bytes_reported,
+                "<link rel=stylesheet>: the document's linked stylesheet text reached its byte limit; the stylesheet was skipped",
+            )
+        } else {
+            (
+                &mut self.count_reported,
+                "<link rel=stylesheet>: the document reached its limit of stylesheet URLs; links to new URLs were skipped",
+            )
+        };
+        if std::mem::replace(reported, true) {
+            return;
+        }
+        doc.warnings.push(
+            RenderWarning::new(
+                WarningKind::ResourceLimitExceeded {
+                    kind: ResourceKind::ExternalStylesheet,
+                    limit: limit as u64,
+                    actual: actual as u64,
+                },
+                message.to_owned(),
+            )
+            .node_id(Some(node_id)),
+        );
+    }
+}
+
 /// Process stylesheet-bearing `<head>` elements in document order, adding
 /// successfully fetched external CSS to `doc.stylesheet_sources` as Author.
 /// Inline `<style>` elements and `<link>` elements in the head retain head order;
@@ -375,6 +441,7 @@ fn fetch_external_stylesheets(
         return;
     }
     let mut ordered_sources = Vec::new();
+    let mut links = LinkStylesheets::default();
     for source in head_sources {
         match source {
             crate::sink::HeadStylesheetSource::Inline { .. } => {
@@ -396,6 +463,7 @@ fn fetch_external_stylesheets(
                     node_id,
                     &href,
                     import_budget,
+                    &mut links,
                 ) {
                     ordered_sources.push(sheet);
                 }
@@ -419,7 +487,8 @@ fn fetch_external_stylesheets(
 /// The stylesheet a `<link rel=stylesheet href>` at `node_id` contributes,
 /// fetched from `href` resolved against `base_url` and expanded for its
 /// `@import`s. `None` when there is no request to make, the response is
-/// empty, or the fetch fails (which records a warning in `doc`).
+/// empty, the fetch fails (which records a warning in `doc`), or the
+/// document's link limits in `links` are spent (warned once).
 fn fetch_link_stylesheet(
     doc: &mut UncascadedDocument,
     network: &dyn raikiri_traits::NetworkProvider,
@@ -427,37 +496,101 @@ fn fetch_link_stylesheet(
     node_id: raikiri_traits::NodeId,
     href: &str,
     import_budget: &mut ImportBudget,
+    links: &mut LinkStylesheets,
 ) -> Option<StylesheetSource> {
     // A relative URL without a base, or otherwise invalid href: there is no
     // request to report and the link contributes no stylesheet source.
-    let url = resolve_url(href, base_url)?;
+    // A fragment is not part of the request, so links that differ only by
+    // fragment share one fetch and one entry in the URL count.
+    let url = crate::fetch::url_without_fragment(&resolve_url(href, base_url)?);
+    if !links.outcomes.contains_key(&url) {
+        if links.outcomes.len() >= MAX_LINK_STYLESHEET_FETCHES {
+            let requested = links.outcomes.len() + 1;
+            links.refuse(doc, node_id, false, MAX_LINK_STYLESHEET_FETCHES, requested);
+            return None;
+        }
+        if links.kept_bytes >= MAX_LINK_STYLESHEET_BYTES {
+            let kept = links.kept_bytes.saturating_add(1);
+            links.refuse(doc, node_id, true, MAX_LINK_STYLESHEET_BYTES, kept);
+            return None;
+        }
+        let room = MAX_LINK_STYLESHEET_BYTES - links.kept_bytes;
+        let outcome = match fetch_link_parts(doc, network, node_id, &url, room, import_budget) {
+            LinkFetch::Parts(parts) => Some(parts),
+            LinkFetch::Nothing => None,
+            LinkFetch::TooLarge(bytes) => {
+                let kept = links.kept_bytes.saturating_add(bytes);
+                links.refuse(doc, node_id, true, MAX_LINK_STYLESHEET_BYTES, kept);
+                links.kept_bytes = MAX_LINK_STYLESHEET_BYTES;
+                None
+            }
+        };
+        links.outcomes.insert(url.clone(), outcome);
+    }
+    let parts = links.outcomes.get(&url)?.as_ref()?;
+    // Each link keeps its own copy of the parts, media lists included.
+    let bytes = parts
+        .iter()
+        .map(|part| part.source.len() + part.media.iter().map(String::len).sum::<usize>())
+        .sum::<usize>();
+    let kept = links.kept_bytes.saturating_add(bytes);
+    if kept > MAX_LINK_STYLESHEET_BYTES {
+        links.refuse(doc, node_id, true, MAX_LINK_STYLESHEET_BYTES, kept);
+        // Nothing more is kept, so nothing more is requested.
+        links.kept_bytes = MAX_LINK_STYLESHEET_BYTES;
+        return None;
+    }
+    links.kept_bytes = kept;
+    let media = crate::sink::stylesheet_media_attribute(&doc.dom, node_id);
+    Some(StylesheetSource {
+        parts: parts.clone(),
+        media,
+    })
+}
+
+/// What fetching one stylesheet link gave.
+enum LinkFetch {
+    /// The stylesheet's parts, with its `@import`s expanded.
+    Parts(Vec<crate::types::StylesheetPart>),
+    /// No stylesheet: the response is empty or the fetch failed.
+    Nothing,
+    /// A response of this many bytes, more than the document has room for.
+    TooLarge(usize),
+}
+
+/// The stylesheet at `url`, decoded and expanded only when its response fits
+/// the `room` bytes the document has left. A failed fetch records a warning
+/// in `doc`.
+fn fetch_link_parts(
+    doc: &mut UncascadedDocument,
+    network: &dyn raikiri_traits::NetworkProvider,
+    node_id: raikiri_traits::NodeId,
+    url: &Url,
+    room: usize,
+    import_budget: &mut ImportBudget,
+) -> LinkFetch {
     match network.fetch(get_request(
         url.clone(),
         ResourceKind::ExternalStylesheet,
         None,
     )) {
+        Ok(fetched) if fetched.bytes.len() > room => LinkFetch::TooLarge(fetched.bytes.len()),
+        // A successful empty response contributes no source.
+        Ok(fetched) if fetched.bytes.is_empty() => LinkFetch::Nothing,
         Ok(fetched) => {
-            // A successful empty response contributes no source.
             let css = String::from_utf8_lossy(&fetched.bytes).into_owned();
-            (!css.is_empty()).then(|| {
-                let expanded = expand_stylesheet_imports_with_budget(
-                    &css,
-                    Some(&fetched.final_url),
-                    Some(&fetched.final_url),
-                    Some(network),
-                    &mut doc.warnings,
-                    import_budget,
-                );
-                let media = crate::sink::stylesheet_media_attribute(&doc.dom, node_id);
-                StylesheetSource {
-                    parts: expanded,
-                    media,
-                }
-            })
+            LinkFetch::Parts(expand_stylesheet_imports_with_budget(
+                &css,
+                Some(&fetched.final_url),
+                Some(&fetched.final_url),
+                Some(network),
+                &mut doc.warnings,
+                import_budget,
+            ))
         }
         Err(error) => {
-            doc.warnings.push(link_fetch_warning(node_id, &url, error));
-            None
+            doc.warnings.push(link_fetch_warning(node_id, url, error));
+            LinkFetch::Nothing
         }
     }
 }

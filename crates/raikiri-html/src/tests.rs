@@ -4090,4 +4090,5 @@ fn ruby_elements_take_their_ua_display_types() {
     assert_eq!(display("rt"), DisplayValue::RubyText);
 }
 
+mod link_stylesheet_limit_tests;
 mod stylesheet_source_tests;
