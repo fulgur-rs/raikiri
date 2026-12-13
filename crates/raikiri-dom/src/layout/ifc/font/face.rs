@@ -75,6 +75,12 @@ pub(crate) fn register_font_faces(
                     }
                 }
                 FontFaceSource::Url { url, .. } => {
+                    // An empty or fragment-only URL names no font: resolved
+                    // against the document base it would fetch the document.
+                    let trimmed = url.trim();
+                    if trimmed.is_empty() || trimmed.starts_with('#') {
+                        continue;
+                    }
                     let Some(bytes) = loader.load(url.as_str()) else {
                         continue;
                     };
