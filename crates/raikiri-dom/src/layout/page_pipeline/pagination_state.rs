@@ -739,8 +739,8 @@ impl PaginationState {
         // The anonymous cell of a row of generated content stands for that
         // row (see `generated_row_candidates`); no other box without a
         // source node is placed.
-        if !document.is_source_node(node_id)
-            && !(candidate.context.is_table_row() && document.nodes.is_anonymous_cell(node_id))
+        if !(document.is_source_node(node_id)
+            || (candidate.context.is_table_row() && document.nodes.is_anonymous_cell(node_id)))
         {
             return Ok(None);
         }
