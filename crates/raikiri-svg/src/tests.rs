@@ -3434,3 +3434,17 @@ fn preflight_charges_use_expansion_past_a_nested_use_in_no_namespace() {
             .contains("selector matching resource limit")
     );
 }
+
+#[test]
+fn preflight_stops_a_self_referencing_use_in_no_namespace() {
+    // Without a namespace declaration usvg's recursion test does not see the
+    // `use` below, so both usvg and the preflight keep expanding it until
+    // their depth limits stop them.
+    let source = "<svg><style>g { fill:red }</style><g id=\"t\"><use href=\"#t\"/></g><use href=\"#t\"/></svg>";
+    let error = preflight_initial_svg(source).expect_err("the expansion must stop");
+    assert!(
+        error
+            .to_string()
+            .contains("selector matching resource limit")
+    );
+}
