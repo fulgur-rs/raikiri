@@ -673,3 +673,40 @@ fn a_panic_in_the_callers_source_is_carried_on_not_refused() {
         Some(&"the source has a bug")
     );
 }
+
+#[test]
+fn the_resolver_asks_for_nothing_the_access_does_not_allow() {
+    // An `feImage` reference is not checked when the document is parsed, but
+    // the parser still hands its URL to the image resolver, which holds it to
+    // the access of the document.
+    let pictures = Pictures::new()
+        .data(quad())
+        .url("https://example.test/a.png", Some(quad()));
+    let body = r##"<filter id="f"><feImage href="https://example.test/a.png"/></filter>
+        <image href="data:image/png;base64,AQID" width="10" height="10"/>
+        <rect width="10" height="10" filter="url(#f)"/>"##;
+    // A scene draws no filter; the parse that asks has happened by then.
+    let _ = build(
+        &parse(SvgImageAccess::Data, body),
+        &pictures,
+        SceneLimits::default(),
+    );
+    assert!(
+        pictures
+            .asked()
+            .iter()
+            .all(|asked| asked.starts_with("data ")),
+        "{:?}",
+        pictures.asked()
+    );
+    // With nothing allowed, not even a `data:` URL reaches the source.
+    let pictures = Pictures::new().data(quad());
+    let body = r##"<filter id="f"><feImage href="data:image/png;base64,AQID"/></filter>
+        <rect width="10" height="10" filter="url(#f)"/>"##;
+    let _ = build(
+        &parse(SvgImageAccess::None, body),
+        &pictures,
+        SceneLimits::default(),
+    );
+    assert!(pictures.asked().is_empty(), "{:?}", pictures.asked());
+}

@@ -926,7 +926,7 @@ fn declares(node: Node<'_, '_>, property: Property) -> bool {
 }
 
 /// Whether `usvg` reads an attribute in `namespace`.
-fn is_read_by_usvg(namespace: Option<&str>) -> bool {
+pub(crate) fn is_read_by_usvg(namespace: Option<&str>) -> bool {
     matches!(
         namespace,
         None | Some(SVG_NAMESPACE) | Some(XLINK_NAMESPACE) | Some(XML_NAMESPACE)
