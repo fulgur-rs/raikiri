@@ -12,6 +12,13 @@ use std::borrow::Cow;
 use cssparser::{ParseError, Parser, ParserInput, Token};
 use url::Url;
 
+/// Deepest block nesting whose URLs are rewritten. Each level costs a few
+/// stack frames, so the bound keeps stack use fixed however deeply a
+/// stylesheet nests. The style engine accepts at most 75 levels of rule
+/// nesting and 75 of component values, so a URL nested deeper than this is
+/// never used and its block is skipped as written.
+const MAX_URL_BLOCK_DEPTH: usize = 256;
+
 /// `source` with every relative `url()` resolved against `base`.
 ///
 /// The URLs of `src()` and the bare `<string>` URLs of `image-set()` resolve
@@ -39,6 +46,7 @@ pub(crate) fn absolutize_urls<'s>(
         allowance,
         spent: 0,
         overflow: None,
+        depth: 0,
     };
     collect(&mut parser, &mut edits, false);
     let overflow = edits.overflow;
@@ -82,6 +90,8 @@ struct Edits<'a> {
     /// Set once a rewrite did not fit `allowance`; see
     /// [`Absolutized::overflow`].
     overflow: Option<usize>,
+    /// Number of blocks `collect` is inside.
+    depth: usize,
 }
 
 impl Edits<'_> {
@@ -217,11 +227,24 @@ fn url_argument<'i>(input: &mut Parser<'i, '_>) -> Result<UrlArgument, ParseErro
     })
 }
 
+/// Collect the edits inside the block `parser` has just returned, unless it
+/// is nested deeper than [`MAX_URL_BLOCK_DEPTH`]: the block is then consumed
+/// as written, without recursion.
 fn nested(parser: &mut Parser<'_, '_>, edits: &mut Edits<'_>, in_image_set: bool) {
+    if edits.depth >= MAX_URL_BLOCK_DEPTH {
+        // Leaving a nested block skips the rest of it iteratively. The block
+        // must be consumed here: left pending, it would be skipped inside the
+        // next token, and an edit starting before that token would take the
+        // block with it.
+        let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<'_, ()>>(()));
+        return;
+    }
+    edits.depth += 1;
     let _ = parser.parse_nested_block(|input| {
         collect(input, edits, in_image_set);
         Ok::<_, ParseError<'_, ()>>(())
     });
+    edits.depth -= 1;
 }
 
 /// Consume the contents of a block token without rewriting them.

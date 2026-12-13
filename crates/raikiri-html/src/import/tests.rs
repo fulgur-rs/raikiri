@@ -1416,3 +1416,15 @@ fn a_discarded_import_gives_back_its_url_growth() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(matches!(warnings[0].kind, WarningKind::TextRunsOmitted));
 }
+
+#[test]
+fn deeply_nested_sheets_expand_without_overflowing_the_stack() {
+    let provider = MapProvider::new(&[]);
+    let base = Url::parse("https://example.test/main.css").unwrap();
+    let source = format!("{}url(a)", "(".repeat(100_000));
+    let mut warnings = Vec::new();
+    let expanded =
+        expand_stylesheet_imports(&source, Some(&base), None, Some(&provider), &mut warnings);
+    assert_eq!(expanded, source);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

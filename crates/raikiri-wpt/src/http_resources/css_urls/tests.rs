@@ -69,7 +69,7 @@ fn rewritten_urls_round_trip_as_css_strings() {
     let mut input = ParserInput::new(&output);
     let mut parser = Parser::new(&mut input);
     let mut replacements = Vec::new();
-    collect_urls(&mut parser, &mut replacements, false).unwrap();
+    collect_urls(&mut parser, &mut replacements, false, 0).unwrap();
     assert_eq!(replacements[0].value, r#"data:text/plain,"\"#);
 }
 
@@ -82,5 +82,38 @@ fn keeps_absolute_and_data_urls_and_resolves_protocol_relative_urls() {
             &base,
         ),
         r#"p{a:url("https://cdn.test/a.png");b:url("data:image/png;base64,AA==");c:url("http://cdn.test/b.png")}"#,
+    );
+}
+
+#[test]
+fn deeply_nested_blocks_are_skipped_without_recursion() {
+    let base = Url::parse("http://web-platform.test/styles/sheet.css").unwrap();
+    let unclosed = format!("{}url(a)", "(".repeat(100_000));
+    assert_eq!(absolutize_stylesheet_urls(&unclosed, &base), unclosed);
+
+    let deep = MAX_URL_BLOCK_DEPTH + 1;
+    let source = format!(
+        "{}url(a){} b{{mask:url(b)}}",
+        "(".repeat(deep),
+        ")".repeat(deep)
+    );
+    assert_eq!(
+        absolutize_stylesheet_urls(&source, &base),
+        source.replace("url(b)", r#"url("http://web-platform.test/styles/b")"#)
+    );
+    // A URL right after the skipped block keeps the block intact.
+    let source = format!("{}url(a))url(b){}", "(".repeat(deep), ")".repeat(deep - 1));
+    assert_eq!(
+        absolutize_stylesheet_urls(&source, &base),
+        source.replace("url(b)", r#"url("http://web-platform.test/styles/b")"#)
+    );
+    let source = format!(
+        "{}url(a){}",
+        "f(".repeat(MAX_URL_BLOCK_DEPTH),
+        ")".repeat(MAX_URL_BLOCK_DEPTH)
+    );
+    assert!(
+        absolutize_stylesheet_urls(&source, &base)
+            .contains(r#"url("http://web-platform.test/styles/a")"#)
     );
 }
