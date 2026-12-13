@@ -9,6 +9,10 @@ use crate::property::types::*;
 
 use super::common::*;
 
+/// Longest `page` name accepted, in UTF-8 bytes. The specification sets no
+/// limit; real page names are short words such as `chapter` or `landscape`.
+pub(crate) const MAX_PAGE_NAME_BYTES: usize = 256;
+
 /// Parse the CSS Paged Media 3 §8.1 `page` value
 /// (<https://www.w3.org/TR/css-page-3/#using-named-pages>).
 ///
@@ -17,11 +21,19 @@ use super::common::*;
 /// `revert-layer`) and `default` (see the [`PageValue`] docs).
 /// Compare ASCII-case-insensitively, but preserve the authored spelling
 /// (Atom is case-sensitive).
+///
+/// A name longer than [`MAX_PAGE_NAME_BYTES`] makes the declaration invalid.
+/// Pagination copies the page name of a box into every break opportunity and
+/// every page under it, so an unbounded name would multiply its length by
+/// the number of boxes.
 pub(super) fn parse_page_value(input: &mut Parser<'_, '_>) -> Option<PageValue> {
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Some(PageValue::Auto);
     }
     let ident = input.expect_ident().ok()?.clone();
+    if ident.len() > MAX_PAGE_NAME_BYTES {
+        return None;
+    }
     match ident.to_ascii_lowercase().as_str() {
         "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "default" => None,
         _ => Some(PageValue::Named(Atom::from(ident.as_ref()))),
