@@ -102,6 +102,46 @@ fn a_tref_still_counts_for_selectors() {
     assert_eq!(&image.rgba[at..at + 4], &[255, 0, 0, 255]);
 }
 
+/// Draws `source`, 8px square, with the Ahem face.
+fn rasterize(source: &str) -> DecodedImage {
+    SvgDocument::parse(source.as_bytes())
+        .unwrap()
+        .rasterize_with_fonts(
+            SvgViewport {
+                width: 8.0,
+                height: 8.0,
+            },
+            SvgRootStyle::default(),
+            Some(&Ahem),
+            1.0,
+            None,
+        )
+        .unwrap()
+}
+
+#[test]
+fn selectors_on_the_reference_of_a_tref_still_match() {
+    // The root color keeps the selectors unfrozen for the drawing, yet a
+    // selector that reads the reference left out of the parser's source
+    // still matches as it does on the document as written, and as it does
+    // in the exported source.
+    for (selector, fill) in [
+        ("tref[href] + tspan", [255, 0, 0, 255]),
+        ("tref[href='#t'] + tspan", [255, 0, 0, 255]),
+        ("tref[href='#other'] + tspan", [0, 0, 0, 255]),
+    ] {
+        let source = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' color='black'>\
+             <style>{selector} {{ fill: red }}</style><text id='t'>B</text>\
+             <text x='0' y='8' font-family='Ahem' font-size='8'>\
+             <tref href='#t'/><tspan>A</tspan></text></svg>"
+        );
+        let image = rasterize(&source);
+        let at = ((4 * image.width + 4) * 4) as usize;
+        assert_eq!(&image.rgba[at..at + 4], &fill, "{selector}");
+    }
+}
+
 #[test]
 fn exported_source_has_no_tref_reference() {
     let svg = SvgDocument::parse(
@@ -164,4 +204,18 @@ fn unreadable_source_with_a_tref_is_refused() {
         crate::without_tref_links("<svg><text><tref href='#a'></text>"),
         Err(crate::SvgError::InvalidDocument(_))
     ));
+}
+
+#[test]
+fn selectors_on_a_tref_reference_match_below_the_svg_1_1_doctype() {
+    let image = rasterize(
+        "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \
+         \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\
+         <svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' color='black'>\
+         <style>tref[href] + tspan { fill: red }</style><text id='t'>B</text>\
+         <text x='0' y='8' font-family='Ahem' font-size='8'>\
+         <tref href='#t'/><tspan>A</tspan></text></svg>",
+    );
+    let at = ((4 * image.width + 4) * 4) as usize;
+    assert_eq!(&image.rgba[at..at + 4], &[255, 0, 0, 255]);
 }
