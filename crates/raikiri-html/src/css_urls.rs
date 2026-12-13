@@ -22,8 +22,10 @@ use url::Url;
 /// Resolving can make a URL as long as `base`, so a short relative URL grows
 /// by up to the length of the base. `allowance` is the number of bytes the
 /// rewritten text may grow by; each rewrite is charged against it before the
-/// URL is copied into the output. The first URL that does not fit, and every
-/// URL after it, stays as written, and [`Absolutized::exhausted`] is set.
+/// URL is copied into the output. When a URL does not fit, the allowance is
+/// spent, [`Absolutized::overflow`] is set, and that URL and every relative
+/// URL after it are emptied: left relative they would later resolve against
+/// the document rather than this stylesheet, and could load another resource.
 pub(crate) fn absolutize_urls<'s>(
     source: &'s str,
     base: &Url,
@@ -35,14 +37,15 @@ pub(crate) fn absolutize_urls<'s>(
         base,
         list: Vec::new(),
         allowance,
-        exhausted: false,
+        spent: 0,
+        overflow: None,
     };
     collect(&mut parser, &mut edits, false);
-    let exhausted = edits.exhausted;
+    let overflow = edits.overflow;
     if edits.list.is_empty() {
         return Absolutized {
             text: Cow::Borrowed(source),
-            exhausted,
+            overflow,
         };
     }
     let mut out = String::with_capacity(source.len());
@@ -55,16 +58,17 @@ pub(crate) fn absolutize_urls<'s>(
     out.push_str(&source[cursor..]);
     Absolutized {
         text: Cow::Owned(out),
-        exhausted,
+        overflow,
     }
 }
 
 /// The result of [`absolutize_urls`].
 pub(crate) struct Absolutized<'s> {
-    /// The stylesheet text with the URLs that fit the allowance resolved.
+    /// The stylesheet text with its relative URLs resolved or emptied.
     pub(crate) text: Cow<'s, str>,
-    /// Whether a URL was left relative because the allowance ran out.
-    pub(crate) exhausted: bool,
+    /// When a URL did not fit the allowance, the growth this call would have
+    /// reached with it: the growth charged before it plus its own.
+    pub(crate) overflow: Option<usize>,
 }
 
 /// The rewrites collected for one stylesheet and the growth they may add.
@@ -73,21 +77,46 @@ struct Edits<'a> {
     /// Byte range of the source and its replacement, in source order.
     list: Vec<(usize, usize, String)>,
     allowance: &'a mut usize,
-    /// Set once a rewrite did not fit `allowance`; no rewrite follows it.
-    exhausted: bool,
+    /// Growth charged by this call.
+    spent: usize,
+    /// Set once a rewrite did not fit `allowance`; see
+    /// [`Absolutized::overflow`].
+    overflow: Option<usize>,
 }
 
 impl Edits<'_> {
-    /// Replace `start..end` with `replacement` when the growth fits the
-    /// allowance.
-    fn push(&mut self, start: usize, end: usize, replacement: String) {
-        let growth = replacement.len().saturating_sub(end - start);
-        if growth > *self.allowance {
-            self.exhausted = true;
+    /// Rewrite the relative URL `value` at `start..end`: `wrap` turns its
+    /// absolute form, serialized as a CSS string, into the replacement, and
+    /// `empty` replaces it once the allowance is spent.
+    fn rewrite(
+        &mut self,
+        start: usize,
+        end: usize,
+        value: &str,
+        wrap: impl FnOnce(String) -> String,
+        empty: &str,
+    ) {
+        // The URL parser strips leading and trailing C0 controls and spaces.
+        let value = value.trim_matches(|c: char| c <= ' ');
+        if value.is_empty() || value.starts_with('#') || Url::parse(value).is_ok() {
             return;
         }
-        *self.allowance -= growth;
-        self.list.push((start, end, replacement));
+        if self.overflow.is_none() {
+            let Some(string) = absolute_string(value, self.base) else {
+                return;
+            };
+            let replacement = wrap(string);
+            let growth = replacement.len().saturating_sub(end - start);
+            if growth <= *self.allowance {
+                *self.allowance -= growth;
+                self.spent += growth;
+                self.list.push((start, end, replacement));
+                return;
+            }
+            self.overflow = Some(self.spent.saturating_add(growth));
+            *self.allowance = 0;
+        }
+        self.list.push((start, end, empty.to_owned()));
     }
 }
 
@@ -98,7 +127,7 @@ impl Edits<'_> {
 /// (CSS Images 4 §2.2).
 fn collect(parser: &mut Parser<'_, '_>, edits: &mut Edits<'_>, in_image_set: bool) {
     let mut in_namespace = false;
-    while !edits.exhausted {
+    loop {
         let start = parser.position().byte_index();
         let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
             break;
@@ -213,26 +242,23 @@ fn skip_block(parser: &mut Parser<'_, '_>, token: &Token<'_>) {
 
 /// Replace `start..end` with `url("<absolute>")`.
 fn push_url(edits: &mut Edits<'_>, start: usize, end: usize, value: &str) {
-    if let Some(string) = absolute_string(value, edits.base) {
-        edits.push(start, end, format!("url({string})"));
-    }
+    edits.rewrite(
+        start,
+        end,
+        value,
+        |string| format!("url({string})"),
+        "url()",
+    );
 }
 
 /// Replace the string token at `start..end` with `"<absolute>"`.
 fn push_string(edits: &mut Edits<'_>, start: usize, end: usize, value: &str) {
-    if let Some(string) = absolute_string(value, edits.base) {
-        edits.push(start, end, string);
-    }
+    edits.rewrite(start, end, value, |string| string, "\"\"");
 }
 
-/// `value` resolved against `base` and serialized as a CSS string, or
-/// `None` when it is kept as written.
+/// `value`, a relative URL, resolved against `base` and serialized as a CSS
+/// string, or `None` when it does not resolve and is kept as written.
 fn absolute_string(value: &str, base: &Url) -> Option<String> {
-    // The URL parser strips leading and trailing C0 controls and spaces.
-    let value = value.trim_matches(|c: char| c <= ' ');
-    if value.is_empty() || value.starts_with('#') || Url::parse(value).is_ok() {
-        return None;
-    }
     let absolute = base.join(value).ok()?;
     let mut string = String::new();
     cssparser::serialize_string(absolute.as_str(), &mut string).ok()?;

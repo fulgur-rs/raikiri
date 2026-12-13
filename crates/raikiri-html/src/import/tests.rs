@@ -1346,7 +1346,7 @@ fn url_resolution_growth_is_bounded_across_the_roots_of_one_parse() {
     assert_eq!(budget.url_growth_bytes, urls * growth_per_url);
 
     // The second root, parsed without a provider, shares the budget: the
-    // URLs past it keep their relative text and one warning is recorded.
+    // URLs past it are emptied and one warning is recorded.
     let second = expand_stylesheet_imports_with_budget(
         &sheet,
         Some(&base),
@@ -1355,9 +1355,10 @@ fn url_resolution_growth_is_bounded_across_the_roots_of_one_parse() {
         &mut warnings,
         &mut budget,
     );
-    let resolved = urls - second[0].source.matches("url(a)").count();
-    assert!(resolved > 0 && resolved < urls, "{resolved}");
-    assert!(budget.url_growth_bytes <= MAX_URL_RESOLUTION_GROWTH_BYTES);
+    assert!(!second[0].source.contains("url(a)"));
+    let emptied = second[0].source.matches("url()").count();
+    assert!(emptied > 0 && emptied < urls, "{emptied}");
+    assert_eq!(budget.url_growth_bytes, MAX_URL_RESOLUTION_GROWTH_BYTES);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(matches!(
         warnings[0].kind,
@@ -1368,6 +1369,10 @@ fn url_resolution_growth_is_bounded_across_the_roots_of_one_parse() {
     ));
 
     // A third root resolves nothing and adds no second warning.
+    let WarningKind::ResourceLimitExceeded { limit, actual, .. } = warnings[0].kind else {
+        unreachable!()
+    };
+    assert!(actual > limit, "{actual} {limit}");
     let third = expand_stylesheet_imports_with_budget(
         &sheet,
         Some(&base),
@@ -1376,6 +1381,38 @@ fn url_resolution_growth_is_bounded_across_the_roots_of_one_parse() {
         &mut warnings,
         &mut budget,
     );
-    assert_eq!(third[0].source, sheet);
+    assert_eq!(third[0].source, sheet.replace("url(a)", "url()"));
     assert_eq!(warnings.len(), 1);
+}
+
+#[test]
+fn a_discarded_import_gives_back_its_url_growth() {
+    let provider = MapProvider::new(&[("https://example.test/a.css", "a { background: url(a) }")]);
+    let base = Url::parse("https://example.test/main.css").unwrap();
+    let source = r#"@import "a.css"; p { color: blue }"#;
+    let mut warnings = vec![RenderWarning::new(
+        WarningKind::TextRunsOmitted,
+        String::new(),
+    )];
+    // Leave too little of either budget for the child: its url() growth
+    // overflows, and its text is then refused by the expansion budget.
+    let mut budget = ImportBudget {
+        expansion_bytes: MAX_IMPORT_EXPANSION_BYTES - 1,
+        url_growth_bytes: MAX_URL_RESOLUTION_GROWTH_BYTES - 1,
+        ..ImportBudget::default()
+    };
+    let parts = expand_stylesheet_imports_with_budget(
+        source,
+        Some(&base),
+        None,
+        Some(&provider),
+        &mut warnings,
+        &mut budget,
+    );
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].source, source);
+    assert_eq!(budget.url_growth_bytes, MAX_URL_RESOLUTION_GROWTH_BYTES - 1);
+    assert_eq!(budget.url_growth_warning, None);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(matches!(warnings[0].kind, WarningKind::TextRunsOmitted));
 }

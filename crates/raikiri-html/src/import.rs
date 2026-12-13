@@ -69,14 +69,16 @@ pub(crate) struct ImportBudget {
     expansion_bytes: usize,
     /// Total bytes added by resolving relative `url()` values.
     url_growth_bytes: usize,
-    /// Whether the warning for an exhausted `url()` budget was recorded.
-    url_growth_warned: bool,
+    /// Index in the warnings of the one warning recorded when the `url()`
+    /// growth budget ran out.
+    url_growth_warning: Option<usize>,
 }
 
 impl ImportBudget {
     /// `source` with its relative `url()` values resolved against `base_url`,
-    /// charging the growth to this budget. Records one warning in `warnings`
-    /// the first time the budget leaves a URL unresolved.
+    /// charging the growth to this budget. Once the budget is spent the
+    /// remaining relative URLs are emptied, and the first time that happens
+    /// a warning is recorded in `warnings`.
     fn with_absolute_urls(
         &mut self,
         source: &str,
@@ -86,23 +88,46 @@ impl ImportBudget {
         let Some(base) = base_url else {
             return source.to_owned();
         };
-        let mut allowance = MAX_URL_RESOLUTION_GROWTH_BYTES - self.url_growth_bytes;
+        let charged = self.url_growth_bytes;
+        let mut allowance = MAX_URL_RESOLUTION_GROWTH_BYTES - charged;
         let absolutized = crate::css_urls::absolutize_urls(source, base, &mut allowance);
         self.url_growth_bytes = MAX_URL_RESOLUTION_GROWTH_BYTES - allowance;
-        if absolutized.exhausted && !self.url_growth_warned {
-            self.url_growth_warned = true;
+        if let Some(overflow) = absolutized.overflow
+            && self.url_growth_warning.is_none()
+        {
+            self.url_growth_warning = Some(warnings.len());
             warnings.push(RenderWarning::new(
                 WarningKind::ResourceLimitExceeded {
                     kind: ResourceKind::Other,
                     limit: MAX_URL_RESOLUTION_GROWTH_BYTES as u64,
-                    actual: self.url_growth_bytes as u64,
+                    actual: charged.saturating_add(overflow) as u64,
                 },
                 "stylesheet url() resolution exceeded its byte budget; \
-                 later relative URLs keep their relative text"
+                 later relative URLs are dropped"
                     .to_owned(),
             ));
         }
         absolutized.text.into_owned()
+    }
+
+    /// The `url()` growth state, to restore with [`Self::restore_url_growth`]
+    /// when the text it was charged for is discarded.
+    fn url_growth(&self) -> (usize, Option<usize>) {
+        (self.url_growth_bytes, self.url_growth_warning)
+    }
+
+    fn restore_url_growth(
+        &mut self,
+        (bytes, warning): (usize, Option<usize>),
+        warnings: &mut Vec<RenderWarning>,
+    ) {
+        if warning.is_none()
+            && let Some(index) = self.url_growth_warning
+        {
+            warnings.remove(index);
+        }
+        self.url_growth_bytes = bytes;
+        self.url_growth_warning = warning;
     }
 }
 
@@ -315,8 +340,15 @@ impl ImportExpander<'_> {
     ) -> Option<Vec<StylesheetPart>> {
         let requested_url = self.requested_import_url(import, base_url)?;
         let (fetched_url, css) = self.fetch_import(&requested_url)?;
+        let url_growth = self.budget.url_growth();
         let child = self.expand_within_chain(requested_url, fetched_url, &css, depth);
-        self.charge_expansion(import, child)
+        let charged = self.charge_expansion(import, child);
+        if charged.is_none() {
+            // The child's text is discarded, so give back the `url()` growth
+            // charged for it.
+            self.budget.restore_url_growth(url_growth, self.warnings);
+        }
+        charged
     }
 
     /// The URL `import` asks for, or `None` when it must stay an opaque
