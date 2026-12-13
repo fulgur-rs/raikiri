@@ -8,6 +8,7 @@ use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
 pub(crate) struct SampleColumn<'a> {
+    pub(crate) lines: usize,
     pub(crate) width: f32,
     pub(crate) font_size: f32,
     pub(crate) text: Option<&'a str>,
@@ -15,6 +16,27 @@ pub(crate) struct SampleColumn<'a> {
 }
 
 impl SampleColumn<'_> {
+    fn predicts_sample_lines(&self, text: &str) -> bool {
+        if self.lines == 1 {
+            return self.predicts_single_line(text);
+        }
+        // Estimate only the location of replay windows. Word boundaries and
+        // shaping may change the actual breaks, which the sink must verify.
+        let advance = text
+            .chars()
+            .map(|c| {
+                if c.is_ascii() {
+                    self.advances
+                        .as_ref()
+                        .map_or(self.font_size * 0.5, |a| a[c as usize])
+                } else {
+                    self.font_size
+                }
+            })
+            .sum::<f32>();
+        advance > self.width * (self.lines - 1) as f32 && advance <= self.width * self.lines as f32
+    }
+
     fn predicts_single_line(&self, text: &str) -> bool {
         if !text.is_ascii() {
             return text
@@ -622,7 +644,7 @@ impl TableWindows {
                         if fixed_ranges {
                             // Predict cheap candidates only. The opted-in sink shapes
                             // every replacement and checks the page before accepting.
-                            return column.predicts_single_line(cell.text);
+                            return column.predicts_sample_lines(cell.text);
                         }
                         self.glyphs
                             .as_mut()

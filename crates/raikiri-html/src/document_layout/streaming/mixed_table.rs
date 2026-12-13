@@ -67,16 +67,21 @@ pub(super) fn stage(
                     font_size: page.computed(cell.node())?.font_size.px(),
                     text: node.and_then(|n| dom.text(n)),
                     advances: None,
+                    lines: 1,
                 })
             })
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default();
         if !columns.is_empty() && !sample_nodes.is_empty() {
+            let wrapped = sink.validates_wrapped_cells();
             for run in page.text_runs() {
                 let Some(&index) = sample_nodes.get(&run.source) else {
                     continue;
                 };
                 let column = &mut columns[index];
+                if wrapped {
+                    column.lines = column.lines.max(run.line.index + 1);
+                }
                 for glyph in run.glyphs {
                     if let Some([byte @ 0..=127]) = run.text.as_bytes().get(glyph.text_range) {
                         let advances = column

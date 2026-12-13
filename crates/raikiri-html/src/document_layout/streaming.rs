@@ -179,6 +179,11 @@ pub trait PageSink {
         false
     }
 
+    /// Validate every wrapped line before accepting fixed-table geometry.
+    fn validates_wrapped_cells(&self) -> bool {
+        false
+    }
+
     /// Whether the sink can stage a whole plain table from a layout sample.
     fn wants_table_sample(&self) -> bool {
         false
