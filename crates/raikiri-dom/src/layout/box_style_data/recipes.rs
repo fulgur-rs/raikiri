@@ -379,14 +379,21 @@ pub(crate) fn item_sizes(
     // A percentage of the padding counts as zero while the container's size
     // is not known (CSS Sizing 3 §5.2.1), where the item's `calc()` width
     // would count as `auto`: the length and the rest of the edges stay a
-    // floor of a float or grid item, which never shrinks below its width. A
-    // flex item may shrink below it, so it takes no floor.
-    if let (L::Px(width), Some(edges), Some(minimum)) = (&cv.width, edges[0], &mut sizes[1])
+    // floor of a float or grid item, which never shrinks below its width,
+    // short of its `max-width`. A flex item may shrink below it, so it takes
+    // no floor, nor does a box whose `max-width` is not a length.
+    let maximum = match cv.max_width {
+        L::Px(maximum) => Some(maximum),
+        L::Auto => Some(f32::INFINITY),
+        _ => None,
+    };
+    if let (L::Px(width), Some(maximum), Some(edges), Some(minimum)) =
+        (&cv.width, maximum, edges[0], &mut sizes[1])
         && !border_box
         && !flex_item
         && edges.percent != 0.0
     {
-        raise_minimum(minimum, width + edges.px);
+        raise_minimum(minimum, width.min(maximum) + edges.px);
     }
     sizes
 }
@@ -427,10 +434,16 @@ fn item_edges(cv: &ComputedValues, percent_padding: bool) -> [Option<Edges>; 2] 
                 percent: sum.percent + percent,
                 ..sum
             }),
-            ComputedPadding::Linear(P::Calc(calc)) if percent_allowed => Some(Edges {
-                percent: sum.percent + calc.percent,
-                px: sum.px + calc.px,
-            }),
+            // A side is clamped at zero on its own, which a sum of terms
+            // that may fall below it would lose.
+            ComputedPadding::Linear(P::Calc(calc))
+                if percent_allowed && calc.percent >= 0.0 && calc.px >= 0.0 =>
+            {
+                Some(Edges {
+                    percent: sum.percent + calc.percent,
+                    px: sum.px + calc.px,
+                })
+            }
             _ => None,
         })
     };

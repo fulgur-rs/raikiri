@@ -680,6 +680,41 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
             &[("s", [90.0, 0.0, 10.0, 10.0])],
             &[],
         ),
+        // A `calc()` padding that resolves below zero is zero, and one that
+        // stays above it adds its terms.
+        (
+            r#"<style>.w::before{content:"";width:100px;padding-left:calc(10% - 30px);height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:100px;padding-left:calc(10% - 30px);height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;padding-left:calc(10% + 5px);height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [45.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // `max-width` limits the width, also where the float is sized from
+        // its content.
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50px;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [70.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50px;padding-left:10%;height:10px}</style><div id=o style="float:left"><div id=w class=w></div></div>"#,
+            &[("o", [0.0, 0.0, 50.0, 10.0])],
+            &[],
+        ),
+        // A percentage `max-width` limits the width against the container.
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50%;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [120.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
         // A flex item in a vertical writing mode.
         (
             r#"<style>.w::before{content:"";width:10%;padding-left:10%;height:10px}</style><div style="writing-mode:vertical-lr;height:300px"><div id=w class=w style="display:flex;width:200px;height:200px"><span id=s>A</span></div></div>"#,
