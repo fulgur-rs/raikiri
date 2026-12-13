@@ -1706,7 +1706,7 @@ fn run_boxes_segment(
                     )
                 };
                 if perform
-                    && block.marker_leading > 0.0
+                    && block.marker.is_some()
                     && let Some(owner) = owner
                 {
                     let source = crate::page_projection::text_runs::first_line(
@@ -1721,6 +1721,7 @@ fn run_boxes_segment(
                         node.0 as usize,
                         block.marker_leading,
                         source,
+                        block.marker,
                     );
                 }
                 if block.first_baseline.is_some() {
@@ -3195,6 +3196,9 @@ struct BlockChild {
     /// Its last baseline, measured like `first_baseline`.
     last_baseline: Option<f32>,
     marker_leading: f32,
+    /// The height of the outside marker that the block's first line
+    /// carries, when the block has that line.
+    marker: Option<f32>,
 }
 
 impl BlockChild {
@@ -3213,6 +3217,7 @@ impl BlockChild {
             first_baseline: None,
             last_baseline: None,
             marker_leading: 0.0,
+            marker: None,
         }
     }
 }
@@ -3255,6 +3260,7 @@ fn legend_block_child(
         first_baseline: None,
         last_baseline: None,
         marker_leading: 0.0,
+        marker: None,
     }
 }
 
@@ -3543,6 +3549,7 @@ fn layout_block_child(
             .last_or_first()
             .map(|baseline| top + baseline),
         marker_leading: gap,
+        marker: marker_height.filter(|_| output.baselines.first.is_some()),
     }
 }
 
@@ -4126,6 +4133,7 @@ fn layout_vertical_block_child_with_edges(
         first_baseline: None,
         last_baseline: None,
         marker_leading: 0.0,
+        marker: None,
     }
 }
 
@@ -4436,6 +4444,7 @@ fn layout_formatting_context_child(
             .last_or_first()
             .map(|baseline| top + baseline),
         marker_leading: gap,
+        marker: marker_height.filter(|_| output.baselines.first.is_some()),
     }
 }
 
