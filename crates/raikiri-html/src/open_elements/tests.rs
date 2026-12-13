@@ -41,10 +41,14 @@ fn deep_nesting_stops_within_one_check_of_the_limit() {
 
 #[test]
 fn formatting_elements_on_the_stack_count_once() {
-    // Each `<b>` is both on the stack and in the active formatting list.
-    let html = nested("b", 400);
-    assert!(parse(html.as_bytes(), &ParseOptions::new()).is_ok());
-    depth_error(parse(nested("b", 600).as_bytes(), &ParseOptions::new()));
+    // Each `<b>` is both on the stack and in the active formatting list:
+    // distinct attributes keep the Noah's Ark clause from dropping entries.
+    let bolds = |count: usize| {
+        let open: String = (0..count).map(|id| format!("<b id={id}>")).collect();
+        format!("<!doctype html><body>{open}x")
+    };
+    assert!(parse(bolds(400).as_bytes(), &ParseOptions::new()).is_ok());
+    depth_error(parse(bolds(600).as_bytes(), &ParseOptions::new()));
 }
 
 #[test]

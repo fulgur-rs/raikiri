@@ -1065,9 +1065,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// Start a layout of an HTML document that uses `resources` for parsing
     /// and layout and delivers pages to `sink`.
     ///
-    /// Elements nested deep enough that the HTML tree builder holds more than
-    /// 512 of them open stop the layout with [`LimitKind::DomDepth`], as they
-    /// stop [`crate::parse_html_with_resources`].
+    /// Elements nested past about 512 levels, `<template>` contents
+    /// included, stop the layout with [`LimitKind::DomDepth`], as they stop
+    /// [`crate::parse_html_with_resources`].
     pub fn new(
         resources: &'r RenderResources<'a>,
         defaults: PageDefaults,
@@ -1215,6 +1215,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// - `RenderError::Parse(ParseError::Encoding)`: the input is not UTF-8.
     /// - `RenderError::LimitExceeded { kind: LimitKind::InputBytes, .. }`:
     ///   more input than the configured input byte cap.
+    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }` or
+    ///   `{ kind: LimitKind::DomDepth, .. }`: the parse went past the DOM
+    ///   node budget or nested elements past the parser's depth limit.
     /// - The cascade and layout errors of [`layout`](super::layout) at a
     ///   checkpoint, and [`RenderError::Io`] when the sink fails.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), RenderError> {
