@@ -8,7 +8,7 @@
 //! never by a second font database.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod key;
@@ -126,8 +126,10 @@ struct Entries {
     contexts: HashMap<ContextKey<'static>, fontdb::ID>,
     faces: HashMap<FaceIdentity, fontdb::ID>,
     /// Faces whose bytes hold no font at their index, so a later request for
-    /// one is refused without reading the bytes again.
-    unusable: HashSet<FaceIdentity>,
+    /// one is refused without reading the bytes again. Each face is kept, as
+    /// the loaded ones are in `list`, so that its identity's allocation is not
+    /// freed and reused by other bytes.
+    unusable: HashMap<FaceIdentity, FontFace>,
     ids: HashMap<fontdb::ID, usize>,
 }
 
@@ -230,14 +232,14 @@ impl<'a> Faces<'a> {
             Some(loaded) if entries.list.len() >= MAX_FONT_CONTEXTS => return Some(loaded),
             Some(_) => Arc::make_mut(database).push_face_info(face_info(&face)),
             None => {
-                if entries.unusable.contains(&identity) {
+                if entries.unusable.contains_key(&identity) {
                     return None;
                 }
                 // Only the face's own table directory is read: the rest of a
                 // collection is never parsed, and the bytes are shared with
                 // the face rather than copied.
                 if skrifa::FontRef::from_index(face.bytes(), face.index()).is_err() {
-                    entries.unusable.insert(identity);
+                    entries.unusable.insert(identity, face);
                     return None;
                 }
                 Arc::make_mut(database).push_face_info(face_info(&face))
