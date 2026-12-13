@@ -3354,16 +3354,20 @@ fn measure_ifc_root(
                     available_height: measure.definite_height.or(maximum),
                     ..context
                 };
+                // The spanners and the blocks among the lines are laid out
+                // in this container's own columns: the columns of a
+                // container around it do not break them.
+                let outer = std::mem::take(&mut tree.context.fragmentation_stack);
                 let groups = crate::layout::multicol::paragraph_spanners::arrange(
                     tree, idx, &lines, context, geometry, width, perform,
                 );
+                tree.context.fragmentation_stack = outer;
                 group_baselines = Some((groups.first_baseline, groups.last_baseline));
                 (groups.fragments, groups.height)
             })
         });
     // The groups of an earlier layout of this root no longer apply when it
-    // is not laid out in groups now, for instance inside the columns of
-    // another container.
+    // is not laid out in groups now, for instance once it holds a float.
     if perform && group_baselines.is_none() {
         tree.nodes[idx].multicol_groups.clear();
         crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &probe);

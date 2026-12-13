@@ -6361,6 +6361,23 @@ fn apply_nested_continuation(
     Some(())
 }
 
+/// Whether `id` is a column container that puts the lines inside it in its
+/// own columns. A paragraph with floats is not split in its own columns: it
+/// is laid out in one column as wide as the container, or, below a row flex
+/// container, its lines are split in the columns of the container around it,
+/// which place them. The column properties do not apply to an inline box
+/// (CSS Multi-column 1, 2).
+fn keeps_lines_in_own_columns(tree: &LayoutSession<'_>, id: usize) -> bool {
+    use crate::layout::ifc::boxes::IfcBoxKind;
+    let node = &tree.nodes[id];
+    node.multicol.is_some()
+        && node.display() != DisplayValue::Inline
+        && !node
+            .ifc
+            .as_ref()
+            .is_some_and(|root| root.boxes.iter().any(|box_| box_.kind == IfcBoxKind::Float))
+}
+
 // cov:ignore: nested box and float fragment records are exercised by the ignored flex-float WPT.
 fn record_nested_ifc_box_fragments(
     tree: &mut LayoutSession<'_>,
@@ -6396,6 +6413,12 @@ fn record_nested_ifc_box_fragments(
         tree.nodes[subtree_root].has_logical_min_block_size,
     )];
     while let Some((node_id, flex_float_chain, nested_logical_minimum_scope)) = pending.pop() {
+        // A column container below the subtree root assigns the lines inside
+        // it to its own columns, not to these: the outer columns only move it
+        // as a whole, with the box that holds it.
+        if node_id != subtree_root && keeps_lines_in_own_columns(tree, node_id) {
+            continue;
+        }
         let nested_row_flex_scope = flex_float_chain.is_scope();
         let lines = tree.nodes[node_id]
             .ifc

@@ -7082,7 +7082,7 @@ fn a_paragraph_with_a_block_that_holds_a_float_is_not_split_in_groups() {
 }
 
 #[test]
-fn a_paragraph_in_the_columns_of_another_container_is_not_split_in_groups() {
+fn a_paragraph_in_the_columns_of_another_container_is_split_in_groups_too() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", None::<&str>);
     let body = doc.append_element(Some(html), "body", Some("margin:0;font:20px/20px Ahem"));
@@ -7106,7 +7106,7 @@ fn a_paragraph_in_the_columns_of_another_container_is_not_split_in_groups() {
     );
     doc.append_text(inner, "x");
     lay_out_in_ahem(&mut doc, 400.0, 160.0);
-    assert!(doc.nodes[inner].multicol_groups.is_empty());
+    assert_eq!(doc.nodes[inner].multicol_groups.len(), 2);
 }
 
 #[test]

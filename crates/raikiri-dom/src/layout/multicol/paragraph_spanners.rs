@@ -36,10 +36,9 @@ use crate::layout::protocol::CollapsibleMarginSet;
 /// columns, nor hold a float that the lines after it would flow around where
 /// it was first laid out.
 pub(crate) fn supports(tree: &LayoutSession<'_>, idx: usize, root: &IfcRoot) -> bool {
-    tree.context.fragmentation_stack.is_empty()
-        && tree.nodes[idx]
-            .multicol
-            .is_some_and(|style| style.horizontal)
+    tree.nodes[idx]
+        .multicol
+        .is_some_and(|style| style.horizontal)
         && root.generated_blocks.is_empty()
         && root.boxes.iter().any(|box_| box_.kind == IfcBoxKind::Block)
         && root.boxes.iter().all(|box_| match box_.kind {
