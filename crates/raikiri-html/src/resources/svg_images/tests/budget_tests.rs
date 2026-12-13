@@ -44,7 +44,7 @@ fn hits_and_source_drop_share_one_reservation_while_callers_outlive_it() {
     assert!(Arc::ptr_eq(&first, &again));
     assert_eq!(used(&resources), cost);
     assert_eq!(process.retained(), cost);
-    assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+    assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
     drop(again);
     let weak = Arc::downgrade(&first);
     drop(images);
@@ -77,7 +77,7 @@ fn key_rejection_and_aggregate_rejection_do_not_keep_or_charge_an_entry() {
         assert!(images.state().data.is_empty());
         assert_eq!(used(&resources), 0);
         assert_eq!(process.retained(), 0);
-        assert_eq!(*resources.budget.lock().unwrap(), 0);
+        assert_eq!(*images.resources.budget.lock().unwrap(), 0);
         assert!(!images.take_warnings().is_empty());
     }
     let (resources, process) = isolated(u64::MAX, u64::MAX);
@@ -96,7 +96,7 @@ fn key_rejection_and_aggregate_rejection_do_not_keep_or_charge_an_entry() {
     assert!(images.state().data.is_empty());
     assert_eq!(used(&resources), 0);
     assert_eq!(process.retained(), 0);
-    assert_eq!(*resources.budget.lock().unwrap(), 0);
+    assert_eq!(*images.resources.budget.lock().unwrap(), 0);
     let (resources, process) = isolated(key_bytes(bytes), u64::MAX);
     let images = resources.svg_images(None);
     assert!(
@@ -140,7 +140,7 @@ fn failed_decode_keeps_only_its_checked_key_and_never_charges_again() {
     assert_eq!(images.state().data.len(), 1);
     assert_eq!(used(&resources), key_bytes(bytes));
     assert_eq!(process.retained(), key_bytes(bytes));
-    assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+    assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
     drop(images);
     assert_eq!(process.retained(), 0);
 }
@@ -174,7 +174,7 @@ fn inline_does_not_take_replacement_credit_from_the_data_stub_url() {
             ))
             .is_none()
     );
-    assert_eq!(*resources.budget.lock().unwrap(), bytes.len() as u64);
+    assert_eq!(*images.resources.budget.lock().unwrap(), bytes.len() as u64);
     drop(images);
     assert_eq!(process.retained(), stub_bytes);
     drop(resources);

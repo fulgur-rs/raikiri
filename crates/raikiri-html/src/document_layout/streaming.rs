@@ -525,7 +525,9 @@ impl Progress {
 struct Settings<'r, 'a> {
     #[cfg(feature = "streaming-diagnostics")]
     diagnostics: std::cell::Cell<StreamingDiagnostics>,
-    resources: &'r RenderResources<'a>,
+    /// The stream's copy of the caller's resources, whose response byte
+    /// budget every parse and layout of the stream shares.
+    resources: RenderResources<'a>,
     defaults: PageDefaults,
     config: LayoutConfig,
     consumer_properties: &'r [ConsumerPropertyRegistration],
@@ -774,7 +776,7 @@ impl Settings<'_, '_> {
         let forward_dependent =
             forward_dependent && build_rule_tree(&uncascaded).has_forward_dependent_selectors();
         let mut document = assemble_resolved(
-            self.resources,
+            &self.resources,
             &self.config.media_context,
             uncascaded,
             &options,
@@ -807,7 +809,7 @@ impl Settings<'_, '_> {
         let extra = self.resources.extra_stylesheets();
         let options = self.resources.parse_options(&extra, network);
         assemble_resolved(
-            self.resources,
+            &self.resources,
             &self.config.media_context,
             shell,
             &options,
@@ -847,7 +849,7 @@ impl Settings<'_, '_> {
             hide_element(&mut uncascaded.dom, id);
         }
         assemble_resolved(
-            self.resources,
+            &self.resources,
             &self.config.media_context,
             uncascaded,
             &options,
@@ -949,7 +951,7 @@ impl Settings<'_, '_> {
             Ok(())
         };
         let mut layout_options = LayoutOptions::new()
-            .resources(self.resources)
+            .stream_resources(&self.resources)
             .shared_fetches(&self.shared_fetches)
             .preload_background_images(self.preload_background_images)
             .max_running_layout_entries(self.max_running_layout_entries);
@@ -1126,6 +1128,8 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         sink: S,
         input: StreamInput,
     ) -> Self {
+        let resources = resources.for_operation();
+        let network = resources.network_adapter().map(StreamNetwork::new);
         Self {
             recycled_snapshot: None,
             settings: Settings {
@@ -1138,7 +1142,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 preload_background_images: true,
                 max_running_layout_entries: 128,
                 svg: SvgSettings::default(),
-                network: resources.network_adapter().map(StreamNetwork::new),
+                network,
                 shared_fetches: crate::resources::SharedFetches::default(),
                 last_resumed: std::cell::Cell::new(false),
                 #[cfg(test)]
@@ -1794,7 +1798,7 @@ fn stream_table_windows<S: PageSink>(
     let table = windows.table();
     let defaults = &settings.defaults;
     let config = &settings.config;
-    let resources = settings.resources;
+    let resources = &settings.resources;
     let shared_fetches = &settings.shared_fetches;
     let registrations = settings.consumer_properties;
     let extra = resources.extra_stylesheets();

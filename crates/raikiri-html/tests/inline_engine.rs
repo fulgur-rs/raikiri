@@ -154,6 +154,24 @@ fn a_cached_font_fetch_is_not_charged_to_the_budget_twice() {
     );
 }
 
+#[test]
+fn each_layout_on_shared_resources_has_its_own_budget() {
+    // The budget holds one copy of the face, which every layout fetches.
+    let server = FontServer::default();
+    let resources = RenderResources::new()
+        .network_provider(&server)
+        .resource_limits(
+            ResourceLimits::new().max_aggregate_resource_bytes(Some(AHEM.len() as u64)),
+        );
+    for _ in 0..3 {
+        assert_eq!(
+            box_heights(FONT_FACE_PAGE, &resources, &["box", "wrap"]),
+            [30.0, 40.0]
+        );
+    }
+    assert_eq!(server.fetch_count(FACE_URL), 3);
+}
+
 /// `lh` under `line-height: normal` is the height of a `normal` line in the
 /// first available font: Ahem's ascent and descent fill its em box.
 const NORMAL_LH: &str = r#"<html><body style="margin:0"><div id="line" style="font-family:Ahem;font-size:20px">a</div><div id="lh" style="font-family:Ahem;font-size:20px;height:1lh"></div><div id="calc" style="font-family:Ahem;font-size:20px;height:calc(2lh + 5px)"></div></body></html>"#;

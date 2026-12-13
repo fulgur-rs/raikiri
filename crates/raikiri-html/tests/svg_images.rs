@@ -370,6 +370,22 @@ fn the_aggregate_budget_is_shared_by_all_the_pictures() {
 }
 
 #[test]
+fn each_document_has_its_own_picture_budget() {
+    let site = Site::pictures(RED);
+    let size = png(RED).len() as u64;
+    let resources = RenderResources::new()
+        .network_provider(&site)
+        .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(size)));
+    // Each document's source has room for one picture, whatever the
+    // documents before it fetched.
+    for _ in 0..3 {
+        let images = resources.svg_images(base());
+        assert_eq!(count(&build(&images, &image_at("/a.png"))), 1);
+        assert!(limit_warnings(&images.take_warnings()).is_empty());
+    }
+}
+
+#[test]
 fn redirects_are_followed_under_the_policy() {
     let site = Site::new(vec![
         (

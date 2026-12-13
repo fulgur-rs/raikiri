@@ -17,6 +17,10 @@ use crate::fetch::{
 
 use super::{ResourceLimits, SharedRenderWarnings, push_resource_warning};
 
+/// The details of the violation that refuses a response for passing the
+/// aggregate byte budget.
+pub(super) const AGGREGATE_REFUSAL: &str = "aggregate resource responses exceeded their byte limit";
+
 /// Network provider adapter shared by stylesheet imports and font loads.
 pub(crate) struct ResourceNetworkProvider<'a> {
     pub(super) inner: &'a dyn NetworkProvider,
@@ -189,7 +193,8 @@ impl ResourceNetworkProvider<'_> {
     }
 
     /// Adds `actual` bytes to the budget shared by every fetch of this
-    /// render, unless that would pass the aggregate limit.
+    /// document, streaming layout, or SVG picture source, unless that would
+    /// pass the aggregate limit.
     fn charge_aggregate_budget(&self, request: &Request, actual: u64) -> Result<(), NetworkError> {
         let mut used = self
             .budget
@@ -206,7 +211,7 @@ impl ResourceNetworkProvider<'_> {
                     limit,
                     actual: total,
                 },
-                "aggregate resource responses exceeded their byte limit",
+                AGGREGATE_REFUSAL,
             ));
         }
         *used = total;

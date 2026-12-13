@@ -228,5 +228,6 @@ pub(crate) fn assemble_with_rules(
         cascade,
         font_faces,
         effective_base_url,
+        response_budget: std::sync::Arc::default(),
     })
 }

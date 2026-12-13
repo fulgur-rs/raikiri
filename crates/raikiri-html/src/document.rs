@@ -18,6 +18,9 @@ pub struct HtmlDocument {
     pub(crate) cascade: CascadeResult,
     pub(crate) font_faces: FontFaceRegistry,
     pub(crate) effective_base_url: Option<Url>,
+    /// The response bytes the document's parse fetched, which its layouts
+    /// count on as well: a document has one aggregate budget.
+    pub(crate) response_budget: std::sync::Arc<std::sync::Mutex<u64>>,
 }
 
 impl HtmlDocument {

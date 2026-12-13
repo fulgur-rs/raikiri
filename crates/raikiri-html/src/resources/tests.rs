@@ -3109,6 +3109,72 @@ fn background_raster_converts_a_tagged_image_to_srgb() {
 #[cfg(feature = "cache-accounting-diagnostics")]
 mod accounting_probe_tests;
 
+/// Resources whose response byte budget holds one copy of `bytes`, over a
+/// provider serving them.
+fn one_image_budget(provider: &CountingPngProvider) -> RenderResources<'_> {
+    RenderResources::new()
+        .network_provider(provider)
+        .resource_limits(
+            ResourceLimits::new().max_aggregate_resource_bytes(Some(provider.bytes.len() as u64)),
+        )
+}
+
+/// Let `waiter` wait on a fetch of `url` that `owner` holds, then finish the
+/// fetch as refused by `owner`'s spent budget. Returns what `waiter` reported.
+fn wait_on_a_fetch_over_budget(
+    owner: &RenderResources<'_>,
+    waiter: &RenderResources<'_>,
+    url: &Url,
+) -> Vec<RenderWarning> {
+    *owner.budget.lock().unwrap() = 1;
+    let (entry, is_owner) = owner.join_background_inflight(url);
+    assert!(is_owner);
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        scope.spawn(|| waiter.fetch_background_image(url.clone(), &warnings, None));
+        // The map and this thread hold the entry until the waiter joins it.
+        while Arc::strong_count(&entry) < 3 {
+            std::thread::yield_now();
+        }
+        let (warning, over_budget) = owner.fetch_and_decode_network_owned(url.clone(), None);
+        assert!(over_budget);
+        let outcome = InflightOutcome::OverBudget {
+            warning: warning.expect("the refusal"),
+            budget: Arc::clone(&owner.budget),
+        };
+        owner.finish_background_inflight(url, &entry, outcome);
+    });
+    warnings.lock().unwrap().clone()
+}
+
+#[test]
+fn a_render_waiting_on_a_fetch_another_budget_refused_fetches_it_itself() {
+    let provider = CountingPngProvider::new(png_bytes(1, 1));
+    let resources = one_image_budget(&provider);
+    let url = Url::parse("https://images.test/shared.png").unwrap();
+    let owner = resources.for_operation();
+    let waiter = resources.for_operation();
+    assert!(wait_on_a_fetch_over_budget(&owner, &waiter, &url).is_empty());
+    assert!(waiter.cached_background_image(&url).is_some());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_render_waiting_on_a_fetch_its_own_budget_refused_reports_the_refusal() {
+    let provider = CountingPngProvider::new(png_bytes(1, 1));
+    let resources = one_image_budget(&provider);
+    let url = Url::parse("https://images.test/shared.png").unwrap();
+    let owner = resources.for_operation();
+    let seen = wait_on_a_fetch_over_budget(&owner, &owner.clone(), &url);
+    assert_eq!(seen.len(), 1, "got {seen:?}");
+    assert_eq!(
+        seen[0].details,
+        "CSS background image was denied by the resource policy"
+    );
+    assert!(owner.cached_background_image(&url).is_none());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn only_failures_that_repeat_are_kept_for_later_layouts() {
     let url = Url::parse("https://page.example/a.png").unwrap();

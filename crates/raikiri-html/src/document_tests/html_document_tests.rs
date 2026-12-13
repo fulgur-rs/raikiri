@@ -14,6 +14,7 @@ fn hello_world_doc() -> HtmlDocument {
         cascade,
         font_faces: raikiri_style::FontFaceRegistry::new(),
         effective_base_url: None,
+        response_budget: std::sync::Arc::default(),
     }
 }
 

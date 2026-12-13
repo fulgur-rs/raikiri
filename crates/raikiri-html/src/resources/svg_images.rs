@@ -44,7 +44,10 @@ use pending::{DataFlight, PendingData};
 /// after another; the provider sees the abort signal of
 /// [`Self::abort_signal`].
 ///
-/// Create one for each document with [`RenderResources::svg_images`].
+/// Create one for each document with [`RenderResources::svg_images`]. Its
+/// requests count against a
+/// [`max_aggregate_resource_bytes`](crate::ResourceLimits::max_aggregate_resource_bytes)
+/// budget of its own.
 /// Data-picture keys, metadata and decoded pixels share the resource set's
 /// 128 MiB image cache budget and the 256 MiB process budget. New pictures
 /// that cannot fit are skipped with a warning; existing memo hits remain
@@ -52,7 +55,10 @@ use pending::{DataFlight, PendingData};
 /// caller keeps a returned image alive outside the cache.
 /// Concurrent requests for the same checked data picture share its outcome.
 pub struct RenderSvgImages<'r, 'a> {
-    resources: &'r RenderResources<'a>,
+    /// The document's copy of the resource set, with a response byte budget
+    /// of its own.
+    resources: RenderResources<'a>,
+    set: std::marker::PhantomData<&'r RenderResources<'a>>,
     base_url: Option<Url>,
     signal: Option<AbortSignal>,
     warnings: SharedRenderWarnings,
@@ -182,7 +188,8 @@ impl<'a> RenderResources<'a> {
     /// absolute URLs are requested.
     pub fn svg_images(&self, base_url: Option<Url>) -> RenderSvgImages<'_, 'a> {
         RenderSvgImages {
-            resources: self,
+            resources: self.for_operation(),
+            set: std::marker::PhantomData,
             base_url: base_url.or_else(|| self.base_url.clone()),
             signal: None,
             warnings: SharedRenderWarnings::default(),
@@ -273,7 +280,7 @@ impl RenderSvgImages<'_, '_> {
         if self.signal.as_ref().is_some_and(AbortSignal::is_aborted) {
             return None;
         }
-        let resources = self.resources;
+        let resources = &self.resources;
         let warnings = SharedRenderWarnings::default();
         let stub = Url::parse("data:,").expect("an empty data URL is valid");
         let actual = bytes.len() as u64;
