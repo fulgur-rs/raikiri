@@ -10,7 +10,7 @@ use raikiri_traits::{
 };
 use url::Url;
 
-use super::image_cache::{DecodedImageCache, ProcessImageBudget};
+use super::image_cache::{DecodedImageCache, MAX_SVG_DRAWS_PER_IMAGE, ProcessImageBudget, SvgDraw};
 use super::{CachedBackgroundSource, RenderResources};
 use crate::fetch::url_without_fragment;
 
@@ -739,4 +739,178 @@ fn expanded_svg_preloads_charge_source_storage_for_one_eight_and_thirty_two_urls
         drop(resources);
         assert_eq!(budget.retained(), 0);
     }
+}
+
+fn svg_draws(resources: &RenderResources<'_>, url: &Url) -> u32 {
+    resources
+        .cached_background_image(&url_without_fragment(url))
+        .expect("the image is cached")
+        .svg_draws
+}
+
+#[test]
+fn an_image_drawn_at_too_many_sizes_is_served_from_its_nearest_raster() {
+    let url = svg_url(MASKED_SQUARE);
+    let resources = RenderResources::new();
+    preload(&resources, std::slice::from_ref(&url));
+    for width in 1..=MAX_SVG_DRAWS_PER_IMAGE {
+        assert!(
+            resources
+                .get_decoded_at_size(&url, size(width as f32, 1.0), None)
+                .is_some()
+        );
+    }
+    assert_eq!(svg_draws(&resources, &url), MAX_SVG_DRAWS_PER_IMAGE);
+    let widest = MAX_SVG_DRAWS_PER_IMAGE as f32;
+    let kept = resources
+        .get_decoded_at_size(&url, size(widest, 1.0), None)
+        .unwrap();
+
+    // No more draws: another size gets the kept raster nearest to it.
+    let nearest = resources
+        .get_decoded_at_size(&url, size(widest + 100.0, 1.0), None)
+        .expect("the nearest raster is painted");
+    assert!(Arc::ptr_eq(&kept, &nearest));
+    assert_eq!(svg_draws(&resources, &url), MAX_SVG_DRAWS_PER_IMAGE);
+    // A limit no kept raster fits leaves nothing to paint.
+    assert!(
+        resources
+            .get_decoded_at_size(&url, size(widest + 100.0, 1.0), Some(1))
+            .is_none()
+    );
+}
+
+#[test]
+fn an_image_drawn_at_too_many_sizes_builds_no_more_scenes() {
+    let url = svg_url(RED_SQUARE);
+    let resources = RenderResources::new();
+    preload(&resources, std::slice::from_ref(&url));
+    for width in 1..=MAX_SVG_DRAWS_PER_IMAGE {
+        assert!(
+            resources
+                .get_vector(&url, &request(width as f32, 1.0))
+                .is_some()
+        );
+    }
+    let widest = MAX_SVG_DRAWS_PER_IMAGE as f32;
+    assert!(
+        resources.get_vector(&url, &request(widest, 1.0)).is_some(),
+        "a scene that is kept is still used"
+    );
+    assert!(
+        resources
+            .get_vector(&url, &request(widest + 1.0, 1.0))
+            .is_none()
+    );
+    // With no raster kept, one raster is drawn to stand in for the rest.
+    let spare = resources
+        .get_decoded_at_size(&url, size(widest + 1.0, 1.0), None)
+        .expect("one raster is drawn past the limit");
+    let nearest = resources
+        .get_decoded_at_size(&url, size(widest + 2.0, 1.0), None)
+        .expect("the spare raster stands in");
+    assert!(Arc::ptr_eq(&spare, &nearest));
+    assert_eq!(svg_draws(&resources, &url), MAX_SVG_DRAWS_PER_IMAGE);
+}
+
+fn starts(draw: SvgDraw) -> bool {
+    matches!(draw, SvgDraw::Start)
+}
+
+#[test]
+fn draws_are_counted_per_image_and_kept_when_its_source_is_cached_again() {
+    let raster = |limit| Some((size(1.0, 1.0), limit));
+    let (mut cache, _budget) = cache_with(u64::MAX);
+    assert!(
+        matches!(
+            cache.take_svg_draw(&url("a"), raster(None)),
+            SvgDraw::StandIn(None)
+        ),
+        "an unknown image draws nothing"
+    );
+    let document = Arc::new(raikiri_svg::SvgDocument::parse(RED_SQUARE.as_bytes()).unwrap());
+    cache
+        .insert_source(url("a"), CachedBackgroundSource::Svg(Arc::clone(&document)))
+        .unwrap();
+    for _ in 0..MAX_SVG_DRAWS_PER_IMAGE {
+        assert!(starts(cache.take_svg_draw(&url("a"), None)));
+    }
+    assert!(!starts(cache.take_svg_draw(&url("a"), None)));
+    cache
+        .insert_source(url("a"), CachedBackgroundSource::Svg(Arc::clone(&document)))
+        .unwrap();
+    assert!(
+        !starts(cache.take_svg_draw(&url("a"), None)),
+        "caching it again gives no new draws"
+    );
+    assert!(
+        !starts(cache.take_svg_draw(&url("a"), raster(Some(3)))),
+        "no spare for a raster its limit cannot hold"
+    );
+    assert!(
+        starts(cache.take_svg_draw(&url("a"), raster(None))),
+        "the spare raster"
+    );
+    assert!(
+        !starts(cache.take_svg_draw(&url("a"), raster(None))),
+        "only one spare"
+    );
+
+    // A kept raster stands in, unless it is over the limit asked for.
+    let square = Arc::new(raikiri_traits::DecodedImage::new(2, 2, vec![0; 16]));
+    cache
+        .insert_raster(
+            url("a"),
+            CachedBackgroundSource::Svg(document),
+            size(2.0, 2.0),
+            Arc::clone(&square),
+        )
+        .unwrap();
+    match cache.take_svg_draw(&url("a"), raster(None)) {
+        SvgDraw::StandIn(Some(image)) => assert!(Arc::ptr_eq(&image, &square)),
+        _ => panic!("the kept raster stands in"),
+    }
+    cache.entries.get_mut(&url("a")).unwrap().spare_raster_drawn = false;
+    assert!(
+        matches!(
+            cache.take_svg_draw(&url("a"), raster(Some(16))),
+            SvgDraw::StandIn(Some(_))
+        ),
+        "a kept raster within the limit stands in"
+    );
+    assert!(
+        starts(cache.take_svg_draw(&url("a"), raster(Some(4)))),
+        "no kept raster fits, so the spare is drawn"
+    );
+}
+
+#[test]
+fn the_nearest_raster_is_the_one_stretched_least() {
+    let image = |width: u32, height: u32| {
+        Arc::new(raikiri_traits::DecodedImage::new(
+            width,
+            height,
+            vec![0; (width * height * 4) as usize],
+        ))
+    };
+    let document = Arc::new(raikiri_svg::SvgDocument::parse(RED_SQUARE.as_bytes()).unwrap());
+    let flat = image(100, 10);
+    let square = image(300, 300);
+    let cached = super::image_cache::CachedBackgroundImage {
+        source: CachedBackgroundSource::Svg(document),
+        rasters: vec![
+            (size(100.0, 10.0), Arc::clone(&flat)),
+            (size(300.0, 300.0), Arc::clone(&square)),
+        ],
+        svg_draws: 0,
+        spare_raster_drawn: false,
+    };
+    let tall = cached.nearest_raster(size(10.0, 200.0), None).unwrap();
+    assert!(Arc::ptr_eq(&tall, &square), "the shape is kept");
+    let wide = cached.nearest_raster(size(90.0, 12.0), None).unwrap();
+    assert!(Arc::ptr_eq(&wide, &flat));
+    let small = cached
+        .nearest_raster(size(10.0, 200.0), Some(4_000))
+        .unwrap();
+    assert!(Arc::ptr_eq(&small, &flat), "only rasters within the limit");
 }

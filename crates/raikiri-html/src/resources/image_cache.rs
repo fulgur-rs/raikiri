@@ -50,11 +50,29 @@ pub(super) enum CachedBackgroundSource {
 /// painted at a few sizes in turn is not rasterized again at every switch.
 const MAX_RASTER_SIZES: usize = 4;
 
+/// Draws, rasters and scenes together, one SVG background image may start
+/// in the life of a resource set.
+///
+/// The cache keeps the SVG source only, so every draw that misses the cache
+/// parses the document again, and a document chooses how many sizes it
+/// paints an image at. Past this many draws a raster is served from the kept
+/// raster stretched least to the size asked for, and no scene is built; one
+/// spare raster is drawn for a size no kept raster can stand in for. Like
+/// the set's response byte budget, the draws are not given back: renders
+/// that share a set share them.
+pub(super) const MAX_SVG_DRAWS_PER_IMAGE: u32 = 1024;
+
 #[derive(Clone)]
 pub(super) struct CachedBackgroundImage {
     pub(super) source: CachedBackgroundSource,
     /// Rasters by paint size, oldest first.
     pub(super) rasters: Vec<(ImageRasterSize, Arc<DecodedImage>)>,
+    /// SVG draws started for this URL, up to [`MAX_SVG_DRAWS_PER_IMAGE`].
+    /// Kept when the source is cached again.
+    pub(super) svg_draws: u32,
+    /// Whether the one raster allowed past the limit, for a size no kept
+    /// raster can stand in for, was started.
+    pub(super) spare_raster_drawn: bool,
 }
 
 impl CachedBackgroundImage {
@@ -64,7 +82,59 @@ impl CachedBackgroundImage {
             .find(|(cached, _)| *cached == size)
             .map(|(_, image)| image.clone())
     }
+
+    /// The kept raster nearest to `size` in shape and scale whose pixels
+    /// fit `limit` bytes.
+    pub(super) fn nearest_raster(
+        &self,
+        size: ImageRasterSize,
+        limit: Option<u64>,
+    ) -> Option<Arc<DecodedImage>> {
+        // How far each side has to be stretched, either way, to fill `size`.
+        let distance = |cached: &ImageRasterSize| {
+            let stretch = |from: f32, to: f32| {
+                (from.max(f32::MIN_POSITIVE) / to.max(f32::MIN_POSITIVE))
+                    .ln()
+                    .abs()
+            };
+            stretch(cached.width, size.width) + stretch(cached.height, size.height)
+        };
+        self.rasters
+            .iter()
+            .filter(|(_, image)| limit.is_none_or(|limit| image_bytes(image) <= limit))
+            .min_by(|(a, _), (b, _)| distance(a).total_cmp(&distance(b)))
+            .map(|(_, image)| image.clone())
+    }
+
+    /// Whether one more draw may start: a raster of `raster`'s size within
+    /// its byte limit, or a scene when `raster` is `None`.
+    fn may_draw(&self, raster: Option<(ImageRasterSize, Option<u64>)>) -> bool {
+        self.svg_draws < MAX_SVG_DRAWS_PER_IMAGE
+            || raster.is_some_and(|(size, limit)| {
+                !self.spare_raster_drawn
+                    && self.nearest_raster(size, limit).is_none()
+                    && limit.is_none_or(|limit| raster_fits(size, limit))
+            })
+    }
 }
+
+/// Whether a raster of `size`, its sides rounded up to whole pixels, fits
+/// `limit` bytes.
+fn raster_fits(size: ImageRasterSize, limit: u64) -> bool {
+    let side = |length: f32| f64::from(length.ceil().max(1.0));
+    side(size.width) * side(size.height) * 4.0 <= limit as f64
+}
+
+/// What [`DecodedImageCache::take_svg_draw`] lets a caller do.
+pub(super) enum SvgDraw {
+    /// Draw the image; the draw is counted.
+    Start,
+    /// Paint this instead: the raster that stands in for the size asked
+    /// for, or nothing.
+    StandIn(Option<Arc<DecodedImage>>),
+}
+
+impl CachedBackgroundImage {}
 
 /// A scene of an SVG image, built for one box.
 struct CachedScene {
@@ -395,6 +465,32 @@ impl DecodedImageCache {
             .map(|cached| Arc::clone(&cached.scene))
     }
 
+    /// Counts one draw of the image at `url`: a raster of `raster`'s size
+    /// within its byte limit, or a scene when `raster` is `None`. With no
+    /// draws left (see [`MAX_SVG_DRAWS_PER_IMAGE`]) the kept raster that
+    /// stands in for the size is returned instead, if any; one spare raster
+    /// may still be drawn for a size none stands in for.
+    pub(super) fn take_svg_draw(
+        &mut self,
+        url: &Url,
+        raster: Option<(ImageRasterSize, Option<u64>)>,
+    ) -> SvgDraw {
+        let Some(entry) = self.entries.get_mut(url) else {
+            return SvgDraw::StandIn(None);
+        };
+        if !entry.may_draw(raster) {
+            return SvgDraw::StandIn(
+                raster.and_then(|(size, limit)| entry.nearest_raster(size, limit)),
+            );
+        }
+        if entry.svg_draws < MAX_SVG_DRAWS_PER_IMAGE {
+            entry.svg_draws += 1;
+        } else {
+            entry.spare_raster_drawn = true;
+        }
+        SvgDraw::Start
+    }
+
     /// Whether the scene builder asked for the raster path for `url`.
     pub(super) fn is_raster_only(&self, url: &Url) -> bool {
         self.raster_only.contains(url)
@@ -501,6 +597,8 @@ impl DecodedImageCache {
         let replacement = CachedBackgroundImage {
             source,
             rasters: Vec::new(),
+            svg_draws: previous.map_or(0, |entry| entry.svg_draws),
+            spare_raster_drawn: previous.is_some_and(|entry| entry.spare_raster_drawn),
         };
         let next = self
             .decoded_bytes
@@ -598,6 +696,8 @@ impl DecodedImageCache {
             .saturating_sub(base);
         let actual = image_bytes(&image);
         // A decoded raster image has one size; only SVG keeps several.
+        let svg_draws = previous.map_or(0, |entry| entry.svg_draws);
+        let spare_raster_drawn = previous.is_some_and(|entry| entry.spare_raster_drawn);
         let mut rasters = match previous {
             Some(entry) if matches!(source, CachedBackgroundSource::Svg(_)) => {
                 entry.rasters.clone()
@@ -623,7 +723,12 @@ impl DecodedImageCache {
             {
                 self.commit_entry(
                     url,
-                    CachedBackgroundImage { source, rasters },
+                    CachedBackgroundImage {
+                        source,
+                        rasters,
+                        svg_draws,
+                        spare_raster_drawn,
+                    },
                     change,
                     next,
                     invalidate,

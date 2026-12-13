@@ -43,7 +43,7 @@ use decode::{
 };
 use image_cache::{
     BackgroundInflight, CachedBackgroundImage, CachedBackgroundSource, DecodedImageCache,
-    InflightOutcome, InlineImageLease, ProcessDecodeGuard, ProcessImageBudget,
+    InflightOutcome, InlineImageLease, ProcessDecodeGuard, ProcessImageBudget, SvgDraw,
 };
 pub(crate) use network::{NetworkFontFaceLoader, ResourceNetworkProvider, SharedFetches};
 pub use svg_images::RenderSvgImages;
@@ -219,7 +219,13 @@ impl ResourceLimits {
 /// sources, base URL, network provider, policy, fonts, resolver, and limits.
 /// CSS background sources fetched during rendering are kept in an image cache
 /// shared by clones, bounded to 128 MiB of decoded raster data per resource
-/// set and 256 MiB retained process-wide across all live sets.
+/// set and 256 MiB retained process-wide across all live sets. An SVG
+/// background is kept as its source and parsed again for every size it is
+/// drawn at, so each image starts at most 1024 draws in the life of the set,
+/// shared by every render that uses it; past that a raster is served from
+/// the kept size stretched least to the one asked for, and no further scene
+/// is built. One spare raster is drawn for a size no kept raster can stand
+/// in for.
 ///
 /// Concurrent renders sharing one security context (clones with the same
 /// provider, policy, and limits) coordinate same-URL background fetches through
@@ -621,6 +627,13 @@ impl<'a> RenderResources<'a> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_raster_only(url)
+    }
+
+    fn take_svg_draw(&self, url: &Url, raster: Option<(ImageRasterSize, Option<u64>)>) -> SvgDraw {
+        self.image_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_svg_draw(url, raster)
     }
 
     fn mark_raster_only(&self, url: Url) {
@@ -1592,6 +1605,13 @@ impl ImagePixelSource for RenderResources<'_> {
                             return Some(image);
                         }
                     };
+                    // Every draw parses the source again: once the image has
+                    // used up its draws, paint the nearest size it has.
+                    if let SvgDraw::StandIn(image) =
+                        self.take_svg_draw(&canonical, Some((size, effective_limit)))
+                    {
+                        return image;
+                    }
                     let cache_limit = self.image_cache_effective_remaining(&canonical);
                     let limit = effective_limit.unwrap_or(u64::MAX).min(cache_limit);
                     let image = document
@@ -1669,6 +1689,9 @@ impl RenderResources<'_> {
         // Another thread may have built it while this one waited for a slot.
         if let Some(scene) = self.cached_scene(canonical, size) {
             return Some(scene);
+        }
+        if let SvgDraw::StandIn(_) = self.take_svg_draw(canonical, None) {
+            return None;
         }
         let collection = self.inline_engine_fonts();
         let fonts = PageSvgFonts::new(&collection, &self.svg_faces);
