@@ -1242,24 +1242,43 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
 
     /// Pushes the candidate of an anonymous row that holds only generated
     /// content (see [`generated_row_candidates`]): a row of its table.
+    /// A row that starts past `clip_end`, the edge of the clips around its
+    /// table, is hidden and is none, and one that runs over that edge occupies
+    /// only the part above, as for the other rows; `clip_box` is the nearest
+    /// box whose clip hides lines there. `inside_float` tells a row of the
+    /// block flow of a float. The row that is the table's last takes along
+    /// the edges that close the boxes around it (`item_tail`), as an explicit
+    /// last row does.
     fn push_generated_row(
         &mut self,
         (cell, (raw_y, height)): (usize, (f32, f32)),
+        (clip_end, clip_box): (f32, Option<usize>),
+        inside_float: bool,
+        item_tail: Option<ItemTail>,
         page_name: Option<&str>,
     ) {
+        if raw_y >= clip_end {
+            return;
+        }
         self.out.push(PageCandidate {
             node_id: cell,
             raw_y,
-            height,
+            height: height.min(clip_end - raw_y),
             context: BoxContext::element(
                 CandidateFlowContext {
-                    is_float_descendant: false,
+                    is_float_descendant: inside_float,
                     is_out_of_flow_descendant: false,
-                    page_name_in_flow: true,
+                    page_name_in_flow: !inside_float,
                     lines_closing_edges: 0.0,
                 },
                 ElementContext {
                     is_table_row: true,
+                    clip_box,
+                    item_tail_edges: item_tail
+                        .filter(|tail| tail.item == cell || tail.fallback == Some(cell))
+                        .map_or(0.0, |tail| {
+                            (tail.container_bottom - (raw_y + height) + tail.inherited).max(0.0)
+                        }),
                     ..ElementContext::default()
                 },
             ),
@@ -3058,20 +3077,37 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // stand alone in an anonymous row of their own have no source
                 // box of the row to place them: the row's anonymous cell
                 // stands for it among the rows, where layout put it.
-                let mut generated_rows = generated_row_candidates(
-                    document,
-                    node_id,
-                    raw_y,
-                    !inside_float && !inside_flex && !out_of_flow_subtree,
-                )
-                .into_iter()
-                .peekable();
+                // Only where the explicit rows are candidates too (see
+                // `table_row_candidate`).
+                let rows_in_flow = || {
+                    !inside_flex
+                        && !out_of_flow_subtree
+                        && (!inside_float
+                            || super::in_float_block_flow(
+                                document,
+                                cascade,
+                                node_id,
+                                document.context.pagination_on_transposed_axes,
+                            ))
+                };
+                let mut generated_rows =
+                    generated_row_candidates(document, node_id, raw_y, rows_in_flow)
+                        .into_iter()
+                        .peekable();
                 for (index, child_id) in child_order.iter().copied().enumerate() {
-                    let child_top = super::current_abs_y(document, child_id);
                     while let Some(&(cell, _)) = generated_rows.peek()
-                        && super::current_abs_y(document, cell) <= child_top + 0.001
+                        && document.stacks_with_generated_rows(child_id)
+                        && super::current_abs_y(document, cell)
+                            <= super::current_abs_y(document, child_id) + 0.001
                     {
-                        self.push_generated_row(generated_rows.next().expect("peeked"), page_name);
+                        let row = generated_rows.next().expect("peeked");
+                        self.push_generated_row(
+                            row,
+                            (clip_end, lines_clip_box),
+                            inside_float,
+                            child_item_tail,
+                            page_name,
+                        );
                     }
                     let at_chain_start = chain_run.filter(|&(first, ..)| index == first);
                     let lines_tail = chain_lines
@@ -3251,7 +3287,13 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     )?;
                 }
                 for row in generated_rows {
-                    self.push_generated_row(row, page_name);
+                    self.push_generated_row(
+                        row,
+                        (clip_end, lines_clip_box),
+                        inside_float,
+                        child_item_tail,
+                        page_name,
+                    );
                 }
                 // The padding and border at the bottom of a block whose height
                 // is that of its flow content begin where that content ends
@@ -3305,33 +3347,30 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
 /// starts at `owner_y`, that hold only its own generated content (see
 /// `generated_row_cells`): the anonymous cell of each, with where it starts
 /// and its block size, in the order layout placed them. None when the rows of
-/// `owner` are not placed in the page flow (`in_flow` false), or when the
-/// document is paginated on transposed axes.
+/// `owner` are not placed in the page flow (`in_flow` answers false), or when
+/// the document is paginated on transposed axes.
 fn generated_row_candidates(
     document: &LayoutSession<'_>,
     owner: usize,
     owner_y: f32,
-    in_flow: bool,
+    in_flow: impl FnOnce() -> bool,
 ) -> Vec<(usize, (f32, f32))> {
-    if !in_flow
-        || document.context.pagination_on_transposed_axes
-        || !matches!(
-            document.nodes[owner].display(),
-            DisplayValue::Table
-                | DisplayValue::TableRowGroup
-                | DisplayValue::TableHeaderGroup
-                | DisplayValue::TableFooterGroup
-        )
+    // A header or footer group that repeats on each page is copied whole,
+    // rows and all, and none of its rows is a candidate.
+    if document.context.pagination_on_transposed_axes
+        || document.context.repeated_table_groups.contains(&owner)
     {
         return Vec::new();
     }
-    let mut rows: Vec<_> = document
-        .generated_row_cells(owner)
+    let cells = document.generated_row_cells(owner);
+    if cells.is_empty() || !in_flow() {
+        return Vec::new();
+    }
+    let mut rows: Vec<_> = cells
         .into_iter()
-        .filter_map(|cell| {
+        .map(|cell| {
             let layout = &document.nodes[cell].layout;
-            (layout.size.height > 0.0)
-                .then_some((cell, (owner_y + layout.location.y, layout.size.height)))
+            (cell, (owner_y + layout.location.y, layout.size.height))
         })
         .collect();
     rows.sort_by(|left, right| left.1.0.total_cmp(&right.1.0));

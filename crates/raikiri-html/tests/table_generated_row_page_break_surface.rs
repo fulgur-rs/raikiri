@@ -156,7 +156,12 @@ fn a_row_after_a_header_or_caption_is_a_row() {
 /// The `::after` row is the last row of the table for the breaks around it: a
 /// group that avoids breaks inside it holds it, a box after the table that
 /// avoids a break before it goes with it alone, and a footer group stays
-/// below it.
+/// below it. When the run of boxes that avoid breaks between them moves on,
+/// the table grows by as much as the row moved, and the boxes after it
+/// follow; the edges of a block around the table and a float holding it end
+/// below it too. A box out of the flow of the group takes no place among its
+/// rows, and the row of a footer group of generated content alone is the
+/// footer.
 #[test]
 fn a_row_after_the_rows_keeps_its_ties() {
     for (body, expected) in [
@@ -175,6 +180,50 @@ fn a_row_after_the_rows_keeps_its_ties() {
         (
             r#"<div style="height:20px">Y</div><table class=q><tr><td>R<tr><td>S<tfoot><tr><td style="line-height:20px">F</tfoot></table><div>Z</div>"#,
             "(0,F,80) (0,R,25) (0,S,55) (0,Y,5) (1,F,30) (1,Q,5) (1,Z,55)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><table class=q><tr><td>R<tr><td>S</table><div style="break-before:avoid">Z</div>"#,
+            "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,Z,35)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><div><table class=q><tr><td>R<tr><td>S</table></div><div style="break-before:avoid">Z</div><div>W</div>"#,
+            "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,W,65) (1,Z,35)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><table><tbody class=q><tr><td>R<tr><td>S</tbody></table><div style="break-before:avoid">Z</div>"#,
+            "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,Z,35)",
+        ),
+        (
+            r#"<div style="height:40px">Y</div><table class=b><tr><td>R</table><div style="break-before:avoid">Z</div>"#,
+            "(0,B,45) (0,Y,5) (1,R,5) (1,Z,35)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><table class=m style="break-after:avoid"><tr><td>R</table><div>Z</div>"#,
+            "(0,R,15) (0,Y,5) (1,Q,5) (1,Q,35) (1,Z,65)",
+        ),
+        (
+            r#"<div style="height:20px">Y</div><table class=q style="break-after:avoid"><tr><td>R<tr><td>S</table><div>Z</div>"#,
+            "(0,R,25) (0,S,55) (0,Y,5) (1,Q,5) (1,Z,35)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><div style="padding-bottom:10px;border-bottom:5px solid"><table class=q><tr><td>R<tr><td>S</table></div><div>Z</div>"#,
+            "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,Z,50)",
+        ),
+        (
+            r#"<div style="height:20px">Y</div><div style="float:left"><table class=q><tr><td>R<tr><td>S</table></div><div>Z</div>"#,
+            "(0,R,25) (0,S,55) (0,Y,5) (0,Z,25) (1,Q,5)",
+        ),
+        (
+            r#"<div style="height:20px">Y</div><table><tr><td>R<tfoot class=b><tr><td>F</tfoot></table><div>Z</div>"#,
+            "(0,R,25) (0,Y,5) (1,B,5) (1,F,35) (1,Z,65)",
+        ),
+        (
+            r#"<div style="height:50px">Y</div><div style="display:table"><div class=q style="display:table-row-group;position:relative"><div style="position:absolute;top:150px">A</div><div style="display:table-row"><div style="display:table-cell">R</div></div><div style="display:table-row"><div style="display:table-cell">S</div></div></div></div>"#,
+            "(0,R,55) (0,Y,5) (1,Q,35) (1,S,5) (2,A,5)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><table><tr><td>R<tr><td>S<tfoot class=q></tfoot></table><div style="break-before:avoid">Z</div>"#,
+            "(0,R,15) (0,S,45) (0,Y,5) (1,Q,5) (1,Z,35)",
         ),
     ] {
         assert_eq!(glyph_tops(body), expected, "{body}");
