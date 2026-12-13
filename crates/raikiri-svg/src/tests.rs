@@ -3411,3 +3411,26 @@ fn panic_message_reads_str_and_string_payloads() {
     assert_eq!(super::panic_message(string_payload.as_ref()), "formatted");
     assert_eq!(super::panic_message(other_payload.as_ref()), "no message");
 }
+
+#[test]
+fn preflight_charges_use_expansion_past_a_nested_use_in_no_namespace() {
+    // usvg reads a document without a namespace declaration as SVG, but its
+    // recursion test only sees `use` elements in the SVG namespace, so the
+    // nested `use` does not stop it from expanding the template under every
+    // `use` of `#indirect`. Charged for the `use` elements alone, the
+    // document would stay far within the budget.
+    let stylesheets = "rect { fill:red }".repeat(128);
+    let template = "<rect width=\"1\" height=\"1\"/>".repeat(300);
+    let uses = "<use href=\"#indirect\"/>".repeat(512);
+    let source = format!(
+        "<svg><style>{stylesheets}</style><defs><g id=\"template\">\
+         <use href=\"#indirect\"/>{template}</g>\
+         <use id=\"indirect\" href=\"#template\"/></defs>{uses}</svg>"
+    );
+    let error = preflight_initial_svg(&source).expect_err("usvg's expansion is charged");
+    assert!(
+        error
+            .to_string()
+            .contains("selector matching resource limit")
+    );
+}
