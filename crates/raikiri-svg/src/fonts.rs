@@ -8,7 +8,7 @@
 //! never by a second font database.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod key;
@@ -125,6 +125,9 @@ struct Entries {
     list: Vec<Entry>,
     contexts: HashMap<ContextKey<'static>, fontdb::ID>,
     faces: HashMap<FaceIdentity, fontdb::ID>,
+    /// Faces whose bytes hold no font at their index, so a later request for
+    /// one is refused without reading the bytes again.
+    unusable: HashSet<FaceIdentity>,
     ids: HashMap<fontdb::ID, usize>,
 }
 
@@ -225,37 +228,19 @@ impl<'a> Faces<'a> {
         tests::record_entry_visit();
         let id = match entries.faces.get(&identity).copied() {
             Some(loaded) if entries.list.len() >= MAX_FONT_CONTEXTS => return Some(loaded),
-            Some(loaded) => {
-                // The parser matches nothing against the names of a face it
-                // was handed by id, so a context's copy leaves them out. A
-                // font's name table can hold any number of long names, and
-                // the copy would repeat all of them for every request.
-                let info = database.face(loaded)?;
-                let info = fontdb::FaceInfo {
-                    id: fontdb::ID::dummy(),
-                    source: info.source.clone(),
-                    index: info.index,
-                    families: info
-                        .families
-                        .first()
-                        .map(|(_, language)| vec![(String::new(), *language)])
-                        .unwrap_or_default(),
-                    post_script_name: String::new(),
-                    style: info.style,
-                    weight: info.weight,
-                    stretch: info.stretch,
-                    monospaced: info.monospaced,
-                };
-                Arc::make_mut(database).push_face_info(info)
-            }
+            Some(_) => Arc::make_mut(database).push_face_info(face_info(&face)),
             None => {
-                let ids = Arc::make_mut(database)
-                    .load_font_source(fontdb::Source::Binary(Arc::clone(face.data())));
-                ids.into_iter().find(|&id| {
-                    database
-                        .face(id)
-                        .is_some_and(|info| info.index == face.index())
-                })?
+                if entries.unusable.contains(&identity) {
+                    return None;
+                }
+                // Only the face's own table directory is read: the rest of a
+                // collection is never parsed, and the bytes are shared with
+                // the face rather than copied.
+                if skrifa::FontRef::from_index(face.bytes(), face.index()).is_err() {
+                    entries.unusable.insert(identity);
+                    return None;
+                }
+                Arc::make_mut(database).push_face_info(face_info(&face))
             }
         };
         // A context owns its request only after the database load succeeds.
@@ -291,6 +276,28 @@ impl<'a> Faces<'a> {
                 })
                 .collect(),
         )
+    }
+}
+
+/// The database entry for `face`.
+///
+/// The parser is handed every face by id and reads only its bytes and index:
+/// names, style, weight and width are what a database matches queries on, and
+/// this crate answers those through the source instead. So an entry leaves
+/// them at their defaults. A font's name table can hold any number of long
+/// names, and a collection any number of faces, so reading them for every
+/// face and every request would cost what the document chooses.
+fn face_info(face: &FontFace) -> fontdb::FaceInfo {
+    fontdb::FaceInfo {
+        id: fontdb::ID::dummy(),
+        source: fontdb::Source::Binary(Arc::clone(face.data())),
+        index: face.index(),
+        families: vec![(String::new(), fontdb::Language::English_UnitedStates)],
+        post_script_name: String::new(),
+        style: fontdb::Style::Normal,
+        weight: fontdb::Weight::NORMAL,
+        stretch: fontdb::Stretch::Normal,
+        monospaced: false,
     }
 }
 
