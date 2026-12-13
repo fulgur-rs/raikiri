@@ -8,7 +8,6 @@
 //! aggregate budget, and decoded under the per-image and cache limits.
 //! Nothing here opens a file or a connection on its own.
 
-use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,8 +21,8 @@ use url::Url;
 
 use super::InlineImageLease;
 use super::{
-    CachedBackgroundSource, MAX_BACKGROUND_IMAGE_ATTEMPTS, RenderResources, SharedRenderWarnings,
-    push_resource_warning,
+    CachedBackgroundSource, ImagePreloads, RenderResources, RequestSlot, SharedRenderWarnings,
+    push_resource_warning, request_limit_kind,
 };
 use crate::fetch::{resolve_url, url_without_fragment};
 
@@ -65,10 +64,9 @@ const LINEAR_DATA_CACHE_ENTRIES: usize = 16;
 
 #[derive(Default)]
 struct State {
-    /// The URLs already requested, without fragment.
-    seen: HashSet<Url>,
-    /// The requests made, `data:` pictures included.
-    attempts: usize,
+    /// The URLs already requested, without fragment, and the requests made,
+    /// `data:` pictures included.
+    preloads: ImagePreloads,
     /// The `data:` pictures that passed the byte checks, whether they decoded
     /// or not: asking again must not charge the page's budget again.
     data: Vec<DataPicture>,
@@ -265,21 +263,12 @@ impl RenderSvgImages<'_, '_> {
                 drop(state);
                 return found.resolve();
             }
-            if state.attempts >= MAX_BACKGROUND_IMAGE_ATTEMPTS {
-                if state.attempts == MAX_BACKGROUND_IMAGE_ATTEMPTS {
-                    state.attempts += 1;
-                    self.warn(
-                        WarningKind::ResourceLimitExceeded {
-                            kind: ResourceKind::Image,
-                            limit: MAX_BACKGROUND_IMAGE_ATTEMPTS as u64,
-                            actual: MAX_BACKGROUND_IMAGE_ATTEMPTS as u64 + 1,
-                        },
-                        "SVG image request limit was reached",
-                    );
+            if let RequestSlot::Refused { first } = state.preloads.take_request() {
+                if first {
+                    self.warn(request_limit_kind(), "SVG image request limit was reached");
                 }
                 return None;
             }
-            state.attempts += 1;
         }
         if self.signal.as_ref().is_some_and(AbortSignal::is_aborted) {
             return None;
@@ -413,13 +402,11 @@ impl SvgImageSource for RenderSvgImages<'_, '_> {
         let request = SharedRenderWarnings::default();
         {
             let mut state = self.state();
-            let State { seen, attempts, .. } = &mut *state;
             self.resources.preload_background_urls(
                 [href],
                 self.base_url.as_ref(),
                 &request,
-                seen,
-                attempts,
+                &mut state.preloads,
                 self.signal.as_ref(),
             );
         }

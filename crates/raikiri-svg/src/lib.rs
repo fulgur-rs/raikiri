@@ -27,6 +27,7 @@ mod drawing;
 mod filter_source;
 mod filters;
 mod fonts;
+mod image_hrefs;
 mod images;
 mod reference_graph;
 mod scene;
@@ -474,6 +475,10 @@ pub struct SvgDocument {
     root_has_color: bool,
     /// Whether the document has `<image>` references beyond fragments.
     has_images: bool,
+    /// The references the document was parsed to allow. The parser's image
+    /// resolver holds every reference it is handed to the same rule, so a
+    /// reference the parse-time check did not see is still never asked for.
+    image_access: SvgImageAccess,
 }
 
 impl SvgDocument {
@@ -565,6 +570,7 @@ impl SvgDocument {
             has_view_box,
             root_has_color,
             has_images,
+            image_access: access,
         })
     }
 
@@ -591,6 +597,7 @@ impl SvgDocument {
             has_view_box: self.has_view_box,
             root_has_color: self.root_has_color,
             has_images: self.has_images,
+            image_access: self.image_access,
         })
     }
 
@@ -1148,7 +1155,8 @@ impl SvgDocument {
         let sets_text = resources.fonts.is_some() && may_have_text(&source);
         let draws_images = resources.images.is_some() && self.has_images;
         if sets_text || draws_images {
-            return parse_tree_with_resources(&source, resources, image_bytes).map(Some);
+            return parse_tree_with_resources(&source, resources, image_bytes, self.image_access)
+                .map(Some);
         }
         (self.tree.is_none() || source != self.source)
             .then(|| {
@@ -1281,11 +1289,12 @@ fn parse_tree_with_resources(
     source: &str,
     resources: SvgResources<'_>,
     image_bytes: usize,
+    image_access: SvgImageAccess,
 ) -> Result<ParsedTree, SvgError> {
     let faces = resources.fonts.map(fonts::Faces::new);
     let images = resources
         .images
-        .map(|source| images::Images::new(source, image_bytes));
+        .map(|source| images::Images::new(source, image_bytes, image_access));
     let font_resolver = faces
         .as_ref()
         .map_or_else(usvg::FontResolver::default, fonts::Faces::resolver);
@@ -1307,7 +1316,9 @@ fn parse_tree_with(
 ) -> Result<usvg::Tree, SvgError> {
     let geometry_source = filter_source::like_browsers(source);
     let backend_source = css::backend_source(&geometry_source)?;
-    let backend_source = without_tref_links(&backend_source)?;
+    let linked_source = without_tref_links(&backend_source)?;
+    let (backend_source, image_hrefs) = image_hrefs::take_out(&linked_source)?;
+    let image_href_resolver = image_hrefs::resolver(image_hrefs, image_href_resolver);
     // `usvg` maps an `objectBoundingBox` filter, mask or pattern region onto
     // the box of its element in `f32` and unwraps the rectangle, so a box
     // near the `f32` limit makes it panic. That box is only known once
@@ -2263,19 +2274,7 @@ fn preflight_initial_svg_selectors(xml: &roxmltree::Document<'_>) -> Result<(), 
         let Some(stylesheet_text) = node.text() else {
             continue;
         };
-        budget.charge_bytes(stylesheet_text.len())?;
-        let mut estimate = estimate_initial_stylesheet_resources(stylesheet_text)?;
-        let recovered = css::estimate(stylesheet_text);
-        estimate.selector_count = estimate.selector_count.max(recovered.selector_count);
-        estimate.selector_ast_bytes = estimate
-            .selector_ast_bytes
-            .max(recovered.selector_ast_bytes);
-        estimate.declaration_storage_bytes = estimate
-            .declaration_storage_bytes
-            .max(recovered.declaration_storage_bytes);
-        budget.check_selector_capacity(estimate.selector_count)?;
-        budget.charge_selector_ast_bytes(estimate.selector_ast_bytes)?;
-        budget.charge_declaration_storage(estimate.declaration_storage_bytes)?;
+        budget.charge_stylesheet_text(stylesheet_text)?;
         let stylesheet = css::parse(stylesheet_text);
         budget.charge_selectors(stylesheet.rules.len())?;
         total_rules = total_rules
@@ -2753,23 +2752,17 @@ fn check_image_references(
             continue;
         }
 
-        let Some(href) = node
-            .attribute("href")
-            .or_else(|| node.attribute((XLINK_NAMESPACE, "href")))
+        // `usvg` keeps whichever `href` comes last among those in the
+        // namespaces it reads, so every one of them must be allowed.
+        for href in reference_graph::usvg_attributes(node, "href")
             .map(str::trim)
             .filter(|href| !href.starts_with('#'))
-        else {
-            continue;
-        };
-        let allowed = match access {
-            SvgImageAccess::None => false,
-            SvgImageAccess::Data => is_data_url(href),
-            SvgImageAccess::Any => true,
-        };
-        if !allowed {
-            return Err(SvgError::ExternalReference);
+        {
+            if !access.allows(href) {
+                return Err(SvgError::ExternalReference);
+            }
+            has_images = true;
         }
-        has_images = true;
     }
     Ok(has_images)
 }
@@ -2871,15 +2864,10 @@ fn check_filter_size(filter: roxmltree::Node<'_, '_>) -> Result<(), SvgError> {
 /// filters overflows its stack while it reads them, and finding such a cycle
 /// takes the cascade, which only `usvg` applies.
 fn check_fe_image_target(fe_image: roxmltree::Node<'_, '_>) -> Result<(), SvgError> {
-    // `usvg` keeps whichever of `href` and `xlink:href` comes last, so either
-    // may be the one that counts.
-    let refers_to_element = [
-        fe_image.attribute("href"),
-        fe_image.attribute((XLINK_NAMESPACE, "href")),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|href| href.trim().starts_with('#'));
+    // `usvg` keeps whichever `href` of the namespaces it reads comes last, so
+    // any of them may be the one that counts.
+    let refers_to_element =
+        reference_graph::usvg_attributes(fe_image, "href").any(|href| href.trim().starts_with('#'));
     if refers_to_element {
         return Err(SvgError::InvalidDocument(
             "an feImage that refers to an element of the document is not supported".to_owned(),
@@ -2889,7 +2877,7 @@ fn check_fe_image_target(fe_image: roxmltree::Node<'_, '_>) -> Result<(), SvgErr
 }
 
 /// Whether `href` is a `data:` URL, whose scheme is case-insensitive.
-fn is_data_url(href: &str) -> bool {
+pub(crate) fn is_data_url(href: &str) -> bool {
     href.get(..5)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
@@ -3958,6 +3946,24 @@ impl InitialParseSelectorBudget {
             .checked_sub(amount)
             .ok_or_else(initial_parse_selector_limit_error)?;
         Ok(())
+    }
+
+    /// Charge the bytes of `text`, one stylesheet, and what parsing it can
+    /// make: selectors, their storage and the storage of the declarations.
+    fn charge_stylesheet_text(&mut self, text: &str) -> Result<(), SvgError> {
+        self.charge_bytes(text.len())?;
+        let mut estimate = estimate_initial_stylesheet_resources(text)?;
+        let recovered = css::estimate(text);
+        estimate.selector_count = estimate.selector_count.max(recovered.selector_count);
+        estimate.selector_ast_bytes = estimate
+            .selector_ast_bytes
+            .max(recovered.selector_ast_bytes);
+        estimate.declaration_storage_bytes = estimate
+            .declaration_storage_bytes
+            .max(recovered.declaration_storage_bytes);
+        self.check_selector_capacity(estimate.selector_count)?;
+        self.charge_selector_ast_bytes(estimate.selector_ast_bytes)?;
+        self.charge_declaration_storage(estimate.declaration_storage_bytes)
     }
 
     fn check_selector_capacity(&self, upper_bound: usize) -> Result<(), SvgError> {

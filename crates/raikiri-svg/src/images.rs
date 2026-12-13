@@ -22,9 +22,11 @@ pub(crate) const MAX_SCENE_IMAGES: usize = 256;
 
 /// Which `<image>` references a document may carry.
 ///
-/// A reference the access does not cover is rejected when the document is
-/// parsed, so a source is never asked for anything the host did not allow.
-/// Fragment references (`#id`) name no resource and are always allowed.
+/// An `<image>` reference the access does not cover is rejected when the
+/// document is parsed, and the parser's image resolver holds every reference
+/// it is handed, an `feImage` one included, to the access again, so a source
+/// is never asked for anything the host did not allow. Fragment references
+/// (`#id`) name no resource and are always allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 #[doc(hidden)]
@@ -40,6 +42,17 @@ pub enum SvgImageAccess {
     /// page. A document with an `xml:base` is rejected, because the source
     /// resolves every URL against the page and not against that base.
     Any,
+}
+
+impl SvgImageAccess {
+    /// Whether a reference that is not a fragment, trimmed, is allowed.
+    pub(crate) fn allows(self, href: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::Data => crate::is_data_url(href),
+            Self::Any => true,
+        }
+    }
 }
 
 /// Where SVG `<image>` elements get their pictures.
@@ -80,6 +93,10 @@ pub trait SvgImageSource: Send + Sync {
 /// stops asking once it has gone over.
 pub(crate) struct Images<'a> {
     source: &'a dyn SvgImageSource,
+    /// The references the document may carry. The parser may hand over a
+    /// reference that the parse-time check never saw, so the resolver holds
+    /// each one to this again before it asks the source.
+    access: SvgImageAccess,
     /// Most pixel bytes the distinct pictures may hold together.
     max_bytes: usize,
     state: Mutex<State>,
@@ -186,9 +203,14 @@ impl ImageMap {
 }
 
 impl<'a> Images<'a> {
-    pub(crate) fn new(source: &'a dyn SvgImageSource, max_bytes: usize) -> Self {
+    pub(crate) fn new(
+        source: &'a dyn SvgImageSource,
+        max_bytes: usize,
+        access: SvgImageAccess,
+    ) -> Self {
         Self {
             source,
+            access,
             max_bytes,
             state: Mutex::new(State::default()),
         }
@@ -205,7 +227,8 @@ impl<'a> Images<'a> {
         usvg::ImageHrefResolver {
             resolve_data: Box::new(move |mime, data, _| {
                 // Raster pictures only: a nested SVG document stays out.
-                if mime.eq_ignore_ascii_case("image/svg+xml") {
+                if self.access == SvgImageAccess::None || mime.eq_ignore_ascii_case("image/svg+xml")
+                {
                     return None;
                 }
                 let bytes = Arc::clone(&data);
@@ -213,7 +236,9 @@ impl<'a> Images<'a> {
             }),
             resolve_string: Box::new(move |href, _| {
                 let href = href.trim();
-                if href.is_empty() || href.starts_with('#') {
+                // The parser decodes every `data:` URL it can read itself, so
+                // only a document that may name URLs asks the source for one.
+                if href.is_empty() || href.starts_with('#') || self.access != SvgImageAccess::Any {
                     return None;
                 }
                 self.resolve(Key::Url(Cow::Borrowed(href)), || self.source.url(href))

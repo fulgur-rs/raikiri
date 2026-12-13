@@ -151,6 +151,7 @@ mod multicol_forced_breaks_between_boxes;
 mod multicol_formatting_context_boxes;
 mod multicol_grid_row_breaks;
 mod multicol_intrinsic_inline_size;
+mod multicol_keyword_sizes;
 mod multicol_moved_spanner_pages;
 mod multicol_out_of_flow_children;
 mod multicol_out_of_flow_on_lines;

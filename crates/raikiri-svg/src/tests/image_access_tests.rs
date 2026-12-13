@@ -118,3 +118,37 @@ fn only_image_elements_of_the_svg_namespace_are_references() {
     let not_an_image = r##"<rect href="https://example.test/a.png" width="1" height="1"/>"##;
     assert!(parse(SvgImageAccess::None, not_an_image).is_ok());
 }
+
+#[test]
+fn every_href_the_parser_reads_is_held_to_the_access() {
+    // The parser keeps whichever `href` of the namespaces it reads comes
+    // last, so a `data:` URL in one of them cannot cover a URL in another.
+    let url = "https://example.test/a.png";
+    let data = "data:image/png;base64,AA==";
+    for body in [
+        format!(r##"<image href="{data}" xlink:href="{url}" width="1" height="1"/>"##),
+        format!(r##"<image xlink:href="{url}" href="{data}" width="1" height="1"/>"##),
+        format!(
+            r##"<image href="{data}" svg:href="{url}" xmlns:svg="http://www.w3.org/2000/svg"
+                       width="1" height="1"/>"##
+        ),
+        format!(r##"<image href="{data}" xml:href="{url}" width="1" height="1"/>"##),
+    ] {
+        assert!(
+            matches!(
+                parse(SvgImageAccess::Data, &body),
+                Err(SvgError::ExternalReference)
+            ),
+            "{body}"
+        );
+        assert!(parse(SvgImageAccess::Any, &body).is_ok(), "{body}");
+    }
+    // Both spellings allowed: the document is accepted.
+    let both = format!(r##"<image href="{data}" xlink:href="#x" width="1" height="1"/>"##);
+    assert!(parse(SvgImageAccess::Data, &both).is_ok());
+    // An `href` of a namespace the parser does not read is no reference.
+    let foreign = format!(
+        r##"<image href="{data}" o:href="{url}" xmlns:o="urn:other" width="1" height="1"/>"##
+    );
+    assert!(parse(SvgImageAccess::Data, &foreign).is_ok());
+}
