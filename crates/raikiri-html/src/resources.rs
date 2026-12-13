@@ -23,8 +23,7 @@ use raikiri_traits::{ImagePixelSource, ReplacedResolver};
 
 use crate::fetch::{
     authored_image_url, get_request, mime_essence, min_limit, policy_violation_warning_kind,
-    redacted_url, resolve_url, sanitize_policy_violation, url_policy_violation,
-    url_without_fragment,
+    redacted_url, sanitize_policy_violation, url_policy_violation, url_without_fragment,
 };
 use crate::svg_fonts::PageSvgFonts;
 use crate::{HtmlDocument, ParseOptions};
@@ -678,7 +677,7 @@ impl<'a> RenderResources<'a> {
             })
             .filter_map(|(_, cv)| {
                 let raw = cv.list_style_image.url()?;
-                resolve_url(raw, base_url).map(|url| url.to_string())
+                authored_image_url(raw, base_url).map(|url| url.to_string())
             })
             .collect();
         // Generated content in owner and pseudo order, so attempt order stays

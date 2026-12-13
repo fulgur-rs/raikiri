@@ -381,7 +381,13 @@ impl DocumentHost for WptDocumentHost {
             {
                 continue;
             }
-            let Some(raw) = computed.list_style_image.url() else {
+            // An empty or fragment-only URL names no image: resolved
+            // against the base it would load the document itself.
+            let Some(raw) = computed
+                .list_style_image
+                .url()
+                .filter(|raw| !raw.trim().is_empty() && !raw.trim().starts_with('#'))
+            else {
                 continue;
             };
             if let Some(url) = raikiri::Url::parse(raw).ok().or_else(|| {

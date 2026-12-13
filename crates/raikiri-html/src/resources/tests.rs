@@ -3129,3 +3129,39 @@ fn background_raster_converts_a_tagged_image_to_srgb() {
 }
 #[cfg(feature = "cache-accounting-diagnostics")]
 mod accounting_probe_tests;
+
+#[test]
+fn empty_and_fragment_marker_urls_request_nothing() {
+    let provider = SvgNetworkProvider::default();
+    let resources = RenderResources::new().network_provider(&provider);
+    let html = br#"<!doctype html><style>li { list-style-position:inside }</style>
+        <li style="list-style-image:url()"></li>
+        <li style="list-style-image:url('#m')"></li>
+        <li style="list-style-image:url(marker.svg)"></li>"#;
+    let options = ParseOptions {
+        extra_stylesheets: &[],
+        network: None,
+        base_url: None,
+    };
+    let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
+    let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
+    let base = Url::parse("https://images.test/page.html").unwrap();
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let mut seen = Default::default();
+    let mut attempts = 0;
+    resources.preload_list_marker_images(
+        &cascade,
+        Some(&base),
+        &warnings,
+        &mut seen,
+        &mut attempts,
+        None,
+    );
+    assert_eq!(
+        *provider.requests.lock().unwrap(),
+        [(
+            Url::parse("https://images.test/marker.svg").unwrap(),
+            ResourceKind::Image
+        )]
+    );
+}
