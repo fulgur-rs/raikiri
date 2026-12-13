@@ -1408,7 +1408,7 @@ fn boxes_with_keyword_limits_nested_deeply_are_measured_once_per_level() {
 }
 
 #[test]
-fn limits_are_resolved_for_block_inline_and_flex_grid_boxes_that_are_not_being_measured() {
+fn limits_are_resolved_for_block_inline_flex_grid_and_multicol_boxes_that_are_not_being_measured() {
     let mut child = 0;
     let fixture = block_fixture("width: 200px", |doc, root| {
         child = doc.append_element(
@@ -1427,12 +1427,13 @@ fn limits_are_resolved_for_block_inline_and_flex_grid_boxes_that_are_not_being_m
         FormattingContext::Inline,
         FormattingContext::Flex,
         FormattingContext::Grid,
+        FormattingContext::Multicol,
     ] {
         session.nodes[child].formatting_context = context;
         assert!(applies(&session, child, &limits));
     }
     // A box laid out by another algorithm keeps the lengths of its style.
-    session.nodes[child].formatting_context = FormattingContext::Multicol;
+    session.nodes[child].formatting_context = FormattingContext::Table;
     assert!(!applies(&session, child, &limits));
     // So does a box that is being measured without its limits.
     session.nodes[child].formatting_context = FormattingContext::Block;

@@ -1,7 +1,6 @@
 //! SVG images as vector scenes: what a resource set answers to
 //! `ImagePixelSource::get_vector`, and how it keeps the scenes it built.
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -107,9 +106,8 @@ fn preload(resources: &RenderResources<'_>, images: &[Url]) {
     let uncascaded = crate::parse(html.as_bytes(), &options).expect("HTML parses");
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = HashSet::new();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     assert!(warnings.lock().unwrap().is_empty(), "the images preload");
 }
 

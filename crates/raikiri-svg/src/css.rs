@@ -108,6 +108,21 @@ pub(crate) fn estimate(css: &str) -> crate::InitialStylesheetResourceEstimate {
 /// Append recovered rules, retaining the backend's selector language and
 /// stable specificity ordering.
 pub(crate) fn parse_more<'a>(sheet: &mut simplecss::StyleSheet<'a>, css: &'a str) {
+    append(sheet, css);
+    sort(sheet);
+}
+
+/// Sort the rules of `sheet` by specificity, keeping source order among
+/// equals, as [`parse_more`] leaves them.
+pub(crate) fn sort(sheet: &mut simplecss::StyleSheet<'_>) {
+    sheet
+        .rules
+        .sort_by_cached_key(|rule| rule.selector.specificity());
+}
+
+/// Append the rules of `css` to `sheet` as [`parse_more`] does, without
+/// sorting them: a caller that appends several texts sorts once.
+pub(crate) fn append<'a>(sheet: &mut simplecss::StyleSheet<'a>, css: &'a str) {
     visit_rules(css, |rule| {
         let declarations = declarations(rule.body);
         if declarations.is_empty() {
@@ -126,9 +141,6 @@ pub(crate) fn parse_more<'a>(sheet: &mut simplecss::StyleSheet<'a>, css: &'a str
             }
         }
     });
-    sheet
-        .rules
-        .sort_by_cached_key(|rule| rule.selector.specificity());
 }
 
 /// The declarations of a block, as a browser splits them.

@@ -10,6 +10,11 @@ use crate::{ParseOptions, RaikiriTreeSink, build_rule_tree};
 /// Parse `prefix` as the start of a longer document and describe its
 /// frontier: `end`, `<tag>` for an element, or `"text"` for a text node.
 fn frontier_of(prefix: &str) -> String {
+    frontier_and_time_of(prefix).0
+}
+
+/// [`frontier_of`], with the time [`stable_frontier`] alone took.
+fn frontier_and_time_of(prefix: &str) -> (String, std::time::Duration) {
     let mut feed = Utf8Feed::new(parse_document(
         RaikiriTreeSink::default(),
         ParseOpts::default(),
@@ -27,10 +32,14 @@ fn frontier_of(prefix: &str) -> String {
     let forward = build_rule_tree(&uncascaded).has_forward_dependent_selectors();
     let document = assemble_document(uncascaded, &options, &RenderLimits::default(), None, None)
         .expect("cascade");
-    match stable_frontier(&document.uncascaded.dom, &document.cascade, &open, forward) {
+    let start = std::time::Instant::now();
+    let frontier = stable_frontier(&document.uncascaded.dom, &document.cascade, &open, forward);
+    let elapsed = start.elapsed();
+    let described = match frontier {
         Frontier::End => "end".to_owned(),
         Frontier::At(id) => describe(&document.uncascaded.dom, id),
-    }
+    };
+    (described, elapsed)
 }
 
 fn describe(dom: &raikiri_dom::Document, id: usize) -> String {
@@ -414,4 +423,71 @@ fn the_open_elements_are_the_ones_a_scan_of_the_kept_handles_keeps() {
         kept > 5_000 && dropped > 5_000,
         "{kept} kept, {dropped} dropped"
     );
+}
+
+/// The frontier of `prefix`, which holds a chain of `depth` open elements,
+/// after checking that finding it took linear time.
+fn timed_frontier(prefix: &str, depth: usize) -> String {
+    let (frontier, elapsed) = frontier_and_time_of(prefix);
+    // One pass over the chain takes milliseconds, even instrumented;
+    // walking the ancestors of every open element takes over ten seconds at
+    // this depth.
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "{elapsed:?} for {depth} open elements"
+    );
+    frontier
+}
+
+#[test]
+fn a_deep_chain_of_open_blocks_finds_the_innermost_in_linear_time() {
+    let depth = 40_000;
+    // Unknown elements styled as blocks: a `<div>` start tag makes the tree
+    // builder look for an open `<p>` through the whole stack, which would
+    // make parsing the chain itself quadratic.
+    let prefix = format!(
+        "<style>x{{display:block}}</style><body>{}text",
+        "<x>".repeat(depth)
+    );
+    assert_eq!(timed_frontier(&prefix, depth), "\"text\"");
+}
+
+#[test]
+fn a_deep_chain_of_open_inline_boxes_climbs_each_ancestor_once() {
+    let depth = 40_000;
+    let prefix = format!(
+        "<body><p>start{}",
+        "x<span style=\"display:inline-flex\">".repeat(depth)
+    );
+    assert_eq!(timed_frontier(&prefix, depth), "\"startx\"");
+}
+
+#[test]
+fn an_open_inline_box_holds_from_the_earliest_run_it_reflows() {
+    // The inner box's run starts at "b" inside the outer box, but the outer
+    // box belongs to the run that starts at "a".
+    assert_eq!(
+        frontier_of(
+            "<body><p>a<span style=\"display:inline-flex\">b<span style=\"display:inline-flex\">c"
+        ),
+        "\"a\""
+    );
+    // A block inside an open inline box ends the climb: the run that holds
+    // is the block's own, not the one around the outer inline box.
+    assert_eq!(
+        frontier_of(
+            "<style>x{display:block}</style><body><div>a<span>b<x>c<span style=\"display:inline-flex\">d"
+        ),
+        "\"c\""
+    );
+}
+
+#[test]
+fn earlier_keeps_the_first_in_tree_order_and_skips_a_missing_side() {
+    let position = [0, 2, 1];
+    assert_eq!(earlier(&position, Some(1), Some(2)), Some(2));
+    assert_eq!(earlier(&position, Some(2), Some(1)), Some(2));
+    assert_eq!(earlier(&position, Some(1), None), Some(1));
+    assert_eq!(earlier(&position, None, Some(1)), Some(1));
+    assert_eq!(earlier(&position, None, None), None);
 }

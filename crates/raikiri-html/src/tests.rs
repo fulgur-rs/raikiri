@@ -1715,19 +1715,22 @@ fn foster_parented_content_keeps_its_order_in_front_of_the_table() {
 
 #[test]
 fn parse_survives_deeply_nested_html() {
-    // Build ~5000 nested <div> — recursive walker would stack overflow.
-    // Iterative walker completes fine.
-    let mut html = String::new();
-    let depth = 5000;
-    for _ in 0..depth {
-        html.push_str("<div>");
-    }
-    html.push_str("hello");
-    for _ in 0..depth {
-        html.push_str("</div>");
-    }
+    // The parser accepts about 512 nested elements, so the walkers that run
+    // after it must handle nesting that deep without recursing on the stack.
+    let nested = |depth: usize| format!("{}hello{}", "<div>".repeat(depth), "</div>".repeat(depth));
     let opts = empty_options();
-    let _ = parse(html.as_bytes(), &opts).expect("parse ok — walkers must handle deep nesting");
+    let _ =
+        parse(nested(500).as_bytes(), &opts).expect("parse ok — walkers must handle deep nesting");
+
+    // Deeper nesting stops the parser before any walker runs.
+    let error = parse(nested(5000).as_bytes(), &opts).expect_err("nesting past the limit");
+    assert!(matches!(
+        error,
+        raikiri_traits::ParseError::LimitExceeded {
+            kind: raikiri_traits::LimitKind::DomDepth,
+            ..
+        }
+    ));
 }
 
 #[test]

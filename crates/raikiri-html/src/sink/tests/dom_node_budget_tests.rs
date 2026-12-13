@@ -52,3 +52,22 @@ fn text_buffer_reserves_a_node_before_copying_character_data() {
     assert_eq!(sink.document.borrow().node_count(), 1);
     assert_eq!(sink.dom_node_limit_error(), Some((1, 2)));
 }
+
+#[test]
+fn document_parser_stops_passing_input_once_the_budget_is_spent() {
+    use html5ever::tendril::TendrilSink;
+
+    // Every `<p>x` closes the paragraph with the bold elements in it, and the
+    // text recreates all eight of them in the next one.
+    let bolds: String = (0..8).map(|k| format!("<b a={k}>")).collect();
+    let html = format!("<!doctype html><body><p>{bolds}{}", "<p>x".repeat(10_000));
+    let mut parser =
+        crate::open_elements::html_document_parser(RaikiriTreeSink::with_limits(None, Some(64)));
+    parser.process(html.into());
+    let sink = &parser.parser().tokenizer.sink.sink;
+    assert!(sink.dom_node_limit_error().is_some());
+    // Only the piece of input that spent the budget reaches the tree
+    // builder: at most a kilobyte of `<p>x`, not the 90,000 elements of all
+    // of it.
+    assert!(sink.qual_names.borrow().len() < 3_000);
+}
