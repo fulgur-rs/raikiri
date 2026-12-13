@@ -260,6 +260,7 @@ fn comments_kept_beside_rows_do_not_make_every_chunk_recopy_them() {
     let arena = probe
         .parser
         .parser()
+        .parser()
         .tokenizer
         .sink
         .sink
