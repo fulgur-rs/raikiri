@@ -24,7 +24,7 @@ use crate::fetch::{
 };
 use crate::import::{ImportBudget, expand_stylesheet_imports_with_budget};
 use crate::input::Utf8Feed;
-use crate::open_elements::{OpenElementLimit, open_element_error};
+use crate::open_elements::{OpenElementLimit, html_document_parser, open_element_error};
 use crate::sink::RaikiriTreeSink;
 use crate::types::{ParseOptions, StylesheetSource, UncascadedDocument};
 
@@ -109,7 +109,7 @@ pub(crate) fn parse_with_budgets<R: Read>(
 ) -> Result<UncascadedDocument, ParseError> {
     let sink = RaikiriTreeSink::with_limits(limits.max_parse_warnings, limits.max_dom_nodes);
     let node_limit_signal = sink.dom_node_limit_signal();
-    let parser = OpenElementLimit::new(parse_document(sink, ParseOpts::default()));
+    let parser = html_document_parser(sink);
     let depth_signal = parser.signal();
     parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
         dom_node_budget_error(limits.max_dom_nodes, &node_limit_signal)

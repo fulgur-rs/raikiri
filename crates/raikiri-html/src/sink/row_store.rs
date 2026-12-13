@@ -299,10 +299,15 @@ impl TableInput {
         let sink =
             super::RaikiriTreeSink::with_limits(limits.max_parse_warnings, limits.max_dom_nodes);
         let capture = sink.capture_table_rows()?;
+        let node_budget = sink.dom_node_limit_signal();
         Ok(Self {
-            parser: crate::input::Utf8Feed::new(crate::open_elements::OpenElementLimit::new(
-                html5ever::parse_document(compact::CompactSink(sink), Default::default()),
-            )),
+            parser: crate::input::Utf8Feed::new(
+                crate::open_elements::OpenElementLimit::new(html5ever::parse_document(
+                    compact::CompactSink(sink),
+                    Default::default(),
+                ))
+                .stopping_at_node_budget(node_budget),
+            ),
             capture,
             input: BufWriter::new(tempfile::tempfile()?),
             bytes: 0,

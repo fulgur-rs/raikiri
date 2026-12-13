@@ -98,15 +98,24 @@ pub(crate) fn distinct_held_elements<H: HandleId, S: TreeSink<Handle = H>>(
 }
 
 /// A parser front end that stops passing input on once the tree builder
-/// holds more than [`MAX_OPEN_ELEMENTS`] elements.
+/// holds more than [`MAX_OPEN_ELEMENTS`] elements, or once the sink's
+/// DOM-node budget is spent.
 ///
 /// Input after that point is dropped, so the document the parser finishes
-/// is incomplete: callers check [`Self::signal`] and report
-/// [`LimitKind::DomDepth`] instead of using it.
+/// is incomplete: callers check [`Self::signal`] and the node budget's
+/// signal and report the limit instead of using it.
+///
+/// Stopping at the node budget matters because html5ever's document parser
+/// keeps building the tree from the input it was handed. Each element it
+/// creates past the budget still costs the sink a name entry, and one
+/// character token can recreate every entry of the active formatting list,
+/// so the rest of a large input could allocate without bound.
 pub(crate) struct OpenElementLimit<P> {
     parser: P,
     /// The first count over the limit, shared with the caller.
     exceeded: Rc<Cell<Option<u64>>>,
+    /// The sink's DOM-node budget signal, set once the budget is spent.
+    node_budget: Option<Rc<Cell<Option<u64>>>>,
 }
 
 impl<P> OpenElementLimit<P> {
@@ -114,7 +123,24 @@ impl<P> OpenElementLimit<P> {
         Self {
             parser,
             exceeded: Rc::new(Cell::new(None)),
+            node_budget: None,
         }
+    }
+
+    /// Also stop passing input on once `signal`, a sink's DOM-node budget
+    /// signal, reports the budget spent.
+    pub(crate) fn stopping_at_node_budget(mut self, signal: Rc<Cell<Option<u64>>>) -> Self {
+        self.node_budget = Some(signal);
+        self
+    }
+
+    /// Whether a limit stopped the input.
+    fn stopped(&self) -> bool {
+        self.exceeded.get().is_some()
+            || self
+                .node_budget
+                .as_ref()
+                .is_some_and(|signal| signal.get().is_some())
     }
 
     /// The parser behind the limit.
@@ -135,6 +161,19 @@ impl<P> OpenElementLimit<P> {
     }
 }
 
+/// The HTML document parser for `sink`, stopping at the open-element limit
+/// and at the sink's DOM-node budget.
+pub(crate) fn html_document_parser(
+    sink: crate::RaikiriTreeSink,
+) -> OpenElementLimit<Parser<crate::RaikiriTreeSink>> {
+    let node_budget = sink.dom_node_limit_signal();
+    OpenElementLimit::new(html5ever::driver::parse_document(
+        sink,
+        html5ever::driver::ParseOpts::default(),
+    ))
+    .stopping_at_node_budget(node_budget)
+}
+
 /// The error for a parse whose tree builder held more elements than
 /// [`MAX_OPEN_ELEMENTS`], once `signal` reports one.
 pub(crate) fn open_element_error(signal: &Cell<Option<u64>>) -> Option<ParseError> {
@@ -151,7 +190,7 @@ impl<P: TendrilSink<UTF8> + HeldElements> TendrilSink<UTF8> for OpenElementLimit
     fn process(&mut self, text: StrTendril) {
         let len = text.len32();
         let mut start = 0;
-        while start < len && self.exceeded.get().is_none() {
+        while start < len && !self.stopped() {
             let mut end = start.saturating_add(CHECK_BYTES).min(len);
             while !text.is_char_boundary(end as usize) {
                 end += 1;

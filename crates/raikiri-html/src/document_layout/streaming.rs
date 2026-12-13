@@ -19,7 +19,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
-use html5ever::driver::{ParseOpts, Parser, parse_document};
+use html5ever::driver::Parser;
 use raikiri_dom::generated_content::generated_origin;
 use raikiri_style::property::{DisplayValue, PositionValue};
 use raikiri_traits::{
@@ -36,7 +36,7 @@ use super::{
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
-use crate::open_elements::OpenElementLimit;
+use crate::open_elements::{OpenElementLimit, html_document_parser};
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
 use crate::sink::{collect_body_inline_stylesheet_ids, traced_handles, traced_xml_handles};
@@ -1079,10 +1079,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             parse_limits.max_parse_warnings,
             parse_limits.max_dom_nodes,
         );
-        let input = StreamInput::Html(Utf8Feed::new(OpenElementLimit::new(parse_document(
-            tree,
-            ParseOpts::default(),
-        ))));
+        let input = StreamInput::Html(Utf8Feed::new(html_document_parser(tree)));
         Self::with_input(resources, defaults, config, sink, input)
     }
 
@@ -1261,13 +1258,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                             stats
                         });
                         self.table_input = Some(probe);
-                        self.input = StreamInput::Html(Utf8Feed::new(OpenElementLimit::new(
-                            parse_document(
-                                RaikiriTreeSink::with_limits(
-                                    limits.max_parse_warnings,
-                                    limits.max_dom_nodes,
-                                ),
-                                ParseOpts::default(),
+                        self.input = StreamInput::Html(Utf8Feed::new(html_document_parser(
+                            RaikiriTreeSink::with_limits(
+                                limits.max_parse_warnings,
+                                limits.max_dom_nodes,
                             ),
                         )));
                         self.input_bytes = 0;
