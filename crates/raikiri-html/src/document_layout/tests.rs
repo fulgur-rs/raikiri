@@ -701,12 +701,13 @@ fn the_faces_of_svg_text_belong_to_the_whole_layout() {
         faces
     ));
     // A layout made for a consumer that outlives the document layout.
-    let owned = page
-        .owned_margin_box_running_element(&margin_box)
+    let mut owned = super::page::OwnedRunningLayouts::default();
+    let placed = page
+        .owned_margin_box_running_element(&margin_box, &mut owned)
         .unwrap()
         .unwrap();
     assert!(std::sync::Arc::ptr_eq(
-        owned.layout.svg_sources.faces(),
+        owned.layouts[placed.layout].svg_sources.faces(),
         faces
     ));
 }
@@ -761,11 +762,12 @@ fn the_svg_rasters_of_a_layout_draw_from_one_budget() {
     // but its pictures take their work from the same budget.
     let page = layout.pages().next().unwrap();
     let margin_box = page.margin_boxes().into_iter().next().unwrap();
-    let owned = page
-        .owned_margin_box_running_element(&margin_box)
+    let mut owned = super::page::OwnedRunningLayouts::default();
+    let placed = page
+        .owned_margin_box_running_element(&margin_box, &mut owned)
         .unwrap()
         .unwrap();
-    draw(&owned.layout);
+    draw(&owned.layouts[placed.layout]);
     assert!(left() < spent.unwrap());
 }
 

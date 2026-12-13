@@ -120,15 +120,27 @@ pub(super) fn clip_subregions(source: &str, xml: &roxmltree::Document<'_>, edits
         {
             continue;
         }
-        clip_filter(source, filter, &primitives, edits);
+        // Each clip adds two primitives, which `usvg` reads as it reads the
+        // others, so the clips must keep the filter within the limit on the
+        // elements of a filter: the primitives past it are left unclipped.
+        let elements = filter
+            .descendants()
+            .skip(1)
+            .filter(roxmltree::Node::is_element)
+            .take(crate::MAX_FILTER_ELEMENTS + 1)
+            .count();
+        let clips = crate::MAX_FILTER_ELEMENTS.saturating_sub(elements) / 2;
+        clip_filter(source, filter, &primitives, clips, edits);
     }
 }
 
-/// Adds to `edits` the ones for the primitives of `filter`.
+/// Adds to `edits` the ones for the primitives of `filter`, clipping at most
+/// `clips` of them.
 fn clip_filter(
     source: &str,
     filter: roxmltree::Node<'_, '_>,
     primitives: &[roxmltree::Node<'_, '_>],
+    mut clips: usize,
     edits: &mut Vec<Edit>,
 ) {
     let region = region(filter);
@@ -178,6 +190,9 @@ fn clip_filter(
             }
             continue;
         }
+        if clips == 0 {
+            continue;
+        }
         let Some(rect) = rect(given, region, *primitive, index == 0) else {
             continue;
         };
@@ -210,6 +225,7 @@ fn clip_filter(
             end..end,
             Cow::Owned(clip(source, *primitive, &inner, &mask, rect)),
         ));
+        clips -= 1;
     }
 }
 

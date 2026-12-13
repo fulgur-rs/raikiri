@@ -372,7 +372,7 @@ fn inside_marker_fetch_is_independent_of_background_preloading() {
             property_observer: None,
             preload_background_images: false,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap() else {
@@ -412,7 +412,7 @@ fn relative_background_urls_preload_against_the_document_base() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap() else {
@@ -480,7 +480,7 @@ fn stylesheet_background_urls_resolve_against_the_stylesheet() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap() else {
@@ -524,11 +524,10 @@ fn suppressed_marker_images_preserve_the_shared_background_request_budget() {
     let uncascaded = crate::parse(html.as_bytes(), &options).unwrap();
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
-    resources.preload_list_marker_images(&cascade, None, &warnings, &mut seen, &mut attempts, None);
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
-    assert_eq!(attempts, 3);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_list_marker_images(&cascade, None, &warnings, &mut preloads, None);
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
+    assert_eq!(preloads.attempts(), 3);
     assert_eq!(
         *provider.requests.lock().unwrap(),
         ["marker.svg", "element.svg", "page.svg"].map(|name| (
@@ -566,9 +565,8 @@ fn background_preload_skips_layers_below_the_painted_ones() {
     let uncascaded = crate::parse(html.as_bytes(), &options).unwrap();
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     let requests: Vec<String> = provider
         .requests
         .lock()
@@ -610,9 +608,8 @@ fn margin_box_background_preload_takes_the_cascaded_winner() {
     let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     let requests: Vec<String> = provider
         .requests
         .lock()
@@ -647,7 +644,7 @@ fn marker_display_does_not_suppress_or_duplicate_image_requests() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap() else {
@@ -688,7 +685,7 @@ fn render_preloads_only_effective_marker_images() {
             property_observer: None,
             preload_background_images: true,
             resume: None,
-            font_sources: None,
+            shared_fetches: None,
         },
     )
     .unwrap() else {
@@ -722,7 +719,6 @@ fn relative_inside_and_outside_marker_images_are_fetched_once_before_layout() {
         Some(&base),
         &warnings,
         &mut Default::default(),
-        &mut 0,
         None,
     );
     uncascaded
@@ -775,7 +771,6 @@ fn viewbox_only_svg_inside_marker_uses_one_em_default_size() {
         None,
         &Arc::new(Mutex::new(Vec::new())),
         &mut Default::default(),
-        &mut 0,
         None,
     );
     uncascaded
@@ -813,10 +808,9 @@ fn preloads_an_absolute_svg_background_once_and_rasterizes_on_demand() {
     let uncascaded = crate::parse(&html[..], &options).expect("HTML parses");
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = std::collections::HashSet::new();
-    let mut attempts = 0;
+    let mut preloads = crate::resources::ImagePreloads::default();
 
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
 
     let url = Url::parse("https://images.test/two-color.svg").unwrap();
     let intrinsic = resources
@@ -895,10 +889,9 @@ fn data_svg_background_is_available_from_the_combined_source_without_network() {
     let uncascaded = crate::parse(html.as_bytes(), &options).expect("HTML parses");
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = std::collections::HashSet::new();
-    let mut attempts = 0;
+    let mut preloads = crate::resources::ImagePreloads::default();
 
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     let url = Url::parse(data_url).expect("data URL parses");
     let image = source
         .get_decoded_at_size(
@@ -1839,22 +1832,14 @@ fn svg_raster_timeout_returns_none_without_caching_raster() {
     let html = br#"<!doctype html><style>div { background-image: url("https://images.test/raster-timeout.svg"); }</style><body><div></div></body>"#;
     let uncascaded = crate::parse(&html[..], &options).expect("HTML parses");
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
-    let mut seen = std::collections::HashSet::new();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     assert!(resources.cached_background_image(&url).is_none());
     let direct_provider = SvgNetworkProvider::default();
     let direct = RenderResources::new().network_provider(&direct_provider);
     let direct_warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut direct_seen = std::collections::HashSet::new();
-    let mut direct_attempts = 0;
-    direct.preload_background_images(
-        &cascade,
-        &direct_warnings,
-        &mut direct_seen,
-        &mut direct_attempts,
-        None,
-    );
+    let mut direct_preloads = crate::resources::ImagePreloads::default();
+    direct.preload_background_images(&cascade, &direct_warnings, &mut direct_preloads, None);
     let raster = direct.get_decoded_at_size(
         &url,
         ImageRasterSize {
@@ -1894,13 +1879,11 @@ fn preload_abort_breaks_without_provider_calls() {
     let controller = AbortController::new();
     controller.abort();
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = std::collections::HashSet::new();
-    let mut attempts = 0;
+    let mut preloads = crate::resources::ImagePreloads::default();
     resources.preload_background_images(
         &cascade,
         &warnings,
-        &mut seen,
-        &mut attempts,
+        &mut preloads,
         Some(&controller.signal),
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -2315,9 +2298,8 @@ fn border_images_of_elements_and_pseudo_elements_are_preloaded() {
     let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     assert_eq!(
         *provider.requests.lock().unwrap(),
         ["element.svg", "before.svg"].map(|name| (
@@ -2346,9 +2328,8 @@ fn images_of_pseudo_elements_without_a_box_are_not_preloaded() {
     let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
-    resources.preload_background_images(&cascade, &warnings, &mut seen, &mut attempts, None);
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
     let mut requested: Vec<_> = provider
         .requests
         .lock()
@@ -2358,7 +2339,7 @@ fn images_of_pseudo_elements_without_a_box_are_not_preloaded() {
         .collect();
     requested.sort();
     assert_eq!(requested, ["/empty.svg", "/item.svg"]);
-    assert_eq!(attempts, 2);
+    assert_eq!(preloads.attempts(), 2);
 }
 
 #[test]
@@ -2549,8 +2530,7 @@ fn background_urls_denied_by_policy_warn_without_fetching() {
         .network_provider(&provider)
         .network_policy(&policy);
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = std::collections::HashSet::new();
-    let mut attempts = 0;
+    let mut preloads = crate::resources::ImagePreloads::default();
     resources.preload_background_urls(
         [
             "relative.png",
@@ -2560,8 +2540,7 @@ fn background_urls_denied_by_policy_warn_without_fetching() {
         ],
         None,
         &warnings,
-        &mut seen,
-        &mut attempts,
+        &mut preloads,
         None,
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -2815,7 +2794,7 @@ fn font_loaders_sharing_sources_fetch_once_and_each_warn_once() {
     }
 
     let failing = CountingFailures::default();
-    let sources = crate::resources::FontSources::default();
+    let sources = crate::resources::SharedFetches::default();
     let url = "https://fonts.test/d.woff2";
     for _ in 0..3 {
         let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
@@ -3147,14 +3126,11 @@ fn empty_and_fragment_marker_urls_request_nothing() {
     let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
     let base = Url::parse("https://images.test/page.html").unwrap();
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let mut seen = Default::default();
-    let mut attempts = 0;
     resources.preload_list_marker_images(
         &cascade,
         Some(&base),
         &warnings,
-        &mut seen,
-        &mut attempts,
+        &mut Default::default(),
         None,
     );
     assert_eq!(
@@ -3164,4 +3140,40 @@ fn empty_and_fragment_marker_urls_request_nothing() {
             ResourceKind::Image
         )]
     );
+}
+
+#[test]
+fn only_failures_that_repeat_are_kept_for_later_layouts() {
+    let url = Url::parse("https://page.example/a.png").unwrap();
+    let warning = |kind| RenderWarning::new(kind, String::new());
+    let policy = |violation_type| {
+        warning(WarningKind::PolicyWarning {
+            violation: PolicyViolation::new(
+                ResourceKind::Image,
+                url.clone(),
+                violation_type,
+                String::new(),
+            ),
+        })
+    };
+    let fetch_failed = warning(WarningKind::NetworkFallback {
+        url: redacted_url(&url),
+    });
+    let undecodable = warning(WarningKind::ResourceFallback {
+        kind: ResourceKind::Image,
+        url: Some(redacted_url(&url)),
+    });
+    assert!(lasting_failure(std::slice::from_ref(&fetch_failed)));
+    assert!(lasting_failure(&[undecodable]));
+    assert!(lasting_failure(&[policy(ViolationType::HostNotAllowed)]));
+    assert!(!lasting_failure(&[]));
+    assert!(!lasting_failure(&[policy(ViolationType::Timeout)]));
+    assert!(!lasting_failure(&[
+        fetch_failed,
+        policy(ViolationType::DecodedTooLarge {
+            limit: 1,
+            actual: 2,
+        }),
+    ]));
+    assert!(!lasting_failure(&[warning(request_limit_kind())]));
 }
