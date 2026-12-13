@@ -161,7 +161,8 @@ fn a_row_after_a_header_or_caption_is_a_row() {
 /// follow; the edges of a block around the table and a float holding it end
 /// below it too. A box out of the flow of the group takes no place among its
 /// rows, and the row of a footer group of generated content alone is the
-/// footer.
+/// footer. The table's own `::after` row below that of its last row group is
+/// the one that moves on with the edges.
 #[test]
 fn a_row_after_the_rows_keeps_its_ties() {
     for (body, expected) in [
@@ -228,6 +229,14 @@ fn a_row_after_the_rows_keeps_its_ties() {
         (
             r#"<div style="height:0px">Y</div><table class=m style="break-after:avoid;orphans:1;widows:1"><tr><td>R</table><div>Z</div>"#,
             "(0,R,5) (0,Y,5) (1,Q,5) (1,Q,35) (1,Z,65)",
+        ),
+        (
+            r#"<div style="height:10px">Y</div><div style="padding-bottom:10px;border-bottom:5px solid"><table class=q><tbody class=q><tr><td>R</tbody></table></div><div>Z</div>"#,
+            "(0,Q,45) (0,R,15) (0,Y,5) (1,Q,5) (1,Z,50)",
+        ),
+        (
+            r#"<div style="height:0px">Y</div><div style="padding-bottom:20px"><table class=q><tbody class=q><tr><td>R</tbody></table></div><div>Z</div>"#,
+            "(0,Q,35) (0,R,5) (0,Y,5) (1,Q,5) (1,Z,55)",
         ),
     ] {
         assert_eq!(glyph_tops(body), expected, "{body}");

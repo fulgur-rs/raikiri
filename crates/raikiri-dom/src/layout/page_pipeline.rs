@@ -17200,7 +17200,11 @@ fn container_item_tail(
                 let at = rows
                     .iter()
                     .position(|&(row, _)| {
-                        document.stacks_with_generated_rows(row) && current_abs_y(document, row) > y
+                        // The generated rows placed before count too: those of
+                        // the table and of its row groups interleave.
+                        (document.stacks_with_generated_rows(row)
+                            || document.nodes.is_anonymous_cell(row))
+                            && current_abs_y(document, row) > y
                     })
                     .unwrap_or(rows.len());
                 rows.insert(at, (cell, group));
