@@ -2665,7 +2665,11 @@ fn svg_use_expansion_is_recursive<'a, 'input: 'a>(
 ) -> Result<bool, SvgError> {
     for link_child in link.descendants().skip(1) {
         budget.charge_work(1)?;
-        if is_initial_svg_use(link_child)
+        // usvg's own recursion test looks only at `use` elements in the SVG
+        // namespace, though it expands a `use` in no namespace as well. A
+        // nested `use` in no namespace therefore never stops usvg from
+        // expanding `link`, and must not stop this walk from charging it.
+        if link_child.has_tag_name((SVG_NAMESPACE, "use"))
             && resolve_svg_use_reference(link_child, id_map)
                 .is_some_and(|nested_link| nested_link == use_node || nested_link == link)
         {
