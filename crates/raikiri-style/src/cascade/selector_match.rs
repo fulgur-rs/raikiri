@@ -2359,11 +2359,10 @@ fn match_from_element<'s, D: StyleDom>(
 /// The `selectors` crate searches for a case-insensitive substring by
 /// comparing the whole selector value at every position of the attribute
 /// whose byte matches its first, so `[a*="…" i]` costs the product of the two
-/// lengths, which one unit of selector work does not cover. Here both sides
-/// are folded to ASCII lowercase, the same folding its comparison applies, and
-/// searched with `str::contains`, which takes time linear in their lengths.
-/// Every other operator compares at most one slice per position or per
-/// whitespace-separated part and stays with the crate.
+/// lengths, which one unit of selector work does not cover. That search is
+/// done here by [`contains_ignore_ascii_case`] instead, in time linear in
+/// both lengths. Every other operator compares at most one slice per position
+/// or per whitespace-separated part and stays with the crate.
 fn attribute_value_matches(
     operator: AttrSelectorOperator,
     attribute: &str,
@@ -2372,13 +2371,57 @@ fn attribute_value_matches(
 ) -> bool {
     match (operator, case) {
         (AttrSelectorOperator::Substring, CaseSensitivity::AsciiCaseInsensitive) => {
-            !value.is_empty()
-                && attribute
-                    .to_ascii_lowercase()
-                    .contains(&value.to_ascii_lowercase())
+            !value.is_empty() && contains_ignore_ascii_case(attribute.as_bytes(), value.as_bytes())
         }
         _ => operator.eval_str(attribute, value, case),
     }
+}
+
+/// Longest needle searched by comparing it at every position: that costs at
+/// most this many byte comparisons per byte of the haystack.
+const SHORT_NEEDLE: usize = 32;
+
+/// Whether `haystack` holds `needle`, with ASCII letters compared without
+/// regard to case, the folding `eq_ignore_ascii_case` applies. A short needle
+/// is compared at every position; a longer one is searched with the
+/// Knuth-Morris-Pratt automaton, so the time stays linear in both lengths
+/// and nothing as long as the haystack is allocated.
+fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    if needle.len() <= SHORT_NEEDLE {
+        return haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle));
+    }
+    let fold = |byte: u8| byte.to_ascii_lowercase();
+    // `border[i]`: the length of the longest proper border of the first
+    // `i + 1` bytes of the needle.
+    let mut border = vec![0_usize; needle.len()];
+    let mut length = 0;
+    for i in 1..needle.len() {
+        while length > 0 && fold(needle[i]) != fold(needle[length]) {
+            length = border[length - 1];
+        }
+        if fold(needle[i]) == fold(needle[length]) {
+            length += 1;
+        }
+        border[i] = length;
+    }
+    let mut matched = 0;
+    for &byte in haystack {
+        while matched > 0 && fold(byte) != fold(needle[matched]) {
+            matched = border[matched - 1];
+        }
+        if fold(byte) == fold(needle[matched]) {
+            matched += 1;
+            if matched == needle.len() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resolve `Component::AttributeInNoNamespace`'s `ParsedCaseSensitivity`
