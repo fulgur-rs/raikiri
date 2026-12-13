@@ -846,9 +846,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font-types"
-version = "0.12.6"
+version = "0.12.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c92d9081c7ab3bd83ef1eecdfad090f3d966e3ce74106779664114cfe1a6274"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
 ]
@@ -1010,14 +1010,15 @@ dependencies = [
 
 [[package]]
 name = "harfrust"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86aa776d6d32b072119e1f1650f4db843ff4382a4aaa6a2c9c4e35703cd377cb"
+checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
 dependencies = [
  "bitflags",
  "bytemuck",
- "read-fonts 0.45.0",
+ "read-fonts 0.46.0",
  "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -1840,7 +1841,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "raikiri-dom"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -1863,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-js"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -1926,11 +1927,11 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-geometry"
-version = "0.0.7"
+version = "0.0.8"
 
 [[package]]
 name = "raikiri-layout-style"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "raikiri-layout-geometry",
  "raikiri-style",
@@ -1939,19 +1940,20 @@ dependencies = [
 
 [[package]]
 name = "raikiri-style"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "cssparser",
  "precomputed-hash",
  "rustc-hash",
  "selectors",
  "smol_str",
+ "svgtypes",
  "triomphe",
 ]
 
 [[package]]
 name = "raikiri-traits"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "bytes",
  "libc",
@@ -2020,6 +2022,20 @@ dependencies = [
  "bytemuck",
  "font-types",
  "once_cell",
+ "yoke",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "font-types",
+ "once_cell",
+ "smallvec",
  "yoke",
 ]
 
@@ -2217,9 +2233,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.38"
+version = "0.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0da71e49256890b608b6dbea90aa5be5e77c55c8faf37f683b96f0d1c28ef336"
+checksum = "d3783c1105bb2feb286ce752e1df6c880ac2ef95cae367c50ba12fdbeb873ad5"
 dependencies = [
  "foldhash",
  "fontique",
@@ -2343,6 +2359,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "svgtypes"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "695b5790b3131dafa99b3bbfd25a216edb3d216dad9ca208d4657bfb8f2abc3d"
+dependencies = [
+ "kurbo",
+ "siphasher",
 ]
 
 [[package]]
