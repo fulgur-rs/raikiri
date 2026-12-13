@@ -1150,7 +1150,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
         panic!("aborted");
     };
     let pages = laid_out.page_count();
-    let (rebuilt, running) = page_count_margin_boxes(&laid_out, pages, None)
+    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None)
         .expect("layout")
         .expect("not aborted");
     assert_eq!(rebuilt.len(), pages as usize);
@@ -1162,6 +1162,38 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
             .expect("layout")
             .is_none()
     );
+}
+
+#[test]
+fn rebuilt_running_layouts_are_shared_across_pages_and_boxes() {
+    let html = format!(
+        "<style>h1 {{ position: running(title) }} \
+         @page {{ margin: 40px; @top-left {{ content: element(title) }} \
+           @top-right {{ content: element(title) }} \
+           @bottom-center {{ content: counter(pages) }} }}</style><h1>Title</h1>{}",
+        paragraphs(60)
+    );
+    let resources = RenderResources::new();
+    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let LayoutStatus::Completed(laid_out) = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout") else {
+        panic!("aborted");
+    };
+    let pages = laid_out.page_count();
+    assert!(pages > 1);
+    // The two boxes have one width, so every box of every page shares one
+    // layout.
+    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None)
+        .expect("layout")
+        .expect("not aborted");
+    assert_eq!(running.len(), 2 * pages as usize);
+    assert_eq!(layouts.len(), 1);
+    assert!(running.iter().all(|element| element.layout == 0));
 }
 
 #[test]
@@ -1184,9 +1216,12 @@ fn rebuilt_margin_boxes_come_with_their_running_elements() {
             .expect("rebuilt page");
         let margin_box = &boxes[element.margin_box];
         let running = margin_box.running.as_ref().expect("running box");
-        assert_eq!(element.layout.width(), running.content_box.width);
-        assert!(element.layout.height() > 0.0);
+        let layout = &summary.page_count_running_layouts[element.layout];
+        assert_eq!(layout.width(), running.content_box.width);
+        assert!(layout.height() > 0.0);
     }
+    // Every page shows the title at one width, so the pages share one layout.
+    assert_eq!(summary.page_count_running_layouts.len(), 1);
     assert!(pages.len() > early);
 }
 
