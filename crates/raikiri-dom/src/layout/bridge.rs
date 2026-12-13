@@ -1262,8 +1262,10 @@ pub(super) fn width_sized_by_content_keyword(doc: &Document, idx: usize) -> bool
 /// the element that contains it lays its boxes out by the flex or grid
 /// algorithm.
 fn is_flex_or_grid_item(doc: &Document, cascade: &CascadeResult, idx: usize) -> bool {
-    layout_container(doc, cascade, idx)
-        .is_some_and(|id| cascade.computed[id].display.is_flex_or_grid_container())
+    layout_container(doc, cascade, idx).is_some_and(|id| {
+        cascade.computed[id].display.is_flex_or_grid_container()
+            && !crate::layout::page::in_details_content(doc, id, idx)
+    })
 }
 
 /// The element whose box contains the box of element `idx`: its nearest

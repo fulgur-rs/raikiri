@@ -570,10 +570,45 @@ impl LayoutSession<'_> {
             }
         }
         let sanitized = sanitize_taffy_layout(&layout, &mut self.context.layout_warnings);
+        let moved_from = self.nodes[idx].layout.location;
         self.nodes[idx].layout = sanitized;
+        if self.is_details_content(idx) {
+            self.shift_details_content_boxes(
+                idx,
+                sanitized.location.x - moved_from.x,
+                sanitized.location.y - moved_from.y,
+            );
+        }
         // The rows an anonymous table wraps are DOM children of its parent,
         // so they move with the table.
         self.offset_anonymous_table_parts(idx);
+    }
+
+    /// Move the in-flow boxes that the block `key` around the contents of a
+    /// flex or grid `details` lays out by `(dx, dy)`. They are stored
+    /// against the `details`, their source parent, so they follow the block
+    /// wherever it is placed, as the boxes of an anonymous table cell do;
+    /// the containing block places the out-of-flow ones.
+    fn shift_details_content_boxes(&mut self, key: usize, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        // The block is always the root of the paragraph it lays out.
+        let boxes: Vec<usize> = self.nodes[key]
+            .ifc
+            .iter()
+            .flat_map(|root| root.boxes.iter())
+            .filter(|b| b.kind != crate::layout::ifc::boxes::IfcBoxKind::OutOfFlow)
+            .map(|b| b.node)
+            .collect();
+        for node in boxes {
+            let mut layout = self.nodes[node].layout;
+            layout.location.x += dx;
+            layout.location.y += dy;
+            self.store_layout(node, &layout);
+            // The rows an anonymous table wraps follow it.
+            self.offset_anonymous_table_parts(node);
+        }
     }
 
     /// Store a table's grid rectangle, clamped to finite values like

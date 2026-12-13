@@ -928,10 +928,15 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
                 }
             }
         }
-        // `order` applies to flex and grid items only.
-        let should_sort = children.iter().any(|&child| {
-            doc.nodes[child].layout_position() != Position::Absolute && doc.nodes[child].order != 0
-        });
+        // `order` applies to flex and grid items only. Those of a `details`
+        // are its summary and the block around the rest of its contents,
+        // which keeps that rest in source order (see
+        // `refresh_details_items`).
+        let should_sort = !is_html_details(&doc.nodes[parent_idx])
+            && children.iter().any(|&child| {
+                doc.nodes[child].layout_position() != Position::Absolute
+                    && doc.nodes[child].order != 0
+            });
         let new_projection = if should_sort {
             let mut ordered_items: Vec<usize> = children
                 .iter()
@@ -966,6 +971,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
         }
     }
 
+    projection_changed |= refresh_details_items(doc);
     if projection_changed {
         // Reordering changes Taffy's child traversal. Clear every cache before
         // layout starts: a root/ancestor cache hit would otherwise skip the
@@ -995,6 +1001,49 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
     }
 }
 
+/// Lay the items of each flex or grid `details` out as its summary and the
+/// block around the rest of its contents (see
+/// `layout::table::anonymous::details_contents`), in `order`. Returns whether
+/// any of them changed.
+///
+/// Only layout takes these items: pagination and the other walks over the
+/// children keep the source boxes, which the block lays out.
+fn refresh_details_items(doc: &mut Document) -> bool {
+    let mut items = std::collections::HashMap::new();
+    for (&details, &content) in doc.table_objects.details_contents() {
+        let mut pending: Vec<usize> = first_summary(doc, details).into_iter().collect();
+        let mut children = Vec::new();
+        while let Some(child) = pending.pop() {
+            let node = &doc.nodes[child];
+            if node.kind() == NodeKind::Element
+                && node.display() == DisplayValue::Contents
+                && !node.is_ifc_root()
+            {
+                pending.extend(node.children.iter().rev().copied());
+            } else {
+                children.push(child);
+            }
+        }
+        children.push(content);
+        // `sort_by_key` is stable, so equal `order` values retain box order;
+        // `order` places no out-of-flow box, which has no item to sort.
+        let mut in_flow: Vec<usize> = children
+            .iter()
+            .copied()
+            .filter(|&child| doc.nodes[child].layout_position() != Position::Absolute)
+            .collect();
+        in_flow.sort_by_key(|&child| doc.nodes[child].order);
+        let mut in_flow = in_flow.into_iter();
+        for child in &mut children {
+            if doc.nodes[*child].layout_position() != Position::Absolute {
+                *child = in_flow.next().expect("every in-flow item has one entry");
+            }
+        }
+        items.insert(details, children);
+    }
+    doc.table_objects.set_details_items(items)
+}
+
 /// The children of `parent` in box order: its DOM children, but for the
 /// first summary of a `details`, which comes first (see
 /// [`summary_out_of_place`]).
@@ -1014,6 +1063,47 @@ pub(crate) fn details_child_order<'doc>(
     }
 }
 
+fn is_html(node: &crate::Node, tag: &str) -> bool {
+    node.kind() == NodeKind::Element
+        && matches!(
+            node.namespace_uri(),
+            None | Some("http://www.w3.org/1999/xhtml")
+        )
+        && node
+            .tag_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(tag))
+}
+
+/// Whether `node` is an HTML `details` element.
+pub(crate) fn is_html_details(node: &crate::Node) -> bool {
+    is_html(node, "details")
+}
+
+/// The first `summary` child of `details`, which the element renders in its
+/// summary slot (HTML Living Standard §15.5.4).
+pub(crate) fn first_summary(doc: &Document, details: usize) -> Option<usize> {
+    doc.nodes[details]
+        .children
+        .iter()
+        .copied()
+        .find(|&child| is_html(&doc.nodes[child], "summary"))
+}
+
+/// Whether the box `idx`, whose box parent is the flex or grid container
+/// `container`, is laid out by the block around the contents of a `details`
+/// rather than as an item of `container`: `container` is a `details` and
+/// `idx` is no part of its first summary (see
+/// `layout::table::anonymous::details_contents`).
+pub(crate) fn in_details_content(doc: &Document, container: usize, idx: usize) -> bool {
+    if !is_html_details(&doc.nodes[container]) {
+        return false;
+    }
+    let summary = first_summary(doc, container);
+    doc.inclusive_ancestors(idx)
+        .find(|&id| doc.parent_of(id) == Some(container))
+        .is_some_and(|child| Some(child) != summary)
+}
+
 /// The first `summary` child of the HTML `details` element `parent`, when
 /// another child that generates a box comes before it.
 ///
@@ -1026,16 +1116,6 @@ pub(crate) fn summary_out_of_place(
     cascade: &CascadeResult,
     parent: usize,
 ) -> Option<usize> {
-    fn is_html(node: &crate::Node, tag: &str) -> bool {
-        node.kind() == NodeKind::Element
-            && matches!(
-                node.namespace_uri(),
-                None | Some("http://www.w3.org/1999/xhtml")
-            )
-            && node
-                .tag_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case(tag))
-    }
     let node = &doc.nodes[parent];
     if !is_html(node, "details") {
         return None;
@@ -1115,6 +1195,11 @@ fn flex_pagination_child_order(
         } else {
             children.push(child);
         }
+    }
+    // The contents of a `details` past its summary are laid out in a block
+    // of their own, in source order (see `refresh_details_items`).
+    if is_html_details(&document.nodes[parent_id]) {
+        return children;
     }
     let is_in_flow = |child_id: usize| {
         let child = &document.nodes[child_id];

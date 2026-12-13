@@ -64,9 +64,16 @@ fn generates_own_box_in(doc: &Document, boxes: BoxTree<'_>, idx: usize) -> bool 
         {
             true
         }
-        DisplayValue::Inline => boxes
-            .parent(idx, BoxParentScope::LayoutRoot)
-            .is_some_and(|parent| boxes.identity(parent).display().is_flex_or_grid_container()),
+        // The contents of a flex or grid `details` other than its summary
+        // sit in a block, where they are no items.
+        DisplayValue::Inline => {
+            boxes
+                .parent(idx, BoxParentScope::LayoutRoot)
+                .is_some_and(|parent| {
+                    boxes.identity(parent).display().is_flex_or_grid_container()
+                        && !crate::layout::page::in_details_content(doc, parent, idx)
+                })
+        }
         _ => true,
     }
 }
@@ -767,6 +774,11 @@ fn collect_text_candidates(
             continue;
         }
         for TextRun { root, members } in anonymous_text_runs(doc, container) {
+            // The text of a `details` outside its summary is in the lines of
+            // the block around its contents.
+            if crate::layout::page::in_details_content(doc, container, root) {
+                continue;
+            }
             match project_ifc_text_run_builder(
                 doc,
                 cascade,

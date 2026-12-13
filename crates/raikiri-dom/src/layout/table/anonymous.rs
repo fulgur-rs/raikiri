@@ -45,6 +45,10 @@ pub(crate) struct AnonymousCell {
     /// item of the `::before` or `::after` of `owner`, a flex or grid
     /// container (see [`generated_items`]).
     pub(crate) item: Option<PseudoElem>,
+    /// Whether the box is no table cell but the block that holds the
+    /// contents of `owner`, a flex or grid `details`, apart from its summary
+    /// (see [`details_contents`]).
+    pub(crate) details_content: bool,
 }
 
 /// An anonymous table around a run of rows and row groups whose parent is
@@ -87,6 +91,12 @@ pub(crate) struct TableObjects {
     /// The layout keys of the flex or grid items of the `::before` and
     /// `::after` of each flex or grid container that has them.
     generated_items: HashMap<usize, [Option<usize>; 2]>,
+    /// The layout key of the block that holds the contents of each flex or
+    /// grid `details` apart from its summary (see [`details_contents`]).
+    details_contents: HashMap<usize, usize>,
+    /// The flex or grid items of each `details` in `details_contents`:
+    /// its summary and the block around the rest, in `order`.
+    details_items: HashMap<usize, Vec<usize>>,
     /// The layout keys of the atomic inline boxes of the `::before` and
     /// `::after` of each element that has them (see [`generated_atomics`]).
     generated_atomics: HashMap<usize, [Option<usize>; 2]>,
@@ -106,6 +116,26 @@ pub(crate) struct TableObjects {
 }
 
 impl TableObjects {
+    /// The block around the contents of each flex or grid `details`, by
+    /// the `details` (see [`details_contents`]).
+    pub(crate) fn details_contents(&self) -> &HashMap<usize, usize> {
+        &self.details_contents
+    }
+
+    /// Replace the flex or grid items of the `details` in
+    /// [`Self::details_contents`]; returns whether they changed.
+    pub(crate) fn set_details_items(&mut self, items: HashMap<usize, Vec<usize>>) -> bool {
+        let changed = self.details_items != items;
+        self.details_items = items;
+        changed
+    }
+
+    /// The flex or grid items of `details`, when it lays its contents out
+    /// in a block of their own (see [`details_contents`]).
+    pub(crate) fn details_items(&self, details: usize) -> Option<&[usize]> {
+        self.details_items.get(&details).map(Vec::as_slice)
+    }
+
     /// Whether a table lays out the children of `owner` as its rows or
     /// cells: `owner` is a table or one of its row groups or rows.
     pub(crate) fn lays_out_children(&self, owner: usize) -> bool {
@@ -274,6 +304,7 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
                 owner,
                 content: vec![content],
                 item: Some(pseudo),
+                details_content: false,
             });
             objects.cell_nodes.push(item);
             keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
@@ -281,6 +312,62 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
         if keys != [None, None] {
             objects.generated_items.insert(owner, keys);
         }
+    }
+}
+
+/// Give each HTML `details` that is a flex or grid container a layout-only
+/// block box around its contents other than its first summary.
+///
+/// HTML Living Standard §15.5.4: a `details` renders its first `summary` in
+/// a slot of its own and the rest of its contents in a second slot, a block
+/// (`::details-content`). The items of a flex or grid `details` are then the
+/// summary, its own `::before` and `::after`, and that block, which lays the
+/// rest of the contents out as any block container does.
+fn details_contents(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    let mut hidden = None;
+    for owner in 0..doc.nodes.len() {
+        let node = &doc.nodes[owner];
+        if !node.is_in_document()
+            || !crate::layout::page::is_html_details(node)
+            || !node.display().is_flex_or_grid_container()
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
+        {
+            continue;
+        }
+        let summary = crate::layout::page::first_summary(doc, owner);
+        let in_summary = |content: &Content| {
+            summary.is_some_and(|summary| {
+                let id = content.node();
+                id == summary || doc.ancestors(id).any(|ancestor| ancestor == summary)
+            })
+        };
+        let (summary_contents, content): (Vec<Content>, Vec<Content>) =
+            children(doc, cascade, owner, objects)
+                .into_iter()
+                .filter(|&content| content.generated_pseudo(owner).is_none())
+                .partition(in_summary);
+        // The summary paints before the block unless its `order` puts it
+        // after (CSS Display 3 §3).
+        let summary_after = summary.is_some_and(|summary| doc.nodes[summary].order > 0);
+        let all = if summary_after {
+            content.iter().chain(&summary_contents).copied().collect()
+        } else {
+            summary_contents.iter().chain(&content).copied().collect()
+        };
+        let key = anonymous_cell(doc, cascade, objects, owner, content);
+        let index = objects.cells.len() - 1;
+        objects.cells[index].details_content = true;
+        let cell = &mut objects.cell_nodes[index];
+        // The block is no element of its owner's type.
+        cell.data = Node::new_element("div".into(), None).data;
+        cell.set_display(DisplayValue::Block);
+        cell.hides_empty_table_cell = false;
+        // The contents keep their `order` to themselves: the block is an
+        // item with the initial `order`.
+        cell.order = 0;
+        objects.content_by_owner.insert(owner, all);
+        objects.details_contents.insert(owner, key);
     }
 }
 
@@ -350,6 +437,7 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
                 owner,
                 content: vec![content],
                 item: Some(pseudo),
+                details_content: false,
             });
             objects.cell_nodes.push(item);
             keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
@@ -480,6 +568,7 @@ fn anonymous_cell(
         owner,
         content,
         item: None,
+        details_content: false,
     });
     objects.cell_nodes.push(node);
     key
@@ -927,6 +1016,9 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     for &id in &doc.table_objects.materialized_parts {
         doc.nodes[id].layout = BoxLayout::new();
     }
+    // The items of the previous pass tell layout whether they changed (see
+    // `layout::page::refresh_order_modified_children`).
+    let details_items = std::mem::take(&mut doc.table_objects.details_items);
     // An unsuccessful rebuild must not expose cells from the previous pass.
     doc.table_objects = TableObjects::default();
     doc.set_anonymous_cells(Vec::new());
@@ -939,6 +1031,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     doc.set_anonymous_tables(table_nodes);
     let mut objects = TableObjects {
         paragraph_owner: vec![None; doc.nodes.len()],
+        details_items,
         ..TableObjects::default()
     };
     for (index, table) in tables.iter().enumerate() {
@@ -971,6 +1064,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     }
     generated_items(doc, cascade, &mut objects);
     generated_atomics(doc, cascade, &mut objects);
+    details_contents(doc, cascade, &mut objects);
     objects.tables = tables;
     doc.set_anonymous_cells(std::mem::take(&mut objects.cell_nodes));
     doc.table_objects = objects;
@@ -987,7 +1081,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     for index in 0..doc.table_objects.cells.len() {
         let key = doc.nodes.anonymous_cell_key(index);
         let cell = &doc.table_objects.cells[index];
-        let (owner, item) = (cell.owner, cell.item);
+        let (owner, item, details_content) = (cell.owner, cell.item, cell.details_content);
         let facts = crate::layout::box_style_data::recipes::TableFacts::from_owner(
             doc, cascade, key, owner,
         );
@@ -998,6 +1092,9 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
                 &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)],
                 &cascade.computed[owner],
             ),
+            None if details_content => {
+                crate::layout::box_style_data::recipes::details_content(facts)
+            }
             None => crate::layout::box_style_data::recipes::anonymous_cell(facts),
         };
         doc.box_style_data
@@ -1107,6 +1204,22 @@ impl Document {
                     && !self.nodes[key].is_hidden_by_text_overflow()
             })
             .map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The layout key of the block around the contents of `details` other
+    /// than its summary, when `details` is a flex or grid container (see
+    /// [`details_contents`]).
+    pub(crate) fn details_content(&self, details: usize) -> Option<usize> {
+        self.table_objects.details_contents.get(&details).copied()
+    }
+
+    /// Whether the layout key `key` is the block around the contents of a
+    /// flex or grid `details` (see [`details_contents`]).
+    pub(crate) fn is_details_content(&self, key: usize) -> bool {
+        matches!(
+            self.nodes.box_key(key),
+            Some(BoxKey::AnonymousCell(index)) if self.table_objects.cells[index].details_content
+        )
     }
 
     /// Whether `owner` has the layout-only box of a `::before` or an `::after`
@@ -1264,6 +1377,11 @@ impl Document {
                 .into_iter()
                 .flatten(),
         );
+        // The `::before` and `::after` of a flex or grid `details` are items
+        // beside the block around its contents.
+        if self.details_content(owner).is_some() {
+            out = self.with_generated_items(owner, out);
+        }
         Some(out)
     }
 

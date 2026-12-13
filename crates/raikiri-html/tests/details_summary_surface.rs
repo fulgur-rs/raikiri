@@ -2,8 +2,8 @@
 //! hides the rest of its contents while it is closed.
 
 use raikiri_html::{
-    DocumentLayout, FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
-    parse_html_with_resources,
+    DocumentLayout, FontCollectionBuilder, FragmentKind, LayoutOptions, LayoutStatus, PaintEvent,
+    RenderResources, layout, parse_html_with_resources,
 };
 use raikiri_traits::{LayoutConfig, PageDefaults};
 
@@ -352,13 +352,14 @@ fn the_first_summary_leads_a_flex_details_and_a_paginated_one() {
     let xy = origin_of(&runs, "XY");
     assert_eq!(ef.1, 13.0);
     assert_eq!(xy, (ef.0 + 20.0, 13.0), "{runs:?}");
-    // `order` sorts the items after the summary has moved to the front.
+    // The other children are laid out in one block after the summary, where
+    // `order` moves none of them.
     let runs = runs_of(
         "<details open style='display:flex'><div style='order:1'>XY</div><b>IJ</b><summary>EF</summary></details>",
     );
     let ef = origin_of(&runs, "EF");
-    assert_eq!(origin_of(&runs, "IJ"), (ef.0 + 20.0, 13.0), "{runs:?}");
-    assert_eq!(origin_of(&runs, "XY"), (ef.0 + 40.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "XY"), (ef.0 + 20.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "IJ"), (ef.0 + 20.0, 33.0), "{runs:?}");
     // Content after the summary moves to the next page as its own box.
     let document = lay_out(
         "<details open><div style='height:290px'></div><div>XY</div><summary>EF</summary></details>",
@@ -430,4 +431,160 @@ fn a_summary_or_details_without_a_box_still_puts_the_summary_first() {
     let s = origin_of(&runs, "S");
     assert_eq!(origin_of(&runs, "X"), (s.0 + 10.0, 13.0), "{runs:?}");
     assert_eq!(origin_of(&runs, "Z"), (s.0 + 20.0, 13.0), "{runs:?}");
+}
+
+/// The runs of `body` with the summary marker hidden, so that each origin is
+/// Chromium's.
+fn unmarked_runs(body: &str) -> Vec<(String, (f32, f32))> {
+    runs(body, "summary{list-style:none}")
+}
+
+#[test]
+fn a_flex_or_grid_details_has_its_summary_and_one_block_for_the_rest() {
+    // The blocks after the summary stack in one item beside it.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><div>AB</div><div>CD</div><summary>S</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "S"), (0.0, 13.0));
+    assert_eq!(origin_of(&runs, "AB"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "CD"), (10.0, 33.0), "{runs:?}");
+    // Text on both sides of the summary forms one line of that block.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'>EF<summary>S</summary>GH<span>IJ</span></details>",
+    );
+    assert_eq!(origin_of(&runs, "EF"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "GH"), (30.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "IJ"), (50.0, 13.0), "{runs:?}");
+    // In a grid the block fills the cell after the summary's.
+    let runs = unmarked_runs(
+        "<details open style='display:grid;grid-template-columns:30px 50px'><div>AB</div><summary>S</summary><div>CD</div></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (30.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "CD"), (30.0, 33.0), "{runs:?}");
+    // A column flex details stacks the summary above the block.
+    let runs = unmarked_runs(
+        "<details open style='display:flex;flex-direction:column'><div>AB</div><summary>S</summary><div>CD</div></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (0.0, 33.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "CD"), (0.0, 53.0), "{runs:?}");
+    // The lines of the block wrap at its own width.
+    let runs = unmarked_runs(
+        "<details open style='display:flex;width:100px'><summary>S</summary>AAAA BBBB CCCC <span>DD</span></details>",
+    );
+    assert_eq!(origin_of(&runs, "DD"), (60.0, 33.0), "{runs:?}");
+}
+
+#[test]
+fn the_block_around_the_rest_of_a_details_is_an_item_of_its_own() {
+    // The summary's `order` moves it after the block.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><div>XY</div><summary style='order:1'>EF</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "XY"), (0.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "EF"), (20.0, 13.0), "{runs:?}");
+    // A closed details still has the block, empty, and a gap before it.
+    let document = lay_out(
+        "<details style='display:inline-flex;gap:10px'><summary>EF</summary></details><b>Z</b>",
+        "summary{list-style:none}",
+    );
+    let page = document.page(0).unwrap();
+    let z = page.text_runs().into_iter().find(|run| run.text == "Z");
+    assert_eq!(z.map(|run| run.origin), Some((30.0, 13.0)));
+    // The `::before` item of the details comes before the summary.
+    let runs = self::runs(
+        "<details class=q open style='display:flex'><summary>S</summary><div>AB</div></details>",
+        "summary{list-style:none}.q::before{content:'Q'}",
+    );
+    assert_eq!(origin_of(&runs, "Q"), (0.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "S"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "AB"), (20.0, 13.0), "{runs:?}");
+    // The children of a `display: contents` child sit in the block too.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><div style='display:contents'><div>AB</div><div>CD</div></div><summary>S</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "CD"), (10.0, 33.0), "{runs:?}");
+    // The margins of the blocks collapse between them, not through the item.
+    let runs = unmarked_runs(
+        "<details open style='display:flex;align-items:flex-start'><summary>S</summary><div style='margin:5px'>AB</div><div style='margin:7px'>CD</div></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (15.0, 18.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "CD"), (17.0, 45.0), "{runs:?}");
+    // An absolutely positioned child takes the details as its containing
+    // block.
+    let runs = unmarked_runs(
+        "<details open style='display:flex;position:relative'><div>AB</div><div style='position:absolute;top:50px;left:5px'>P</div><summary>S</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "P"), (5.0, 63.0), "{runs:?}");
+}
+
+#[test]
+fn the_rest_of_a_details_keeps_inline_and_table_boxes_in_its_block() {
+    // An inline child stays inline: `width` does not apply to it.
+    let runs = unmarked_runs(
+        "<details open style='display:flex;width:100px'><summary>S</summary>xx <span style='width:80px'>aaa bbb ccc ddd</span></details>",
+    );
+    assert_eq!(origin_of(&runs, "xx "), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "aaa "), (40.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "ddd"), (10.0, 53.0), "{runs:?}");
+    // A negative margin moves the content out of the block, before the summary.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><div style='margin-left:-20px'>AB</div><summary>S</summary></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (-10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "S"), (0.0, 13.0), "{runs:?}");
+    // The anonymous table around a table row moves with the block.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><summary>SS</summary><div style='display:table-row'><div style='display:table-cell'>A</div></div></details>",
+    );
+    assert_eq!(origin_of(&runs, "A"), (20.0, 13.0), "{runs:?}");
+    // An absolutely positioned inline child is not moved with the block.
+    let runs = unmarked_runs(
+        "<div style='position:relative'><details open style='display:flex'><summary>S</summary>text <span style='position:absolute;left:0;top:0'>P</span></details></div>",
+    );
+    assert_eq!(origin_of(&runs, "text "), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "P"), (0.0, 13.0), "{runs:?}");
+}
+
+/// The boxes of the first page in paint order, as `x,width`.
+fn painted_boxes(body: &str, extra: &str) -> Vec<(f32, f32)> {
+    let document = lay_out(body, extra);
+    let page = document.page(0).unwrap();
+    page.paint_order()
+        .iter()
+        .filter_map(|event| match event {
+            PaintEvent::Box(fragment) if fragment.kind() == FragmentKind::Box => {
+                let rect = fragment.rect();
+                Some((rect.x, rect.width))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_summary_paints_before_the_block_around_the_rest() {
+    // The div comes first in the source but paints over the summary.
+    let boxes = painted_boxes(
+        "<details open style='display:flex'><div style='margin-left:-20px;width:30px;height:20px;background:red'></div><summary style='width:10px;height:20px;background:blue'></summary></details>",
+        "summary{list-style:none}",
+    );
+    assert_eq!(boxes[boxes.len() - 2..], [(0.0, 10.0), (-10.0, 30.0)]);
+    // With a `::before` item before the summary too.
+    let boxes = painted_boxes(
+        "<details open class=q style='display:flex'><summary style='width:10px;height:20px;background:blue'></summary><div style='width:30px;height:20px;margin-left:-15px;background:red'></div></details>",
+        "summary{list-style:none}.q::before{content:'';width:10px;height:20px;margin-right:-5px;display:block;background:green}",
+    );
+    assert_eq!(boxes[boxes.len() - 2..], [(5.0, 10.0), (0.0, 30.0)]);
+}
+
+#[test]
+fn the_block_around_the_rest_follows_a_details_laid_out_again() {
+    // Columns lay the details out again once they have placed it.
+    let runs = unmarked_runs(
+        "<div style='columns:2'><div>XX</div><details open style='display:flex'><summary>S</summary><div>AB</div></details></div>",
+    );
+    assert_eq!(origin_of(&runs, "S"), (105.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "AB"), (115.0, 13.0), "{runs:?}");
 }
