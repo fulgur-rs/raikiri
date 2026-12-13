@@ -5673,3 +5673,7 @@ css/css-multicol/column-height-023.html
 css/css-multicol/column-height-024.html
 css/css-multicol/column-height-030.html
 css/css-multicol/column-wrap-no-constraints-002.html
+# --- box-decoration-break: clone intrinsic sizes (WPT pin, EXACT, Linux, 2026-12-13) ---
+# Pass with Shodo 0.0.47: the min-content and max-content widths of box-decoration-break: clone inline boxes, including spans that end with a space, match the reference (CSS Fragmentation 3 section 5.4). KEEP in two audit-vacuous-passes runs.
+css/css-sizing/clone-intrinsic-size.html
+css/css-sizing/clone-nowrap-intrinsic-size.html
