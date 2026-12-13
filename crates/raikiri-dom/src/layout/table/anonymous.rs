@@ -347,14 +347,10 @@ fn details_contents(doc: &Document, cascade: &CascadeResult, objects: &mut Table
                 .into_iter()
                 .filter(|&content| content.generated_pseudo(owner).is_none())
                 .partition(in_summary);
-        // The summary paints before the block unless its `order` puts it
-        // after (CSS Display 3 §3).
-        let summary_after = summary.is_some_and(|summary| doc.nodes[summary].order > 0);
-        let all = if summary_after {
-            content.iter().chain(&summary_contents).copied().collect()
-        } else {
-            summary_contents.iter().chain(&content).copied().collect()
-        };
+        // The summary paints before the block, which comes after it in
+        // order-modified document order; the paint sort moves the items
+        // whose own `order` is not the initial one.
+        let all = summary_contents.iter().chain(&content).copied().collect();
         let key = anonymous_cell(doc, cascade, objects, owner, content);
         let index = objects.cells.len() - 1;
         objects.cells[index].details_content = true;

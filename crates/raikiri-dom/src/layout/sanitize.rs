@@ -593,12 +593,21 @@ impl LayoutSession<'_> {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        // The block is always the root of the paragraph it lays out.
+        // The block is always the root of the paragraph it lays out. It
+        // places the out-of-flow boxes whose containing block is one of its
+        // inline elements itself.
+        let owner = self.ifc_source_owner(key);
         let boxes: Vec<usize> = self.nodes[key]
             .ifc
             .iter()
             .flat_map(|root| root.boxes.iter())
-            .filter(|b| b.kind != crate::layout::ifc::boxes::IfcBoxKind::OutOfFlow)
+            .filter(|b| {
+                b.kind != crate::layout::ifc::boxes::IfcBoxKind::OutOfFlow
+                    || crate::layout::ifc::boxes::positioned_inline_ancestor(
+                        self, key, owner, b.node,
+                    )
+                    .is_some()
+            })
             .map(|b| b.node)
             .collect();
         for node in boxes {

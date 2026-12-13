@@ -545,6 +545,13 @@ fn the_rest_of_a_details_keeps_inline_and_table_boxes_in_its_block() {
     );
     assert_eq!(origin_of(&runs, "text "), (10.0, 13.0), "{runs:?}");
     assert_eq!(origin_of(&runs, "P"), (0.0, 13.0), "{runs:?}");
+    // One whose containing block is an inline element in the block moves
+    // with it.
+    let runs = unmarked_runs(
+        "<details open style='display:flex'><summary style='width:10px'>S</summary><span style='position:relative'>AB<span style='position:absolute;left:0;top:0'>P</span></span></details>",
+    );
+    assert_eq!(origin_of(&runs, "AB"), (10.0, 13.0), "{runs:?}");
+    assert_eq!(origin_of(&runs, "P"), (10.0, 18.0), "{runs:?}");
 }
 
 /// The boxes of the first page in paint order, as `x,width`.
@@ -583,6 +590,12 @@ fn the_summary_paints_before_the_block_around_the_rest() {
         "summary{list-style:none}",
     );
     assert_eq!(boxes[boxes.len() - 2..], [(10.0, 30.0), (10.0, 20.0)]);
+    // The `order` of a summary without a box is not the order of its items.
+    let boxes = painted_boxes(
+        "<details open style='display:flex'><summary style='display:contents;order:1'><div style='width:10px;height:20px;background:blue'></div></summary><div style='width:20px;height:20px;margin-left:-10px;background:red'></div></details>",
+        "",
+    );
+    assert_eq!(boxes[boxes.len() - 2..], [(0.0, 10.0), (0.0, 20.0)]);
     // With a `::before` item before the summary too.
     let boxes = painted_boxes(
         "<details open class=q style='display:flex'><summary style='width:10px;height:20px;background:blue'></summary><div style='width:30px;height:20px;margin-left:-15px;background:red'></div></details>",
