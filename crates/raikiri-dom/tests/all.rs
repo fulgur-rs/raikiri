@@ -73,6 +73,7 @@ mod flex_cross_auto_margin;
 mod flex_cross_overflow;
 mod flex_grid_generated_items;
 mod flex_item_contribution;
+mod flex_item_percent_edges;
 mod flex_keyword_width_intrinsic;
 mod flex_line_stretch_limits;
 mod flex_ratio_auto_limits;
