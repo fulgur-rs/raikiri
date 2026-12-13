@@ -2813,6 +2813,126 @@ fn font_loaders_sharing_sources_fetch_once_and_each_warn_once() {
 }
 
 #[test]
+fn font_sources_past_the_request_limit_are_not_fetched() {
+    use raikiri_dom::FontFaceLoader;
+
+    let provider = CountingPngProvider::new(b"font".to_vec());
+    let sources = crate::resources::SharedFetches::default();
+    let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
+    let loader =
+        NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
+    let url = |index: usize| format!("https://fonts.test/{index}.woff2");
+    for index in 0..super::network::MAX_FONT_SOURCE_FETCHES {
+        assert!(loader.load(&url(index)).is_some());
+    }
+    assert!(loader.load(&url(10_000)).is_none());
+    assert!(loader.load(&url(10_001)).is_none());
+    // A source fetched before the limit is still served.
+    assert!(loader.load(&url(0)).is_some());
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        super::network::MAX_FONT_SOURCE_FETCHES
+    );
+    let seen = warnings_of(&warnings);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(matches!(
+        seen[0].kind,
+        WarningKind::ResourceLimitExceeded {
+            kind: ResourceKind::Font,
+            limit: 256,
+            actual: 257,
+        }
+    ));
+
+    // The limit holds across loaders sharing the sources.
+    let next =
+        NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
+    assert!(next.load(&url(10_002)).is_none());
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        super::network::MAX_FONT_SOURCE_FETCHES
+    );
+}
+
+#[test]
+fn an_aborted_render_fetches_no_font_source_and_keeps_no_outcome() {
+    use raikiri_dom::FontFaceLoader;
+
+    /// Records whether each request carried an abort signal.
+    #[derive(Default)]
+    struct SignalRecorder(Mutex<Vec<bool>>);
+    impl NetworkProvider for SignalRecorder {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            self.0.lock().unwrap().push(request.signal.is_some());
+            Err(NetworkError::Other("unreachable".to_owned()))
+        }
+    }
+
+    let provider = SignalRecorder::default();
+    let sources = crate::resources::SharedFetches::default();
+    let controller = raikiri_traits::AbortController::new();
+    let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
+    let loader = NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings))
+        .sharing(&sources)
+        .abort_signal(Some(&controller.signal));
+    assert!(loader.load("https://fonts.test/a.woff2").is_none());
+    // The request carries the render's signal, so the provider can stop it.
+    assert_eq!(*provider.0.lock().unwrap(), [true]);
+
+    controller.abort();
+    assert!(loader.load("https://fonts.test/b.woff2").is_none());
+    assert_eq!(provider.0.lock().unwrap().len(), 1);
+
+    // The source skipped by the abort is fetched by a later render.
+    let later =
+        NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
+    assert!(later.load("https://fonts.test/b.woff2").is_none());
+    assert_eq!(*provider.0.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn a_font_fetch_aborted_in_flight_is_not_kept() {
+    use raikiri_dom::FontFaceLoader;
+
+    /// Aborts the render while the first request is in flight; serves the
+    /// font afterwards.
+    struct AbortingOnce {
+        controller: raikiri_traits::AbortController,
+        calls: AtomicUsize,
+    }
+    impl NetworkProvider for AbortingOnce {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.controller.abort();
+                return Err(NetworkError::Aborted);
+            }
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                b"font".as_slice().into(),
+                request.url,
+            )))
+        }
+    }
+
+    let provider = AbortingOnce {
+        controller: raikiri_traits::AbortController::new(),
+        calls: AtomicUsize::new(0),
+    };
+    let sources = crate::resources::SharedFetches::default();
+    let warnings: SharedRenderWarnings = Arc::new(Mutex::new(Vec::new()));
+    let loader = NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings))
+        .sharing(&sources)
+        .abort_signal(Some(&provider.controller.signal));
+    let url = "https://fonts.test/a.woff2";
+    assert!(loader.load(url).is_none());
+    assert!(warnings_of(&warnings).is_empty());
+
+    let later =
+        NetworkFontFaceLoader::new(Some(&provider), None, Arc::clone(&warnings)).sharing(&sources);
+    assert_eq!(later.load(url).as_deref(), Some(&b"font"[..]));
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn malformed_inline_background_images_report_a_fallback() {
     let resources = RenderResources::new();
     let url = Url::parse("data:image/png;base64").unwrap();
