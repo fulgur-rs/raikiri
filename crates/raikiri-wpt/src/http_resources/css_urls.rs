@@ -67,8 +67,8 @@ pub(super) fn absolutize_stylesheet_urls(source: &str, base_url: &Url) -> String
 /// `in_image_set` is true directly inside `image-set()` or
 /// `-webkit-image-set()`, whose bare `<string>` arguments are URLs
 /// (CSS Images 4 §2.2). `depth` is the number of blocks `parser` is inside;
-/// a block nested deeper than [`MAX_URL_BLOCK_DEPTH`] is not entered, and
-/// the parser skips it, without recursion, at its next token.
+/// a block nested deeper than [`MAX_URL_BLOCK_DEPTH`] is consumed as written,
+/// without recursion.
 fn collect_urls<'i, 't>(
     parser: &mut Parser<'i, 't>,
     replacements: &mut Vec<Replacement>,
@@ -114,7 +114,12 @@ fn collect_urls<'i, 't>(
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock
-                if depth >= MAX_URL_BLOCK_DEPTH => {}
+                if depth >= MAX_URL_BLOCK_DEPTH =>
+            {
+                // Consumed here, not at the next token, so that the next
+                // replacement starts after the block.
+                let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<'i, ()>>(()));
+            }
             Token::Function(name) => {
                 let image_set = name.eq_ignore_ascii_case("image-set")
                     || name.eq_ignore_ascii_case("-webkit-image-set");

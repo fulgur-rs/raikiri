@@ -165,5 +165,16 @@ fn deeply_nested_blocks_are_skipped_without_recursion() {
             resolve(&closed),
             closed.replace("url(b)", r#"url("https://example.test/css/b")"#)
         );
+        // A URL right after the skipped block keeps the block intact.
+        let adjacent = format!(
+            "{}url(a){}url(b){}",
+            open.repeat(MAX_URL_BLOCK_DEPTH + 1),
+            close,
+            close.repeat(MAX_URL_BLOCK_DEPTH)
+        );
+        assert_eq!(
+            resolve(&adjacent),
+            adjacent.replace("url(b)", r#"url("https://example.test/css/b")"#)
+        );
     }
 }

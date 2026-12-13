@@ -228,10 +228,15 @@ fn url_argument<'i>(input: &mut Parser<'i, '_>) -> Result<UrlArgument, ParseErro
 }
 
 /// Collect the edits inside the block `parser` has just returned, unless it
-/// is nested deeper than [`MAX_URL_BLOCK_DEPTH`]: the parser then skips the
-/// block, without recursion, at its next token.
+/// is nested deeper than [`MAX_URL_BLOCK_DEPTH`]: the block is then consumed
+/// as written, without recursion.
 fn nested(parser: &mut Parser<'_, '_>, edits: &mut Edits<'_>, in_image_set: bool) {
     if edits.depth >= MAX_URL_BLOCK_DEPTH {
+        // Leaving a nested block skips the rest of it iteratively. The block
+        // must be consumed here: left pending, it would be skipped inside the
+        // next token, and an edit starting before that token would take the
+        // block with it.
+        let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<'_, ()>>(()));
         return;
     }
     edits.depth += 1;

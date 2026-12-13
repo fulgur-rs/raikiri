@@ -101,6 +101,12 @@ fn deeply_nested_blocks_are_skipped_without_recursion() {
         absolutize_stylesheet_urls(&source, &base),
         source.replace("url(b)", r#"url("http://web-platform.test/styles/b")"#)
     );
+    // A URL right after the skipped block keeps the block intact.
+    let source = format!("{}url(a))url(b){}", "(".repeat(deep), ")".repeat(deep - 1));
+    assert_eq!(
+        absolutize_stylesheet_urls(&source, &base),
+        source.replace("url(b)", r#"url("http://web-platform.test/styles/b")"#)
+    );
     let source = format!(
         "{}url(a){}",
         "f(".repeat(MAX_URL_BLOCK_DEPTH),
