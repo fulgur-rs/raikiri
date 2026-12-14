@@ -729,6 +729,22 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
             &[("s", [20.0, 0.0, 10.0, 10.0])],
             &[],
         ),
+        // So is a `calc()` flex basis, along either axis.
+        (
+            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-left:10%;overflow:hidden;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-top:10px;overflow:hidden;width:10px}</style><div id=w class=w style="display:flex;flex-direction:column;width:200px;height:200px"><span id=s>A</span></div>"#,
+            &[("s", [0.0, 10.0, 200.0, 10.0])],
+            &[],
+        ),
         // `max-width` limits the width, also where the float is sized from
         // its content.
         (

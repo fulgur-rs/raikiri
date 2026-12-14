@@ -306,6 +306,22 @@ fn copy_item_properties(
     values.height = height.unwrap_or(neutral.height);
     values.min_height = min_height.unwrap_or(neutral.min_height);
     values.max_height = max_height.unwrap_or(neutral.max_height);
+    // A `calc()` basis that may resolve below zero keeps its own zero clamp
+    // the same way as a size (see `item_sizes`).
+    let (minimum, authored_minimum) = if main_horizontal {
+        (&mut values.min_width, &cv.min_width)
+    } else {
+        (&mut values.min_height, &cv.min_height)
+    };
+    if let FlexBasis::Calc(basis) = cv.flex_basis
+        && (basis.percent < 0.0 || basis.px < 0.0)
+        && let Some(edges) = main_edges
+        && edges != NO_EDGES
+        && cv.box_sizing != raikiri_style::property::BoxSizing::BorderBox
+        && matches!(authored_minimum, L::Auto)
+    {
+        *minimum = edges_length(edges);
+    }
     // A scroll container's automatic minimum size is zero (CSS Flexbox 1
     // §4.5), so the item clips its overflow like the box.
     values.overflow = cv.overflow;
@@ -393,11 +409,7 @@ pub(crate) fn item_sizes(
                 .iter()
                 .any(|value| matches!(value, L::Calc(calc) if calc.percent < 0.0 || calc.px < 0.0))
         {
-            sizes[1] = Some(if edges.percent == 0.0 {
-                L::Px(edges.px)
-            } else {
-                L::Calc(edges)
-            });
+            sizes[1] = Some(edges_length(edges));
         }
     }
     // A percentage of the padding counts as zero while the container's size
@@ -519,6 +531,15 @@ fn item_flex_basis(cv: &ComputedValues, edges: Option<Edges>) -> Option<FlexBasi
         }
         keyword => keyword,
     })
+}
+
+/// The padding and border `edges` as a length.
+fn edges_length(edges: Edges) -> L {
+    if edges.percent == 0.0 {
+        L::Px(edges.px)
+    } else {
+        L::Calc(edges)
+    }
 }
 
 /// Raise the minimum size `minimum` to `size` px, unless it is a
