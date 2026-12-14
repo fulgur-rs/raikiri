@@ -1562,6 +1562,41 @@ fn a_column_container_in_the_rows_fills_its_columns_in_each_piece() {
             ("g", content),
         ],
     );
+    // Right to left, its columns start at the right and a narrower child
+    // stands at the right of its column.
+    check(
+        "right to left",
+        &page("", "")
+            .replace("gap: 0\"", "gap: 0; direction: rtl\"")
+            .replace("height: 360px\"", "height: 360px; width: 20px\""),
+        &[
+            ("i", inner_rows),
+            (
+                "g",
+                &[
+                    (38.0, 8.0, 20.0, 60.0),
+                    (13.0, 8.0, 20.0, 60.0),
+                    (88.0, 8.0, 20.0, 60.0),
+                    (63.0, 8.0, 20.0, 60.0),
+                    (38.0, 78.0, 20.0, 30.0),
+                    (13.0, 78.0, 20.0, 30.0),
+                    (88.0, 78.0, 20.0, 30.0),
+                    (63.0, 78.0, 20.0, 30.0),
+                ],
+            ),
+        ],
+    );
+    // A flex container measures the rows again after laying them out.
+    check(
+        "flex",
+        &page("", "")
+            .replace(
+                "<div style=\"width: 100px\">",
+                "<div style=\"display: flex; align-items: flex-start; width: 100px\">",
+            )
+            .replace("column-wrap: wrap;", "column-wrap: wrap; width: 100px;"),
+        &[("i", inner_rows), ("g", content)],
+    );
     // Content after it shares the balanced last row.
     check(
         "followed",
