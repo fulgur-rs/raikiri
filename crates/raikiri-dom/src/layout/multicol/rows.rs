@@ -494,6 +494,23 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                 index += 1;
                 continue;
             }
+            // One that avoids a break inside it and that follows content
+            // starts the next outer column when the rest of this one does not
+            // hold it, losing its margin there; only a longer one is cut.
+            let mut size = size;
+            if let Some(breaks) = breaks
+                && item.avoid_inside
+            {
+                let fragmentainer = breaks.index_of(cursor);
+                let boundary = breaks.end(fragmentainer);
+                if cursor > breaks.start(fragmentainer) + EPSILON
+                    && cursor + before + item.block_size() > boundary + EPSILON
+                {
+                    cursor = boundary;
+                    before = 0.0;
+                    size = item.block_size() + after;
+                }
+            }
             let end = cursor + size;
             let (top, bottom) = (cursor + before, cursor + before + item.block_size());
             let mut from = cursor;

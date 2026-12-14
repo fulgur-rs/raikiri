@@ -1313,6 +1313,56 @@ fn an_outer_column_end_does_not_cut_a_monolithic_spanner() {
 }
 
 #[test]
+fn a_spanner_that_avoids_a_break_inside_moves_to_the_next_outer_column() {
+    let page = |style: &str| {
+        in_outer_columns(&format!(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; margin-top: 5px; {style}\"></div>\
+             <div id=b style=\"height: 30px\"></div></div>"
+        ))
+    };
+    for avoid in ["avoid", "avoid-column"] {
+        check(
+            avoid,
+            &page(&format!("break-inside: {avoid}; height: 60px")),
+            &[
+                ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+                (
+                    "b",
+                    &[
+                        (128.0, 68.0, 45.0, 10.0),
+                        (183.0, 68.0, 45.0, 10.0),
+                        (248.0, 8.0, 45.0, 10.0),
+                    ],
+                ),
+            ],
+        );
+    }
+    // Longer than an outer column, it is cut where the next one ends.
+    check(
+        "longer",
+        &page("break-inside: avoid; height: 150px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 70.0),
+                ],
+            ),
+            (
+                "s",
+                &[(128.0, 8.0, 100.0, 100.0), (248.0, 8.0, 100.0, 50.0)],
+            ),
+            ("b", &[(248.0, 58.0, 45.0, 20.0), (303.0, 58.0, 45.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
 fn negative_margins_move_a_spanner_without_shortening_it() {
     let inner = "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; width: 100px\">\
          <div id=a style=\"height: 30px\"></div>\
