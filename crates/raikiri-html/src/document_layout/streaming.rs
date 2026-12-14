@@ -225,6 +225,24 @@ pub trait PageSink {
         Ok(None)
     }
 
+    /// Try to paginate a whole fixed table whose interior sample pages have
+    /// different row counts. Only sinks validating fixed ranges and wrapped
+    /// cells can receive this call. The sample is a prefix, not the table end.
+    ///
+    /// Verify the actual line breaks, row heights, headers and page boundaries
+    /// through the last row. Return the number of pages staged, at most
+    /// `page_limit`, after consuming all rows. On decline, cancellation, error
+    /// or invalid count, [`PageSink::discard_staged_table_pages`] rolls back
+    /// tentative output. The default declines without reading any rows.
+    fn stage_variable_table(
+        &mut self,
+        _sample: &DocumentLayout,
+        _rows: &mut TableTextRows<'_>,
+        _page_limit: u32,
+    ) -> std::io::Result<Option<u32>> {
+        Ok(None)
+    }
+
     /// Undo all tentative table pages before ordinary delivery or replay.
     fn discard_staged_table_pages(&mut self) {}
 
@@ -1932,6 +1950,44 @@ fn stream_table_windows<S: PageSink>(
                 mixed_table::RangeResult::WholeSample => whole_sample = true,
                 mixed_table::RangeResult::Declined => {}
             }
+        }
+        if whole_sample
+            && fixed_ranges
+            && !needs_replay.get()
+            && sink.validates_wrapped_cells()
+            && sample.pages().map(body_rows).sum::<usize>() == sample_rows
+            && {
+                let middle = body_rows(sample.page_at(1));
+                (2..sample.pages().len() - 1).any(|p| body_rows(sample.page_at(p)) != middle)
+            }
+        {
+            let mut rows = TableTextRows {
+                start: 0,
+                end: windows.len(),
+                windows,
+                signal: config.signal.as_ref(),
+                next: 0,
+                next_cell: 0,
+            };
+            let result = sink.stage_variable_table(&sample, &mut rows, page_limit);
+            let aborted = config
+                .signal
+                .as_ref()
+                .is_some_and(|signal| signal.is_aborted());
+            if !aborted
+                && let Ok(Some(count)) = result
+                && count as usize >= sample.pages().len()
+                && count <= page_limit
+                && count as usize <= rows.row_count()
+                && rows.next == rows.row_count()
+            {
+                return Ok(StreamStatus::Completed(Some(count)));
+            }
+            sink.discard_staged_table_pages();
+            if aborted {
+                return Ok(StreamStatus::Aborted);
+            }
+            result.map_err(RenderError::Io)?;
         }
         if !needs_replay.get()
             && (whole_sample

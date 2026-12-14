@@ -3,6 +3,8 @@ use super::*;
 /// The batch renderer supplies the independent oracle for this test sink.
 struct CheckedRanges<'a> {
     batch: &'a DocumentLayout,
+    variable: Exceptions,
+    controller: AbortController,
     validate: bool,
     wrapped: bool,
     staged: u32,
@@ -115,6 +117,47 @@ impl PageSink for &mut CheckedRanges<'_> {
         self.accepted_ranges += 1;
         Ok(Some(pages))
     }
+    fn stage_variable_table(
+        &mut self,
+        sample: &DocumentLayout,
+        rows: &mut TableTextRows<'_>,
+        limit: u32,
+    ) -> std::io::Result<Option<u32>> {
+        assert!(rows.starts_table() && rows.ends_table());
+        assert!(self.validate && self.wrapped);
+        self.sample_rows.push(sample.pages().map(body_rows).sum());
+        // The default implementation must leave the cursor untouched.
+        let mut record = Record::default();
+        assert_eq!(
+            (&mut record).stage_variable_table(sample, rows, limit)?,
+            None
+        );
+        self.staged = 1;
+        if self.variable == Exceptions::Partial {
+            let _ = rows.read_batch()?;
+            return Ok(Some(self.batch.page_count()));
+        }
+        let mut read = 0;
+        while read < rows.row_count() {
+            let batch = rows.read_batch()?;
+            assert!(!batch.is_empty());
+            for row in batch {
+                assert_eq!(row[0].text, read.to_string());
+                read += 1;
+            }
+        }
+        if self.variable == Exceptions::Cancel {
+            self.controller.abort();
+            return Ok(Some(self.batch.page_count()));
+        }
+        if self.variable == Exceptions::InvalidCount {
+            return Ok(Some(0));
+        }
+        self.staged = self.batch.page_count();
+        assert!(self.staged <= limit);
+        self.accepted_ranges += 1;
+        Ok(Some(self.staged))
+    }
     fn discard_staged_table_pages(&mut self) {
         self.discarded += self.staged;
         self.staged = 0;
@@ -165,6 +208,10 @@ enum Exceptions {
     None,
     Single,
     Alternating,
+    Variable,
+    Partial,
+    InvalidCount,
+    Cancel,
 }
 
 fn exercise_with_wrapping(
@@ -177,7 +224,15 @@ fn exercise_with_wrapping(
 ) -> (Vec<usize>, usize, u32) {
     let rows: String = (0..1400)
         .map(|i| {
-            let text = if exceptions == Exceptions::Alternating && i % 2 == 1 {
+            let text = if matches!(
+                exceptions,
+                Exceptions::Variable
+                    | Exceptions::Partial
+                    | Exceptions::InvalidCount
+                    | Exceptions::Cancel
+            ) && i % 31 < 15
+                || exceptions == Exceptions::Alternating && i % 2 == 1
+            {
                 "ok".into()
             } else if exceptions == Exceptions::Single && i == 600 {
                 "long word ".repeat(7)
@@ -238,8 +293,14 @@ fn exercise_with_wrapping(
                 .any(|run| run.line.index == 1)
         );
     }
+    let controller = AbortController::new();
+    let config = LayoutConfig::builder()
+        .signal(Some(controller.signal.clone()))
+        .build();
     let mut sink = CheckedRanges {
+        controller,
         batch: &batch,
+        variable: exceptions,
         validate,
         wrapped,
         staged: 0,
@@ -248,16 +309,17 @@ fn exercise_with_wrapping(
         delivered: 0,
         sample_rows: vec![],
     };
-    let mut stream = StreamingLayout::new(
-        &resources,
-        Default::default(),
-        Default::default(),
-        &mut sink,
-    );
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
     for chunk in html.as_bytes().chunks(8192) {
         stream.feed(chunk).unwrap();
     }
-    let result = completed(stream.finish().unwrap());
+    let result = stream.finish().unwrap();
+    if exceptions == Exceptions::Cancel {
+        assert!(matches!(result, StreamStatus::Aborted));
+        assert_eq!(sink.staged + sink.delivered, 0);
+        return (sink.sample_rows, sink.accepted_ranges, sink.discarded);
+    }
+    let result = completed(result);
     assert_eq!(result.page_count, batch.page_count());
     assert_eq!(sink.staged + sink.delivered, batch.page_count());
     (sink.sample_rows, sink.accepted_ranges, sink.discarded)
@@ -366,4 +428,27 @@ fn dense_wrapping_offers_the_whole_table_to_a_validating_sink() {
     assert_eq!(samples, [144]);
     assert_eq!(accepted, 1);
     assert_eq!(discarded, 0);
+}
+
+#[test]
+fn variable_pages_require_complete_consumption_and_a_valid_count() {
+    for mode in [
+        Exceptions::Variable,
+        Exceptions::Partial,
+        Exceptions::InvalidCount,
+    ] {
+        let (samples, accepted, discarded) =
+            exercise_with_wrapping(300, mode, None, true, "aaa bbb", true);
+        assert_eq!(samples, [144]);
+        assert_eq!(accepted, usize::from(mode == Exceptions::Variable));
+        assert_eq!(discarded, u32::from(mode != Exceptions::Variable));
+    }
+}
+
+#[test]
+fn abort_after_variable_staging_discards_output() {
+    assert_eq!(
+        exercise_with_wrapping(300, Exceptions::Cancel, None, true, "aaa bbb", true),
+        (vec![144], 0, 1)
+    );
 }
