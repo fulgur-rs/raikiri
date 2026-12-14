@@ -183,6 +183,89 @@ impl Arrangement {
     }
 }
 
+/// Place the spanner `index` of `items`, a paragraph whose border box starts
+/// `before` below `cursor`, where the outer fragmentainers `breaks` end
+/// before it does: its lines go on in the next ones, broken as the lines of
+/// a column are, and a paragraph that content precedes and that no break
+/// between lines may leave in what is left of the fragmentainer moves to the
+/// next one whole, as in Chromium. Where the next content starts, or `None`
+/// for a spanner without lines or one that ends in the fragmentainer it
+/// starts in.
+fn place_paragraph_spanner(
+    out: &mut Arrangement,
+    items: &[Item],
+    index: usize,
+    (cursor, before): (f32, f32),
+    breaks: OuterBreaks,
+) -> Option<f32> {
+    let item = &items[index];
+    let extents = item.lines.as_deref().filter(|lines| !lines.is_empty())?;
+    let (_, after) = item.block_margins;
+    let fragmentainer = breaks.index_of(cursor);
+    let boundary = breaks.end(fragmentainer);
+    (cursor + before + item.block_size() > boundary + EPSILON).then_some(())?;
+    let room = boundary - cursor - before;
+    let count = extents.len();
+    let fitting = extents
+        .iter()
+        .take_while(|line| line.1 <= room + EPSILON)
+        .count();
+    let follows_content = cursor > breaks.start(fragmentainer) + EPSILON;
+    let kept = fitting.min(count - item.widows.clamp(1, count));
+    let mut spanner = item.clone();
+    spanner.spanner = false;
+    let mut first = (cursor, fragmentainer);
+    if follows_content && kept < item.orphans.min(count) {
+        // A margin that an unforced break precedes is truncated.
+        spanner.block_margins.0 = 0.0;
+        first = (boundary, fragmentainer + 1);
+    } else {
+        spanner.block_margins.0 = before;
+    }
+    let height = |column: usize| match column {
+        0 => breaks.end(first.1) - first.0,
+        _ => breaks.later,
+    };
+    let (pieces, end) = super::stream::place_in(std::slice::from_ref(&spanner), &height);
+    let columns = pieces.last().map_or(0, |piece| piece.column);
+    let start_of = |column: usize| match column {
+        0 => first.0,
+        column => breaks.start(first.1 + column),
+    };
+    for column in 0..=columns {
+        let start = start_of(column);
+        out.rows.push(RowBox {
+            start,
+            length: if column == columns {
+                end - after.max(0.0)
+            } else {
+                height(column)
+            },
+            first_column: out
+                .rows
+                .last()
+                .map_or(0, |row| row.first_column + row.columns),
+            columns: 1,
+        });
+        let row = out.rows.len() - 1;
+        out.placed.extend(
+            pieces
+                .iter()
+                .filter(|piece| piece.column == column)
+                .map(|piece| Placed {
+                    piece: Piece {
+                        item: index,
+                        column: 0,
+                        ..*piece
+                    },
+                    start,
+                    row,
+                }),
+        );
+    }
+    Some(start_of(columns) + end - after.max(0.0) + after)
+}
+
 impl Rows {
     /// The row of columns `height` long that holds `offset`, or the next one
     /// when `offset` lies in the gap after a row, from its start to its end.
@@ -335,8 +418,17 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
             // An outer column end cuts a spanner that reaches past it: the
             // rest of it goes on at the top of the next outer column, as in
             // Chromium. Only those ends cut it: its negative margins move it
-            // without shortening it.
+            // without shortening it. A paragraph breaks between its lines.
             let breaks = rows.outer.filter(|_| rows.wrap);
+            if let Some(breaks) = breaks
+                && let Some(next) =
+                    place_paragraph_spanner(&mut out, items, index, (cursor, before), breaks)
+            {
+                cursor = next;
+                spanner_end_margin = Some(after);
+                index += 1;
+                continue;
+            }
             let end = cursor + size;
             let (top, bottom) = (cursor + before, cursor + before + item.block_size());
             let mut from = cursor;

@@ -1250,3 +1250,83 @@ fn rows_after_a_spanner_taller_than_every_outer_column_counted_still_follow() {
     ));
     assert!(pieces.iter().any(|(id, _)| id == "d"), "{pieces:?}");
 }
+
+#[test]
+fn a_paragraph_spanner_breaks_between_its_lines_at_an_outer_column_end() {
+    let page = |style: &str| {
+        format!(
+            "<div style=\"columns: 2; column-fill: auto; height: 100px; gap: 0 20px; width: 220px; font: 20px/20px Ahem\">\
+             <div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all;{style}\">\
+             <span id=x>X</span><br><span id=y>Y</span><br><span id=w>Z</span></div>\
+             <div id=b style=\"height: 30px\"></div></div></div>"
+        )
+    };
+    // Two lines fit, but the widows leave one: no break between lines is
+    // allowed, so the paragraph moves to the next outer column whole.
+    check(
+        "orphans and widows",
+        &page(""),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 48.0, 20.0, 20.0)]),
+            (
+                "b",
+                &[
+                    (128.0, 68.0, 45.0, 10.0),
+                    (183.0, 68.0, 45.0, 10.0),
+                    (248.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    // One line may stay: the rest goes on at the top of the next outer
+    // column.
+    check(
+        "a line in each",
+        &page("orphans: 1; widows: 1"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 70.0)]),
+            ("x", &[(8.0, 78.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(128.0, 48.0, 45.0, 30.0)]),
+        ],
+    );
+    // A paragraph the outer column holds stays whole where it is.
+    check(
+        "fits",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px; font: 10px/10px Ahem\">\
+             <div style=\"height: 50px\"></div>\
+             <div style=\"column-span: all\"><span id=x>X</span><br><span id=y>Y</span></div></div>",
+        ),
+        &[
+            ("x", &[(8.0, 48.0, 10.0, 10.0)]),
+            ("y", &[(8.0, 58.0, 10.0, 10.0)]),
+        ],
+    );
+    check(
+        "margins",
+        &page("orphans: 1; widows: 1; margin-top: 5px; margin-bottom: 7px"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 70.0)]),
+            ("x", &[(8.0, 83.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(128.0, 55.0, 45.0, 23.0), (183.0, 55.0, 45.0, 7.0)]),
+        ],
+    );
+}
