@@ -215,7 +215,9 @@ fn place_paragraph_spanner(
     let mut spanner = item.clone();
     spanner.spanner = false;
     let mut first = (cursor, fragmentainer);
-    if follows_content && kept < item.orphans.min(count) {
+    // A paragraph that avoids a break inside it also starts the next outer
+    // column, as a box does in the stream.
+    if follows_content && (item.avoid_inside || kept < item.orphans.min(count)) {
         // A margin that an unforced break precedes is truncated.
         spanner.block_margins.0 = 0.0;
         first = (boundary, fragmentainer + 1);

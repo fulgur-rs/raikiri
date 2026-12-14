@@ -1339,6 +1339,29 @@ fn a_paragraph_spanner_breaks_between_its_lines_at_an_outer_column_end() {
             ("b", &[(128.0, 48.0, 45.0, 30.0)]),
         ],
     );
+    // A paragraph that avoids a break inside it moves on whole, and breaks
+    // between its lines only where it is longer than an outer column.
+    check(
+        "avoid",
+        &page("orphans: 1; widows: 1; break-inside: avoid"),
+        &[
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 48.0, 20.0, 20.0)]),
+        ],
+    );
+    check(
+        "avoid but taller",
+        &page("orphans: 1; widows: 1; break-inside: avoid").replace(
+            "<span id=w>Z</span>",
+            "Z<br>A<br>B<br>C<br><span id=w>D</span>",
+        ),
+        &[
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(248.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(248.0, 48.0, 45.0, 30.0)]),
+        ],
+    );
     // A paragraph the outer column holds stays whole where it is.
     check(
         "fits",
