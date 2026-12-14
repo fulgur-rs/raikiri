@@ -247,7 +247,7 @@ fn copy_float_properties(
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
     let neutral = neutral_initial_values();
     let [width, min_width, max_width, height, min_height, max_height] =
-        item_sizes(cv, percent_padding, false);
+        item_sizes(cv, percent_padding, Item::Float);
     values.width = width.unwrap_or(neutral.width);
     values.min_width = min_width.unwrap_or(neutral.min_width);
     values.max_width = max_width.unwrap_or(neutral.max_width);
@@ -289,8 +289,15 @@ fn copy_item_properties(
     values.grid_column_end = cv.grid_column_end.clone();
     values.margin = cv.margin.clone();
     values.box_sizing = raikiri_style::property::BoxSizing::BorderBox;
-    let [width, min_width, max_width, height, min_height, max_height] =
-        item_sizes(cv, percent_padding, container.display.is_flex_container());
+    let [width, min_width, max_width, height, min_height, max_height] = item_sizes(
+        cv,
+        percent_padding,
+        if container.display.is_flex_container() {
+            Item::Flex
+        } else {
+            Item::Grid
+        },
+    );
     // A row runs along the container's inline axis, a column across it.
     let row = matches!(
         container.flex_direction,
@@ -323,12 +330,7 @@ fn copy_item_properties(
         && edges != NO_EDGES
         && cv.box_sizing != raikiri_style::property::BoxSizing::BorderBox
         && matches!(authored_minimum, L::Auto)
-        && [cv.overflow.x, cv.overflow.y].iter().any(|overflow| {
-            matches!(
-                overflow,
-                OverflowValue::Hidden | OverflowValue::Scroll | OverflowValue::Auto
-            )
-        })
+        && scrolls(cv)
     {
         *minimum = edges_length(edges);
     }
@@ -357,13 +359,9 @@ fn copy_item_properties(
 /// padding of lengths, has one; a size the box keeps resolves against the
 /// item instead of the container. Where `percent_padding` holds, a
 /// percentage of the horizontal padding is folded into the widths (see
-/// [`takes_percent_padding`]); `flex_item` tells whether the item is a flex
-/// item, which may shrink below its width.
-pub(crate) fn item_sizes(
-    cv: &ComputedValues,
-    percent_padding: bool,
-    flex_item: bool,
-) -> [Option<L>; 6] {
+/// [`takes_percent_padding`]); `item` tells what kind of item stands for
+/// the box.
+pub(crate) fn item_sizes(cv: &ComputedValues, percent_padding: bool, item: Item) -> [Option<L>; 6] {
     let edges = item_edges(cv, percent_padding);
     let border_box = cv.box_sizing == raikiri_style::property::BoxSizing::BorderBox;
     let size = |value: &L, edges: Option<Edges>| {
@@ -405,7 +403,11 @@ pub(crate) fn item_sizes(
     // A `calc()` size that may resolve below zero is clamped at zero before
     // the padding and border are added (CSS Values 4 §10.12), which the sum
     // above loses: the edges stay a minimum of the item, where the box has
-    // no minimum of its own.
+    // no minimum of its own. The automatic minimum of a flex or grid item
+    // that is not a scroll container, its content, already holds the edges
+    // (CSS Flexbox 1 §4.5, CSS Grid 1 §6.6), short of its width, which then
+    // alone needs the floor.
+    let content_minimum = item != Item::Float && !scrolls(cv);
     for (axis, sizes) in sizes.chunks_mut(3).enumerate() {
         let values = [
             [&cv.width, &cv.min_width, &cv.max_width],
@@ -415,7 +417,7 @@ pub(crate) fn item_sizes(
             && !border_box
             && edges != NO_EDGES
             && matches!(values[1], L::Auto)
-            && values
+            && values[..if content_minimum { 1 } else { 3 }]
                 .iter()
                 .any(|value| matches!(value, L::Calc(calc) if calc.percent < 0.0 || calc.px < 0.0))
         {
@@ -436,7 +438,7 @@ pub(crate) fn item_sizes(
     if let (L::Px(width), Some(maximum), Some(edges), Some(minimum)) =
         (&cv.width, maximum, edges[0], &mut sizes[1])
         && !border_box
-        && !flex_item
+        && item != Item::Flex
         && edges.percent != 0.0
     {
         raise_minimum(minimum, width.min(maximum) + edges.px);
@@ -540,6 +542,28 @@ fn item_flex_basis(cv: &ComputedValues, edges: Option<Edges>) -> Option<FlexBasi
             })
         }
         keyword => keyword,
+    })
+}
+
+/// The kind of item that stands for a generated box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    /// A float, which never shrinks below its width.
+    Float,
+    /// A flex item, which may shrink below its width.
+    Flex,
+    /// A grid item.
+    Grid,
+}
+
+/// Whether the box styled by `cv` is a scroll container, whose automatic
+/// minimum size is zero.
+fn scrolls(cv: &ComputedValues) -> bool {
+    [cv.overflow.x, cv.overflow.y].iter().any(|overflow| {
+        matches!(
+            overflow,
+            OverflowValue::Hidden | OverflowValue::Scroll | OverflowValue::Auto
+        )
     })
 }
 

@@ -739,6 +739,11 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
         // An item that is not a scroll container keeps its content as its
         // minimum.
         (
+            r#"<style>.w::before{content:"xxxxxxxx";flex:0 1 100px;max-width:calc(100% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px;font:10px/10px Ahem"><span id=s style="flex:0 0 150px">A</span></div>"#,
+            &[("s", [100.0, 0.0, 150.0, 10.0])],
+            &[],
+        ),
+        (
             r#"<style>.w::before{content:"xxxxxxxx";flex:0 0 calc(20% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px;font:10px/10px Ahem"><span id=s>A</span></div>"#,
             &[("s", [100.0, 0.0, 10.0, 10.0])],
             &[],
