@@ -1199,6 +1199,40 @@ fn a_bottom_padding_the_outer_column_has_no_room_for_moves_to_the_next_one() {
 }
 
 #[test]
+fn a_container_that_fits_below_earlier_content_keeps_its_offset() {
+    // The rows fit in the rest of the outer column: the next sibling
+    // follows the container's box, not the top of the column.
+    check(
+        "fits",
+        &in_outer_columns(
+            "<div id=p style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+             <div id=a style=\"height: 20px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 40.0)]),
+            ("a", &[(8.0, 38.0, 45.0, 20.0)]),
+            ("n", &[(8.0, 78.0, 100.0, 10.0)]),
+        ],
+    );
+    check(
+        "fits with padding and margin",
+        &in_outer_columns(
+            "<div id=p style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; padding: 5px 0; margin-bottom: 3px\">\
+             <div id=a style=\"height: 60px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 50.0)]),
+            ("a", &[(8.0, 43.0, 45.0, 40.0), (63.0, 43.0, 45.0, 20.0)]),
+            ("n", &[(8.0, 91.0, 100.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
 fn negative_margins_move_a_spanner_without_shortening_it() {
     let inner = "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; width: 100px\">\
          <div id=a style=\"height: 30px\"></div>\

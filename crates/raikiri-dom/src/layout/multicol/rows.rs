@@ -974,9 +974,12 @@ pub(super) fn plan_nested(
     } else {
         heights[columns] = last + insets.bottom;
     }
+    // The end counts from the top of its outer column, which in the first
+    // one lies `offset` above the box.
+    let end = heights[columns] + if columns == 0 { offset } else { 0.0 };
     Some(NestedRows {
         first_height: heights[0],
-        end: heights[columns],
+        end,
         heights,
         items,
         arrangement,
