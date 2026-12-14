@@ -1953,20 +1953,21 @@ fn record_nested_columns(
             width: layout.size.width,
             height: piece.height,
         };
+        // The clip holds the column and all of the child, which its inline
+        // offset may push past the column.
+        let clip_x = column_x.min(rect.x);
+        let clip = FragmentRect {
+            x: clip_x,
+            y: 0.0,
+            width: (rect.x + rect.width).max(column_x + nested.context.column_width) - clip_x,
+            height: box_rect.height,
+        };
         tree.fragment_tree.try_push(LayoutFragment {
             node_id: node,
             parent: Some(record),
             fragmentainer: at * count + column,
             rect,
-            fragmentainer_clip: (piece.count > 1).then_some(
-                FragmentRect {
-                    x: column_x,
-                    y: 0.0,
-                    width: layout.size.width.max(nested.context.column_width),
-                    height: box_rect.height,
-                }
-                .into(),
-            ),
+            fragmentainer_clip: (piece.count > 1).then_some(clip.into()),
             fragment_index: piece.index,
             fragment_count: piece.count,
             line_start: None,
