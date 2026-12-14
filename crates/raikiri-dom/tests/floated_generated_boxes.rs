@@ -697,6 +697,38 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
             &[("s", [45.0, 0.0, 10.0, 10.0])],
             &[],
         ),
+        // A `calc()` width that resolves below zero is zero before the
+        // percentage padding is added.
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(20% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [30.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:0;min-width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(10% - 30px);padding-left:5px;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [5.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:50px;max-width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
         // `max-width` limits the width, also where the float is sized from
         // its content.
         (

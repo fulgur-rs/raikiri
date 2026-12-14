@@ -376,6 +376,30 @@ pub(crate) fn item_sizes(
         size(&cv.min_height, edges[1]),
         size(&cv.max_height, edges[1]),
     ];
+    // A `calc()` size that may resolve below zero is clamped at zero before
+    // the padding and border are added (CSS Values 4 §10.12), which the sum
+    // above loses: the edges stay a minimum of the item, where the box has
+    // no minimum of its own.
+    for (axis, sizes) in sizes.chunks_mut(3).enumerate() {
+        let values = [
+            [&cv.width, &cv.min_width, &cv.max_width],
+            [&cv.height, &cv.min_height, &cv.max_height],
+        ][axis];
+        if let Some(edges) = edges[axis]
+            && !border_box
+            && edges != NO_EDGES
+            && matches!(values[1], L::Auto)
+            && values
+                .iter()
+                .any(|value| matches!(value, L::Calc(calc) if calc.percent < 0.0 || calc.px < 0.0))
+        {
+            sizes[1] = Some(if edges.percent == 0.0 {
+                L::Px(edges.px)
+            } else {
+                L::Calc(edges)
+            });
+        }
+    }
     // A percentage of the padding counts as zero while the container's size
     // is not known (CSS Sizing 3 §5.2.1), where the item's `calc()` width
     // would count as `auto`: the length and the rest of the edges stay a
