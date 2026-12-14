@@ -191,7 +191,7 @@ impl Rows {
             return row_around(offset, height, self);
         };
         // Each row starts at least `height` after the one before it, which
-        // is no less than a pixel here (see [`breaks_in_outer_columns`]).
+        // is no less than a pixel here (see `breaks_in_outer_columns`).
         let mut start = 0.0f32;
         while offset > start + height + EPSILON {
             start = self.next_row(start, height, breaks);
