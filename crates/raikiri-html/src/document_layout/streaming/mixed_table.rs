@@ -15,7 +15,7 @@ pub(super) struct MixedTableOptions<'a> {
 
 pub(super) enum RangeResult {
     Completed(u32),
-    Uniform,
+    WholeSample,
     Declined,
 }
 
@@ -34,7 +34,7 @@ pub(super) fn stage(
         needs_replay,
     } = options;
     let mut attempted = false;
-    let mut uniform = false;
+    let mut whole_sample = false;
     let result = (|| {
         let total = windows.len();
         let middle = body_rows(sample.page_at(1));
@@ -108,12 +108,19 @@ pub(super) fn stage(
             {
                 let (lo, hi) = range.into_inner();
                 if !record_group(&mut groups, lo, hi, 6 * middle, window_size) {
+                    // Dense changes starting on the first page may be a repeating
+                    // pattern. Offer one bounded sample before any pages are staged.
+                    // The sink must still check each actual cell and page boundary.
+                    whole_sample = fixed_ranges
+                        && groups.len() == 1
+                        && groups[0].0 < middle
+                        && sink.validates_wrapped_cells();
                     return Ok(None);
                 }
             }
         }
         if fixed_ranges && groups.is_empty() {
-            uniform = true;
+            whole_sample = true;
             return Ok(None);
         }
         let Some(span) = template_span(&groups, total, middle, window_size) else {
@@ -295,7 +302,7 @@ pub(super) fn stage(
     }
     result.map(|count| match count {
         Some(count) => RangeResult::Completed(count),
-        None if uniform => RangeResult::Uniform,
+        None if whole_sample => RangeResult::WholeSample,
         None => RangeResult::Declined,
     })
 }

@@ -1905,7 +1905,7 @@ fn stream_table_windows<S: PageSink>(
                 .preferred_width()
                 .zip(table_width)
                 .is_some_and(|(a, b)| a > b);
-        let mut uniform_fixed = false;
+        let mut whole_sample = false;
         if (fixed_ranges || measured_ranges)
             && !needs_replay.get()
             && sample.pages().len() >= 3
@@ -1929,12 +1929,12 @@ fn stream_table_windows<S: PageSink>(
                 mixed_table::RangeResult::Completed(count) => {
                     return Ok(StreamStatus::Completed(Some(count)));
                 }
-                mixed_table::RangeResult::Uniform => uniform_fixed = true,
+                mixed_table::RangeResult::WholeSample => whole_sample = true,
                 mixed_table::RangeResult::Declined => {}
             }
         }
         if !needs_replay.get()
-            && (uniform_fixed
+            && (whole_sample
                 || (windows
                     .preferred_width()
                     .zip(table_width)
