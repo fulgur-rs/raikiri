@@ -729,15 +729,18 @@ fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
             &[("s", [20.0, 0.0, 10.0, 10.0])],
             &[],
         ),
-        // So is a `calc()` flex basis, along either axis.
+        // So is a `calc()` flex basis of a scroll container, along either
+        // axis.
         (
             r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-left:10%;overflow:hidden;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
             &[("s", [20.0, 0.0, 10.0, 10.0])],
             &[],
         ),
+        // An item that is not a scroll container keeps its content as its
+        // minimum.
         (
-            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
-            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            r#"<style>.w::before{content:"xxxxxxxx";flex:0 0 calc(20% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px;font:10px/10px Ahem"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
             &[],
         ),
         (

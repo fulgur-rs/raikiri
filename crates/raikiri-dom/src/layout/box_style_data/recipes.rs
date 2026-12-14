@@ -1,6 +1,8 @@
 use raikiri_layout_style::StyleMetadata;
 use raikiri_layout_style::values::{Direction as LayoutDirection, Display};
-use raikiri_style::property::{BorderCollapseValue, CaptionSideValue, Direction, DisplayValue};
+use raikiri_style::property::{
+    BorderCollapseValue, CaptionSideValue, Direction, DisplayValue, OverflowValue,
+};
 use raikiri_style::{
     ComputedBorderSpacing, ComputedFlexBasis as FlexBasis, ComputedLengthPercentageOrAuto as L,
     ComputedValues,
@@ -307,7 +309,9 @@ fn copy_item_properties(
     values.min_height = min_height.unwrap_or(neutral.min_height);
     values.max_height = max_height.unwrap_or(neutral.max_height);
     // A `calc()` basis that may resolve below zero keeps its own zero clamp
-    // the same way as a size (see `item_sizes`).
+    // the same way as a size (see `item_sizes`). The automatic minimum of an
+    // item that is not a scroll container, its content, already holds the
+    // edges (CSS Flexbox 1 §4.5).
     let (minimum, authored_minimum) = if main_horizontal {
         (&mut values.min_width, &cv.min_width)
     } else {
@@ -319,6 +323,12 @@ fn copy_item_properties(
         && edges != NO_EDGES
         && cv.box_sizing != raikiri_style::property::BoxSizing::BorderBox
         && matches!(authored_minimum, L::Auto)
+        && [cv.overflow.x, cv.overflow.y].iter().any(|overflow| {
+            matches!(
+                overflow,
+                OverflowValue::Hidden | OverflowValue::Scroll | OverflowValue::Auto
+            )
+        })
     {
         *minimum = edges_length(edges);
     }
