@@ -753,6 +753,8 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         || !tree.context.fragmentation_stack.is_empty() && !breaks_in_outer_columns(tree, index, style)
         || multicol_has_out_of_flow_descendant(tree, index)
         || multicol_has_nested_descendant(tree, index)
+            && (!tree.context.fragmentation_stack.is_empty()
+                || !holds_columns_only_as_children(tree, index))
         // The container's own lines would need a paragraph of their own.
         || layout_node(tree, index).ifc.is_some()
         || style_of(tree, index).aspect_ratio().is_some()
@@ -766,6 +768,10 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         block_axis_is_y: true,
     };
     for child in flow_children(tree, index) {
+        if tree.nodes[child].multicol.is_some() {
+            placed.push(child);
+            continue;
+        }
         place_child(
             tree,
             index,
@@ -777,6 +783,18 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
     // A float stands beside the content of its column, which this strategy
     // does not place.
     (!floated && !placed.is_empty()).then_some(placed)
+}
+
+/// Whether every column container inside the container `index` is one of
+/// its children that the rows break (see [`nested_children`]).
+fn holds_columns_only_as_children(tree: &LayoutSession<'_>, index: usize) -> bool {
+    flow_children(tree, index).into_iter().all(|child| {
+        if tree.nodes[child].multicol.is_some() {
+            nested_children(tree, index, child).is_some()
+        } else {
+            !multicol_has_nested_descendant(tree, child)
+        }
+    })
 }
 
 /// Whether the rows of the container `index`, in the columns of another,
@@ -1324,6 +1342,7 @@ fn column_item(
         vertical_margins_are_collapsible: Line::FALSE,
     };
     let output = tree.compute_child_layout(NodeId::from(child), input);
+    let mut output_block = output.size.height;
     // Auto margins share the room the child leaves in its column, none when
     // it overflows (CSS 2, 10.3.3).
     let free = (room - output.size.width - margins.left - margins.right).max(0.0);
@@ -1333,7 +1352,13 @@ fn column_item(
         (false, true) => margins.right = free,
         (false, false) => {}
     }
-    let lines = if has_rendered_children(tree, child) {
+    // A column container of its own takes, in each of its pieces, the
+    // content of as many columns of that length as it has.
+    let nested = nested_columns(tree, index, child, output.size.width, room);
+    if let Some(nested) = &nested {
+        output_block = nested.length / nested.context.column_count as f32;
+    }
+    let lines = if nested.is_none() && has_rendered_children(tree, child) {
         let root = layout_node(tree, child).ifc.as_ref()?;
         (root.boxes.is_empty() && root.generated_blocks.is_empty()).then_some(())?;
         let lines = root.lines.as_ref()?;
@@ -1353,16 +1378,18 @@ fn column_item(
     lines.as_deref().is_none_or(finite).then_some(())?;
     // An empty box lets its margins collapse through it with those of its
     // siblings, which this strategy does not do.
-    if lines.is_none() && output.size.height <= 0.0 && (margins.top != 0.0 || margins.bottom != 0.0)
-    {
+    if lines.is_none() && output_block <= 0.0 && (margins.top != 0.0 || margins.bottom != 0.0) {
         return None;
     }
     let node = layout_node(tree, child);
     let monolithic = node.size_containment.height;
     Some(Item {
         child,
-        size: output.size,
-        block: output.size.height,
+        size: Size {
+            width: output.size.width,
+            height: output_block,
+        },
+        block: output_block,
         margin: margins,
         block_margins: (margins.top, margins.bottom),
         break_before: node.break_before == BreakBetween::Column,
@@ -1381,6 +1408,91 @@ fn column_item(
         spanner,
         float: None,
         wrapper: wrapper_of(tree, index, child),
+        nested,
+    })
+}
+
+/// The columns of a column container in the stream of the rows, which
+/// break it at the end of each column of the rows like any box: each piece
+/// of it holds its own columns, filled with what is left of its content.
+#[derive(Clone, Debug)]
+pub(super) struct NestedColumns {
+    /// Its columns, across its content box.
+    context: FragmentationContext,
+    /// The children it holds, which its columns cut anywhere.
+    children: Vec<usize>,
+    /// Where its content box starts along the inline axis.
+    left: f32,
+    /// The length of its content in one column.
+    length: f32,
+}
+
+/// The children of `child`, a column container in the stream of the rows of
+/// the container `index` that its columns may hold as in Chromium: one
+/// whose block size follows its balanced content, with no column height
+/// of its own, no block-axis borders or padding and no column container
+/// inside, whose children are boxes cut anywhere and nothing else.
+fn nested_children(tree: &LayoutSession<'_>, index: usize, child: usize) -> Option<Vec<usize>> {
+    let node = layout_node(tree, child);
+    let style = node.multicol?;
+    let css = style_of(tree, child);
+    (node.is_in_document()
+        && node.display() == DisplayValue::Block
+        && node.layout_position() == Position::Static
+        && !css.float().is_floated()
+        && css.overflow().x == Overflow::Visible
+        && css.overflow().y == Overflow::Visible
+        && !node.has_before_or_after_content
+        && node.used_writing_mode == tree.nodes[index].used_writing_mode
+        && style.horizontal
+        && !style.rows.is_active()
+        && !style.height_definite
+        && style.column_fill == ColumnFillValue::Balance
+        && css.size().height.is_auto()
+        && css.min_size().height.is_auto()
+        && css.max_size().height.is_auto()
+        && node.break_inside == BreakInside::Auto
+        && node.break_before == BreakBetween::Auto
+        && node.break_after == BreakBetween::Auto
+        && !spanning::is_spanner(tree, child)
+        && !lineless::has_block_edge_decorations(&css)
+        // A block size that the content does not set is not its share.
+        && !node.size_containment.height
+        && css.aspect_ratio().is_none()
+        && !multicol_has_nested_descendant(tree, child)
+        && !multicol_has_out_of_flow_descendant(tree, child))
+    .then_some(())?;
+    let children = lineless::supported(tree, child, false)?;
+    children
+        .iter()
+        .all(|&nested| !spanning::is_spanner(tree, nested))
+        .then_some(children)
+}
+
+/// The columns of `child`, laid out `width` wide in a column `room` wide,
+/// when it is a column container that the rows break as in Chromium (see
+/// [`nested_children`]).
+fn nested_columns(
+    tree: &LayoutSession<'_>,
+    index: usize,
+    child: usize,
+    width: f32,
+    room: f32,
+) -> Option<NestedColumns> {
+    let style = tree.nodes[child].multicol?;
+    let children = nested_children(tree, index, child)?;
+    let length = lineless::even_length(tree, &children)?;
+    let css = style_of(tree, child);
+    let (padding, border) = (css.padding(), css.border());
+    let left = padding.left.resolve_or_zero(Some(room)) + border.left.resolve_or_zero(Some(room));
+    let right =
+        padding.right.resolve_or_zero(Some(room)) + border.right.resolve_or_zero(Some(room));
+    let context = FragmentationContext::resolve((width - left - right).max(0.0), None, style)?;
+    (context.column_count > 0).then_some(NestedColumns {
+        context,
+        children,
+        left,
+        length,
     })
 }
 
@@ -1621,6 +1733,19 @@ fn record_in(
         // each column, so a paragraph draws its lines where they lie in it.
         let sliced = own.len() > 1 && (item.lines.is_some() || has_block_edge_insets(&layout));
         let mut text_fragments = Vec::new();
+        // The columns of a column container are filled first, so that
+        // nothing is recorded when they do not fit the fragment budget; the
+        // records of its own layout then give way to its pieces.
+        let nested = match &item.nested {
+            Some(nested) => {
+                let lengths: Vec<f32> = own.iter().map(|placed| placed.piece.size).collect();
+                let placed = place_nested_columns(tree, nested, &lengths)?;
+                tree.fragment_tree.retire_previous_roots(item.child);
+                Some((nested, placed))
+            }
+            None => None,
+        };
+        let mut item_records = Vec::with_capacity(own.len());
         for (order_in_item, placed) in own.iter().enumerate() {
             let piece = placed.piece;
             let x = left_of(placed) + inline_offset;
@@ -1687,7 +1812,7 @@ fn record_in(
                 line_start: piece.lines.map(|(start, _)| start),
                 line_end: piece.lines.map(|(_, end)| end),
             };
-            tree.fragment_tree.try_push(fragment)?;
+            item_records.push((tree.fragment_tree.try_push(fragment)?, shown));
             // Each piece paints the whole box placed at its column, where
             // its lines already are: the range only names the column.
             if let Some((line_start, line_end)) = piece.lines {
@@ -1699,6 +1824,9 @@ fn record_in(
                     y: 0.0,
                 });
             }
+        }
+        if let Some((nested, placed)) = nested {
+            record_nested_columns(tree, item.child, nested, placed, &item_records)?;
         }
         if !text_fragments.is_empty()
             && let Some(root) = tree.nodes[item.child].ifc.as_mut()
@@ -1755,6 +1883,111 @@ fn record_in(
     tree.nodes[index].row_column_gaps = Some(gaps);
     // How far the columns reach, past the container where they overflow it.
     Some(reach)
+}
+
+/// The pieces of the children of a column container in its columns, each
+/// of its pieces `lengths` long holding its own columns of that length,
+/// which go on with the content the earlier ones leave. The last column
+/// takes what rounding leaves. `None` past the fragment budget.
+fn place_nested_columns(
+    tree: &LayoutSession<'_>,
+    nested: &NestedColumns,
+    lengths: &[f32],
+) -> Option<Vec<lineless::RowPiece>> {
+    let count = nested.context.column_count;
+    let columns = lengths.len() * count;
+    let height_of = |column: usize| {
+        if column + 1 >= columns {
+            f32::INFINITY
+        } else {
+            lengths[column / count]
+        }
+    };
+    let max_pieces = tree
+        .fragment_tree
+        .limit
+        .saturating_sub(tree.fragment_tree.fragments.len());
+    lineless::place_evenly(tree, &nested.children, &height_of, max_pieces)
+}
+
+/// Record the pieces `placed` (see [`place_nested_columns`]) of the
+/// children of the column container `child`, whose own pieces have the
+/// records and rects `pieces`, in the columns of `nested`.
+fn record_nested_columns(
+    tree: &mut LayoutSession<'_>,
+    child: usize,
+    nested: &NestedColumns,
+    placed: Vec<lineless::RowPiece>,
+    pieces: &[(usize, FragmentRect)],
+) -> Option<()> {
+    let count = nested.context.column_count;
+    let first = pieces.first()?.1;
+    let mut groups: Vec<crate::fragment::MulticolGroup> = Vec::with_capacity(pieces.len());
+    let mut start = 0.0f32;
+    for &(record, rect) in pieces {
+        groups.push(crate::fragment::MulticolGroup {
+            context: FragmentationContext {
+                origin_x: nested.left,
+                origin_y: 0.0,
+                available_height: Some(rect.height),
+                column_index: tree.fragment_tree.fragments[record].fragmentainer,
+                ..nested.context
+            },
+            height: rect.height,
+            occupied: std::collections::BTreeSet::new(),
+            slice: Some((start, start + rect.height)),
+            run_start: None,
+            min_height: 0.0,
+        });
+        start += rect.height;
+    }
+    for piece in placed {
+        let (at, column) = (piece.column / count, piece.column % count);
+        let (record, box_rect) = pieces[at];
+        let node = nested.children[piece.entry];
+        let layout = tree.nodes[node].layout;
+        let column_x = nested.left + nested.context.column_offset_x(column);
+        let rect = FragmentRect {
+            x: column_x + lineless::inline_offset(tree, node, nested.context, layout.size.width),
+            y: piece.y,
+            width: layout.size.width,
+            height: piece.height,
+        };
+        // The clip holds the column and all of the child, which its inline
+        // offset may push past the column.
+        let clip_x = column_x.min(rect.x);
+        let clip = FragmentRect {
+            x: clip_x,
+            y: 0.0,
+            width: (rect.x + rect.width).max(column_x + nested.context.column_width) - clip_x,
+            height: box_rect.height,
+        };
+        tree.fragment_tree.try_push(LayoutFragment {
+            node_id: node,
+            parent: Some(record),
+            fragmentainer: at * count + column,
+            rect,
+            fragmentainer_clip: (piece.count > 1).then_some(clip.into()),
+            fragment_index: piece.index,
+            fragment_count: piece.count,
+            line_start: None,
+            line_end: None,
+        })?;
+        if piece.height > 0.0 {
+            groups[at].occupied.insert(column);
+        }
+        if piece.index == 0 {
+            tree.nodes[node].layout.location = Point {
+                x: box_rect.x - first.x + rect.x,
+                y: box_rect.y - first.y + rect.y,
+            };
+            leave_block_offset_to_painter(tree, node);
+        }
+    }
+    // The groups of its own layout give way to those of its pieces.
+    tree.nodes[child].multicol_groups.clear();
+    tree.nodes[child].multicol_rows = groups;
+    Some(())
 }
 
 /// Whether a box has border or padding on either end of the block axis,

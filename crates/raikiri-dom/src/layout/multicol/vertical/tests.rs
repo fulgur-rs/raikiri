@@ -22,6 +22,7 @@ fn item(block: f32, lines: Option<Vec<(f32, f32)>>) -> Item {
         spanner: false,
         float: None,
         wrapper: None,
+        nested: None,
     }
 }
 

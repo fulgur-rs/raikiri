@@ -427,6 +427,7 @@ pub(super) fn layout(
             spanner,
             float,
             wrapper: wrapper_of(tree, index, child),
+            nested: None,
         });
     }
 
@@ -864,6 +865,7 @@ fn own_paragraph(
         spanner: false,
         float: None,
         wrapper: None,
+        nested: None,
     })
 }
 

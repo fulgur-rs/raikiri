@@ -12309,3 +12309,46 @@ fn the_own_lines_of_a_vertical_container_in_overflow_columns_overflow_it() {
     let overflow = doc.nodes[container].layout.scrollable_overflow_rect;
     assert!(overflow.bottom > 40.0, "{overflow:?}");
 }
+
+#[test]
+fn a_nested_column_child_pushed_by_its_margin_keeps_all_of_itself_in_the_clip() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    let body = doc.append_element(Some(html), "body", None::<&str>);
+    let outer = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:100px;columns:2;gap:10px 0;column-height:60px;column-wrap:wrap"),
+    );
+    let inner = doc.append_element(Some(outer), "div", Some("display:block;columns:2;gap:0"));
+    let child = doc.append_element(
+        Some(inner),
+        "div",
+        Some("display:block;height:360px;width:20px;margin-left:10px"),
+    );
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 800.0;
+    page.height = 600.0;
+    layout_single_page(&mut doc, &cascade, page).expect("layout Ok");
+    let pieces: Vec<_> = doc
+        .fragment_tree
+        .fragments
+        .iter()
+        .filter(|fragment| fragment.node_id == child)
+        .collect();
+    assert_eq!(pieces.len(), 8);
+    for piece in pieces {
+        let clip = piece.fragmentainer_clip.expect("piece clip").rect;
+        assert!(clip.x <= piece.rect.x, "{clip:?} {:?}", piece.rect);
+        assert!(
+            clip.x + clip.width >= piece.rect.x + piece.rect.width,
+            "{clip:?} {:?}",
+            piece.rect
+        );
+        assert!((clip.width - 30.0).abs() < 0.01, "{clip:?}");
+    }
+}

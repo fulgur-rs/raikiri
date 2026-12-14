@@ -1517,3 +1517,114 @@ fn a_paragraph_spanner_breaks_between_its_lines_at_an_outer_column_end() {
         ],
     );
 }
+
+#[test]
+fn a_column_container_in_the_rows_fills_its_columns_in_each_piece() {
+    let page = |container: &str, inner: &str| {
+        format!(
+            "<div style=\"width: 100px\">\
+             <div id=o style=\"columns: 2; gap: 10px 0; column-height: 60px; column-wrap: wrap;{container}\">\
+             <div id=i style=\"columns: 2; gap: 0\"><div id=g style=\"height: 360px\"></div></div>{inner}</div></div>"
+        )
+    };
+    let inner_rows: &[Piece] = &[
+        (8.0, 8.0, 50.0, 60.0),
+        (58.0, 8.0, 50.0, 60.0),
+        (8.0, 78.0, 50.0, 30.0),
+        (58.0, 78.0, 50.0, 30.0),
+    ];
+    let content: &[Piece] = &[
+        (8.0, 8.0, 25.0, 60.0),
+        (33.0, 8.0, 25.0, 60.0),
+        (58.0, 8.0, 25.0, 60.0),
+        (83.0, 8.0, 25.0, 60.0),
+        (8.0, 78.0, 25.0, 30.0),
+        (33.0, 78.0, 25.0, 30.0),
+        (58.0, 78.0, 25.0, 30.0),
+        (83.0, 78.0, 25.0, 30.0),
+    ];
+    // The last row balances: each piece holds two columns of its length.
+    check(
+        "balanced",
+        &page("", ""),
+        &[
+            ("o", &[(8.0, 8.0, 100.0, 130.0)]),
+            ("i", inner_rows),
+            ("g", content),
+        ],
+    );
+    check(
+        "container height",
+        &page(" height: 100px", ""),
+        &[
+            ("o", &[(8.0, 8.0, 100.0, 100.0)]),
+            ("i", inner_rows),
+            ("g", content),
+        ],
+    );
+    // Right to left, its columns start at the right and a narrower child
+    // stands at the right of its column.
+    check(
+        "right to left",
+        &page("", "")
+            .replace("gap: 0\"", "gap: 0; direction: rtl\"")
+            .replace("height: 360px\"", "height: 360px; width: 20px\""),
+        &[
+            ("i", inner_rows),
+            (
+                "g",
+                &[
+                    (38.0, 8.0, 20.0, 60.0),
+                    (13.0, 8.0, 20.0, 60.0),
+                    (88.0, 8.0, 20.0, 60.0),
+                    (63.0, 8.0, 20.0, 60.0),
+                    (38.0, 78.0, 20.0, 30.0),
+                    (13.0, 78.0, 20.0, 30.0),
+                    (88.0, 78.0, 20.0, 30.0),
+                    (63.0, 78.0, 20.0, 30.0),
+                ],
+            ),
+        ],
+    );
+    // A flex container measures the rows again after laying them out.
+    check(
+        "flex",
+        &page("", "")
+            .replace(
+                "<div style=\"width: 100px\">",
+                "<div style=\"display: flex; align-items: flex-start; width: 100px\">",
+            )
+            .replace("column-wrap: wrap;", "column-wrap: wrap; width: 100px;"),
+        &[("i", inner_rows), ("g", content)],
+    );
+    // Content after it shares the balanced last row.
+    check(
+        "followed",
+        &page("", "<div id=n style=\"height: 20px\"></div>").replace("360px", "300px"),
+        &[
+            (
+                "i",
+                &[
+                    (8.0, 8.0, 50.0, 60.0),
+                    (58.0, 8.0, 50.0, 60.0),
+                    (8.0, 78.0, 50.0, 25.0),
+                    (58.0, 78.0, 50.0, 5.0),
+                ],
+            ),
+            (
+                "g",
+                &[
+                    (8.0, 8.0, 25.0, 60.0),
+                    (33.0, 8.0, 25.0, 60.0),
+                    (58.0, 8.0, 25.0, 60.0),
+                    (83.0, 8.0, 25.0, 60.0),
+                    (8.0, 78.0, 25.0, 25.0),
+                    (33.0, 78.0, 25.0, 25.0),
+                    (58.0, 78.0, 25.0, 5.0),
+                    (83.0, 78.0, 25.0, 5.0),
+                ],
+            ),
+            ("n", &[(58.0, 83.0, 50.0, 20.0)]),
+        ],
+    );
+}

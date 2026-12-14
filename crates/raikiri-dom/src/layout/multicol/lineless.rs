@@ -3597,6 +3597,61 @@ pub(super) fn fill_rows(
     )
 }
 
+/// The length of the stream of `children`, the children of a column
+/// container, when its columns may cut it anywhere: boxes that break
+/// anywhere, with no block margins and no forced breaks. Columns of any
+/// lengths then take exactly that much of it each.
+pub(super) fn even_length(tree: &LayoutSession<'_>, children: &[usize]) -> Option<f32> {
+    children.iter().try_fold(0.0f32, |length, &child| {
+        let node = &tree.nodes[child];
+        let item = item(tree, child, node.layout.size.height, None);
+        (item.splittable
+            && !item.whole
+            && item.margin_top == 0.0
+            && item.margin_bottom == 0.0
+            && node.break_before == BreakBetween::Auto
+            && node.break_after == BreakBetween::Auto)
+            .then_some(length + item.height)
+    })
+}
+
+/// The pieces of `children` (see [`even_length`]) in columns whose block
+/// sizes `height_of` gives, numbered from the first; their `row` is 0.
+/// `None` past `max_pieces`.
+pub(super) fn place_evenly(
+    tree: &LayoutSession<'_>,
+    children: &[usize],
+    height_of: &dyn Fn(usize) -> f32,
+    max_pieces: usize,
+) -> Option<Vec<RowPiece>> {
+    let items: Vec<Item> = children
+        .iter()
+        .map(|&child| item(tree, child, tree.nodes[child].layout.size.height, None))
+        .collect();
+    let placement = place_columns(&items, height_of, max_pieces, usize::MAX, false).ok()?;
+    Some(
+        placement
+            .pieces
+            .iter()
+            .enumerate()
+            .flat_map(|(entry, pieces)| {
+                pieces
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, piece)| RowPiece {
+                        entry,
+                        row: 0,
+                        column: piece.column,
+                        y: piece.top,
+                        height: piece.height,
+                        index,
+                        count: pieces.len(),
+                    })
+            })
+            .collect(),
+    )
+}
+
 /// [`fill_rows`] for the stream `items`.
 fn fill_item_rows(
     items: &[Item],
