@@ -822,3 +822,698 @@ fn rows_follow_the_height_a_flex_container_allocates() {
         ],
     );
 }
+
+/// An outer container with two columns 100px wide and 100px high, 20px
+/// apart, around `inner`.
+fn in_outer_columns(inner: &str) -> String {
+    format!(
+        "<div style=\"columns: 2; column-fill: auto; height: 100px; gap: 0 20px; width: 220px\">{inner}</div>"
+    )
+}
+
+#[test]
+fn a_row_that_an_outer_column_does_not_hold_moves_to_the_next_one() {
+    // The third row ends 5px above the end of the outer column, which cuts
+    // the gap after it: the fourth row starts the next outer column.
+    check(
+        "move",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 25px\">\
+             <div id=a style=\"height: 150px\"></div><div id=b style=\"height: 150px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 95.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 45.0, 25.0),
+                    (63.0, 8.0, 45.0, 25.0),
+                    (8.0, 43.0, 45.0, 25.0),
+                    (63.0, 43.0, 45.0, 25.0),
+                    (8.0, 78.0, 45.0, 25.0),
+                    (63.0, 78.0, 45.0, 25.0),
+                ],
+            ),
+            (
+                "b",
+                &[
+                    (128.0, 8.0, 45.0, 25.0),
+                    (183.0, 8.0, 45.0, 25.0),
+                    (128.0, 43.0, 45.0, 25.0),
+                    (183.0, 43.0, 45.0, 25.0),
+                    (128.0, 78.0, 45.0, 25.0),
+                    (183.0, 78.0, 45.0, 25.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rows_taller_than_an_outer_column_are_cut_at_its_end() {
+    // The container starts 30px down its outer column. Its first row stays
+    // there and goes on in the next outer column; the second row moves to
+    // the start of the third one and is cut at its end.
+    check(
+        "tall",
+        &in_outer_columns(
+            "<div id=pre style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 150px\">\
+             <div id=a style=\"height: 600px\"></div></div><div id=after style=\"height: 5px\"></div>",
+        ),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 100.0),
+                    (368.0, 8.0, 100.0, 50.0),
+                ],
+            ),
+            (
+                "a",
+                &[
+                    (8.0, 38.0, 45.0, 70.0),
+                    (63.0, 38.0, 45.0, 70.0),
+                    (128.0, 8.0, 45.0, 80.0),
+                    (183.0, 8.0, 45.0, 80.0),
+                    (248.0, 8.0, 45.0, 100.0),
+                    (303.0, 8.0, 45.0, 100.0),
+                    (368.0, 8.0, 45.0, 50.0),
+                    (423.0, 8.0, 45.0, 50.0),
+                ],
+            ),
+            ("after", &[(368.0, 58.0, 100.0, 5.0)]),
+        ],
+    );
+    // A balanced last row is cut the same way.
+    check(
+        "balanced",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; gap: 10px 0; column-height: 150px\">\
+             <div id=a style=\"height: 500px\"></div></div>",
+        ),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 100.0),
+                ],
+            ),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 50.0, 100.0),
+                    (58.0, 8.0, 50.0, 100.0),
+                    (128.0, 8.0, 50.0, 50.0),
+                    (178.0, 8.0, 50.0, 50.0),
+                    (248.0, 8.0, 50.0, 100.0),
+                    (298.0, 8.0, 50.0, 100.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rows_broken_across_outer_columns_keep_the_insets_at_the_ends() {
+    check(
+        "insets",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 45px; \
+             padding: 5px 0; border: solid; border-width: 2px 0\">\
+             <div id=a style=\"height: 300px\"></div></div>",
+        ),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 8.0, 100.0, 100.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 52.0),
+                ],
+            ),
+            (
+                "a",
+                &[
+                    (8.0, 15.0, 45.0, 45.0),
+                    (63.0, 15.0, 45.0, 45.0),
+                    (128.0, 8.0, 45.0, 45.0),
+                    (183.0, 8.0, 45.0, 45.0),
+                    (128.0, 63.0, 45.0, 45.0),
+                    (183.0, 63.0, 45.0, 45.0),
+                    (248.0, 8.0, 45.0, 30.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_spanner_moves_with_its_row_to_the_next_outer_column() {
+    check(
+        "spanner",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 13px 0; column-height: 60px\">\
+             <div id=a style=\"height: 100px\"></div>\
+             <div id=s style=\"column-span: all; height: 20px\"></div>\
+             <div id=b style=\"height: 80px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 60.0)]),
+            ("a", &[(8.0, 8.0, 50.0, 50.0), (58.0, 8.0, 50.0, 50.0)]),
+            ("s", &[(128.0, 8.0, 100.0, 20.0)]),
+            ("b", &[(128.0, 28.0, 50.0, 40.0), (178.0, 28.0, 50.0, 40.0)]),
+        ],
+    );
+}
+
+#[test]
+fn the_lines_of_a_paragraph_go_on_in_the_rows_of_the_next_outer_column() {
+    let spans = (0..14)
+        .map(|index| format!("<span id=l{index}>x</span>"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let line = |x: f32, y: f32| -> &'static [Piece] { Box::leak(Box::new([(x, y, 10.0, 10.0)])) };
+    let ids: Vec<String> = (0..14).map(|index| format!("l{index}")).collect();
+    // Three lines to a column, two rows of them in the first outer column
+    // and the last two lines in the next one.
+    let places = [
+        (8.0, 8.0),
+        (8.0, 18.0),
+        (8.0, 28.0),
+        (63.0, 8.0),
+        (63.0, 18.0),
+        (63.0, 28.0),
+        (8.0, 48.0),
+        (8.0, 58.0),
+        (8.0, 68.0),
+        (63.0, 48.0),
+        (63.0, 58.0),
+        (63.0, 68.0),
+        (128.0, 8.0),
+        (128.0, 18.0),
+    ];
+    let mut expected: Vec<(&str, &[Piece])> = ids
+        .iter()
+        .zip(places)
+        .map(|(id, (x, y))| (id.as_str(), line(x, y)))
+        .collect();
+    expected.push(("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 30.0)]));
+    check(
+        "paragraph",
+        &in_outer_columns(&format!(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <p style=\"margin: 0\">{spans}</p></div>"
+        )),
+        &expected,
+    );
+}
+
+#[test]
+fn the_first_row_starts_where_the_container_does_and_goes_on_in_the_next_outer_column() {
+    // Only 2px of the outer column are left: the first row starts there all
+    // the same and goes on in the next outer column, as in Chromium.
+    check(
+        "first row",
+        &in_outer_columns(
+            "<div id=pre style=\"height: 98px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+             <div id=a style=\"height: 200px\"></div></div>",
+        ),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 106.0, 100.0, 2.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 40.0),
+                ],
+            ),
+            (
+                "a",
+                &[
+                    (8.0, 106.0, 45.0, 2.0),
+                    (63.0, 106.0, 45.0, 2.0),
+                    (128.0, 8.0, 45.0, 38.0),
+                    (183.0, 8.0, 45.0, 38.0),
+                    (128.0, 56.0, 45.0, 40.0),
+                    (183.0, 56.0, 45.0, 40.0),
+                    (248.0, 8.0, 45.0, 40.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_spanner_the_rest_of_its_row_does_not_hold_starts_the_next_outer_column() {
+    check(
+        "spanner after a balanced row",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+             <div id=a style=\"height: 150px\"></div>\
+             <div id=s style=\"column-span: all; height: 30px\"></div>\
+             <div id=b style=\"height: 60px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 90.0)]),
+            (
+                "a",
+                &[
+                    (8.0, 8.0, 45.0, 40.0),
+                    (63.0, 8.0, 45.0, 40.0),
+                    (8.0, 58.0, 45.0, 35.0),
+                    (63.0, 58.0, 45.0, 35.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 30.0)]),
+            (
+                "b",
+                &[
+                    (128.0, 38.0, 45.0, 10.0),
+                    (183.0, 38.0, 45.0, 10.0),
+                    (128.0, 58.0, 45.0, 40.0),
+                ],
+            ),
+        ],
+    );
+    // A spanner taller than a row stays in the outer column that holds it.
+    check(
+        "tall spanner",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+             <div id=a style=\"height: 70px\"></div>\
+             <div id=s style=\"column-span: all; height: 45px\"></div>\
+             <div id=b style=\"height: 60px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 40.0)]),
+            ("a", &[(8.0, 8.0, 45.0, 35.0), (63.0, 8.0, 45.0, 35.0)]),
+            ("s", &[(8.0, 58.0, 100.0, 45.0)]),
+            ("b", &[(128.0, 8.0, 45.0, 40.0), (183.0, 8.0, 45.0, 20.0)]),
+        ],
+    );
+}
+
+#[test]
+fn an_outer_column_end_cuts_a_spanner_that_reaches_past_it() {
+    check(
+        "cut spanner",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 5px 10px; column-height: 45px\">\
+             <div id=a style=\"height: 90px\"></div>\
+             <div id=s style=\"column-span: all; height: 60px\"></div>\
+             <div id=b style=\"height: 40px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 45.0)]),
+            ("a", &[(8.0, 8.0, 45.0, 45.0), (63.0, 8.0, 45.0, 45.0)]),
+            ("s", &[(8.0, 58.0, 100.0, 50.0), (128.0, 8.0, 100.0, 10.0)]),
+            ("b", &[(128.0, 18.0, 45.0, 35.0), (183.0, 18.0, 45.0, 5.0)]),
+        ],
+    );
+}
+
+#[test]
+fn rows_the_strategy_does_not_lay_out_keep_the_ordinary_nested_columns() {
+    // An empty box whose margins collapse through it keeps the container
+    // off the rows, in the outer columns too: the ordinary nested layout
+    // still breaks it across them, starting with the whole first outer
+    // column, as Chromium's box does.
+    let pieces = pieces_of(&in_outer_columns(
+        "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+         <div style=\"margin: 5px 0\"></div><div style=\"height: 250px\"></div></div>",
+    ));
+    let boxes: Vec<Piece> = pieces
+        .iter()
+        .filter(|(id, _)| id == "c")
+        .map(|(_, rect)| *rect)
+        .collect();
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert_eq!(boxes[0], (8.0, 8.0, 100.0, 100.0));
+    assert_eq!((boxes[1].0, boxes[1].1), (128.0, 8.0));
+}
+
+#[test]
+fn a_bottom_padding_the_outer_column_has_no_room_for_moves_to_the_next_one() {
+    // The rows fit in the first outer column and only the bottom padding
+    // reaches past it: the box ends after the rows, and the padding takes
+    // the next outer column.
+    check(
+        "padding past the end",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; padding-bottom: 80px\">\
+             <div id=a style=\"height: 60px\"></div></div>",
+        ),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 40.0), (128.0, 8.0, 100.0, 80.0)]),
+            ("a", &[(8.0, 8.0, 45.0, 40.0), (63.0, 8.0, 45.0, 20.0)]),
+        ],
+    );
+    check(
+        "padding after the second row",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; padding-bottom: 20px\">\
+             <div id=a style=\"height: 160px\"></div></div>",
+        ),
+        &[("c", &[(8.0, 8.0, 100.0, 90.0), (128.0, 8.0, 100.0, 20.0)])],
+    );
+    check(
+        "padding after a later outer column",
+        "<div style=\"columns: 3; column-fill: auto; height: 100px; gap: 0 20px; width: 340px\">\
+         <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; padding-bottom: 20px\">\
+         <div id=a style=\"height: 320px\"></div></div></div>",
+        &[(
+            "c",
+            &[
+                (8.0, 8.0, 100.0, 100.0),
+                (128.0, 8.0, 100.0, 90.0),
+                (248.0, 8.0, 100.0, 20.0),
+            ],
+        )],
+    );
+}
+
+#[test]
+fn a_container_that_fits_below_earlier_content_keeps_its_offset() {
+    // The rows fit in the rest of the outer column: the next sibling
+    // follows the container's box, not the top of the column.
+    check(
+        "fits",
+        &in_outer_columns(
+            "<div id=p style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+             <div id=a style=\"height: 20px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 40.0)]),
+            ("a", &[(8.0, 38.0, 45.0, 20.0)]),
+            ("n", &[(8.0, 78.0, 100.0, 10.0)]),
+        ],
+    );
+    check(
+        "fits with padding and margin",
+        &in_outer_columns(
+            "<div id=p style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; padding: 5px 0; margin-bottom: 3px\">\
+             <div id=a style=\"height: 60px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 50.0)]),
+            ("a", &[(8.0, 43.0, 45.0, 40.0), (63.0, 43.0, 45.0, 20.0)]),
+            ("n", &[(8.0, 91.0, 100.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
+fn an_outer_column_end_does_not_cut_a_monolithic_spanner() {
+    let page = |style: &str| {
+        in_outer_columns(&format!(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; contain: size; {style}\"></div>\
+             <div id=b style=\"height: 30px\"></div></div>"
+        ))
+    };
+    // The rest of the outer column holds it, with its margins.
+    check(
+        "fits",
+        &page("height: 20px; margin: 4px 0 6px"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 30.0)]),
+            ("s", &[(8.0, 82.0, 100.0, 20.0)]),
+            ("b", &[(128.0, 8.0, 45.0, 30.0)]),
+        ],
+    );
+    // The rest of the outer column does not hold it: it starts the next.
+    check(
+        "moves",
+        &page("height: 60px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (128.0, 68.0, 45.0, 10.0),
+                    (183.0, 68.0, 45.0, 10.0),
+                    (248.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    // Longer than an outer column, it overflows the one it starts, without
+    // its margin, and what follows starts the next.
+    check(
+        "overflows",
+        &page("height: 150px; margin-top: 5px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 150.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 150.0)]),
+            ("b", &[(248.0, 8.0, 45.0, 30.0)]),
+        ],
+    );
+    check(
+        "overflows at the end",
+        &in_outer_columns(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; contain: size; height: 150px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 150.0)]),
+            ("s", &[(128.0, 8.0, 100.0, 150.0)]),
+            ("n", &[(248.0, 8.0, 100.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
+fn a_spanner_that_avoids_a_break_inside_moves_to_the_next_outer_column() {
+    let page = |style: &str| {
+        in_outer_columns(&format!(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; margin-top: 5px; {style}\"></div>\
+             <div id=b style=\"height: 30px\"></div></div>"
+        ))
+    };
+    for avoid in ["avoid", "avoid-column"] {
+        check(
+            avoid,
+            &page(&format!("break-inside: {avoid}; height: 60px")),
+            &[
+                ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+                (
+                    "b",
+                    &[
+                        (128.0, 68.0, 45.0, 10.0),
+                        (183.0, 68.0, 45.0, 10.0),
+                        (248.0, 8.0, 45.0, 10.0),
+                    ],
+                ),
+            ],
+        );
+    }
+    // Longer than an outer column, it is cut where the next one ends.
+    check(
+        "longer",
+        &page("break-inside: avoid; height: 150px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 70.0),
+                ],
+            ),
+            (
+                "s",
+                &[(128.0, 8.0, 100.0, 100.0), (248.0, 8.0, 100.0, 50.0)],
+            ),
+            ("b", &[(248.0, 58.0, 45.0, 20.0), (303.0, 58.0, 45.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
+fn negative_margins_move_a_spanner_without_shortening_it() {
+    let inner = "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; width: 100px\">\
+         <div id=a style=\"height: 30px\"></div>\
+         <div id=s style=\"column-span: all; height: 60px; margin-bottom: -20px; margin-top: -10px\"></div>\
+         <div id=b style=\"height: 30px\"></div></div>";
+    check(
+        "negative margins",
+        inner,
+        &[
+            ("s", &[(8.0, 48.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 88.0, 45.0, 10.0),
+                    (63.0, 88.0, 45.0, 10.0),
+                    (8.0, 108.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    check(
+        "negative margins in outer columns",
+        &in_outer_columns(&inner.replace(" width: 100px", "")),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 40.0)]),
+            ("s", &[(8.0, 48.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 88.0, 45.0, 10.0),
+                    (63.0, 88.0, 45.0, 10.0),
+                    (128.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rows_after_a_spanner_taller_than_every_outer_column_counted_still_follow() {
+    // The rows past the outer columns the layout counts follow one another,
+    // so the layout ends.
+    let pieces = pieces_of(&in_outer_columns(
+        "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+         <div id=s style=\"column-span: all; height: 200000px\"></div>\
+         <div id=b style=\"height: 30px\"></div>\
+         <div id=t style=\"column-span: all; height: 10px\"></div>\
+         <div id=d style=\"height: 30px\"></div></div>",
+    ));
+    assert!(pieces.iter().any(|(id, _)| id == "d"), "{pieces:?}");
+}
+
+#[test]
+fn a_paragraph_spanner_breaks_between_its_lines_at_an_outer_column_end() {
+    let page = |style: &str| {
+        format!(
+            "<div style=\"columns: 2; column-fill: auto; height: 100px; gap: 0 20px; width: 220px; font: 20px/20px Ahem\">\
+             <div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all;{style}\">\
+             <span id=x>X</span><br><span id=y>Y</span><br><span id=w>Z</span></div>\
+             <div id=b style=\"height: 30px\"></div></div></div>"
+        )
+    };
+    // Two lines fit, but the widows leave one: no break between lines is
+    // allowed, so the paragraph moves to the next outer column whole.
+    check(
+        "orphans and widows",
+        &page(""),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 48.0, 20.0, 20.0)]),
+            (
+                "b",
+                &[
+                    (128.0, 68.0, 45.0, 10.0),
+                    (183.0, 68.0, 45.0, 10.0),
+                    (248.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    // One line may stay: the rest goes on at the top of the next outer
+    // column.
+    check(
+        "a line in each",
+        &page("orphans: 1; widows: 1"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 70.0)]),
+            ("x", &[(8.0, 78.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(128.0, 48.0, 45.0, 30.0)]),
+        ],
+    );
+    // A paragraph that avoids a break inside it moves on whole, and breaks
+    // between its lines only where it is longer than an outer column.
+    check(
+        "avoid",
+        &page("orphans: 1; widows: 1; break-inside: avoid"),
+        &[
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 48.0, 20.0, 20.0)]),
+        ],
+    );
+    check(
+        "avoid but taller",
+        &page("orphans: 1; widows: 1; break-inside: avoid").replace(
+            "<span id=w>Z</span>",
+            "Z<br>A<br>B<br>C<br><span id=w>D</span>",
+        ),
+        &[
+            ("x", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(248.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(248.0, 48.0, 45.0, 30.0)]),
+        ],
+    );
+    // A paragraph the outer column holds stays whole where it is.
+    check(
+        "fits",
+        &in_outer_columns(
+            "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px; font: 10px/10px Ahem\">\
+             <div style=\"height: 50px\"></div>\
+             <div style=\"column-span: all\"><span id=x>X</span><br><span id=y>Y</span></div></div>",
+        ),
+        &[
+            ("x", &[(8.0, 48.0, 10.0, 10.0)]),
+            ("y", &[(8.0, 58.0, 10.0, 10.0)]),
+        ],
+    );
+    check(
+        "margins",
+        &page("orphans: 1; widows: 1; margin-top: 5px; margin-bottom: 7px"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 70.0)]),
+            ("x", &[(8.0, 83.0, 20.0, 20.0)]),
+            ("y", &[(128.0, 8.0, 20.0, 20.0)]),
+            ("w", &[(128.0, 28.0, 20.0, 20.0)]),
+            ("b", &[(128.0, 55.0, 45.0, 23.0), (183.0, 55.0, 45.0, 7.0)]),
+        ],
+    );
+}

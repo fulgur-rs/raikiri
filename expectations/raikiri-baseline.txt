@@ -5656,6 +5656,7 @@ css/css-multicol/column-height-003.html
 css/css-multicol/column-height-004.html
 css/css-multicol/column-height-005.html
 css/css-multicol/column-height-006.html
+css/css-multicol/column-height-007.html
 css/css-multicol/column-height-009.html
 css/css-multicol/column-height-010.html
 css/css-multicol/column-height-012.html
@@ -5671,6 +5672,10 @@ css/css-multicol/column-height-021.html
 css/css-multicol/column-height-022.html
 css/css-multicol/column-height-023.html
 css/css-multicol/column-height-024.html
+css/css-multicol/column-height-025.html
+css/css-multicol/column-height-027.html
+css/css-multicol/column-height-028.html
+css/css-multicol/column-height-029.html
 css/css-multicol/column-height-030.html
 css/css-multicol/column-wrap-no-constraints-002.html
 # --- box-decoration-break: clone intrinsic sizes (WPT pin, EXACT, Linux, 2026-12-13) ---

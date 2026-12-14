@@ -5897,6 +5897,9 @@ struct NestedContinuation {
     /// Its border-box block end in the last outer column it reaches, from
     /// that column's top.
     end: f32,
+    /// The rows of columns of a container with a column height that wraps,
+    /// which take the place of the rows above.
+    column_rows: Option<rows::NestedRows>,
 }
 
 impl NestedContinuation {
@@ -5949,8 +5952,44 @@ fn plan_nested_continuation(
     border_box_size: Size<f32>,
     break_before: bool,
 ) -> Option<NestedContinuation> {
+    let style = layout_node(tree, child).multicol?;
+    let row_step = outer.column_offset_x(1) - outer.column_offset_x(0);
+    // Rows of columns of a height of their own go on in the outer columns
+    // whole, or cut at their ends. A container whose rows fit, or that the
+    // rows do not lay out, goes on as below.
+    let offset = cursor + margin_top;
+    if style.rows.is_active()
+        && rows::supported(tree, child).is_some()
+        && let Some(plan) = rows::plan_nested(
+            tree,
+            child,
+            border_box_size,
+            offset,
+            fragmentainer_height,
+            outer.column_width,
+        )
+    {
+        return Some(NestedContinuation {
+            root: latest_root(tree, child)?,
+            children: Vec::new(),
+            rows: paragraph_group::Rows {
+                fragments: Vec::new(),
+                heights: Vec::new(),
+            },
+            lineless: Vec::new(),
+            context: outer,
+            content_origin: Point::ZERO,
+            cloned: false,
+            block_end_inset: 0.0,
+            row_top: -offset,
+            row_step,
+            first_height: plan.first_height,
+            columns: plan.columns,
+            end: plan.end,
+            column_rows: Some(plan),
+        });
+    }
     let node = layout_node(tree, child);
-    let style = node.multicol?;
     let css = style_of(tree, child);
     // Children that hold no lines are cut at any block offset, so their
     // container may also have a definite height and continue in overflow
@@ -6003,7 +6042,6 @@ fn plan_nested_continuation(
     }
     let context = FragmentationContext::resolve(content_width, None, style)?;
     let row_top = -(cursor + margin_top);
-    let row_step = outer.column_offset_x(1) - outer.column_offset_x(0);
     let max_pieces = tree
         .fragment_tree
         .limit
@@ -6049,6 +6087,7 @@ fn plan_nested_continuation(
             first_height,
             columns,
             end,
+            column_rows: None,
         });
     }
     let root = latest_root(tree, child)?;
@@ -6112,6 +6151,7 @@ fn plan_nested_continuation(
         first_height,
         columns,
         end,
+        column_rows: None,
     })
 }
 
@@ -6148,6 +6188,9 @@ fn apply_nested_continuation(
     tree: &mut LayoutSession<'_>,
     plan: &NestedContinuation,
 ) -> Option<()> {
+    if let Some(column_rows) = &plan.column_rows {
+        return rows::apply_nested(tree, plan.root, column_rows, plan.row_top, plan.row_step);
+    }
     let root = tree.fragment_tree.fragments[plan.root];
     tree.fragment_tree.fragments[plan.root].rect.height = plan.first_height;
     let replaced: std::collections::HashSet<usize> = plan.children.iter().copied().collect();

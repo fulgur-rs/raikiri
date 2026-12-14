@@ -24,6 +24,7 @@ pub(super) const MAX_COLUMNS: usize = 1_024;
 pub(super) const BALANCE_STEPS: usize = 32;
 
 /// A child of the container in the stream of the columns.
+#[derive(Clone)]
 pub(super) struct Item {
     pub(super) child: usize,
     /// The physical border box size the child was laid out at.

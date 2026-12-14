@@ -174,7 +174,7 @@ pub(crate) fn prepare(
             result.insert(
                 node_id,
                 gaps.iter()
-                    .map(|&(middle, top, length)| {
+                    .map(|&(middle, top, length, _)| {
                         PaintRect::new(middle - width / 2.0, top, width, length)
                     })
                     .collect(),
@@ -316,6 +316,17 @@ impl Document {
     }
 
     fn row_column_rules(&self, owner: usize, width: f32, fragmentainer: usize) -> Vec<PaintRect> {
+        // Rows of columns of a height of their own record their gaps, in the
+        // box of each outer column that holds them.
+        if let Some(gaps) = &self.nodes[owner].row_column_gaps {
+            return gaps
+                .iter()
+                .filter(|gap| gap.3 == fragmentainer)
+                .map(|&(middle, top, length, _)| {
+                    PaintRect::new(middle - width / 2.0, top, width, length)
+                })
+                .collect();
+        }
         self.row_in(owner, fragmentainer)
             .into_iter()
             .flat_map(|row| {
