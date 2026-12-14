@@ -60,6 +60,9 @@ pub(super) struct Item {
     pub(super) float: Option<bool>,
     /// The plain wrapper that holds the child, if any.
     pub(super) wrapper: Option<usize>,
+    /// For a column container, the columns of its own that each of its
+    /// pieces holds.
+    pub(super) nested: Option<super::rows::NestedColumns>,
 }
 
 impl Item {

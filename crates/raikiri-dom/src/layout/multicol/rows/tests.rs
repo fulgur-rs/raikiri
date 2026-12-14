@@ -22,6 +22,7 @@ fn block(block: f32) -> Item {
         spanner: false,
         float: None,
         wrapper: None,
+        nested: None,
     }
 }
 

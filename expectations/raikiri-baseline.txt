@@ -5657,6 +5657,7 @@ css/css-multicol/column-height-004.html
 css/css-multicol/column-height-005.html
 css/css-multicol/column-height-006.html
 css/css-multicol/column-height-007.html
+css/css-multicol/column-height-008.html
 css/css-multicol/column-height-009.html
 css/css-multicol/column-height-010.html
 css/css-multicol/column-height-012.html
