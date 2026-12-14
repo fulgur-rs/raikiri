@@ -1455,6 +1455,42 @@ fn generated_floats_and_items_extend_the_scroll_size_and_area() {
 }
 
 #[test]
+fn the_generated_float_of_an_inline_element_extends_the_scroll_size_from_its_paragraph() {
+    // The float of the `::before` of the span is a float of the paragraph of
+    // the box: too wide for the rest of the first line, it starts at the
+    // left of the next line, whatever the span's place on the line.
+    // Chromium gives the box a scroll size of 300 by 2520.
+    let (_dir, mut rt) = runtime(
+        "<style>body{margin:0;line-height:20px}\
+         #s::before{content:'';float:left;width:300px;height:2500px}</style>\
+         <div id='box' style='width:100px;height:100px;overflow:hidden'>XXXX <span id='s'>A</span></div>",
+    );
+    let metrics = text(
+        &mut rt,
+        "var box = document.getElementById('box'); box.scrollWidth + ' ' + box.scrollHeight",
+    );
+    assert_eq!(metrics, "300 2520");
+}
+
+#[test]
+fn the_generated_float_of_an_inline_element_in_an_anonymous_cell_sits_below_the_row() {
+    // The span's paragraph is an anonymous cell below a 30px row: its float
+    // reaches 2530px down, as Chromium gives the scroll height of the box.
+    let (_dir, mut rt) = runtime(
+        "<style>body{margin:0;line-height:20px}\
+         #s::before{content:'';float:left;width:10px;height:2500px}</style>\
+         <div id='box' style='width:100px;height:100px;overflow:hidden'>\
+         <div style='display:table;width:100px'><div style='display:table-row'>\
+         <div style='display:table-cell;height:30px'></div></div><span id='s'>A</span></div></div>",
+    );
+    let metrics = text(
+        &mut rt,
+        "var box = document.getElementById('box'); box.scrollWidth + ' ' + box.scrollHeight",
+    );
+    assert_eq!(metrics, "100 2530");
+}
+
+#[test]
 fn a_generated_float_that_overflows_to_the_start_adds_no_scroll_size() {
     let (_dir, mut rt) = runtime(
         "<style>body{margin:0}\

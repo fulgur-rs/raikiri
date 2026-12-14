@@ -501,3 +501,284 @@ fn a_generated_float_on_a_later_line_moves_with_it_to_the_next_page() {
         "{runs:?}"
     );
 }
+
+/// The float of a `::before` or `::after` of an inline element is a float of
+/// the paragraph the element sits in, anchored where the element starts or
+/// ends (CSS 2.1 §9.5.1).
+#[test]
+fn floats_of_an_inline_element_are_floats_of_its_paragraph() {
+    assert_rows(&[
+        // The float and its margin push the element's text and what follows.
+        (
+            r#"<style>.w::before{content:"xx";float:left;margin-right:5px}</style><div id=w><span class=w id=s>A</span> <b id=b>B</b></div>"#,
+            &[
+                ("w", [0.0, 0.0, 800.0, 10.0]),
+                ("s", [25.0, 0.0, 10.0, 10.0]),
+                ("b", [45.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [0.0, 8.0])],
+        ),
+        // An `::after` float shortens the lines from the right.
+        (
+            r#"<style>.w::after{content:"";float:right;width:30px;height:20px}</style><div id=w style="width:100px"><span class=w id=s>AAAA AAAA AAAA</span></div><div id=n>N</div>"#,
+            &[
+                ("w", [0.0, 0.0, 100.0, 20.0]),
+                ("s", [0.0, 0.0, 90.0, 20.0]),
+                ("n", [0.0, 20.0, 800.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A float of a nested element anchored after text on the line.
+        (
+            r#"<style>.w::before{content:"";float:left;width:30px;height:20px}</style><div id=w style="width:100px">X<span><span class=w id=s>A</span></span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 100.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A right-to-left paragraph.
+        (
+            r#"<style>.w::before{content:"";float:left;width:30px;height:20px}</style><div id=w dir=rtl style="width:100px"><span class=w id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 100.0, 10.0]),
+                ("s", [90.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // An inline-block in a paragraph holds the floats of its own
+        // pseudo-elements and of the inline elements inside it.
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;height:10px}</style><div id=w style="width:200px">XX <span id=i class=w style="display:inline-block;width:60px">A<span id=a>B</span></span> Y</div>"#,
+            &[
+                ("i", [30.0, 0.0, 60.0, 10.0]),
+                ("a", [60.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;height:10px}</style><div id=w style="width:200px">XX <span id=i style="display:inline-block;width:60px">A<span class=w id=a>B</span></span> Y</div>"#,
+            &[
+                ("i", [30.0, 0.0, 60.0, 10.0]),
+                ("a", [60.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // The paragraph of an anonymous table cell holds the float.
+        (
+            r#"<style>.w::before{content:"xx";float:left}</style><div id=w style="display:table;width:100px"><span class=w id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 100.0, 10.0]),
+                ("s", [20.0, 0.0, 10.0, 10.0]),
+            ],
+            &[("xx", [0.0, 8.0])],
+        ),
+        // The anonymous cell of the paragraph follows a cell, or a row.
+        (
+            r#"<style>.w::before{content:"xx";float:left}</style><div id=w style="display:table;width:200px"><div id=c style="display:table-cell;width:50px;height:30px">C</div><span class=w id=s>A</span></div>"#,
+            &[("s", [70.0, 0.0, 10.0, 10.0])],
+            &[("xx", [50.0, 8.0])],
+        ),
+        (
+            r#"<style>.w::before{content:"xx";float:left}</style><div id=w style="display:table;width:200px"><div style="display:table-row"><div id=c style="display:table-cell;height:30px">C</div></div><span class=w id=s>A</span></div>"#,
+            &[("s", [20.0, 30.0, 10.0, 10.0])],
+            &[("xx", [0.0, 38.0])],
+        ),
+        // The paragraph of an inline-block holds the float.
+        (
+            r#"<style>.w::before{content:"";float:left;width:30px;height:20px}</style><div id=w style="display:inline-block;width:100px"><span class=w id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 100.0, 20.0]),
+                ("s", [30.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+    ]);
+}
+
+/// A percentage padding of a generated float or item resolves against the
+/// same containing block as its percentage width (CSS Box 4 §3.2), and adds
+/// to its border box.
+#[test]
+fn percentage_padding_of_generated_boxes_resolves_against_the_container() {
+    assert_rows(&[
+        // A float with content, a percentage width and a percentage padding.
+        (
+            r#"<style>.w::before{content:"x";float:left;width:10%;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A fixed width with a percentage padding.
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // The float of an inline element.
+        (
+            r#"<style>.w::before{content:"";float:left;width:10%;padding-left:10%;height:10px}</style><div id=w style="width:200px"><span class=w id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A flex item.
+        (
+            r#"<style>.w::before{content:"";width:10%;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A flex item with a percentage `flex-basis`.
+        (
+            r#"<style>.w::before{content:"";flex-basis:10%;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 10.0]),
+                ("s", [40.0, 0.0, 10.0, 10.0]),
+            ],
+            &[],
+        ),
+        // The length stays the floor of the float's or grid item's width
+        // where the container is sized from its content, and the percentage
+        // counts as zero there.
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;padding-left:10%;height:10px}</style><div id=o style="float:left"><div id=w class=w></div></div>"#,
+            &[("o", [0.0, 0.0, 20.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:20px;padding-left:10%;height:10px}</style><div id=w class=w style="display:inline-grid"><span id=s>A</span></div>"#,
+            &[
+                ("w", [0.0, 0.0, 20.0, 20.0]),
+                ("s", [0.0, 10.0, 20.0, 10.0]),
+            ],
+            &[],
+        ),
+        // A flex item with a length and a percentage padding, which shrinks
+        // to fit, also as a scroll container.
+        (
+            r#"<style>.w::before{content:"";width:20px;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [40.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:200px;padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:100px"><span id=s>A</span></div>"#,
+            &[("s", [90.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:200px;padding-left:10%;overflow:hidden;height:10px}</style><div id=w class=w style="display:flex;width:100px"><span id=s>A</span></div>"#,
+            &[("s", [90.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // A `calc()` padding that resolves below zero is zero, and one that
+        // stays above it adds its terms.
+        (
+            r#"<style>.w::before{content:"";width:100px;padding-left:calc(10% - 30px);height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:100px;padding-left:calc(10% - 30px);height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:20px;padding-left:calc(10% + 5px);height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [45.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // A `calc()` width that resolves below zero is zero before the
+        // percentage padding is added.
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(20% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [30.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:0;min-width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:calc(10% - 30px);padding-left:5px;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [5.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:50px;max-width:calc(10% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // So is a `calc()` flex basis of a scroll container, along either
+        // axis.
+        (
+            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-left:10%;overflow:hidden;height:10px}</style><div id=w class=w style="display:flex;width:200px"><span id=s>A</span></div>"#,
+            &[("s", [20.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // An item that is not a scroll container keeps its content as its
+        // minimum.
+        (
+            r#"<style>.w::before{content:"xxxxxxxx";flex:0 1 100px;max-width:calc(100% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px;font:10px/10px Ahem"><span id=s style="flex:0 0 150px">A</span></div>"#,
+            &[("s", [100.0, 0.0, 150.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"xxxxxxxx";flex:0 0 calc(20% - 30px);padding-left:10%;height:10px}</style><div id=w class=w style="display:flex;width:200px;font:10px/10px Ahem"><span id=s>A</span></div>"#,
+            &[("s", [100.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";flex:0 0 calc(10% - 30px);padding-top:10px;overflow:hidden;width:10px}</style><div id=w class=w style="display:flex;flex-direction:column;width:200px;height:200px"><span id=s>A</span></div>"#,
+            &[("s", [0.0, 10.0, 200.0, 10.0])],
+            &[],
+        ),
+        // `max-width` limits the width, also where the float is sized from
+        // its content.
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50px;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [70.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50px;padding-left:10%;height:10px}</style><div id=o style="float:left"><div id=w class=w></div></div>"#,
+            &[("o", [0.0, 0.0, 50.0, 10.0])],
+            &[],
+        ),
+        // A percentage `max-width` limits the width against the container.
+        (
+            r#"<style>.w::before{content:"";float:left;width:200px;max-width:50%;padding-left:10%;height:10px}</style><div id=w class=w style="width:200px"><span id=s>A</span></div>"#,
+            &[("s", [120.0, 0.0, 10.0, 10.0])],
+            &[],
+        ),
+        // A flex item in a vertical writing mode.
+        (
+            r#"<style>.w::before{content:"";width:10%;padding-left:10%;height:10px}</style><div style="writing-mode:vertical-lr;height:300px"><div id=w class=w style="display:flex;width:200px;height:200px"><span id=s>A</span></div></div>"#,
+            &[
+                ("w", [0.0, 0.0, 200.0, 200.0]),
+                ("s", [0.0, 10.0, 200.0, 10.0]),
+            ],
+            &[],
+        ),
+    ]);
+}

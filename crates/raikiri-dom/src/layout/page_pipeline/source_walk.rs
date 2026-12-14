@@ -443,8 +443,9 @@ impl<'a> SourceWalk<'a> {
     }
 
     /// Enter the paragraphs a node is the root of: the node itself, the
-    /// anonymous table cells it owns, and the items of its `::before` and
-    /// `::after` when it is a flex or grid container.
+    /// anonymous table cells it owns, the items of its `::before` and
+    /// `::after` when it is a flex or grid container, and the floats of the
+    /// `::before` and `::after` of the inline elements in those paragraphs.
     fn enter_paragraph_roots(
         &mut self,
         placed: &PlacedBox<'_>,
@@ -453,12 +454,22 @@ impl<'a> SourceWalk<'a> {
         work: &mut ProjectionWork<'_, '_>,
     ) -> Result<(), LayoutError> {
         let document = self.document;
-        let roots = std::iter::once((placed.id, placed.node))
+        let mut roots = std::iter::once((placed.id, placed.node))
             .filter(|(_, node)| node.is_ifc_root())
             .chain(document.anonymous_table_cells(placed.id))
             .chain(document.generated_item_nodes(placed.id))
             .map(|(id, node)| (id, node, (0.0, 0.0)))
             .collect::<Vec<_>>();
+        // The float of a `::before` or `::after` of an inline element is
+        // placed in the paragraph of the element's root, against the root,
+        // so it is entered with the root rather than with the element.
+        let inline_floats = roots
+            .iter()
+            .filter(|(_, node, _)| node.is_ifc_root())
+            .flat_map(|(_, node, _)| document.generated_inline_float_nodes(node))
+            .map(|(id, node)| (id, node, (0.0, 0.0)))
+            .collect::<Vec<_>>();
+        roots.extend(inline_floats);
         // The atomic box of an `inline-block` `::before` or `::after` sits in
         // the paragraph of its root, where its own paragraph is placed.
         let atomics = roots
