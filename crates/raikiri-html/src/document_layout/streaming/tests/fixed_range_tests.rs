@@ -148,7 +148,11 @@ fn exercise_text(
 ) -> (Vec<usize>, usize, u32) {
     exercise_with_wrapping(
         page_height,
-        exceptional,
+        if exceptional {
+            Exceptions::Single
+        } else {
+            Exceptions::None
+        },
         late_text,
         validate,
         ordinary,
@@ -156,9 +160,16 @@ fn exercise_text(
     )
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Exceptions {
+    None,
+    Single,
+    Alternating,
+}
+
 fn exercise_with_wrapping(
     page_height: usize,
-    exceptional: bool,
+    exceptions: Exceptions,
     late_text: Option<&str>,
     validate: bool,
     ordinary: &str,
@@ -166,7 +177,9 @@ fn exercise_with_wrapping(
 ) -> (Vec<usize>, usize, u32) {
     let rows: String = (0..1400)
         .map(|i| {
-            let text = if exceptional && i == 600 {
+            let text = if exceptions == Exceptions::Alternating && i % 2 == 1 {
+                "ok".into()
+            } else if exceptions == Exceptions::Single && i == 600 {
                 "long word ".repeat(7)
             } else if i == 1250 {
                 late_text.unwrap_or(ordinary).into()
@@ -200,6 +213,11 @@ fn exercise_with_wrapping(
             .stylesheet("body { font-family: Ahem }")
     } else {
         RenderResources::new()
+    };
+    let resources = if exceptions == Exceptions::Alternating {
+        resources.stylesheet("td { height: 40px }")
+    } else {
+        resources
     };
     let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
     let LayoutStatus::Completed(batch) = layout(
@@ -335,8 +353,17 @@ fn measured_narrow_letters_keep_a_different_value_in_the_same_range() {
 #[test]
 fn a_short_row_in_a_wrapped_column_reuses_both_neighboring_ranges() {
     let (samples, accepted, discarded) =
-        exercise_with_wrapping(300, false, Some("ok"), true, "aaa bbb", true);
+        exercise_with_wrapping(300, Exceptions::None, Some("ok"), true, "aaa bbb", true);
     assert_eq!(samples, [144, 144]);
     assert_eq!(accepted, 2);
+    assert_eq!(discarded, 0);
+}
+
+#[test]
+fn dense_wrapping_offers_the_whole_table_to_a_validating_sink() {
+    let (samples, accepted, discarded) =
+        exercise_with_wrapping(300, Exceptions::Alternating, None, true, "aaa bbb", true);
+    assert_eq!(samples, [144]);
+    assert_eq!(accepted, 1);
     assert_eq!(discarded, 0);
 }
