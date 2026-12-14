@@ -1197,3 +1197,56 @@ fn a_bottom_padding_the_outer_column_has_no_room_for_moves_to_the_next_one() {
         )],
     );
 }
+
+#[test]
+fn negative_margins_move_a_spanner_without_shortening_it() {
+    let inner = "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; width: 100px\">\
+         <div id=a style=\"height: 30px\"></div>\
+         <div id=s style=\"column-span: all; height: 60px; margin-bottom: -20px; margin-top: -10px\"></div>\
+         <div id=b style=\"height: 30px\"></div></div>";
+    check(
+        "negative margins",
+        inner,
+        &[
+            ("s", &[(8.0, 48.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 88.0, 45.0, 10.0),
+                    (63.0, 88.0, 45.0, 10.0),
+                    (8.0, 108.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    check(
+        "negative margins in outer columns",
+        &in_outer_columns(&inner.replace(" width: 100px", "")),
+        &[
+            ("c", &[(8.0, 8.0, 100.0, 100.0), (128.0, 8.0, 100.0, 40.0)]),
+            ("s", &[(8.0, 48.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (8.0, 88.0, 45.0, 10.0),
+                    (63.0, 88.0, 45.0, 10.0),
+                    (128.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rows_after_a_spanner_taller_than_every_outer_column_counted_still_follow() {
+    // The rows past the outer columns the layout counts follow one another,
+    // so the layout ends.
+    let pieces = pieces_of(&in_outer_columns(
+        "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px\">\
+         <div id=s style=\"column-span: all; height: 200000px\"></div>\
+         <div id=b style=\"height: 30px\"></div>\
+         <div id=t style=\"column-span: all; height: 10px\"></div>\
+         <div id=d style=\"height: 30px\"></div></div>",
+    ));
+    assert!(pieces.iter().any(|(id, _)| id == "d"), "{pieces:?}");
+}

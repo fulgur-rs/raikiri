@@ -207,7 +207,11 @@ impl Rows {
         let end = start + height;
         let next = end + self.gap;
         let boundary = breaks.end(breaks.index_reaching(end));
-        if boundary <= next + EPSILON || next + height > boundary + EPSILON {
+        // Past the last outer fragmentainer counted, rows only follow one
+        // another, so that each starts after the one before it.
+        if boundary >= end - EPSILON
+            && (boundary <= next + EPSILON || next + height > boundary + EPSILON)
+        {
             boundary
         } else {
             next
@@ -330,7 +334,8 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
             }
             // An outer column end cuts a spanner that reaches past it: the
             // rest of it goes on at the top of the next outer column, as in
-            // Chromium.
+            // Chromium. Only those ends cut it: its negative margins move it
+            // without shortening it.
             let breaks = rows.outer.filter(|_| rows.wrap);
             let end = cursor + size;
             let (top, bottom) = (cursor + before, cursor + before + item.block_size());
@@ -346,13 +351,15 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                         .map_or(0, |row| row.first_column + row.columns),
                     columns: 1,
                 });
-                let shown = top.max(from);
+                let last = to >= end - EPSILON;
+                let shown = if from == cursor { top } else { top.max(from) };
+                let shown_end = if last { bottom } else { bottom.min(to) };
                 out.placed.push(Placed {
                     piece: Piece {
                         item: index,
                         column: 0,
                         top: shown - from,
-                        size: (bottom.min(to) - shown).max(0.0),
+                        size: (shown_end - shown).max(0.0),
                         origin: top - from,
                         lines: None,
                         row: 0,
@@ -360,7 +367,7 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
                     start: from,
                     row: out.rows.len() - 1,
                 });
-                if to >= end - EPSILON {
+                if last {
                     break;
                 }
                 from = to;
