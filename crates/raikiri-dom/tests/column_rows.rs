@@ -1233,6 +1233,86 @@ fn a_container_that_fits_below_earlier_content_keeps_its_offset() {
 }
 
 #[test]
+fn an_outer_column_end_does_not_cut_a_monolithic_spanner() {
+    let page = |style: &str| {
+        in_outer_columns(&format!(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div id=a style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; contain: size; {style}\"></div>\
+             <div id=b style=\"height: 30px\"></div></div>"
+        ))
+    };
+    // The rest of the outer column holds it, with its margins.
+    check(
+        "fits",
+        &page("height: 20px; margin: 4px 0 6px"),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 30.0)]),
+            ("s", &[(8.0, 82.0, 100.0, 20.0)]),
+            ("b", &[(128.0, 8.0, 45.0, 30.0)]),
+        ],
+    );
+    // The rest of the outer column does not hold it: it starts the next.
+    check(
+        "moves",
+        &page("height: 60px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 100.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 60.0)]),
+            (
+                "b",
+                &[
+                    (128.0, 68.0, 45.0, 10.0),
+                    (183.0, 68.0, 45.0, 10.0),
+                    (248.0, 8.0, 45.0, 10.0),
+                ],
+            ),
+        ],
+    );
+    // Longer than an outer column, it overflows the one it starts, without
+    // its margin, and what follows starts the next.
+    check(
+        "overflows",
+        &page("height: 150px; margin-top: 5px"),
+        &[
+            (
+                "c",
+                &[
+                    (8.0, 38.0, 100.0, 70.0),
+                    (128.0, 8.0, 100.0, 150.0),
+                    (248.0, 8.0, 100.0, 30.0),
+                ],
+            ),
+            ("s", &[(128.0, 8.0, 100.0, 150.0)]),
+            ("b", &[(248.0, 8.0, 45.0, 30.0)]),
+        ],
+    );
+    check(
+        "overflows at the end",
+        &in_outer_columns(
+            "<div style=\"height: 30px\"></div>\
+             <div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 30px\">\
+             <div style=\"height: 50px\"></div>\
+             <div id=s style=\"column-span: all; contain: size; height: 150px\"></div></div>\
+             <div id=n style=\"height: 10px\"></div>",
+        ),
+        &[
+            ("c", &[(8.0, 38.0, 100.0, 70.0), (128.0, 8.0, 100.0, 150.0)]),
+            ("s", &[(128.0, 8.0, 100.0, 150.0)]),
+            ("n", &[(248.0, 8.0, 100.0, 10.0)]),
+        ],
+    );
+}
+
+#[test]
 fn negative_margins_move_a_spanner_without_shortening_it() {
     let inner = "<div id=c style=\"columns: 2; column-fill: auto; gap: 10px; column-height: 40px; width: 100px\">\
          <div id=a style=\"height: 30px\"></div>\

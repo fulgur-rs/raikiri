@@ -386,6 +386,61 @@ fn least_length(fits: &dyn Fn(f32) -> bool, guess: f32, limit: f32) -> f32 {
     high
 }
 
+/// Place the monolithic spanner `item`, the item `index`, whose block-start
+/// margin is `before`, at `cursor` among outer columns that `breaks` ends.
+/// Nothing breaks it: one that follows content and that the rest of the
+/// outer column does not hold starts the next one, losing its margin there,
+/// and one longer than a whole outer column overflows it, the content after
+/// it starting the next one, as in Chromium. Returns the next cursor and the
+/// margin that the next spanner collapses with.
+fn place_monolithic_spanner(
+    out: &mut Arrangement,
+    item: &Item,
+    index: usize,
+    (cursor, before): (f32, f32),
+    breaks: OuterBreaks,
+) -> (f32, Option<f32>) {
+    let (_, after) = item.block_margins;
+    let fragmentainer = breaks.index_of(cursor);
+    let boundary = breaks.end(fragmentainer);
+    let moves = cursor > breaks.start(fragmentainer) + EPSILON
+        && cursor + before + item.block_size() > boundary + EPSILON;
+    let (from, top) = if moves {
+        (boundary, boundary)
+    } else {
+        (cursor, cursor + before)
+    };
+    let end = top + item.block_size() + after;
+    out.rows.push(RowBox {
+        start: from,
+        length: end - from,
+        first_column: out
+            .rows
+            .last()
+            .map_or(0, |row| row.first_column + row.columns),
+        columns: 1,
+    });
+    out.placed.push(Placed {
+        piece: Piece {
+            item: index,
+            column: 0,
+            top: top - from,
+            size: item.block_size(),
+            origin: top - from,
+            lines: None,
+            row: 0,
+        },
+        start: from,
+        row: out.rows.len() - 1,
+    });
+    let column_end = breaks.end(breaks.index_of(from));
+    if end > column_end + EPSILON {
+        (column_end, None)
+    } else {
+        (end, Some(after))
+    }
+}
+
 /// Where the rows `rows` put `items`.
 fn arrange(items: &[Item], rows: Rows) -> Arrangement {
     let mut out = Arrangement::default();
@@ -428,6 +483,14 @@ fn arrange(items: &[Item], rows: Rows) -> Arrangement {
             {
                 cursor = next;
                 spanner_end_margin = Some(after);
+                index += 1;
+                continue;
+            }
+            if let Some(breaks) = breaks
+                && item.monolithic
+            {
+                (cursor, spanner_end_margin) =
+                    place_monolithic_spanner(&mut out, item, index, (cursor, before), breaks);
                 index += 1;
                 continue;
             }
@@ -964,11 +1027,23 @@ pub(super) fn plan_nested(
     }
     let arrangement = arrange(&items, rows);
     let mut columns = breaks.index_reaching(arrangement.end);
-    let mut heights: Vec<f32> = (0..=columns)
-        .map(|column| breaks.end(column) - breaks.start(column))
+    // A monolithic spanner longer than an outer column overflows it, and the
+    // container's box there grows with it, as Chromium's does.
+    let reach = |column: usize| {
+        arrangement
+            .rows
+            .iter()
+            .filter(|row| breaks.index_of(row.start) == column)
+            .map(|row| row.start + row.length)
+            .fold(breaks.start(column), f32::max)
+    };
+    let mut heights: Vec<f32> = (0..columns)
+        .map(|column| breaks.end(column).max(reach(column)) - breaks.start(column))
         .collect();
+    let last = arrangement.end.max(reach(columns)) - breaks.start(columns);
+    heights.push(last);
     heights[0] += insets.top;
-    let last = heights[columns] - (breaks.end(columns) - arrangement.end);
+    let last = heights[columns];
     if arrangement.end + insets.bottom > breaks.end(columns) + EPSILON {
         heights[columns] = last;
         heights.push(insets.bottom);
