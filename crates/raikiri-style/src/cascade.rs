@@ -500,6 +500,17 @@ impl CascadeResult {
         self.generation = NEXT_CASCADE_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Give this result the identities of a new cascade run, both
+    /// [`Self::generation`] and [`Self::element_generation`].
+    ///
+    /// A caller that copies a result and then changes its element results in
+    /// place calls this, so that caches keyed by either identity do not take
+    /// the copy for the result it was made from.
+    pub fn renew_generations(&mut self) {
+        self.generation = NEXT_CASCADE_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.element_generation = self.generation;
+    }
+
     /// The results for part of the tree, renumbered: node `i` of the new
     /// result is node `old_of_new[i]` of this one. Every index in
     /// `old_of_new` must be in range.

@@ -20,7 +20,6 @@ impl Run<'_, '_> {
     pub(super) fn execute(&self, inputs: PipelineInputs<'_, '_>) -> Result<PipelineOutput, Stop> {
         let FirstPage {
             dom,
-            cascade_options,
             first_cascade,
             page_box,
             mut preloads,
@@ -35,7 +34,6 @@ impl Run<'_, '_> {
             first_cascade: &first_cascade,
             page_box,
             page_cascader: &page_cascader,
-            cascade_options: &cascade_options,
         };
         let LaidOut {
             mut document,

@@ -12,7 +12,7 @@ use raikiri_dom::{
     layout_pages_with_options, resolve_page_geometry,
 };
 use raikiri_style::property::PageValue;
-use raikiri_style::{CascadeOptions, CascadeResult, PageCascadeResult, cascade_with_options};
+use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
@@ -33,6 +33,14 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the relayouts on this thread resolved the geometry of
+    /// the first page of their document.
+    pub(super) static RESOLVED_FIRST_PAGES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// What the layout of the pages reads about the first page.
 pub(super) struct PageLayout<'r, 'a> {
     pub(super) run: &'r Run<'r, 'a>,
@@ -40,8 +48,6 @@ pub(super) struct PageLayout<'r, 'a> {
     pub(super) page_box: PageBox,
     /// The `@page` cascade of every page after the first.
     pub(super) page_cascader: &'r PageCascader<'r>,
-    /// The options the element cascade ran with.
-    pub(super) cascade_options: &'r CascadeOptions,
 }
 
 impl PageLayout<'_, '_> {
@@ -136,23 +142,34 @@ impl PageLayout<'_, '_> {
         Some(geometries.take_while(|_| !(self.run.is_aborted)()))
     }
 
-    /// A relayout of later pages runs the run's element cascade, on the same
-    /// input and with the same options, with the page context of its first
-    /// page; the run's own element cascade already succeeded on them.
+    /// The element cascade of the run with the page context of `slice`, for a
+    /// relayout of later pages.
+    ///
+    /// The element cascade does not depend on the page context, so the run's
+    /// own result is copied rather than run again: the copy shares the
+    /// computed values of every node until the relayout changes them, and
+    /// takes new identities because it does.
     fn cascade_for_page(&self, slice: &PageSlice) -> CascadeResult {
-        cascade_with_options(
-            &self.run.doc.uncascaded.dom,
-            self.run.tree,
-            &self.run.config.media_context,
-            &page_query_for_slice(slice),
-            self.cascade_options,
-        )
-        .expect("cascade は常に Ok のはず")
+        let mut cascade = self.first_cascade.clone();
+        let page = self.page_cascader.page(&page_query_for_slice(slice));
+        cascade.replace_page(PageCascadeResult::clone(&page));
+        cascade.renew_generations();
+        cascade
     }
 
     /// The geometry of each page of `slices`.
     fn page_geometries(&self, slices: &[PageSlice]) -> Vec<ResolvedPageGeometry> {
         resolve_page_geometries(self.page_cascader, self.run.defaults, slices).0
+    }
+
+    /// The geometry of each page of `slices`, which a relayout lays out.
+    fn relayout_page_geometries(&self, slices: &[PageSlice]) -> Vec<ResolvedPageGeometry> {
+        #[cfg(test)]
+        RESOLVED_FIRST_PAGES.with(|count| {
+            let first = slices.iter().filter(|slice| slice.page_index == 0).count();
+            count.set(count.get() + first);
+        });
+        self.page_geometries(slices)
     }
 
     /// Give the pages of `slices` their content, in the page areas
@@ -181,7 +198,7 @@ impl PageLayout<'_, '_> {
     ) -> Result<LaidOut, Stop> {
         let run = self.run;
         let cascade_for_page = |slice: &PageSlice| self.cascade_for_page(slice);
-        let page_geometries_for = |slices: &[PageSlice]| self.page_geometries(slices);
+        let page_geometries_for = |slices: &[PageSlice]| self.relayout_page_geometries(slices);
         let mut slices: Vec<PageSlice> = resume
             .page_names
             .iter()
@@ -237,7 +254,7 @@ impl PageLayout<'_, '_> {
     ) -> Result<LaidOut, Stop> {
         let run = self.run;
         let cascade_for_page = |slice: &PageSlice| self.cascade_for_page(slice);
-        let page_geometries_for = |slices: &[PageSlice]| self.page_geometries(slices);
+        let page_geometries_for = |slices: &[PageSlice]| self.relayout_page_geometries(slices);
         // The passes below lay the same content out with the same element
         // cascade at other page sizes: they break the lines of the first
         // pass's paragraphs again instead of shaping them anew. Pages that
