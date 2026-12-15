@@ -1452,11 +1452,13 @@ fn split_first_letter_outer_shadow_matches_one_joined_box() {
         let expected = pixels(&joined, &joined_cv);
         assert!(expected.chunks_exact(4).filter(|p| p[1] > p[0]).count() > 100);
         let actual = pixels(&split, &computed);
+        // Each piece clips the shadow once more than the joined box does,
+        // so antialiased edge pixels may round one level apart.
         assert_eq!(
             actual
                 .chunks_exact(4)
                 .zip(expected.chunks_exact(4))
-                .filter(|(a, b)| a != b)
+                .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1))
                 .count(),
             0,
             "{shadow};{extra}"

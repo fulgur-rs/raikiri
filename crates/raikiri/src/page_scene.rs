@@ -217,7 +217,9 @@ impl PageScene {
     /// 1. Validate and reserve the rounded pixel dimensions with
     ///    `RasterBufferBudget` (the same limit used by html_to_png).
     /// 2. Build `PaintScene` with `anyrender::render_to_buffer::<VelloCpuImageRenderer, _>`.
-    /// 3. Call `raikiri_paint::paint_single_page(scene, dom, cascade, page_box)` verbatim.
+    /// 3. Call `raikiri_paint::paint_single_page(scene, dom, cascade, page_box)` verbatim,
+    ///    through `raikiri_paint::ShadowImageScene`, which draws blurred box
+    ///    shadows from cached images.
     /// 4. Serialize RGBA8 to PNG with `encode_png` (demultiply via `tiny_skia`,
     ///    then `png::Encoder` with `png::Compression::Fast`).
     ///
@@ -257,8 +259,10 @@ impl PageScene {
         let mut paint_result = Ok(());
         let rgba = render_to_buffer::<VelloCpuImageRenderer, _>(
             |scene| {
+                // Blurred shadows are drawn from cached images on raster output.
+                let mut scene = raikiri_paint::ShadowImageScene::new(scene);
                 paint_result = raikiri_paint::paint_single_page_with_origin(
-                    scene,
+                    &mut scene,
                     dom,
                     cascade,
                     page_box,
@@ -295,8 +299,10 @@ impl PageScene {
         let mut paint_result = Ok(());
         let rgba = render_to_buffer::<VelloCpuImageRenderer, _>(
             |scene| {
+                // Blurred shadows are drawn from cached images on raster output.
+                let mut scene = raikiri_paint::ShadowImageScene::new(scene);
                 paint_result = raikiri_paint::paint_single_page_with_images(
-                    scene,
+                    &mut scene,
                     dom,
                     cascade,
                     page_box,

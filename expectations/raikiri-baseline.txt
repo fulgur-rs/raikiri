@@ -1701,6 +1701,7 @@ css/CSS2/positioning/position-relative-038.xht
 # PASS here is a regression guard, not a count of supported CSS features.
 css/css-backgrounds/box-shadow-005.html
 css/css-backgrounds/box-shadow-overlapping-003.html
+css/css-backgrounds/box-shadow/slice-inline-fragmentation-001.html
 # These three also PASS with test-side shadows removed; no shadow coverage claim.
 css/css-backgrounds/box-shadow-body.html
 css/css-backgrounds/box-shadow-overlapping-002.html

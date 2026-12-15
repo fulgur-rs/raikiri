@@ -56,6 +56,8 @@ mod emphasis;
 pub mod generated_image_diagnostics; // cov:ignore: module declaration has no executable coverage mapping.
 mod ifc_text;
 mod page_layers;
+mod shadow_raster;
+pub use shadow_raster::ShadowImageScene;
 mod standalone_text;
 mod text;
 mod transform;

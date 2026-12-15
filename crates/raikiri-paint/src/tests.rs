@@ -165,6 +165,89 @@ fn paint_single_page_box_shadow_emits_basic_outer_shadow_command() {
 }
 
 #[test]
+fn paint_single_page_box_shadow_is_clipped_out_of_the_border_box() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let _head = doc.append_element(Some(html), "head", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let _box = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            "display:block;margin:30px;width:100px;height:60px;border-radius:10px;\
+             background:rgba(0,0,255,0.25);box-shadow:black 0 8px 12px",
+        ),
+    );
+    let rules = build_rule_tree(&doc);
+    let cr = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = PageBox::new();
+    page.width = 160.0;
+    page.height = 140.0;
+    layout_single_page(&mut doc, &cr, page).expect("layout Ok");
+    let mut scene = Scene::new();
+    paint_single_page(&mut scene, &doc, &cr, page).expect("paint succeeds");
+
+    let shadow = scene
+        .commands
+        .iter()
+        .position(|command| matches!(command, RenderCommand::BoxShadow(_)))
+        .expect("the shadow is painted");
+    let RenderCommand::PushClipLayer(clip) = &scene.commands[shadow - 1] else {
+        panic!("the shadow is painted in a clip layer");
+    };
+    assert!(matches!(
+        scene.commands[shadow + 1],
+        RenderCommand::PopLayer
+    ));
+    // The clip covers the shadow below the box but not the box itself.
+    let inside = |x: f64, y: f64| kurbo::Shape::winding(&clip.clip, kurbo::Point::new(x, y)) != 0;
+    assert!(inside(80.0, 100.0), "below the box");
+    assert!(inside(31.0, 31.0), "outside the rounded corner");
+    assert!(!inside(80.0, 60.0), "inside the box");
+    assert!(!inside(40.0, 40.0), "inside the box past its corner curve");
+
+    let rgba = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |painter| {
+            paint_single_page(&mut ShadowImageScene::new(painter), &doc, &cr, page)
+                .expect("paint succeeds");
+        },
+        160,
+        140,
+    );
+    let pixel = |x: usize, y: usize| &rgba[(y * 160 + x) * 4..(y * 160 + x) * 4 + 4];
+    // Inside the box only its translucent background covers the white page.
+    assert_eq!(pixel(80, 60), &[191, 191, 255, 255]);
+    // Below the box the shadow darkens the page.
+    assert!(pixel(80, 92)[0] < 200, "{:?}", pixel(80, 92));
+}
+
+#[test]
+fn paint_single_page_box_shadow_shrunk_to_nothing_is_not_painted() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let _head = doc.append_element(Some(html), "head", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    let _box = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:100px;height:60px;box-shadow:black 0 0 4px -40px"),
+    );
+    let rules = build_rule_tree(&doc);
+    let cr = cascade(&doc, &rules).expect("cascade Ok");
+    layout_single_page(&mut doc, &cr, PageBox::A4).expect("layout Ok");
+    let mut scene = Scene::new();
+    paint_single_page(&mut scene, &doc, &cr, PageBox::A4).expect("paint succeeds");
+    assert!(
+        !scene.commands.iter().any(|command| matches!(
+            command,
+            RenderCommand::BoxShadow(_) | RenderCommand::PushClipLayer(_)
+        )),
+        "{:?}",
+        scene.commands
+    );
+}
+
+#[test]
 fn paint_single_page_box_shadow_resolves_current_color_and_skips_inset_or_transparent() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));

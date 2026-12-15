@@ -32,6 +32,10 @@ raikiri-dom = { workspace = true, features = ["continuation-diagnostics", "table
 raikiri-traits = { workspace = true }
 raikiri-paint = { workspace = true }
 anyrender = { workspace = true }
+# The frame_seek bench rasterizes on one thread with a reused vello_cpu
+# context, as a frame renderer would.
+anyrender_vello_cpu = { workspace = true }
+vello_cpu = { workspace = true }
 
 [[bench]]
 name = "fulgur_baseline"
@@ -106,4 +110,8 @@ harness = false
 
 [[bench]]
 name = "table_memory"
+harness = false
+
+[[bench]]
+name = "frame_seek"
 harness = false
