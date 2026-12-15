@@ -1,7 +1,7 @@
 //! The frames that paint the lines of a paragraph: an anonymous table cell's
 //! and a block's own.
 
-use super::box_paint::{collapsed_block_border_paint_rect, push_split_line_clip};
+use super::box_paint::{collapsed_border_paint_rect, push_split_line_clip};
 use super::frames::{
     AnonymousParagraphFrame, LinesFrame, finish_lines_leaving_groups, leave_groups, leaves_groups,
 };
@@ -53,7 +53,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let probe = page_name_probe(document, cell, key);
         let logical = raikiri_traits::PaintRect::new(0.0, y, layout.size.width, layout.size.height);
         let border_reach = cell.collapsed_border().map_or(logical, |border| {
-            collapsed_block_border_paint_rect(
+            collapsed_border_paint_rect(
                 cell,
                 logical,
                 border,
@@ -94,7 +94,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // the band holds the cell by what remains of them.
         let rect = |splits| {
             border.map_or(logical, |border| {
-                collapsed_block_border_paint_rect(cell, logical, border, splits)
+                collapsed_border_paint_rect(cell, logical, border, splits)
             })
         };
         let (painted, reach) = (rect((false, false)), rect(splits));

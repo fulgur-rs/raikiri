@@ -91,19 +91,20 @@ fn page_area_clip(
     })
 }
 
-/// The full winning lines paint around the cell's logical border centers.
+/// The full winning lines paint around the centers of the cell's borders, half
+/// of each line outside the cell's box.
 ///
 /// A line that a fragmentation break splits (`splits`, top and bottom, see
 /// [`raikiri_dom::paint_rules::collapsed_line_splits`]) paints only
 /// its half inside the cell: the row on the other side of the break paints
 /// the other half.
-pub(super) fn collapsed_block_border_paint_rect(
+pub(super) fn collapsed_border_paint_rect(
     node: &raikiri_dom::Node,
     rect: PaintRect,
     border: &Sides<ComputedBorder>,
     (split_top, split_bottom): (bool, bool),
 ) -> PaintRect {
-    if !node.centered_collapsed_block_borders() || rect.height <= 0.0 {
+    if !node.centered_collapsed_borders() || rect.height <= 0.0 {
         return rect;
     }
     let half = |split: bool, side: &ComputedBorder| {
@@ -111,12 +112,48 @@ pub(super) fn collapsed_block_border_paint_rect(
     };
     let top = half(split_top, &border.top);
     let bottom = half(split_bottom, &border.bottom);
-    PaintRect::new(rect.x, rect.y - top, rect.width, rect.height + top + bottom)
+    let left = border.left.width().px() / 2.0;
+    let right = border.right.width().px() / 2.0;
+    PaintRect::new(
+        rect.x - left,
+        rect.y - top,
+        rect.width + left + right,
+        rect.height + top + bottom,
+    )
+}
+
+/// The rect a collapsing table paints its own border lines around: its border
+/// box `rect` moved in on each side by what its used `layout` border (the
+/// outer half of the widest line along that edge) holds beyond half of its
+/// own line, so that each line is centered on the edge grid line, as the
+/// cells' lines are. Any other box paints around `rect`.
+pub(super) fn centered_table_border_rect(
+    node: &raikiri_dom::Node,
+    rect: PaintRect,
+    border: &Sides<ComputedBorder>,
+    layout: Sides<f32>,
+) -> PaintRect {
+    if !node.centered_collapsed_table() {
+        return rect;
+    }
+    let inset = |used: f32, side: &ComputedBorder| (used - side.width().px() / 2.0).max(0.0);
+    let (top, right, bottom, left) = (
+        inset(layout.top, &border.top),
+        inset(layout.right, &border.right),
+        inset(layout.bottom, &border.bottom),
+        inset(layout.left, &border.left),
+    );
+    PaintRect::new(
+        rect.x + left,
+        rect.y + top,
+        (rect.width - left - right).max(0.0),
+        (rect.height - top - bottom).max(0.0),
+    )
 }
 
 /// Cut what `scene` paints next at the top and bottom `edges` of a table
 /// cell's box where a fragmentation break splits the collapsed border line
-/// (`splits`, top and bottom; see [`collapsed_block_border_paint_rect`]), and
+/// (`splits`, top and bottom; see [`collapsed_border_paint_rect`]), and
 /// return whether a clip was pushed.
 pub(super) fn push_split_line_clip(
     scene: &mut impl PaintScene,
@@ -859,7 +896,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 && border_hides_background_edge(painted_border, cv.color),
             border_insets: element
                 .node
-                .centered_collapsed_block_borders()
+                .centered_collapsed_borders()
                 .then_some(element.layout.border),
             device_grid: self.image_cache.device_grid(self.scene.transform),
             fixed_viewport: fixed_background_viewport(
@@ -893,18 +930,33 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             height: own_paint_height,
             ..
         } = *own;
-        let border_box = collapsed_block_border_paint_rect(
+        let border_box = centered_table_border_rect(
             element.node,
-            PaintRect::new(own_paint_x, own_paint_y, own_paint_width, own_paint_height),
+            collapsed_border_paint_rect(
+                element.node,
+                PaintRect::new(own_paint_x, own_paint_y, own_paint_width, own_paint_height),
+                painted_border,
+                (false, false),
+            ),
             painted_border,
-            (false, false),
+            Sides {
+                top: element.layout.border.top,
+                right: element.layout.border.right,
+                bottom: element.layout.border.bottom,
+                left: element.layout.border.left,
+            },
         );
         let split_lines = paints_own_box
             && self.push_split_line_clip(
                 own,
                 raikiri_dom::paint_rules::collapsed_line_splits(self.document, element.node_id),
             );
-        let (own_paint_y, own_paint_height) = (border_box.y, border_box.height);
+        let (own_paint_x, own_paint_y, own_paint_width, own_paint_height) = (
+            border_box.x,
+            border_box.y,
+            border_box.width,
+            border_box.height,
+        );
         // The border is cut at the page area where it leaves it.
         let clipped_to_page_content = paints_own_box
             && self.push_border_page_clip(
@@ -922,7 +974,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let border_image_drawn = paints_own_box
             && !collapsed_internal_table_box(cv)
             && self.paint_border_image(element, own);
-        let border_covered_by_background = (!element.node.centered_collapsed_block_borders()
+        let border_covered_by_background = (!element.node.centered_collapsed_borders()
             && border_covered_by_solid_background(cv, painted_border))
             || border_image_drawn;
         let scene = &mut *self.scene;

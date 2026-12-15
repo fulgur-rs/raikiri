@@ -1828,6 +1828,7 @@ fn prepare_page_root(
             document.begin_oof_layout();
             Ok::<_, LayoutError>((icb, available_space, content_width, content_height, body_id))
         })?;
+    super::table::publish_centered_table_borders(document);
     Ok(PreparedPageRoot {
         icb,
         available_space,

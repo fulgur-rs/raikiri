@@ -317,8 +317,9 @@ fn fixed_and_auto_keep_collapsed_geometry_and_painted_widths() {
         let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
         crate::layout::layout_single_page(&mut doc, &computed, PageBox::A4).unwrap();
         // The 4px borders of the cells at the edges are the table's own edge
-        // (Chromium: 80x32 for this table). The logical rows are 14px high,
-        // with another 2px at each outer edge for the centered border.
+        // (Chromium: 80x32 for this table). Every line is centered on its
+        // grid line: the cells are 38x14, and the table keeps another 2px at
+        // each outer edge.
         assert_eq!(
             doc.nodes[table].layout.size,
             Size {
@@ -331,14 +332,14 @@ fn fixed_and_auto_keep_collapsed_geometry_and_painted_widths() {
             assert_eq!(
                 layout.size,
                 Size {
-                    width: 42.0,
+                    width: 38.0,
                     height: 14.0
                 }
             );
             assert_eq!(
                 layout.location,
                 Point {
-                    x: (i % 2) as f32 * 38.0,
+                    x: 2.0 + (i % 2) as f32 * 38.0,
                     y: 2.0 + (i / 2) as f32 * 14.0
                 }
             );

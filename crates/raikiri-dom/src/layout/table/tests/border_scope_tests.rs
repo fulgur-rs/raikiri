@@ -67,11 +67,11 @@ fn border_scope_table_restores_width_and_commits_paint() {
         if FIRST_CELL.get() == Some(idx) {
             assert_eq!(
                 tree.table_style(idx).border().right,
-                LengthPercentage::length(9.0)
+                LengthPercentage::length(4.5)
             );
             assert_eq!(
                 tree.style_view(idx).border().right,
-                LengthPercentage::length(9.0)
+                LengthPercentage::length(4.5)
             );
         }
     }
@@ -118,7 +118,7 @@ fn border_scope_in_place_panic_restores_remaining() {
         if FIRST_CELL.get() == Some(idx) {
             assert_eq!(
                 tree.table_style(idx).border().right,
-                LengthPercentage::length(9.0)
+                LengthPercentage::length(4.5)
             );
             assert_eq!(
                 tree.nodes[idx].collapsed_border.unwrap().right.width().px(),
@@ -165,9 +165,12 @@ fn border_scope_in_place_panic_restores_remaining() {
             Some(&"in-place descendant failure")
         );
         assert!(SAW_IN_PLACE.get());
+        // The borders resolve over the whole grid, so the line the first cell
+        // shares with the collapsed one stays 9px and the cell keeps its 4.5px
+        // inner half; the paint set before the scope is back.
         assert_eq!(
             tree.table_style(first).border().right,
-            LengthPercentage::length(3.0)
+            LengthPercentage::length(4.5)
         );
         assert_eq!(
             tree.nodes[first]
@@ -367,7 +370,8 @@ fn border_scope_temporary_reset_is_explicit_and_restores_outer_values() {
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     let grid = super::super::cache::table_grid(&mut tree, table).unwrap();
-    let authored = super::super::BorderState::authored(&tree, &grid, false);
+    let authored =
+        super::super::BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     let mut outer = authored.clone();
     let mut used = authored.clone();
     let outer_winner = collapsed_candidate(BorderStyle::Solid, 17.0, CssColor::BLACK);
@@ -456,7 +460,7 @@ fn border_scope_native_panic_restores_original_paint() {
         if FIRST_CELL.get() == Some(idx) {
             assert_eq!(
                 tree.table_style(idx).border().right,
-                LengthPercentage::length(9.0)
+                LengthPercentage::length(4.5)
             );
             panic!("native table failure");
         }
@@ -503,7 +507,7 @@ fn border_scope_native_panic_restores_original_paint() {
             .right
             .width()
             .px(),
-        3.0
+        9.0
     );
 }
 
@@ -736,18 +740,22 @@ fn centered_border_flags_follow_temporary_scopes_and_unwind() {
         let cascade = crate::layout::test_support::cascaded(&doc);
         let mut tree = LayoutSession::bridged(&mut doc, &cascade);
         let grid = super::super::cache::table_grid(&mut tree, table).unwrap();
-        let authored = super::super::BorderState::authored(&tree, &grid, false);
+        let authored = super::super::BorderState::authored(
+            &tree,
+            &grid,
+            super::super::BorderFrame::physical(),
+        );
         let prepared = prepared_state(&mut tree, table);
         let state = prepared.borders.as_ref().unwrap();
         let cell = cells[0];
-        assert!(!tree.nodes[cell].centered_collapsed_block_borders());
+        assert!(!tree.nodes[cell].centered_collapsed_borders());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             with_table_borders(&mut tree, state, |tree| -> Result<(), ()> {
-                assert!(tree.nodes[cell].centered_collapsed_block_borders());
+                assert!(tree.nodes[cell].centered_collapsed_borders());
                 with_temporary_borders(tree, &authored, |tree| {
-                    assert!(!tree.nodes[cell].centered_collapsed_block_borders());
+                    assert!(!tree.nodes[cell].centered_collapsed_borders());
                 });
-                assert!(tree.nodes[cell].centered_collapsed_block_borders());
+                assert!(tree.nodes[cell].centered_collapsed_borders());
                 if panic_body {
                     panic!("centered border scope");
                 }
@@ -759,13 +767,13 @@ fn centered_border_flags_follow_temporary_scopes_and_unwind() {
         } else {
             assert_eq!(result.unwrap(), Err(()));
         }
-        assert!(!tree.nodes[cell].centered_collapsed_block_borders());
+        assert!(!tree.nodes[cell].centered_collapsed_borders());
         assert_eq!(tree.override_checkpoint(), 0);
     }
 }
 
 #[test]
-fn a_new_layout_clears_centered_flags_for_separate_and_vertical_tables() {
+fn a_new_layout_clears_centered_flags_for_separate_tables() {
     let (mut doc, _, table, cells) = fixture(&[2], false);
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
@@ -775,7 +783,7 @@ fn a_new_layout_clears_centered_flags_for_separate_and_vertical_tables() {
         ("display:table;border-collapse:separate", false),
         (
             "display:table;border-collapse:collapse;writing-mode:vertical-rl",
-            false,
+            true,
         ),
         ("display:table;border-collapse:collapse", true),
     ] {
@@ -783,10 +791,7 @@ fn a_new_layout_clears_centered_flags_for_separate_and_vertical_tables() {
         doc.mark_in_document_flags();
         let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
         crate::layout::layout_single_page(&mut doc, &computed, PageBox::A4).unwrap();
-        assert_eq!(
-            doc.nodes[cells[0]].centered_collapsed_block_borders(),
-            centered
-        );
+        assert_eq!(doc.nodes[cells[0]].centered_collapsed_borders(), centered);
     }
 }
 

@@ -244,6 +244,18 @@ impl<'a> ElementBorder<'a> {
         };
         let (reach_tl, reach_tr, reach_br, reach_bl) =
             (reach(0, wt), reach(1, wt), reach(2, wb), reach(3, wb));
+        // A vertical strip of a cell without a horizontal line of its own
+        // there starts at the line center, so it stays clear of the half of
+        // the neighbour's line that lies in this cell's box.
+        let clear = |corner: usize, own: f64| {
+            if own > 0.0 {
+                0.0
+            } else {
+                f64::from(heights[corner]) / 2.0
+            }
+        };
+        let (clear_tl, clear_tr, clear_br, clear_bl) =
+            (clear(0, wt), clear(1, wt), clear(2, wb), clear(3, wb));
         if self.paint_top && bt > 0.0 {
             let strip = Strip::horizontal(
                 Rect::new(
@@ -297,8 +309,16 @@ impl<'a> ElementBorder<'a> {
             }
         };
         let left_span = (
-            span(top_left, owner_tl, (box_y0, y0, inner_y0 + reach_tl)),
-            span(bottom_left, owner_bl, (box_y1, y1, inner_y1 - reach_bl)),
+            span(
+                top_left,
+                owner_tl,
+                (box_y0, y0, inner_y0 + reach_tl + clear_tl),
+            ),
+            span(
+                bottom_left,
+                owner_bl,
+                (box_y1, y1, inner_y1 - reach_bl - clear_bl),
+            ),
         );
         if bl > 0.0 && left_span.1 > left_span.0 {
             let strip = Strip::vertical(
@@ -310,8 +330,16 @@ impl<'a> ElementBorder<'a> {
             self.paint_side(scene, &self.border.left, strip, ring, true);
         }
         let right_span = (
-            span(top_right, owner_tr, (box_y0, y0, inner_y0 + reach_tr)),
-            span(bottom_right, owner_br, (box_y1, y1, inner_y1 - reach_br)),
+            span(
+                top_right,
+                owner_tr,
+                (box_y0, y0, inner_y0 + reach_tr + clear_tr),
+            ),
+            span(
+                bottom_right,
+                owner_br,
+                (box_y1, y1, inner_y1 - reach_br - clear_br),
+            ),
         );
         if br > 0.0 && right_span.1 > right_span.0 {
             let strip = Strip::vertical(

@@ -552,22 +552,33 @@ impl LayoutSession<'_> {
             && let Some(edges) = self
                 .context
                 .table_cache
-                .centered_block_edges(idx, self.layout_cache_context.publication_epoch())
+                .centered_edges(idx, self.layout_cache_context.publication_epoch())
         {
             // The library supplied authored borders; the native table has
             // resolved the used outer halves, including cell/table conflicts.
-            if self
+            // A frame on transposed axes holds the physical top and bottom on
+            // its left and right, and its block-start edge on its top.
+            layout.border = match self
                 .context
                 .transposed_blocks
                 .last()
-                .is_some_and(|frame| frame.has_child(idx))
+                .filter(|frame| frame.has_child(idx))
             {
-                layout.border.left = edges.start;
-                layout.border.right = edges.end;
-            } else {
-                layout.border.top = edges.start;
-                layout.border.bottom = edges.end;
-            }
+                Some(frame) => {
+                    let (start, end) = if frame.right_to_left() {
+                        (edges.right, edges.left)
+                    } else {
+                        (edges.left, edges.right)
+                    };
+                    raikiri_layout_geometry::Edges {
+                        left: edges.top,
+                        right: edges.bottom,
+                        top: start,
+                        bottom: end,
+                    }
+                }
+                None => edges,
+            };
         }
         let sanitized = sanitize_taffy_layout(&layout, &mut self.context.layout_warnings);
         let moved_from = self.nodes[idx].layout.location;

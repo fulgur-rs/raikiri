@@ -393,10 +393,12 @@ fn a_row_inside_a_contents_wrapper_collapses_with_its_row_group() {
 
 #[test]
 fn a_table_whose_rows_all_collapse_keeps_its_outer_half_borders() {
-    // No cell paints, but both original outer halves remain in the size.
+    // No cell paints, but the outer halves of its borders remain in the
+    // size: Chromium 158 makes the table 30px wide (the 20px cell and both
+    // 5px halves) and 10px tall.
     let (doc, table, _) = collapsing_table(&[(COLLAPSED, "border:10px solid black")]);
     let layout = doc.nodes[table].layout;
-    assert_eq!((layout.size.width, layout.size.height), (20.0, 10.0));
+    assert_eq!((layout.size.width, layout.size.height), (30.0, 10.0));
 }
 
 #[test]

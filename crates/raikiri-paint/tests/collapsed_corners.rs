@@ -296,3 +296,51 @@ fn a_collapsing_table_ignores_its_border_radius() {
     let index = (SIZE + 1) * 4;
     assert_eq!(pixels[index..index + 3], [255, 0, 0]);
 }
+
+#[test]
+fn a_table_line_is_centered_on_an_edge_a_wider_cell_line_widens() {
+    // The first cell's 10px left line makes the table's left edge 5px wide.
+    // The table's 4px line below it is centered on the same grid line, 3px
+    // to 7px, and the wider blue line takes the top-left junction, as in
+    // Chromium 158.
+    let pixels = raster_table(
+        "border:4px solid red",
+        "<tr><td style='border-left:10px solid blue'></td></tr><tr><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (red, blue, white) = ([255, 0, 0], [0, 0, 255], [255, 255, 255]);
+    assert_eq!(pixel(0, 0), blue);
+    assert_eq!(pixel(9, 1), blue);
+    assert_eq!(pixel(2, 34), white);
+    assert_eq!(pixel(3, 34), red);
+    assert_eq!(pixel(6, 34), red);
+    assert_eq!(pixel(7, 34), white);
+    // The bottom line runs from the centered left line to the right edge.
+    assert_eq!(pixel(2, 45), white);
+    assert_eq!(pixel(3, 45), red);
+}
+
+#[test]
+fn a_table_paints_its_line_along_an_edge_without_cells() {
+    // The second row has no cell under the first row's second cell: the
+    // table's line still runs down the right edge there, as in Chromium 158.
+    let pixels = raster_table(
+        "border:4px solid red",
+        "<tr><td></td><td></td></tr><tr><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (red, white) = ([255, 0, 0], [255, 255, 255]);
+    // Chromium paints the 48x48 table's right line at 44px to 48px all
+    // the way down, beside the cell and beside the empty slot.
+    assert_eq!(pixel(45, 10), red);
+    assert_eq!(pixel(45, 35), red);
+    assert_eq!(pixel(43, 35), white);
+    assert_eq!(pixel(30, 35), white);
+    assert_eq!(pixel(30, 46), red);
+}
