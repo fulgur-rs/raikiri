@@ -439,6 +439,10 @@ pub struct Document {
     /// `raikiri_style::StyleQuirksMode` for cascade's id/class
     /// case-folding (CSS Selectors L4).
     quirks_mode: QuirksMode,
+    /// The output whose fragmentation layout follows where browsers differ
+    /// between printing and showing on screen (see
+    /// [`Document::set_fragmentation_media`]).
+    fragmentation_media: raikiri_style::MediaType,
     /// The document base URL (HTML §2.4.1), against which paint resolves
     /// the relative `url()` values left in computed values, such as those
     /// of a `style` attribute.
@@ -672,6 +676,7 @@ impl Document {
             fragment_tree: FragmentTree::default(),
             column_rules: std::collections::BTreeMap::new(),
             quirks_mode: QuirksMode::default(),
+            fragmentation_media: raikiri_style::MediaType::Print,
             base_url: None,
         }
     }
@@ -2173,6 +2178,7 @@ impl Document {
             fragment_tree: _,
             column_rules: _,
             quirks_mode,
+            fragmentation_media,
             base_url,
         } = self;
 
@@ -2230,6 +2236,7 @@ impl Document {
         document.normal_line_height = normal_line_height.clone();
         document.stylesheets = stylesheets.clone();
         document.quirks_mode = *quirks_mode;
+        document.fragmentation_media = *fragmentation_media;
         document.base_url = base_url.clone();
         document.layout_dirty = true;
         document.flags_dirty = true;
@@ -3236,6 +3243,27 @@ impl Document {
     /// `StyleQuirksMode` and passes it to cascade (`dom_impl.rs`).
     pub fn quirks_mode(&self) -> QuirksMode {
         self.quirks_mode
+    }
+
+    /// Set the output whose fragmentation layout follows where Chromium
+    /// fragments differently when it prints a document and when it shows it
+    /// on screen. [`MediaType::Print`](raikiri_style::MediaType::Print), the
+    /// default, breaks a scroll container at a column end as printed
+    /// columns do; [`MediaType::Screen`](raikiri_style::MediaType::Screen)
+    /// places it whole in one column, as screen columns do. Page breaks are
+    /// printed ones either way. This setting is apart from the media that
+    /// the cascade matches media queries against.
+    pub fn set_fragmentation_media(&mut self, media: raikiri_style::MediaType) {
+        if self.fragmentation_media != media {
+            self.fragmentation_media = media;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// The output whose fragmentation layout follows (see
+    /// [`Document::set_fragmentation_media`]).
+    pub fn fragmentation_media(&self) -> raikiri_style::MediaType {
+        self.fragmentation_media
     }
 
     // ─── base URL ───────────────────

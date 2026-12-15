@@ -1074,11 +1074,12 @@ fn relayout_nested_multicol_children_column_places_a_block_sibling_of_an_empty_d
     let a = doc.append_element(
         Some(container),
         "div",
-        // A scroll container is monolithic, so it is not sliced into the
-        // columns and keeps the strategy this test covers.
+        // A scroll container is monolithic in columns on screen, so it is
+        // not sliced into them and keeps the strategy this test covers.
         Some("display:block;height:30px;overflow:hidden"),
     );
     let _text = doc.append_text(container, "");
+    doc.set_fragmentation_media(raikiri_style::MediaType::Screen);
 
     let rules = build_rule_tree(&doc);
     let cascade = cascade(&doc, &rules).expect("cascade Ok");

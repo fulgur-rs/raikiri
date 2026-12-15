@@ -514,6 +514,14 @@ pub struct LayoutConfig {
     /// Optional cooperative cancellation signal checked before layout and
     /// during page production.
     pub signal: Option<crate::AbortSignal>,
+    /// The output whose fragmentation layout follows where Chromium breaks a
+    /// document differently when it prints it and when it shows it on
+    /// screen. Defaults to [`raikiri_style::MediaType::Print`]: a scroll
+    /// container in columns breaks at a column end, as printed columns break
+    /// it. [`raikiri_style::MediaType::Screen`] places it whole in one
+    /// column, as screen columns do. Media queries still match
+    /// [`Self::media_context`].
+    pub fragmentation_media: raikiri_style::MediaType,
 }
 
 impl LayoutConfig {
@@ -536,6 +544,7 @@ pub struct LayoutConfigBuilder {
     initial_registry: Option<Option<TargetRegistry>>,
     signal: Option<Option<crate::AbortSignal>>,
     media_context: Option<raikiri_style::MediaContext>,
+    fragmentation_media: Option<raikiri_style::MediaType>,
 }
 
 impl LayoutConfigBuilder {
@@ -569,6 +578,13 @@ impl LayoutConfigBuilder {
         self
     }
 
+    /// Set the output whose fragmentation layout follows (see
+    /// [`LayoutConfig::fragmentation_media`]).
+    pub fn fragmentation_media(mut self, v: raikiri_style::MediaType) -> Self {
+        self.fragmentation_media = Some(v);
+        self
+    }
+
     /// Build; unset fields use their default values.
     pub fn build(self) -> LayoutConfig {
         let d = LayoutConfig::default();
@@ -578,6 +594,7 @@ impl LayoutConfigBuilder {
             initial_registry: self.initial_registry.unwrap_or(d.initial_registry),
             signal: self.signal.unwrap_or(d.signal),
             media_context: self.media_context.unwrap_or(d.media_context),
+            fragmentation_media: self.fragmentation_media.unwrap_or(d.fragmentation_media),
         }
     }
 }

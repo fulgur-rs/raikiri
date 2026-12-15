@@ -1,10 +1,13 @@
 //! A scroll container with a block size of its own in the columns of a
-//! multicol container: it is monolithic, so a column end never cuts it. It
-//! sits whole in one column, moves to the next one when it does not fit below
-//! what comes before it, and overflows the column it starts at the top of when
-//! it is taller than the column (CSS Fragmentation 3, monolithic content).
+//! multicol container laid out for the screen: it is monolithic there, so a
+//! column end never cuts it. It sits whole in one column, moves to the next
+//! one when it does not fit below what comes before it, and overflows the
+//! column it starts at the top of when it is taller than the column (CSS
+//! Fragmentation 3, monolithic content).
 //!
-//! The geometry below is what Chromium lays out for the same documents.
+//! The geometry below is what Chromium lays out for the same documents on
+//! screen. Printed columns cut a scroll container at the column end instead
+//! (see `multicol_print_scroll_container`).
 
 use raikiri_html::{
     LayoutOptions, LayoutStatus, RenderResources, layout, parse_html_with_resources,
@@ -30,7 +33,9 @@ fn rects(body: &str, id: &str) -> Rects {
     let status = layout(
         &doc,
         PageDefaults::default(),
-        LayoutConfig::default(),
+        LayoutConfig::builder()
+            .fragmentation_media(raikiri_style::MediaType::Screen)
+            .build(),
         LayoutOptions::new().resources(&resources),
     )
     .expect("layout");
@@ -253,7 +258,9 @@ fn paged(body: &str, id: &str) -> Vec<(usize, f32, f32, f32, f32)> {
     let status = layout(
         &doc,
         PageDefaults::default(),
-        LayoutConfig::default(),
+        LayoutConfig::builder()
+            .fragmentation_media(raikiri_style::MediaType::Screen)
+            .build(),
         LayoutOptions::new().resources(&resources),
     )
     .expect("layout");

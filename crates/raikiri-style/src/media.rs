@@ -12,10 +12,11 @@ use crate::property::{Length, parse_length_allow_negative};
 use crate::resolve::{ComputedLength, ResolveContext, resolve_length};
 
 /// The media type selected for a cascade evaluation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MediaType {
-    /// Paged output.
+    /// Paged output, the renderer's default.
+    #[default]
     Print,
     /// Screen output.
     Screen,
