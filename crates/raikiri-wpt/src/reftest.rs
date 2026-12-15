@@ -2449,6 +2449,11 @@ pub(crate) fn prepare_wpt_live_document_with_syntax(
     page_box.width = width as f32;
     page_box.height = height as f32;
 
+    // The live page is laid out on screen, so the columns place a scroll
+    // container whole as they do on screen.
+    uncascaded
+        .dom
+        .set_fragmentation_media(raikiri::MediaType::Screen);
     // Keep membership flags synchronized before the first live selector walk or cascade.
     uncascaded.dom.mark_in_document_flags();
     Ok(LiveWptSetup {

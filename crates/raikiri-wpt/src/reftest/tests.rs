@@ -2356,6 +2356,10 @@ fn live_document_media_context_uses_requested_viewport() {
     let setup = prepare_wpt_live_document("<div></div>", 320, 240, root, root).unwrap();
     assert_eq!(setup.media_context.viewport_width(), 320);
     assert_eq!(setup.media_context.viewport_height(), 240);
+    assert_eq!(
+        setup.uncascaded.dom.fragmentation_media(),
+        raikiri::MediaType::Screen
+    );
 }
 
 #[test]
