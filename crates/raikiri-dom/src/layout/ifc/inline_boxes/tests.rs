@@ -190,7 +190,9 @@ fn an_rtl_inline_span_does_not_reverse_vertical_block_progression() {
         &root.ruby_containers,
         |_| None,
     )[0];
-    assert_eq!(piece.border_box.x, 93.0);
+    // The span's content area is centered on the central baseline, so it
+    // fills the 10px line as in Chromium.
+    assert_eq!(piece.border_box.x, 90.0);
 }
 
 #[test]

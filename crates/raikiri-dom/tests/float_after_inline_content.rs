@@ -360,9 +360,7 @@ fn a_float_after_text_that_cannot_wrap_goes_below_the_line() {
 // Vertical paragraphs and the two-glyph repro. The geometry of these cases is
 // what Chromium lays out for the same documents too (Ahem 10px, body margin
 // 0). The text sits in a `<span id=t>`, so that where it starts and how far it
-// runs can be checked beside the float's box. The across-the-line position of
-// an inline box in vertical text is left out: it is 3px off Chromium's, with
-// or without a float.
+// runs can be checked beside the float's box.
 
 impl Laid {
     /// The start and the length of the box with this id along the vertical
@@ -387,7 +385,9 @@ fn vertical(mode: &str, side: &str, float_height: u32, tail: &str) -> String {
 fn a_float_that_does_not_fit_beside_text_in_a_vertical_rl_line_goes_to_the_next_column() {
     let laid = lay_out(&vertical("vertical-rl", "left", 50, ""));
     assert_eq!(laid.rect("r"), (0.0, 0.0, 100.0, 60.0));
-    assert_eq!(laid.span("t"), (0.0, 20.0));
+    // The span's content area is centered on the central baseline, so it
+    // fills its 10px column.
+    assert_eq!(laid.rect("t"), (90.0, 0.0, 10.0, 20.0));
     assert_eq!(laid.rect("f"), (70.0, 0.0, 20.0, 50.0));
 }
 
@@ -395,7 +395,9 @@ fn a_float_that_does_not_fit_beside_text_in_a_vertical_rl_line_goes_to_the_next_
 fn a_float_that_does_not_fit_beside_text_in_a_vertical_lr_line_goes_to_the_next_column() {
     let laid = lay_out(&vertical("vertical-lr", "left", 50, ""));
     assert_eq!(laid.rect("r"), (0.0, 0.0, 100.0, 60.0));
-    assert_eq!(laid.span("t"), (0.0, 20.0));
+    // The span's content area is centered on the central baseline, so it
+    // fills its 10px column.
+    assert_eq!(laid.rect("t"), (0.0, 0.0, 10.0, 20.0));
     assert_eq!(laid.rect("f"), (10.0, 0.0, 20.0, 50.0));
 }
 
