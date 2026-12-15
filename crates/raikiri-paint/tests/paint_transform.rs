@@ -485,18 +485,28 @@ fn raster(body: &str, css: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_translated_circle_stays_round() {
-    // A 40px circle moved 30px right: its center is red, and the corner of
-    // its border box stays clear.
-    let pixels = raster(
-        "<div class=b></div>",
-        "body { margin: 0 } .b { width: 40px; height: 40px; border-radius: 20px; \
-         transform: translateX(30px) }",
-    );
-    let at = |x: usize, y: usize| &pixels[(y * 300 + x) * 4..][..4];
-    // The page margin puts the box at (20, 20); the transform at (50, 20).
-    assert_eq!(at(70, 40), [255, 0, 0, 255], "center");
-    assert_ne!(at(51, 21), [255, 0, 0, 255], "corner");
+fn transformed_and_filtered_circles_stay_round() {
+    // A 40px circle placed at (20, 20) by the page margin. Each transform or
+    // filter keeps its center red and the corners of its border box clear:
+    // under `scale(2)` about its center the border box spans 0..80, and
+    // rotating a circle about its center leaves it where it was.
+    for (style, center, corner) in [
+        ("transform: translateX(30px)", (70, 40), (51, 21)),
+        ("transform: rotate(45deg)", (40, 40), (21, 21)),
+        ("transform: scale(2)", (40, 40), (3, 3)),
+        ("filter: opacity(1)", (40, 40), (21, 21)),
+    ] {
+        let pixels = raster(
+            "<div class=b></div>",
+            &format!(
+                "body {{ margin: 0 }} .b {{ width: 40px; height: 40px; border-radius: 20px; \
+                 {style} }}"
+            ),
+        );
+        let at = |(x, y): (usize, usize)| &pixels[(y * 300 + x) * 4..][..4];
+        assert_eq!(at(center), [255, 0, 0, 255], "{style}: center");
+        assert_ne!(at(corner), [255, 0, 0, 255], "{style}: corner");
+    }
 }
 
 #[test]
