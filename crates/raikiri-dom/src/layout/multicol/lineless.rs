@@ -1298,7 +1298,11 @@ pub(super) fn sliced_reach(tree: &LayoutSession<'_>, child: usize, height: f32) 
 /// container of block size `block_size`, the boxes in flow inside it reach:
 /// its block size, or more where they overflow it. Absolutely positioned
 /// boxes are left out, and nothing inside a monolithic box shows past it.
+/// A sliced box that clips shows nothing past its own block size.
 fn flex_reach(tree: &LayoutSession<'_>, child: usize, block_size: f32) -> Option<f32> {
+    if is_sliced_clipping_box(tree, child) {
+        return Some(block_size);
+    }
     let top = tree.layout_origin_of(child)?.y;
     let mut reach = block_size;
     let mut pending = flow_children(tree, child);

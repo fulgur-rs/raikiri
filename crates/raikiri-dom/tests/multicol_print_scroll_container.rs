@@ -23,6 +23,11 @@ fn columns(scroller: &str) -> String {
 /// layout of `body` for `media`. A piece cut from the whole box reaches from
 /// its top to the end of the box, and its column, 100px tall, clips it.
 fn rects(body: &str, media: MediaType) -> Vec<(f32, f32, f32, f32)> {
+    clipped_rects(body, media, 100.0)
+}
+
+/// [`rects`] for columns `column_height` tall.
+fn clipped_rects(body: &str, media: MediaType, column_height: f32) -> Vec<(f32, f32, f32, f32)> {
     let html = format!(
         "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
          body {{ margin: 0 }}</style>{body}"
@@ -45,7 +50,12 @@ fn rects(body: &str, media: MediaType) -> Vec<(f32, f32, f32, f32)> {
         .filter(|fragment| dom.attr(fragment.node(), "id") == Some("s"))
         .map(|fragment| {
             let rect = fragment.rect();
-            (rect.x, rect.y, rect.width, rect.height.min(100.0 - rect.y))
+            (
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height.min(column_height - rect.y),
+            )
         })
         .collect()
 }
@@ -127,5 +137,29 @@ fn a_printed_scroll_container_bounded_by_a_maximum_is_cut_at_its_height() {
     assert_eq!(
         rects(body, MediaType::Print),
         [(0.0, 0.0, 100.0, 100.0), (100.0, 0.0, 100.0, 50.0)]
+    );
+}
+
+/// Balanced columns of a printed scroll container hold what it shows, not
+/// what it clips: an 80px box clipping a 300px one balances to two 40px
+/// columns, and after a 30px box to two 55px ones, as Chromium prints them.
+#[test]
+fn a_printed_scroll_container_balances_columns_by_what_it_shows() {
+    let scroller = "<div id=s style='overflow: hidden; height: 80px'>\
+                    <div style='height: 300px'></div></div>";
+    let balanced = |before: &str| {
+        format!("<div style='columns: 2; width: 200px; column-gap: 0'>{before}{scroller}</div>")
+    };
+    assert_eq!(
+        clipped_rects(&balanced(""), MediaType::Print, 40.0),
+        [(0.0, 0.0, 100.0, 40.0), (100.0, 0.0, 100.0, 40.0)]
+    );
+    assert_eq!(
+        clipped_rects(
+            &balanced("<div style='height: 30px'></div>"),
+            MediaType::Print,
+            55.0
+        ),
+        [(0.0, 30.0, 100.0, 25.0), (100.0, 0.0, 100.0, 55.0)]
     );
 }
