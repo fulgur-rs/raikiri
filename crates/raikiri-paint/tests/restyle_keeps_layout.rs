@@ -160,12 +160,6 @@ fn only_the_cascade_the_document_was_laid_out_with_is_compared() {
 
 #[test]
 fn paginated_documents_need_a_new_layout() {
-    // A cascade equal to the one of the layout keeps a single-page layout.
-    let (mut document, before) = laid_out(PAGE);
-    let same = build_cascaded(&document).expect("cascade");
-    assert!(document.dom.keep_layout_for_restyle(&before, &same));
-
-    // Pages project paint state from the cascade they were placed with.
     let mut document = parse(PAGE.as_bytes(), &ParseOptions::new()).expect("parse");
     let before = build_cascaded(&document).expect("cascade");
     let pages = raikiri_dom::layout_pages(&mut document.dom, &before, page_box()).expect("pages");
@@ -173,6 +167,57 @@ fn paginated_documents_need_a_new_layout() {
         .dom
         .project_pages(&before, page_box(), &pages, &[])
         .expect("projection");
-    let same = build_cascaded(&document).expect("cascade");
-    assert!(!document.dom.keep_layout_for_restyle(&before, &same));
+    let after = restyle(
+        &mut document,
+        &[("card", "transform:rotate(1deg);opacity:.3")],
+    );
+    assert!(!document.dom.keep_layout_for_restyle(&before, &after));
+
+    // A single-page layout of the same document keeps it again.
+    raikiri_dom::layout_single_page(&mut document.dom, &after, page_box()).expect("layout");
+    let again = restyle(
+        &mut document,
+        &[("card", "transform:rotate(2deg);opacity:.4")],
+    );
+    assert!(document.dom.keep_layout_for_restyle(&after, &again));
+}
+
+#[test]
+fn first_line_first_letter_and_counter_styles_need_a_new_layout() {
+    for pseudo in ["first-line", "first-letter"] {
+        let (mut document, before) = laid_out(&format!(
+            "<style>p::{pseudo}{{font-size:30px}}</style>\
+             <p style='font-size:20px'><span id=s style='font-size:1em;opacity:.5'>Hi</span></p>"
+        ));
+        let after = restyle(&mut document, &[("s", "font-size:1em;opacity:.4")]);
+        assert!(
+            !document.dom.keep_layout_for_restyle(&before, &after),
+            "{pseudo}"
+        );
+    }
+
+    let (mut document, before) = laid_out(
+        "<style>@counter-style x{system:cyclic;symbols:'*'}li{list-style-type:x}</style>\
+         <ol><li id=a style='opacity:.5'>A</li></ol>",
+    );
+    let mut after = restyle(&mut document, &[("a", "opacity:.4")]);
+    after.counter_styles = Default::default();
+    assert!(!document.dom.keep_layout_for_restyle(&before, &after));
+}
+
+#[test]
+fn kept_layouts_paint_list_markers_with_the_new_cascade() {
+    let html = "<style>body{margin:0}ol{margin:0;padding-left:30px}</style>\
+        <ol><li id=a style='opacity:.9;background:teal'>A</li><li style='opacity:.5'>B</li></ol>";
+    let (mut document, before) = laid_out(html);
+    // Paint once, so the counters are cached for `before`.
+    raster(&document, &before);
+    let after = restyle(&mut document, &[("a", "opacity:.2;background:teal")]);
+    assert!(document.dom.keep_layout_for_restyle(&before, &after));
+    let kept = raster(&document, &after);
+
+    let (mut fresh, _) = laid_out(html);
+    let fresh_after = restyle(&mut fresh, &[("a", "opacity:.2;background:teal")]);
+    raikiri_dom::layout_single_page(&mut fresh.dom, &fresh_after, page_box()).expect("layout");
+    assert!(kept == raster(&fresh, &fresh_after));
 }

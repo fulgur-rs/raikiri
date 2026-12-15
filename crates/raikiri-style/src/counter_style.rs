@@ -966,7 +966,7 @@ pub fn parse_counter_style_rules(source: &str) -> Vec<CounterStyleRule> {
 /// complete rule per name and records its origin so insertion can apply that
 /// precedence while preserving source order within an origin.
 #[non_exhaustive]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CounterStyleRegistry {
     rules: HashMap<SmolStr, (Origin, CounterStyleRule)>,
 }

@@ -8,7 +8,7 @@
 //! new one changes nothing layout reads, lets paint use the existing layout
 //! with the new cascade.
 
-use raikiri_style::{CascadeResult, ComputedValues};
+use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
 
 use crate::Document;
 
@@ -28,11 +28,12 @@ impl Document {
     /// - `opacity`, as long as it is below 1 before and after (opacity below
     ///   1 makes the box paint as a group).
     ///
-    /// Any other difference, including any on pseudo-elements, the page
-    /// context or the number of nodes, returns `false`.
+    /// Any other difference, including any on pseudo-elements, counter
+    /// styles, the page context or the number of nodes, returns `false`, and
+    /// so does a document with `::first-line` or `::first-letter` styles.
     ///
     /// This serves single-page layout ([`crate::layout_single_page`]): a
-    /// document that pagination has placed on pages returns `false`.
+    /// document last laid out into pages returns `false`.
     ///
     /// `after` must come from this document: its tree and the attributes
     /// layout reads outside the cascade (such as `src` or `colspan`) are
@@ -45,7 +46,7 @@ impl Document {
     ) -> bool {
         if self.layout_dirty
             || self.layout_cascade_generation != Some(before.generation())
-            || self.page_projection.has_pages()
+            || self.layout_paged
         {
             return false;
         }
@@ -53,6 +54,11 @@ impl Document {
             return false;
         }
         self.layout_cascade_generation = Some(after.generation());
+        // Counter snapshots are keyed by the cascade that built them; the
+        // counters themselves do not change, so the first paint with `after`
+        // builds them again once.
+        self.counter_snapshot_cache.take();
+        self.compact_counter_snapshot_cache.take();
         true
     }
 
@@ -60,6 +66,9 @@ impl Document {
         if before.computed.len() != after.computed.len()
             || before.computed.len() != self.nodes.len()
             || before.pseudo != after.pseudo
+            || has_first_line_or_letter(before)
+            || has_first_line_or_letter(after)
+            || before.counter_styles != after.counter_styles
             || before.page != after.page
             || before.page_values != after.page_values
             || before.authored_writing_modes != after.authored_writing_modes
@@ -80,6 +89,16 @@ impl Document {
                 old == new || Some(id) != root && paints_alike(old, new, has_multicol)
             })
     }
+}
+
+/// Whether `cascade` styles any `::first-line` or `::first-letter`. Their
+/// layout resolves descendants' declared values against the pseudo-element,
+/// which the computed values compared here do not show.
+fn has_first_line_or_letter(cascade: &CascadeResult) -> bool {
+    cascade
+        .pseudo
+        .keys()
+        .any(|(_, pseudo)| matches!(pseudo, PseudoElem::FirstLine | PseudoElem::FirstLetter))
 }
 
 /// Whether `new` differs from `old` only in properties layout does not read,
