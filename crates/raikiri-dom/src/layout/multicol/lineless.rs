@@ -435,8 +435,8 @@ pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -
     let overflow = style.overflow();
     // Printed columns cut a scroll container like any box. Where they would
     // cut boxes inside it that neither slicing it whole nor breaking it
-    // between its lines shows (see [`is_sliced_clipping_box`] and
-    // [`breaks_between_text_lines`]), one that a height, a maximum height or
+    // between its lines shows (see `is_sliced_clipping_box` and
+    // `breaks_between_text_lines`), one that a height, a maximum height or
     // an aspect ratio bounds is still placed whole, as on screen, rather than
     // spread across the whole container; one with nothing to bound it keeps
     // the strategies that break it between its lines.
@@ -753,9 +753,9 @@ fn is_plain_box_aligned_or_not(
         || style.float().is_floated()
         // A box that clips its overflow is cut between its lines like one
         // that does not when it is one Chromium cuts (see
-        // [`is_cut_clipping_box`]) and holds lines of text; each piece then
+        // `is_cut_clipping_box`) and holds lines of text; each piece then
         // clips them. One that holds only blocks is sliced whole instead (see
-        // [`is_sliced_clipping_box`]).
+        // `is_sliced_clipping_box`).
         || style.overflow()
             != (Point {
                 x: TaffyOverflow::Visible,
