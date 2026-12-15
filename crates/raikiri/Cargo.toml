@@ -28,7 +28,8 @@ anyrender           = { workspace = true }
 anyrender_vello_cpu = { workspace = true }
 # FrameRenderer builds its render context with a caller-chosen thread count
 # (`RenderSettings::num_threads`), which anyrender_vello_cpu does not expose.
-vello_cpu           = { workspace = true }
+# The count only takes effect with `multithreading`.
+vello_cpu           = { workspace = true, features = ["multithreading"] }
 # Used by encode_png (inlined from raikiri-vrt) for alpha demultiplication.
 # reference::decode_png remains in raikiri-vrt, so both crates use tiny-skia.
 tiny-skia           = { workspace = true }

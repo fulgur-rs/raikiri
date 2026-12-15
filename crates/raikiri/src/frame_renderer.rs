@@ -17,7 +17,7 @@ use anyrender_vello_cpu::VelloCpuScenePainter;
 use raikiri_dom::Document;
 use raikiri_style::CascadeResult;
 use raikiri_traits::{PageBox, RenderError};
-use vello_cpu::{RenderContext, RenderSettings, Resources};
+use vello_cpu::{Level, RenderContext, RenderSettings, Resources};
 
 use crate::PageScene;
 use crate::raster_budget::{RasterBufferBudget, RasterBufferSize};
@@ -58,9 +58,12 @@ impl FrameRenderer {
     /// raster edge or byte budget [`PageScene::rasterize`] uses.
     pub fn new(page_box: PageBox, threads: u16) -> Result<Self, RenderError> {
         let size = RasterBufferBudget::new().reserve_page_box(page_box)?;
+        // Every field is set here: vello's `RenderSettings::default()` also
+        // computes its own thread count, which panics where the core count
+        // cannot be read.
         let settings = RenderSettings {
+            level: Level::try_detect().unwrap_or(Level::baseline()),
             num_threads: threads,
-            ..RenderSettings::default()
         };
         // The budget caps each edge at `MAX_RASTER_EDGE`, which fits in u16.
         let render_ctx = RenderContext::new_with(
@@ -100,7 +103,8 @@ impl FrameRenderer {
     ///
     /// `scene`, `dom` and `cascade` follow the contract of
     /// [`PageScene::rasterize`]: `dom` has been laid out against `cascade`
-    /// for this renderer's page box.
+    /// for this renderer's page box. A document laid out for another page
+    /// size is painted on this renderer's page box without an error.
     ///
     /// # Errors
     /// Returns `RenderError::Configuration` when `rgba` is not
@@ -127,7 +131,8 @@ impl FrameRenderer {
     }
 
     /// Like [`Self::render`], but draws `<img>` pixels from `pixel_source`,
-    /// as [`PageScene::rasterize_with_images`] does.
+    /// as [`PageScene::rasterize_with_images`] does. Like that method, it
+    /// paints the first page of the flow, so it takes no [`PageScene`].
     ///
     /// # Errors
     /// The same as [`Self::render`].
