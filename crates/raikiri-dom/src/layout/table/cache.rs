@@ -6,7 +6,10 @@ use super::*;
 // Layout sessions own these entries. Bridging computed styles and changing
 // pagination axes clear them before prepared styles or anonymous keys change.
 // Border preparation depends on authored border inputs, collapse/visibility,
-// writing mode, topology, parent width and the table border. Temporary size
+// writing mode and topology; a separated or empty table's also depends on the
+// parent width and the table border. A collapsing table with cells centers
+// its borders on the grid lines, which neither changes, so its entry keys on
+// neither: the used table border it publishes is its output. Temporary size
 // probes do not change those inputs. External temporary table-border changes
 // must clear this cache; publishing resolved borders is an output, not an input.
 #[derive(Debug, Default)]
@@ -24,17 +27,17 @@ pub(in crate::layout) struct TableCache {
 }
 
 impl TableCache {
-    pub(in crate::layout) fn centered_block_edges(
+    pub(in crate::layout) fn centered_edges(
         &self,
         table: usize,
         epoch: crate::layout::cache_context::CacheEpoch,
-    ) -> Option<Line<f32>> {
+    ) -> Option<Edges<f32>> {
         self.borders
             .get(&table)
             .filter(|(_, cached_epoch, _)| {
                 *cached_epoch == epoch && self.publication_epoch == Some(epoch)
             })
-            .and_then(|(_, _, prepared)| prepared.borders.as_ref()?.block_outer())
+            .and_then(|(_, _, prepared)| prepared.borders.as_ref()?.centered_outer())
     }
 
     fn synchronize(&mut self, epoch: crate::layout::cache_context::CacheEpoch) {
@@ -107,15 +110,28 @@ pub(super) fn prepared_borders(
         .table_cache
         .synchronize(doc.document.layout_cache_context.publication_epoch());
     let epoch = doc.document.layout_cache_context.publication_epoch();
-    let key = BorderKey {
-        parent_width: parent_width.map(f32::to_bits),
-        table_border: [
-            table_border.left,
-            table_border.right,
-            table_border.top,
-            table_border.bottom,
-        ]
-        .map(f32::to_bits),
+    let collapse = doc.nodes[table_idx].border_collapse == BorderCollapseValue::Collapse;
+    // A collapsing table with cells centers its borders on the grid lines:
+    // the result depends on the cells, rows, columns and the table's authored
+    // border alone, not on the used table border or the containing block, so
+    // the pass that publishes the table's used border and the layout share it.
+    let centered = collapse && !grid.rows.is_empty() && grid.n_cols > 0;
+    let key = if centered {
+        BorderKey {
+            parent_width: None,
+            table_border: [0.0f32; 4].map(f32::to_bits),
+        }
+    } else {
+        BorderKey {
+            parent_width: parent_width.map(f32::to_bits),
+            table_border: [
+                table_border.left,
+                table_border.right,
+                table_border.top,
+                table_border.bottom,
+            ]
+            .map(f32::to_bits),
+        }
     };
     if let Some((cached_key, cached_epoch, prepared)) =
         doc.context.table_cache.borders.get(&table_idx)
@@ -124,21 +140,23 @@ pub(super) fn prepared_borders(
     {
         return Rc::clone(prepared);
     }
-    let collapse = doc.nodes[table_idx].border_collapse == BorderCollapseValue::Collapse;
     let vertical_writing = table_writing_mode(doc, table_idx).is_vertical();
     let mut borders = collapse.then(|| {
         BorderState::authored(
             doc,
             grid,
-            !vertical_writing && columns_run_backwards(doc, table_idx),
+            BorderFrame::new(
+                table_writing_mode(doc, table_idx),
+                columns_run_backwards(doc, table_idx),
+            ),
         )
     });
     let cell_index =
         (collapse && !grid.rows.is_empty() && grid.n_cols > 0).then(|| CellIndex::new(grid));
     let collapsed_rows = collapsed_rows(doc, grid);
-    if !vertical_writing && let Some(index) = cell_index.as_ref() {
+    if let Some(index) = cell_index.as_ref() {
         let state = borders.as_mut().expect("collapsed border state");
-        resolve_centered_block_borders(doc, state, grid, index, table_idx, parent_width);
+        resolve_centered_borders(doc, state, grid, index, table_idx, parent_width);
     }
     let collapsed_cols = collapsed_columns(doc, table_idx, grid.n_cols);
     // A vertical table stacks its columns along the block axis, which the
@@ -183,23 +201,16 @@ pub(super) fn prepared_borders(
                 (&table_border, parent_width),
             )
         });
-    if let Some(index) = cell_index.as_ref() {
-        let (resolved, index) = match (shown.as_ref(), shown_index.as_ref()) {
-            (Some(shown), Some(shown_index)) => (Some(shown), shown_index),
-            (Some(_), None) => (None, index),
-            (None, _) => (Some(grid), index),
-        };
-        if let Some(resolved) = resolved
-            && (vertical_writing || shown.is_some())
-        {
-            resolve_collapsed_borders(
-                doc,
-                borders.as_mut().expect("collapsed border state"),
-                resolved,
-                index,
-                (table_idx, shown.is_some() && columns_collapse),
-            );
-        }
+    // The paint of the cells that show is resolved again over the grid they
+    // form; their used widths stay the centered halves of the whole grid.
+    if let (Some(shown), Some(shown_index)) = (shown.as_ref(), shown_index.as_ref()) {
+        resolve_collapsed_borders(
+            doc,
+            borders.as_mut().expect("collapsed border state"),
+            shown,
+            shown_index,
+            (table_idx, columns_collapse),
+        );
     }
     let columns_in_place = shown.as_ref().zip(borders_in_place).map(
         |(shown, (border_width, overlap_width, in_place))| {
@@ -278,10 +289,13 @@ pub(super) fn prepared_borders(
             }
         }
     };
-    if let Some(outer) = borders.as_ref().and_then(BorderState::block_outer) {
-        collapsed.outer_top = outer.start;
-        collapsed.outer_bottom = outer.end;
+    if let Some(outer) = borders.as_ref().and_then(BorderState::centered_outer) {
+        collapsed.outer_left = outer.left;
+        collapsed.outer_right = outer.right;
+        collapsed.outer_top = outer.top;
+        collapsed.outer_bottom = outer.bottom;
         collapsed.row_overlaps.fill(0.0);
+        collapsed.col_overlaps.fill(0.0);
     }
     let prepared = Rc::new(PreparedBorders {
         collapsed_rows,
@@ -295,4 +309,54 @@ pub(super) fn prepared_borders(
         .borders
         .insert(table_idx, (key, epoch, Rc::clone(&prepared)));
     prepared
+}
+
+/// Give every table whose borders collapse the used widths of its own border:
+/// the outer half of the widest line along each of its edges
+/// ([`BorderState::centered_outer`]). The box around the cells is then the
+/// one the boxes around the table size and place, so a width the table states
+/// for its content box adds those halves rather than the border it declares.
+pub(in crate::layout) fn publish_centered_table_borders(doc: &mut LayoutSession<'_>) {
+    use raikiri_layout_style::{LengthProperty as P, OwnedPropertyOverride as O};
+    use raikiri_style::ComputedLengthPercentageOrAuto as L;
+    let tables: Vec<usize> = (0..doc.nodes.len())
+        .filter(|&idx| {
+            doc.nodes[idx].formatting_context == crate::node::FormattingContext::Table
+                && doc.nodes[idx].border_collapse == BorderCollapseValue::Collapse
+                && doc.nodes.box_key(idx).is_some()
+                // A table in a subtree that generates no boxes is never laid
+                // out.
+                && !doc
+                    .inclusive_ancestors(idx)
+                    .any(|ancestor| doc.nodes[ancestor].display() == DisplayValue::None)
+        })
+        .collect();
+    for table in tables {
+        // A grid the limits refuse is refused again, and reported, by layout.
+        let outer = table_grid(doc, table).ok().and_then(|grid| {
+            let border = resolve_table_rect(&doc.table_style(table).border(), Size::NONE);
+            let prepared = prepared_borders(doc, table, &grid, None, border);
+            prepared
+                .borders
+                .as_ref()
+                .and_then(BorderState::centered_outer)
+        });
+        let Some(outer) = outer else {
+            continue;
+        };
+        doc.table_layout_node_mut(table)
+            .flags
+            .insert(crate::node::NodeFlags::CENTERED_COLLAPSED_TABLE);
+        for (property, width) in [
+            (P::BorderTop, outer.top),
+            (P::BorderRight, outer.right),
+            (P::BorderBottom, outer.bottom),
+            (P::BorderLeft, outer.left),
+        ] {
+            doc.record_pass_override(
+                table,
+                O::length(property, L::Px(width), true).expect("physical table border"),
+            );
+        }
+    }
 }

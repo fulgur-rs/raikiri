@@ -532,8 +532,8 @@ const WRAPS: &str = "X X X X X X";
 #[test]
 fn a_column_after_a_collapsed_one_is_measured_with_the_borders_it_had_beside_it() {
     // The collapsed cell's wide right border is also the neighbour's left
-    // border while the column is in place, and narrows the text there. The
-    // row keeps the height it had.
+    // border while the column is in place: its inner half narrows the 35px
+    // column to 25px, one letter a line. The row keeps the height it had.
     let rows: [Row; 1] = [(
         "",
         &[
@@ -542,8 +542,12 @@ fn a_column_after_a_collapsed_one_is_measured_with_the_borders_it_had_beside_it(
             ("", WRAPS),
         ],
     )];
-    let measured = rows_height(80, &[COL, COLLAPSED_COL, COL], &rows);
-    assert_eq!(measured, rows_height(80, &[COL, COL, COL], &rows));
+    let measured = rows_height_with_ahem(105, &[COL, COLLAPSED_COL, COL], &rows);
+    assert_eq!(
+        measured,
+        rows_height_with_ahem(105, &[COL, COL, COL], &rows)
+    );
+    // Chromium 158 with the same loaded 10px Ahem face gives 60px.
     assert_eq!(measured, 60.0);
 }
 
@@ -557,8 +561,12 @@ fn a_column_before_a_collapsed_one_is_measured_with_the_borders_it_had_beside_it
             ("", "X"),
         ],
     )];
-    let measured = rows_height(80, &[COL, COLLAPSED_COL, COL], &rows);
-    assert_eq!(measured, rows_height(80, &[COL, COL, COL], &rows));
+    let measured = rows_height_with_ahem(105, &[COL, COLLAPSED_COL, COL], &rows);
+    assert_eq!(
+        measured,
+        rows_height_with_ahem(105, &[COL, COL, COL], &rows)
+    );
+    // Chromium 158 gives 60px here too.
     assert_eq!(measured, 60.0);
 }
 
@@ -585,10 +593,10 @@ fn an_automatic_table_sizes_the_columns_in_place_with_the_borders_they_had() {
 }
 
 #[test]
-fn a_block_cell_beside_a_collapsed_column_is_sized_with_the_borders_it_keeps() {
-    // A cell holding a block box keeps the intrinsic widths it was measured
-    // with, which must not be the ones measured with the borders it had while
-    // the column was in place: the table is as wide as one without the column.
+fn a_block_cell_beside_a_collapsed_column_keeps_the_inner_half_of_its_border() {
+    // The borders resolve over the whole grid, the collapsed column included:
+    // the cell after it keeps the inner half of the collapsed cell's wide
+    // right border, and its block box starts 10px in, as in Chromium 158.
     let with: [Row; 1] = [(
         "",
         &[
@@ -597,32 +605,24 @@ fn a_block_cell_beside_a_collapsed_column_is_sized_with_the_borders_it_keeps() {
             ("", "#X X X X X X"),
         ],
     )];
-    let without: [Row; 1] = [("", &[("", "#X X"), ("", "#X X X X X X")])];
-    let (collapsed, table, cells) =
+    let (doc, table, cells) =
         laid_out_rows("table-layout:auto", 100, &[COL, COLLAPSED_COL, COL], &with);
-    let (reference, ref_table, ref_cells) =
-        laid_out_rows("table-layout:auto", 100, &[COL, COL], &without);
-    let widths = |doc: &Document, cells: &[usize]| -> Vec<f32> {
-        cells
-            .iter()
-            .map(|&cell| doc.nodes[cell].layout.size.width)
-            .collect()
-    };
+    let (first, last) = (cells[0][0], cells[0][2]);
+    let block = doc.nodes[last].children[0];
+    assert_eq!(doc.nodes[last].layout.border.left, 10.0);
+    assert_eq!(doc.nodes[block].layout.location.x, 10.0);
+    // The cells that show fill the table between them.
     assert_eq!(
-        widths(&collapsed, &[cells[0][0], cells[0][2]]),
-        widths(&reference, &ref_cells[0]),
-    );
-    assert_eq!(
-        collapsed.nodes[table].layout.size.width,
-        reference.nodes[ref_table].layout.size.width,
+        doc.nodes[first].layout.size.width + doc.nodes[last].layout.size.width,
+        doc.nodes[table].layout.size.width,
     );
 }
 
 #[test]
-fn a_cell_beside_a_collapsed_column_breaks_its_lines_at_the_borders_it_keeps() {
-    // The cell is as wide when the rows are measured as when it is laid out,
-    // but its left border is not: the lines of the measure were broken at the
-    // border it had beside the collapsed column, and are not kept.
+fn a_cell_beside_a_collapsed_column_breaks_its_lines_inside_the_half_border_it_keeps() {
+    // The collapsed cell's 20px right border still meets the next cell, which
+    // keeps its inner half and breaks its lines 10px narrower than its
+    // column, as in Chromium 158.
     let rows: [Row; 1] = [(
         "",
         &[
@@ -645,16 +645,16 @@ fn a_cell_beside_a_collapsed_column_breaks_its_lines_at_the_borders_it_keeps() {
             .and_then(|root| root.lines.as_ref())
             .expect("the cell breaks its text into lines");
         assert_eq!(doc.nodes[cell].layout.size.width, column_width);
-        assert_eq!(lines.width, column_width);
+        assert_eq!(lines.width, column_width - 10.0);
         assert_eq!(doc.nodes[table].layout.size.width, column_width * 2.0);
     }
 }
 
 #[test]
-fn a_cell_beside_a_collapsed_column_is_aligned_by_the_lines_it_keeps() {
-    // The row keeps the 30px the cell's three lines took beside the collapsed
-    // column, where its border narrowed them. Without that border the cell
-    // breaks two lines of 20px, and sits at the bottom of the row by them.
+fn a_cell_beside_a_collapsed_column_fills_the_row_its_lines_set() {
+    // The cell breaks its text into three lines of 10px inside the half
+    // border it keeps, which set the row's 30px: bottom alignment leaves no
+    // room above them (Chromium 158).
     let columns = [
         "display:table-column;width:40px",
         "display:table-column;visibility:collapse;width:40px",
@@ -669,10 +669,11 @@ fn a_cell_beside_a_collapsed_column_is_aligned_by_the_lines_it_keeps() {
                 ("vertical-align:bottom", text),
             ],
         )];
-        let (doc, _, cells) = laid_out_rows("table-layout:fixed", 120, &columns, &rows);
+        let (doc, _, cells) =
+            laid_out_rows_with_font("table-layout:fixed", 120, &columns, &rows, true);
         let layout = doc.nodes[cells[0][2]].layout;
         assert_eq!(layout.size.height, 30.0, "{text}");
-        assert_eq!(layout.padding.top, 10.0, "{text}");
+        assert_eq!(layout.padding.top, 0.0, "{text}");
     }
 }
 
@@ -1002,7 +1003,7 @@ fn the_span_of_a_group_with_columns_is_ignored_even_when_a_column_has_no_box() {
 }
 
 #[test]
-fn a_table_whose_columns_all_collapse_shows_only_its_own_border() {
+fn a_table_whose_columns_all_collapse_keeps_the_outer_halves_of_the_cells_borders() {
     let table_css = "display:table;border-collapse:collapse;border:4px solid black";
     let fixture = table_with(
         table_css,
@@ -1012,8 +1013,10 @@ fn a_table_whose_columns_all_collapse_shows_only_its_own_border() {
         None,
         "border:10px solid black",
     );
-    // No cell shows, so no cell border meets the table's.
-    assert_eq!(table_size(&fixture).0, 8.0);
+    // The borders resolve over the whole grid, so the cells' 10px borders
+    // still win the table's edges, and their outer halves remain: Chromium
+    // 158 makes the table 10px wide.
+    assert_eq!(table_size(&fixture).0, 10.0);
 }
 
 #[test]

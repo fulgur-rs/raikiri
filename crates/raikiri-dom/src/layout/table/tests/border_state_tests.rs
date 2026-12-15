@@ -23,7 +23,7 @@ fn border_state_resolves_without_document_publication() {
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
-    let mut state = BorderState::authored(&tree, &grid, false);
+    let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     let before_paint = tree.nodes[right].collapsed_border;
     super::super::resolve_collapsed_borders(
         &tree,
@@ -67,7 +67,7 @@ fn border_state_authored_ignores_previous_success_and_outer_width() {
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: Vec::new(),
     };
-    let state = BorderState::authored(&tree, &grid, false);
+    let state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     assert_eq!(
         state.cell(cell).unwrap().widths.left,
         LengthPercentage::length(2.0)
@@ -101,7 +101,7 @@ fn border_state_resets_to_authored_not_outer_used() {
     let outer =
         OwnedPropertyOverride::length(LengthProperty::BorderLeft, L::Px(17.0), true).unwrap();
     tree.with_overrides(vec![(key, outer)], |tree| {
-        let mut state = BorderState::authored(tree, &grid, false);
+        let mut state = BorderState::authored(tree, &grid, super::super::BorderFrame::physical());
         let winner = collapsed_candidate(BorderStyle::Double, 9.0, CssColor::BLACK);
         state.set_side(
             cell,
@@ -173,7 +173,7 @@ fn border_state_remaining_keeps_excluded_cells() {
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
-    let mut state = BorderState::authored(&tree, &grid, false);
+    let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     super::super::resolve_collapsed_borders(
         &tree,
         &mut state,
@@ -214,7 +214,7 @@ fn border_state_mixes_width_without_replacing_paint() {
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
-    let mut in_place = BorderState::authored(&tree, &grid, false);
+    let mut in_place = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     let mut remaining = in_place.clone();
     let first = collapsed_candidate(BorderStyle::Solid, 11.0, CssColor::BLACK);
     let second = collapsed_candidate(BorderStyle::Double, 29.0, CssColor::BLACK);
@@ -267,7 +267,7 @@ fn border_state_missing_computed_border_keeps_retained_width() {
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     // The cell has a width but no computed border to contribute as a candidate.
     tree.nodes[cell].computed_border = None;
-    let mut state = BorderState::authored(&tree, &grid, false);
+    let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     super::super::resolve_collapsed_borders(
         &tree,
         &mut state,
@@ -281,22 +281,20 @@ fn border_state_missing_computed_border_keeps_retained_width() {
     );
     assert!(state.entries(&tree).is_empty());
     assert_eq!(state.cell(cell).unwrap().paint, None);
-    let metrics = state.block_metrics_before_table_edges(&tree, &grid, 0, None);
-    state.install_block_metrics(metrics);
+    let metrics = state.centered_metrics_before_table_edges(&tree, &grid, 0, None);
+    state.install_centered_metrics(metrics);
+    // Centered, the cell holds the inner half of each retained width.
     let entries = state.entries(&tree);
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 4);
     tree.with_overrides(entries, |tree| {
         assert_eq!(
-            tree.table_style(cell).border().top,
-            LengthPercentage::length(3.5)
-        );
-        assert_eq!(
-            tree.table_style(cell).border().left,
-            LengthPercentage::length(7.0)
-        );
-        assert_eq!(
-            tree.table_style(cell).border().right,
-            LengthPercentage::length(7.0)
+            tree.table_style(cell).border(),
+            Edges {
+                top: LengthPercentage::length(3.5),
+                right: LengthPercentage::length(3.5),
+                bottom: LengthPercentage::length(3.5),
+                left: LengthPercentage::length(3.5),
+            }
         );
     });
 }

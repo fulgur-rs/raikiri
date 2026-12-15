@@ -85,8 +85,13 @@ bitflags::bitflags! {
         /// The table is laying this cell out at its final physical size on
         /// vertical axes. Measurement passes retain the horizontal table path.
         const FINAL_VERTICAL_TABLE_CELL = 1 << 10;
-        /// Physical top/bottom borders are centered on horizontal row tracks.
-        const CENTERED_COLLAPSED_BLOCK_BORDERS = 1 << 11;
+        /// The collapsed borders of this cell are centered on its grid lines:
+        /// its box holds the inner half of each, the outer half lies beyond.
+        const CENTERED_COLLAPSED_BORDERS = 1 << 11;
+        /// This collapsing table's cells center their borders on the grid
+        /// lines: its used border is the outer half of the widest line along
+        /// each edge, and its own lines are centered on its edge grid lines.
+        const CENTERED_COLLAPSED_TABLE = 1 << 12;
     }
 }
 
@@ -1165,11 +1170,19 @@ impl Node {
         self.collapsed_corners
     }
 
-    /// Whether this cell's top/bottom borders paint around horizontal row tracks.
+    /// Whether this cell paints its collapsed borders centered on the edges
+    /// of its box, half of each line outside it.
     #[doc(hidden)]
-    pub fn centered_collapsed_block_borders(&self) -> bool {
-        self.flags
-            .contains(NodeFlags::CENTERED_COLLAPSED_BLOCK_BORDERS)
+    pub fn centered_collapsed_borders(&self) -> bool {
+        self.flags.contains(NodeFlags::CENTERED_COLLAPSED_BORDERS)
+    }
+
+    /// Whether this collapsing table paints its own border lines centered on
+    /// its edge grid lines, with the outer half of the widest line of each
+    /// edge as its used border.
+    #[doc(hidden)]
+    pub fn centered_collapsed_table(&self) -> bool {
+        self.flags.contains(NodeFlags::CENTERED_COLLAPSED_TABLE)
     }
 
     /// Lines of the last performed layout of an ifc root, if any.

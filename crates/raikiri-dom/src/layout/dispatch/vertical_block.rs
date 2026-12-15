@@ -110,7 +110,7 @@ impl TransposedBlock {
     }
 
     /// Whether the block axis of the container runs from right to left.
-    pub(super) fn right_to_left(&self) -> bool {
+    pub(in crate::layout) fn right_to_left(&self) -> bool {
         self.right_to_left
     }
 

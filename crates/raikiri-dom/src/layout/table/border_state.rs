@@ -19,11 +19,135 @@ pub(super) const COLUMN_ORIGIN: u32 = 3 << 28;
 pub(super) const COLUMN_GROUP_ORIGIN: u32 = 4 << 28;
 pub(super) const TABLE_ORIGIN: u32 = 5 << 28;
 
+/// The full resolved width of each line a cell lies on, before the table's
+/// own border is suppressed on the edges it wins, and the outer half of the
+/// widest line on each edge of the table, all on the sides of the state's
+/// [`BorderFrame`]. The used border of a cell is half of each of its lines and
+/// the table keeps the outer halves outside the cells, so every line is
+/// centered on the grid line it separates, as browsers lay collapsed borders
+/// out (CSS Tables 3 §"border-collapse").
 #[derive(Debug)]
-pub(super) struct BlockMetrics {
-    widths: Vec<Line<LengthPercentage>>,
-    seeds: Vec<(Line<LengthPercentage>, Option<Line<ComputedBorder>>)>,
-    outer: Line<f32>,
+pub(super) struct CenteredMetrics {
+    widths: Vec<Edges<LengthPercentage>>,
+    seeds: Vec<(Edges<LengthPercentage>, Option<Sides<ComputedBorder>>)>,
+    outer: Edges<f32>,
+}
+
+/// Where the sides of a table's grid lie on the page. A [`BorderState`] keeps
+/// the sides of its cells in the frame of the grid: top is the block-start
+/// side the first row lies on, bottom the block-end side, left the
+/// inline-start side the first column lies on and right the inline-end side.
+/// A `horizontal-tb` table whose columns run from left to right has the
+/// physical sides; one whose columns run from right to left has left and
+/// right swapped, and a vertical table lays its rows along the physical x
+/// axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BorderFrame {
+    block_start: CellBorderSide,
+    inline_end: CellBorderSide,
+    block_end: CellBorderSide,
+    inline_start: CellBorderSide,
+}
+
+impl BorderFrame {
+    /// The frame of a table in `writing_mode` whose columns run against the
+    /// physical axis they lie on when `columns_backwards` is set.
+    pub(super) fn new(writing_mode: WritingMode, columns_backwards: bool) -> Self {
+        use CellBorderSide::{Bottom, Left, Right, Top};
+        let (block_start, block_end, inline_start, inline_end) = match writing_mode {
+            WritingMode::VerticalRl | WritingMode::SidewaysRl => (Right, Left, Top, Bottom),
+            WritingMode::VerticalLr | WritingMode::SidewaysLr => (Left, Right, Top, Bottom),
+            _ => (Top, Bottom, Left, Right),
+        };
+        let (inline_start, inline_end) = if columns_backwards {
+            (inline_end, inline_start)
+        } else {
+            (inline_start, inline_end)
+        };
+        Self {
+            block_start,
+            inline_end,
+            block_end,
+            inline_start,
+        }
+    }
+
+    /// The frame of a `horizontal-tb` table whose columns run from left to
+    /// right, which keeps the physical sides.
+    #[cfg(test)]
+    pub(super) fn physical() -> Self {
+        Self::new(WritingMode::HorizontalTb, false)
+    }
+
+    /// The physical side that the side `side` of the frame lies on.
+    pub(super) fn physical_side(self, side: CellBorderSide) -> CellBorderSide {
+        match side {
+            CellBorderSide::Top => self.block_start,
+            CellBorderSide::Right => self.inline_end,
+            CellBorderSide::Bottom => self.block_end,
+            CellBorderSide::Left => self.inline_start,
+        }
+    }
+
+    /// Whether the rows of the frame run down the physical y axis.
+    pub(super) fn is_horizontal(self) -> bool {
+        matches!(self.block_start, CellBorderSide::Top)
+    }
+
+    /// `sides`, given on the physical sides, on the sides of the frame.
+    pub(super) fn sides<T: Copy>(self, sides: Sides<T>) -> Sides<T> {
+        let at = |side| *side_of(&sides, self.physical_side(side));
+        Sides {
+            top: at(CellBorderSide::Top),
+            right: at(CellBorderSide::Right),
+            bottom: at(CellBorderSide::Bottom),
+            left: at(CellBorderSide::Left),
+        }
+    }
+
+    /// `sides`, given on the sides of the frame, on the physical sides.
+    pub(super) fn physical_sides<T: Copy>(self, sides: Sides<T>) -> Sides<T> {
+        let mut out = sides;
+        for side in ALL_SIDES {
+            *side_of_mut(&mut out, self.physical_side(side)) = *side_of(&sides, side);
+        }
+        out
+    }
+
+    /// `edges`, given on the physical sides, on the sides of the frame.
+    pub(super) fn edges<T: Copy>(self, edges: Edges<T>) -> Edges<T> {
+        sides_to_edges(self.sides(edges_to_sides(edges)))
+    }
+
+    /// `edges`, given on the sides of the frame, on the physical sides.
+    pub(super) fn physical_edges<T: Copy>(self, edges: Edges<T>) -> Edges<T> {
+        sides_to_edges(self.physical_sides(edges_to_sides(edges)))
+    }
+}
+
+const ALL_SIDES: [CellBorderSide; 4] = [
+    CellBorderSide::Top,
+    CellBorderSide::Right,
+    CellBorderSide::Bottom,
+    CellBorderSide::Left,
+];
+
+fn edges_to_sides<T: Copy>(edges: Edges<T>) -> Sides<T> {
+    Sides {
+        top: edges.top,
+        right: edges.right,
+        bottom: edges.bottom,
+        left: edges.left,
+    }
+}
+
+fn sides_to_edges<T: Copy>(sides: Sides<T>) -> Edges<T> {
+    Edges {
+        top: sides.top,
+        right: sides.right,
+        bottom: sides.bottom,
+        left: sides.left,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +161,9 @@ pub(super) struct CellBorderState {
     pub(super) origins: Sides<u32>,
     /// Which side paints each corner, once the junctions are resolved.
     pub(super) corners: Option<CollapsedCorners>,
+    /// The sides whose line the table paints: the cell keeps the table's
+    /// border there to weigh it at the junctions, but does not paint it.
+    table_sides: Sides<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -49,37 +176,21 @@ pub(super) struct BorderState {
     /// The table order of each row and row group, as [`Self::origin_of`]
     /// gives it for a cell.
     part_origins: HashMap<usize, u32>,
-    block_metrics: Option<Rc<BlockMetrics>>,
-    /// The state keeps the left and right sides swapped, so that the first
-    /// column of a table whose columns run from right to left is resolved on
-    /// its left, as the first column of any table is. [`Self::physical_paint`]
-    /// and [`Self::entries`] turn the sides around again for the boxes.
-    flipped: bool,
-}
-
-fn mirrored_edges(edges: Edges<LengthPercentage>) -> Edges<LengthPercentage> {
-    Edges {
-        left: edges.right,
-        right: edges.left,
-        ..edges
-    }
-}
-
-fn mirrored_sides(sides: Sides<ComputedBorder>) -> Sides<ComputedBorder> {
-    Sides {
-        left: sides.right,
-        right: sides.left,
-        ..sides
-    }
+    centered: Option<Rc<CenteredMetrics>>,
+    /// The sides the state keeps the borders on, so that the first column of
+    /// every table is resolved on its left and the first row on its top.
+    /// [`Self::physical_paint`] and [`Self::entries`] turn the sides around
+    /// again for the boxes.
+    frame: BorderFrame,
 }
 
 impl BorderState {
-    pub(super) fn authored(doc: &LayoutSession<'_>, grid: &TableGrid, flipped: bool) -> Self {
+    pub(super) fn authored(doc: &LayoutSession<'_>, grid: &TableGrid, frame: BorderFrame) -> Self {
         let cells: Vec<_> = grid
             .cells
             .iter()
             .map(|cell| {
-                let mut state = Self::authored_cell(doc, cell.node_id, flipped);
+                let mut state = Self::authored_cell(doc, cell.node_id, frame);
                 state.origins = Sides::all(Self::origin_of(grid, cell.row, Some(cell.col_start)));
                 state
             })
@@ -120,17 +231,7 @@ impl BorderState {
             .collect();
         let row_widths = rows
             .iter()
-            .map(|&(row, _)| {
-                let widths = doc.table_style(row).border();
-                (
-                    row,
-                    if flipped {
-                        mirrored_edges(widths)
-                    } else {
-                        widths
-                    },
-                )
-            })
+            .map(|&(row, _)| (row, frame.edges(doc.table_style(row).border())))
             .collect();
         Self {
             cells,
@@ -139,12 +240,16 @@ impl BorderState {
             row_slots,
             row_widths,
             part_origins,
-            block_metrics: None,
-            flipped,
+            centered: None,
+            frame,
         }
     }
 
-    fn authored_cell(doc: &LayoutSession<'_>, node_id: usize, flipped: bool) -> CellBorderState {
+    fn authored_cell(
+        doc: &LayoutSession<'_>,
+        node_id: usize,
+        frame: BorderFrame,
+    ) -> CellBorderState {
         let node = doc
             .ifc_layout_node(node_id)
             .expect("table cell layout view");
@@ -152,14 +257,10 @@ impl BorderState {
             || doc.table_style(node_id).border(),
             |border| super::super::bridge::taffy_border_widths(border, &mut Vec::new()),
         );
-        let (widths, authored) = if flipped {
-            (
-                mirrored_edges(widths),
-                node.computed_border.map(mirrored_sides),
-            )
-        } else {
-            (widths, node.computed_border)
-        };
+        let (widths, authored) = (
+            frame.edges(widths),
+            node.computed_border.map(|border| frame.sides(border)),
+        );
         CellBorderState {
             node_id,
             widths,
@@ -167,6 +268,7 @@ impl BorderState {
             authored,
             origins: Sides::all(0),
             corners: None,
+            table_sides: Sides::all(false),
         }
     }
 
@@ -181,9 +283,9 @@ impl BorderState {
             .min(ORIGIN_ORDER_MASK)
     }
 
-    /// Whether the state keeps the left and right sides swapped.
-    pub(super) fn flipped(&self) -> bool {
-        self.flipped
+    /// The sides the state keeps the borders on.
+    pub(super) fn frame(&self) -> BorderFrame {
+        self.frame
     }
 
     /// The sides `paint` of this state as the box paints them.
@@ -191,19 +293,16 @@ impl BorderState {
         &self,
         paint: Option<Sides<ComputedBorder>>,
     ) -> Option<Sides<ComputedBorder>> {
-        if self.flipped {
-            paint.map(mirrored_sides)
-        } else {
-            paint
-        }
+        paint.map(|paint| self.frame.physical_sides(paint))
     }
 
-    /// The corners `corners` of this state as the box paints them.
+    /// The corners `corners` of this state as the box paints them. Only a
+    /// horizontal table resolves its corners.
     pub(super) fn physical_corners(
         &self,
         corners: Option<CollapsedCorners>,
     ) -> Option<CollapsedCorners> {
-        if self.flipped {
+        if self.frame.physical_side(CellBorderSide::Left) == CellBorderSide::Right {
             corners.map(CollapsedCorners::mirrored)
         } else {
             corners
@@ -214,26 +313,30 @@ impl BorderState {
         self.slots.get(&node).map(|&slot| &self.cells[slot])
     }
 
-    // Snapshot the full winners before table-edge paint suppression. The
-    // layout projection halves them; later paint resolution cannot change them.
-    pub(super) fn block_metrics_before_table_edges(
+    /// Snapshot the full winners before the table's own border suppresses
+    /// the sides of the edge cells it wins. The used widths are half of them;
+    /// later paint resolution cannot change them.
+    pub(super) fn centered_metrics_before_table_edges(
         &self,
         doc: &LayoutSession<'_>,
         grid: &TableGrid,
         table: usize,
         basis: Option<f32>,
-    ) -> BlockMetrics {
-        let mut outer = Line {
-            start: 0.0f32,
-            end: 0.0f32,
+    ) -> CenteredMetrics {
+        let mut outer = Edges {
+            top: 0.0f32,
+            right: 0.0f32,
+            bottom: 0.0f32,
+            left: 0.0f32,
         };
+        let mut touched = [false; 4];
         let widths = grid
             .cells
             .iter()
             .map(|cell| {
                 let borders = self
                     .cell(cell.node_id)
-                    .expect("block metric cell exists")
+                    .expect("centered metric cell exists")
                     .widths;
                 let edge = |side, on_edge: bool, own_width| {
                     if !on_edge {
@@ -247,60 +350,72 @@ impl BorderState {
                 };
                 let top = cell.row == 0;
                 let bottom = usize::from(cell.row) + usize::from(cell.row_span) >= grid.rows.len();
-                let widths = Line {
-                    start: edge(CellBorderSide::Top, top, borders.top),
-                    end: edge(CellBorderSide::Bottom, bottom, borders.bottom),
+                let left = cell.col_start == 0;
+                let right = cell.col_start + cell.col_span >= grid.n_cols;
+                let widths = Edges {
+                    top: edge(CellBorderSide::Top, top, borders.top),
+                    right: edge(CellBorderSide::Right, right, borders.right),
+                    bottom: edge(CellBorderSide::Bottom, bottom, borders.bottom),
+                    left: edge(CellBorderSide::Left, left, borders.left),
                 };
-                if top {
-                    outer.start = outer.start.max(resolve_length(widths.start, basis) / 2.0);
-                }
-                if bottom {
-                    outer.end = outer.end.max(resolve_length(widths.end, basis) / 2.0);
+                let [touched_top, touched_right, touched_bottom, touched_left] = &mut touched;
+                for (on_edge, width, reach, touched) in [
+                    (top, widths.top, &mut outer.top, touched_top),
+                    (right, widths.right, &mut outer.right, touched_right),
+                    (bottom, widths.bottom, &mut outer.bottom, touched_bottom),
+                    (left, widths.left, &mut outer.left, touched_left),
+                ] {
+                    if on_edge {
+                        *reach = reach.max(resolve_length(width, basis) / 2.0);
+                        *touched = true;
+                    }
                 }
                 widths
             })
             .collect();
-        BlockMetrics {
+        // An edge no cell lies on, beside columns or rows without cells,
+        // carries only the table's own line, still centered on it.
+        for (touched, side, reach) in [
+            (touched[0], CellBorderSide::Top, &mut outer.top),
+            (touched[1], CellBorderSide::Right, &mut outer.right),
+            (touched[2], CellBorderSide::Bottom, &mut outer.bottom),
+            (touched[3], CellBorderSide::Left, &mut outer.left),
+        ] {
+            if !touched && let Some(own) = self.candidate(doc, table, side) {
+                *reach = resolve_length(own.taffy_width, basis) / 2.0;
+            }
+        }
+        CenteredMetrics {
             widths,
             seeds: Vec::new(),
             outer,
         }
     }
 
-    pub(super) fn install_block_metrics(&mut self, mut metrics: BlockMetrics) {
+    pub(super) fn install_centered_metrics(&mut self, mut metrics: CenteredMetrics) {
         metrics.seeds = self
             .cells
             .iter()
-            .map(|cell| {
-                (
-                    Line {
-                        start: cell.widths.top,
-                        end: cell.widths.bottom,
-                    },
-                    cell.paint.or(cell.authored).map(|paint| Line {
-                        start: paint.top,
-                        end: paint.bottom,
-                    }),
-                )
-            })
+            .map(|cell| (cell.widths, cell.paint.or(cell.authored)))
             .collect();
-        self.block_metrics = Some(Rc::new(metrics));
+        self.centered = Some(Rc::new(metrics));
     }
 
-    pub(super) fn block_outer(&self) -> Option<Line<f32>> {
-        self.block_metrics.as_ref().map(|metrics| metrics.outer)
+    /// The outer half of the widest line on each physical edge of the table,
+    /// once the borders are centered on the grid lines.
+    pub(super) fn centered_outer(&self) -> Option<Edges<f32>> {
+        self.centered
+            .as_ref()
+            .map(|metrics| self.frame.physical_edges(metrics.outer))
     }
 
     pub(super) fn used_widths(&self, node: usize) -> Edges<LengthPercentage> {
         let slot = self.slots[&node];
-        let mut widths = self.cells[slot].widths;
-        if let Some(metrics) = &self.block_metrics {
-            widths.top =
-                LengthPercentage::length(resolve_length(metrics.widths[slot].start, None) / 2.0);
-            widths.bottom =
-                LengthPercentage::length(resolve_length(metrics.widths[slot].end, None) / 2.0);
+        match &self.centered {
+            Some(metrics) => metrics.widths[slot]
+                .map(|width| LengthPercentage::length(resolve_length(width, None) / 2.0)),
+            None => self.cells[slot].widths,
         }
-        widths
     }
 
     pub(super) fn candidate(
@@ -342,18 +457,13 @@ impl BorderState {
             (
                 self.rows[slot].1.filter(|_| with_paint).or_else(|| {
                     let authored = doc.ifc_layout_node(node)?.computed_border;
-                    if self.flipped {
-                        authored.map(mirrored_sides)
-                    } else {
-                        authored
-                    }
+                    authored.map(|authored| self.frame.sides(authored))
                 })?,
                 *self.row_widths.get(&node)?,
                 self.part_origins.get(&node).copied().unwrap_or(ROW_ORIGIN),
             )
         } else {
-            let physical = if self.flipped { side.flipped() } else { side };
-            return border_candidate(doc, node, physical);
+            return border_candidate(doc, node, self.frame.physical_side(side));
         };
         let width = match side {
             CellBorderSide::Top => widths.top,
@@ -378,6 +488,41 @@ impl BorderState {
         self.set_side(node, side, winner.border, winner.taffy_width);
         let cell = &mut self.cells[self.slots[&node]];
         *side_of_mut(&mut cell.origins, side) = winner.origin;
+    }
+
+    /// Give `node`'s `side` the table's own border `winner`, which the table
+    /// paints along its whole edge.
+    pub(super) fn take_table_side(
+        &mut self,
+        node: usize,
+        side: CellBorderSide,
+        winner: CollapsedBorderCandidate,
+    ) {
+        self.take_side(node, side, winner);
+        let cell = &mut self.cells[self.slots[&node]];
+        *side_of_mut(&mut cell.table_sides, side) = true;
+    }
+
+    /// The border `cell` paints, as the box paints it: without the lines
+    /// the table paints for it.
+    pub(super) fn published_paint(&self, cell: &CellBorderState) -> Option<Sides<ComputedBorder>> {
+        let mut paint = cell.paint?;
+        for side in [
+            CellBorderSide::Top,
+            CellBorderSide::Right,
+            CellBorderSide::Bottom,
+            CellBorderSide::Left,
+        ] {
+            // The line keeps its width, which places the strips that meet
+            // it, and paints in no color.
+            if *side_of(&cell.table_sides, side) {
+                side_of_mut(&mut paint, side).color =
+                    raikiri_style::property::BorderColor::Resolved(
+                        raikiri_style::property::CssColor::TRANSPARENT,
+                    );
+            }
+        }
+        self.physical_paint(Some(paint))
     }
 
     /// The border `node`'s `side` paints, with the box it comes from, for a
@@ -426,17 +571,14 @@ impl BorderState {
                 .slots
                 .get(&cell.node_id)
                 .expect("reset cell belongs to border state");
-            self.cells[slot] = Self::authored_cell(doc, cell.node_id, self.flipped);
+            self.cells[slot] = Self::authored_cell(doc, cell.node_id, self.frame);
             self.cells[slot].origins =
                 Sides::all(Self::origin_of(grid, cell.row, Some(cell.col_start)));
-            if let Some(metrics) = &self.block_metrics {
+            if let Some(metrics) = &self.centered {
                 let (widths, paint) = metrics.seeds[slot];
-                self.cells[slot].widths.top = widths.start;
-                self.cells[slot].widths.bottom = widths.end;
-                if let (Some(seed), Some(authored)) = (paint, self.cells[slot].authored) {
-                    let paint = self.cells[slot].paint.get_or_insert(authored);
-                    paint.top = seed.start;
-                    paint.bottom = seed.end;
+                self.cells[slot].widths = widths;
+                if self.cells[slot].authored.is_some() {
+                    self.cells[slot].paint = paint;
                 }
             }
         }
@@ -467,28 +609,19 @@ impl BorderState {
                 bottom: computed.bottom.without_line(),
                 left: computed.left.without_line(),
             };
-            self.rows[slot].1 = Some(if self.flipped {
-                mirrored_sides(suppressed)
-            } else {
-                suppressed
-            });
+            self.rows[slot].1 = Some(self.frame.sides(suppressed));
         }
     }
 
     pub(super) fn entries(&self, doc: &Document) -> Vec<(BoxKey, O)> {
         let mut entries = Vec::with_capacity(self.cells.len() * 4);
         for cell in &self.cells {
-            // Keep retained inline widths when there is no computed border.
-            // Only the centered block metrics can supply used edges then.
-            if cell.authored.is_none() && self.block_metrics.is_none() {
+            // Keep retained widths when there is no computed border. Only
+            // the centered metrics can supply used edges then.
+            if cell.authored.is_none() && self.centered.is_none() {
                 continue;
             }
-            let widths = self.used_widths(cell.node_id);
-            let widths = if self.flipped {
-                mirrored_edges(widths)
-            } else {
-                widths
-            };
+            let widths = self.frame.physical_edges(self.used_widths(cell.node_id));
             let key = doc
                 .nodes
                 .box_key(cell.node_id)
@@ -499,9 +632,6 @@ impl BorderState {
                 (P::BorderBottom, widths.bottom),
                 (P::BorderLeft, widths.left),
             ] {
-                if cell.authored.is_none() && matches!(property, P::BorderLeft | P::BorderRight) {
-                    continue;
-                }
                 let px = super::super::resolve_length_percentage(width, None)
                     .expect("computed border widths are physical lengths");
                 entries.push((
@@ -515,7 +645,7 @@ impl BorderState {
 
     #[cfg(test)]
     pub(super) fn retained(doc: &LayoutSession<'_>, grid: &TableGrid) -> Self {
-        let mut state = Self::authored(doc, grid, false);
+        let mut state = Self::authored(doc, grid, BorderFrame::physical());
         for cell in &mut state.cells {
             cell.widths = doc.table_style(cell.node_id).border();
             cell.paint = doc.ifc_layout_node(cell.node_id).unwrap().collapsed_border;

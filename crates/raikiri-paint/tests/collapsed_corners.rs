@@ -296,3 +296,97 @@ fn a_collapsing_table_ignores_its_border_radius() {
     let index = (SIZE + 1) * 4;
     assert_eq!(pixels[index..index + 3], [255, 0, 0]);
 }
+
+#[test]
+fn a_table_line_is_centered_on_an_edge_a_wider_cell_line_widens() {
+    // The first cell's 10px left line makes the table's left edge 5px wide.
+    // The table's 4px line below it is centered on the same grid line, 3px
+    // to 7px, and the wider blue line takes the top-left junction, as in
+    // Chromium 158.
+    let pixels = raster_table(
+        "border:4px solid red",
+        "<tr><td style='border-left:10px solid blue'></td></tr><tr><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (red, blue, white) = ([255, 0, 0], [0, 0, 255], [255, 255, 255]);
+    assert_eq!(pixel(0, 0), blue);
+    assert_eq!(pixel(9, 1), blue);
+    assert_eq!(pixel(2, 34), white);
+    assert_eq!(pixel(3, 34), red);
+    assert_eq!(pixel(6, 34), red);
+    assert_eq!(pixel(7, 34), white);
+    // The bottom line runs from the centered left line to the right edge.
+    assert_eq!(pixel(2, 45), white);
+    assert_eq!(pixel(3, 45), red);
+}
+
+#[test]
+fn a_table_paints_its_line_along_an_edge_without_cells() {
+    // The second row has no cell under the first row's second cell: the
+    // table's line still runs down the right edge there, as in Chromium 158.
+    let pixels = raster_table(
+        "border:4px solid red",
+        "<tr><td></td><td></td></tr><tr><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let (red, white) = ([255, 0, 0], [255, 255, 255]);
+    // Chromium paints the 48x48 table's right line at 44px to 48px all
+    // the way down, beside the cell and beside the empty slot.
+    assert_eq!(pixel(45, 10), red);
+    assert_eq!(pixel(45, 35), red);
+    assert_eq!(pixel(43, 35), white);
+    assert_eq!(pixel(30, 35), white);
+    assert_eq!(pixel(30, 46), red);
+}
+
+#[test]
+fn a_translucent_table_line_is_painted_once() {
+    // The table paints its own line along the edge; the edge cells that
+    // take it must not composite it a second time.
+    let pixels = raster_table(
+        "border:4px solid rgba(255,0,0,0.5)",
+        "<tr><td></td><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    for (x, y) in [(1, 12), (20, 1), (46, 12), (20, 26)] {
+        let [r, g, b] = pixel(x, y);
+        assert_eq!(r, 255, "red at ({x}, {y})");
+        assert!((126..=129).contains(&g), "green {g} at ({x}, {y})");
+        assert!((126..=129).contains(&b), "blue {b} at ({x}, {y})");
+    }
+}
+
+#[test]
+fn a_collapsed_table_places_its_background_inside_the_used_border() {
+    // The table's 4px line is centered on the edge grid line, so its padding
+    // box starts 2px in: Chromium 158 starts the background image there, for
+    // both background-clip values.
+    for clip in ["border-box", "padding-box"] {
+        let pixels = raster_table(
+            &format!(
+                "border:4px solid transparent;background:linear-gradient(red,red) no-repeat;\
+                 background-size:6px 6px;background-color:blue;background-clip:{clip}"
+            ),
+            "<tr><td></td><td></td></tr>",
+        );
+        let pixel = |x: usize, y: usize| {
+            let index = (y * SIZE + x) * 4;
+            [pixels[index], pixels[index + 1], pixels[index + 2]]
+        };
+        let (red, blue, white) = ([255, 0, 0], [0, 0, 255], [255, 255, 255]);
+        let outside = if clip == "border-box" { blue } else { white };
+        assert_eq!(pixel(1, 4), outside, "{clip}");
+        assert_eq!(pixel(2, 4), red, "{clip}");
+        assert_eq!(pixel(7, 4), red, "{clip}");
+        assert_eq!(pixel(8, 4), blue, "{clip}");
+    }
+}
