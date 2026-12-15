@@ -32,7 +32,7 @@ impl Document {
     /// styles, the page context or the number of nodes, returns `false`, and
     /// so does a document with `::first-line` or `::first-letter` styles.
     ///
-    /// This serves single-page layout ([`crate::layout_single_page`]): a
+    /// This serves single-page layout (`layout_single_page`): a
     /// document last laid out into pages returns `false`.
     ///
     /// `after` must come from this document: its tree and the attributes
