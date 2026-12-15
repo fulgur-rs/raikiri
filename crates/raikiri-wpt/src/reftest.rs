@@ -172,7 +172,8 @@ pub(crate) struct PrintRenderResources<'a> {
     /// engine cannot get the WPT fonts.
     pub(crate) require_inline_fonts: bool,
     /// Give every page wptrunner's print page margins unless the document
-    /// authors its own.
+    /// authors its own. Such a document is printed, so its columns fragment
+    /// as printed ones; any other is shown on screen.
     pub(crate) print_page_margin: bool,
 }
 
@@ -2448,6 +2449,11 @@ pub(crate) fn prepare_wpt_live_document_with_syntax(
     page_box.width = width as f32;
     page_box.height = height as f32;
 
+    // The live page is laid out on screen, so the columns place a scroll
+    // container whole as they do on screen.
+    uncascaded
+        .dom
+        .set_fragmentation_media(raikiri::MediaType::Screen);
     // Keep membership flags synchronized before the first live selector walk or cascade.
     uncascaded.dom.mark_in_document_flags();
     Ok(LiveWptSetup {
@@ -3038,6 +3044,15 @@ pub(crate) fn render_raikiri_pages_with_resources(
     let deferred_options = ParseOptions::new().base_url(opts.base_url.clone());
     let parse_document = || {
         let mut parsed = resources.syntax.parse(html.as_bytes(), &deferred_options)?;
+        // wptrunner prints a print reftest and shows any other one on
+        // screen, and Chromium fragments columns differently for each.
+        parsed
+            .dom
+            .set_fragmentation_media(if resources.print_page_margin {
+                raikiri::MediaType::Print
+            } else {
+                raikiri::MediaType::Screen
+            });
         if let Some(styles) = style_sources {
             restore_style_sources(&mut parsed.dom, styles).map_err(|error| error.to_string())?;
         }

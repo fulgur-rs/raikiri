@@ -4,7 +4,8 @@
 //! relatively positioned one. Such a scroll container is monolithic (CSS
 //! Fragmentation 3, 4.1), so a column end never cuts it: it moves to the
 //! next column when it does not fit below what comes before it. The
-//! positions are the ones Chromium gives the same documents.
+//! positions are the ones Chromium gives the same documents on screen, so
+//! the layout follows screen fragmentation.
 
 use raikiri_html::{
     DocumentLayout, FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
@@ -34,7 +35,9 @@ fn lay_out(body: &str) -> DocumentLayout {
     let LayoutStatus::Completed(result) = layout(
         &document,
         PageDefaults::default(),
-        LayoutConfig::default(),
+        LayoutConfig::builder()
+            .fragmentation_media(raikiri_html::MediaType::Screen)
+            .build(),
         LayoutOptions::new().resources(&resources),
     )
     .unwrap() else {

@@ -1074,11 +1074,12 @@ fn relayout_nested_multicol_children_column_places_a_block_sibling_of_an_empty_d
     let a = doc.append_element(
         Some(container),
         "div",
-        // A scroll container is monolithic, so it is not sliced into the
-        // columns and keeps the strategy this test covers.
+        // A scroll container is monolithic in columns on screen, so it is
+        // not sliced into them and keeps the strategy this test covers.
         Some("display:block;height:30px;overflow:hidden"),
     );
     let _text = doc.append_text(container, "");
+    doc.set_fragmentation_media(raikiri_style::MediaType::Screen);
 
     let rules = build_rule_tree(&doc);
     let cascade = cascade(&doc, &rules).expect("cascade Ok");
@@ -2500,6 +2501,47 @@ fn a_grid_item_whose_paragraph_clones_its_decorations_keeps_the_other_strategies
     // which a translated copy of the whole item does not.
     assert!(!supported(
         "display:block;padding-top:5px;box-decoration-break:clone"
+    ));
+}
+
+#[test]
+fn a_printed_scroll_container_is_sliced_only_around_plain_blocks() {
+    // A printed scroll container with `style` around `content`, given as
+    // `(style, text)` pairs of blocks, and whether the stream slices it.
+    let sliced = |style: &str, content: &[(&str, Option<&str>)]| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+        );
+        let scroller = doc.append_element(Some(parent), "div", Some(style));
+        doc.append_text(scroller, " ");
+        for (css, text) in content {
+            let held = doc.append_element(Some(scroller), "div", Some(*css));
+            if let Some(text) = text {
+                doc.append_text(held, *text);
+            }
+        }
+        layout_nested_flex_float_fixture(&mut doc);
+        with_bridged_session(&mut doc, |session| {
+            lineless::is_sliced_clipping_box(session, scroller)
+        })
+    };
+    let scroller = "display:block;overflow:hidden;height:80px";
+    // White space and a box that is not rendered leave plain blocks.
+    assert!(sliced(
+        scroller,
+        &[("display:none", None), ("display:block;height:300px", None)]
+    ));
+    // Lines inside it would be cut through.
+    assert!(!sliced(scroller, &[("display:block", Some("aa"))]));
+    // A sticky one is placed apart from the flow.
+    assert!(!sliced(
+        "display:block;overflow:hidden;height:80px;position:sticky;top:0",
+        &[("display:block;height:300px", None)]
     ));
 }
 

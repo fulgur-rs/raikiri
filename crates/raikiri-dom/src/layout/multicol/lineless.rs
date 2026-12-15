@@ -32,10 +32,9 @@ pub(super) use paged::{PagedPiece, paginate};
 /// strategies. [`supported_with_wrappers`] also takes empty blocks that force
 /// a column break before or after themselves (see
 /// [`is_empty_block_breaking_columns`]), unless wrappers put their blocks in
-/// the stream as well. A scroll container that a height, a maximum height or an
-/// aspect ratio bounds is no such box: it is monolithic, so the stream places
-/// it whole in one column (see [`is_monolithic_scroll_box`]), and so is a
-/// column container that the
+/// the stream as well. A scroll container in columns on screen is no such
+/// box: it is monolithic, so the stream places it whole in one column (see
+/// [`is_monolithic_scroll_box`]), and so is a column container that the
 /// columns around it grow to fit (see [`is_unbroken_column_container`]).
 /// A `position: relative` box with insets is sliced like any other: its
 /// column location carries no offset, which the painter adds. That holds only
@@ -418,26 +417,35 @@ fn is_plain_block_with_display(
 /// [`holds_no_fragmenting_box`]. A `position: sticky` box is placed where the
 /// flow puts it, with no offset, as the columns place every sticky box.
 ///
-/// The box needs a height, a maximum height or an aspect ratio that bounds
-/// it; [`layout`] measures the height it ends up with before it places the
-/// box, which is whole even below its maximum, as Chromium shows it on
-/// screen. Chromium prints a scroll container in columns cut at the column
-/// end, like a box that does not scroll; a box with nothing to bound its
-/// height, such as a paragraph that clips its overflow, keeps the other
-/// strategies, which break it between its lines as the printed columns do.
+/// This is how Chromium shows a scroll container in columns on screen, so
+/// a document laid out for the screen (see
+/// [`Document::fragmentation_media`]) places it whole: [`layout`] measures
+/// the height the box ends up with before it places it. Chromium prints a
+/// scroll container in columns cut at the column end, like a box that does
+/// not scroll, so a printed one is sliced (see [`is_sliced_clipping_box`])
+/// where it can be.
 ///
 /// Keep the checks that leave the box out in step with
 /// [`is_plain_block_apart_from_margins`].
-fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -> bool {
+pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -> bool {
     let node = layout_node(tree, child);
     let style = style_of(tree, child);
     let scrolls = |overflow| !matches!(overflow, TaffyOverflow::Visible | TaffyOverflow::Clip);
     let overflow = style.overflow();
-    let bounded = style_dimension_length(style.size().height).is_some()
-        || style_dimension_length(style.max_size().height.into()).is_some()
-        || style.aspect_ratio().is_some();
+    // Printed columns cut a scroll container like any box. Where they would
+    // cut lines or boxes inside it, which slicing it whole cannot show, one
+    // that a height, a maximum height or an aspect ratio bounds is still
+    // placed whole, as on screen, rather than spread across the whole
+    // container; one with nothing to bound it keeps the strategies that
+    // break it between its lines.
+    let bounded = || {
+        style_dimension_length(style.size().height).is_some()
+            || style_dimension_length(style.max_size().height.into()).is_some()
+            || style.aspect_ratio().is_some()
+    };
+    let screen = tree.fragmentation_media() == raikiri_style::MediaType::Screen;
     (scrolls(overflow.x) || scrolls(overflow.y))
-        && bounded
+        && (screen || bounded())
         && block_margins(&style).is_some()
         && (style.inset() == Edges::splat(LengthPercentageAuto::auto())
             || node.layout_position() == Position::Sticky)
@@ -460,6 +468,7 @@ fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -> bool {
         && node.multicol.is_none()
         && !is_right_aligned_in_parent(tree, child)
         && holds_no_fragmenting_box(tree, child)
+        && (screen || !is_sliced_clipping_box(tree, child))
 }
 
 /// Whether `child` is a column container of plain blocks that the stream
@@ -757,6 +766,11 @@ fn sliceable_flex_container(
         || is_right_aligned_in_parent(tree, child)
     {
         return None;
+    }
+    // A box that clips what it holds is placed at the block size layout
+    // gives it, as a scroll container placed whole is.
+    if is_sliced_clipping_box(tree, child) {
+        return Some(true);
     }
     // Boxes that start above the block start of the container would be cut
     // off by the clip of its first piece. Boxes in flow that reach past its
@@ -1284,7 +1298,11 @@ pub(super) fn sliced_reach(tree: &LayoutSession<'_>, child: usize, height: f32) 
 /// container of block size `block_size`, the boxes in flow inside it reach:
 /// its block size, or more where they overflow it. Absolutely positioned
 /// boxes are left out, and nothing inside a monolithic box shows past it.
+/// A sliced box that clips shows nothing past its own block size.
 fn flex_reach(tree: &LayoutSession<'_>, child: usize, block_size: f32) -> Option<f32> {
+    if is_sliced_clipping_box(tree, child) {
+        return Some(block_size);
+    }
     let top = tree.layout_origin_of(child)?.y;
     let mut reach = block_size;
     let mut pending = flow_children(tree, child);
@@ -1393,7 +1411,101 @@ fn is_sliced_formatting_container(tree: &LayoutSession<'_>, id: usize) -> bool {
     matches!(
         layout_node(tree, id).display(),
         DisplayValue::Flex | DisplayValue::Grid | DisplayValue::Table
-    )
+    ) || is_sliced_clipping_box(tree, id)
+}
+
+/// Whether `id` is a block that clips its block overflow and that the
+/// stream slices whole, with what it holds (see
+/// [`sliceable_flex_container`]). Chromium cuts such a box at a column end
+/// like a box that does not clip: a box that `overflow: clip` clips, and a
+/// scroll container in printed columns. Columns on screen place a scroll
+/// container whole instead (see [`is_monolithic_scroll_box`]). What it
+/// holds must be what slicing shows as the columns would (see
+/// [`is_sliceable_clipping_box`]).
+pub(super) fn is_sliced_clipping_box(tree: &LayoutSession<'_>, id: usize) -> bool {
+    let node = layout_node(tree, id);
+    let overflow = style_of(tree, id).overflow();
+    let clips = |overflow| overflow == TaffyOverflow::Clip;
+    let scrolls = |overflow| !matches!(overflow, TaffyOverflow::Visible | TaffyOverflow::Clip);
+    matches!(node.display(), DisplayValue::Block | DisplayValue::FlowRoot)
+        && overflow.y != TaffyOverflow::Visible
+        && if scrolls(overflow.x) || scrolls(overflow.y) {
+            tree.fragmentation_media() == raikiri_style::MediaType::Print
+        } else {
+            clips(overflow.y)
+        }
+        && is_sliceable_clipping_box(tree, id)
+}
+
+/// Whether `child`, a box that clips its block overflow (see
+/// [`is_sliced_clipping_box`]), is one whose pieces, cut from the whole box
+/// wherever a column ends, show what it holds as the columns would: it is a
+/// plain box in the flow, and what it holds are blocks with no lines, no
+/// boxes that a break would move or keep whole, none that clips what it
+/// holds, and nothing positioned that could reach out of it. What it holds past its block end stays inside its
+/// clip, so it may reach past its pieces.
+fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let node = layout_node(tree, child);
+    let plain = |id: usize| {
+        let node = layout_node(tree, id);
+        let style = style_of(tree, id);
+        is_horizontal(node)
+            && !node.size_containment.height
+            && node.ifc.is_none()
+            && !style.float().is_floated()
+            && !node.tag_name().is_some_and(|tag| {
+                ATOMIC_TAGS.contains(&tag)
+                    || REPLACED_BOX_TAGS.contains(&tag)
+                    || matches!(tag, "fieldset" | "legend" | "details" | "summary")
+            })
+            && !sets_break_in_columns(node.break_before)
+            && !sets_break_in_columns(node.break_after)
+            && node.break_inside == BreakInside::Auto
+            && !node.has_before_or_after_content
+            && !node.column_span_all
+            && node.multicol.is_none()
+            && !node.paints_whole_box_effects
+            && !(node.clones_box_decorations && has_block_edge_decorations(&style))
+    };
+    if !plain(child)
+        || !matches!(
+            node.layout_position(),
+            Position::Relative | Position::Static
+        )
+    {
+        return false;
+    }
+    let mut pending = tree.children_through_contents(child);
+    let mut seen = 0usize;
+    while let Some(id) = pending.pop() {
+        let held = layout_node(tree, id);
+        if !held.is_in_document() || held.is_display_none() {
+            continue;
+        }
+        // Text that renders gives the box that holds it lines, which `plain`
+        // leaves out.
+        if !matches!(held.data, NodeData::Element(_)) {
+            continue;
+        }
+        seen += 1;
+        // A box that keeps what it holds inside it, or that a break
+        // moves whole, would be cut with the rest instead.
+        if seen > MAX_SLICED_FLEX_BOXES
+            || !matches!(held.display(), DisplayValue::Block | DisplayValue::FlowRoot)
+            || held.layout_position() != Position::Static
+            || style_of(tree, id).overflow()
+                != (Point {
+                    x: TaffyOverflow::Visible,
+                    y: TaffyOverflow::Visible,
+                })
+            || monolithic::is_monolithic_leaf(tree, id)
+            || !plain(id)
+        {
+            return false;
+        }
+        pending.extend(tree.children_through_contents(id));
+    }
+    true
 }
 
 /// Whether `child`, a flex or grid container of block size `height`, is
@@ -1904,8 +2016,12 @@ fn wrapped_block_tree(
     }
     let node = layout_node(tree, wrapper);
     let style = style_of(tree, wrapper);
-    // The blocks a flex container holds are not stacked.
-    if !matches!(node.display(), DisplayValue::Block | DisplayValue::FlowRoot) {
+    // The blocks a flex container holds are not stacked, and a box that
+    // clips them is placed or sliced whole, with them.
+    if !matches!(node.display(), DisplayValue::Block | DisplayValue::FlowRoot)
+        || is_monolithic_scroll_box(tree, wrapper)
+        || is_sliced_clipping_box(tree, wrapper)
+    {
         return None;
     }
     if in_multicol_context && node.column_span_all {

@@ -69,6 +69,7 @@ impl Run<'_, '_> {
         // the first-page probe, which lays out a clone of this document, so the
         // probe and the layout below use the same fonts.
         let mut dom = self.doc.uncascaded.dom.clone();
+        dom.set_fragmentation_media(self.config.fragmentation_media);
         // Paint resolves relative `url()` values against the base the images
         // were fetched with, which the resources' fallback base can change.
         if let Some(base_url) = base_url {
