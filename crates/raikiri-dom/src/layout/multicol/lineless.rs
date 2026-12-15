@@ -1478,30 +1478,28 @@ fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
         if !held.is_in_document() || held.is_display_none() {
             continue;
         }
-        match &held.data {
-            NodeData::Element(_) => {
-                seen += 1;
-                // A box that keeps what it holds inside it, or that a break
-                // moves whole, would be cut with the rest instead.
-                if seen > MAX_SLICED_FLEX_BOXES
-                    || !matches!(held.display(), DisplayValue::Block | DisplayValue::FlowRoot)
-                    || held.layout_position() != Position::Static
-                    || style_of(tree, id).overflow()
-                        != (Point {
-                            x: TaffyOverflow::Visible,
-                            y: TaffyOverflow::Visible,
-                        })
-                    || monolithic::is_monolithic_leaf(tree, id)
-                    || !plain(id)
-                {
-                    return false;
-                }
-                pending.extend(tree.children_through_contents(id));
-            }
-            // Text that renders gives the box that holds it lines, which
-            // `plain` leaves out.
-            _ => {}
+        // Text that renders gives the box that holds it lines, which `plain`
+        // leaves out.
+        if !matches!(held.data, NodeData::Element(_)) {
+            continue;
         }
+        seen += 1;
+        // A box that keeps what it holds inside it, or that a break
+        // moves whole, would be cut with the rest instead.
+        if seen > MAX_SLICED_FLEX_BOXES
+            || !matches!(held.display(), DisplayValue::Block | DisplayValue::FlowRoot)
+            || held.layout_position() != Position::Static
+            || style_of(tree, id).overflow()
+                != (Point {
+                    x: TaffyOverflow::Visible,
+                    y: TaffyOverflow::Visible,
+                })
+            || monolithic::is_monolithic_leaf(tree, id)
+            || !plain(id)
+        {
+            return false;
+        }
+        pending.extend(tree.children_through_contents(id));
     }
     true
 }
