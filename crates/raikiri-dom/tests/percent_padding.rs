@@ -326,3 +326,77 @@ fn orthogonal_child_uses_the_vertical_containers_inline_padding_basis() {
     assert_close(cx - x, 40.0, "padding uses the 400px inline size", html);
     assert_close(cw, 20.0, "orthogonal content width", html);
 }
+
+#[test]
+fn comparison_edges_of_an_inline_box_resolve_against_the_containing_block_width() {
+    // Chromium: in a 180px paragraph, `max(3px, 5%)` is 9px and
+    // `min(40px, 10%)` is 18px, so the span starts 9px in and its border box
+    // holds the padding and one 10px glyph.
+    let html = format!(
+        "<!DOCTYPE html><style>{PAGE} div {{ font: 10px/10px Ahem; width: 180px }}</style>\
+         <div><span id=s style=\"margin-left: max(3px, 5%); padding-left: min(40px, 10%)\">a</span></div>"
+    );
+    let ((x, _, width, _), (cx, _, _, _)) = boxes(&html, "s");
+    assert_close(x - 20.0, 9.0, "border-box left", &html);
+    assert_close(width, 28.0, "border-box width", &html);
+    assert_close(cx - x, 18.0, "padding", &html);
+    // The edges that do not depend on the basis stay as they are.
+    let html = html.replace("max(3px, 5%)", "max(13px, 5%)");
+    let ((x, ..), _) = boxes(&html, "s");
+    assert_close(x - 20.0, 13.0, "border-box left at the px branch", &html);
+}
+
+/// The x of the text run `text` in the page, less the page margin.
+fn run_x(html: &str, text: &str) -> f32 {
+    let fonts = FontCollectionBuilder::new()
+        .font_bytes("Ahem", AHEM.to_vec())
+        .build()
+        .expect("fonts");
+    let resources = RenderResources::new().fonts(fonts);
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let LayoutStatus::Completed(result) = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout") else {
+        panic!("expected a complete layout");
+    };
+    let page = result.page(0).expect("page");
+    page.text_runs()
+        .into_iter()
+        .find(|run| run.text.trim() == text)
+        .unwrap_or_else(|| panic!("no text run {text:?} in {html}"))
+        .origin
+        .0
+        - 20.0
+}
+
+#[test]
+fn comparison_edges_resolve_on_generated_first_letter_and_ruby_inline_boxes() {
+    let page = format!("{PAGE} div {{ font: 10px/10px Ahem; width: 180px }}");
+    let edge = "margin-left: max(3px, 5%)";
+    for (case, html, text) in [
+        (
+            "::before",
+            format!("<style>{page} div::before {{ content: 'b'; {edge} }}</style><div>a</div>"),
+            "b",
+        ),
+        (
+            "::first-letter",
+            format!("<style>{page} div::first-letter {{ {edge} }}</style><div>ab</div>"),
+            "a",
+        ),
+        (
+            "ruby",
+            format!(
+                "<style>{page}</style><div><ruby><span style='{edge}'>a</span><rt>x</rt></ruby></div>"
+            ),
+            "a",
+        ),
+    ] {
+        let html = format!("<!DOCTYPE html>{html}");
+        assert_close(run_x(&html, text), 9.0, case, &html);
+    }
+}

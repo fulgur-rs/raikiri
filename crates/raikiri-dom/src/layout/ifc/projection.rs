@@ -772,6 +772,9 @@ pub(super) fn push_generated(
             None => builder.open_inline(id, &inline_style, edges),
         }
         .set_inline_edge_percents(edge_percents);
+        if let Some(resolver) = style::inline_edge_resolver(cv, (true, true)) {
+            builder.set_inline_edge_resolver(resolver);
+        }
     }
     if !inline_level && block.is_none() && pseudo == PseudoElem::After {
         builder.push_forced_break(id);
@@ -1919,6 +1922,9 @@ fn project_children_builder_as(
                         None => builder.open_inline(NodeId(id as u64), &inline_style, edges),
                     }
                     .set_inline_edge_percents(edge_percents);
+                    if let Some(resolver) = style::inline_edge_resolver(cv, (true, true)) {
+                        builder.set_inline_edge_resolver(resolver);
+                    }
                     push_generated(
                         &mut builder,
                         doc,

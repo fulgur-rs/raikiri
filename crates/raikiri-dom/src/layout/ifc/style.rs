@@ -15,7 +15,7 @@ use raikiri_style::{
 };
 use shodo::font::FontCollection;
 use shodo::geometry::WritingMode;
-use shodo::node::{InlineEdgePercents, InlineEdges, Sides};
+use shodo::node::{InlineEdgeLengths, InlineEdgePercents, InlineEdgeResolver, InlineEdges, Sides};
 use shodo::style::{
     self as s, FontFamily, InlineStyle, LineHeight, LineOptions, ParagraphStyle,
     TextCombineUpright, TextOrientation, TextWrapMode, WhiteSpaceCollapse,
@@ -881,8 +881,8 @@ pub(crate) fn inline_edges(
             ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => {
                 (calc.px, calc.percent / 100.0)
             }
-            // As for a comparison margin below, line layout takes only a
-            // linear edge, so the percentages resolve against zero.
+            // As for a comparison margin below, the percentages resolve
+            // against zero here and `inline_edge_resolver` adds the rest.
             ComputedPadding::Math(_) => return (value.resolve(0.0), 0.0),
         };
         // A calc() sum can go negative; padding cannot. With a percentage
@@ -898,10 +898,10 @@ pub(crate) fn inline_edges(
         LengthOrAuto::Px(value) => (*value, 0.0),
         LengthOrAuto::Percent(percent) => (0.0, percent / 100.0),
         LengthOrAuto::Calc(calc) => (calc.px, calc.percent / 100.0),
-        // Line layout resolves only a linear `px + percent` edge against
-        // the containing block, which a comparison is not. Resolve its
-        // percentages against zero, as for a cyclic percentage
-        // (CSS Sizing 3 §5.2.1), so the branches without one still count.
+        // A comparison is no linear `px + percent` edge. Count it at a
+        // percentage basis of zero here, which is also its value for the
+        // intrinsic sizes (CSS Sizing 3 §5.2.1); `inline_edge_resolver`
+        // adds how much more it is at the containing block's inline size.
         LengthOrAuto::Math(math) => (math.resolve(0.0), 0.0),
         // `auto` inline margins are zero (CSS 2.1 §10.3.1).
         LengthOrAuto::Auto
@@ -911,66 +911,12 @@ pub(crate) fn inline_edges(
         | LengthOrAuto::FitContentOf(_)
         | LengthOrAuto::Stretch => (0.0, 0.0),
     };
-    let writing_mode = match cv.cssom_writing_mode {
-        p::WritingMode::HorizontalTb => WritingMode::HorizontalTb,
-        p::WritingMode::VerticalRl | p::WritingMode::SidewaysRl => WritingMode::VerticalRl,
-        p::WritingMode::VerticalLr => WritingMode::VerticalLr,
-        p::WritingMode::SidewaysLr => WritingMode::SidewaysLr,
-        _ => return Err(unsupported("edge writing mode is not represented by shodo")),
-    };
-    let logical = |top, right, bottom, left| match (writing_mode, cv.direction) {
-        (WritingMode::HorizontalTb, p::Direction::Ltr) => Ok(Sides {
-            inline_start: left,
-            inline_end: right,
-            block_start: top,
-            block_end: bottom,
-        }),
-        (WritingMode::HorizontalTb, p::Direction::Rtl) => Ok(Sides {
-            inline_start: right,
-            inline_end: left,
-            block_start: top,
-            block_end: bottom,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Ltr) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: right,
-            block_end: left,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Rtl) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: right,
-            block_end: left,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Ltr) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: left,
-            block_end: right,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Rtl) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: left,
-            block_end: right,
-        }),
-        // Sideways-lr runs its lines from bottom to top.
-        (WritingMode::SidewaysLr, p::Direction::Ltr) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: left,
-            block_end: right,
-        }),
-        (WritingMode::SidewaysLr, p::Direction::Rtl) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: left,
-            block_end: right,
-        }),
-        _ => Err(unsupported(
-            "edge writing mode or direction is not represented by shodo",
-        )),
+    let logical = |top, right, bottom, left| {
+        logical_sides(
+            (cv.cssom_writing_mode, cv.direction),
+            [top, right, bottom, left],
+        )
+        .ok_or_else(|| unsupported("edge writing mode or direction is not represented by shodo"))
     };
     let sides = |top: (f32, f32), right: (f32, f32), bottom: (f32, f32), left: (f32, f32)| {
         Ok::<_, IfcError>((
@@ -1007,6 +953,143 @@ pub(crate) fn inline_edges(
             padding: padding_percent,
         },
     ))
+}
+
+/// Physical edge values (top, right, bottom, left) as logical sides in a
+/// writing mode and direction, or `None` where shodo has no such mode.
+fn logical_sides(
+    (mode, direction): (p::WritingMode, p::Direction),
+    [top, right, bottom, left]: [f32; 4],
+) -> Option<Sides> {
+    let writing_mode = match mode {
+        p::WritingMode::HorizontalTb => WritingMode::HorizontalTb,
+        p::WritingMode::VerticalRl | p::WritingMode::SidewaysRl => WritingMode::VerticalRl,
+        p::WritingMode::VerticalLr => WritingMode::VerticalLr,
+        p::WritingMode::SidewaysLr => WritingMode::SidewaysLr,
+        _ => return None,
+    };
+    match (writing_mode, direction) {
+        (WritingMode::HorizontalTb, p::Direction::Ltr) => Some(Sides {
+            inline_start: left,
+            inline_end: right,
+            block_start: top,
+            block_end: bottom,
+        }),
+        (WritingMode::HorizontalTb, p::Direction::Rtl) => Some(Sides {
+            inline_start: right,
+            inline_end: left,
+            block_start: top,
+            block_end: bottom,
+        }),
+        (WritingMode::VerticalRl, p::Direction::Ltr) => Some(Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: right,
+            block_end: left,
+        }),
+        (WritingMode::VerticalRl, p::Direction::Rtl) => Some(Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: right,
+            block_end: left,
+        }),
+        (WritingMode::VerticalLr, p::Direction::Ltr) => Some(Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: left,
+            block_end: right,
+        }),
+        (WritingMode::VerticalLr, p::Direction::Rtl) => Some(Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: left,
+            block_end: right,
+        }),
+        // Sideways-lr runs its lines from bottom to top.
+        (WritingMode::SidewaysLr, p::Direction::Ltr) => Some(Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: left,
+            block_end: right,
+        }),
+        (WritingMode::SidewaysLr, p::Direction::Rtl) => Some(Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: left,
+            block_end: right,
+        }),
+        _ => None,
+    }
+}
+
+/// The inline-box margins and padding that are comparison functions such as
+/// `max(3px, 5%)`, which no `px + percent` pair can hold. [`inline_edges`]
+/// counts them at a percentage basis of zero; the resolver adds how much
+/// more they come to at the containing block's inline size. Sides that
+/// `keep` rejects (inline start, inline end) are left out.
+pub(crate) fn inline_edge_resolver(
+    cv: &ComputedValues,
+    keep: (bool, bool),
+) -> Option<InlineEdgeResolver> {
+    let margin = |value: &LengthOrAuto| match value {
+        LengthOrAuto::Math(math) => Some(EdgeMath::Margin(math.clone())),
+        _ => None,
+    };
+    let padding = |value: &ComputedPadding| match value {
+        ComputedPadding::Math(_) => Some(EdgeMath::Padding(value.clone())),
+        ComputedPadding::Linear(_) => None,
+    };
+    let used_padding = cv.used_padding();
+    // Top, right, bottom and left.
+    let margins = [
+        margin(&cv.margin.top),
+        margin(&cv.margin.right),
+        margin(&cv.margin.bottom),
+        margin(&cv.margin.left),
+    ];
+    let paddings = [
+        padding(&used_padding.top),
+        padding(&used_padding.right),
+        padding(&used_padding.bottom),
+        padding(&used_padding.left),
+    ];
+    if margins.iter().chain(&paddings).all(Option::is_none) {
+        return None;
+    }
+    let mode = (cv.cssom_writing_mode, cv.direction);
+    Some(InlineEdgeResolver::new(move |basis| {
+        let delta = |sides: &[Option<EdgeMath>; 4]| {
+            let physical = sides
+                .each_ref()
+                .map(|side| side.as_ref().map_or(0.0, |m| m.delta(basis)));
+            let mut sides = logical_sides(mode, physical).unwrap_or_default();
+            let kept = |kept: bool, value: f32| if kept { value } else { 0.0 };
+            sides.inline_start = kept(keep.0, sides.inline_start);
+            sides.inline_end = kept(keep.1, sides.inline_end);
+            sides
+        };
+        InlineEdgeLengths {
+            margin: delta(&margins),
+            padding: delta(&paddings),
+        }
+    }))
+}
+
+/// A comparison-function edge of an inline box.
+enum EdgeMath {
+    Margin(std::sync::Arc<p::ComputedLengthMath>),
+    Padding(ComputedPadding),
+}
+
+impl EdgeMath {
+    /// How much more the edge comes to at `basis` than at a basis of zero.
+    fn delta(&self, basis: f32) -> f32 {
+        let value = |basis| match self {
+            Self::Margin(math) => math.resolve(basis),
+            Self::Padding(padding) => padding.resolve(basis),
+        };
+        value(basis) - value(0.0)
+    }
 }
 
 #[cfg(test)]

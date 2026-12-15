@@ -1031,6 +1031,11 @@ impl Content<'_, '_> {
             None => builder.open_inline(NodeId(id as u64), inline, edges),
         }
         .set_inline_edge_percents(percents);
+        if let Some(resolver) =
+            style::inline_edge_resolver(&self.cascade.computed[id], (true, true))
+        {
+            builder.set_inline_edge_resolver(resolver);
+        }
     }
 
     /// Record the line data of the element `id`: its relative offset and
