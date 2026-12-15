@@ -477,15 +477,27 @@ impl Document {
         for id in self.inclusive_ancestors(target) {
             ancestors[id] = true;
         }
-        let page_values = &mut cascade.page_values;
-        for (id, computed) in cascade.computed.iter_mut().enumerate() {
+        // Only the values that change are written: the others stay shared
+        // with every other cascade result they came from.
+        for id in 0..cascade.computed.len() {
+            let computed = &cascade.computed[id];
             if ancestors[id] {
-                computed.break_inside = BreakInside::Auto;
-                computed.break_before = BreakBetween::Auto;
+                if computed.break_inside != BreakInside::Auto
+                    || computed.break_before != BreakBetween::Auto
+                {
+                    let computed = &mut cascade.computed[id];
+                    computed.break_inside = BreakInside::Auto;
+                    computed.break_before = BreakBetween::Auto;
+                }
             } else if order[id] < target_order {
-                computed.break_before = BreakBetween::Auto;
-                computed.break_after = BreakBetween::Auto;
-                if let Some(page) = page_values.get_mut(id) {
+                if computed.break_before != BreakBetween::Auto
+                    || computed.break_after != BreakBetween::Auto
+                {
+                    let computed = &mut cascade.computed[id];
+                    computed.break_before = BreakBetween::Auto;
+                    computed.break_after = BreakBetween::Auto;
+                }
+                if let Some(page) = cascade.page_values.get_mut(id) {
                     *page = PageValue::Auto;
                 }
             }

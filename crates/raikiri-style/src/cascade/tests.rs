@@ -820,3 +820,18 @@ pub(super) fn record_extract_work(kind: usize) {
         work.set(counts);
     });
 }
+
+#[test]
+fn renew_generations_gives_a_copy_new_identities_of_its_own() {
+    let mut doc = TestDoc::new();
+    let html = doc.push_element(0, "html", None);
+    doc.push_element(html, "body", None);
+    let tree = build_rule_tree(&doc);
+    let result =
+        cascade_with_media_context(&doc, &tree, &MediaContext::default()).expect("cascade Ok");
+    let mut copy = result.clone();
+    copy.renew_generations();
+    assert_ne!(copy.generation(), result.generation());
+    assert_ne!(copy.element_generation(), result.element_generation());
+    assert_eq!(copy.element_generation(), copy.generation());
+}

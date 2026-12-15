@@ -56,10 +56,10 @@ pub struct ContinuationInputs<'a> {
     /// The document as it was before its first layout.
     pub pristine: &'a Document,
     /// The element cascade of the document with the page context of a page.
-    /// Every relayout runs it on the same input that the run's own element
-    /// cascade succeeded on.
     pub cascade_for_page: &'a dyn Fn(&PageSlice) -> CascadeResult,
-    /// The geometry of each page of a page list.
+    /// The geometry of each page of a page list. A page's geometry follows
+    /// from that page alone, so a relayout resolves only the pages it lays
+    /// out and keeps the geometries of the pages before them.
     pub page_geometries: &'a dyn Fn(&[PageSlice]) -> Vec<ResolvedPageGeometry>,
     pub resolver: &'a dyn ReplacedResolver,
     pub base_url: Option<&'a url::Url>,
@@ -69,6 +69,12 @@ pub struct ContinuationInputs<'a> {
     /// wholly before the pages being laid out (see
     /// [`raikiri_dom::Document::skip_layout`]).
     pub skipped: &'a [usize],
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many copies of the document relayouts on this thread made.
+    pub(super) static RELAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The axis the pages of a layout follow. The paginator lays lines out at
@@ -242,7 +248,8 @@ pub(super) fn resume_at(
     };
     slices.truncate(page);
     slices.extend(pages);
-    *geometries = (inputs.page_geometries)(slices);
+    geometries.truncate(page);
+    geometries.extend((inputs.page_geometries)(&slices[page..]));
     continue_from(
         inputs,
         document,
@@ -319,7 +326,8 @@ fn continue_from(
         };
         slices.truncate(page);
         slices.extend(pages);
-        *geometries = (inputs.page_geometries)(slices);
+        geometries.truncate(page);
+        geometries.extend((inputs.page_geometries)(&slices[page..]));
         continuations.push(continuation);
         run_start = page;
     }
@@ -493,8 +501,8 @@ impl<'a> Relayout<'a> {
         geometries: &'a [ResolvedPageGeometry],
         resume: RelayoutStart<'a>,
     ) -> Self {
-        // The run's element cascade already succeeded on the same input with the
-        // same options, and the cascade's limits count only its input.
+        #[cfg(test)]
+        RELAYOUTS.with(|count| count.set(count.get() + 1));
         let mut cascade = (inputs.cascade_for_page)(&slices[resume.page]);
         let mut document = inputs.pristine.clone();
         document.skip_layout(&mut cascade, inputs.skipped);
@@ -729,12 +737,10 @@ impl<'a> Relayout<'a> {
             .collect()
     }
 
-    /// The geometry of each of the resumed `pages`, among the pages of the
-    /// earlier layout that come before them.
+    /// The geometry of each of the resumed `pages`, which are numbered from
+    /// the resumed page on.
     fn resumed_geometries(&self, pages: &[PageSlice]) -> Vec<ResolvedPageGeometry> {
-        let mut all_pages = self.slices[..self.resume.page].to_vec();
-        all_pages.extend(pages.iter().cloned());
-        (self.inputs.page_geometries)(&all_pages).split_off(self.resume.page)
+        (self.inputs.page_geometries)(pages)
     }
 
     /// The copy as a continuation with its `pages`, unless the resumed page

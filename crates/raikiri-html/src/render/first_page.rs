@@ -36,14 +36,19 @@ fn page_area_gap(a: (f32, f32), b: (f32, f32)) -> f32 {
 pub(super) struct FirstPage {
     /// The document, with its fonts, before any layout.
     pub(super) dom: raikiri_dom::Document,
-    /// The options the element cascade ran with.
-    pub(super) cascade_options: CascadeOptions,
     /// The element cascade, with the page context of the first page.
     pub(super) first_cascade: CascadeResult,
     pub(super) page_box: PageBox,
     /// The resources fetched for the first page, which later fetches count
     /// with.
     pub(super) preloads: ImagePreloads,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many element cascades the runs on this thread ran.
+    pub(super) static ELEMENT_CASCADES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 impl Run<'_, '_> {
@@ -151,7 +156,6 @@ impl Run<'_, '_> {
         self.warn_about_skipped_fonts(font_report.skipped);
         Ok(FirstPage {
             dom,
-            cascade_options,
             first_cascade,
             page_box,
             preloads,
@@ -269,6 +273,8 @@ impl Run<'_, '_> {
         cascade_options: &CascadeOptions,
         query: &PageContextQuery,
     ) -> Result<CascadeResult, RenderError> {
+        #[cfg(test)]
+        ELEMENT_CASCADES.with(|count| count.set(count.get() + 1));
         Ok(cascade_with_options(
             &self.doc.uncascaded.dom,
             self.tree,

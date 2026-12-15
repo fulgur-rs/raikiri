@@ -862,3 +862,101 @@ fn content_after_a_float_and_a_forced_break_continues_at_the_width_of_the_next_p
     assert_eq!(second[0].len(), 8);
     assert_eq!(second.concat(), expected);
 }
+
+/// Every left page is 50px narrower than the right pages, and each 100px
+/// page holds one block, so every page after the first is a continuation.
+/// An image ends the document, on the last page.
+const ALTERNATING: &str = "<style>@page { size: 200px 100px; margin: 0 }\
+    @page :left { margin-right: 50px }\
+    body { margin: 0 } div { height: 100px }</style>\
+    <div></div><div></div><div></div><div></div>\
+    <img src='https://example.invalid/i.png' style='display:block;height:10px'>";
+
+#[test]
+fn continuations_share_the_element_cascade_of_the_run() {
+    let count = |html: &str| {
+        super::super::first_page::ELEMENT_CASCADES.with(|count| count.set(0));
+        let out = run(html);
+        (
+            out.continuations.len(),
+            super::super::first_page::ELEMENT_CASCADES.with(std::cell::Cell::get),
+        )
+    };
+    let (continuations, cascades) = count(ALTERNATING);
+    let (none, alone) = count(&ALTERNATING.replace("margin-right: 50px", "margin-right: 0"));
+    assert_eq!((continuations, none), (4, 0));
+    assert_eq!(cascades, alone);
+}
+
+#[test]
+fn a_cancellation_between_continuations_stops_before_the_next_copy() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Cancels the run on its fourth image: the first continuation's own
+    /// layout resolves it last, after the first layout, the pass that
+    /// settles the page geometries and the continuation's measurement. The
+    /// projection of the continuation's pages sees the
+    /// cancellation, so no second copy of the document is made.
+    struct AbortOnFourthResolve {
+        controller: raikiri_traits::AbortController,
+        calls: AtomicUsize,
+    }
+
+    impl raikiri_traits::ReplacedResolver for AbortOnFourthResolve {
+        fn resolve(
+            &self,
+            _request: raikiri_traits::ResolverRequest<'_>,
+        ) -> Result<raikiri_traits::ResolvedIntrinsic, raikiri_traits::ResolverError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) + 1 == 4 {
+                self.controller.abort();
+            }
+            Ok(raikiri_traits::ResolvedIntrinsic::new(
+                raikiri_traits::IntrinsicBox::new(1.0, 1.0),
+                raikiri_traits::ResolveDisposition::Ok,
+            ))
+        }
+    }
+
+    let resolver = AbortOnFourthResolve {
+        controller: raikiri_traits::AbortController::new(),
+        calls: AtomicUsize::new(0),
+    };
+    let resources = RenderResources::new()
+        .fonts(super::ahem_fonts())
+        .replaced_resolver(&resolver);
+    let config = LayoutConfig::builder()
+        .signal(Some(resolver.controller.signal.clone()))
+        .build();
+    super::super::continuation::RELAYOUTS.with(|count| count.set(0));
+    let result = run_pipeline(
+        &parse(ALTERNATING),
+        PageDefaults::default(),
+        &config,
+        PipelineInputs {
+            resources: Some(&resources),
+            consumer_properties: &[],
+            property_observer: None,
+            preload_background_images: false,
+            resume: None,
+            shared_fetches: None,
+        },
+    );
+    assert!(matches!(result, Ok(PipelineRun::Aborted)));
+    assert_eq!(
+        super::super::continuation::RELAYOUTS.with(std::cell::Cell::get),
+        1
+    );
+}
+
+#[test]
+fn relayouts_resolve_the_geometry_of_their_own_pages_only() {
+    // Every page after the first is a continuation, and none lays out the
+    // first page again.
+    super::super::page_layout::RESOLVED_FIRST_PAGES.with(|count| count.set(0));
+    let out = run(ALTERNATING);
+    assert_eq!(out.continuations.len(), 4);
+    assert_eq!(
+        super::super::page_layout::RESOLVED_FIRST_PAGES.with(std::cell::Cell::get),
+        0
+    );
+}
