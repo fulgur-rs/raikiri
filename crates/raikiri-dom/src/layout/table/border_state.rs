@@ -161,6 +161,9 @@ pub(super) struct CellBorderState {
     pub(super) origins: Sides<u32>,
     /// Which side paints each corner, once the junctions are resolved.
     pub(super) corners: Option<CollapsedCorners>,
+    /// The sides whose line the table paints: the cell keeps the table's
+    /// border there to weigh it at the junctions, but does not paint it.
+    table_sides: Sides<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -265,6 +268,7 @@ impl BorderState {
             authored,
             origins: Sides::all(0),
             corners: None,
+            table_sides: Sides::all(false),
         }
     }
 
@@ -469,6 +473,41 @@ impl BorderState {
         self.set_side(node, side, winner.border, winner.taffy_width);
         let cell = &mut self.cells[self.slots[&node]];
         *side_of_mut(&mut cell.origins, side) = winner.origin;
+    }
+
+    /// Give `node`'s `side` the table's own border `winner`, which the table
+    /// paints along its whole edge.
+    pub(super) fn take_table_side(
+        &mut self,
+        node: usize,
+        side: CellBorderSide,
+        winner: CollapsedBorderCandidate,
+    ) {
+        self.take_side(node, side, winner);
+        let cell = &mut self.cells[self.slots[&node]];
+        *side_of_mut(&mut cell.table_sides, side) = true;
+    }
+
+    /// The border `cell` paints, as the box paints it: without the lines
+    /// the table paints for it.
+    pub(super) fn published_paint(&self, cell: &CellBorderState) -> Option<Sides<ComputedBorder>> {
+        let mut paint = cell.paint?;
+        for side in [
+            CellBorderSide::Top,
+            CellBorderSide::Right,
+            CellBorderSide::Bottom,
+            CellBorderSide::Left,
+        ] {
+            // The line keeps its width, which places the strips that meet
+            // it, and paints in no color.
+            if *side_of(&cell.table_sides, side) {
+                side_of_mut(&mut paint, side).color =
+                    raikiri_style::property::BorderColor::Resolved(
+                        raikiri_style::property::CssColor::TRANSPARENT,
+                    );
+            }
+        }
+        self.physical_paint(Some(paint))
     }
 
     /// The border `node`'s `side` paints, with the box it comes from, for a

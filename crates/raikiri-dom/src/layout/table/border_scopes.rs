@@ -6,8 +6,7 @@ fn publish_paint(tree: &mut LayoutSession<'_>, state: &BorderState) {
     #[cfg(test)]
     let mut applied = 0;
     for cell in &state.cells {
-        tree.table_layout_node_mut(cell.node_id).collapsed_border =
-            state.physical_paint(cell.paint);
+        tree.table_layout_node_mut(cell.node_id).collapsed_border = state.published_paint(cell);
         // The junction heights only hold where the cell's top and bottom
         // borders are centered on their grid lines.
         let centered = state.centered_outer().is_some();

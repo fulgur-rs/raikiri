@@ -8048,10 +8048,10 @@ fn resolve_collapsed_table_edges(
                 continue;
             }
             // The table paints its own line along the whole edge; the cell
-            // takes it too, without a width of its own, so that the junctions
-            // on the edge weigh the table's line against the lines that meet
-            // it there.
-            state.take_side(
+            // takes it too, without a width or paint of its own, so that the
+            // junctions on the edge weigh the table's line against the lines
+            // that meet it there.
+            state.take_table_side(
                 node_id,
                 side,
                 CollapsedBorderCandidate {

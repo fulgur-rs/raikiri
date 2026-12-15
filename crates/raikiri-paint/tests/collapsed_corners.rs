@@ -344,3 +344,23 @@ fn a_table_paints_its_line_along_an_edge_without_cells() {
     assert_eq!(pixel(30, 35), white);
     assert_eq!(pixel(30, 46), red);
 }
+
+#[test]
+fn a_translucent_table_line_is_painted_once() {
+    // The table paints its own line along the edge; the edge cells that
+    // take it must not composite it a second time.
+    let pixels = raster_table(
+        "border:4px solid rgba(255,0,0,0.5)",
+        "<tr><td></td><td></td></tr>",
+    );
+    let pixel = |x: usize, y: usize| {
+        let index = (y * SIZE + x) * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    for (x, y) in [(1, 12), (20, 1), (46, 12), (20, 26)] {
+        let [r, g, b] = pixel(x, y);
+        assert_eq!(r, 255, "red at ({x}, {y})");
+        assert!((126..=129).contains(&g), "green {g} at ({x}, {y})");
+        assert!((126..=129).contains(&b), "blue {b} at ({x}, {y})");
+    }
+}
