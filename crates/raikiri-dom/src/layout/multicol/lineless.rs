@@ -1056,8 +1056,7 @@ fn is_movable_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
             ATOMIC_TAGS.contains(&tag)
                 || REPLACED_BOX_TAGS.contains(&tag)
                 || matches!(tag, "fieldset" | "legend" | "details" | "summary")
-        })
-        && !(unit.clones_box_decorations && has_block_edge_decorations(&style));
+        });
     if !movable {
         return false;
     }
@@ -1087,6 +1086,10 @@ fn is_movable_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
             || node.size_containment.height
             || !is_horizontal(node)
             || spans_rows
+            // A box that repeats its block-edge decorations at a break
+            // needs them, and the space they take, in each piece, which a
+            // translated copy of one whole layout does not give it.
+            || node.clones_box_decorations && has_block_edge_decorations(&style_of(tree, id))
             // An atomic inline may reach past its line, as one on a line of
             // no height does, and Chromium grows the box that holds it where
             // a column end cuts it, which the other strategies model.

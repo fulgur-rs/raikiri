@@ -2475,6 +2475,35 @@ fn a_no_break_space_gives_a_flex_item_a_line() {
 }
 
 #[test]
+fn a_grid_item_whose_paragraph_clones_its_decorations_keeps_the_other_strategies() {
+    let supported = |paragraph: &str| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:100px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+        );
+        let grid = doc.append_element(Some(parent), "div", Some("display:grid"));
+        let item = doc.append_element(Some(grid), "div", Some("display:block"));
+        let paragraph = doc.append_element(Some(item), "div", Some(paragraph));
+        doc.append_text(paragraph, "aa aa aa aa");
+        layout_nested_flex_float_fixture(&mut doc);
+        with_bridged_session(&mut doc, |session| {
+            lineless::supported_with_wrappers(session, parent)
+        })
+        .is_some()
+    };
+    assert!(supported("display:block;padding-top:5px"));
+    // A cut inside the paragraph repeats its padding in the next column,
+    // which a translated copy of the whole item does not.
+    assert!(!supported(
+        "display:block;padding-top:5px;box-decoration-break:clone"
+    ));
+}
+
+#[test]
 fn only_a_table_whose_breaks_match_a_whole_layout_is_sliced() {
     // A table of one row of 150px whose cell holds `content`.
     let supported_in_row = |table: &str, row: &str, cell: &str, content: Option<&str>| {
