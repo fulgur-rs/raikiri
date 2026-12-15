@@ -894,10 +894,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         BackgroundEnv {
             border_hides_edge: matches!(cv.border_image.source, BackgroundImage::None)
                 && border_hides_background_edge(painted_border, cv.color),
-            border_insets: element
-                .node
-                .centered_collapsed_borders()
-                .then_some(element.layout.border),
+            // A collapsed cell or table lays out with the used half of its
+            // lines, which places its padding box.
+            border_insets: (element.node.centered_collapsed_borders()
+                || element.node.centered_collapsed_table())
+            .then_some(element.layout.border),
             device_grid: self.image_cache.device_grid(self.scene.transform),
             fixed_viewport: fixed_background_viewport(
                 self.geometry.page_area,

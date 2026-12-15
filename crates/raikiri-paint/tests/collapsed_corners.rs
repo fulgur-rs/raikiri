@@ -364,3 +364,29 @@ fn a_translucent_table_line_is_painted_once() {
         assert!((126..=129).contains(&b), "blue {b} at ({x}, {y})");
     }
 }
+
+#[test]
+fn a_collapsed_table_places_its_background_inside_the_used_border() {
+    // The table's 4px line is centered on the edge grid line, so its padding
+    // box starts 2px in: Chromium 158 starts the background image there, for
+    // both background-clip values.
+    for clip in ["border-box", "padding-box"] {
+        let pixels = raster_table(
+            &format!(
+                "border:4px solid transparent;background:linear-gradient(red,red) no-repeat;\
+                 background-size:6px 6px;background-color:blue;background-clip:{clip}"
+            ),
+            "<tr><td></td><td></td></tr>",
+        );
+        let pixel = |x: usize, y: usize| {
+            let index = (y * SIZE + x) * 4;
+            [pixels[index], pixels[index + 1], pixels[index + 2]]
+        };
+        let (red, blue, white) = ([255, 0, 0], [0, 0, 255], [255, 255, 255]);
+        let outside = if clip == "border-box" { blue } else { white };
+        assert_eq!(pixel(1, 4), outside, "{clip}");
+        assert_eq!(pixel(2, 4), red, "{clip}");
+        assert_eq!(pixel(7, 4), red, "{clip}");
+        assert_eq!(pixel(8, 4), blue, "{clip}");
+    }
+}
