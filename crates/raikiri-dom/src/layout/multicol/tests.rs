@@ -2505,6 +2505,47 @@ fn a_grid_item_whose_paragraph_clones_its_decorations_keeps_the_other_strategies
 }
 
 #[test]
+fn a_printed_scroll_container_is_sliced_only_around_plain_blocks() {
+    // A printed scroll container with `style` around `content`, given as
+    // `(style, text)` pairs of blocks, and whether the stream slices it.
+    let sliced = |style: &str, content: &[(&str, Option<&str>)]| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+        );
+        let scroller = doc.append_element(Some(parent), "div", Some(style));
+        doc.append_text(scroller, " ");
+        for (css, text) in content {
+            let held = doc.append_element(Some(scroller), "div", Some(*css));
+            if let Some(text) = text {
+                doc.append_text(held, *text);
+            }
+        }
+        layout_nested_flex_float_fixture(&mut doc);
+        with_bridged_session(&mut doc, |session| {
+            lineless::is_sliced_clipping_box(session, scroller)
+        })
+    };
+    let scroller = "display:block;overflow:hidden;height:80px";
+    // White space and a box that is not rendered leave plain blocks.
+    assert!(sliced(
+        scroller,
+        &[("display:none", None), ("display:block;height:300px", None)]
+    ));
+    // Lines inside it would be cut through.
+    assert!(!sliced(scroller, &[("display:block", Some("aa"))]));
+    // A sticky one is placed apart from the flow.
+    assert!(!sliced(
+        "display:block;overflow:hidden;height:80px;position:sticky;top:0",
+        &[("display:block;height:300px", None)]
+    ));
+}
+
+#[test]
 fn only_a_table_whose_breaks_match_a_whole_layout_is_sliced() {
     // A table of one row of 150px whose cell holds `content`.
     let supported_in_row = |table: &str, row: &str, cell: &str, content: Option<&str>| {

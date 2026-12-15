@@ -1418,7 +1418,7 @@ fn is_sliced_formatting_container(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// container whole instead (see [`is_monolithic_scroll_box`]). What it
 /// holds must be what slicing shows as the columns would (see
 /// [`is_sliceable_clipping_box`]).
-fn is_sliced_clipping_box(tree: &LayoutSession<'_>, id: usize) -> bool {
+pub(super) fn is_sliced_clipping_box(tree: &LayoutSession<'_>, id: usize) -> bool {
     let node = layout_node(tree, id);
     let overflow = style_of(tree, id).overflow();
     let clips = |overflow| overflow == TaffyOverflow::Clip;
