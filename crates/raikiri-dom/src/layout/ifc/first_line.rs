@@ -1,5 +1,6 @@
 //! The `::first-line` styles of the first formatted line of a paragraph.
 
+use super::style::ComparisonEdges;
 use super::{boxes::IfcBoxKind, projection::box_kind};
 use crate::Document;
 use crate::generated_content::{is_collapsed_white_space, is_in_flow_generated_text};
@@ -47,7 +48,18 @@ pub(crate) struct FirstLineStyles {
     /// The inline-start and inline-end margins the inline elements and
     /// generated boxes are laid out with, by id: the px parts and the
     /// percentages, as fractions of the containing block's inline size.
-    margins: HashMap<usize, [(f32, f32); 2]>,
+    margins: HashMap<usize, NotedMargins>,
+}
+
+/// The inline-start and inline-end margins of a box, as
+/// [`FirstLineStyles::margins`] keeps them.
+#[derive(Debug)]
+struct NotedMargins {
+    px: (f32, f32),
+    percent: (f32, f32),
+    /// The comparison edges of the boxes the start and the end margin are
+    /// taken from.
+    comparison: (Option<ComparisonEdges>, Option<ComparisonEdges>),
 }
 
 impl FirstLineStyles {
@@ -92,12 +104,18 @@ impl FirstLineStyles {
     /// generated box `id` is laid out with when its lines' containing block
     /// is `basis` wide. Zero for a box laid out without margins.
     pub(crate) fn margins(&self, id: usize, basis: f32) -> (f32, f32) {
-        self.margins.get(&id).map_or(
-            (0.0, 0.0),
-            |[(start, end), (start_percent, end_percent)]| {
-                (start + start_percent * basis, end + end_percent * basis)
-            },
-        )
+        self.margins.get(&id).map_or((0.0, 0.0), |noted| {
+            let (start_edges, end_edges) = &noted.comparison;
+            let more = |edges: &Option<ComparisonEdges>| {
+                edges.as_ref().map(|edges| edges.lengths(basis).margin)
+            };
+            let start_more = more(start_edges).map_or(0.0, |sides| sides.inline_start);
+            let end_more = more(end_edges).map_or(0.0, |sides| sides.inline_end);
+            (
+                noted.px.0 + noted.percent.0 * basis + start_more,
+                noted.px.1 + noted.percent.1 * basis + end_more,
+            )
+        })
     }
 }
 
@@ -254,19 +272,22 @@ impl FirstLine {
         id: usize,
         edges: &InlineEdges,
         percents: &InlineEdgePercents,
+        comparison: Option<&ComparisonEdges>,
     ) {
         let (margin, percent) = (edges.margin, percents.margin);
         self.styles
             .margins
             .entry(id)
-            .and_modify(|[(_, end), (_, end_percent)]| {
-                *end = margin.inline_end;
-                *end_percent = percent.inline_end;
+            .and_modify(|noted| {
+                noted.px.1 = margin.inline_end;
+                noted.percent.1 = percent.inline_end;
+                noted.comparison.1 = comparison.cloned();
             })
-            .or_insert([
-                (margin.inline_start, margin.inline_end),
-                (percent.inline_start, percent.inline_end),
-            ]);
+            .or_insert_with(|| NotedMargins {
+                px: (margin.inline_start, margin.inline_end),
+                percent: (percent.inline_start, percent.inline_end),
+                comparison: (comparison.cloned(), comparison.cloned()),
+            });
     }
 
     pub(crate) fn note_element(&mut self, id: usize, values: ComputedValues) {

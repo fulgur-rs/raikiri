@@ -21,10 +21,10 @@
 //! - Descriptor grammar: `font-family`, `src`, `font-style`, `font-weight`,
 //!   `font-stretch` (plus `font-width`, accepted as an alias into the same
 //!   field — CSS Fonts 4 §4.3 renamed `font-stretch` to `font-width` but
-//!   keeps `font-stretch` as a legacy alias), `unicode-range`, and
-//!   `font-display`. Anything else (e.g. `ascent-override`,
-//!   `descent-override`, `line-gap-override`, `size-adjust`,
-//!   `font-feature-settings`, `font-variation-settings`,
+//!   keeps `font-stretch` as a legacy alias), `unicode-range`,
+//!   `font-display`, and the metric overrides `ascent-override`,
+//!   `descent-override` and `line-gap-override`. Anything else (e.g.
+//!   `size-adjust`, `font-feature-settings`, `font-variation-settings`,
 //!   `font-named-instance`) is deliberately **not** in that list and is
 //!   silently dropped like any other unsupported descriptor or at-rule, per
 //!   this crate's general convention (e.g. [`crate::ruletree`]'s
@@ -202,6 +202,13 @@ pub struct FontFaceRule {
     /// distinguishable to the future matcher.
     pub unicode_range: Vec<(u32, u32)>,
     pub display: FontFaceDisplay,
+    /// `ascent-override` as a fraction of the font size; `None` is
+    /// `normal`, the font's own metric (CSS Fonts 4 §4.11).
+    pub ascent_override: Option<f32>,
+    /// `descent-override`, as for [`Self::ascent_override`].
+    pub descent_override: Option<f32>,
+    /// `line-gap-override`, as for [`Self::ascent_override`].
+    pub line_gap_override: Option<f32>,
 }
 
 impl FontFaceRule {
@@ -220,6 +227,9 @@ impl FontFaceRule {
             stretch: FontFaceStretch(SmolStr::new("normal")),
             unicode_range: Vec::new(),
             display: FontFaceDisplay::Auto,
+            ascent_override: None,
+            descent_override: None,
+            line_gap_override: None,
         }
     }
 
@@ -247,6 +257,9 @@ enum ParsedDescriptor {
     Stretch(FontFaceStretch),
     UnicodeRange(Vec<(u32, u32)>),
     Display(FontFaceDisplay),
+    AscentOverride(Option<f32>),
+    DescentOverride(Option<f32>),
+    LineGapOverride(Option<f32>),
 }
 
 fn parse_descriptor_value(name: &str, input: &mut Parser<'_, '_>) -> Option<ParsedDescriptor> {
@@ -258,7 +271,10 @@ fn parse_descriptor_value(name: &str, input: &mut Parser<'_, '_>) -> Option<Pars
         "font-stretch" | "font-width" => parse_stretch(input).map(ParsedDescriptor::Stretch),
         "unicode-range" => parse_unicode_range_list(input).map(ParsedDescriptor::UnicodeRange),
         "font-display" => parse_display(input).map(ParsedDescriptor::Display),
-        // `ascent-override` / `size-adjust` / `font-feature-settings` and
+        "ascent-override" => parse_metric_override(input).map(ParsedDescriptor::AscentOverride),
+        "descent-override" => parse_metric_override(input).map(ParsedDescriptor::DescentOverride),
+        "line-gap-override" => parse_metric_override(input).map(ParsedDescriptor::LineGapOverride),
+        // `size-adjust` / `font-feature-settings` and
         // anything unrecognized: silently dropped (module doc
         // "What's implemented").
         _ => None,
@@ -360,6 +376,9 @@ fn build_rule(family: Option<SmolStr>, descriptors: Vec<ParsedDescriptor>) -> Op
             ParsedDescriptor::Stretch(v) => rule.stretch = v,
             ParsedDescriptor::UnicodeRange(v) => rule.unicode_range = v,
             ParsedDescriptor::Display(v) => rule.display = v,
+            ParsedDescriptor::AscentOverride(v) => rule.ascent_override = v,
+            ParsedDescriptor::DescentOverride(v) => rule.descent_override = v,
+            ParsedDescriptor::LineGapOverride(v) => rule.line_gap_override = v,
         }
     }
     if rule.is_valid() { Some(rule) } else { None }
@@ -632,6 +651,20 @@ fn parse_display(input: &mut Parser<'_, '_>) -> Option<FontFaceDisplay> {
         "optional" => Some(FontFaceDisplay::Optional),
         _ => None,
     }
+}
+
+/// `ascent-override`, `descent-override`, `line-gap-override`:
+/// `normal | <percentage [0,∞]>` (CSS Fonts 4 §4.11). `normal` is `None`; a
+/// percentage is a fraction of the font size.
+fn parse_metric_override(input: &mut Parser<'_, '_>) -> Option<Option<f32>> {
+    if input
+        .try_parse(|input| input.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Some(None);
+    }
+    let fraction = input.expect_percentage().ok()?;
+    (fraction >= 0.0 && fraction.is_finite()).then_some(Some(fraction))
 }
 
 // ---------------------------------------------------------------------------

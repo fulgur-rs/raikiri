@@ -15,7 +15,7 @@ use raikiri_style::{
 };
 use shodo::font::FontCollection;
 use shodo::geometry::WritingMode;
-use shodo::node::{InlineEdgePercents, InlineEdges, Sides};
+use shodo::node::{InlineEdgeLengths, InlineEdgePercents, InlineEdgeResolver, InlineEdges, Sides};
 use shodo::style::{
     self as s, FontFamily, InlineStyle, LineHeight, LineOptions, ParagraphStyle,
     TextCombineUpright, TextOrientation, TextWrapMode, WhiteSpaceCollapse,
@@ -866,10 +866,9 @@ pub(crate) fn line_options(
 /// which only line layout knows (`calc(10% + 4px)` is `4.0` and `0.1`).
 pub(crate) fn inline_edges(
     cv: &ComputedValues,
-    node: usize,
+    _node: usize,
     _fonts: &FontCollection,
 ) -> Result<(InlineEdges, InlineEdgePercents), IfcError> {
-    let unsupported = |reason: &'static str| IfcError::Unsupported { node, reason };
     let padding = |value: &ComputedPadding| {
         let (px, percent) = match value {
             ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(value)) => {
@@ -881,8 +880,8 @@ pub(crate) fn inline_edges(
             ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => {
                 (calc.px, calc.percent / 100.0)
             }
-            // As for a comparison margin below, line layout takes only a
-            // linear edge, so the percentages resolve against zero.
+            // As for a comparison margin below, the percentages resolve
+            // against zero here and `ComparisonEdges` adds the rest.
             ComputedPadding::Math(_) => return (value.resolve(0.0), 0.0),
         };
         // A calc() sum can go negative; padding cannot. With a percentage
@@ -898,10 +897,10 @@ pub(crate) fn inline_edges(
         LengthOrAuto::Px(value) => (*value, 0.0),
         LengthOrAuto::Percent(percent) => (0.0, percent / 100.0),
         LengthOrAuto::Calc(calc) => (calc.px, calc.percent / 100.0),
-        // Line layout resolves only a linear `px + percent` edge against
-        // the containing block, which a comparison is not. Resolve its
-        // percentages against zero, as for a cyclic percentage
-        // (CSS Sizing 3 §5.2.1), so the branches without one still count.
+        // A comparison is no linear `px + percent` edge. Count it at a
+        // percentage basis of zero here, which is also its value for the
+        // intrinsic sizes (CSS Sizing 3 §5.2.1); `ComparisonEdges`
+        // adds how much more it is at the containing block's inline size.
         LengthOrAuto::Math(math) => (math.resolve(0.0), 0.0),
         // `auto` inline margins are zero (CSS 2.1 §10.3.1).
         LengthOrAuto::Auto
@@ -911,66 +910,11 @@ pub(crate) fn inline_edges(
         | LengthOrAuto::FitContentOf(_)
         | LengthOrAuto::Stretch => (0.0, 0.0),
     };
-    let writing_mode = match cv.cssom_writing_mode {
-        p::WritingMode::HorizontalTb => WritingMode::HorizontalTb,
-        p::WritingMode::VerticalRl | p::WritingMode::SidewaysRl => WritingMode::VerticalRl,
-        p::WritingMode::VerticalLr => WritingMode::VerticalLr,
-        p::WritingMode::SidewaysLr => WritingMode::SidewaysLr,
-        _ => return Err(unsupported("edge writing mode is not represented by shodo")),
-    };
-    let logical = |top, right, bottom, left| match (writing_mode, cv.direction) {
-        (WritingMode::HorizontalTb, p::Direction::Ltr) => Ok(Sides {
-            inline_start: left,
-            inline_end: right,
-            block_start: top,
-            block_end: bottom,
-        }),
-        (WritingMode::HorizontalTb, p::Direction::Rtl) => Ok(Sides {
-            inline_start: right,
-            inline_end: left,
-            block_start: top,
-            block_end: bottom,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Ltr) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: right,
-            block_end: left,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Rtl) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: right,
-            block_end: left,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Ltr) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: left,
-            block_end: right,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Rtl) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: left,
-            block_end: right,
-        }),
-        // Sideways-lr runs its lines from bottom to top.
-        (WritingMode::SidewaysLr, p::Direction::Ltr) => Ok(Sides {
-            inline_start: bottom,
-            inline_end: top,
-            block_start: left,
-            block_end: right,
-        }),
-        (WritingMode::SidewaysLr, p::Direction::Rtl) => Ok(Sides {
-            inline_start: top,
-            inline_end: bottom,
-            block_start: left,
-            block_end: right,
-        }),
-        _ => Err(unsupported(
-            "edge writing mode or direction is not represented by shodo",
-        )),
+    let logical = |top, right, bottom, left| {
+        Ok::<_, IfcError>(logical_sides(
+            (cv.cssom_writing_mode, cv.direction),
+            [top, right, bottom, left],
+        ))
     };
     let sides = |top: (f32, f32), right: (f32, f32), bottom: (f32, f32), left: (f32, f32)| {
         Ok::<_, IfcError>((
@@ -1007,6 +951,190 @@ pub(crate) fn inline_edges(
             padding: padding_percent,
         },
     ))
+}
+
+/// Physical edge values (top, right, bottom, left) as logical sides in a
+/// writing mode and direction.
+fn logical_sides(
+    (mode, direction): (p::WritingMode, p::Direction),
+    [top, right, bottom, left]: [f32; 4],
+) -> Sides {
+    let writing_mode = match mode {
+        p::WritingMode::VerticalRl | p::WritingMode::SidewaysRl => WritingMode::VerticalRl,
+        p::WritingMode::VerticalLr => WritingMode::VerticalLr,
+        p::WritingMode::SidewaysLr => WritingMode::SidewaysLr,
+        _ => WritingMode::HorizontalTb,
+    };
+    match (writing_mode, direction) {
+        (WritingMode::HorizontalTb, p::Direction::Rtl) => Sides {
+            inline_start: right,
+            inline_end: left,
+            block_start: top,
+            block_end: bottom,
+        },
+        (WritingMode::VerticalRl, p::Direction::Ltr) => Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: right,
+            block_end: left,
+        },
+        (WritingMode::VerticalRl, p::Direction::Rtl) => Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: right,
+            block_end: left,
+        },
+        (WritingMode::VerticalLr, p::Direction::Ltr) => Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: left,
+            block_end: right,
+        },
+        (WritingMode::VerticalLr, p::Direction::Rtl) => Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: left,
+            block_end: right,
+        },
+        // Sideways-lr runs its lines from bottom to top.
+        (WritingMode::SidewaysLr, p::Direction::Ltr) => Sides {
+            inline_start: bottom,
+            inline_end: top,
+            block_start: left,
+            block_end: right,
+        },
+        (WritingMode::SidewaysLr, p::Direction::Rtl) => Sides {
+            inline_start: top,
+            inline_end: bottom,
+            block_start: left,
+            block_end: right,
+        },
+        // Horizontal-tb left to right.
+        _ => Sides {
+            inline_start: left,
+            inline_end: right,
+            block_start: top,
+            block_end: bottom,
+        },
+    }
+}
+
+/// The inline-box margins and padding that are comparison functions such as
+/// `max(3px, 5%)`, which no `px + percent` pair can hold. [`inline_edges`]
+/// counts them at a percentage basis of zero; [`Self::lengths`] is how much
+/// more they come to at the containing block's inline size.
+#[derive(Clone, Debug)]
+pub(crate) struct ComparisonEdges(std::sync::Arc<ComparisonSides>);
+
+#[derive(Debug)]
+struct ComparisonSides {
+    /// Top, right, bottom and left.
+    margins: [Option<EdgeMath>; 4],
+    paddings: [Option<EdgeMath>; 4],
+    mode: (p::WritingMode, p::Direction),
+    /// Whether the inline-start and inline-end sides are kept.
+    keep: (bool, bool),
+}
+
+impl ComparisonEdges {
+    /// The comparison edges of `cv`, without the inline-start or inline-end
+    /// sides that `keep` rejects; `None` when it has none.
+    pub(crate) fn of(cv: &ComputedValues, keep: (bool, bool)) -> Option<Self> {
+        let margin = |value: &LengthOrAuto| match value {
+            LengthOrAuto::Math(math) => Some(EdgeMath::Margin(math.clone())),
+            _ => None,
+        };
+        let padding = |value: &ComputedPadding| match value {
+            ComputedPadding::Math(_) => Some(EdgeMath::Padding(value.clone())),
+            ComputedPadding::Linear(_) => None,
+        };
+        let used_padding = cv.used_padding();
+        let sides = ComparisonSides {
+            margins: [
+                margin(&cv.margin.top),
+                margin(&cv.margin.right),
+                margin(&cv.margin.bottom),
+                margin(&cv.margin.left),
+            ],
+            paddings: [
+                padding(&used_padding.top),
+                padding(&used_padding.right),
+                padding(&used_padding.bottom),
+                padding(&used_padding.left),
+            ],
+            mode: (cv.cssom_writing_mode, cv.direction),
+            keep,
+        };
+        let any = sides
+            .margins
+            .iter()
+            .chain(&sides.paddings)
+            .any(Option::is_some);
+        any.then(|| Self(std::sync::Arc::new(sides)))
+    }
+
+    /// The logical sides of `values`, without the sides not kept.
+    fn logical(&self, values: [f32; 4]) -> Sides {
+        let mut sides = logical_sides(self.0.mode, values);
+        let kept = |kept: bool, value: f32| if kept { value } else { 0.0 };
+        sides.inline_start = kept(self.0.keep.0, sides.inline_start);
+        sides.inline_end = kept(self.0.keep.1, sides.inline_end);
+        sides
+    }
+
+    /// How much more than at a percentage basis of zero the edges come to at
+    /// `basis`.
+    pub(crate) fn lengths(&self, basis: f32) -> InlineEdgeLengths {
+        let delta = |sides: &[Option<EdgeMath>; 4]| {
+            self.logical(
+                sides
+                    .each_ref()
+                    .map(|side| side.as_ref().map_or(0.0, |m| m.delta(basis))),
+            )
+        };
+        InlineEdgeLengths {
+            margin: delta(&self.0.margins),
+            padding: delta(&self.0.paddings),
+        }
+    }
+
+    /// Whether a margin and whether a padding on an inline side is a
+    /// comparison, which may have a size at the containing block's width.
+    pub(crate) fn on_inline_sides(&self) -> (bool, bool) {
+        let along = |sides: &[Option<EdgeMath>; 4]| {
+            let sides = self.logical(
+                sides
+                    .each_ref()
+                    .map(|side| f32::from(u8::from(side.is_some()))),
+            );
+            sides.inline_start != 0.0 || sides.inline_end != 0.0
+        };
+        (along(&self.0.margins), along(&self.0.paddings))
+    }
+
+    /// The edges as shodo's resolver for the inline box.
+    pub(crate) fn resolver(&self) -> InlineEdgeResolver {
+        let edges = self.clone();
+        InlineEdgeResolver::new(move |basis| edges.lengths(basis))
+    }
+}
+
+/// A comparison-function edge of an inline box.
+#[derive(Debug)]
+enum EdgeMath {
+    Margin(std::sync::Arc<p::ComputedLengthMath>),
+    Padding(ComputedPadding),
+}
+
+impl EdgeMath {
+    /// How much more the edge comes to at `basis` than at a basis of zero.
+    fn delta(&self, basis: f32) -> f32 {
+        let value = |basis| match self {
+            Self::Margin(math) => math.resolve(basis),
+            Self::Padding(padding) => padding.resolve(basis),
+        };
+        value(basis) - value(0.0)
+    }
 }
 
 #[cfg(test)]

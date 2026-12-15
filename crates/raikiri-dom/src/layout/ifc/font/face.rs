@@ -39,6 +39,9 @@ fn descriptor(rule: &FontFaceRule) -> FontFaceDescriptor {
         weight: (low, high),
         style,
         unicode_ranges: rule.unicode_range.clone(),
+        ascent_override: rule.ascent_override,
+        descent_override: rule.descent_override,
+        line_gap_override: rule.line_gap_override,
         ..FontFaceDescriptor::default()
     }
 }

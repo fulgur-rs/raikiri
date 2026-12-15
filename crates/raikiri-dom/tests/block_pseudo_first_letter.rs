@@ -249,3 +249,30 @@ fn the_lines_of_a_block_pseudo_take_its_own_strut() {
         ),
     ]);
 }
+
+#[test]
+fn punctuation_before_a_letter_breaks_as_in_the_browser_line_breaker() {
+    // Chromium 157 breaks no line between "!" and "A" (its ASCII line-break
+    // table), so with "!A" the letter and "A" share the 40px first line; a
+    // space lets "A" wrap below it in the letter's style when the block is
+    // 20px wide.
+    let row = |content: &str, width: &str| {
+        format!(
+            r#"<style>{LETTER} #s::before{{content:"{content}";display:block;{width}}}</style><div id=s style="position:absolute">abc</div>"#
+        )
+    };
+    let rows = [
+        row("!A", "width:20px"),
+        row("! A", "width:20px"),
+        row("! A", ""),
+        row("x A", "width:20px"),
+    ];
+    let wants: [&[(&str, [f32; 4])]; 4] = [
+        &[("s", [0.0, 0.0, 30.0, 50.0])],
+        &[("s", [0.0, 0.0, 30.0, 90.0])],
+        &[("s", [0.0, 0.0, 60.0, 50.0])],
+        &[("s", [0.0, 0.0, 30.0, 60.0])],
+    ];
+    let rows: Vec<Row<'_>> = rows.iter().map(String::as_str).zip(wants).collect();
+    assert_rows(&rows);
+}

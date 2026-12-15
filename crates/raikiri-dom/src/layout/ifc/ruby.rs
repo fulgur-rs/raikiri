@@ -965,9 +965,10 @@ impl Content<'_, '_> {
         id: usize,
         edges: &InlineEdges,
         percents: &shodo::node::InlineEdgePercents,
+        comparison: Option<&style::ComparisonEdges>,
     ) {
         if let Some(first_line) = self.sink.first_letter.first_line.as_mut() {
-            first_line.note_margins(id, edges, percents);
+            first_line.note_margins(id, edges, percents, comparison);
         }
     }
 
@@ -1023,7 +1024,8 @@ impl Content<'_, '_> {
         edges: InlineEdges,
         percents: shodo::node::InlineEdgePercents,
     ) {
-        self.note_margins(id, &edges, &percents);
+        let comparison = style::ComparisonEdges::of(&self.cascade.computed[id], (true, true));
+        self.note_margins(id, &edges, &percents, comparison.as_ref());
         match first {
             Some(first) => {
                 builder.open_inline_with_first_line(NodeId(id as u64), inline, first, edges)
@@ -1031,6 +1033,9 @@ impl Content<'_, '_> {
             None => builder.open_inline(NodeId(id as u64), inline, edges),
         }
         .set_inline_edge_percents(percents);
+        if let Some(comparison) = &comparison {
+            builder.set_inline_edge_resolver(comparison.resolver());
+        }
     }
 
     /// Record the line data of the element `id`: its relative offset and
@@ -1600,6 +1605,7 @@ impl Content<'_, '_> {
         }
         let cv = &cascade.computed[inner];
         let flat = style::inline_edges(cv, inner, self.fonts).ok()? == Default::default()
+            && style::ComparisonEdges::of(cv, (true, true)).is_none()
             && style::InlineRelativeInsets::of_box(cv, doc.nodes[inner].box_properties()).is_none();
         if !flat {
             return None;

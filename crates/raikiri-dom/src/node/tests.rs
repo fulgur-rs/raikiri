@@ -160,9 +160,11 @@ mod ifc_geometry_tests {
         let pieces = doc.nodes[root].ifc_inline_boxes().expect("pieces");
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].node, inline);
+        // The 10px content area fills the column (centered on the central
+        // baseline), and the 3px paddings stick out on both sides of it.
         assert_eq!(
             (pieces[0].border_box.x, pieces[0].border_box.y),
-            (90.0, 0.0)
+            (87.0, 0.0)
         );
         assert_eq!(
             (pieces[0].border_box.width, pieces[0].border_box.height),

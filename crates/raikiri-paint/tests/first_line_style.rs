@@ -607,3 +607,16 @@ fn a_decoration_of_a_nested_first_line_takes_the_color_of_the_first_line_around_
     assert!(blue.iter().any(|&y| (27..32).contains(&y)), "{blue:?}");
     assert!(red.iter().all(|&y| y < 27), "{red:?}");
 }
+
+#[test]
+fn the_first_line_box_takes_in_a_comparison_margin_at_the_paragraph_width() {
+    // `max(1px, 25%)` is 10px in the 40px paragraph: the first-line box runs
+    // from the margin edge of the span at x = 0, so its background shows
+    // left of the glyph.
+    let rgba = raster(
+        r#"<p style="width:40px"><span style="margin-left:max(1px, 25%)">X</span></p>"#,
+        "p::first-line{background:blue}",
+    );
+    assert_eq!(pixel(&rgba, 5, 5), BLUE);
+    assert_eq!(pixel(&rgba, 15, 5), BLACK);
+}

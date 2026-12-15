@@ -15,7 +15,7 @@ use super::first_letter::{FirstLetter, LetterStyle};
 use super::first_line::FirstLineStyles;
 use super::generated_atomics::GeneratedAtomic;
 use super::generated_blocks::GeneratedBlock;
-use super::style;
+use super::style::{self, ComparisonEdges};
 use crate::Document;
 use crate::generated_content::{
     GeneratedPiece, generated_image_node_id, generated_node_id,
@@ -565,9 +565,10 @@ pub(super) fn push_generated(
     });
     // A `display: contents` pseudo-element has no box, so its margins,
     // borders and padding do not apply (CSS Display 3 §2.5).
-    let (edges, edge_percents) =
+    let (edges, edge_percents, comparison) =
         if inline_level && pseudo != PseudoElem::Marker && cv.display != DisplayValue::Contents {
-            style::inline_edges(cv, element, fonts)?
+            let (edges, percents) = style::inline_edges(cv, element, fonts)?;
+            (edges, percents, ComparisonEdges::of(cv, (true, true)))
         } else {
             Default::default()
         };
@@ -580,7 +581,10 @@ pub(super) fn push_generated(
         edge_percents.padding,
     ]
     .iter()
-    .any(|side| side.inline_start != 0.0 || side.inline_end != 0.0);
+    .any(|side| side.inline_start != 0.0 || side.inline_end != 0.0)
+        || comparison
+            .as_ref()
+            .is_some_and(|edges| edges.on_inline_sides() != (false, false));
     if empty && block.is_none() && !atomic && !has_edges {
         return Ok(());
     }
@@ -736,7 +740,7 @@ pub(super) fn push_generated(
     let open_inline = !images.ruby_part && (!empty || (!atomic && has_edges));
     if open_inline {
         if let Some(first_line) = first_letter.first_line.as_mut() {
-            first_line.note_margins(id.0 as usize, &edges, &edge_percents);
+            first_line.note_margins(id.0 as usize, &edges, &edge_percents, comparison.as_ref());
         }
         let first_line = if pseudo == PseudoElem::Marker {
             None
@@ -772,6 +776,9 @@ pub(super) fn push_generated(
             None => builder.open_inline(id, &inline_style, edges),
         }
         .set_inline_edge_percents(edge_percents);
+        if let Some(comparison) = &comparison {
+            builder.set_inline_edge_resolver(comparison.resolver());
+        }
     }
     if !inline_level && block.is_none() && pseudo == PseudoElem::After {
         builder.push_forced_break(id);
@@ -1856,6 +1863,7 @@ fn project_children_builder_as(
                     continue;
                 }
                 let (edges, edge_percents) = style::inline_edges(cv, id, fonts)?;
+                let comparison = ComparisonEdges::of(cv, (true, true));
                 let inline_style = styled(doc, cascade, cv, id, fonts)?;
                 push_relative_offset(
                     &mut offsets,
@@ -1895,7 +1903,7 @@ fn project_children_builder_as(
                         cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
                     );
                     if let Some(first_line) = first_letter.first_line.as_mut() {
-                        first_line.note_margins(id, &edges, &edge_percents);
+                        first_line.note_margins(id, &edges, &edge_percents, comparison.as_ref());
                     }
                     // On the first line the element's values come from the
                     // `::first-line` it sits in; its box geometry does not.
@@ -1919,6 +1927,9 @@ fn project_children_builder_as(
                         None => builder.open_inline(NodeId(id as u64), &inline_style, edges),
                     }
                     .set_inline_edge_percents(edge_percents);
+                    if let Some(comparison) = &comparison {
+                        builder.set_inline_edge_resolver(comparison.resolver());
+                    }
                     push_generated(
                         &mut builder,
                         doc,

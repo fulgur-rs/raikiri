@@ -3949,18 +3949,16 @@ fn a_wrapping_vertical_inline_keeps_its_start_border_on_its_first_piece_only() {
     lay_out(&mut doc, &cascade);
     let scene = painted(&doc, &cascade);
     // The span wraps after "aaaa ": line 1 piece y 4..49 in the right column
-    // (x 13..23), line 2 piece y 0..45 in the left one (x 3..13).
+    // (x 10..20), line 2 piece y 0..45 in the left one (x 0..10). The content
+    // area is centered on the central baseline, so each fills its column.
     assert_eq!(
         fills_with(&scene, &solid(255, 0, 0)),
-        [[px(13), px(4), px(23), px(49)], [px(3), 0, px(13), px(45)]]
+        [[px(10), px(4), px(20), px(49)], [0, 0, px(10), px(45)]]
     );
     // Line 1 keeps the top border, line 2 the bottom one.
     assert_eq!(
         fills_with(&scene, &solid(0, 0, 255)),
-        [
-            [px(13), px(4), px(23), px(6)],
-            [px(3), px(43), px(13), px(45)]
-        ]
+        [[px(10), px(4), px(20), px(6)], [0, px(43), px(10), px(45)]]
     );
 }
 
@@ -3977,16 +3975,16 @@ fn a_wrapping_vertical_inline_slices_its_shadow_from_the_joined_box() {
         });
     lay_out(&mut doc, &cascade);
     let scene = painted(&doc, &cascade);
-    // Line 1's piece is y 0..40 in the right column (x 13..23), line 2's
-    // y 0..40 in the left one (x 3..13). Each draws the shadow of the 80px
+    // Line 1's piece is y 0..40 in the right column (x 10..20), line 2's
+    // y 0..40 in the left one (x 0..10). Each draws the shadow of the 80px
     // joined box, offset by 2px, from its own place in that box: line 1 at
     // its top, line 2 at its bottom.
     let green = solid(0, 255, 0);
     assert_eq!(
         box_shadows(&scene),
         [
-            ([px(15), px(2), px(25), px(82)], green.clone()),
-            ([px(5), px(-38), px(15), px(42)], green),
+            ([px(12), px(2), px(22), px(82)], green.clone()),
+            ([px(2), px(-38), px(12), px(42)], green),
         ]
     );
 }

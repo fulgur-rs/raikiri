@@ -181,6 +181,9 @@ fn registry_origin_precedence() {
         stretch: FontFaceStretch(SmolStr::new("normal")),
         unicode_range: Vec::new(),
         display: FontFaceDisplay::Auto,
+        ascent_override: None,
+        descent_override: None,
+        line_gap_override: None,
     };
     let mut ua = author.clone();
     ua.src = vec![FontFaceSource::Url {
@@ -222,11 +225,32 @@ fn registry_drops_invalid_on_insert() {
 #[test]
 fn unknown_descriptors_are_dropped() {
     let rule = parse_one(
-        "@font-face { font-family: F; src: url(a.ttf); size-adjust: 90%; ascent-override: 80%; }",
+        "@font-face { font-family: F; src: url(a.ttf); size-adjust: 90%; font-feature-settings: 'liga' 0; }",
     )
     .expect("unknown descriptors must not kill the rule");
     assert_eq!(rule.family.as_str(), "F");
     assert_eq!(rule.src.len(), 1);
+}
+
+#[test]
+fn metric_overrides_parse_as_fractions_of_the_font_size() {
+    let rule = parse_one(
+        "@font-face { font-family: F; src: url(a.ttf); ascent-override: 80%; \
+         descent-override: 0%; line-gap-override: 25%; line-gap-override: normal; }",
+    )
+    .expect("rule must parse");
+    assert_eq!(rule.ascent_override, Some(0.8));
+    assert_eq!(rule.descent_override, Some(0.0));
+    assert_eq!(rule.line_gap_override, None);
+    // A negative percentage, a length or a keyword other than `normal` is
+    // invalid and leaves the earlier declaration in place.
+    for invalid in ["-10%", "10px", "auto"] {
+        let rule = parse_one(&format!(
+            "@font-face {{ font-family: F; src: url(a.ttf); ascent-override: 50%; ascent-override: {invalid}; }}"
+        ))
+        .expect("rule must parse");
+        assert_eq!(rule.ascent_override, Some(0.5), "{invalid}");
+    }
 }
 
 #[test]

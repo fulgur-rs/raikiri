@@ -5684,3 +5684,8 @@ css/css-multicol/column-wrap-no-constraints-002.html
 # Pass with Shodo 0.0.47: the min-content and max-content widths of box-decoration-break: clone inline boxes, including spans that end with a space, match the reference (CSS Fragmentation 3 section 5.4). KEEP in two audit-vacuous-passes runs.
 css/css-sizing/clone-intrinsic-size.html
 css/css-sizing/clone-nowrap-intrinsic-size.html
+
+# --- Shodo 0.0.48: @font-face metric overrides and the browser ASCII line-break table (WPT pin 97ea26e2, EXACT, Linux, 2026-12-15) ---
+# Pass once @font-face ascent-override and descent-override set the face's metrics (CSS Fonts 4 section 4.11), and once word-break: keep-all keeps the break after a hyphen-minus between letters, as Chromium's ASCII line-break table does.
+css/css-fonts/font-face-unicode-range-nbsp.html
+css/css-text/word-break/word-break-keep-all-u002d.html

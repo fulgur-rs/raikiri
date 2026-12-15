@@ -518,14 +518,17 @@ impl FirstLetter {
                 box_id = generated_node_id(origin, PseudoElem::FirstLetter);
                 let inline = styled(doc, cascade, &cv, context_node, fonts)?;
                 let (mut edges, mut edge_percents) = style::inline_edges(&cv, context_node, fonts)?;
-                if self.started && !continuing_box {
+                let keeps_start = !self.started || continuing_box;
+                let keeps_end = !self.continues_in_other_container(doc, source_owner);
+                let comparison = style::ComparisonEdges::of(&cv, (keeps_start, keeps_end));
+                if !keeps_start {
                     edges.margin.inline_start = 0.0;
                     edges.border.inline_start = 0.0;
                     edges.padding.inline_start = 0.0;
                     edge_percents.margin.inline_start = 0.0;
                     edge_percents.padding.inline_start = 0.0;
                 }
-                if self.continues_in_other_container(doc, source_owner) {
+                if !keeps_end {
                     edges.margin.inline_end = 0.0;
                     edges.border.inline_end = 0.0;
                     edges.padding.inline_end = 0.0;
@@ -580,8 +583,16 @@ impl FirstLetter {
                         edges,
                     );
                     builder.set_inline_edge_percents(edge_percents);
+                    if let Some(comparison) = &comparison {
+                        builder.set_inline_edge_resolver(comparison.resolver());
+                    }
                     if let Some(first_line) = self.first_line.as_mut() {
-                        first_line.note_margins(box_id, &edges, &edge_percents);
+                        first_line.note_margins(
+                            box_id,
+                            &edges,
+                            &edge_percents,
+                            comparison.as_ref(),
+                        );
                     }
                     self.open_boxes += 1;
                 }
