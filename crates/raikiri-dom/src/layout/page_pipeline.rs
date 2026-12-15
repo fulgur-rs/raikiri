@@ -1936,6 +1936,7 @@ fn layout_single_page_with_table_projection(
         emit_layout_warn(&mut observer, event);
     }
     document.layout_cascade_generation = Some(cascade.generation());
+    document.layout_paged = paged;
 
     Ok(())
 }
@@ -5300,6 +5301,7 @@ pub fn layout_pages_with_options(
     page_box: PageBox,
     options: PageLayoutOptions<'_>,
 ) -> Result<Vec<PageSlice>, LayoutError> {
+    document.layout_paged = true;
     let default_control;
     let control = match options.control {
         Some(control) => control,

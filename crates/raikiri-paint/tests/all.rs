@@ -52,6 +52,7 @@ mod page_lines;
 mod paint_order;
 mod raster_image_placement;
 mod raster_marker_placement;
+mod restyle_keeps_layout;
 mod rounded_border_bands;
 mod rounded_dashed_border;
 mod row_group_borders;

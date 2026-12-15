@@ -356,6 +356,9 @@ pub struct Document {
     /// Cascade generation used by the most recent successful layout. Resolved
     /// order projections and Grid row placements are valid only for this run.
     pub(crate) layout_cascade_generation: Option<u64>,
+    /// Whether the most recent layout was paginated, whose pages keep paint
+    /// state derived from the cascade.
+    pub(crate) layout_paged: bool,
     /// Width and height of the page area of the most recent layout: the
     /// containing block of fixed boxes, and the initial containing block
     /// orthogonal flows size against; `None` before any layout.
@@ -652,6 +655,7 @@ impl Document {
             ifc: None,
             normal_line_height: None,
             layout_cascade_generation: None,
+            layout_paged: false,
             fixed_page_area: None,
             fixed_static_page_origins: HashMap::new(),
             sticky_offsets: HashMap::new(),
@@ -2152,6 +2156,7 @@ impl Document {
             ifc,
             normal_line_height,
             layout_cascade_generation: _,
+            layout_paged: _,
             fixed_page_area: _,
             fixed_static_page_origins: _,
             sticky_offsets: _,
