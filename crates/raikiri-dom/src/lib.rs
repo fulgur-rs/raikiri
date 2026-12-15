@@ -60,6 +60,7 @@ mod margin_boxes;
 mod node;
 mod normal_line_height;
 mod page_projection;
+mod restyle;
 mod running;
 // cov:ignore: public re-exports have no runtime behavior to measure.
 pub use running::{

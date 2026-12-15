@@ -75,6 +75,11 @@ pub(crate) struct PageProjection {
 }
 
 impl PageProjection {
+    /// Whether pagination has placed any page.
+    pub(crate) fn has_pages(&self) -> bool {
+        !self.pages.is_empty()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.scene_geometry.take();
         self.continuation_lines = None;
