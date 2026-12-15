@@ -797,10 +797,16 @@ fn sliceable_flex_container(
             if boxes > MAX_SLICED_FLEX_BOXES || !is_movable_line_unit(tree, id) {
                 return None;
             }
+            // Once laid out, what it holds must lie inside it, so that the
+            // pieces that hold it show it.
             if let Some((top, bottom)) = bounds {
                 let start = tree.layout_origin_of(id)?.y;
-                let past = start + tree.nodes[id].layout.size.height > bottom + EPSILON;
-                if start < top - EPSILON || past && (!past_end || positioned) {
+                let height = tree.nodes[id].layout.size.height;
+                let past = start + height > bottom + EPSILON;
+                if start < top - EPSILON
+                    || past && (!past_end || positioned)
+                    || !LineCuts::of(tree, id).within(height)
+                {
                     return None;
                 }
             }
@@ -996,6 +1002,14 @@ impl LineCuts {
         cuts
     }
 
+    /// Whether its lines and boxes lie inside a border box `height` tall,
+    /// so that the pieces of the container that hold it show them.
+    pub(super) fn within(&self, height: f32) -> bool {
+        self.spans
+            .iter()
+            .all(|&(start, end)| start >= -EPSILON && end <= height + EPSILON)
+    }
+
     /// Whether a column end `at` below the top of the border box may cut it.
     pub(super) fn allows(&self, at: f32) -> bool {
         !self.paragraphs.is_empty()
@@ -1047,28 +1061,51 @@ fn is_movable_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
     if !movable {
         return false;
     }
-    let mut pending = vec![id];
+    let unit = id;
+    // Each box with whether it stands on the lines of a box above it.
+    let mut pending = vec![(id, false)];
     let mut seen = 0usize;
-    while let Some(id) = pending.pop() {
+    while let Some((id, on_lines)) = pending.pop() {
         seen += 1;
         let node = layout_node(tree, id);
+        // A cell that spans rows reaches past the row that holds it.
+        let spans_rows = node.display() == DisplayValue::TableCell
+            && tree
+                .element_attribute(id, "rowspan")
+                .is_some_and(|span| span.trim() != "1");
+        // Boxes that keep what they hold whole, or lay it out in another
+        // direction, or move it apart from the flow, put lines where the
+        // cuts would not find them.
         if seen > super::MAX_WHOLE_BOX_DESCENDANTS
             || sets_break_in_columns(node.break_before)
             || sets_break_in_columns(node.break_after)
             || node.break_inside != BreakInside::Auto
-            || is_absolute_box(node)
+            || id != unit && node.layout_position() != Position::Static
             || node.column_span_all
             || node.multicol.is_some()
             || node.paints_whole_box_effects
+            || node.size_containment.height
+            || !is_horizontal(node)
+            || spans_rows
+            // An atomic inline may reach past its line, as one on a line of
+            // no height does, and Chromium grows the box that holds it where
+            // a column end cuts it, which the other strategies model.
+            || on_lines && node.display() != DisplayValue::Inline
+            || style_of(tree, id).overflow()
+                != (Point {
+                    x: TaffyOverflow::Visible,
+                    y: TaffyOverflow::Visible,
+                })
         {
             return false;
         }
-        pending.extend(flow_children(tree, id).into_iter().filter(|&held| {
-            let held = layout_node(tree, held);
-            held.is_in_document()
-                && !held.is_display_none()
-                && matches!(held.data, NodeData::Element(_))
-        }));
+        let lines = on_lines || node.ifc.is_some();
+        pending.extend(
+            flow_children(tree, id)
+                .into_iter()
+                .filter(|&held| is_rendered_element(tree, held))
+                .map(|held| (held, lines)),
+        );
     }
     true
 }

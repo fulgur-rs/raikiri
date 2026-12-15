@@ -347,6 +347,50 @@ fn grows_with_content(style: &LayoutStyleView<'_>) -> Option<bool> {
     }
 }
 
+/// Whether the boxes that move inside `id`, a table, a row group or a grid
+/// container, are only table rows or grid items that hold lines (see
+/// [`is_line_unit`]): a box of it that is not one holds nothing that moves,
+/// unless it is a row group of a table, and none avoids a break. With
+/// `outermost`, `id` is the container the stream slices, which must hold
+/// such a box; a table or grid inside another box is not modelled, nor is a
+/// row group outside a table.
+fn moves_only_line_units(
+    tree: &LayoutSession<'_>,
+    id: usize,
+    outermost: bool,
+    starts: bool,
+) -> bool {
+    let display = layout_node(tree, id).display();
+    let group = |child: usize| {
+        matches!(
+            layout_node(tree, child).display(),
+            DisplayValue::TableRowGroup
+                | DisplayValue::TableHeaderGroup
+                | DisplayValue::TableFooterGroup
+        )
+    };
+    let holds_unit = |id: usize| {
+        in_flow_elements(tree, id).into_iter().any(|child| {
+            is_line_unit(tree, child)
+                || group(child)
+                    && in_flow_elements(tree, child)
+                        .into_iter()
+                        .any(|row| is_line_unit(tree, row))
+        })
+    };
+    (outermost || display != DisplayValue::Grid && !matches!(display, DisplayValue::Table))
+        && (!outermost || holds_unit(id))
+        && in_flow_elements(tree, id).into_iter().all(|child| {
+            let node = layout_node(tree, child);
+            !avoids_break(node.break_before)
+                && !avoids_break(node.break_after)
+                && (is_line_unit(tree, child)
+                    || !is_kept_whole(tree, child)
+                        && (display == DisplayValue::Table && group(child)
+                            || !holds_moves(tree, child, starts)))
+        })
+}
+
 /// The items of a grid container, in order of their positions, grouped by
 /// the row they sit in, `Err` when an item spans rows: the margin box of
 /// each item of a row starts where the row starts, and the rows do not
@@ -488,10 +532,18 @@ impl Shape {
                 DisplayValue::Table
                 | DisplayValue::TableRowGroup
                 | DisplayValue::TableHeaderGroup
-                | DisplayValue::TableFooterGroup => Kind::Flow,
+                | DisplayValue::TableFooterGroup
+                    if moves_only_line_units(tree, id, parent.is_none(), self.starts) =>
+                {
+                    Kind::Flow
+                }
                 // A grid container whose items each sit in one row, which a
                 // break moves like a flex line (see `grid_rows`).
-                DisplayValue::Grid => Kind::Row,
+                DisplayValue::Grid
+                    if parent.is_none() && moves_only_line_units(tree, id, true, self.starts) =>
+                {
+                    Kind::Row
+                }
                 DisplayValue::Flex if !style.flex_direction_is_row() => {
                     // A percentage gap resolves against a block size that
                     // the style fixes, not against one its content grows.
@@ -1060,8 +1112,13 @@ impl State<'_, '_> {
     /// tall as its content box whatever its items hold (CSS Flexbox 1, 9.4):
     /// nothing grows, and what moves overflows the items that stretch.
     fn relayout_line(&mut self, parent: usize, item: usize, old_end: f32) {
+        // The rows of a grid are its lines, which a grid with a block size of
+        // its own does not stretch to its content box.
         let node = &self.shape.nodes[parent];
-        if !node.grows && !style_of(self.tree, node.id).flex_wraps() {
+        if !node.grows
+            && !style_of(self.tree, node.id).flex_wraps()
+            && layout_node(self.tree, node.id).display() != DisplayValue::Grid
+        {
             return;
         }
         let line = self.line_of(parent, item);

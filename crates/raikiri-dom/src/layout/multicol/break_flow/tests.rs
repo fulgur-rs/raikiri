@@ -1752,12 +1752,9 @@ fn grid_rows_split_only_for_grids_this_strategy_can_settle() {
         ("row-gap:0%", "", true),
         ("row-gap:10%", "", false),
         ("row-gap:calc(10% + 1px)", "", false),
-        // The stream of boxes without lines takes a grid whose items hold
-        // lines, boxes, or boxes that avoid breaks, and moves the item that
-        // avoids breaks to the next column, as Chromium does.
-        ("", "x", true),
-        ("", "<div></div>", true),
-        ("", "<div style=\"break-inside:avoid\"></div>", true),
+        ("", "x", false),
+        ("", "<div></div>", false),
+        ("", "<div style=\"break-inside:avoid\"></div>", false),
     ] {
         let doc = laid_out(&format!(
             r#"<div style="columns:2;column-fill:auto;gap:0;width:100px;height:100px"><div id="grid" style="display:grid;{grid}"><div style="height:60px">{item}</div><div style="height:50px;break-inside:avoid"></div></div></div>"#
