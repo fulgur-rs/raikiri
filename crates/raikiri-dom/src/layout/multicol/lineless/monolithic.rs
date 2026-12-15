@@ -23,7 +23,7 @@
 //! breaks, unless the column end falls between its lines where Chromium
 //! breaks it (see [`LineCuts`]). A table stacks its captions and row groups
 //! as a block flow does, and a grid its rows as a row flex container stacks
-//! its lines.
+//! its lines. A size-contained caption moves like a monolithic box.
 
 use super::*;
 use raikiri_layout_style::values::{AlignItemsKeyword, BoxSizing};
@@ -143,7 +143,8 @@ fn leading_insets(tree: &LayoutSession<'_>, id: usize) -> f32 {
 }
 
 /// Whether `id`, a box inside a flex container the stream slices, is a
-/// monolithic box that the stream moves whole: a block with size containment
+/// monolithic box that the stream moves whole: a block, or a table caption,
+/// with size containment
 /// in the block axis and nothing rendered inside it, in flow, with block
 /// margins of a length, no forced break of its own, and nothing painted past
 /// its box or repeated at a break, which the pieces of the container would
@@ -152,7 +153,10 @@ pub(super) fn is_monolithic_leaf(tree: &LayoutSession<'_>, id: usize) -> bool {
     let node = layout_node(tree, id);
     let style = style_of(tree, id);
     node.size_containment.height
-        && matches!(node.display(), DisplayValue::Block | DisplayValue::FlowRoot)
+        && matches!(
+            node.display(),
+            DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::TableCaption
+        )
         && is_horizontal(node)
         && node.layout_position() == Position::Static
         && !style.float().is_floated()
@@ -191,7 +195,7 @@ pub(super) fn supports(tree: &LayoutSession<'_>, container: usize) -> bool {
     {
         return true;
     }
-    let room = column_owner(tree, container).and_then(|owner| {
+    let room = wrapped_column_owner(tree, container).and_then(|owner| {
         let style = style_of(tree, owner);
         let Some(height) = style_dimension_length(style.size().height) else {
             return (style.size().height.is_auto() && balances_without_limit(tree, owner))
@@ -369,9 +373,17 @@ fn moves_only_line_units(
                 | DisplayValue::TableFooterGroup
         )
     };
+    // A caption of a table that a column end never cuts moves as a
+    // monolithic box of a block flow does.
+    let monolithic_caption = |child: usize| {
+        display == DisplayValue::Table
+            && layout_node(tree, child).display() == DisplayValue::TableCaption
+            && is_monolithic_leaf(tree, child)
+    };
     let holds_unit = |id: usize| {
         in_flow_elements(tree, id).into_iter().any(|child| {
             is_line_unit(tree, child)
+                || monolithic_caption(child)
                 || group(child)
                     && in_flow_elements(tree, child)
                         .into_iter()
@@ -385,6 +397,7 @@ fn moves_only_line_units(
             !avoids_break(node.break_before)
                 && !avoids_break(node.break_after)
                 && (is_line_unit(tree, child)
+                    || monolithic_caption(child)
                     || !is_kept_whole(tree, child)
                         && (display == DisplayValue::Table && group(child)
                             || !holds_moves(tree, child, starts)))
@@ -666,7 +679,8 @@ impl Shape {
     /// Where the monolithic boxes move when the border box of the container
     /// starts `start` below the top of a column, in columns `column_height`
     /// tall, and how the boxes around them grow. `height` is the block size
-    /// of the container, whose own node does not have it yet.
+    /// of the container, whose own node does not have it yet. `after_break`
+    /// says an unforced break before the container moved it to that column.
     ///
     /// The break that moves the highest box is taken first: a box that
     /// starts a flex line moves the line before the boxes inside its items
@@ -677,6 +691,7 @@ impl Shape {
         start: f32,
         column_height: f32,
         height: f32,
+        after_break: bool,
     ) -> Outcome {
         let mut state = State {
             shape: self,
@@ -802,7 +817,30 @@ impl Shape {
                 // where the space after it spans more than a column.
                 let column = column_of(end - 2.0 * EPSILON) + 1.0;
                 let boundary = column * column_height;
-                if boundary <= start + EPSILON || boundary > top + EPSILON {
+                // Chromium leaves the fragments of a table, and of the boxes
+                // around it, ending where a break between its boxes falls,
+                // rather than filling the column. A break that only boxes
+                // with no block size at the top of the table come before
+                // leaves pieces of nothing there, so the table moves to the
+                // next column instead, where the space after the break,
+                // the block-start margin of the box after it included, is
+                // truncated (CSS Fragmentation 3, 5.2).
+                if !truncated[next] && self.leads_table(&state, next) {
+                    let column = column_of(start);
+                    if start - column * column_height > EPSILON {
+                        if (column + 1.0) * column_height < border - EPSILON {
+                            return Outcome::MovesContainer { starts: false };
+                        }
+                    } else if after_break && border - start > EPSILON {
+                        consider(Target::Flow(next), start - border, start, f32::INFINITY);
+                    }
+                    continue;
+                }
+                // In a block flow, the block-start margin of the box after the
+                // break is truncated too (CSS Fragmentation 3, 5.2), so a
+                // column end inside it breaks there as well.
+                let limit = if gap.is_some() { top } else { border };
+                if boundary <= start + EPSILON || boundary > limit + EPSILON {
                     continue;
                 }
                 let earlier = if self.avoids_break_between(tree, prev, next) {
@@ -820,12 +858,25 @@ impl Shape {
                     // Columns as much taller would keep the break where it is.
                     let above = start + state.region_top(target);
                     consider(target, boundary - above, above, boundary - above);
-                } else if let Some(gap) = gap.filter(|_| !starts_column && !truncated[next]) {
-                    // Only the gap and the margin are truncated, not the
-                    // free space the container distributes.
-                    let truncated = (top - boundary).min(gap + state.layout(prev).margin.bottom);
-                    if truncated > EPSILON {
-                        consider(Target::Flow(next), -truncated, end, f32::INFINITY);
+                } else if !truncated[next] {
+                    match gap {
+                        // Only the gap and the margin are truncated, not the
+                        // free space the container distributes.
+                        Some(gap) if !starts_column => {
+                            let truncated =
+                                (top - boundary).min(gap + state.layout(prev).margin.bottom);
+                            if truncated > EPSILON {
+                                consider(Target::Flow(next), -truncated, end, f32::INFINITY);
+                            }
+                        }
+                        Some(_) => {}
+                        // A block flow truncates all of the space, so the
+                        // border box of the box after the break starts the
+                        // next column.
+                        None if border - boundary > EPSILON => {
+                            consider(Target::Flow(next), boundary - border, end, f32::INFINITY);
+                        }
+                        None => {}
                     }
                 }
             }
@@ -966,6 +1017,19 @@ impl Shape {
                     .map(move |pair| (gap, pair[0], pair[1]))
             })
             .collect()
+    }
+
+    /// Whether `index` is a box of the table the shape is of, and the boxes
+    /// before it there have no block size and sit at the top of the table.
+    fn leads_table(&self, state: &State<'_, '_>, index: usize) -> bool {
+        let root = &self.nodes[0];
+        self.nodes[index].parent == Some(0)
+            && layout_node(state.tree, root.id).display() == DisplayValue::Table
+            && root
+                .children
+                .iter()
+                .take_while(|&&child| child != index)
+                .all(|&child| state.height(child) <= EPSILON && state.top(child) <= EPSILON)
     }
 
     /// Whether a break between `prev` and `next`, adjacent boxes of a flow,

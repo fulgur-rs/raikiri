@@ -2717,14 +2717,16 @@ fn only_a_table_whose_breaks_match_a_whole_layout_is_sliced() {
         "display:table-cell;position:relative",
         absolute
     ));
-    // A box of a size of its own in a cell may hold boxes that reach past
-    // the table, which is not laid out yet when the strategy is chosen.
+    // A box of a size of its own in a cell may hold boxes that overflow
+    // it: the pieces of the table show them in the columns they reach, as
+    // Chromium does. Whether they reach past the table is checked once the
+    // table is laid out.
     let top = "display:table-cell;vertical-align:top";
     for (held, sliced) in [
-        ("display:block;height:30px|display:block;height:60px", false),
+        ("display:block;height:30px|display:block;height:60px", true),
         (
             "display:block;max-height:30px|display:block;height:60px",
-            false,
+            true,
         ),
         ("display:block;height:30px", true),
         ("display:block|display:block;height:60px", true),
