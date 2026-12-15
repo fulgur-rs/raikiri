@@ -1498,9 +1498,8 @@ fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
                 }
                 pending.extend(tree.children_through_contents(id));
             }
-            NodeData::Text(text) if !text.text_content.chars().all(is_collapsible_whitespace) => {
-                return false;
-            }
+            // Text that renders gives the box that holds it lines, which
+            // `plain` leaves out.
             _ => {}
         }
     }
