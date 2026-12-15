@@ -24,6 +24,7 @@ cargo bench -p raikiri-bench --bench streaming_document -- first_page_document
 | `table_memory` | One three-column table; row counts from `RAIKIRI_TABLE_ROWS` | Peak live heap and retained heap of parsing and of batch layout, the sizes of the parsed tree and cascade, streaming peak, and elapsed time; `RAIKIRI_TABLE_TIMING=1` reports times only, without counting (the counting allocator stays installed and idle) | Input generation and cache warm-up |
 | `frame_seek` | One 1920×1080 frame of an animated composition: eight cards with a large `box-shadow`, inline `transform`/`opacity` | `parse_cascade_frame`, `layout_frame`, `paint_frame`; single-threaded raster with blurred shadows from cached images (`raster_frame`) and analytic shadows (`raster_frame_analytic_shadows`) | Each stage's input, prepared once and eagerly (layout takes a fresh DOM per iteration; the raster painter is reused across frames); both raster paths are checked to draw the same pixels |
 | `pseudo_output_sharing` | Repeated pseudo-element styles | Pseudo output sharing costs | See target module documentation |
+| `document_corpus` | Synthetic report, invoice, Japanese book, card catalog (paged) and documentation page (screen) at two sizes each, with WPT fonts | `corpus_cascade`: parse and cascade; `corpus_layout`: paged layout; `corpus_page_output`: fragments, text runs, paint order and margin boxes of every page; `corpus_screen_layout`: fresh single-page layout; `corpus_screen_paint`: paint command recording | Document generation, font decoding, and the probe layout |
 
 The five stage/page targets add 48 Criterion cases. Fixture generation and
 validation are lazy (except in `frame_seek`, which prepares its one frame up
@@ -59,6 +60,35 @@ before the final input chunk. A callback that occurs only in `finish()`
 fails validation. The last section uses an explicit class rather than
 `:last-child`, which would hold all streaming pages until EOF. The smaller
 throughput inputs still measure complete streams finalized after EOF.
+
+## Document corpus
+
+The other targets isolate one formatting context with Ahem and ASCII text.
+`document_corpus` instead measures documents that mix features the way real
+ones do, so that shaping, CJK line breaking, nested formatting contexts and
+generated page content are measured together. Its generator
+(`benches/common/corpus.rs`) imitates five uses:
+
+| Archetype | Size unit | What it mixes |
+| --- | --- | --- |
+| `report` | sections | A4 pages, running headers from `string-set`, page counters, mixed Japanese and Latin paragraphs, a 12-row table, an inline SVG chart, a callout and a list per section |
+| `invoice` | line items | A flex header and address blocks, one table with a repeating header and a totals footer |
+| `ja_book` | paragraphs | Indented, justified Japanese text with ruby, a forced break per 20-paragraph chapter |
+| `cards` | cards | A three-column grid of cards with an inline-flex avatar, inline-block tags, rounded corners and shadows |
+| `docs` | sections | One 1280px-wide page: a sticky top bar, a sidebar grid, prose, code blocks, quotes and callouts |
+
+Documents are deterministic functions of archetype and size. They use only
+Lato, M+ 1p and Hasubi Mono, read from `target/wpt/fonts`; run
+`scripts/wpt/fetch.sh` first if the link is missing. Installed fonts are
+never consulted. Before timing, each case checks its output: paged documents
+must reach a minimum page count, every page must carry text, and no glyph may
+be `.notdef`, which would mean a lost font (every character in the corpus is
+covered by its font). Vertical writing is not part of the corpus yet: paged
+output does not report text runs for vertical paragraphs.
+
+```sh
+cargo bench -p raikiri-bench --bench document_corpus -- corpus_layout/cards
+```
 
 ## Validation and comparisons
 

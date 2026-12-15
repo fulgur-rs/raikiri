@@ -2637,6 +2637,7 @@ dependencies = [
  "raikiri-traits",
  "triomphe",
  "vello_cpu",
+ "wuff",
 ]
 
 [[package]]
