@@ -443,9 +443,9 @@ pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -
             || style_dimension_length(style.max_size().height.into()).is_some()
             || style.aspect_ratio().is_some()
     };
+    let screen = tree.fragmentation_media() == raikiri_style::MediaType::Screen;
     (scrolls(overflow.x) || scrolls(overflow.y))
-        && (tree.fragmentation_media() == raikiri_style::MediaType::Screen
-            || bounded() && !is_sliced_clipping_box(tree, child))
+        && (screen || bounded())
         && block_margins(&style).is_some()
         && (style.inset() == Edges::splat(LengthPercentageAuto::auto())
             || node.layout_position() == Position::Sticky)
@@ -468,6 +468,7 @@ pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -
         && node.multicol.is_none()
         && !is_right_aligned_in_parent(tree, child)
         && holds_no_fragmenting_box(tree, child)
+        && (screen || !is_sliced_clipping_box(tree, child))
 }
 
 /// Whether `child` is a column container of plain blocks that the stream
@@ -766,8 +767,10 @@ fn sliceable_flex_container(
     {
         return None;
     }
+    // A box that clips what it holds is placed at the block size layout
+    // gives it, as a scroll container placed whole is.
     if is_sliced_clipping_box(tree, child) {
-        return Some(has_block_size(&style));
+        return Some(true);
     }
     // Boxes that start above the block start of the container would be cut
     // off by the clip of its first piece. Boxes in flow that reach past its
@@ -1434,8 +1437,8 @@ fn is_sliced_clipping_box(tree: &LayoutSession<'_>, id: usize) -> bool {
 /// [`is_sliced_clipping_box`]), is one whose pieces, cut from the whole box
 /// wherever a column ends, show what it holds as the columns would: it is a
 /// plain box in the flow, and what it holds are blocks with no lines, no
-/// boxes that a break would move or keep whole, and nothing positioned that
-/// could reach out of it. What it holds past its block end stays inside its
+/// boxes that a break would move or keep whole, none that clips what it
+/// holds, and nothing positioned that could reach out of it. What it holds past its block end stays inside its
 /// clip, so it may reach past its pieces.
 fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
     let node = layout_node(tree, child);
@@ -1468,7 +1471,7 @@ fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
     {
         return false;
     }
-    let mut pending = flow_children(tree, child);
+    let mut pending = tree.children_through_contents(child);
     let mut seen = 0usize;
     while let Some(id) = pending.pop() {
         let held = layout_node(tree, id);
@@ -1478,17 +1481,27 @@ fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
         match &held.data {
             NodeData::Element(_) => {
                 seen += 1;
+                // A box that keeps what it holds inside it, or that a break
+                // moves whole, would be cut with the rest instead.
                 if seen > MAX_SLICED_FLEX_BOXES
                     || !matches!(held.display(), DisplayValue::Block | DisplayValue::FlowRoot)
                     || held.layout_position() != Position::Static
+                    || style_of(tree, id).overflow()
+                        != (Point {
+                            x: TaffyOverflow::Visible,
+                            y: TaffyOverflow::Visible,
+                        })
+                    || monolithic::is_monolithic_leaf(tree, id)
                     || !plain(id)
                 {
                     return false;
                 }
-                pending.extend(flow_children(tree, id));
+                pending.extend(tree.children_through_contents(id));
             }
-            NodeData::Text(text) if text.text_content.chars().all(is_collapsible_whitespace) => {}
-            _ => return false,
+            NodeData::Text(text) if !text.text_content.chars().all(is_collapsible_whitespace) => {
+                return false;
+            }
+            _ => {}
         }
     }
     true

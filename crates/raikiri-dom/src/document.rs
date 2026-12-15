@@ -3248,11 +3248,13 @@ impl Document {
     /// Set the output whose fragmentation layout follows where Chromium
     /// fragments differently when it prints a document and when it shows it
     /// on screen. [`MediaType::Print`](raikiri_style::MediaType::Print), the
-    /// default, breaks a scroll container at a column end as printed
-    /// columns do; [`MediaType::Screen`](raikiri_style::MediaType::Screen)
-    /// places it whole in one column, as screen columns do. Page breaks are
-    /// printed ones either way. This setting is apart from the media that
-    /// the cascade matches media queries against.
+    /// default, cuts a scroll container that holds only blocks at a column
+    /// end, as printed columns do, and places one that holds lines or other
+    /// content whole; [`MediaType::Screen`](raikiri_style::MediaType::Screen)
+    /// places every scroll container whole in one column, as screen columns
+    /// do. Page breaks are printed ones either way. This setting is apart
+    /// from the media that the cascade matches media queries against. The
+    /// HTML layout entry point sets it from its layout configuration.
     pub fn set_fragmentation_media(&mut self, media: raikiri_style::MediaType) {
         if self.fragmentation_media != media {
             self.fragmentation_media = media;

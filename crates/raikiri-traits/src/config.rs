@@ -516,10 +516,13 @@ pub struct LayoutConfig {
     pub signal: Option<crate::AbortSignal>,
     /// The output whose fragmentation layout follows where Chromium breaks a
     /// document differently when it prints it and when it shows it on
-    /// screen. Defaults to [`raikiri_style::MediaType::Print`]: a scroll
-    /// container in columns breaks at a column end, as printed columns break
-    /// it. [`raikiri_style::MediaType::Screen`] places it whole in one
-    /// column, as screen columns do. Media queries still match
+    /// screen; layout gives it to the documents it lays out (see
+    /// `raikiri_dom::Document::set_fragmentation_media`). Defaults to
+    /// [`raikiri_style::MediaType::Print`], under which a column end cuts a
+    /// scroll container that holds only blocks, as printed columns cut it;
+    /// one that holds lines or other content is still placed whole.
+    /// [`raikiri_style::MediaType::Screen`] places every scroll container
+    /// whole in one column, as screen columns do. Media queries still match
     /// [`Self::media_context`].
     pub fragmentation_media: raikiri_style::MediaType,
 }

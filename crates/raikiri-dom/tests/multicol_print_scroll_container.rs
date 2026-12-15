@@ -116,3 +116,16 @@ fn a_box_that_clips_is_cut_at_the_column_end_on_screen_too() {
         );
     }
 }
+
+/// A printed scroll container that only a maximum height bounds is cut at
+/// the column end at the height the maximum gives it.
+#[test]
+fn a_printed_scroll_container_bounded_by_a_maximum_is_cut_at_its_height() {
+    let body = "<div style='columns: 2; width: 200px; height: 100px; column-gap: 0; \
+                column-fill: auto'><div id=s style='overflow: hidden; max-height: 150px'>\
+                <div style='height: 500px'></div></div></div>";
+    assert_eq!(
+        rects(body, MediaType::Print),
+        [(0.0, 0.0, 100.0, 100.0), (100.0, 0.0, 100.0, 50.0)]
+    );
+}
