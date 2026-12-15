@@ -716,8 +716,10 @@ const MAX_SLICED_FLEX_BOXES: usize = 256;
 /// column (CSS Flexbox 1, 12). A grid container whose items hold no lines,
 /// and a table whose cells hold none (see [`is_sliceable_table_part`]), are
 /// sliced the same way, as Chromium does when it breaks their rows at a
-/// column end. `Some(sized)` says whether any of them has a block size of
-/// its own to slice.
+/// column end. A table row or a grid item that does hold lines moves whole
+/// where a column end would cut it badly (see [`is_line_unit`]).
+/// `Some(sized)` says whether any of them has a block size of its own to
+/// slice, which a box of lines has.
 ///
 /// `block_size` is the block size of the container in this layout, once the
 /// boxes it holds are laid out. Their geometry then tells whether a box
@@ -788,6 +790,29 @@ fn sliceable_flex_container(
     let mut pulled = false;
     while let Some((id, contained, before, after, positioned)) = pending.pop() {
         boxes += 1;
+        // A table row or a grid item that holds lines moves whole to the
+        // next column where a column end would cut it (see
+        // `monolithic::Shape`), with what it holds.
+        if id != child && is_line_unit(tree, id) {
+            if boxes > MAX_SLICED_FLEX_BOXES || !is_movable_line_unit(tree, id) {
+                return None;
+            }
+            // Once laid out, what it holds must lie inside it, so that the
+            // pieces that hold it show it.
+            if let Some((top, bottom)) = bounds {
+                let start = tree.layout_origin_of(id)?.y;
+                let height = tree.nodes[id].layout.size.height;
+                let past = start + height > bottom + EPSILON;
+                if start < top - EPSILON
+                    || past && (!past_end || positioned)
+                    || !LineCuts::of(tree, id).within(height)
+                {
+                    return None;
+                }
+            }
+            sized = true;
+            continue;
+        }
         // A monolithic box moves whole to the next column where it does not
         // fit (see `monolithic::Shape`).
         let monolithic = id != child && monolithic::is_monolithic_leaf(tree, id);
@@ -906,6 +931,190 @@ fn sliceable_flex_container(
         return None;
     }
     Some(sized)
+}
+
+/// Whether `id`, a box in flow inside a table or grid container that the
+/// stream slices, holds lines and moves whole: a table row whose cells hold
+/// lines, or a grid item that does. The stream does not break between the
+/// lines inside it; a column end that would cut it moves it to the next
+/// column with the rows after it, as Chromium does with a row where fewer
+/// lines than `orphans` asks for fit before the column end (see
+/// `monolithic::Shape`). One taller than a column is cut at its end.
+pub(super) fn is_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
+    let node = layout_node(tree, id);
+    let grid_item = || {
+        tree.nodes[id]
+            .parent
+            .and_then(|parent| rendered_box_parent(tree, parent))
+            .is_some_and(|parent| layout_node(tree, parent).display() == DisplayValue::Grid)
+    };
+    matches!(node.data, NodeData::Element(_))
+        && (node.display() == DisplayValue::TableRow || grid_item())
+        && holds_lines(tree, id)
+}
+
+/// Where a column end may cut a box that holds lines and moves whole (see
+/// [`is_line_unit`]) instead of moving it: between its lines and through
+/// none of its other boxes, below at least one of them, with as many lines
+/// of each paragraph that it splits above the cut as its `orphans` asks for. Chromium breaks a table
+/// row or a grid item there, and moves it to the next column otherwise.
+#[derive(Debug, Default)]
+pub(super) struct LineCuts {
+    /// Block ranges, from the border box of the box, that a cut must not
+    /// fall inside: its line boxes and its boxes that hold no lines.
+    spans: Vec<(f32, f32)>,
+    /// For each paragraph, the block end of each of its lines, in order,
+    /// and how many must stay above a cut.
+    paragraphs: Vec<(Vec<f32>, usize)>,
+}
+
+impl LineCuts {
+    /// The cuts of `unit`, a box that holds lines and moves whole.
+    pub(super) fn of(tree: &LayoutSession<'_>, unit: usize) -> Self {
+        let mut cuts = Self::default();
+        let mut pending = vec![(unit, 0.0f32)];
+        while let Some((id, top)) = pending.pop() {
+            let node = layout_node(tree, id);
+            let layout = &node.layout;
+            if let Some(lines) = node.ifc.as_ref().and_then(|root| root.lines.as_ref()) {
+                let content = top + layout.border.top + layout.padding.top;
+                let mut ends = Vec::with_capacity(lines.lines.len());
+                for line in lines.lines.iter() {
+                    let start = content + line.block_offset();
+                    let end = start + line.block_size();
+                    cuts.spans.push((start, end));
+                    ends.push(end);
+                }
+                cuts.paragraphs.push((ends, node.paragraph_orphans.max(1)));
+                continue;
+            }
+            let held: Vec<usize> = flow_children(tree, id)
+                .into_iter()
+                .filter(|&child| is_rendered_element(tree, child))
+                .collect();
+            if held.is_empty() && id != unit {
+                cuts.spans.push((top, top + layout.size.height));
+            }
+            for child in held {
+                pending.push((child, top + tree.nodes[child].layout.location.y));
+            }
+        }
+        cuts
+    }
+
+    /// Whether its lines and boxes lie inside a border box `height` tall,
+    /// so that the pieces of the container that hold it show them.
+    pub(super) fn within(&self, height: f32) -> bool {
+        self.spans
+            .iter()
+            .all(|&(start, end)| start >= -EPSILON && end <= height + EPSILON)
+    }
+
+    /// Whether a column end `at` below the top of the border box may cut it:
+    /// a line or box of it ends above the cut and none crosses it, and each
+    /// paragraph that the cut splits keeps `orphans` lines above it. A
+    /// paragraph below the cut, or above it, is whole.
+    pub(super) fn allows(&self, at: f32) -> bool {
+        !self.paragraphs.is_empty()
+            && self.spans.iter().any(|&(_, end)| end <= at + EPSILON)
+            && !self
+                .spans
+                .iter()
+                .any(|&(start, end)| start < at - EPSILON && end > at + EPSILON)
+            && self.paragraphs.iter().all(|(ends, orphans)| {
+                let above = ends.iter().filter(|&&end| end <= at + EPSILON).count();
+                above == 0 || above == ends.len() || above >= *orphans
+            })
+    }
+}
+
+/// The nearest box from `id` up that is not `display: contents`.
+fn rendered_box_parent(tree: &LayoutSession<'_>, mut id: usize) -> Option<usize> {
+    loop {
+        if layout_node(tree, id).display() != DisplayValue::Contents {
+            return Some(id);
+        }
+        id = tree.nodes[id].parent?;
+    }
+}
+
+/// Whether `id`, a box that holds lines and moves whole (see
+/// [`is_line_unit`]), is one whose content can move with it: it sets no
+/// break and nothing inside it breaks on its own terms, leaves it, or
+/// paints past its box, and it is neither floated nor positioned, as the
+/// moves place boxes by where the flow puts them.
+fn is_movable_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
+    let style = style_of(tree, id);
+    let unit = layout_node(tree, id);
+    let movable = matches!(
+        unit.display(),
+        DisplayValue::TableRow
+            | DisplayValue::Block
+            | DisplayValue::FlowRoot
+            | DisplayValue::Flex
+            | DisplayValue::Grid
+    ) && is_horizontal(unit)
+        && unit.layout_position() == Position::Static
+        && !style.float().is_floated()
+        && !unit.tag_name().is_some_and(|tag| {
+            ATOMIC_TAGS.contains(&tag)
+                || REPLACED_BOX_TAGS.contains(&tag)
+                || matches!(tag, "fieldset" | "legend" | "details" | "summary")
+        });
+    if !movable {
+        return false;
+    }
+    let unit = id;
+    // Each box with whether it stands on the lines of a box above it.
+    let mut pending = vec![(id, false)];
+    let mut seen = 0usize;
+    while let Some((id, on_lines)) = pending.pop() {
+        seen += 1;
+        let node = layout_node(tree, id);
+        // A cell that spans rows reaches past the row that holds it.
+        let spans_rows = node.display() == DisplayValue::TableCell
+            && tree
+                .element_attribute(id, "rowspan")
+                .is_some_and(|span| span.trim() != "1");
+        // Boxes that keep what they hold whole, or lay it out in another
+        // direction, or move it apart from the flow, put lines where the
+        // cuts would not find them.
+        if seen > super::MAX_WHOLE_BOX_DESCENDANTS
+            || sets_break_in_columns(node.break_before)
+            || sets_break_in_columns(node.break_after)
+            || node.break_inside != BreakInside::Auto
+            || id != unit && node.layout_position() != Position::Static
+            || node.column_span_all
+            || node.multicol.is_some()
+            || node.paints_whole_box_effects
+            || node.size_containment.height
+            || !is_horizontal(node)
+            || spans_rows
+            // A box that repeats its block-edge decorations at a break
+            // needs them, and the space they take, in each piece, which a
+            // translated copy of one whole layout does not give it.
+            || node.clones_box_decorations && has_block_edge_decorations(&style_of(tree, id))
+            // An atomic inline may reach past its line, as one on a line of
+            // no height does, and Chromium grows the box that holds it where
+            // a column end cuts it, which the other strategies model.
+            || on_lines && node.display() != DisplayValue::Inline
+            || style_of(tree, id).overflow()
+                != (Point {
+                    x: TaffyOverflow::Visible,
+                    y: TaffyOverflow::Visible,
+                })
+        {
+            return false;
+        }
+        let lines = on_lines || node.ifc.is_some();
+        pending.extend(
+            flow_children(tree, id)
+                .into_iter()
+                .filter(|&held| is_rendered_element(tree, held))
+                .map(|held| (held, lines)),
+        );
+    }
+    true
 }
 
 /// Whether a forced break before the first box in flow inside `id`, or
@@ -4398,6 +4607,14 @@ pub(super) fn layout(
         layout.location.y += shift;
         layout.size.height += growth;
         tree.set_unrounded_layout(NodeId::from(id), &layout);
+    }
+    // A table grows inside its grid box, below its top captions: the boxes
+    // that move are its rows and row groups, and the captions below them
+    // move down with them.
+    for (&child, moved) in children.iter().zip(&pushes) {
+        if let (Some(moved), Some(grid)) = (moved, tree.nodes[child].table_grid_box.as_mut()) {
+            grid.height += moved.growth;
+        }
     }
     tree.fragment_tree.retire_previous_roots(parent);
     tree.nodes[parent].multicol_groups.clear();
