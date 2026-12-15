@@ -2284,22 +2284,43 @@ fn is_sized_paragraph(tree: &LayoutSession<'_>, child: usize) -> bool {
         && node.break_inside == raikiri_style::property::BreakInside::Auto
         && !node.has_before_or_after_content
         && !multicol_subtree_has_float(tree, child)
-        && sized_by_height_or_maximum(&style)
+        && (style_dimension_length(style.size().height).is_some_and(|height| height > 0.0)
+            && style.max_size().height.is_auto()
+            || clamps_lines_that_break(tree, child))
         && style.min_size().height.is_auto()
         && !style.margin().top.is_auto()
         && !style.margin().bottom.is_auto()
 }
 
-/// Whether `style` gives a box a positive height of its own, or no height
-/// but a positive maximum one that its content may reach: either way its
-/// lines may overflow the height it ends up with.
-fn sized_by_height_or_maximum(style: &LayoutStyleView<'_>) -> bool {
-    let positive = |dimension| style_dimension_length(dimension).is_some_and(|height| height > 0.0);
-    if style.size().height.is_auto() {
-        positive(style.max_size().height.into())
-    } else {
-        positive(style.size().height) && style.max_size().height.is_auto()
-    }
+/// Whether `child`, a box of lines with no height of its own, is as tall as
+/// a positive maximum height lets it be, below the end of its lines, and
+/// is one whose lines a column end may break between: it has no block
+/// margins, padding or border, stays where the flow puts it, and holds more
+/// than one line of text only. Its lines past that height then go on in the
+/// next column as those of a box with that height do. One whose lines end
+/// above the maximum is an ordinary paragraph.
+fn clamps_lines_that_break(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let node = layout_node(tree, child);
+    let style = style_of(tree, child);
+    let Some(maximum) = style_dimension_length(style.max_size().height.into()) else {
+        return false;
+    };
+    let root = node.ifc.as_ref();
+    let reach = root.and_then(|root| root.lines.as_ref()).and_then(|lines| {
+        (lines.lines.len() > 1)
+            .then(|| lines.lines.last())
+            .flatten()
+            .map(|line| line.block_offset() + line.block_size())
+    });
+    let zero = LengthPercentageAuto::length(0.0);
+    style.size().height.is_auto()
+        && maximum > 0.0
+        && reach.is_some_and(|reach| reach > tree.nodes[child].layout.size.height + f32::EPSILON)
+        && root.is_some_and(|root| root.boxes.is_empty())
+        && node.layout_position() == Position::Static
+        && style.margin().top == zero
+        && style.margin().bottom == zero
+        && !lineless::has_block_edge_decorations(&style)
 }
 
 /// Whether `child` is an in-flow block-level box that makes a formatting

@@ -164,15 +164,18 @@ fn a_printed_scroll_container_balances_columns_by_what_it_shows() {
     );
 }
 
+/// An `(x, y, width, height)` rect.
+type Rect = (f32, f32, f32, f32);
+
+/// A placed fragment: its name, its rect, and the rect it clips what it
+/// holds to, if any.
+type Placed = (String, Rect, Option<Rect>);
+
 /// What the layout of `body` for `media` places: for each fragment of an
 /// element with an id, the id, its `(x, y, width, height)` and the rect it
 /// clips what it holds to, if any; and for each line of text, `"line"` and
 /// its rect.
-#[allow(clippy::type_complexity)]
-fn placed(
-    body: &str,
-    media: MediaType,
-) -> Vec<(String, (f32, f32, f32, f32), Option<(f32, f32, f32, f32)>)> {
+fn placed(body: &str, media: MediaType) -> Vec<Placed> {
     let html = format!(
         "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
          body {{ margin: 0 }}</style>{body}"
@@ -223,10 +226,7 @@ fn lines_in_columns(scroller_style: &str, wrapped: bool) -> String {
 }
 
 /// The pieces of `#s` among `placed`, with the rects they clip to.
-fn pieces_of(
-    placed: &[(String, (f32, f32, f32, f32), Option<(f32, f32, f32, f32)>)],
-    id: &str,
-) -> Vec<((f32, f32, f32, f32), Option<(f32, f32, f32, f32)>)> {
+fn pieces_of(placed: &[Placed], id: &str) -> Vec<(Rect, Option<Rect>)> {
     placed
         .iter()
         .filter(|(name, _, _)| name == id)
@@ -235,9 +235,7 @@ fn pieces_of(
 }
 
 /// The lines among `placed`.
-fn lines_of(
-    placed: &[(String, (f32, f32, f32, f32), Option<(f32, f32, f32, f32)>)],
-) -> Vec<(f32, f32)> {
+fn lines_of(placed: &[Placed]) -> Vec<(f32, f32)> {
     placed
         .iter()
         .filter(|(name, _, _)| name == "line")

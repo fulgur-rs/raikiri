@@ -423,7 +423,8 @@ fn is_plain_block_with_display(
 /// the height the box ends up with before it places it. Chromium prints a
 /// scroll container in columns cut at the column end, like a box that does
 /// not scroll, so a printed one is sliced (see [`is_sliced_clipping_box`])
-/// where it can be.
+/// or broken between its lines (see [`breaks_between_text_lines`]) where it
+/// can be.
 ///
 /// Keep the checks that leave the box out in step with
 /// [`is_plain_block_apart_from_margins`].
@@ -483,7 +484,34 @@ pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -
 /// terms or stay whole, and more than [`super::MAX_WHOLE_BOX_DESCENDANTS`]
 /// boxes, so that the walk stays cheap.
 fn breaks_between_text_lines(tree: &LayoutSession<'_>, child: usize) -> bool {
-    is_cut_clipping_box(tree, child) && is_plain_box_but_clearance(tree, child, true, false, false)
+    clips_lines_the_columns_break(tree, child)
+        && is_plain_box_but_clearance(tree, child, true, false, false)
+}
+
+/// Whether `child` is a box that clips its overflow, that a column end cuts
+/// (see [`is_cut_clipping_box`]), and whose pieces the strategies that break
+/// boxes between their lines carry its lines in: a block in the flow with no
+/// block margins, padding or border, a block size of its own or one its
+/// content gives it, and lines of text and plain blocks inside (see
+/// [`holds_only_text_lines_and_plain_blocks`]). Those strategies leave its
+/// lines in its first piece otherwise, where its clip would hide those past
+/// a column end, so the box stays whole.
+fn clips_lines_the_columns_break(tree: &LayoutSession<'_>, child: usize) -> bool {
+    let node = layout_node(tree, child);
+    let style = style_of(tree, child);
+    node.display() == DisplayValue::Block
+        && node.layout_position() == Position::Static
+        && block_margins(&style) == Some((0.0, 0.0))
+        && !has_block_edge_decorations(&style)
+        && style.min_size().height.is_auto()
+        && style.aspect_ratio().is_none()
+        && node
+            .ifc
+            .as_ref()
+            .and_then(|root| root.lines.as_ref())
+            .is_none_or(|lines| lines.lines.len() > 1)
+        && is_cut_clipping_box(tree, child)
+        && holds_only_text_lines_and_plain_blocks(tree, child)
 }
 
 /// Whether `child` holds lines of text, with no inline box in them that a
@@ -733,8 +761,7 @@ fn is_plain_box_aligned_or_not(
                 x: TaffyOverflow::Visible,
                 y: TaffyOverflow::Visible,
             })
-            && !(is_cut_clipping_box(tree, child)
-                && holds_only_text_lines_and_plain_blocks(tree, child))
+            && !clips_lines_the_columns_break(tree, child)
         || node.tag_name().is_some_and(|tag| {
             ATOMIC_TAGS.contains(&tag)
                 || REPLACED_BOX_TAGS.contains(&tag)
