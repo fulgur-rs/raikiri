@@ -866,10 +866,9 @@ pub(crate) fn line_options(
 /// which only line layout knows (`calc(10% + 4px)` is `4.0` and `0.1`).
 pub(crate) fn inline_edges(
     cv: &ComputedValues,
-    node: usize,
+    _node: usize,
     _fonts: &FontCollection,
 ) -> Result<(InlineEdges, InlineEdgePercents), IfcError> {
-    let unsupported = |reason: &'static str| IfcError::Unsupported { node, reason };
     let padding = |value: &ComputedPadding| {
         let (px, percent) = match value {
             ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(value)) => {
@@ -912,11 +911,10 @@ pub(crate) fn inline_edges(
         | LengthOrAuto::Stretch => (0.0, 0.0),
     };
     let logical = |top, right, bottom, left| {
-        logical_sides(
+        Ok::<_, IfcError>(logical_sides(
             (cv.cssom_writing_mode, cv.direction),
             [top, right, bottom, left],
-        )
-        .ok_or_else(|| unsupported("edge writing mode or direction is not represented by shodo"))
+        ))
     };
     let sides = |top: (f32, f32), right: (f32, f32), bottom: (f32, f32), left: (f32, f32)| {
         Ok::<_, IfcError>((
@@ -956,69 +954,68 @@ pub(crate) fn inline_edges(
 }
 
 /// Physical edge values (top, right, bottom, left) as logical sides in a
-/// writing mode and direction, or `None` where shodo has no such mode.
+/// writing mode and direction.
 fn logical_sides(
     (mode, direction): (p::WritingMode, p::Direction),
     [top, right, bottom, left]: [f32; 4],
-) -> Option<Sides> {
+) -> Sides {
     let writing_mode = match mode {
-        p::WritingMode::HorizontalTb => WritingMode::HorizontalTb,
         p::WritingMode::VerticalRl | p::WritingMode::SidewaysRl => WritingMode::VerticalRl,
         p::WritingMode::VerticalLr => WritingMode::VerticalLr,
         p::WritingMode::SidewaysLr => WritingMode::SidewaysLr,
-        _ => return None,
+        _ => WritingMode::HorizontalTb,
     };
     match (writing_mode, direction) {
-        (WritingMode::HorizontalTb, p::Direction::Ltr) => Some(Sides {
-            inline_start: left,
-            inline_end: right,
-            block_start: top,
-            block_end: bottom,
-        }),
-        (WritingMode::HorizontalTb, p::Direction::Rtl) => Some(Sides {
+        (WritingMode::HorizontalTb, p::Direction::Rtl) => Sides {
             inline_start: right,
             inline_end: left,
             block_start: top,
             block_end: bottom,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Ltr) => Some(Sides {
+        },
+        (WritingMode::VerticalRl, p::Direction::Ltr) => Sides {
             inline_start: top,
             inline_end: bottom,
             block_start: right,
             block_end: left,
-        }),
-        (WritingMode::VerticalRl, p::Direction::Rtl) => Some(Sides {
+        },
+        (WritingMode::VerticalRl, p::Direction::Rtl) => Sides {
             inline_start: bottom,
             inline_end: top,
             block_start: right,
             block_end: left,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Ltr) => Some(Sides {
+        },
+        (WritingMode::VerticalLr, p::Direction::Ltr) => Sides {
             inline_start: top,
             inline_end: bottom,
             block_start: left,
             block_end: right,
-        }),
-        (WritingMode::VerticalLr, p::Direction::Rtl) => Some(Sides {
+        },
+        (WritingMode::VerticalLr, p::Direction::Rtl) => Sides {
             inline_start: bottom,
             inline_end: top,
             block_start: left,
             block_end: right,
-        }),
+        },
         // Sideways-lr runs its lines from bottom to top.
-        (WritingMode::SidewaysLr, p::Direction::Ltr) => Some(Sides {
+        (WritingMode::SidewaysLr, p::Direction::Ltr) => Sides {
             inline_start: bottom,
             inline_end: top,
             block_start: left,
             block_end: right,
-        }),
-        (WritingMode::SidewaysLr, p::Direction::Rtl) => Some(Sides {
+        },
+        (WritingMode::SidewaysLr, p::Direction::Rtl) => Sides {
             inline_start: top,
             inline_end: bottom,
             block_start: left,
             block_end: right,
-        }),
-        _ => None,
+        },
+        // Horizontal-tb left to right.
+        _ => Sides {
+            inline_start: left,
+            inline_end: right,
+            block_start: top,
+            block_end: bottom,
+        },
     }
 }
 
@@ -1026,15 +1023,10 @@ fn logical_sides(
 /// `max(3px, 5%)`, which no `px + percent` pair can hold. [`inline_edges`]
 /// counts them at a percentage basis of zero; [`Self::lengths`] is how much
 /// more they come to at the containing block's inline size.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct ComparisonEdges(std::sync::Arc<ComparisonSides>);
 
-impl std::fmt::Debug for ComparisonEdges {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ComparisonEdges")
-    }
-}
-
+#[derive(Debug)]
 struct ComparisonSides {
     /// Top, right, bottom and left.
     margins: [Option<EdgeMath>; 4],
@@ -1083,7 +1075,7 @@ impl ComparisonEdges {
 
     /// The logical sides of `values`, without the sides not kept.
     fn logical(&self, values: [f32; 4]) -> Sides {
-        let mut sides = logical_sides(self.0.mode, values).unwrap_or_default();
+        let mut sides = logical_sides(self.0.mode, values);
         let kept = |kept: bool, value: f32| if kept { value } else { 0.0 };
         sides.inline_start = kept(self.0.keep.0, sides.inline_start);
         sides.inline_end = kept(self.0.keep.1, sides.inline_end);
@@ -1128,6 +1120,7 @@ impl ComparisonEdges {
 }
 
 /// A comparison-function edge of an inline box.
+#[derive(Debug)]
 enum EdgeMath {
     Margin(std::sync::Arc<p::ComputedLengthMath>),
     Padding(ComputedPadding),
