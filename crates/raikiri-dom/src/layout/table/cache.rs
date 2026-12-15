@@ -332,16 +332,16 @@ pub(in crate::layout) fn publish_centered_table_borders(doc: &mut LayoutSession<
         })
         .collect();
     for table in tables {
-        let Ok(grid) = table_grid(doc, table) else {
-            continue;
-        };
-        let border = resolve_table_rect(&doc.table_style(table).border(), Size::NONE);
-        let prepared = prepared_borders(doc, table, &grid, None, border);
-        let Some(outer) = prepared
-            .borders
-            .as_ref()
-            .and_then(BorderState::centered_outer)
-        else {
+        // A grid the limits refuse is refused again, and reported, by layout.
+        let outer = table_grid(doc, table).ok().and_then(|grid| {
+            let border = resolve_table_rect(&doc.table_style(table).border(), Size::NONE);
+            let prepared = prepared_borders(doc, table, &grid, None, border);
+            prepared
+                .borders
+                .as_ref()
+                .and_then(BorderState::centered_outer)
+        });
+        let Some(outer) = outer else {
             continue;
         };
         doc.table_layout_node_mut(table)
