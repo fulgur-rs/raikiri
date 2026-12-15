@@ -313,9 +313,14 @@ fn inline_content(
                                 } else {
                                     along(e.border) + along(e.padding)
                                 };
+                                let (comparison_margin, comparison_padding) =
+                                    style::ComparisonEdges::of(cv, (true, true))
+                                        .map_or((false, false), |c| c.on_inline_sides());
                                 sized != 0.0
-                                    || (margins_count && percent(percents.margin))
+                                    || (margins_count
+                                        && (percent(percents.margin) || comparison_margin))
                                     || percent(percents.padding)
+                                    || comparison_padding
                             });
                         if edged {
                             return Ok(InlineContent::Line);

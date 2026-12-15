@@ -882,7 +882,7 @@ pub(crate) fn inline_edges(
                 (calc.px, calc.percent / 100.0)
             }
             // As for a comparison margin below, the percentages resolve
-            // against zero here and `inline_edge_resolver` adds the rest.
+            // against zero here and `ComparisonEdges` adds the rest.
             ComputedPadding::Math(_) => return (value.resolve(0.0), 0.0),
         };
         // A calc() sum can go negative; padding cannot. With a percentage
@@ -900,7 +900,7 @@ pub(crate) fn inline_edges(
         LengthOrAuto::Calc(calc) => (calc.px, calc.percent / 100.0),
         // A comparison is no linear `px + percent` edge. Count it at a
         // percentage basis of zero here, which is also its value for the
-        // intrinsic sizes (CSS Sizing 3 §5.2.1); `inline_edge_resolver`
+        // intrinsic sizes (CSS Sizing 3 §5.2.1); `ComparisonEdges`
         // adds how much more it is at the containing block's inline size.
         LengthOrAuto::Math(math) => (math.resolve(0.0), 0.0),
         // `auto` inline margins are zero (CSS 2.1 §10.3.1).
@@ -1024,55 +1024,107 @@ fn logical_sides(
 
 /// The inline-box margins and padding that are comparison functions such as
 /// `max(3px, 5%)`, which no `px + percent` pair can hold. [`inline_edges`]
-/// counts them at a percentage basis of zero; the resolver adds how much
-/// more they come to at the containing block's inline size. Sides that
-/// `keep` rejects (inline start, inline end) are left out.
-pub(crate) fn inline_edge_resolver(
-    cv: &ComputedValues,
-    keep: (bool, bool),
-) -> Option<InlineEdgeResolver> {
-    let margin = |value: &LengthOrAuto| match value {
-        LengthOrAuto::Math(math) => Some(EdgeMath::Margin(math.clone())),
-        _ => None,
-    };
-    let padding = |value: &ComputedPadding| match value {
-        ComputedPadding::Math(_) => Some(EdgeMath::Padding(value.clone())),
-        ComputedPadding::Linear(_) => None,
-    };
-    let used_padding = cv.used_padding();
-    // Top, right, bottom and left.
-    let margins = [
-        margin(&cv.margin.top),
-        margin(&cv.margin.right),
-        margin(&cv.margin.bottom),
-        margin(&cv.margin.left),
-    ];
-    let paddings = [
-        padding(&used_padding.top),
-        padding(&used_padding.right),
-        padding(&used_padding.bottom),
-        padding(&used_padding.left),
-    ];
-    if margins.iter().chain(&paddings).all(Option::is_none) {
-        return None;
+/// counts them at a percentage basis of zero; [`Self::lengths`] is how much
+/// more they come to at the containing block's inline size.
+#[derive(Clone)]
+pub(crate) struct ComparisonEdges(std::sync::Arc<ComparisonSides>);
+
+impl std::fmt::Debug for ComparisonEdges {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ComparisonEdges")
     }
-    let mode = (cv.cssom_writing_mode, cv.direction);
-    Some(InlineEdgeResolver::new(move |basis| {
+}
+
+struct ComparisonSides {
+    /// Top, right, bottom and left.
+    margins: [Option<EdgeMath>; 4],
+    paddings: [Option<EdgeMath>; 4],
+    mode: (p::WritingMode, p::Direction),
+    /// Whether the inline-start and inline-end sides are kept.
+    keep: (bool, bool),
+}
+
+impl ComparisonEdges {
+    /// The comparison edges of `cv`, without the inline-start or inline-end
+    /// sides that `keep` rejects; `None` when it has none.
+    pub(crate) fn of(cv: &ComputedValues, keep: (bool, bool)) -> Option<Self> {
+        let margin = |value: &LengthOrAuto| match value {
+            LengthOrAuto::Math(math) => Some(EdgeMath::Margin(math.clone())),
+            _ => None,
+        };
+        let padding = |value: &ComputedPadding| match value {
+            ComputedPadding::Math(_) => Some(EdgeMath::Padding(value.clone())),
+            ComputedPadding::Linear(_) => None,
+        };
+        let used_padding = cv.used_padding();
+        let sides = ComparisonSides {
+            margins: [
+                margin(&cv.margin.top),
+                margin(&cv.margin.right),
+                margin(&cv.margin.bottom),
+                margin(&cv.margin.left),
+            ],
+            paddings: [
+                padding(&used_padding.top),
+                padding(&used_padding.right),
+                padding(&used_padding.bottom),
+                padding(&used_padding.left),
+            ],
+            mode: (cv.cssom_writing_mode, cv.direction),
+            keep,
+        };
+        let any = sides
+            .margins
+            .iter()
+            .chain(&sides.paddings)
+            .any(Option::is_some);
+        any.then(|| Self(std::sync::Arc::new(sides)))
+    }
+
+    /// The logical sides of `values`, without the sides not kept.
+    fn logical(&self, values: [f32; 4]) -> Sides {
+        let mut sides = logical_sides(self.0.mode, values).unwrap_or_default();
+        let kept = |kept: bool, value: f32| if kept { value } else { 0.0 };
+        sides.inline_start = kept(self.0.keep.0, sides.inline_start);
+        sides.inline_end = kept(self.0.keep.1, sides.inline_end);
+        sides
+    }
+
+    /// How much more than at a percentage basis of zero the edges come to at
+    /// `basis`.
+    pub(crate) fn lengths(&self, basis: f32) -> InlineEdgeLengths {
         let delta = |sides: &[Option<EdgeMath>; 4]| {
-            let physical = sides
-                .each_ref()
-                .map(|side| side.as_ref().map_or(0.0, |m| m.delta(basis)));
-            let mut sides = logical_sides(mode, physical).unwrap_or_default();
-            let kept = |kept: bool, value: f32| if kept { value } else { 0.0 };
-            sides.inline_start = kept(keep.0, sides.inline_start);
-            sides.inline_end = kept(keep.1, sides.inline_end);
-            sides
+            self.logical(
+                sides
+                    .each_ref()
+                    .map(|side| side.as_ref().map_or(0.0, |m| m.delta(basis))),
+            )
         };
         InlineEdgeLengths {
-            margin: delta(&margins),
-            padding: delta(&paddings),
+            margin: delta(&self.0.margins),
+            padding: delta(&self.0.paddings),
         }
-    }))
+    }
+
+    /// Whether a margin and whether a padding on an inline side is a
+    /// comparison, which may have a size at the containing block's width.
+    pub(crate) fn on_inline_sides(&self) -> (bool, bool) {
+        let along = |sides: &[Option<EdgeMath>; 4]| {
+            let sides = self.logical(
+                sides
+                    .each_ref()
+                    .map(|side| f32::from(u8::from(side.is_some()))),
+            );
+            sides.inline_start != 0.0 || sides.inline_end != 0.0
+        };
+        (along(&self.0.margins), along(&self.0.paddings))
+    }
+
+    /// The edges as shodo's resolver for the inline box.
+    pub(crate) fn resolver(&self) -> InlineEdgeResolver {
+        let edges = self.clone();
+        InlineEdgeResolver::new(move |basis| edges.lengths(basis))
+    }
 }
 
 /// A comparison-function edge of an inline box.

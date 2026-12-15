@@ -400,3 +400,32 @@ fn comparison_edges_resolve_on_generated_first_letter_and_ruby_inline_boxes() {
         assert_close(run_x(&html, text), 9.0, case, &html);
     }
 }
+
+#[test]
+fn comparison_edges_of_a_block_pseudo_count_once_and_empty_boxes_make_lines() {
+    let page = format!("{PAGE} div {{ font: 10px/10px Ahem; width: 180px }}");
+    // The block's own margin sets its line out by 9px, and only once.
+    let html = format!(
+        "<!DOCTYPE html><style>{page} div::before {{ content: 'b'; display: block; margin-left: max(3px, 5%) }}</style><div>a</div>"
+    );
+    assert_close(run_x(&html, "b"), 9.0, "block ::before", &html);
+    // An empty inline whose only edge is a comparison padding still makes a
+    // line, as its padding has a size at the paragraph's width.
+    for (case, html) in [
+        (
+            "element",
+            format!(
+                "<!DOCTYPE html><style>{page}</style><div id=d><span style='padding-left: max(0px, 10%)'></span></div>"
+            ),
+        ),
+        (
+            "::before",
+            format!(
+                "<!DOCTYPE html><style>{page} div::before {{ content: ''; padding-left: max(0px, 10%) }}</style><div id=d></div>"
+            ),
+        ),
+    ] {
+        let ((_, _, _, height), _) = boxes(&html, "d");
+        assert_close(height, 10.0, case, &html);
+    }
+}
