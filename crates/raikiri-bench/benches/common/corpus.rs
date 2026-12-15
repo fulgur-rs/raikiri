@@ -121,6 +121,7 @@ impl Archetype {
 /// Sentences drawn from to build Japanese text. Every character is in
 /// M+ 1p, so a .notdef glyph in the output means a lost font, not a gap in
 /// the font.
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const JA_SENTENCES: [&str; 15] = [
     "当社の売上高は前年同期と比べて大きく増加しました。",
     "新しい製品の開発には多くの時間と費用がかかります。",
@@ -138,6 +139,7 @@ const JA_SENTENCES: [&str; 15] = [
     "母は台所で静かに湯を沸かし、二人分の茶を入れた。",
     "その夜、私たちは遅くまで昔の話をして笑い合った。",
 ];
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const EN_WORDS: [&str; 24] = [
     "revenue",
     "growth",
@@ -164,6 +166,7 @@ const EN_WORDS: [&str; 24] = [
     "strategy",
     "budget",
 ];
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const NAMES: [&str; 10] = [
     "佐藤 花子",
     "鈴木 一郎",
@@ -176,6 +179,7 @@ const NAMES: [&str; 10] = [
     "小林 葵",
     "加藤 拓也",
 ];
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const REGIONS: [&str; 8] = [
     "東京",
     "大阪",
@@ -187,6 +191,7 @@ const REGIONS: [&str; 8] = [
     "京都",
 ];
 
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const BASE_CSS: &str = "\
 body { font-family: \"Lato\", \"M+ 1p\"; font-size: 10.5pt; line-height: 1.6; color: #222; margin: 0 }\
 h1, h2, h3 { font-weight: bold; line-height: 1.3 }\

@@ -15,6 +15,7 @@ use anyrender::{Scene, recording::RenderCommand};
 use common::corpus::{self, Archetype};
 use criterion::{BatchSize, Criterion, Throughput};
 use raikiri::PageBox;
+// cov:ignore: benchmark-only imports; this target is absent from workspace coverage.
 use raikiri_html::{
     DocumentLayout, HtmlDocument, LayoutConfig, LayoutOptions, LayoutStatus, PageDefaults,
     RenderResources, layout,
@@ -23,6 +24,7 @@ use std::{cell::OnceCell, hint::black_box};
 
 /// Each archetype at a small and a large size, chosen so that the large one
 /// spans tens of pages and the run stays within a few minutes.
+// cov:ignore: bench-only item; workspace tests do not instrument this target.
 const CASES: [(Archetype, [usize; 2]); 5] = [
     (Archetype::Report, [5, 20]),
     (Archetype::Invoice, [50, 500]),
