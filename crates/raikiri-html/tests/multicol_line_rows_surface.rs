@@ -159,3 +159,13 @@ fn an_item_in_display_contents_moves_with_its_row() {
         ],
     );
 }
+
+/// Lines that overflow a grid item of a height of its own lie outside the
+/// pieces of the item, so the grid keeps the other strategies.
+#[test]
+fn lines_past_an_item_keep_the_grid_with_the_other_strategies() {
+    expect(
+        "<div style='columns:4;column-gap:0;width:400px;height:100px;column-fill:auto'><div id=f style='display:grid;grid-template-columns:20px'><div id=a style='height:10px'>aa aa aa</div><div id=b>aa aa aa aa</div></div></div>",
+        &[("a", &[(0, 0, 20, 10)]), ("b", &[(0, 10, 20, 40)])],
+    );
+}
