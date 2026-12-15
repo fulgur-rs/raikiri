@@ -26,6 +26,9 @@ bytes          = { workspace = true }
 # Raster pipeline for html_to_png (`render_to_buffer` in anyrender_vello_cpu).
 anyrender           = { workspace = true }
 anyrender_vello_cpu = { workspace = true }
+# FrameRenderer builds its render context with a caller-chosen thread count
+# (`RenderSettings::num_threads`), which anyrender_vello_cpu does not expose.
+vello_cpu           = { workspace = true }
 # Used by encode_png (inlined from raikiri-vrt) for alpha demultiplication.
 # reference::decode_png remains in raikiri-vrt, so both crates use tiny-skia.
 tiny-skia           = { workspace = true }

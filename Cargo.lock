@@ -2620,6 +2620,7 @@ dependencies = [
  "tempfile",
  "tiny-skia",
  "url",
+ "vello_cpu",
 ]
 
 [[package]]

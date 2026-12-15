@@ -6,7 +6,9 @@
 //! expensive thing to rasterize in such compositions. Stages are timed
 //! separately; the raster stage is measured single-threaded, with blurred
 //! shadows drawn from cached images (`raster_frame`) and analytically by
-//! vello_cpu (`raster_frame_analytic_shadows`).
+//! vello_cpu (`raster_frame_analytic_shadows`). Paint and raster are also
+//! timed together, as a one-off PNG snapshot (`png_snapshot_frame`) and
+//! through a reused single-threaded `FrameRenderer` (`rgba_frame`).
 
 // cov:ignore: bench-only item; workspace tests do not instrument this target.
 mod common {
@@ -173,6 +175,21 @@ fn bench_frames(c: &mut Criterion) {
             )
         });
     }
+    // Paint and raster end to end: a one-off PNG snapshot (fresh render
+    // context, vello's default worker threads, PNG encoding) against a reused
+    // single-threaded frame renderer writing RGBA.
+    let scene = raikiri::build_page_scene(&document.dom, &cascade, page);
+    group.bench_function("png_snapshot_frame", |b| {
+        b.iter(|| black_box(scene.rasterize(&document.dom, &cascade, page).expect("png")))
+    });
+    let mut renderer = raikiri::FrameRenderer::new(page, 0).expect("frame renderer");
+    group.bench_function("rgba_frame", |b| {
+        b.iter(|| {
+            renderer
+                .render(&scene, &document.dom, &cascade, &mut images)
+                .expect("frame")
+        })
+    });
     group.finish();
 }
 

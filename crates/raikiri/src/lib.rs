@@ -60,6 +60,9 @@ pub use page_scene::{
     build_page_scene_for_page, build_page_scene_for_page_named,
 };
 
+mod frame_renderer;
+pub use frame_renderer::FrameRenderer;
+
 mod raster_budget;
 // cov:ignore: public re-export declarations have no executable body
 pub use raster_budget::{
