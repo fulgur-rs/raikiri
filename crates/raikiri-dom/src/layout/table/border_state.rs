@@ -329,6 +329,7 @@ impl BorderState {
             bottom: 0.0f32,
             left: 0.0f32,
         };
+        let mut touched = [false; 4];
         let widths = grid
             .cells
             .iter()
@@ -357,19 +358,33 @@ impl BorderState {
                     bottom: edge(CellBorderSide::Bottom, bottom, borders.bottom),
                     left: edge(CellBorderSide::Left, left, borders.left),
                 };
-                for (on_edge, width, reach) in [
-                    (top, widths.top, &mut outer.top),
-                    (right, widths.right, &mut outer.right),
-                    (bottom, widths.bottom, &mut outer.bottom),
-                    (left, widths.left, &mut outer.left),
+                let [touched_top, touched_right, touched_bottom, touched_left] = &mut touched;
+                for (on_edge, width, reach, touched) in [
+                    (top, widths.top, &mut outer.top, touched_top),
+                    (right, widths.right, &mut outer.right, touched_right),
+                    (bottom, widths.bottom, &mut outer.bottom, touched_bottom),
+                    (left, widths.left, &mut outer.left, touched_left),
                 ] {
                     if on_edge {
                         *reach = reach.max(resolve_length(width, basis) / 2.0);
+                        *touched = true;
                     }
                 }
                 widths
             })
             .collect();
+        // An edge no cell lies on, beside columns or rows without cells,
+        // carries only the table's own line, still centered on it.
+        for (touched, side, reach) in [
+            (touched[0], CellBorderSide::Top, &mut outer.top),
+            (touched[1], CellBorderSide::Right, &mut outer.right),
+            (touched[2], CellBorderSide::Bottom, &mut outer.bottom),
+            (touched[3], CellBorderSide::Left, &mut outer.left),
+        ] {
+            if !touched && let Some(own) = self.candidate(doc, table, side) {
+                *reach = resolve_length(own.taffy_width, basis) / 2.0;
+            }
+        }
         CenteredMetrics {
             widths,
             seeds: Vec::new(),

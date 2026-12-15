@@ -157,6 +157,21 @@ const CASES: &[(&str, &str, &str)] = &[
         r#"<style>body{margin:0;font:10px/10px Ahem}td{padding:0}</style><div id=r style="writing-mode:vertical-lr;width:100px;height:200px"><table id=c style="writing-mode:horizontal-tb;border-collapse:collapse;border-left:6px solid;border-right:2px solid;border-top:4px solid;border-bottom:8px solid"><tr><td id=g style="border:1px solid">aa</td><td id=h>b</td></tr></table></div>"#,
         "r:0,0,100,200 c:0,0,39,22 g:3,2,23.5,16 h:26.5,2,11.5,16",
     ),
+    (
+        "Columns beyond the only cell: the right edge carries half of the table's own line.",
+        r#"<table id=t style="border-collapse:collapse;border:4px solid red"><col style="width:20px"><col style="width:20px"><tr><td id=d style="padding:0;height:20px"></td></tr></table>"#,
+        "t:0,0,44,28 d:2,2,20,24",
+    ),
+    (
+        "The same with a wider cell line: only the edges the cell lies on take its half.",
+        r#"<table id=t style="border-collapse:collapse;border:4px solid red"><col style="width:20px"><col style="width:20px"><tr><td id=d style="padding:0;height:20px;border:10px solid blue"></td></tr></table>"#,
+        "t:0,0,47,40 d:5,5,20,30",
+    ),
+    (
+        "An empty last row: the bottom edge carries half of the table's own line.",
+        r#"<table id=t style="border-collapse:collapse;border:4px solid red"><tr><td id=d style="padding:0;width:20px;height:20px;border:10px solid blue"></td></tr><tr id=r style="height:10px"></tr></table>"#,
+        "t:0,0,40,47 d:5,5,30,30 r:5,35,30,10",
+    ),
 ];
 
 #[test]
