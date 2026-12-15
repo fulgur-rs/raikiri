@@ -18,6 +18,12 @@
 //! its column. A break between two boxes of a flow truncates the margins
 //! and the gap between them, so the box after it starts at the top of the
 //! next column (CSS Fragmentation 3, 5.2; CSS Box Alignment 3, 8.1).
+//!
+//! A table row or a grid item that holds lines moves like a box that avoids
+//! breaks, unless the column end falls between its lines where Chromium
+//! breaks it (see [`LineCuts`]). A table stacks its captions and row groups
+//! as a block flow does, and a grid its rows as a row flex container stacks
+//! its lines.
 
 use super::*;
 use raikiri_layout_style::values::{AlignItemsKeyword, BoxSizing};
@@ -54,10 +60,13 @@ fn avoids_break_before(tree: &LayoutSession<'_>, id: usize) -> bool {
                 .is_some_and(|&first| avoids_break_before(tree, first))
 }
 
-/// Whether `id` is a box that a column end should not cut: a monolithic box
-/// or one that avoids breaks inside it.
+/// Whether `id` is a box that a column end should not cut: a monolithic box,
+/// one that avoids breaks inside it, or a table row or grid item that holds
+/// lines (see [`is_line_unit`]).
 fn is_kept_whole(tree: &LayoutSession<'_>, id: usize) -> bool {
-    is_monolithic_leaf(tree, id) || avoids_break_inside(layout_node(tree, id).break_inside)
+    is_monolithic_leaf(tree, id)
+        || avoids_break_inside(layout_node(tree, id).break_inside)
+        || is_line_unit(tree, id)
 }
 
 /// Whether a box in flow below `id` is one that a column end should not cut,
@@ -251,6 +260,9 @@ struct ShapeNode {
     /// Whether the margin box of its first box in flow starts at its content
     /// edge, so that a break there is one before that box.
     starts_with_box: bool,
+    /// Where a column end may cut it instead of moving it, for a box that
+    /// holds lines (see [`is_line_unit`]).
+    cuts: Option<LineCuts>,
 }
 
 /// The boxes of a sliced flex container on the way to the monolithic boxes
@@ -335,6 +347,34 @@ fn grows_with_content(style: &LayoutStyleView<'_>) -> Option<bool> {
     }
 }
 
+/// The items of a grid container, in order of their positions, grouped by
+/// the row they sit in, `Err` when an item spans rows: the margin box of
+/// each item of a row starts where the row starts, and the rows do not
+/// overlap. An item aligned to the start of a taller row ends above the
+/// others, which the moves of a flex line model as well.
+fn grid_rows(tree: &LayoutSession<'_>, items: Vec<usize>) -> Result<Vec<Vec<usize>>, ()> {
+    let span = |id: usize| {
+        let layout = &tree.nodes[id].layout;
+        (
+            layout.location.y - layout.margin.top,
+            layout.location.y + layout.size.height + layout.margin.bottom,
+        )
+    };
+    let mut rows: Vec<(f32, f32, Vec<usize>)> = Vec::new();
+    for id in items {
+        let (start, end) = span(id);
+        match rows.last_mut() {
+            Some((top, bottom, row)) if (start - *top).abs() <= EPSILON => {
+                *bottom = bottom.max(end);
+                row.push(id);
+            }
+            Some((_, bottom, _)) if start < *bottom - EPSILON => return Err(()),
+            _ => rows.push((start, end, vec![id])),
+        }
+    }
+    Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+}
+
 impl Shape {
     /// The border-box height of `node`, a monolithic box, when its style
     /// fixes it: a length with no minimum, maximum or aspect ratio, and,
@@ -364,7 +404,8 @@ impl Shape {
     /// The shape of `container`, a flex container the stream slices whole,
     /// when breaks change its layout (see [`holds_moves`]); `Ok(None)` when
     /// they do not, and `Err` when what moves sits inside boxes whose growth
-    /// is not modelled here: a grid, a box with a minimum or maximum block
+    /// is not modelled here: a grid with an item that spans rows, a table
+    /// row whose cells hold no lines, a box with a minimum or maximum block
     /// size, a multi-line or reversed column flex container, a row flex
     /// container with a gap between its lines or with items that avoid
     /// breaks, a flex line aligned other than at its start or by
@@ -423,10 +464,12 @@ impl Shape {
         {
             return Err(());
         }
-        let avoids = parent.is_some() && avoids_break_inside(layout_node(tree, id).break_inside);
+        let unit = parent.is_some() && is_line_unit(tree, id);
+        let avoids =
+            unit || parent.is_some() && avoids_break_inside(layout_node(tree, id).break_inside);
         let kind = if parent.is_some() && is_monolithic_leaf(tree, id) {
             Kind::Monolithic
-        } else if parent.is_some() && !holds_moves(tree, id, self.starts) {
+        } else if unit || parent.is_some() && !holds_moves(tree, id, self.starts) {
             Kind::Leaf
         } else {
             let node = layout_node(tree, id);
@@ -439,6 +482,16 @@ impl Shape {
             grows = grows_with_content(&style).ok_or(())?;
             match node.display() {
                 DisplayValue::Block | DisplayValue::FlowRoot => Kind::Flow,
+                // A table stacks its captions and row groups, and a row group
+                // its rows, along the block axis, with no spacing between
+                // them (see `is_sliceable_table_part`).
+                DisplayValue::Table
+                | DisplayValue::TableRowGroup
+                | DisplayValue::TableHeaderGroup
+                | DisplayValue::TableFooterGroup => Kind::Flow,
+                // A grid container whose items each sit in one row, which a
+                // break moves like a flex line (see `grid_rows`).
+                DisplayValue::Grid => Kind::Row,
                 DisplayValue::Flex if !style.flex_direction_is_row() => {
                     // A percentage gap resolves against a block size that
                     // the style fixes, not against one its content grows.
@@ -478,16 +531,26 @@ impl Shape {
             lines: Vec::new(),
             leading: leading_insets(tree, id),
             starts_with_box: starts_with_box(tree, id),
+            cuts: unit.then(|| LineCuts::of(tree, id)),
         });
         if !descends {
             return Ok(index);
         }
         // A flex container lays out its items in `order` (CSS Flexbox 1,
-        // 5.4), which keeps the order of the tree among equal values.
+        // 5.4), which keeps the order of the tree among equal values. A table
+        // places its header group first, its footer group last and its
+        // captions at the side they name, so its boxes stack in the order of
+        // their positions.
         let mut items = in_flow_elements(tree, id);
-        if layout_node(tree, id).display() == DisplayValue::Flex {
+        let display = layout_node(tree, id).display();
+        if display == DisplayValue::Flex {
             let cascade = tree.style_views.cascade();
             items.sort_by_key(|&item| cascade.computed[item].order);
+        } else if matches!(display, DisplayValue::Table | DisplayValue::Grid) {
+            items.sort_by(|&a, &b| {
+                let top = |id: usize| tree.nodes[id].layout.location.y;
+                top(a).total_cmp(&top(b))
+            });
         }
         let mut children = Vec::new();
         for child in items {
@@ -496,7 +559,13 @@ impl Shape {
         if matches!(self.nodes[index].kind, Kind::Row) {
             let align_items = style_of(tree, id).align_items();
             let mut grouped = Vec::new();
-            for line in flex_lines(tree, id, children.iter().map(|&(child, _)| child).collect()) {
+            let items = children.iter().map(|&(child, _)| child).collect();
+            let lines = if display == DisplayValue::Grid {
+                grid_rows(tree, items)?
+            } else {
+                flex_lines(tree, id, items)
+            };
+            for line in lines {
                 let mut items = Vec::with_capacity(line.len());
                 for item in line {
                     let style = style_of(tree, item);
@@ -611,10 +680,16 @@ impl Shape {
                 // one that fits. A box that avoids breaks inside it moves
                 // even where no column holds it: it is cut either way, and
                 // the break before it is not avoided.
+                // A box of lines stays where the column end falls between
+                // its lines as Chromium breaks them there.
                 let margin = state.layout(index).margin.top.max(0.0);
                 if offset <= EPSILON
                     || (offset - margin).abs() <= EPSILON
                     || offset + state.height(index) <= column_height + EPSILON
+                    || self.nodes[index]
+                        .cuts
+                        .as_ref()
+                        .is_some_and(|cuts| cuts.allows(column_height - offset))
                 {
                     continue;
                 }

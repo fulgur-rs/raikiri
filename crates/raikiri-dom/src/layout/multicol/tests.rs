@@ -2599,9 +2599,23 @@ fn only_a_table_whose_breaks_match_a_whole_layout_is_sliced() {
     ] {
         assert_eq!(supported(table, top, Some(held)), sliced, "{held}");
     }
-    // Lines in a cell keep the table with the other strategies.
+    // A row whose cells hold lines moves whole to the next column, or is
+    // cut between its lines, with the rest of the table.
+    assert!(supported(
+        table,
+        "display:table-cell;vertical-align:top",
+        Some("display:inline-block;height:10px;width:10px")
+    ));
+    // Unless something in it breaks or is placed apart from the flow, or the
+    // row itself is offset.
     assert!(!supported(
         table,
+        "display:table-cell;vertical-align:top",
+        Some("display:inline-block;height:10px;width:10px|position:absolute;width:5px;height:5px")
+    ));
+    assert!(!supported_in_row(
+        table,
+        "display:table-row;height:150px;position:relative;top:5px",
         "display:table-cell;vertical-align:top",
         Some("display:inline-block;height:10px;width:10px")
     ));

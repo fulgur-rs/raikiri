@@ -124,6 +124,7 @@ mod multicol_forced_columns_over_count_pages;
 mod multicol_grid_slice_surface;
 mod multicol_inline_block_wrapper_surface;
 mod multicol_last_line_edge_surface;
+mod multicol_line_rows_surface;
 mod multicol_max_height_balance;
 mod multicol_nested_column_container_surface;
 mod multicol_page_fill_surface;
