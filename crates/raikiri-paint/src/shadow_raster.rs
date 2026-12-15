@@ -174,8 +174,11 @@ impl Model {
 }
 
 /// The approximation of erf vello_cpu uses for blurred rectangles.
+///
+/// The input is clamped to `[-10, 10]` like vello's own version: erf is
+/// already ±1 there, and larger inputs overflow the polynomial in `f32`.
 fn erf7(x: f32) -> f32 {
-    let x = x * core::f32::consts::FRAC_2_SQRT_PI;
+    let x = x.clamp(-10.0, 10.0) * core::f32::consts::FRAC_2_SQRT_PI;
     let xx = x * x;
     let x = x + (0.24295 + (0.03395 + 0.0104 * xx) * xx) * (x * xx);
     x / (1.0 + x * x).sqrt()

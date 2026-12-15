@@ -30,6 +30,9 @@ fn image_shadow_matches_the_analytic_shadow() {
         // Half-pixel edges give a grid that is not symmetric about the
         // rectangle's center lines.
         (Rect::new(40.5, 30.0, 150.0, 110.5), 8.0, 5.0),
+        // A box hundreds of blurs wide, whose erf inputs reach far past the
+        // range where the approximation stays finite.
+        (Rect::new(-1900.0, 60.0, 2100.0, 100.0), 0.0, 2.0),
     ] {
         let analytic = raster(|scene| {
             scene.draw_box_shadow(Affine::IDENTITY, rect, GREY, radius, std_dev);
