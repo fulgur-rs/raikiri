@@ -955,8 +955,8 @@ pub(super) fn is_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
 
 /// Where a column end may cut a box that holds lines and moves whole (see
 /// [`is_line_unit`]) instead of moving it: between its lines and through
-/// none of its other boxes, with as many lines of each paragraph above the
-/// cut as its `orphans` asks for, or all of them. Chromium breaks a table
+/// none of its other boxes, below at least one of them, with as many lines
+/// of each paragraph that it splits above the cut as its `orphans` asks for. Chromium breaks a table
 /// row or a grid item there, and moves it to the next column otherwise.
 #[derive(Debug, Default)]
 pub(super) struct LineCuts {
@@ -1010,16 +1010,20 @@ impl LineCuts {
             .all(|&(start, end)| start >= -EPSILON && end <= height + EPSILON)
     }
 
-    /// Whether a column end `at` below the top of the border box may cut it.
+    /// Whether a column end `at` below the top of the border box may cut it:
+    /// a line or box of it ends above the cut and none crosses it, and each
+    /// paragraph that the cut splits keeps `orphans` lines above it. A
+    /// paragraph below the cut, or above it, is whole.
     pub(super) fn allows(&self, at: f32) -> bool {
         !self.paragraphs.is_empty()
+            && self.spans.iter().any(|&(_, end)| end <= at + EPSILON)
             && !self
                 .spans
                 .iter()
                 .any(|&(start, end)| start < at - EPSILON && end > at + EPSILON)
             && self.paragraphs.iter().all(|(ends, orphans)| {
                 let above = ends.iter().filter(|&&end| end <= at + EPSILON).count();
-                above == ends.len() || above >= *orphans
+                above == 0 || above == ends.len() || above >= *orphans
             })
     }
 }

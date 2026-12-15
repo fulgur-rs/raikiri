@@ -169,3 +169,45 @@ fn lines_past_an_item_keep_the_grid_with_the_other_strategies() {
         &[("a", &[(0, 0, 20, 10)]), ("b", &[(0, 10, 20, 40)])],
     );
 }
+
+/// The column end falls between two paragraphs of a grid item, below all lines of the first, so the column end cuts the item there: a paragraph wholly below the cut needs no lines above it.
+#[test]
+fn a_column_end_between_paragraphs_cuts_the_item() {
+    expect(
+        "<div style='columns:4;column-gap:0;width:400px;height:100px;column-fill:auto'><div id=f style='display:grid;grid-template-columns:20px'><div id=a><div id=s style='height:70px'></div><div id=p1>aa aa aa</div><div id=p2>aa aa aa</div></div></div></div>",
+        &[
+            ("f", &[(0, 0, 100, 100), (100, 0, 100, 30)]),
+            ("a", &[(0, 0, 20, 100), (100, 0, 20, 30)]),
+            ("p1", &[(0, 70, 20, 30)]),
+            ("p2", &[(100, 0, 20, 30)]),
+        ],
+    );
+}
+
+/// The same cut between the paragraphs of a table cell cuts its row there.
+#[test]
+fn a_column_end_between_paragraphs_cuts_the_row() {
+    expect(
+        "<div style='columns:4;column-gap:0;width:400px;height:100px;column-fill:auto'><table id=f style='border-spacing:0;width:20px'><tr id=r><td style='padding:0'><div id=s style='height:70px'></div><div id=p1>aa aa aa</div><div id=p2>aa aa aa</div></td></tr></table></div>",
+        &[
+            ("f", &[(0, 0, 20, 100), (100, 0, 20, 30)]),
+            ("r", &[(0, 0, 20, 100), (100, 0, 20, 30)]),
+            ("p1", &[(0, 70, 20, 30)]),
+            ("p2", &[(100, 0, 20, 30)]),
+        ],
+    );
+}
+
+/// The column end falls below a box of the item that holds no lines and above its only paragraph, so the column end cuts the item there.
+#[test]
+fn a_column_end_after_a_box_above_the_lines_cuts_the_item() {
+    expect(
+        "<div style='columns:4;column-gap:0;width:400px;height:100px;column-fill:auto'><div id=f style='display:grid;grid-template-columns:20px'><div id=a style='height:60px'>aa</div><div id=b><div id=s style='height:40px'></div><div id=p2>aa aa aa</div></div></div></div>",
+        &[
+            ("f", &[(0, 0, 100, 100), (100, 0, 100, 30)]),
+            ("a", &[(0, 0, 20, 60)]),
+            ("b", &[(0, 60, 20, 40), (100, 0, 20, 30)]),
+            ("p2", &[(100, 0, 20, 30)]),
+        ],
+    );
+}
