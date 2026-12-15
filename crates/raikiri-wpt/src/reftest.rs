@@ -3482,8 +3482,10 @@ pub(crate) fn render_raikiri_pages_with_resources(
         let mut paint_result = Ok(());
         let rgba = render_to_buffer::<VelloCpuImageRenderer, _>(
             |painter| {
+                // Blurred shadows are drawn from cached images on raster output.
+                let mut painter = raikiri_paint::ShadowImageScene::new(painter);
                 paint_result = raikiri_paint::paint_single_page_with_margin_values(
-                    painter,
+                    &mut painter,
                     document,
                     cascade,
                     page_box,

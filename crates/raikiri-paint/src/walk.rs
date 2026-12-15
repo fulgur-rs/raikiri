@@ -3616,11 +3616,14 @@ fn fill_rounded_background(
     }
 }
 
-/// Paint non-inset `box-shadow` entries behind an element's background.
+/// Paint the outer `box-shadow`s of a box at (`abs_x`, `abs_y`) of size
+/// `width` x `height`.
 ///
-/// The renderer's rounded-rectangle shadow primitive provides the exact
-/// geometry for the initial outer-shadow slice. Inset shadows and fully
-/// per-corner radii remain follow-up work.
+/// An outer shadow is drawn only outside the border box (CSS Backgrounds 3
+/// §7.1: it is clipped inside the border box), so the shadows are painted
+/// in a clip layer that leaves out the box's rounded border edge. The
+/// shadow shape itself takes the largest corner radius; inset shadows and
+/// per-corner shadow radii remain follow-up work.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_element_box_shadows(
     scene: &mut impl PaintScene,
@@ -3635,10 +3638,16 @@ pub(crate) fn paint_element_box_shadows(
     if width <= 0.0 || height <= 0.0 {
         return;
     }
-    let radius = used_border_radii(border_radius, width as f64, height as f64)
-        .into_iter()
-        .flatten()
-        .fold(0.0, f64::max);
+    let radii = used_border_radii(border_radius, width as f64, height as f64);
+    let radius = radii.into_iter().flatten().fold(0.0, f64::max);
+    let border_box = Rect::new(
+        abs_x as f64,
+        abs_y as f64,
+        abs_x as f64 + width as f64,
+        abs_y as f64 + height as f64,
+    );
+    let mut painted = Vec::new();
+    let mut reach = border_box;
     for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
         let color = match shadow.color {
             TextShadowColor::CurrentColor => current_color,
@@ -3660,19 +3669,51 @@ pub(crate) fn paint_element_box_shadows(
             continue; // cov:ignore: non-finite computed lengths are rejected before painting
         }
         let rect = Rect::new(
-            abs_x as f64 + offset_x - spread,
-            abs_y as f64 + offset_y - spread,
-            abs_x as f64 + width as f64 + offset_x + spread,
-            abs_y as f64 + height as f64 + offset_y + spread,
+            border_box.x0 + offset_x - spread,
+            border_box.y0 + offset_y - spread,
+            border_box.x1 + offset_x + spread,
+            border_box.y1 + offset_y + spread,
         );
+        // A negative spread can shrink the shadow to nothing (CSS
+        // Backgrounds 3 §7.1); an inverted rectangle would draw mirrored.
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            continue;
+        }
+        let blur = blur.max(0.0);
+        // The blur reaches 2.5 standard deviations past the rectangle; a
+        // pixel more covers antialiasing at its edge.
+        let extent = 2.5 * blur + 1.0;
+        reach = reach.union(rect.inflate(extent, extent));
+        painted.push((rect, color, (radius + spread).max(0.0), blur));
+    }
+    if painted.is_empty() {
+        return;
+    }
+    // The border edge winds against the outer rectangle, so the nonzero
+    // clip covers everything between the two.
+    let mut clip = BezPath::new();
+    clip.extend(kurbo::Shape::path_elements(&reach, 0.1));
+    clip.extend(
+        rounded_rect_path(
+            border_box.x0,
+            border_box.y0,
+            border_box.x1,
+            border_box.y1,
+            radii,
+        )
+        .reverse_subpaths(),
+    );
+    scene.push_clip_layer(Affine::IDENTITY, &clip);
+    for (rect, color, radius, blur) in painted {
         scene.draw_box_shadow(
             Affine::IDENTITY,
             rect,
             Color::from_rgba8(color.r, color.g, color.b, color.a),
-            (radius + spread).max(0.0),
-            blur.max(0.0),
+            radius,
+            blur,
         );
     }
+    scene.pop_layer();
 }
 
 /// Paint a regular element border with a rounded outer edge when the four
