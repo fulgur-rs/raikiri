@@ -192,10 +192,11 @@ const REGIONS: [&str; 8] = [
 ];
 
 // cov:ignore: bench-only item; workspace tests do not instrument this target.
-const BASE_CSS: &str = "\
-body { font-family: \"Lato\", \"M+ 1p\"; font-size: 10.5pt; line-height: 1.6; color: #222; margin: 0 }\
-h1, h2, h3 { font-weight: bold; line-height: 1.3 }\
-code, pre { font-family: \"Hasubi Mono\"; font-size: 9pt }";
+const BASE_CSS: &str = concat!(
+    "body { font-family: \"Lato\", \"M+ 1p\"; font-size: 10.5pt; line-height: 1.6; color: #222; margin: 0 }",
+    "h1, h2, h3 { font-weight: bold; line-height: 1.3 }",
+    "code, pre { font-family: \"Hasubi Mono\"; font-size: 9pt }",
+);
 
 /// A small deterministic generator (SplitMix64), so documents do not depend
 /// on a random-number crate's output stability.
