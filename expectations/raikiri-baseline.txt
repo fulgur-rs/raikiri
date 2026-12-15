@@ -3796,6 +3796,7 @@ css/css-text/word-break/word-break-keep-all-008.html
 css/css-text/word-break/word-break-keep-all-010.html
 css/css-text/word-break/word-break-keep-all-011.html
 css/css-text/word-break/word-break-keep-all-063.html
+css/css-text/word-break/word-break-keep-all-u002d.html
 css/css-text/word-break/word-break-min-content-004.html
 css/css-text/word-break/word-break-min-content-007.html
 css/css-text/word-break/word-break-normal-ethiopic.html
@@ -5646,6 +5647,7 @@ css/css-flexbox/justify-content-sideways-001.html
 # --- letter-spacing percentages (WPT pin 97ea26e2, EXACT, Linux, 2026-12-10) ---
 # Pass once a percentage or calc() letter-spacing is used as the share of the font size of the text it spaces (CSS Text 4 section 8.2), the font size of each element an inherited percentage reaches. KEEP in audit-vacuous-passes.
 css/CSS2/css1/c542-letter-sp-001.xht
+css/css-fonts/font-face-unicode-range-nbsp.html
 css/css-text/letter-spacing/letter-spacing-percent-001.html
 
 # --- column-height and column-wrap rows of columns (WPT pin, EXACT, Linux, 2026-12-12) ---
