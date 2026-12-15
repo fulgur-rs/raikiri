@@ -506,6 +506,7 @@ impl CascadeResult {
     /// A caller that copies a result and then changes its element results in
     /// place calls this, so that caches keyed by either identity do not take
     /// the copy for the result it was made from.
+    #[doc(hidden)]
     pub fn renew_generations(&mut self) {
         self.generation = NEXT_CASCADE_GENERATION.fetch_add(1, Ordering::Relaxed);
         self.element_generation = self.generation;

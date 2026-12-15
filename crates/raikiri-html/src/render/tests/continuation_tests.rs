@@ -893,8 +893,9 @@ fn a_cancellation_between_continuations_stops_before_the_next_copy() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Cancels the run on its fourth image: the first continuation's own
-    /// layout resolves it last, after its measurement, the probe and the
-    /// first layout. The projection of the continuation's pages sees the
+    /// layout resolves it last, after the first layout, the pass that
+    /// settles the page geometries and the continuation's measurement. The
+    /// projection of the continuation's pages sees the
     /// cancellation, so no second copy of the document is made.
     struct AbortOnFourthResolve {
         controller: raikiri_traits::AbortController,
