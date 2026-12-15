@@ -32,6 +32,8 @@ raikiri-dom = { workspace = true, features = ["continuation-diagnostics", "table
 raikiri-traits = { workspace = true }
 raikiri-paint = { workspace = true }
 anyrender = { workspace = true }
+# Decodes the WOFF/WOFF2 fonts the document corpus loads from the WPT checkout.
+wuff = { workspace = true }
 
 [[bench]]
 name = "fulgur_baseline"
@@ -67,6 +69,10 @@ harness = false
 
 [[bench]]
 name = "paint_document"
+harness = false
+
+[[bench]]
+name = "document_corpus"
 harness = false
 
 [[bench]]

@@ -2635,6 +2635,7 @@ dependencies = [
  "raikiri-style",
  "raikiri-traits",
  "triomphe",
+ "wuff",
 ]
 
 [[package]]
