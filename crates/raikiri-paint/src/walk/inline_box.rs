@@ -36,7 +36,6 @@ pub(crate) fn paint_inline_box(
     suppress_edges: bool,
     background_slice: Option<&crate::ifc_text::BackgroundSlice>,
     progression: InlineProgression,
-    transformed: bool,
     x: f32,
     y: f32,
     pixel_source: Option<&dyn ImagePixelSource>,
@@ -50,7 +49,6 @@ pub(crate) fn paint_inline_box(
         suppress_edges,
         background_slice,
         progression,
-        transformed,
         (x, y),
     );
     let env = InlineBoxEnv {
@@ -120,15 +118,13 @@ struct InlineBox<'a> {
 
 impl<'a> InlineBox<'a> {
     /// The piece `piece` of the element with the style `cv`, in the paragraph
-    /// whose content box is at `(x, y)`. `transformed` tells whether the
-    /// element's transform applies to the piece.
+    /// whose content box is at `(x, y)`.
     fn new(
         cv: &'a ComputedValues,
         piece: &raikiri_dom::InlineBoxPiece,
         suppress_edges: bool,
         background_slice: Option<&'a crate::ifc_text::BackgroundSlice>,
         progression: InlineProgression,
-        transformed: bool,
         (x, y): (f32, f32),
     ) -> Self {
         let outer = piece.border_box;
@@ -161,7 +157,7 @@ impl<'a> InlineBox<'a> {
             let zero = ComputedBorderRadius::all(raikiri_style::ComputedLength::ZERO);
             (full_border, zero, zero)
         } else {
-            carried_edges(cv, progression, (low_edge, high_edge), transformed)
+            carried_edges(cv, progression, (low_edge, high_edge))
         };
         let padding = Edges {
             left: (content.x - outer.x - border.left.width().px()).max(0.0),
@@ -519,13 +515,11 @@ impl InlineBox<'_> {
 /// corner radii of the whole element.
 ///
 /// A side whose edge the piece does not carry has no border, and the corners
-/// at that edge are square. `transformed` tells whether the element's
-/// transform applies to the piece.
+/// at that edge are square.
 fn carried_edges(
     cv: &ComputedValues,
     progression: InlineProgression,
     (low_edge, high_edge): (bool, bool),
-    transformed: bool,
 ) -> (
     Sides<raikiri_style::resolve::ComputedBorder>,
     ComputedBorderRadius,
@@ -536,9 +530,7 @@ fn carried_edges(
         raikiri_style::resolve::ComputedLengthPercentageOrCalc::Px(0.0),
     );
     // The same rule as the element visit: radii only for a box that draws a
-    // border or a background, and never under a filter or an applied
-    // transform. `transformed` is false for a non-replaced inline box, which
-    // is not transformable (CSS Transforms 1 §3), whatever its `transform`.
+    // border or a background, and never under a filter.
     let has_background_image = cv.has_background_image();
     let joined_radius = |border: &Sides<raikiri_style::resolve::ComputedBorder>| {
         let has_border = [&border.top, &border.right, &border.bottom, &border.left]
@@ -547,7 +539,6 @@ fn carried_edges(
         paintable_border_radius(
             &cv.border_radius,
             (has_border || cv.background_color.a > 0 || has_background_image)
-                && !transformed
                 && cv.filter.is_empty(),
         )
     };

@@ -436,12 +436,16 @@ fn transforms_on_inline_boxes_change_nothing() {
 }
 
 #[test]
-fn transformed_atomic_inlines_keep_square_corners() {
-    // The element visit drops corner radii under an applied transform; the
-    // inline engine paints atomic inline boxes and atomic `::before` boxes
-    // with the same rule.
+fn transformed_boxes_keep_their_rounded_corners() {
+    // CSS Backgrounds 3 §5 rounds the corners of the border box whatever
+    // transform it is painted through, as Chromium does. Atomic inline boxes
+    // and atomic `::before` boxes follow the same rule.
     let image = "url(\"data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2210%22%20height=%2210%22/%3E\")";
     for (body, css) in [
+        (
+            "<div class=b></div>",
+            ".b { width: 40px; height: 30px; transform: rotate(10deg) }".to_string(),
+        ),
         (
             "<p>a<span class=b></span>b</p>",
             ".b { display: inline-block; width: 20px; height: 10px; \
@@ -456,15 +460,43 @@ fn transformed_atomic_inlines_keep_square_corners() {
             ),
         ),
     ] {
-        assert_eq!(
-            recorded(
-                body,
-                &format!("{css} .b, p::before {{ border-radius: 4px }}")
-            ),
-            recorded(body, &css),
-            "{css}",
+        let rounded = recorded(
+            body,
+            &format!("{css} .b, p::before {{ border-radius: 4px }}"),
+        );
+        assert_ne!(rounded, recorded(body, &css), "{css}");
+        assert!(
+            rounded.contains("CurveTo"),
+            "{css}: the fill has round corners"
         );
     }
+}
+
+/// The RGBA pixels of the first page of `body`, 300x200.
+fn raster(body: &str, css: &str) -> Vec<u8> {
+    let document = lay_out(body, css);
+    let page = document.page(0).expect("page");
+    let scene = native_scene(&page, 1);
+    anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |out| anyrender::PaintScene::append_scene(out, scene, Affine::IDENTITY),
+        300,
+        200,
+    )
+}
+
+#[test]
+fn a_translated_circle_stays_round() {
+    // A 40px circle moved 30px right: its center is red, and the corner of
+    // its border box stays clear.
+    let pixels = raster(
+        "<div class=b></div>",
+        "body { margin: 0 } .b { width: 40px; height: 40px; border-radius: 20px; \
+         transform: translateX(30px) }",
+    );
+    let at = |x: usize, y: usize| &pixels[(y * 300 + x) * 4..][..4];
+    // The page margin puts the box at (20, 20); the transform at (50, 20).
+    assert_eq!(at(70, 40), [255, 0, 0, 255], "center");
+    assert_ne!(at(51, 21), [255, 0, 0, 255], "corner");
 }
 
 #[test]

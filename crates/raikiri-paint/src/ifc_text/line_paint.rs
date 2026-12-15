@@ -3,9 +3,7 @@
 //! go into.
 
 use super::typographic::{self, BackgroundSlice, GroupShape, Paragraph, TypographicPaint};
-use super::{
-    IfcPosition, draw_custom_highlights, line_rect, piece_fixed_viewport, transform_applies,
-};
+use super::{IfcPosition, draw_custom_highlights, line_rect, piece_fixed_viewport};
 use crate::text::DecorationContext;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
@@ -409,7 +407,6 @@ impl<'a> LinePaint<'a, '_> {
                         WritingMode::VerticalRl | WritingMode::SidewaysRl
                     ),
                 },
-                transform_applies(document, cascade, piece.node, cv),
                 x,
                 y,
                 self.pixel_source,
@@ -500,7 +497,6 @@ impl<'a> LinePaint<'a, '_> {
                 self.writing_mode,
                 cv.direction == raikiri_style::property::Direction::Rtl,
             ),
-            false,
             position.x,
             position.y + position.shift_y,
             self.pixel_source,
@@ -581,7 +577,6 @@ impl<'a> LinePaint<'a, '_> {
                     self.writing_mode,
                     cv.direction == raikiri_style::property::Direction::Rtl,
                 ),
-                transform_applies(document, cascade, piece.node, cv),
                 position.x + dx,
                 position.y + position.shift_y + dy - line_shift,
                 self.pixel_source,
