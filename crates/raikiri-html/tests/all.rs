@@ -30,6 +30,7 @@ mod cell_unbreakable_box_page_break_surface;
 mod clipped_lines_after_forced_break_surface;
 mod cloned_page_lines_surface;
 mod closing_edges_after_broken_boxes_surface;
+mod collapsed_border_halves_surface;
 mod column_flex_items_line_page_break_surface;
 mod column_wrap_intrinsic_cross;
 mod combined_render;

@@ -22,11 +22,13 @@ cargo bench -p raikiri-bench --bench streaming_document -- first_page_document
 | `fulgur_baseline` | Historical single-page table-shaped workload | HTML → first-page PNG | Input generation and warm-up |
 | `streaming_memory` | Text document lengths from `RAIKIRI_STREAM_SECTIONS` | Batch vs streaming peak live heap and elapsed time | Input generation and cache warm-up |
 | `table_memory` | One three-column table; row counts from `RAIKIRI_TABLE_ROWS` | Peak live heap and retained heap of parsing and of batch layout, the sizes of the parsed tree and cascade, streaming peak, and elapsed time; `RAIKIRI_TABLE_TIMING=1` reports times only, without counting (the counting allocator stays installed and idle) | Input generation and cache warm-up |
+| `frame_seek` | One 1920×1080 frame of an animated composition: eight cards with a large `box-shadow`, inline `transform`/`opacity` | `parse_cascade_frame`, `layout_frame`, `paint_frame`; single-threaded raster with blurred shadows from cached images (`raster_frame`) and analytic shadows (`raster_frame_analytic_shadows`) | Each stage's input, prepared once and eagerly (layout takes a fresh DOM per iteration; the raster painter is reused across frames); both raster paths are checked to draw the same pixels |
 | `pseudo_output_sharing` | Repeated pseudo-element styles | Pseudo output sharing costs | See target module documentation |
 | `document_corpus` | Synthetic report, invoice, Japanese book, card catalog (paged) and documentation page (screen) at two sizes each, with WPT fonts | `corpus_cascade`: parse and cascade; `corpus_layout`: paged layout; `corpus_page_output`: fragments, text runs, paint order and margin boxes of every page; `corpus_screen_layout`: fresh single-page layout; `corpus_screen_paint`: paint command recording | Document generation, font decoding, and the probe layout |
 
 The five stage/page targets add 48 Criterion cases. Fixture generation and
-validation are lazy: a name filter does not prepare unrelated cases. Each
+validation are lazy (except in `frame_seek`, which prepares its one frame up
+front): a name filter does not prepare unrelated cases. Each
 case probes its output before measuring, so a missing stylesheet, lost text,
 empty paint recording or missing pages cannot silently appear as a speedup.
 

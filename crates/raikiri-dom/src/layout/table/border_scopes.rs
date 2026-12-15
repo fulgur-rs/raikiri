@@ -6,11 +6,10 @@ fn publish_paint(tree: &mut LayoutSession<'_>, state: &BorderState) {
     #[cfg(test)]
     let mut applied = 0;
     for cell in &state.cells {
-        tree.table_layout_node_mut(cell.node_id).collapsed_border =
-            state.physical_paint(cell.paint);
+        tree.table_layout_node_mut(cell.node_id).collapsed_border = state.published_paint(cell);
         // The junction heights only hold where the cell's top and bottom
         // borders are centered on their grid lines.
-        let centered = state.block_outer().is_some();
+        let centered = state.centered_outer().is_some();
         tree.table_layout_node_mut(cell.node_id).collapsed_corners = state
             .physical_corners(cell.corners)
             .map(|corners| CollapsedCorners {
@@ -20,8 +19,8 @@ fn publish_paint(tree: &mut LayoutSession<'_>, state: &BorderState) {
                 ..corners
             });
         tree.table_layout_node_mut(cell.node_id).flags.set(
-            NodeFlags::CENTERED_COLLAPSED_BLOCK_BORDERS,
-            state.block_outer().is_some(),
+            NodeFlags::CENTERED_COLLAPSED_BORDERS,
+            state.centered_outer().is_some(),
         );
         #[cfg(test)]
         {
@@ -58,7 +57,7 @@ fn save_paint(tree: &LayoutSession<'_>, state: &BorderState) -> PaintSnapshot {
                 idx,
                 node.collapsed_border,
                 node.collapsed_corners,
-                node.centered_collapsed_block_borders(),
+                node.centered_collapsed_borders(),
             )
         })
         .collect()
@@ -70,7 +69,7 @@ fn restore_paint(tree: &mut LayoutSession<'_>, saved: PaintSnapshot) {
         tree.table_layout_node_mut(idx).collapsed_corners = corners;
         tree.table_layout_node_mut(idx)
             .flags
-            .set(NodeFlags::CENTERED_COLLAPSED_BLOCK_BORDERS, centered);
+            .set(NodeFlags::CENTERED_COLLAPSED_BORDERS, centered);
     }
 }
 

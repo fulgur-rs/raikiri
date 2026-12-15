@@ -64,7 +64,8 @@ mod border_scopes;
 mod border_state;
 mod boundaries;
 pub(super) mod cache;
-use border_state::BorderState;
+use border_state::{BorderFrame, BorderState};
+pub(super) use cache::publish_centered_table_borders;
 mod cell_index;
 pub(crate) mod headers;
 pub(crate) mod row_moves;
@@ -7521,23 +7522,12 @@ fn cell_at<'a>(
     index.at(row, col).map(|cell| (cell, &grid.cells[cell]))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CellBorderSide {
     Top,
     Right,
     Bottom,
     Left,
-}
-
-impl CellBorderSide {
-    /// The side across the table: left and right swap, top and bottom stay.
-    fn flipped(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-            side => side,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -7560,13 +7550,15 @@ fn border_candidate(
         .collapsed_border
         .as_ref()
         .or(node.computed_border.as_ref())?;
-    let widths = doc.table_style(node_id).border();
-    let (border, taffy_width) = match side {
-        CellBorderSide::Top => (borders.top, widths.top),
-        CellBorderSide::Right => (borders.right, widths.right),
-        CellBorderSide::Bottom => (borders.bottom, widths.bottom),
-        CellBorderSide::Left => (borders.left, widths.left),
+    let border = match side {
+        CellBorderSide::Top => borders.top,
+        CellBorderSide::Right => borders.right,
+        CellBorderSide::Bottom => borders.bottom,
+        CellBorderSide::Left => borders.left,
     };
+    // The width the box declares: a collapsed table's own layout border is
+    // the used outer half of its lines, which the resolution here yields.
+    let taffy_width = LengthPercentage::length(border.width().px());
     // Columns and column groups come in document order.
     let order = u32::try_from(node_id)
         .unwrap_or(u32::MAX)
@@ -8055,11 +8047,17 @@ fn resolve_collapsed_table_edges(
             if winner.border == own.border && winner.taffy_width == own.taffy_width {
                 continue;
             }
-            state.set_side(
+            // The table paints its own line along the whole edge; the cell
+            // takes it too, without a width or paint of its own, so that the
+            // junctions on the edge weigh the table's line against the lines
+            // that meet it there.
+            state.take_table_side(
                 node_id,
                 side,
-                own.border.without_line(),
-                LengthPercentage::length(0.0),
+                CollapsedBorderCandidate {
+                    taffy_width: LengthPercentage::length(0.0),
+                    ..winner
+                },
             );
         }
     }
@@ -8234,12 +8232,15 @@ fn resolve_collapsed_borders(
     let columns = column_parts(doc, table_idx, columns_removed);
     resolve_collapsed_part_borders(doc, state, grid, &columns);
     resolve_collapsed_table_edges(doc, state, grid, table_idx);
-    if !table_writing_mode(doc, table_idx).is_vertical() {
+    if state.frame().is_horizontal() {
         resolve_collapsed_corners(state, grid);
     }
 }
 
-fn resolve_centered_block_borders(
+/// Resolve the borders of `grid` and center them on its grid lines: each
+/// cell takes half of each line it lies on, and the table keeps the outer
+/// halves of the lines along its edges ([`BorderState::centered_outer`]).
+fn resolve_centered_borders(
     doc: &LayoutSession<'_>,
     state: &mut BorderState,
     grid: &TableGrid,
@@ -8252,10 +8253,12 @@ fn resolve_centered_block_borders(
     resolve_collapsed_row_borders(doc, state, grid);
     resolve_collapsed_cell_borders(doc, state, grid, index);
     resolve_collapsed_part_borders(doc, state, grid, &column_parts(doc, table_idx, false));
-    let metrics = state.block_metrics_before_table_edges(doc, grid, table_idx, basis);
+    let metrics = state.centered_metrics_before_table_edges(doc, grid, table_idx, basis);
     resolve_collapsed_table_edges(doc, state, grid, table_idx);
-    resolve_collapsed_corners(state, grid);
-    state.install_block_metrics(metrics);
+    if state.frame().is_horizontal() {
+        resolve_collapsed_corners(state, grid);
+    }
+    state.install_centered_metrics(metrics);
 }
 
 /// The two border states of a table with collapsed columns in the collapsed
@@ -8423,7 +8426,12 @@ fn border_width_with_columns_in_place(
     if rows_shown.rows.is_empty() {
         // Nothing shows, so no cell border meets the table's own.
         state.reset_authored(doc, grid);
-        return (table_border.left + table_border.right, 0.0, state.clone());
+        let width = state
+            .centered_outer()
+            .map_or(table_border.left + table_border.right, |outer| {
+                outer.left + outer.right
+            });
+        return (width, 0.0, state.clone());
     }
     let index = CellIndex::new(&rows_shown);
     state.reset_authored(doc, grid);
@@ -8446,20 +8454,38 @@ fn compute_collapsed_lines(
     table_border: &Edges<f32>,
     basis: Option<f32>,
 ) -> CollapsedLines {
-    if !state.flipped() {
-        return collapsed_lines_in_frame(doc, state, grid, index, table_border, basis);
+    if let Some(outer) = state.centered_outer() {
+        // Every line is centered on its grid line: the cells take the inner
+        // halves, so the tracks meet without overlap, and the table keeps the
+        // outer halves.
+        return CollapsedLines {
+            col_overlaps: vec![0.0; usize::from(grid.n_cols).saturating_sub(1)],
+            row_overlaps: vec![0.0; grid.rows.len().saturating_sub(1)],
+            outer_left: outer.left,
+            outer_right: outer.right,
+            outer_top: outer.top,
+            outer_bottom: outer.bottom,
+        };
     }
-    // The state keeps its sides in the frame of a table whose columns run from
-    // left to right, so the table's own border enters mirrored and the outer
-    // widths leave turned around again.
-    let mirrored = Edges {
-        left: table_border.right,
-        right: table_border.left,
-        ..*table_border
-    };
-    let mut lines = collapsed_lines_in_frame(doc, state, grid, index, &mirrored, basis);
-    std::mem::swap(&mut lines.outer_left, &mut lines.outer_right);
-    lines
+    // The state keeps its sides in the frame of the grid, so the table's own
+    // border enters on those sides and the outer widths leave turned around
+    // again.
+    let frame = state.frame();
+    let lines =
+        collapsed_lines_in_frame(doc, state, grid, index, &frame.edges(*table_border), basis);
+    let outer = frame.physical_edges(Edges {
+        top: lines.outer_top,
+        right: lines.outer_right,
+        bottom: lines.outer_bottom,
+        left: lines.outer_left,
+    });
+    CollapsedLines {
+        outer_left: outer.left,
+        outer_right: outer.right,
+        outer_top: outer.top,
+        outer_bottom: outer.bottom,
+        ..lines
+    }
 }
 
 fn collapsed_lines_in_frame(

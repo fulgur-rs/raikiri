@@ -2627,6 +2627,7 @@ name = "raikiri-bench"
 version = "0.0.8"
 dependencies = [
  "anyrender",
+ "anyrender_vello_cpu",
  "criterion",
  "raikiri",
  "raikiri-dom",
@@ -2635,6 +2636,7 @@ dependencies = [
  "raikiri-style",
  "raikiri-traits",
  "triomphe",
+ "vello_cpu",
  "wuff",
 ]
 

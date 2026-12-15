@@ -66,7 +66,9 @@ fn repeated_table_probes_build_grid_and_resolve_borders_once() {
 }
 
 #[test]
-fn width_changes_recompute_borders_but_keep_the_grid() {
+fn width_changes_keep_the_grid_and_the_centered_borders() {
+    // Collapsed borders centered on the grid lines do not depend on the
+    // width the table is laid out at, so they resolve once.
     let (mut doc, table, _) = fixture(2, 2);
     GRID_BUILDS.with(|count| count.set(0));
     BORDER_RESOLUTIONS.with(|count| count.set(0));
@@ -89,7 +91,7 @@ fn width_changes_recompute_borders_but_keep_the_grid() {
     }
     assert_eq!(widths, [100.0, 200.0, 100.0]);
     assert_eq!(GRID_BUILDS.with(|count| count.get()), 1);
-    assert_eq!(BORDER_RESOLUTIONS.with(|count| count.get()), 3);
+    assert_eq!(BORDER_RESOLUTIONS.with(|count| count.get()), 1);
 }
 
 #[test]
@@ -108,7 +110,9 @@ fn size_probe_does_not_cache_cell_layout_or_temporary_widths() {
     input.run_mode = RunMode::PerformLayout;
     let wide = compute_table_layout_in_session(&mut session, table.into(), input);
     assert!(wide.size.width > narrow.size.width);
-    assert_eq!(session.nodes[first].layout.size.width, 100.0);
+    // The cell's box adds the inner halves of the table's 3px edge lines to
+    // its content width.
+    assert_eq!(session.nodes[first].layout.size.width, 103.0);
     session.record_pass_override(
         first,
         width_override(ComputedLengthPercentageOrAuto::Px(20.0)),
@@ -116,7 +120,7 @@ fn size_probe_does_not_cache_cell_layout_or_temporary_widths() {
     session.table_layout_node_mut(first).cache.clear();
     let restored = compute_table_layout_in_session(&mut session, table.into(), input);
     assert_eq!(restored.size, narrow.size);
-    assert_eq!(session.nodes[first].layout.size.width, 20.0);
+    assert_eq!(session.nodes[first].layout.size.width, 23.0);
 }
 
 #[test]

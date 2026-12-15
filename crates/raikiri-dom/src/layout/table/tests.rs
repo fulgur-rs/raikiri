@@ -1035,7 +1035,7 @@ fn both_cells_paint_the_winner_of_their_shared_border() {
 }
 
 #[test]
-fn an_edge_cell_side_yields_to_a_winning_table_border() {
+fn an_edge_cell_side_takes_a_winning_table_border() {
     let mut doc = Document::new();
     let table = collapsed_cell(
         &mut doc,
@@ -1063,8 +1063,10 @@ fn an_edge_cell_side_yields_to_a_winning_table_border() {
 
     let losing_bottom_border = used[&losing].bottom;
     let losing_sides = doc.nodes[losing].collapsed_border().expect("resolved");
-    assert_eq!(losing_sides.bottom.style(), BorderStyle::None);
-    assert_eq!(losing_sides.bottom.width().px(), 0.0);
+    // The cell paints the table's line on that edge, with no width of its
+    // own.
+    assert_eq!(losing_sides.bottom.style(), BorderStyle::Solid);
+    assert_eq!(losing_sides.bottom.width().px(), 5.0);
     assert_eq!(losing_bottom_border, LengthPercentage::length(0.0));
     // The right side is an inner boundary, not a table edge.
     assert_eq!(losing_sides.right.style(), BorderStyle::Outset);
@@ -1685,10 +1687,11 @@ fn fixed_layout_ignores_non_first_row_widths() {
 }
 
 #[test]
-fn collapse_overlaps_adjoining_borders_by_pairwise_min() {
-    // CSS 2.1 §17.6.2 (simplified max-width resolution): two 4px-bordered
-    // cells collapse the interior line to max(4, 4) = 4 by overlapping
-    // the boxes by min(4, 4) = 4.
+fn collapse_centers_adjoining_borders_on_their_shared_line() {
+    // CSS 2.1 §17.6.2: two 4px-bordered cells collapse the interior line to
+    // max(4, 4) = 4, centered on the grid line. Each cell holds 2px of it, so
+    // the boxes meet without overlapping (Chromium 158 places them at 2 and
+    // 18, 16px wide each, in a 36px table).
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", None::<&str>);
     let body = doc.append_element(Some(html), "body", None::<&str>);
@@ -1726,21 +1729,13 @@ fn collapse_overlaps_adjoining_borders_by_pairwise_min() {
 
     let l0 = doc.nodes[td1].layout;
     let l1 = doc.nodes[td2].layout;
-    let overlap = (l0.location.x + l0.size.width) - l1.location.x;
-    assert!(
-        (overlap - 4.0).abs() < 1.0,
-        "collapsed interior line should overlap by 4px, got {overlap}"
-    );
+    assert_eq!(l0.location.x + l0.size.width, l1.location.x);
+    assert_eq!(doc.nodes[td1].layout.border.right, 2.0);
+    assert_eq!(doc.nodes[td2].layout.border.left, 2.0);
     let tl = doc.nodes[table_idx].layout;
-    // Right-flush invariant: the 4px border of the last cell is the table's
-    // right edge (no padding, no table border), so the cell's far edge meets
-    // it — the interior overlap must not leave slack, and the border must not
-    // be counted again outside the cell.
-    assert!(
-        (tl.size.width - (l1.location.x + l1.size.width)).abs() < 1.0,
-        "table right edge should flush with the last cell, got {}",
-        tl.size.width
-    );
+    // The table keeps the outer half of the last cell's right border beyond
+    // the cell's box.
+    assert_eq!(tl.size.width - (l1.location.x + l1.size.width), 2.0);
 }
 
 #[test]
@@ -1819,7 +1814,10 @@ fn explicit_single_row_height_resolves_percentage_child() {
 
 #[test]
 fn explicit_table_height_respects_box_sizing() {
-    for (box_sizing, expected_outer) in [("border-box", 100.0), ("content-box", 140.0)] {
+    // A collapsing table's border is the outer half of its widest edge line
+    // (10px of the 20px border), so a content-box height of 100px makes the
+    // table 120px tall, as in Chromium 158.
+    for (box_sizing, expected_outer) in [("border-box", 100.0), ("content-box", 120.0)] {
         let mut doc = Document::new();
         let html = doc.append_element(Some(0), "html", None::<&str>);
         let body = doc.append_element(Some(html), "body", None::<&str>);
