@@ -2284,11 +2284,22 @@ fn is_sized_paragraph(tree: &LayoutSession<'_>, child: usize) -> bool {
         && node.break_inside == raikiri_style::property::BreakInside::Auto
         && !node.has_before_or_after_content
         && !multicol_subtree_has_float(tree, child)
-        && style_dimension_length(style.size().height).is_some_and(|height| height > 0.0)
+        && sized_by_height_or_maximum(&style)
         && style.min_size().height.is_auto()
-        && style.max_size().height.is_auto()
         && !style.margin().top.is_auto()
         && !style.margin().bottom.is_auto()
+}
+
+/// Whether `style` gives a box a positive height of its own, or no height
+/// but a positive maximum one that its content may reach: either way its
+/// lines may overflow the height it ends up with.
+fn sized_by_height_or_maximum(style: &LayoutStyleView<'_>) -> bool {
+    let positive = |dimension| style_dimension_length(dimension).is_some_and(|height| height > 0.0);
+    if style.size().height.is_auto() {
+        positive(style.max_size().height.into())
+    } else {
+        positive(style.size().height) && style.max_size().height.is_auto()
+    }
 }
 
 /// Whether `child` is an in-flow block-level box that makes a formatting

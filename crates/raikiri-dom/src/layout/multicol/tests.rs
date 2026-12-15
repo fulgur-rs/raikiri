@@ -5626,8 +5626,9 @@ fn only_a_first_child_at_the_top_of_a_multicol_starts_the_outer_columns() {
 
 #[test]
 fn only_in_flow_paragraphs_with_content_heights_count_as_paragraph_children() {
-    let paragraphs = |child_style: &str| {
+    let paragraphs_in = |child_style: &str, media| {
         let mut doc = Document::new();
+        doc.set_fragmentation_media(media);
         let html = doc.append_element(Some(0), "html", None::<&str>);
         let body = doc.append_element(Some(html), "body", Some("margin:0"));
         let parent = doc.append_element(
@@ -5644,7 +5645,17 @@ fn only_in_flow_paragraphs_with_content_heights_count_as_paragraph_children() {
             multicol_has_only_paragraph_children(session, parent, false)
         })
     };
+    let paragraphs =
+        |child_style: &str| paragraphs_in(child_style, raikiri_style::MediaType::Screen);
+    // Printed columns cut a scroll container between its lines, as they cut
+    // a box that does not clip; on screen they place it whole.
+    assert!(paragraphs_in(
+        "display:block;height:20px;overflow:hidden",
+        raikiri_style::MediaType::Print
+    ));
     assert!(paragraphs("display:block;margin:0"));
+    // A maximum height sizes a box of lines as a height does.
+    assert!(paragraphs("display:block;max-height:20px"));
     // A single paragraph keeps the existing path.
     assert!(!paragraphs("display:none"));
     assert!(paragraphs(
@@ -5710,7 +5721,6 @@ fn only_in_flow_paragraphs_with_content_heights_count_as_paragraph_children() {
         "display:block;height:20px;margin-top:auto",
         "display:block;height:50%;margin:0",
         "display:block;min-height:20px",
-        "display:block;max-height:20px",
         "display:block;margin:0;writing-mode:vertical-rl",
         "display:block;margin:0;position:sticky;left:10px",
         "display:block;margin:0;position:sticky;top:5px",
