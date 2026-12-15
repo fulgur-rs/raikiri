@@ -142,12 +142,11 @@ fn comparison_margins_place_items_floats_tables_and_positioned_boxes() {
     }
 }
 
-/// Line layout takes only a linear `px + percent` inline edge, so the
-/// percentage branches of a comparison margin on a non-atomic inline box
-/// resolve against zero: `max(3px, 5%)` is 3px, where Chromium uses 9px. The
-/// box still lays out instead of failing the paragraph.
+/// The percentage branches of a comparison margin on a non-atomic inline box
+/// resolve against the containing block's width: `max(3px, 5%)` is 9px in
+/// the 180px paragraph, as in Chromium.
 #[test]
-fn inline_box_comparison_margin_resolves_percentages_against_zero() {
+fn inline_box_comparison_margin_resolves_percentages_against_the_containing_block() {
     let span = |style: &str| {
         rect(
             &format!(
@@ -158,7 +157,7 @@ fn inline_box_comparison_margin_resolves_percentages_against_zero() {
     };
     let plain = span("");
     let compared = span("margin-left:max(3px, 5%)");
-    assert_eq!(compared.0 - plain.0, 3.0);
+    assert_eq!(compared.0 - plain.0, 9.0);
     let negative = span("margin-left:min(-2px, 5%)");
     assert_eq!(negative.0 - plain.0, -2.0);
 }

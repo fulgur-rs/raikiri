@@ -518,7 +518,7 @@ impl FirstLetter {
                 box_id = generated_node_id(origin, PseudoElem::FirstLetter);
                 let inline = styled(doc, cascade, &cv, context_node, fonts)?;
                 let (mut edges, mut edge_percents) = style::inline_edges(&cv, context_node, fonts)?;
-                let keeps_start = !(self.started && !continuing_box);
+                let keeps_start = !self.started || continuing_box;
                 let keeps_end = !self.continues_in_other_container(doc, source_owner);
                 let comparison = style::ComparisonEdges::of(&cv, (keeps_start, keeps_end));
                 if !keeps_start {
