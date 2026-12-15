@@ -8161,7 +8161,6 @@ fn inline_border_image_tile_ends(
         false,
         None,
         InlineProgression::new(writing_mode, false),
-        false,
         0.0,
         0.0,
         None,

@@ -15,7 +15,7 @@ use anyrender::filters::{Filter, FilterEffect};
 use anyrender::{Glyph as AnyrenderGlyph, PaintScene, Scene};
 use kurbo::{Affine, Rect};
 use peniko::{Fill, Mix};
-use raikiri_dom::generated_content::{computed_for_id, generated_origin};
+use raikiri_dom::generated_content::computed_for_id;
 use raikiri_dom::{Document, PositionedLines, cumulative_offset};
 use raikiri_style::CascadeResult;
 use raikiri_style::property::{CssColor, TextShadowColor};
@@ -1234,19 +1234,3 @@ fn draw_shadow_marks(
 
 #[cfg(test)]
 mod tests;
-
-/// Whether the box of the element or pseudo-element `id` that an inline
-/// piece paints has a transform that applies to it: an atomic `::before` or
-/// `::after` with a transform, or a transformable element with one.
-fn transform_applies(
-    document: &Document,
-    cascade: &CascadeResult,
-    id: usize,
-    cv: &raikiri_style::ComputedValues,
-) -> bool {
-    if generated_origin(id).is_some() {
-        raikiri_dom::paint_rules::pseudo_transform(cascade, id).is_some()
-    } else {
-        document.get_node(id).is_some() && raikiri_dom::has_applied_transform(document, id, cv)
-    }
-}
