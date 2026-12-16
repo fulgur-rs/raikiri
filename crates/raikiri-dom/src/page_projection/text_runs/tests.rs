@@ -1072,6 +1072,12 @@ fn inter_character_annotation_glyphs_are_reported_upright_one_below_the_other() 
     assert_eq!(positions.len(), 2, "{positions:?}");
     assert_eq!(positions[0].0, positions[1].0, "{positions:?}");
     assert_eq!(positions[1].1 - positions[0].1, 5.0, "{positions:?}");
+    // The origin is on the annotation's own baseline, beside its glyphs.
+    assert!(
+        (annotation.origin.0 - positions[0].0).abs() <= 5.0,
+        "{:?} {positions:?}",
+        annotation.origin
+    );
     assert!(document.omitted_text_run_roots(&cascade).is_empty());
 }
 

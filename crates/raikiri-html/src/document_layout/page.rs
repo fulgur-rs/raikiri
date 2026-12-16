@@ -958,8 +958,9 @@ impl<'a> Page<'a> {
     /// move the positions, elsewhere [`PositionedGlyphRun::transform`] maps
     /// the positions to the page.
     /// A paragraph whose text is placed by geometry the runs do not model
-    /// has no runs here: overlapping or unrooted column placements, a transform other than a translation on the
-    /// paragraph or an ancestor inside columns, a singular transform, a
+    /// has no runs here: overlapping or unrooted column placements, a
+    /// transform other than a translation on the paragraph or an ancestor
+    /// inside columns, a singular transform, a
     /// percentage translation of a box split into column fragments, a
     /// relative offset or translation inside columns that moves an overflow
     /// or column clip around the paragraph, or a fixed box not placed by

@@ -659,6 +659,43 @@ fn a_vertical_document_has_runs_on_every_page() {
     assert_runs_partition_the_document(&result);
 }
 
+#[test]
+fn vertical_margin_box_runs_match_paint() {
+    for mode in ["vertical-rl", "sideways-lr"] {
+        for orientation in ["mixed", "upright"] {
+            let result = lay_out(
+                "<p>kept</p>",
+                &format!(
+                    "@page {{ @left-middle {{ content: 'Ab cd'; font: 10px/10px Ahem; \
+                     writing-mode: {mode}; text-orientation: {orientation} }} }}"
+                ),
+            );
+            let page = result.pages().next().expect("a page");
+            let runs: Vec<_> = page
+                .margin_boxes()
+                .iter()
+                .flat_map(|margin_box| margin_box.text_runs())
+                .map(|run| (run.vertical, run.glyph_transform.is_some(), expanded(&run)))
+                .collect();
+            assert!(
+                !runs.is_empty() && runs.iter().all(|run| run.0),
+                "{mode} {orientation}"
+            );
+            assert_eq!(
+                runs.iter().any(|run| run.1),
+                orientation == "mixed" || mode == "sideways-lr"
+            );
+            let drawn = drawn(&page, result.page_count());
+            for glyph in runs.iter().flat_map(|run| &run.2) {
+                assert!(
+                    drawn.iter().any(|other| close(glyph, other)),
+                    "{mode} {orientation}: {glyph:?} is not drawn: {drawn:?}"
+                );
+            }
+        }
+    }
+}
+
 /// The outline transforms of the glyphs the painter draws for `page`, by
 /// glyph id, apart from the identity.
 fn drawn_glyph_transforms(page: &Page<'_>, page_count: u32) -> Vec<(u32, [f64; 4])> {

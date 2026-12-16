@@ -13,9 +13,7 @@
 //!   are written with the place the page gave them;
 //! - the laid-out box of every node of each distinct laid-out document, read
 //!   through [`crate::node_layout::NodeBox`], the style getters of the box,
-//!   written by [`crate::style_view`], and the lines of every paragraph, with
-//!   the pieces of the lines in a vertical writing mode, whose text the page
-//!   API gives no runs for.
+//!   written by [`crate::style_view`], and the lines of every paragraph.
 //!
 //! Numbers are written by [`number`], which keeps every `f32` apart from every
 //! other: the shortest decimal text that parses back to the same value, so
@@ -153,9 +151,7 @@ fn page(out: &mut String, page: &Page<'_>) {
 }
 
 /// Writes a page-margin box: its fields, the glyph runs of its text, and the
-/// shaped lines behind them. The box's `Debug` form counts the lines; text in
-/// a vertical writing mode has no glyph runs, so its lines are listed with the
-/// pieces they hold.
+/// shaped lines behind them. The box's `Debug` form counts the lines.
 fn margin_box(out: &mut String, margin_box: &MarginBox) {
     let _ = writeln!(out, "{margin_box:#?}");
     for run in margin_box.text_runs() {
@@ -166,59 +162,30 @@ fn margin_box(out: &mut String, margin_box: &MarginBox) {
     };
     let _ = writeln!(out, "  shaped {:?}", text.shaped());
     for (index, line) in text.shaped().lines().iter().enumerate() {
-        let mode = line.writing_mode();
         shaped_line(
             out,
             index,
-            mode,
+            line.writing_mode(),
             line.block_offset(),
             line.metrics(),
-            mode.is_vertical().then(|| line.fragments()),
         );
     }
 }
 
-/// Writes a shaped line: its writing mode, its offset and its metrics, then
-/// the `pieces` it holds when the caller passes them. Callers pass the pieces
-/// of lines in a vertical writing mode only: the runs of the page API carry
-/// the placement of horizontal text, and vertical text has none.
-fn shaped_line<P: std::fmt::Debug>(
+/// Writes a shaped line: its writing mode, its offset and its metrics. Its
+/// glyphs are in the runs of the page.
+fn shaped_line(
     out: &mut String,
     index: usize,
     mode: impl std::fmt::Debug,
     block_offset: f32,
     metrics: impl std::fmt::Debug,
-    pieces: Option<impl IntoIterator<Item = P>>,
 ) {
     let _ = writeln!(
         out,
         "    line {index} mode={mode:?} block_offset={} metrics={metrics:?}",
         number(block_offset),
     );
-    for piece in pieces.into_iter().flatten() {
-        let _ = writeln!(out, "      {}", without_font_layers(&format!("{piece:?}")));
-    }
-}
-
-/// `text` without the layer number of the `FontId`s in it.
-///
-/// The text engine numbers the layers of fonts it registers across the whole
-/// process, so the number tells how many layers the cases that ran before
-/// have made, not what the case laid out. The index of the face in its layer
-/// stays.
-fn without_font_layers(text: &str) -> String {
-    const LAYER: &str = "FontId { layer: ";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(LAYER) {
-        out.push_str(&rest[..at]);
-        out.push_str("FontId { ");
-        rest = &rest[at + LAYER.len()..];
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        rest = rest.strip_prefix(", ").unwrap_or(rest);
-    }
-    out.push_str(rest);
-    out
 }
 
 fn fragment(out: &mut String, label: &str, fragment: &Fragment<'_>) {
@@ -246,8 +213,8 @@ fn text_run(out: &mut String, run: &PositionedGlyphRun<'_>) {
     let _ = writeln!(
         out,
         "  run line={:?} source={:?} font_index={} font_bytes={} size={} variations={:?} \
-         coords={:?} synthesis={:?} origin={} advance={} ascent={} descent={} text={:?} \
-         text_offset={} transform={:?} color={:?}",
+         coords={:?} synthesis={:?} origin={} vertical={} glyph_transform={:?} advance={} \
+         ascent={} descent={} text={:?} text_offset={} transform={:?} color={:?}",
         run.line,
         run.source,
         run.font.index,
@@ -257,6 +224,8 @@ fn text_run(out: &mut String, run: &PositionedGlyphRun<'_>) {
         run.normalized_coords,
         run.synthesis,
         numbers(&[run.origin.0, run.origin.1]),
+        run.vertical,
+        run.glyph_transform,
         number(run.advance),
         number(run.ascent),
         number(run.descent),
@@ -391,17 +360,14 @@ fn nodes(out: &mut String, page: &Page<'_>) {
             numbers(&layout.margin),
         );
         crate::style_view::write(out, document, cascade, index);
-        // The lines of a paragraph. Text in a vertical writing mode has no
-        // runs on the page, so the pieces of its lines are written here.
+        // The lines of a paragraph.
         for (line_index, line) in node.ifc_lines().unwrap_or_default().iter().enumerate() {
-            let mode = line.writing_mode();
             shaped_line(
                 out,
                 line_index,
-                mode,
+                line.writing_mode(),
                 line.block_offset(),
                 line.metrics(),
-                mode.is_vertical().then(|| line.fragments()),
             );
         }
     }

@@ -329,11 +329,10 @@ pub struct PositionedGlyphRun<'a> {
     pub glyph_transform: Option<PaintTransform>,
     /// Inline size of the run.
     pub advance: f32,
-    /// Ascent of the font at the run's size, above the baseline: towards the
-    /// right of a vertical run.
+    /// Ascent of the font at the run's size, above its alphabetic baseline.
     pub ascent: f32,
     /// Descent of the font at the run's size, as a positive distance below
-    /// the baseline: towards the left of a vertical run.
+    /// its alphabetic baseline.
     pub descent: f32,
     /// The run's part of the processed text: after white-space collapsing
     /// and text transformation, as it was shaped.
@@ -354,7 +353,8 @@ pub struct PositionedGlyphRun<'a> {
     pub color: CssColor,
     /// Used decoration segments, including lines propagated from ancestors.
     /// Generated text, ellipses and vertical runs have no decoration segments
-    /// in this version.
+    /// in this version; the built-in painter draws no decoration lines on
+    /// vertical text either.
     pub decorations: Vec<crate::DecorationLine>,
     /// Used `text-shadow` list of the run's text (CSS Text Decoration 3 §4),
     /// in declaration order: the first shadow is painted on top, and every
@@ -1492,7 +1492,7 @@ pub(crate) fn standalone_runs<'a>(
                 (false, run.glyph_transform()),
                 run.bidi_level() % 2 == 1,
                 (x, y),
-                line.block_offset() + run.baseline(),
+                converter.point(0.0, line.block_offset() + run.baseline()),
                 placed,
             )
             else {
@@ -1632,14 +1632,13 @@ struct PlacedRun {
 /// The pen runs along the physical axis of the run's inline axis: the line's,
 /// or the paragraph's block axis for an annotation `turned` across it.
 /// `axes` are the run's glyph axes in the line's logical coordinates, and
-/// `baseline` is the block position of its baseline in them, from the line
-/// origin `line_origin`.
+/// `baseline` is a point of its baseline, from the line origin `line_origin`.
 fn place_glyphs(
     converter: &shodo::geometry::PhysicalConverter,
     (turned, axes): (bool, shodo::GlyphTransform),
     rtl: bool,
     line_origin: (f32, f32),
-    baseline: f32,
+    (baseline_x, baseline_y): (f32, f32),
     mut placed: Vec<PlacedGlyph>,
 ) -> Option<PlacedRun> {
     let (inline_x, inline_y) = if turned {
@@ -1651,12 +1650,12 @@ fn place_glyphs(
     // Glyphs are listed in the direction the pen moves: left to right, or
     // top to bottom. A right-to-left run lists its last logical glyph first,
     // and so does a vertical run whose text runs upwards, as in
-    // `sideways-lr`.
+    // `sideways-lr`, or an annotation turned to run leftwards.
+    let ends = placed.first().zip(placed.last());
     let reverse = if vertical {
-        placed
-            .first()
-            .zip(placed.last())
-            .is_some_and(|(first, last)| last.1 < first.1)
+        ends.is_some_and(|(first, last)| last.1 < first.1)
+    } else if turned {
+        ends.is_some_and(|(first, last)| last.0 < first.0)
     } else {
         rtl
     };
@@ -1664,7 +1663,6 @@ fn place_glyphs(
         placed.reverse();
     }
     let first = placed.first()?;
-    let (baseline_x, baseline_y) = converter.point(0.0, baseline);
     let origin = if vertical {
         (line_origin.0 + baseline_x, first.1)
     } else {
@@ -1746,9 +1744,21 @@ fn glyph_run<'a>(
         )
     };
     let (dx, dy) = (x + positioned.offset.0, y + positioned.offset.1);
+    // A point of the run's baseline, from the line origin. An annotation's
+    // baseline lies in its own line, which may be turned across the
+    // paragraph's.
     let baseline = positioned.annotation.map_or_else(
-        || line.line.block_offset() + run.baseline(),
-        |annotation| annotation.baseline,
+        || {
+            line.converter
+                .point(0.0, line.line.block_offset() + run.baseline())
+        },
+        |annotation| {
+            let (inline, block) = annotation.to_paragraph(
+                run.inline_start(),
+                annotation.line.block_offset() + run.baseline(),
+            );
+            line.converter.point(inline, block)
+        },
     );
     let turned = positioned
         .annotation
