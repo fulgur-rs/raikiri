@@ -5689,3 +5689,11 @@ css/css-sizing/clone-nowrap-intrinsic-size.html
 # Pass once @font-face ascent-override and descent-override set the face's metrics (CSS Fonts 4 section 4.11), and once word-break: keep-all keeps the break after a hyphen-minus between letters, as Chromium's ASCII line-break table does.
 css/css-fonts/font-face-unicode-range-nbsp.html
 css/css-text/word-break/word-break-keep-all-u002d.html
+
+# --- Shodo 0.0.49: Japanese word-break: auto-phrase (WPT pin 97ea26e2, EXACT, Linux, 2026-12-16) ---
+# Pass once lang=ja text with word-break: auto-phrase breaks between phrases found by the BudouX model that browsers use, never where a normal break is forbidden (no-break space, word joiner, zero width joiner), and lays out soft hyphens without hyphenation unless the line overflows. Vacuity audit: all KEEP.
+css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html
+css/css-text/word-break/auto-phrase/word-break-auto-phrase-003.html
+css/css-text/word-break/auto-phrase/word-break-auto-phrase-004.html
+css/css-text/word-break/auto-phrase/word-break-auto-phrase-005.html
+css/css-text/word-break/auto-phrase/word-break-auto-phrase-006.html
