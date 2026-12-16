@@ -2546,6 +2546,67 @@ fn a_printed_scroll_container_is_sliced_only_around_plain_blocks() {
 }
 
 #[test]
+fn a_printed_scroll_container_leaves_its_whole_placement_only_for_lines_that_go_on() {
+    // A scroll container with `style` around a block of two lines, one of
+    // them after `inline`, in printed or shown columns, and whether the
+    // stream places it whole.
+    let whole = |style: &str, inline: Option<&str>, media| {
+        let mut doc = Document::new();
+        doc.set_fragmentation_media(media);
+        let html = doc.append_element(Some(0), "html", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("margin:0"));
+        let parent = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:200px;height:100px;columns:2;column-gap:0;column-fill:auto"),
+        );
+        let scroller = doc.append_element(Some(parent), "div", Some(style));
+        let held = doc.append_element(Some(scroller), "div", Some("display:block"));
+        doc.append_text(held, "a");
+        doc.append_element(Some(held), "br", None::<&str>);
+        if let Some(css) = inline {
+            doc.append_element(Some(held), "span", Some(css));
+        }
+        doc.append_text(held, "a");
+        layout_nested_flex_float_fixture(&mut doc);
+        with_bridged_session(&mut doc, |session| {
+            lineless::is_monolithic_scroll_box(session, scroller)
+        })
+    };
+    let print = raikiri_style::MediaType::Print;
+    let plain = "display:block;overflow:hidden;height:80px";
+    // Printed columns break it between its lines, and each piece clips
+    // them; on screen it stays whole.
+    assert!(!whole(plain, None, print));
+    assert!(whole(plain, None, raikiri_style::MediaType::Screen));
+    // An inline box in its lines may be one a column end does not cut.
+    assert!(whole(
+        plain,
+        Some("display:inline-block;width:10px;height:10px"),
+        print
+    ));
+    // The strategies that break between lines keep them in the first piece
+    // of a box with block margins, padding or border, one that an offset
+    // moves, or one whose height its minimum or its aspect ratio sets, where
+    // its clip would hide those past a column end.
+    for extra in [
+        "padding-top:4px",
+        "border-bottom:2px solid",
+        "margin-top:8px",
+        "position:relative",
+        "min-height:10px",
+        "display:flow-root",
+    ] {
+        assert!(whole(&format!("{plain};{extra}"), None, print), "{extra}");
+    }
+    assert!(whole(
+        "display:block;overflow:hidden;width:100px;aspect-ratio:2",
+        None,
+        print
+    ));
+}
+
+#[test]
 fn only_a_table_whose_breaks_match_a_whole_layout_is_sliced() {
     // A table of one row of 150px whose cell holds `content`.
     let supported_in_row = |table: &str, row: &str, cell: &str, content: Option<&str>| {
@@ -5626,8 +5687,9 @@ fn only_a_first_child_at_the_top_of_a_multicol_starts_the_outer_columns() {
 
 #[test]
 fn only_in_flow_paragraphs_with_content_heights_count_as_paragraph_children() {
-    let paragraphs = |child_style: &str| {
+    let paragraphs_in = |child_style: &str, media| {
         let mut doc = Document::new();
+        doc.set_fragmentation_media(media);
         let html = doc.append_element(Some(0), "html", None::<&str>);
         let body = doc.append_element(Some(html), "body", Some("margin:0"));
         let parent = doc.append_element(
@@ -5644,6 +5706,14 @@ fn only_in_flow_paragraphs_with_content_heights_count_as_paragraph_children() {
             multicol_has_only_paragraph_children(session, parent, false)
         })
     };
+    let paragraphs =
+        |child_style: &str| paragraphs_in(child_style, raikiri_style::MediaType::Screen);
+    // Printed columns cut a scroll container between its lines, as they cut
+    // a box that does not clip; on screen they place it whole.
+    assert!(paragraphs_in(
+        "display:block;height:20px;overflow:hidden",
+        raikiri_style::MediaType::Print
+    ));
     assert!(paragraphs("display:block;margin:0"));
     // A single paragraph keeps the existing path.
     assert!(!paragraphs("display:none"));

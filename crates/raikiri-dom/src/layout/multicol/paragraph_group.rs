@@ -780,10 +780,12 @@ fn takes_height_of_its_own(tree: &LayoutSession<'_>, id: usize) -> bool {
 }
 
 /// Whether the wrapper `id` paints a background or borders, which a piece of
-/// it in each column it reaches shows.
+/// it in each column it reaches shows, or clips what it holds, which a piece
+/// of it in each column clips there (see [`lineless::is_cut_clipping_box`]).
 pub(super) fn paints_pieces(tree: &LayoutSession<'_>, id: usize) -> bool {
     layout_node(tree, id).paints_background_color
         || style_of(tree, id).border() != Edges::splat(LengthPercentage::ZERO)
+        || lineless::is_cut_clipping_box(tree, id)
 }
 
 /// The least room a column needs to take a piece of a sliced box, and the
@@ -1663,7 +1665,10 @@ fn collect(
         // where they end, as one with no lines is, unless it avoids breaks or
         // a cut would paint it wrong: then it goes whole to a column that
         // holds it. Its lines must lie inside its height, or they would reach
-        // past the piece that holds them.
+        // past the piece that holds them, unless a column end may break
+        // between them: then the lines past its height go on from the top of
+        // the next column, below its last piece where they overflow it, as
+        // they would in one column (Chromium).
         if sized == SizedBoxes::All && output.size.height > 0.0 && is_sized_paragraph(tree, child) {
             let lines = node.ifc.as_ref()?.lines.as_ref()?;
             let (before, after) = block_edges(&layout);
@@ -1671,24 +1676,6 @@ fn collect(
                 .lines
                 .last()
                 .map(|line| line.block_offset() + line.block_size())?;
-            if node.ifc_writing_mode() != Some(shodo::geometry::WritingMode::HorizontalTb)
-                || !paragraph_boxes_are_atomic(tree, child)
-                || multicol_subtree_has_float(tree, child)
-                || node.has_before_or_after_content
-                || !reach.is_finite()
-                || before + reach + after > output.size.height + f32::EPSILON
-                || !margin_top.is_finite()
-                || !margin_bottom.is_finite()
-            {
-                return None;
-            }
-            high += output.size.height + margin_top.abs() + margin_bottom.abs();
-            let whole = Paragraph::whole_box(
-                output.size.height,
-                margin_top,
-                margin_bottom,
-                Some(lines.lines.len()),
-            );
             // One with block margins goes whole to a column: the pages do
             // not yet place the pieces of its lines beside its margins.
             let sliced = margin_top == 0.0
@@ -1705,6 +1692,24 @@ fn collect(
                 && lines.lines.len() > 1
                 && node.layout_position() == Position::Static
                 && node.ifc.as_ref().is_some_and(|root| root.boxes.is_empty());
+            if node.ifc_writing_mode() != Some(shodo::geometry::WritingMode::HorizontalTb)
+                || !paragraph_boxes_are_atomic(tree, child)
+                || multicol_subtree_has_float(tree, child)
+                || node.has_before_or_after_content
+                || !reach.is_finite()
+                || before + reach + after > output.size.height + f32::EPSILON && !breaks_lines
+                || !margin_top.is_finite()
+                || !margin_bottom.is_finite()
+            {
+                return None;
+            }
+            high += output.size.height + margin_top.abs() + margin_bottom.abs();
+            let whole = Paragraph::whole_box(
+                output.size.height,
+                margin_top,
+                margin_bottom,
+                Some(lines.lines.len()),
+            );
             paragraphs.push(Some(Paragraph {
                 break_before: false,
                 avoids_before: false,

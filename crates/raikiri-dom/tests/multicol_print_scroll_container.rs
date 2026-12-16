@@ -5,7 +5,7 @@
 //! for the same documents.
 
 use raikiri_html::{
-    LayoutOptions, LayoutStatus, RenderResources, layout, parse_html_with_resources,
+    FragmentKind, LayoutOptions, LayoutStatus, RenderResources, layout, parse_html_with_resources,
 };
 use raikiri_style::MediaType;
 use raikiri_traits::{LayoutConfig, PageDefaults};
@@ -162,4 +162,188 @@ fn a_printed_scroll_container_balances_columns_by_what_it_shows() {
         ),
         [(0.0, 30.0, 100.0, 25.0), (100.0, 0.0, 100.0, 55.0)]
     );
+}
+
+/// An `(x, y, width, height)` rect.
+type Rect = (f32, f32, f32, f32);
+
+/// A placed fragment: its name, its rect, and the rect it clips what it
+/// holds to, if any.
+type Placed = (String, Rect, Option<Rect>);
+
+/// What the layout of `body` for `media` places: for each fragment of an
+/// element with an id, the id, its `(x, y, width, height)` and the rect it
+/// clips what it holds to, if any; and for each line of text, `"line"` and
+/// its rect.
+fn placed(body: &str, media: MediaType) -> Vec<Placed> {
+    let html = format!(
+        "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
+         body {{ margin: 0 }}</style>{body}"
+    );
+    let resources = RenderResources::new();
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let status = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::builder().fragmentation_media(media).build(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout");
+    let LayoutStatus::Completed(result) = status else {
+        panic!("expected a complete layout");
+    };
+    let page = result.page(0).expect("one page");
+    let dom = page.dom();
+    page.fragments()
+        .filter_map(|fragment| {
+            let name = match fragment.kind() {
+                FragmentKind::Text => "line".to_owned(),
+                _ => dom.attr(fragment.node(), "id")?.to_owned(),
+            };
+            let rect = fragment.rect();
+            let clip = fragment
+                .overflow_clip()
+                .map(|clip| (clip.rect.x, clip.rect.y, clip.rect.width, clip.rect.height));
+            Some((name, (rect.x, rect.y, rect.width, rect.height), clip))
+        })
+        .collect()
+}
+
+/// Six 20px lines, in two 100px columns filled in turn, below a 30px box:
+/// three fit in the first column.
+fn lines_in_columns(scroller_style: &str, wrapped: bool) -> String {
+    let lines = "a<br>a<br>a<br>a<br>a<br>a";
+    let content = if wrapped {
+        format!("<div id=t>{lines}</div>")
+    } else {
+        lines.to_owned()
+    };
+    format!(
+        "<div style='columns: 2; width: 200px; height: 100px; column-gap: 0; \
+         column-fill: auto; font: 16px/20px monospace'><div style='height: 30px'></div>\
+         <div id=s style='{scroller_style}'>{content}</div></div>"
+    )
+}
+
+/// The pieces of `#s` among `placed`, with the rects they clip to.
+fn pieces_of(placed: &[Placed], id: &str) -> Vec<(Rect, Option<Rect>)> {
+    placed
+        .iter()
+        .filter(|(name, _, _)| name == id)
+        .map(|&(_, rect, clip)| (rect, clip))
+        .collect()
+}
+
+/// The lines among `placed`.
+fn lines_of(placed: &[Placed]) -> Vec<(f32, f32)> {
+    placed
+        .iter()
+        .filter(|(name, _, _)| name == "line")
+        .map(|&(_, (x, y, _, _), _)| (x, y))
+        .collect()
+}
+
+/// A printed scroll container that holds lines of text is cut at the column
+/// end like a box that does not clip: the lines that do not fit go on at the
+/// top of the next column, and each piece clips them, so the last 10px piece
+/// shows only the top of the fourth line (Chromium prints it so). On screen
+/// it moves on whole.
+#[test]
+fn a_printed_scroll_container_breaks_between_its_lines() {
+    let cut = [(0.0, 30.0, 100.0, 70.0), (100.0, 0.0, 100.0, 10.0)];
+    let first_lines = [(0.0, 30.0), (0.0, 50.0), (0.0, 70.0)];
+    let next_lines = [(100.0, 0.0), (100.0, 20.0), (100.0, 40.0)];
+    for wrapped in [true, false] {
+        for style in [
+            "overflow: hidden; height: 80px",
+            "overflow: auto; height: 80px",
+            "overflow: hidden; max-height: 80px",
+        ] {
+            let found = placed(&lines_in_columns(style, wrapped), MediaType::Print);
+            assert_eq!(
+                pieces_of(&found, "s"),
+                cut.map(|rect| (rect, Some(rect))),
+                "{style} {wrapped}"
+            );
+            assert_eq!(
+                lines_of(&found),
+                [first_lines, next_lines].concat(),
+                "{style} {wrapped}"
+            );
+            if wrapped {
+                assert_eq!(
+                    pieces_of(&found, "t"),
+                    [
+                        ((0.0, 30.0, 100.0, 70.0), None),
+                        ((100.0, 0.0, 100.0, 60.0), None)
+                    ],
+                    "{style}"
+                );
+            }
+            let shown = placed(&lines_in_columns(style, wrapped), MediaType::Screen);
+            let whole = (100.0, 0.0, 100.0, 80.0);
+            assert_eq!(
+                pieces_of(&shown, "s"),
+                [(whole, Some(whole))],
+                "{style} {wrapped}"
+            );
+        }
+    }
+}
+
+/// A box that `overflow: clip` clips holds lines of text: the columns break
+/// it between them on screen too, where they used to leave the container a
+/// single column as wide as itself.
+#[test]
+fn a_box_that_clips_its_lines_breaks_between_them_on_screen_too() {
+    let cut = [(0.0, 30.0, 100.0, 70.0), (100.0, 0.0, 100.0, 10.0)];
+    for wrapped in [true, false] {
+        for media in [MediaType::Print, MediaType::Screen] {
+            let found = placed(
+                &lines_in_columns("overflow: clip; height: 80px", wrapped),
+                media,
+            );
+            assert_eq!(
+                pieces_of(&found, "s"),
+                cut.map(|rect| (rect, Some(rect))),
+                "{media:?} {wrapped}"
+            );
+        }
+    }
+}
+
+/// A box with a height or a maximum height whose own lines overflow it is
+/// cut at the column end, and the lines past the cut go on at the top of the
+/// next column, past its last piece, as Chromium shows and prints them. It
+/// used to move whole to the next column and grow to hold them.
+#[test]
+fn a_box_whose_lines_overflow_its_height_breaks_between_them() {
+    for (style, media) in [
+        ("height: 80px", MediaType::Print),
+        ("height: 80px", MediaType::Screen),
+        ("max-height: 80px", MediaType::Print),
+        ("max-height: 80px", MediaType::Screen),
+    ] {
+        let found = placed(&lines_in_columns(style, false), media);
+        assert_eq!(
+            pieces_of(&found, "s"),
+            [
+                ((0.0, 30.0, 100.0, 70.0), None),
+                ((100.0, 0.0, 100.0, 10.0), None)
+            ],
+            "{style} {media:?}"
+        );
+        assert_eq!(
+            lines_of(&found),
+            [
+                (0.0, 30.0),
+                (0.0, 50.0),
+                (0.0, 70.0),
+                (100.0, 0.0),
+                (100.0, 20.0),
+                (100.0, 40.0)
+            ],
+            "{style} {media:?}"
+        );
+    }
 }
