@@ -795,7 +795,10 @@ pub(super) fn layout(
         }
         let mut style = child_style(tree, child);
         if style.box_generation_mode() == BoxGenerationMode::None {
-            if inputs.run_mode == RunMode::PerformLayout {
+            // A box that layout never wrote to has nothing laid out to clear.
+            if inputs.run_mode == RunMode::PerformLayout
+                && tree.nodes[usize::from(child)].written_state().is_some()
+            {
                 tree.compute_child_layout_with_block_ctx(child, LayoutInput::HIDDEN, None);
             }
             continue;

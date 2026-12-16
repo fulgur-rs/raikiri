@@ -248,6 +248,7 @@ fn apply_computed_to_style_in_session_inner(
     super::initial_containing_block::prepare_root_element(doc);
     bridge_writing_modes(doc, cascade);
     let initial = ComputedValues::initial();
+    let unshown = unshown_boxes(doc, cascade);
     let mut settled_styles = vec![Settled::default(); doc.nodes.len()];
     for (idx, slot) in settled_styles.iter_mut().enumerate() {
         if doc.nodes[idx].kind() == NodeKind::Text {
@@ -262,6 +263,12 @@ fn apply_computed_to_style_in_session_inner(
             }
         }
         if doc.nodes[idx].kind() != NodeKind::Element {
+            continue;
+        }
+        if stays_unbridged(doc, &unshown, idx) {
+            // Inside a box that is not shown, no box is shown either.
+            let position = cascade.computed[idx].position.clone();
+            doc.set_box_properties(idx, DisplayValue::None, position);
             continue;
         }
         let vertical_sized = vertical_logical_sized(cascade, idx);
@@ -597,7 +604,7 @@ fn apply_computed_to_style_in_session_inner(
     // Whether a box is a non-atomic inline box depends on its parent's
     // display, which the loop above has now bridged for every node.
     for idx in 0..doc.nodes.len() {
-        if doc.nodes[idx].kind() != NodeKind::Element {
+        if doc.nodes[idx].kind() != NodeKind::Element || stays_unbridged(doc, &unshown, idx) {
             continue;
         }
         // The sizes bridged above, which a vertical box takes from its
@@ -786,6 +793,35 @@ fn apply_computed_to_style_in_session_inner(
         }
     }
     Ok(())
+}
+
+/// Whether element `idx`, one of `unshown`, has had nothing written to it by
+/// layout: such a box is never laid out, so it takes only its display and
+/// keeps no state of its own.
+fn stays_unbridged(doc: &mut Document, unshown: &[bool], idx: usize) -> bool {
+    unshown.get(idx).copied().unwrap_or(false) && doc.nodes[idx].written_state().is_none()
+}
+
+/// Which nodes are not shown: those with `display: none` and everything
+/// inside them.
+fn unshown_boxes(doc: &Document, cascade: &CascadeResult) -> Vec<bool> {
+    let hidden = |id: usize| {
+        cascade
+            .computed
+            .get(id)
+            .is_some_and(|computed| computed.display == DisplayValue::None)
+    };
+    let mut unshown = vec![false; doc.nodes.len()];
+    let mut stack: Vec<(usize, bool)> = (0..doc.nodes.len())
+        .filter(|&id| doc.nodes[id].parent.is_none())
+        .map(|id| (id, false))
+        .collect();
+    while let Some((id, inside)) = stack.pop() {
+        let own = inside || hidden(id);
+        unshown[id] = own;
+        stack.extend(doc.nodes[id].children.iter().map(|&child| (child, own)));
+    }
+    unshown
 }
 
 /// Classify how a bridged box lays out its contents. Any box whose content

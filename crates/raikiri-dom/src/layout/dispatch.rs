@@ -1027,6 +1027,13 @@ impl LayoutSession<'_> {
     ) {
         self.sync_layout_cache_mutations();
         let idx = usize::from(node_id);
+        // A box that is not shown lays out to nothing at once; a node that
+        // keeps no state for it stays without one.
+        if self.nodes[idx].display() == DisplayValue::None
+            && self.nodes[idx].written_state().is_none()
+        {
+            return;
+        }
         let key = self.nodes.box_key(idx).expect("cached node has a box key");
         // Reject a late outer store before touching a valid inner computation's cache.
         if !self.layout_cache_context.can_store(key) {
