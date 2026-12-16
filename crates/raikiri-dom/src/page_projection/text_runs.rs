@@ -6,7 +6,7 @@ use super::records::{FlowAxis, PageFragment, ProjectedTextRoot};
 use crate::Document;
 use crate::generated_content::generated_origin;
 use crate::layout::dispatch::grid_baseline;
-use crate::layout::{LineGlyph, PositionedLine, PositionedRun};
+use crate::layout::{PositionedLine, PositionedRun};
 use crate::node::FormattingContext;
 use raikiri_layout_style::values::{Float, Position};
 use raikiri_style::property::{
@@ -284,6 +284,12 @@ pub struct TextLineId {
 /// where the sums run over [`Self::glyphs`] in order. Glyphs are listed left to
 /// right, so a right-to-left run lists its last logical glyph first.
 ///
+/// In a [`Self::vertical`] run, the pen moves down instead: glyph `i` is drawn
+/// at `origin + (0, advance[0] + … + advance[i - 1]) + (x_offset[i], y_offset[i])`,
+/// and glyphs are listed top to bottom. A glyph is drawn with its outline
+/// origin at that point, turned by [`Self::glyph_transform`] when the run has
+/// one.
+///
 /// The built-in painter moves the text with the boxes around it, by
 /// relative offsets that layout leaves to paint and by `transform`. Inside
 /// columns, positions include those moves, unlike [`crate::Fragment::rect`],
@@ -308,14 +314,26 @@ pub struct PositionedGlyphRun<'a> {
     pub normalized_coords: Vec<i16>,
     /// Synthetic bold and oblique applied to the face.
     pub synthesis: Synthesis,
-    /// Pen position of the first glyph on the baseline.
+    /// Pen position of the first glyph on the baseline. The baseline of a
+    /// vertical run is a vertical line: the central baseline for upright
+    /// text.
     pub origin: (f32, f32),
+    /// Whether the run lies in a vertical line, so that its pen moves down
+    /// the page rather than to the right.
+    pub vertical: bool,
+    /// Turns each glyph's outline about its origin: the outline's `x` and `y`
+    /// map to `(a * x + c * y, b * x + d * y)`, with y growing downwards. Set
+    /// for glyphs set sideways in vertical text, which are turned a quarter
+    /// turn, and `None` for upright glyphs. Applied after
+    /// [`Synthesis::skew`], and before [`Self::transform`].
+    pub glyph_transform: Option<PaintTransform>,
     /// Inline size of the run.
     pub advance: f32,
-    /// Ascent of the font at the run's size, above the baseline.
+    /// Ascent of the font at the run's size, above the baseline: towards the
+    /// right of a vertical run.
     pub ascent: f32,
     /// Descent of the font at the run's size, as a positive distance below
-    /// the baseline.
+    /// the baseline: towards the left of a vertical run.
     pub descent: f32,
     /// The run's part of the processed text: after white-space collapsing
     /// and text transformation, as it was shaped.
@@ -335,7 +353,8 @@ pub struct PositionedGlyphRun<'a> {
     /// Text color (used value).
     pub color: CssColor,
     /// Used decoration segments, including lines propagated from ancestors.
-    /// Generated text and ellipses have no decoration segments in this version.
+    /// Generated text, ellipses and vertical runs have no decoration segments
+    /// in this version.
     pub decorations: Vec<crate::DecorationLine>,
     /// Used `text-shadow` list of the run's text (CSS Text Decoration 3 §4),
     /// in declaration order: the first shadow is painted on top, and every
@@ -543,7 +562,6 @@ pub struct Synthesis {
 /// Why the runs of a paragraph are not reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextRunOmission {
-    VerticalWritingMode,
     OverlappingColumnLines,
     UnrootedColumnFragments,
     Transform,
@@ -556,7 +574,6 @@ pub(crate) enum TextRunOmission {
 impl TextRunOmission {
     fn describe(self) -> &'static str {
         match self {
-            Self::VerticalWritingMode => "its writing mode is vertical",
             Self::OverlappingColumnLines => {
                 "the same paragraph line has overlapping column placements"
             }
@@ -1088,16 +1105,8 @@ pub(super) fn placement(
     root: usize,
 ) -> Result<(f32, f32), TextRunOmission> {
     let root = generated_origin(root).map_or(root, |(owner, _)| owner);
-    if let Some(node) = document.ifc_layout_node(root) {
-        if context.overlapping.contains(&root) {
-            return Err(TextRunOmission::OverlappingColumnLines);
-        }
-        if node
-            .ifc_writing_mode()
-            .is_some_and(|mode| mode != WritingMode::HorizontalTb)
-        {
-            return Err(TextRunOmission::VerticalWritingMode);
-        }
+    if document.ifc_layout_node(root).is_some() && context.overlapping.contains(&root) {
+        return Err(TextRunOmission::OverlappingColumnLines);
     }
     paint_shift(document, cascade, context, root)
 }
@@ -1462,7 +1471,7 @@ pub(crate) fn standalone_runs<'a>(
             let shaped: Vec<_> = run.glyphs().collect();
             let clusters: Vec<_> = shaped.iter().map(|glyph| glyph.cluster).collect();
             let ranges = glyph_text_ranges(&clusters, text_range.start, text_range.end);
-            let mut placed: Vec<_> = shaped
+            let placed: Vec<_> = shaped
                 .iter()
                 .enumerate()
                 .zip(ranges)
@@ -1470,31 +1479,25 @@ pub(crate) fn standalone_runs<'a>(
                     let (gx, gy) = run.glyph_origin(i)?;
                     let (gx, gy) =
                         converter.point(gx + text.hang_shift(index), gy + line.block_offset());
-                    Some((x + gx, y + gy, glyph, range))
+                    Some((x + gx, y + gy, glyph.id, glyph.advance, range))
                 })
                 .collect();
-            if run.bidi_level() % 2 == 1 {
-                placed.reverse();
-            }
-            let Some(first) = placed.first() else {
+            let Some(PlacedRun {
+                origin,
+                vertical,
+                glyph_transform,
+                glyphs,
+            }) = place_glyphs(
+                &converter,
+                (false, run.glyph_transform()),
+                run.bidi_level() % 2 == 1,
+                (x, y),
+                line.block_offset() + run.baseline(),
+                placed,
+            )
+            else {
                 continue; // cov:ignore: enumerated marker glyphs always have origins; empty glyph runs are a defensive engine edge
             };
-            let origin = (first.0, y + line.block_offset() + run.baseline());
-            let mut pen = origin.0;
-            let glyphs = placed
-                .into_iter()
-                .map(|(gx, gy, shaped, text_range)| {
-                    let glyph = Glyph {
-                        id: shaped.id,
-                        advance: shaped.advance,
-                        x_offset: gx - pen,
-                        y_offset: gy - origin.1,
-                        text_range,
-                    };
-                    pen += shaped.advance;
-                    glyph
-                })
-                .collect();
             let metrics = run.metrics();
             if let Some(starts) = starts.as_deref_mut() {
                 // The text of the lines holds an object replacement character
@@ -1527,6 +1530,8 @@ pub(crate) fn standalone_runs<'a>(
                     skew: run.skew(),
                 },
                 origin,
+                vertical,
+                glyph_transform,
                 advance: run.inline_size(),
                 ascent: metrics.ascent,
                 descent: metrics.descent,
@@ -1608,6 +1613,94 @@ fn glyph_text_ranges(clusters: &[u32], run_start: usize, run_end: usize) -> Vec<
         .collect()
 }
 
+/// A glyph at `(x, y)` on the page, with its id, advance and text range.
+type PlacedGlyph = (f32, f32, u32, f32, Range<usize>);
+
+/// Where a run is drawn: the fields of [`PositionedGlyphRun`] of the same
+/// names.
+struct PlacedRun {
+    origin: (f32, f32),
+    vertical: bool,
+    glyph_transform: Option<PaintTransform>,
+    glyphs: Vec<Glyph>,
+}
+
+/// The origin, axis and glyph orientation of a run whose glyphs `placed` are
+/// listed in logical order, with its glyphs listed in the order the pen
+/// moves.
+///
+/// The pen runs along the physical axis of the run's inline axis: the line's,
+/// or the paragraph's block axis for an annotation `turned` across it.
+/// `axes` are the run's glyph axes in the line's logical coordinates, and
+/// `baseline` is the block position of its baseline in them, from the line
+/// origin `line_origin`.
+fn place_glyphs(
+    converter: &shodo::geometry::PhysicalConverter,
+    (turned, axes): (bool, shodo::GlyphTransform),
+    rtl: bool,
+    line_origin: (f32, f32),
+    baseline: f32,
+    mut placed: Vec<PlacedGlyph>,
+) -> Option<PlacedRun> {
+    let (inline_x, inline_y) = if turned {
+        converter.vector(0.0, 1.0)
+    } else {
+        converter.vector(1.0, 0.0)
+    };
+    let vertical = inline_y.abs() > inline_x.abs();
+    // Glyphs are listed in the direction the pen moves: left to right, or
+    // top to bottom. A right-to-left run lists its last logical glyph first,
+    // and so does a vertical run whose text runs upwards, as in
+    // `sideways-lr`.
+    let reverse = if vertical {
+        placed
+            .first()
+            .zip(placed.last())
+            .is_some_and(|(first, last)| last.1 < first.1)
+    } else {
+        rtl
+    };
+    if reverse {
+        placed.reverse();
+    }
+    let first = placed.first()?;
+    let (baseline_x, baseline_y) = converter.point(0.0, baseline);
+    let origin = if vertical {
+        (line_origin.0 + baseline_x, first.1)
+    } else {
+        (first.0, line_origin.1 + baseline_y)
+    };
+    let mut pen = origin;
+    let glyphs = placed
+        .into_iter()
+        .map(|(x, y, id, advance, text_range)| {
+            let glyph = Glyph {
+                id,
+                advance,
+                x_offset: x - pen.0,
+                y_offset: y - pen.1,
+                text_range,
+            };
+            if vertical {
+                pen.1 += advance;
+            } else {
+                pen.0 += advance;
+            }
+            glyph
+        })
+        .collect();
+    let (a, b) = converter.vector(axes.inline_x, axes.block_x);
+    let (c, d) = converter.vector(axes.inline_y, axes.block_y);
+    let transform = PaintTransform::new(a, b, c, d, 0.0, 0.0);
+    let glyph_transform = (transform != PaintTransform::IDENTITY).then_some(transform);
+    Some(PlacedRun {
+        origin,
+        vertical,
+        glyph_transform,
+        glyphs,
+    })
+}
+
 /// Build the public run for one positioned run, with the line's origin on the
 /// page at `(x, y)`.
 fn glyph_run<'a>(
@@ -1653,33 +1746,31 @@ fn glyph_run<'a>(
         )
     };
     let (dx, dy) = (x + positioned.offset.0, y + positioned.offset.1);
-    // Glyphs are stored in logical order; a right-to-left run is drawn from
-    // its last logical glyph on the left.
-    let rtl = run.bidi_level() % 2 == 1;
-    let first = if rtl { glyphs.last() } else { glyphs.first() }?;
     let baseline = positioned.annotation.map_or_else(
         || line.line.block_offset() + run.baseline(),
         |annotation| annotation.baseline,
     );
-    let origin = (dx + first.x, dy + baseline);
-    let mut pen = origin.0;
-    let mut place = |(glyph, text_range): (&LineGlyph, Range<usize>)| {
-        let placed = Glyph {
-            id: glyph.id,
-            advance: glyph.advance,
-            x_offset: dx + glyph.x - pen,
-            y_offset: dy + glyph.y - origin.1,
-            text_range,
-        };
-        pen += glyph.advance;
-        placed
-    };
-    let logical = glyphs.iter().zip(ranges);
-    let glyphs = if rtl {
-        logical.rev().map(&mut place).collect()
-    } else {
-        logical.map(&mut place).collect()
-    };
+    let turned = positioned
+        .annotation
+        .is_some_and(|annotation| annotation.turned);
+    let placed = glyphs
+        .iter()
+        .zip(ranges)
+        .map(|(glyph, range)| (dx + glyph.x, dy + glyph.y, glyph.id, glyph.advance, range))
+        .collect();
+    let PlacedRun {
+        origin,
+        vertical,
+        glyph_transform,
+        glyphs,
+    } = place_glyphs(
+        &line.converter,
+        (turned, positioned.glyph_transform()),
+        run.bidi_level() % 2 == 1,
+        (dx, dy),
+        baseline,
+        placed,
+    )?;
     let metrics = run.metrics();
     Some(PositionedGlyphRun {
         line: line_id,
@@ -1701,6 +1792,8 @@ fn glyph_run<'a>(
             skew: run.skew(),
         },
         origin,
+        vertical,
+        glyph_transform,
         advance: run.inline_size(),
         ascent: metrics.ascent,
         descent: metrics.descent,
@@ -1792,7 +1885,9 @@ fn root_runs<'a>(
                 },
                 single_run_line,
             ) {
-                if matches!(run.source, RunSource::Text(_)) {
+                // Decoration segments are horizontal lines; the lines of
+                // vertical text are not described.
+                if matches!(run.source, RunSource::Text(_)) && !run.vertical {
                     run.decorations = lines;
                 }
                 run.transform = transform;

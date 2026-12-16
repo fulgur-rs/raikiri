@@ -1056,12 +1056,15 @@ fn inter_character_annotation_glyphs_are_reported_upright_one_below_the_other() 
         .iter()
         .find(|run| run.text == "xx")
         .expect("annotation");
-    let mut pen = annotation.origin.0;
+    // The annotation's line runs down beside the base, so its pen moves down.
+    assert!(annotation.vertical);
+    assert_eq!(annotation.glyph_transform, None);
+    let mut pen = annotation.origin.1;
     let positions: Vec<(f32, f32)> = annotation
         .glyphs
         .iter()
         .map(|glyph| {
-            let position = (pen + glyph.x_offset, annotation.origin.1 + glyph.y_offset);
+            let position = (annotation.origin.0 + glyph.x_offset, pen + glyph.y_offset);
             pen += glyph.advance;
             position
         })

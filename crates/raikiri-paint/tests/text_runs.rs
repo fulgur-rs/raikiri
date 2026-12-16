@@ -97,15 +97,19 @@ fn drawn(page: &Page<'_>, page_count: u32) -> Vec<(u32, f64, f64)> {
 /// `(glyph id, x, y)` of the glyphs of `run` on the page, from its origin,
 /// advances, offsets and transform.
 fn expanded(run: &PositionedGlyphRun<'_>) -> Vec<(u32, f64, f64)> {
-    let mut pen = run.origin.0;
+    let mut pen = run.origin;
     run.glyphs
         .iter()
         .map(|glyph| {
-            let point = (pen + glyph.x_offset, run.origin.1 + glyph.y_offset);
+            let point = (pen.0 + glyph.x_offset, pen.1 + glyph.y_offset);
             let (x, y) = run
                 .transform
                 .map_or(point, |transform| transform.apply(point));
-            pen += glyph.advance;
+            if run.vertical {
+                pen.1 += glyph.advance;
+            } else {
+                pen.0 += glyph.advance;
+            }
             (glyph.id, f64::from(x), f64::from(y))
         })
         .collect()
@@ -644,12 +648,117 @@ fn assert_omitted(body: &str, css: &str, id: &str) {
 }
 
 #[test]
-fn vertical_paragraphs_have_no_runs_and_a_warning() {
-    assert_omitted(
-        "<p>kept</p><p id=\"v\" style=\"writing-mode: vertical-rl; height: 100px\">vertical</p>",
-        "",
-        "v",
-    );
+fn a_vertical_document_has_runs_on_every_page() {
+    let paragraphs = vec!["<p>vertical words fill many lines here</p>"; 30].join("");
+    let result = lay_out(&paragraphs, "html { writing-mode: vertical-rl }");
+    assert!(result.page_count() > 2);
+    for page in result.pages() {
+        assert!(!page.text_runs().is_empty(), "page {}", page.index());
+    }
+    assert!(assert_runs_match_paint(&result) > 0);
+    assert_runs_partition_the_document(&result);
+}
+
+/// The outline transforms of the glyphs the painter draws for `page`, by
+/// glyph id, apart from the identity.
+fn drawn_glyph_transforms(page: &Page<'_>, page_count: u32) -> Vec<(u32, [f64; 4])> {
+    let (document, cascade, page_box, origin) = page.paint_inputs();
+    let mut scene = Scene::new();
+    paint_single_page_with_origin_and_page(
+        &mut scene,
+        document,
+        cascade,
+        page_box,
+        origin,
+        page.index(),
+        page_count,
+        page.index() % 2 == 1,
+    )
+    .expect("paint");
+    let mut out = Vec::new();
+    for command in &scene.commands {
+        if let RenderCommand::GlyphRun(run) = command
+            && let Some(transform) = run.glyph_transform
+        {
+            let [a, b, c, d, _, _] = transform.as_coeffs();
+            out.extend(run.glyphs.iter().map(|glyph| (glyph.id, [a, b, c, d])));
+        }
+    }
+    out
+}
+
+/// Every glyph of a run with a glyph transform is drawn turned by it, and
+/// every turned glyph the painter draws is in such a run.
+fn assert_glyph_transforms_match_paint(result: &DocumentLayout) -> usize {
+    let mut turned = 0;
+    for page in result.pages() {
+        let mut expected: Vec<(u32, [f64; 4])> = page
+            .text_runs()
+            .iter()
+            .filter(|run| drawable(run))
+            .filter_map(|run| {
+                let t = run.glyph_transform?;
+                let coeffs = [t.a, t.b, t.c, t.d].map(f64::from);
+                Some(run.glyphs.iter().map(move |glyph| (glyph.id, coeffs)))
+            })
+            .flatten()
+            .collect();
+        let mut drawn = drawn_glyph_transforms(&page, result.page_count());
+        expected.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        drawn.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        assert_eq!(expected.len(), drawn.len(), "page {}", page.index());
+        for (expected, drawn) in expected.iter().zip(&drawn) {
+            assert_eq!(expected.0, drawn.0);
+            assert!(
+                expected
+                    .1
+                    .iter()
+                    .zip(drawn.1)
+                    .all(|(a, b)| (a - b).abs() < TOLERANCE),
+                "page {}: {expected:?} drawn as {drawn:?}",
+                page.index()
+            );
+        }
+        turned += expected.len();
+    }
+    turned
+}
+
+#[test]
+fn vertical_paragraphs_match_paint() {
+    for mode in ["vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"] {
+        for orientation in ["mixed", "upright", "sideways"] {
+            for direction in ["ltr", "rtl"] {
+                let result = lay_out(
+                    &format!(
+                        "<p>kept</p><div style=\"writing-mode: {mode}; text-orientation: \
+                         {orientation}; direction: {direction}; height: 60px\"><p>vertical \
+                         <span style=\"font-family: 'Noto Sans Test'\">text</span> lines \
+                         <b style=\"position: relative; top: 2px\">moved</b></p></div>"
+                    ),
+                    "",
+                );
+                assert!(
+                    !result
+                        .warnings()
+                        .iter()
+                        .any(|warning| matches!(warning.kind, WarningKind::TextRunsOmitted))
+                );
+                assert!(
+                    assert_runs_match_paint(&result) > 10,
+                    "{mode} {orientation} {direction}"
+                );
+                let turned = assert_glyph_transforms_match_paint(&result);
+                // Sideways text is turned; upright text is not.
+                assert_eq!(
+                    turned > 0,
+                    orientation != "upright" || mode.starts_with("sideways")
+                );
+                let runs: Vec<_> = result.pages().flat_map(|page| page.text_runs()).collect();
+                assert!(runs.iter().all(|run| run.vertical || run.text == "kept"));
+            }
+        }
+    }
 }
 
 #[test]

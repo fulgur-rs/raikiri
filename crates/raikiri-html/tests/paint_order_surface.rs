@@ -1226,9 +1226,22 @@ fn split_inline_line_pieces_keep_their_clips() {
         .unwrap();
     assert_eq!(piece.rect.x, text.origin.0);
     assert!(piece.rect.y < text.origin.1 && text.origin.1 <= piece.rect.y + piece.rect.height);
+    // Vertical lines have pieces as horizontal ones do.
     assert_eq!(
         line_order(
             "<p id=p style='writing-mode:vertical-rl'>A<span id=s>B<br>C</span></p>",
+            "#p::first-line {opacity:.5} #s {background:red}",
+        ),
+        line_order(
+            "<p id=p>A<span id=s>B<br>C</span></p>",
+            "#p::first-line {opacity:.5} #s {background:red}",
+        )
+    );
+    // A paragraph without runs, turned inside columns, has no pieces.
+    assert_eq!(
+        line_order(
+            "<div style='columns:2;height:40px'><div style='transform:rotate(10deg)'>\
+             <p id=p>A<span id=s>B<br>C</span></p></div></div>",
             "#p::first-line {opacity:.5} #s {background:red}",
         )
         .iter()
