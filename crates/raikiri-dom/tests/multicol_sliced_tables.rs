@@ -227,3 +227,75 @@ fn a_column_end_in_the_margin_of_a_caption_truncates_it() {
         &[("c", &[[50.0, 0.0, 50.0, 100.0]])],
     );
 }
+
+/// A size-contained caption that fits below an empty one stays in the
+/// column with its table and wrapper.
+#[test]
+fn a_size_contained_caption_that_fits_stays_in_its_column() {
+    check(
+        "<div style='columns:2; gap:0; column-fill:auto; height:150px; width:100px'>\
+         <div id=g style='height:50px'></div>\
+         <div id=w><div id=t style='display:table'>\
+         <div style='display:table-caption'></div>\
+         <div id=c style='display:table-caption; margin-top:20px; contain:size; \
+         width:50px; height:30px'></div></div></div></div>",
+        150.0,
+        &[
+            ("g", &[[0.0, 0.0, 50.0, 50.0]]),
+            ("w", &[[0.0, 50.0, 50.0, 50.0]]),
+            ("c", &[[0.0, 70.0, 50.0, 30.0]]),
+        ],
+    );
+}
+
+/// A size-contained block that a column end in its margin moves to the next
+/// column starts at the top there, its margin truncated, in a block of a
+/// column flex container.
+#[test]
+fn a_block_in_a_flex_item_moved_at_a_break_loses_its_margin() {
+    check(
+        "<div style='columns:2; gap:0; column-fill:auto; height:150px; width:100px'>\
+         <div style='display:flex; flex-direction:column'><div>\
+         <div id=a style='height:100px'></div>\
+         <div id=b style='margin-top:200px; contain:size; height:100px'></div>\
+         </div></div></div>",
+        150.0,
+        &[
+            ("a", &[[0.0, 0.0, 50.0, 100.0]]),
+            ("b", &[[50.0, 0.0, 50.0, 100.0]]),
+        ],
+    );
+}
+
+/// A wrapped flex container that its item overflows does not slice, and the
+/// item shows whole past it in the first column.
+#[test]
+fn a_wrapped_container_that_its_item_overflows_stays_whole() {
+    check(
+        "<div style='columns:2; gap:0; column-fill:auto; height:100px; width:100px'>\
+         <div id=w><div id=f style='display:flex; height:50px'>\
+         <div id=i style='height:100px; width:20px'></div></div></div></div>",
+        100.0,
+        &[("i", &[[0.0, 0.0, 20.0, 100.0]])],
+    );
+}
+
+/// A size-contained item of a wrapped column flex container that does not
+/// fit moves to the next column, which the container continues into.
+#[test]
+fn a_size_contained_item_of_a_wrapped_container_moves_to_the_next_column() {
+    check(
+        "<div style='columns:2; gap:0; column-fill:auto; height:100px; width:100px'>\
+         <div id=g style='height:50px'></div>\
+         <div id=w><div id=f style='display:flex; flex-direction:column'>\
+         <div id=a style='height:20px'></div>\
+         <div id=b style='contain:size; height:40px'></div></div></div></div>",
+        100.0,
+        &[
+            ("w", &[[0.0, 50.0, 50.0, 50.0], [50.0, 0.0, 50.0, 40.0]]),
+            ("f", &[[0.0, 50.0, 50.0, 50.0], [50.0, 0.0, 50.0, 40.0]]),
+            ("a", &[[0.0, 50.0, 50.0, 20.0]]),
+            ("b", &[[50.0, 0.0, 50.0, 40.0]]),
+        ],
+    );
+}

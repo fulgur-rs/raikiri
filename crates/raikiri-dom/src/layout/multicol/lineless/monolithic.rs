@@ -153,10 +153,12 @@ pub(super) fn is_monolithic_leaf(tree: &LayoutSession<'_>, id: usize) -> bool {
     let node = layout_node(tree, id);
     let style = style_of(tree, id);
     node.size_containment.height
-        && matches!(
-            node.display(),
-            DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::TableCaption
-        )
+        && [
+            DisplayValue::Block,
+            DisplayValue::FlowRoot,
+            DisplayValue::TableCaption,
+        ]
+        .contains(&node.display())
         && is_horizontal(node)
         && node.layout_position() == Position::Static
         && !style.float().is_floated()

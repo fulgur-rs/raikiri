@@ -702,12 +702,14 @@ fn move_table_grid(
 /// [`column_owner`] for a box that may also sit in block wrappers whose
 /// blocks the stream holds in their place.
 fn wrapped_column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize> {
+    const WRAPPERS: [DisplayValue; 3] = [
+        DisplayValue::Contents,
+        DisplayValue::Block,
+        DisplayValue::FlowRoot,
+    ];
     let mut owner = tree.nodes[child].parent?;
     while tree.nodes[owner].multicol.is_none()
-        && matches!(
-            layout_node(tree, owner).display(),
-            DisplayValue::Contents | DisplayValue::Block | DisplayValue::FlowRoot
-        )
+        && WRAPPERS.contains(&layout_node(tree, owner).display())
     {
         owner = tree.nodes[owner].parent?;
     }
@@ -4807,15 +4809,10 @@ pub(super) fn layout(
                 placements = place_items(tree, items, column_height)?;
                 outcome = shape.push(tree, top_of(&placements)?, column_height, height, true);
             }
-            let mut moved = match outcome {
-                monolithic::Outcome::Moves(moved) => moved,
-                _ => {
-                    match mover {
-                        Ok(order) => pushes.push((order, monolithic::Pushes::default())),
-                        Err(_) => leaf_pushes.push(monolithic::Pushes::default()),
-                    }
-                    continue;
-                }
+            // A box that the shape cannot move stays where it is.
+            let (mut moved, moves_container) = match outcome {
+                monolithic::Outcome::Moves(moved) => (moved, moves_container),
+                _ => (monolithic::Pushes::default(), None),
             };
             // A container that a column end in the block-start border or
             // padding of a box moved makes the columns grow as Chromium
@@ -4851,8 +4848,7 @@ pub(super) fn layout(
         Some((by_child, leaf_pushes))
     };
     let mut column_height = column_height;
-    let mut pushes = Vec::new();
-    let mut leaf_pushes = Vec::new();
+    let mut pushes: AllPushes = (Vec::new(), Vec::new());
     if shapes.iter().any(Option::is_some) || !leaf_shapes.is_empty() {
         // Balanced columns are as short as they can be with the moves
         // (CSS Multi-column 1, 7.1): where the moved boxes need more columns
@@ -4893,7 +4889,7 @@ pub(super) fn layout(
             fitted |= fit;
             if fitted || reaches_limit(column_height) || attempts == MAX_MONOLITHIC_BALANCE_ATTEMPTS
             {
-                (pushes, leaf_pushes) = moved;
+                pushes = moved;
                 break;
             }
             attempts += 1;
@@ -4938,9 +4934,10 @@ pub(super) fn layout(
                 }
             }
             column_height = high / 64.0;
-            (pushes, leaf_pushes) = fits(column_height, &mut items, &mut sizes)?.1;
+            pushes = fits(column_height, &mut items, &mut sizes)?.1;
         }
     }
+    let (pushes, leaf_pushes) = pushes;
     let column_height = column_height;
     let placements = place_items(tree, &items, column_height)?;
     let (mut child_pieces, wrapped_leaf_pieces) =
@@ -5063,8 +5060,6 @@ pub(super) fn layout(
             move_table_grid(tree, child, moved, &top_captions[..]);
         }
     }
-    // A container in a wrapper grows by as much itself, which the pieces of
-    // the wrapper follow.
     // A container in a wrapper grows by as much itself, and so do the
     // wrappers inside the child that hold it, which the pieces of the
     // wrappers follow.
@@ -5075,10 +5070,7 @@ pub(super) fn layout(
             let mut layout = tree.nodes[id].layout;
             layout.size.height += moved.growth;
             tree.set_unrounded_layout(NodeId::from(id), &layout);
-            let Some(parent) = rendered_box_parent(tree, tree.nodes[id].parent?) else {
-                break;
-            };
-            id = parent;
+            id = rendered_box_parent(tree, tree.nodes[id].parent?)?;
         }
         move_table_grid(tree, leaf.leaf, moved, &top_captions[..]);
     }
