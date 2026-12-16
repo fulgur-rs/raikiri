@@ -33,7 +33,7 @@ mod images;
 mod reference_graph;
 mod scene;
 
-pub use clip_outline::clip_path_outline;
+pub use clip_outline::{ClipPathOutline, clip_path_outline};
 pub use fonts::{SvgFontFamily, SvgFontRequest, SvgFontSource, SvgFontStyle};
 pub use images::{SvgImageAccess, SvgImageSource};
 pub use scene::{SvgSceneError, SvgSceneFeature, SvgSceneLimit};

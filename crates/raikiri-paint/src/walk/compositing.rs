@@ -3,14 +3,14 @@
 //! Compositing and Blending 1 §3.4.1).
 
 use kurbo::{BezPath, Point, Rect, Shape};
-use peniko::Mix;
+use peniko::{Fill, Mix};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
-    BasicShape, ClipPath, CssPosition, GeometryBox, Length, MixBlendMode, ShapeRadius,
+    BasicShape, ClipPath, CssPosition, FillRule, GeometryBox, Length, MixBlendMode, ShapeRadius,
 };
 use raikiri_style::{
     ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ComputedValues, ResolveContext,
-    resolve_css_position, resolve_length_percentage,
+    resolve_css_position, resolve_length_percentage, used_line_height_length,
 };
 
 /// The `<blend-mode>` of `mix-blend-mode` as the mix of a layer.
@@ -122,16 +122,20 @@ fn outset(rect: Rect, edges: Edges<f32>) -> Rect {
 /// What resolves the lengths of a `clip-path` shape.
 struct Lengths<'a> {
     font_size: ComputedLength,
+    /// The used line height that `lh` lengths resolve against.
+    line_height: Option<ComputedLength>,
     context: &'a ResolveContext,
 }
 
 impl Lengths<'_> {
     /// `length` in px, a percentage of `basis`.
     fn px(&self, length: Length, basis: f64) -> f64 {
-        let value = match resolve_length_percentage(length, self.font_size, None, self.context) {
-            ComputedLengthPercentage::Px(px) => f64::from(px),
-            ComputedLengthPercentage::Percent(percent) => basis * f64::from(percent) / 100.0,
-        };
+        let value =
+            match resolve_length_percentage(length, self.font_size, self.line_height, self.context)
+            {
+                ComputedLengthPercentage::Px(px) => f64::from(px),
+                ComputedLengthPercentage::Percent(percent) => basis * f64::from(percent) / 100.0,
+            };
         if value.is_finite() { value } else { 0.0 }
     }
 
@@ -140,7 +144,8 @@ impl Lengths<'_> {
         let Some(position) = position else {
             return rect.center();
         };
-        let position = resolve_css_position(position, self.font_size, None, self.context);
+        let position =
+            resolve_css_position(position, self.font_size, self.line_height, self.context);
         Point::new(
             rect.x0
                 + raikiri_dom::image_geometry::position_offset(position.horizontal, rect.width()),
@@ -160,27 +165,42 @@ impl Lengths<'_> {
     }
 }
 
+/// A clip shape and the rule that fills it.
+pub(super) type ClipShape = (BezPath, Fill);
+
+/// The fill rule `rule` names.
+fn fill(rule: FillRule) -> Fill {
+    if matches!(rule, FillRule::EvenOdd) {
+        Fill::EvenOdd
+    } else {
+        Fill::NonZero
+    }
+}
+
 /// The shape `clip-path` of `cv` clips the element to, in the coordinates of
-/// `boxes`, or `None` when it clips nothing.
+/// `boxes`, and its fill rule, or `None` when it clips nothing. `root` is the
+/// style of the root element, which `rem` and `rlh` lengths resolve against.
 ///
 /// `outline` gives the outline of the SVG `clipPath` a `url()` names, for a
 /// box of the size of the border box at the origin.
 pub(super) fn clip_path_shape(
     cv: &ComputedValues,
     boxes: &ReferenceBoxes,
-    root_font_size: ComputedLength,
+    root: &ComputedValues,
     viewport: (f32, f32),
-    outline: impl FnOnce(&str, f64, f64) -> Option<BezPath>,
-) -> Option<BezPath> {
+    outline: impl FnOnce(&str, f64, f64) -> Option<ClipShape>,
+) -> Option<ClipShape> {
     let (shape, geometry_box) = match &cv.clip_path {
-        ClipPath::GeometryBox(geometry_box) => return Some(boxes.rounded(*geometry_box)),
+        ClipPath::GeometryBox(geometry_box) => {
+            return Some((boxes.rounded(*geometry_box), Fill::NonZero));
+        }
         // CSS Masking 1 §5.1: the user space of an element that has a CSS
         // layout box has its origin at the reference box, the border box.
         ClipPath::Url(url) => {
             let border_box = boxes.border_box;
-            let mut path = outline(url, border_box.width(), border_box.height())?;
+            let (mut path, rule) = outline(url, border_box.width(), border_box.height())?;
             path.apply_affine(kurbo::Affine::translate((border_box.x0, border_box.y0)));
-            return Some(path);
+            return Some((path, rule));
         }
         ClipPath::BasicShape {
             shape,
@@ -189,13 +209,18 @@ pub(super) fn clip_path_shape(
         _ => return None,
     };
     let rect = boxes.rect(geometry_box);
-    let context = ResolveContext::new(root_font_size).with_viewport(viewport.0, viewport.1);
+    let context = ResolveContext::with_root_line_height(
+        root.font_size,
+        used_line_height_length(root.line_height, root.font_size),
+    )
+    .with_viewport(viewport.0, viewport.1);
     let lengths = Lengths {
         font_size: cv.font_size,
+        line_height: used_line_height_length(cv.line_height, cv.font_size),
         context: &context,
     };
     let (width, height) = (rect.width(), rect.height());
-    Some(match shape {
+    let path = match shape {
         BasicShape::Inset(inset) => {
             let mut top = lengths.px(inset.top, height);
             let mut bottom = lengths.px(inset.bottom, height);
@@ -301,7 +326,13 @@ pub(super) fn clip_path_shape(
             path.apply_affine(kurbo::Affine::translate((rect.x0, rect.y0)));
             path
         }
-    })
+    };
+    let rule = match shape {
+        BasicShape::Polygon(polygon) => polygon.fill_rule,
+        BasicShape::Path(path) => path.fill_rule,
+        _ => FillRule::NonZero,
+    };
+    Some((path, fill(rule)))
 }
 
 /// The outline of the SVG `clipPath` element of `document` that the
@@ -314,7 +345,7 @@ pub(super) fn svg_clip_outline(
     url: &str,
     width: f64,
     height: f64,
-) -> Option<BezPath> {
+) -> Option<ClipShape> {
     const SVG_NS: &str = "http://www.w3.org/2000/svg";
     let id = url.strip_prefix('#')?;
     let is_svg = |node: &raikiri_dom::Node, tag: &str| {
@@ -351,15 +382,23 @@ pub(super) fn svg_clip_outline(
     let (width, height) = if width > 0.0 && height > 0.0 {
         (width, height)
     } else if document.get_node(clip)?.attribute("clipPathUnits") == Some("objectBoundingBox") {
-        return Some(BezPath::new());
+        return Some((BezPath::new(), Fill::NonZero));
     } else {
         (1.0, 1.0)
     };
     // The parser leaves out a box that a clip path without shapes clips:
     // all of it is clipped away.
-    raikiri_svg::clip_path_outline(&source, id, width as f32, height as f32)
-        .ok()
-        .map(Option::unwrap_or_default)
+    let outline = raikiri_svg::clip_path_outline(&source, id, width as f32, height as f32).ok()?;
+    Some(outline.map_or((BezPath::new(), Fill::NonZero), |outline| {
+        (
+            outline.path,
+            if outline.even_odd {
+                Fill::EvenOdd
+            } else {
+                Fill::NonZero
+            },
+        )
+    }))
 }
 
 #[cfg(test)]

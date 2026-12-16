@@ -21,10 +21,11 @@ const HOST_STYLE: &str = "display:inline;visibility:visible;opacity:1;fill:#000;
 /// those of the box.
 ///
 /// Returns `Ok(None)` when `source` holds no `clipPath` of that id, or one
-/// with no shape: the parser leaves out what such a clip path clips. Fill
-/// rules and the clip paths of the shapes themselves are not kept: the
-/// outline is filled with the nonzero rule. Text in the clip path, which
-/// needs the fonts of the document, adds nothing.
+/// with no shape: the parser leaves out what such a clip path clips. The
+/// `clip-rule` of a clip path with one shape is kept. The outline of several
+/// shapes is filled with the nonzero rule, so their own rules are not kept,
+/// nor are the clip paths of the shapes themselves. Text in the clip path,
+/// which needs the fonts of the document, adds nothing.
 ///
 /// # Errors
 ///
@@ -36,7 +37,7 @@ pub fn clip_path_outline(
     id: &str,
     width: f32,
     height: f32,
-) -> Result<Option<kurbo::BezPath>, SvgError> {
+) -> Result<Option<ClipPathOutline>, SvgError> {
     if id.is_empty()
         || id.chars().any(|c| {
             matches!(c, '"' | '\'' | '<' | '>' | '&' | '(' | ')' | '\\') || c.is_whitespace()
@@ -54,9 +55,20 @@ pub fn clip_path_outline(
     Ok(document.tree.as_ref().and_then(host_outline))
 }
 
+/// The outline of a `clipPath` (see [`clip_path_outline`]).
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipPathOutline {
+    /// The shapes of the clip path.
+    pub path: kurbo::BezPath,
+    /// Whether `path` is filled with the even-odd rule rather than the
+    /// nonzero rule.
+    pub even_odd: bool,
+}
+
 /// The outline of the clip path of the host box of `tree`, or `None` when
 /// the parser left the box out.
-fn host_outline(tree: &usvg::Tree) -> Option<kurbo::BezPath> {
+fn host_outline(tree: &usvg::Tree) -> Option<ClipPathOutline> {
     // The parser leaves the box out when the clip path is missing or
     // invalid; another group of the document may then come last.
     let Some(Node::Group(group)) = tree.root().children().last() else {
@@ -68,28 +80,50 @@ fn host_outline(tree: &usvg::Tree) -> Option<kurbo::BezPath> {
         .iter()
         .any(hosts)
         .then(|| group.clip_path())??;
-    let mut outline = kurbo::BezPath::new();
-    shapes(clip.root(), clip.transform(), &mut outline);
-    Some(outline)
+    let mut found = Vec::new();
+    shapes(clip.root(), clip.transform(), &mut found);
+    // One shape keeps its own rule.
+    if let [(path, even_odd)] = found.as_slice() {
+        return Some(ClipPathOutline {
+            path: path.clone(),
+            even_odd: *even_odd,
+        });
+    }
+    let mut path = kurbo::BezPath::new();
+    for (mut shape, _) in found {
+        // The clip region is the union of the shapes, but the outline is
+        // filled with the nonzero rule: a shape wound the other way would
+        // cancel where it overlaps another. Winding every shape the same
+        // way keeps the overlap.
+        if kurbo::Shape::area(&shape) < 0.0 {
+            shape = shape.reverse_subpaths();
+        }
+        path.extend(shape);
+    }
+    Some(ClipPathOutline {
+        path,
+        even_odd: false,
+    })
 }
 
-/// Adds the shapes of `group`, drawn through `transform`, to `outline`.
-fn shapes(group: &usvg::Group, transform: tiny_skia_path::Transform, outline: &mut kurbo::BezPath) {
+/// Adds the shapes of `group`, drawn through `transform`, to `found`, each
+/// with whether its `clip-rule` is `evenodd`.
+fn shapes(
+    group: &usvg::Group,
+    transform: tiny_skia_path::Transform,
+    found: &mut Vec<(kurbo::BezPath, bool)>,
+) {
     for node in group.children() {
         match node {
             Node::Path(path) if path.is_visible() => {
                 let mut shape = bez_path(path.data());
                 shape.apply_affine(affine(transform));
-                // The clip region is the union of the shapes, but the
-                // outline is filled with the nonzero rule: a shape wound
-                // the other way would cancel where it overlaps another.
-                // Winding every shape the same way keeps the overlap.
-                if kurbo::Shape::area(&shape) < 0.0 {
-                    shape = shape.reverse_subpaths();
-                }
-                outline.extend(shape);
+                let even_odd = path
+                    .fill()
+                    .is_some_and(|fill| fill.rule() == usvg::FillRule::EvenOdd);
+                found.push((shape, even_odd));
             }
-            Node::Group(inner) => shapes(inner, transform.pre_concat(inner.transform()), outline),
+            Node::Group(inner) => shapes(inner, transform.pre_concat(inner.transform()), found),
             _ => {}
         }
     }

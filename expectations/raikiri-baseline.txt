@@ -5759,6 +5759,7 @@ css/css-masking/clip-path/clip-path-paddingBox-1a.html
 css/css-masking/clip-path/clip-path-polygon-001.html
 css/css-masking/clip-path/clip-path-polygon-002.html
 css/css-masking/clip-path/clip-path-polygon-003.html
+css/css-masking/clip-path/clip-path-polygon-004.html
 css/css-masking/clip-path/clip-path-polygon-005.html
 css/css-masking/clip-path/clip-path-polygon-006.html
 css/css-masking/clip-path/clip-path-polygon-007.html
@@ -5770,4 +5771,6 @@ css/css-masking/clip-path/clip-path-polygon-012.html
 css/css-masking/clip-path/clip-path-reference-box-001.html
 css/css-masking/clip-path/clip-path-reference-box-002.html
 css/css-masking/clip-path/clip-path-reference-box-003.html
+css/css-masking/clip-path/clip-path-rotated-will-change-transform.html
+css/css-masking/clip-rule/clip-rule-001.html
 css/css-masking/clip-rule/clip-rule-002.html

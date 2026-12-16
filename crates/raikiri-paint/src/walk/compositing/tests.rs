@@ -318,3 +318,85 @@ fn the_root_group_holds_the_canvas_background() {
         Some(RenderCommand::PopLayer)
     ));
 }
+
+#[test]
+fn line_height_lengths_resolve_against_the_element_and_the_root() {
+    assert_rect(
+        clip_of("line-height:20px;clip-path:circle(1lh)"),
+        (30.0, 5.0, 70.0, 45.0),
+        "lh",
+    );
+    assert_rect(
+        clip_with(
+            "html { line-height: 30px }",
+            "<div style=\"width:100px;height:50px;clip-path:circle(1rlh at 1lh 0)\"></div>",
+        ),
+        (0.0, -30.0, 60.0, 30.0),
+        "rlh",
+    );
+}
+
+/// The rule of the empty fill that sets the fill rule of the clip of the one
+/// layer that painting a `div` with the style `style` pushes.
+fn clip_rule_of(style: &str) -> Option<peniko::Fill> {
+    clip_rule_after(style, "")
+}
+
+/// [`clip_rule_of`], with `after` following the `div`.
+fn clip_rule_after(style: &str, after: &str) -> Option<peniko::Fill> {
+    let markup = format!(
+        "<!DOCTYPE html><html><head><style>body {{ margin: 0 }}</style></head><body>\
+         <div style=\"width:100px;height:50px;{style}\"></div>{after}</body></html>"
+    );
+    let mut parsed =
+        raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
+    let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
+    raikiri_dom::layout_single_page(&mut parsed.dom, &cascade, PageBox::A4).unwrap();
+    let mut scene = Scene::new();
+    crate::paint_single_page(&mut scene, &parsed.dom, &cascade, PageBox::A4)
+        .expect("paint succeeds");
+    let layer = scene
+        .commands
+        .iter()
+        .position(|command| matches!(command, RenderCommand::PushLayer(_)))?;
+    match &scene.commands[layer.checked_sub(1)?] {
+        RenderCommand::Fill(fill) => Some(fill.fill),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_clip_is_filled_with_the_rule_of_its_shape() {
+    use peniko::Fill;
+    for (shape, rule) in [
+        ("circle(10px)", Fill::NonZero),
+        ("polygon(evenodd, 0 0, 10px 0, 0 10px)", Fill::EvenOdd),
+        ("polygon(0 0, 10px 0, 0 10px)", Fill::NonZero),
+        ("path(evenodd, 'M0 0H10V10Z')", Fill::EvenOdd),
+        ("path('M0 0H10V10Z')", Fill::NonZero),
+    ] {
+        assert_eq!(
+            clip_rule_of(&format!("clip-path:{shape}")),
+            Some(rule),
+            "{shape}"
+        );
+    }
+}
+
+#[test]
+fn a_clip_path_element_with_one_shape_keeps_its_clip_rule() {
+    let svg = |rule: &str| {
+        format!(
+            "<svg width=\"0\" height=\"0\"><clipPath id=\"c\"><path clip-rule=\"{rule}\" \
+             d=\"M0 0H50V50H0Z M10 10H40V40H10Z\" /></clipPath></svg>"
+        )
+    };
+    assert_eq!(
+        clip_rule_after("clip-path:url(#c)", &svg("evenodd")),
+        Some(peniko::Fill::EvenOdd)
+    );
+    assert_eq!(
+        clip_rule_after("clip-path:url(#c)", &svg("nonzero")),
+        Some(peniko::Fill::NonZero)
+    );
+}
