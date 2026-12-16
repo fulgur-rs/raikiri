@@ -903,3 +903,25 @@ fn rtl_table_paints_the_collapsed_winners_on_the_physical_sides() {
     let mirrored = painted_sides("ltr", (2, 6), (8, 4));
     assert_eq!(mirrored, [(2.0, 8.0), (8.0, 4.0)]);
 }
+
+#[test]
+fn prepared_borders_key_on_the_merged_columns() {
+    // A size probe can change which columns the grid merges away (a fixed
+    // table probed at an auto width) without a new epoch, so the prepared
+    // borders of one merge mask must not serve another.
+    let (mut doc, _, table, _) = fixture(&[2, 9, 3], false);
+    let session_cascade = crate::layout::test_support::cascaded(&doc);
+    let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
+    let grid = super::super::cache::table_grid(&mut tree, table).unwrap();
+    assert_eq!(grid.merged_columns, vec![false; 3]);
+    let first = super::super::cache::prepared_borders(&mut tree, table, &grid, None, Edges::ZERO);
+    let again = super::super::cache::prepared_borders(&mut tree, table, &grid, None, Edges::ZERO);
+    assert!(std::rc::Rc::ptr_eq(&first, &again));
+    let kept_all = super::super::TableGrid {
+        merged_columns: Vec::new(),
+        ..grid.clone()
+    };
+    let other =
+        super::super::cache::prepared_borders(&mut tree, table, &kept_all, None, Edges::ZERO);
+    assert!(!std::rc::Rc::ptr_eq(&first, &other));
+}

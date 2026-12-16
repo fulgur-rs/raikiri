@@ -10,7 +10,8 @@ use super::*;
 // parent width and the table border. A collapsing table with cells centers
 // its borders on the grid lines, which neither changes, so its entry keys on
 // neither: the used table border it publishes is its output. Temporary size
-// probes do not change those inputs. External temporary table-border changes
+// probes do not change those inputs, except which columns the grid merges
+// away, so the entry keys on those. External temporary table-border changes
 // must clear this cache; publishing resolved borders is an output, not an input.
 #[derive(Debug, Default)]
 pub(in crate::layout) struct TableCache {
@@ -57,6 +58,10 @@ impl TableCache {
 struct BorderKey {
     parent_width: Option<u32>,
     table_border: [u32; 4],
+    /// The columns the grid left out. Size probes can change which columns
+    /// a table merges (a fixed table probed at `auto` width merges its
+    /// unsized empty columns) without a new epoch.
+    merged_columns: Vec<bool>,
 }
 
 #[derive(Debug)]
@@ -123,6 +128,7 @@ pub(super) fn prepared_borders(
         BorderKey {
             parent_width: None,
             table_border: [0.0f32; 4].map(f32::to_bits),
+            merged_columns: grid.merged_columns.clone(),
         }
     } else {
         BorderKey {
@@ -134,6 +140,7 @@ pub(super) fn prepared_borders(
                 table_border.bottom,
             ]
             .map(f32::to_bits),
+            merged_columns: grid.merged_columns.clone(),
         }
     };
     if let Some((cached_key, cached_epoch, prepared)) =
