@@ -2,55 +2,98 @@
 //! subtree.
 
 use super::child_frames::{ChildFrames, ChildPlan};
+use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
 use super::paint_walk::{ClipScope, PaintWalk};
 use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
-use peniko::Mix;
+use peniko::{BlendMode, Compose};
 use raikiri_traits::{PaintInsets, PaintRect};
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
-    /// Open the opacity group of `element` when it is translucent, and
-    /// push the frame that closes it after the complete subtree.
+    /// Open the group of `element` when it is translucent, clipped by
+    /// `clip-path`, blended by `mix-blend-mode` or isolated, and push the
+    /// frame that closes it after the complete subtree.
     pub(super) fn open_opacity_group(&mut self, element: &ElementBox<'w>) {
         let (cv, node_id) = (element.cv, element.node_id);
-        let page_box = self.page_box;
-        let scene = &mut *self.scene;
-        let trace = &mut self.trace;
-        let stack = &mut self.stack;
         // CSS Color 4 §3.3: opacity applies to the complete
         // element group, including its background, border, text,
         // generated content, and descendants. Keep this layer open
         // until the deferred `PaintAfter` and overflow clip frames
         // have finished so overlapping descendants are composited as
-        // one group instead of being alpha-blended individually.
-        let has_opacity_layer =
-            raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv).is_some();
-        if has_opacity_layer {
-            let opacity_clip = Rect::new(
-                0.0,
-                0.0,
-                page_box.width.max(0.0) as f64,
-                page_box.height.max(0.0) as f64,
-            );
-            scene.scene.push_layer(
-                Mix::Normal,
-                cv.opacity,
-                Affine::IDENTITY,
-                &opacity_clip,
-                None,
-                None,
-            );
-            // This frame is pushed first so it closes after the
-            // optional overflow clip and generated `::after` paint.
-            stack.push(PaintFrame::PopOpacity);
-            self.open_opacities += 1;
-            if let Some(t) = trace.as_deref_mut() {
-                t.push(crate::PaintTraceEvent::PushOpacity(node_id, cv.opacity));
-            }
+        // one group instead of being alpha-blended individually. The
+        // clip path, the blend mode and isolation apply to the same group
+        // (CSS Masking 1 §5.1, CSS Compositing and Blending 1 §3).
+        let opacity = raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv);
+        let compositing =
+            raikiri_dom::paint_rules::element_compositing_group(self.document, node_id, cv);
+        if opacity.is_none() && !compositing && !self.blend_isolators.contains(&node_id) {
+            return;
         }
+        let page_box = self.page_box;
+        let page = Rect::new(
+            0.0,
+            0.0,
+            page_box.width.max(0.0) as f64,
+            page_box.height.max(0.0) as f64,
+        );
+        let clip = compositing.then(|| self.clip_path_shape(element)).flatten();
+        let blend = if compositing {
+            BlendMode::new(compositing::blend_mix(cv.mix_blend_mode), Compose::SrcOver)
+        } else {
+            BlendMode::default()
+        };
+        let alpha = opacity.unwrap_or(1.0);
+        match &clip {
+            Some(path) => {
+                self.scene
+                    .scene
+                    .push_layer(blend, alpha, Affine::IDENTITY, path, None, None)
+            }
+            None => self
+                .scene
+                .scene
+                .push_layer(blend, alpha, Affine::IDENTITY, &page, None, None),
+        }
+        // This frame is pushed first so it closes after the
+        // optional overflow clip and generated `::after` paint.
+        self.stack.push(PaintFrame::PopOpacity);
+        self.open_opacities += 1;
+        if let Some(t) = self.trace.as_deref_mut() {
+            t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
+        }
+    }
+
+    /// The shape the `clip-path` of `element` clips its group to.
+    fn clip_path_shape(&self, element: &ElementBox<'w>) -> Option<kurbo::BezPath> {
+        let layout = element.layout;
+        let boxes = compositing::ReferenceBoxes {
+            border_box: Rect::new(
+                f64::from(element.paint_x),
+                f64::from(element.paint_y),
+                f64::from(element.paint_x + layout.size.width),
+                f64::from(element.paint_y + layout.size.height),
+            ),
+            border: layout.border,
+            padding: layout.padding,
+            margin: layout.margin,
+            border_radius: element.paint_border_radius,
+        };
+        let root_font_size = self
+            .cascade
+            .computed
+            .get(self.root_id)
+            .map_or(element.cv.font_size, |root| root.font_size);
+        let viewport = (self.page_box.width, self.page_box.height);
+        compositing::clip_path_shape(
+            element.cv,
+            &boxes,
+            root_font_size,
+            viewport,
+            |url, width, height| compositing::svg_clip_outline(self.document, url, width, height),
+        )
     }
 
     /// Push the frames that close the clips of `element` after its subtree,

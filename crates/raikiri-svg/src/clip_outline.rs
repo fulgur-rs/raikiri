@@ -1,0 +1,108 @@
+//! The outline of an SVG `clipPath` that a CSS `clip-path: url(#id)` names on
+//! an element of an HTML document (CSS Masking 1 §5.1).
+
+use usvg::{Node, tiny_skia_path};
+
+use crate::{SvgDocument, SvgError};
+
+/// The outline of the `clipPath` element `id` in the SVG document `source`,
+/// applied to a box of `width` by `height` at the origin: the union of the
+/// shapes it holds, in the coordinates of that box. Units of
+/// `objectBoundingBox` map onto the box, and units of `userSpaceOnUse` are
+/// those of the box.
+///
+/// Returns `Ok(None)` when `source` holds no `clipPath` of that id, or one
+/// with no shape: the parser leaves out what such a clip path clips. Fill
+/// rules and the clip paths of the shapes themselves are not kept: the
+/// outline is filled with the nonzero rule. Text in the clip path, which
+/// needs the fonts of the document, adds nothing.
+///
+/// # Errors
+///
+/// The errors of [`SvgDocument::parse`] for the document that references the
+/// clip path.
+#[doc(hidden)]
+pub fn clip_path_outline(
+    source: &str,
+    id: &str,
+    width: f32,
+    height: f32,
+) -> Result<Option<kurbo::BezPath>, SvgError> {
+    if id.is_empty()
+        || id
+            .chars()
+            .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '&') || c.is_whitespace())
+        || !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
+    {
+        return Ok(None);
+    }
+    // A box that references the clip path, after the document that holds
+    // it, so that the parser keeps the clip path.
+    let host = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect width="{width}" height="{height}" clip-path="url(#{id})"/></svg>"#
+    );
+    let document = SvgDocument::parse(host.as_bytes())?;
+    let Some(tree) = document.tree.as_ref() else {
+        return Ok(None);
+    };
+    let Some(Node::Group(group)) = tree.root().children().last() else {
+        return Ok(None);
+    };
+    let Some(clip) = group.clip_path() else {
+        return Ok(None);
+    };
+    let mut outline = kurbo::BezPath::new();
+    shapes(clip.root(), clip.transform(), &mut outline);
+    Ok(Some(outline))
+}
+
+/// Adds the shapes of `group`, drawn through `transform`, to `outline`.
+fn shapes(group: &usvg::Group, transform: tiny_skia_path::Transform, outline: &mut kurbo::BezPath) {
+    for node in group.children() {
+        match node {
+            Node::Path(path) if path.is_visible() => {
+                let mut shape = bez_path(path.data());
+                shape.apply_affine(affine(transform));
+                outline.extend(shape);
+            }
+            Node::Group(inner) => shapes(inner, transform.pre_concat(inner.transform()), outline),
+            _ => {}
+        }
+    }
+}
+
+fn affine(transform: tiny_skia_path::Transform) -> kurbo::Affine {
+    kurbo::Affine::new(
+        [
+            transform.sx,
+            transform.ky,
+            transform.kx,
+            transform.sy,
+            transform.tx,
+            transform.ty,
+        ]
+        .map(f64::from),
+    )
+}
+
+fn bez_path(path: &tiny_skia_path::Path) -> kurbo::BezPath {
+    let point = |point: tiny_skia_path::Point| kurbo::Point::new(point.x.into(), point.y.into());
+    let mut out = kurbo::BezPath::new();
+    for segment in path.segments() {
+        match segment {
+            tiny_skia_path::PathSegment::MoveTo(to) => out.move_to(point(to)),
+            tiny_skia_path::PathSegment::LineTo(to) => out.line_to(point(to)),
+            tiny_skia_path::PathSegment::QuadTo(control, to) => {
+                out.quad_to(point(control), point(to));
+            }
+            tiny_skia_path::PathSegment::CubicTo(control1, control2, to) => {
+                out.curve_to(point(control1), point(control2), point(to));
+            }
+            tiny_skia_path::PathSegment::Close => out.close_path(),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

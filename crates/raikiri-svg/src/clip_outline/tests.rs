@@ -1,0 +1,60 @@
+use super::*;
+
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0">
+  <clipPath id="plain"><rect x="10" y="5" width="20" height="30"/></clipPath>
+  <clipPath id="box" clipPathUnits="objectBoundingBox">
+    <rect x="0.5" width="0.5" height="0.5"/>
+  </clipPath>
+  <clipPath id="nested"><circle r="2" transform="translate(5 6)"/><rect x="50" width="1" height="1" visibility="hidden"/></clipPath>
+  <clipPath id="empty"/>
+  <rect id="shape" width="1" height="1"/>
+</svg>"#;
+
+fn bounds(id: &str, width: f32, height: f32) -> Option<kurbo::Rect> {
+    clip_path_outline(SVG, id, width, height)
+        .unwrap()
+        .map(|path| kurbo::Shape::bounding_box(&path))
+}
+
+#[test]
+fn the_outline_is_in_the_coordinates_of_the_box() {
+    assert_eq!(
+        bounds("plain", 100.0, 50.0),
+        Some(kurbo::Rect::new(10.0, 5.0, 30.0, 35.0))
+    );
+    // Bounding box units scale onto the box.
+    assert_eq!(
+        bounds("box", 100.0, 50.0),
+        Some(kurbo::Rect::new(50.0, 0.0, 100.0, 25.0))
+    );
+    // Transforms move their shapes; hidden shapes clip nothing.
+    let nested = bounds("nested", 100.0, 50.0).unwrap();
+    assert!(
+        (nested.x0 - 3.0).abs() < 0.01
+            && (nested.y1 - 8.0).abs() < 0.01
+            && (nested.x1 - 7.0).abs() < 0.01,
+        "{nested:?}"
+    );
+    // The parser drops a box clipped by an empty clip path.
+    assert_eq!(bounds("empty", 100.0, 50.0), None);
+}
+
+#[test]
+fn nothing_outlines_a_missing_or_unusable_reference() {
+    for (id, width, height) in [
+        ("missing", 100.0, 50.0),
+        ("shape", 100.0, 50.0),
+        ("", 100.0, 50.0),
+        ("a\"b", 100.0, 50.0),
+        ("a b", 100.0, 50.0),
+        ("plain", 0.0, 50.0),
+        ("plain", 100.0, f32::NAN),
+    ] {
+        assert_eq!(bounds(id, width, height), None, "{id:?} {width} {height}");
+    }
+}
+
+#[test]
+fn an_unparsable_document_is_an_error() {
+    assert!(clip_path_outline("<svg", "plain", 10.0, 10.0).is_err());
+}

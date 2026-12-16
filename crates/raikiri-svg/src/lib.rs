@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod clip_outline;
 mod css;
 mod drawing;
 mod filter_source;
@@ -32,6 +33,7 @@ mod images;
 mod reference_graph;
 mod scene;
 
+pub use clip_outline::clip_path_outline;
 pub use fonts::{SvgFontFamily, SvgFontRequest, SvgFontSource, SvgFontStyle};
 pub use images::{SvgImageAccess, SvgImageSource};
 pub use scene::{SvgSceneError, SvgSceneFeature, SvgSceneLimit};

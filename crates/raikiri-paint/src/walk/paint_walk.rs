@@ -101,6 +101,9 @@ pub(super) struct PaintWalk<'w, S> {
     pub(super) fragmented_nodes: HashSet<usize>,
     /// The nodes that layout broke into more than one fragment.
     pub(super) split_nodes: HashSet<usize>,
+    /// The stacking contexts that isolate an element that blends with
+    /// their content (see [`raikiri_dom::paint_rules::blend_isolating_contexts`]).
+    pub(super) blend_isolators: HashSet<usize>,
     /// The height of the content generated for a node, found once.
     pub(super) generated_flow_heights: HashMap<usize, f32>,
     pub(super) pixel_source: Option<&'w dyn ImagePixelSource>,
