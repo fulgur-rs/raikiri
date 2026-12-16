@@ -161,11 +161,9 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
                     push(PropertyValue::PaddingLeft(px.into()))?;
                 }
                 if let Some((sides, style)) = hints.borders {
-                    push_borders(
-                        &mut push,
-                        sides.map(|side| side.then_some(1.0)),
-                        sides.map(|side| side.then_some(style)),
-                    )?;
+                    let widths = sides.map(|side| side.then_some(1.0));
+                    let styles = sides.map(|side| side.then_some(style));
+                    push_borders(&mut push, widths, styles)?;
                     // The cells take the table's border colour on every side.
                     let inherit = CssWideKeyword::Inherit;
                     push(PropertyValue::BorderTopColorCssWide(inherit))?;

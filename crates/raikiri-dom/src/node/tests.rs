@@ -414,6 +414,15 @@ mod attribute_ns_tests {
         let doc = Node::new_document();
         assert_eq!(doc.attribute_ns(XLINK_NS, "href"), None);
     }
+
+    #[test]
+    fn attribute_position_skips_namespaced_attributes() {
+        let node = element_with_namespaced_attr();
+        assert_eq!(node.attribute_position("href"), Some(1));
+        assert_eq!(node.attribute_position("title"), None);
+        let text = Node::new_text(SmolStr::new("hi"));
+        assert_eq!(text.attribute_position("href"), None);
+    }
 }
 
 #[test]
