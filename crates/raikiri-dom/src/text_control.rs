@@ -89,7 +89,7 @@ fn takes_typed_text(kind: Option<&str>) -> bool {
 /// whitespace and a `+` are skipped, and the digits that follow are the
 /// value, whatever comes after them. Values past `u32::MAX` saturate.
 fn parse_non_negative_integer(value: &str) -> Option<u32> {
-    let value = value.trim_start_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'));
+    let value = value.trim_start_matches([' ', '\t', '\n', '\x0C', '\r']);
     let value = value.strip_prefix('+').unwrap_or(value);
     let digits = value.bytes().take_while(u8::is_ascii_digit);
     let mut parsed = None;

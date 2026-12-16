@@ -224,3 +224,11 @@ fn a_vertical_control_runs_its_characters_down() {
     );
     assert_eq!(document.nodes[textarea].text_control_line(), None);
 }
+
+#[test]
+fn only_elements_have_a_line() {
+    let mut document = Document::new();
+    let root = document.append_element(Some(0), "html", None::<&str>);
+    let text = document.append_text(root, "x");
+    assert_eq!(document.nodes[text].text_control_line(), None);
+}
