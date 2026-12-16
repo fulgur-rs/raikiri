@@ -1342,9 +1342,9 @@ const ROWS_EMPTY_BOXES: &[Row] = &[
         r#"<div style="height:80px">S</div><canvas style="display:block;padding-top:25px;width:20px;height:5px"></canvas><div style="height:10px">Z</div>"#,
         &[(0, 0), (1, 30)],
     ),
-    // block input with padding-top
+    // block input with padding-top (the UA sizes inputs by their border box)
     (
-        r#"<div style="height:80px">S</div><input style="display:block;padding:25px 0 0 0;border:0;height:5px;width:20px"><div style="height:10px">Z</div>"#,
+        r#"<div style="height:80px">S</div><input style="display:block;box-sizing:content-box;padding:25px 0 0 0;border:0;height:5px;width:20px"><div style="height:10px">Z</div>"#,
         &[(0, 0), (1, 30)],
     ),
 ];

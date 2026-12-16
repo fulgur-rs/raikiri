@@ -4644,7 +4644,7 @@ fn content_keyword_width(
     // sizes both the same way. So is the `auto` inline size of a block that
     // `justify-self` places at a position (CSS Box Alignment 3 §6.1).
     let fits_auto = keyword.expand() == ExpandedDimension::Auto
-        && (tree.nodes[node].is_html_button()
+        && (tree.nodes[node].fits_content_when_block_level()
             || (tree
                 .query_style(node, ReadRole::BlockContainer)
                 .is_compressible_replaced()
@@ -5089,6 +5089,11 @@ fn atomic_baseline(tree: &LayoutSession<'_>, node: usize, output: &LayoutOutput)
     let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
     if scrolls(overflow.x) || scrolls(overflow.y) {
         return None;
+    }
+    // A single-line text control centers its line of text in its box, and
+    // its baseline is that of the line.
+    if let Some((line, baseline)) = tree.nodes[node].text_control_line() {
+        return Some((output.size.height - line) / 2.0 + baseline);
     }
     output.baselines.first
 }

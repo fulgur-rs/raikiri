@@ -10,8 +10,8 @@
  *
  * Scope: the minimal rule set required for a hello-world visual
  * regression test (<p style="color:red">Hi</p> → PNG) to succeed. Button
- * box/font defaults and inline SVG overflow are included; other form controls
- * and native appearance remain deferred. Margins
+ * and text control box/font defaults and inline SVG overflow are included;
+ * other form controls and native appearance remain deferred. Margins
  * are only partially landed (`hr` and the
  * `blockquote`/`figure`/`listing`/`p`/`plaintext`/`pre`/`xmp` group below)
  * — most other elements' margins (headings and form controls, etc.) remain deferred.
@@ -40,6 +40,41 @@ button {
   font: 13.333333px Arial, sans-serif;
   text-align: center;
 }
+
+/* HTML Living Standard "Rendering" sections "The input element as a text
+ * entry widget" and "The textarea element": a text control is an
+ * inline-block box whose natural size layout takes from its attributes and
+ * its font (see raikiri-dom's text_control module). As for the button above,
+ * the font, edge and color metrics are this renderer's default theme,
+ * checked against black-box browser geometry, and stay in the UA origin.
+ * The input types that are no text entry widget keep no theme edges here;
+ * a hidden input is not rendered. */
+input, textarea {
+  display: inline-block;
+  box-sizing: border-box;
+  background-color: white;
+}
+input {
+  padding-block: 1px;
+  padding-inline: 2px;
+  border: 2px inset #767676;
+  font: 13.333333px Arial, sans-serif;
+}
+textarea {
+  padding: 2px;
+  border: 1px solid #767676;
+  font: 13.333333px monospace;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+input[type=checkbox i], input[type=radio i], input[type=range i],
+input[type=color i], input[type=file i], input[type=image i],
+input[type=submit i], input[type=reset i], input[type=button i] {
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+}
+input[type=hidden i] { display: none !important; }
 
 /* CSS 2.1 App.D — paragraph (p) is block-level */
 p      { display: block; }

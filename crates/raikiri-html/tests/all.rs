@@ -227,6 +227,7 @@ mod table_row_breaks_with_header_groups_surface;
 mod table_rowspan_surface;
 mod tall_line_page_break_surface;
 mod text_after_block_page_break_surface;
+mod text_control_sizes_surface;
 mod text_runs_surface;
 mod text_shadow_surface;
 mod textless_atomic_lines_page_break_surface;

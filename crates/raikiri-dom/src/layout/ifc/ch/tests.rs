@@ -91,3 +91,27 @@ fn normal_line_height_measures_the_first_face_even_without_a_space() {
         Some(measured)
     );
 }
+
+#[test]
+fn control_metrics_round_the_face_average_and_widest_widths() {
+    // Ahem states an average of 982/1000 em and a bounding box one em wide.
+    let metrics = control_font_metrics(&ahem_fonts(), &key(&["Ahem"], 13.0));
+    assert_eq!(metrics.average, 13.0);
+    assert_eq!(metrics.widest, Some(13.0));
+    let metrics = control_font_metrics(&ahem_fonts(), &key(&["Ahem"], 25.0));
+    assert_eq!((metrics.average, metrics.widest), (25.0, Some(25.0)));
+}
+
+#[test]
+fn control_metrics_without_a_face_take_half_an_em_and_split_the_size() {
+    let metrics = control_font_metrics(&empty_collection(), &key(&["Ahem"], 10.0));
+    assert_eq!(
+        metrics,
+        ControlFontMetrics {
+            average: 5.0,
+            widest: None,
+            ascent: 8.0,
+            descent: 2.0,
+        }
+    );
+}

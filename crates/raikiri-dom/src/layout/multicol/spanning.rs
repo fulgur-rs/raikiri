@@ -142,7 +142,7 @@ pub(super) fn layout(
             // A button fits its content within the room its margins leave, not
             // the width of the container (HTML Standard 15.5.3).
             let available_width = match width {
-                Some(room) if layout_node(tree, child).is_html_button() => room,
+                Some(room) if layout_node(tree, child).fits_content_when_block_level() => room,
                 _ => context.available_width,
             };
             let output = tree.compute_child_layout(

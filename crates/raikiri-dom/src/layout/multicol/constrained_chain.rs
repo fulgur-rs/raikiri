@@ -171,7 +171,7 @@ pub(super) fn layout(
     // A button fits its content within the room its margins leave (HTML
     // Standard 15.5.3); block flow takes the margins off for a box it
     // stretches, but not for one that shrinks.
-    let available_width = if layout_node(tree, first).is_html_button() {
+    let available_width = if layout_node(tree, first).fits_content_when_block_level() {
         super::column_room(&style_of(tree, first), context.column_width)
     } else {
         context.column_width
