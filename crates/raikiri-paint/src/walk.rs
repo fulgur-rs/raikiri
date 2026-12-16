@@ -3618,6 +3618,23 @@ fn fill_rounded_background(
     }
 }
 
+/// The radius of a shadow corner whose border corner has the radius
+/// `radius`, for the spread distance `spread` (CSS Backgrounds 3 §7.1.1).
+///
+/// A square corner stays square. A corner rounded less than the spread
+/// grows by the spread times `1 + (radius / spread - 1)^3`, so that a small
+/// radius does not round the shadow as much as the spread would; a negative
+/// spread shrinks the corner, down to square.
+fn spread_radius(radius: f64, spread: f64) -> f64 {
+    if radius <= 0.0 {
+        0.0
+    } else if spread > radius {
+        radius + spread * (1.0 + (radius / spread - 1.0).powi(3))
+    } else {
+        (radius + spread).max(0.0)
+    }
+}
+
 /// The `std_dev` that `draw_box_shadow` takes for a shadow with the blur
 /// radius `blur`.
 ///
@@ -3699,7 +3716,7 @@ pub(crate) fn paint_element_box_shadows(
         // pixel more covers antialiasing at its edge.
         let extent = 2.5 * std_dev + 1.0;
         reach = reach.union(rect.inflate(extent, extent));
-        painted.push((rect, color, (radius + spread).max(0.0), std_dev));
+        painted.push((rect, color, spread_radius(radius, spread), std_dev));
     }
     if painted.is_empty() {
         return;
@@ -3741,6 +3758,8 @@ pub(crate) fn paint_element_box_shadows(
 /// the offset and shrunk by the spread, whose corners shrink by the spread
 /// too. The blur softens the edge of the hole; the hole takes the largest of
 /// its corner radii, as an outer shadow does. The first shadow is on top.
+/// `cut` names the sides (left, top, right, bottom) at which the box is cut
+/// from the rest of an inline box broken across lines.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_element_inset_box_shadows(
     scene: &mut impl PaintScene,
@@ -3750,6 +3769,7 @@ pub(crate) fn paint_element_inset_box_shadows(
     abs_y: f32,
     border_radius: &ComputedBorderRadius,
     border: (f64, f64, f64, f64),
+    cut: [bool; 4],
     shadows: &[raikiri_style::ComputedBoxShadowItem],
     current_color: CssColor,
 ) {
@@ -3778,7 +3798,22 @@ pub(crate) fn paint_element_inset_box_shadows(
         radii,
     );
     let mut clipped = false;
-    for shadow in shadows.iter().rev().filter(|shadow| shadow.inset) {
+    let finite = |shadow: &&raikiri_style::ComputedBoxShadowItem| {
+        [
+            shadow.offset_x.px(),
+            shadow.offset_y.px(),
+            shadow.spread_radius.px(),
+            shadow.blur_radius.px(),
+        ]
+        .iter()
+        .all(|length| length.is_finite())
+    };
+    for shadow in shadows
+        .iter()
+        .rev()
+        .filter(|shadow| shadow.inset)
+        .filter(finite)
+    {
         let color = match shadow.color {
             TextShadowColor::CurrentColor => current_color,
             TextShadowColor::Resolved(color) => color,
@@ -3792,13 +3827,27 @@ pub(crate) fn paint_element_inset_box_shadows(
         let offset_y = f64::from(shadow.offset_y.px());
         let spread = f64::from(shadow.spread_radius.px());
         let blur = f64::from(shadow.blur_radius.px()).max(0.0);
+        // On a side the box is cut at, the hole reaches back over the offset
+        // toward that side and over the blur, so the offset casts no shadow
+        // at the cut; the spread still does, as Chromium draws it.
+        let [cut_left, cut_top, cut_right, cut_bottom] = cut;
+        let past = |cut: bool, offset: f64| if cut { offset.max(0.0) + blur } else { 0.0 };
         let hole = Rect::new(
-            padding_box.x0 + offset_x + spread,
-            padding_box.y0 + offset_y + spread,
-            padding_box.x1 + offset_x - spread,
-            padding_box.y1 + offset_y - spread,
+            padding_box.x0 + offset_x + spread - past(cut_left, offset_x),
+            padding_box.y0 + offset_y + spread - past(cut_top, offset_y),
+            padding_box.x1 + offset_x - spread + past(cut_right, -offset_x),
+            padding_box.y1 + offset_y - spread + past(cut_bottom, -offset_y),
         );
-        let hole_radii = inset_border_radii(radii, (spread, spread, spread, spread));
+        // The hole's corners shrink by the spread, and grow by a negative
+        // one where they are rounded (CSS Backgrounds 3 §7.1.1).
+        let hole_radii = radii.map(|corner| {
+            let corner = corner.map(|radius| spread_radius(radius, -spread));
+            if corner.contains(&0.0) {
+                [0.0; 2]
+            } else {
+                corner
+            }
+        });
         if !clipped {
             scene.push_clip_layer(Affine::IDENTITY, &clip);
             clipped = true;

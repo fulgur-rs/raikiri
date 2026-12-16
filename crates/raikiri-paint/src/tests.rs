@@ -281,11 +281,19 @@ fn paint_single_page_box_shadow_resolves_current_color_and_skips_transparent() {
 /// The RGBA pixels of a page `width` x `height` with no margins that holds
 /// one block box with `style`, rendered on the CPU.
 fn render_box(style: &str, width: u16, height: u16) -> Vec<u8> {
+    render_body(width, height, |doc, body| {
+        doc.append_element(Some(body), "div", Some(style));
+    })
+}
+
+/// The RGBA pixels of a page `width` x `height` with no margins whose body
+/// `fill` fills, rendered on the CPU.
+fn render_body(width: u16, height: u16, fill: impl FnOnce(&mut Document, usize)) -> Vec<u8> {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let _head = doc.append_element(Some(html), "head", None::<&str>);
     let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
-    let _box = doc.append_element(Some(body), "div", Some(style));
+    fill(&mut doc, body);
     let rules = build_rule_tree(&doc);
     let cr = cascade(&doc, &rules).expect("cascade Ok");
     let mut page = PageBox::new();
@@ -366,6 +374,81 @@ fn inset_box_shadow_spread_can_close_or_open_the_hole() {
     );
     assert_eq!(rgb_at(&rgba, 200, 60, 40), [0, 128, 128]);
     assert_eq!(rgb_at(&rgba, 200, 11, 11), [0, 128, 128]);
+}
+
+#[test]
+fn inset_box_shadow_of_a_collapsed_cell_starts_at_its_used_border() {
+    // The cell lays out with half of its 10px border line, so its padding
+    // box, where the band starts, is 10px into the line's outer edge.
+    let rgba = render_body(200, 100, |doc, body| {
+        let table = doc.append_element(
+            Some(body),
+            "table",
+            Some("display:table;border-collapse:collapse;margin:10px"),
+        );
+        let row = doc.append_element(Some(table), "tr", Some("display:table-row"));
+        doc.append_element(
+            Some(row),
+            "td",
+            Some(
+                "display:table-cell;border:10px solid black;width:50px;height:30px;\
+                 padding:0;background:#fff;box-shadow:inset 3px 0 0 red",
+            ),
+        );
+    });
+    assert_eq!(rgb_at(&rgba, 200, 19, 30), [0, 0, 0], "the border line");
+    assert_eq!(rgb_at(&rgba, 200, 20, 30), [255, 0, 0], "the band");
+    assert_eq!(rgb_at(&rgba, 200, 22, 30), [255, 0, 0], "the band");
+    assert_eq!(rgb_at(&rgba, 200, 23, 30), [255, 255, 255], "past the band");
+}
+
+#[test]
+fn a_negative_spread_keeps_square_corners_square() {
+    // The hole grows back to the padding box at the top left, whose square
+    // corner leaves no sliver of shadow.
+    let rgba = render_box(
+        "display:block;margin:10px;width:100px;height:60px;background:#fff;\
+         box-shadow:inset 5px 5px 0 -5px red",
+        200,
+        100,
+    );
+    assert_eq!(rgb_at(&rgba, 200, 10, 10), [255, 255, 255]);
+    assert_eq!(rgb_at(&rgba, 200, 109, 69), [255, 255, 255]);
+}
+
+#[test]
+fn a_spread_shadow_rounds_only_rounded_corners() {
+    let radius = |style: &str| {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", Some("display:block"));
+        let _head = doc.append_element(Some(html), "head", None::<&str>);
+        let body = doc.append_element(Some(html), "body", Some("display:block"));
+        doc.append_element(Some(body), "div", Some(style));
+        let rules = build_rule_tree(&doc);
+        let cr = cascade(&doc, &rules).expect("cascade Ok");
+        layout_single_page(&mut doc, &cr, PageBox::A4).expect("layout Ok");
+        let mut scene = Scene::new();
+        paint_single_page(&mut scene, &doc, &cr, PageBox::A4).expect("paint succeeds");
+        scene
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                RenderCommand::BoxShadow(shadow) => Some(shadow.radius),
+                _ => None,
+            })
+            .expect("the shadow is painted")
+    };
+    assert_eq!(
+        radius("display:block;width:60px;height:40px;box-shadow:0 0 0 10px black"),
+        0.0
+    );
+    // A 4px radius under a 10px spread grows by 10 * (1 + (0.4 - 1)^3)
+    // (CSS Backgrounds 3 §7.1.1).
+    let rounded = radius(
+        "display:block;width:60px;height:40px;border-radius:4px;background:#fff;\
+         box-shadow:0 0 0 10px black",
+    );
+    assert!((rounded - 11.84).abs() < 1e-9, "{rounded}");
 }
 
 #[test]

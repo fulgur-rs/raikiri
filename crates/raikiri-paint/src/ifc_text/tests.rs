@@ -4009,7 +4009,7 @@ fn an_inline_casts_its_inset_shadow_inside_its_own_box() {
 }
 
 #[test]
-fn a_wrapping_vertical_inline_casts_its_inset_shadow_inside_the_joined_box() {
+fn a_wrapping_inline_casts_its_inset_shadow_inside_each_piece() {
     let (mut doc, cascade, _root) =
         paragraph("height:60px;writing-mode:vertical-rl", |doc, root| {
             let inner = doc.append_element(
@@ -4021,14 +4021,15 @@ fn a_wrapping_vertical_inline_casts_its_inset_shadow_inside_the_joined_box() {
         });
     lay_out(&mut doc, &cascade);
     let scene = painted(&doc, &cascade);
-    // Each piece fills the padding box of the 80px joined box from its own
-    // place in it, line 1 at its top and line 2 at its bottom, around the
-    // hole moved 4px down past the box's end; the piece clips what it shows.
+    // Line 1's piece is y 0..40 in the right column (x 10..20), line 2's
+    // y 0..40 in the left one (x 0..10). Each fills its own padding box
+    // around a hole moved 4px down; at the cut between them, line 2's hole
+    // reaches back over the offset, so only line 1 shows a band at its top.
     assert_eq!(
         fills_with(&scene, &solid(0, 255, 0)),
         [
-            [px(10), px(0), px(20), px(84)],
-            [px(0), px(-40), px(10), px(44)]
+            [px(10), px(0), px(20), px(44)],
+            [px(0), px(0), px(10), px(44)]
         ]
     );
 }

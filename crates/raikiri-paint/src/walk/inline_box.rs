@@ -366,61 +366,36 @@ impl InlineBox<'_> {
         }
     }
 
-    /// Paint the inset box shadows of the piece over its background. A
-    /// joined box that reaches past the piece casts them inside its own
-    /// padding box, which the piece shows the part of.
+    /// Paint the inset box shadows of the piece over its background. Each
+    /// piece casts them inside its own padding box, as Chromium draws them,
+    /// with no shadow from the offset at the ends where it is cut from the
+    /// rest of its box.
     fn paint_inset_shadows(&self, scene: &mut impl PaintScene) {
         let cv = self.cv;
-        if !cv.box_shadow.iter().any(|shadow| shadow.inset) {
-            return;
-        }
-        let widths = |border: &Sides<raikiri_style::resolve::ComputedBorder>| {
+        let border = &self.border;
+        let (low, high) = (!self.low_edge, !self.high_edge);
+        let cut = if self.progression.vertical {
+            [false, low, false, high]
+        } else {
+            [low, false, high, false]
+        };
+        paint_element_inset_box_shadows(
+            scene,
+            self.outer.width,
+            self.outer.height,
+            self.abs_x,
+            self.abs_y,
+            &self.radius,
             (
                 f64::from(border.left.width().px()),
                 f64::from(border.top.width().px()),
                 f64::from(border.right.width().px()),
                 f64::from(border.bottom.width().px()),
-            )
-        };
-        let outer = self.outer;
-        let Some(slice) = self.joined else {
-            paint_element_inset_box_shadows(
-                scene,
-                outer.width,
-                outer.height,
-                self.abs_x,
-                self.abs_y,
-                &self.radius,
-                widths(&self.border),
-                &cv.box_shadow,
-                cv.color,
-            );
-            return;
-        };
-        scene.push_clip_layer(
-            Affine::IDENTITY,
-            &Rect::new(
-                f64::from(self.abs_x),
-                f64::from(self.abs_y),
-                f64::from(self.abs_x + outer.width),
-                f64::from(self.abs_y + outer.height),
             ),
-        );
-        let joined_box = self
-            .progression
-            .with_span(outer, self.progression.span(slice.outer));
-        paint_element_inset_box_shadows(
-            scene,
-            joined_box.width,
-            joined_box.height,
-            self.x + joined_box.x,
-            self.y + joined_box.y,
-            &self.full_radius,
-            widths(&self.full_border),
+            cut,
             &cv.box_shadow,
             cv.color,
         );
-        scene.pop_layer();
     }
 
     /// Paint the border image of the piece and tell whether one was drawn.
