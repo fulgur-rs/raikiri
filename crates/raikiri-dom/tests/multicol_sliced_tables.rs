@@ -170,3 +170,60 @@ fn what_overflows_boxes_in_a_table_continues_in_its_columns() {
         ],
     );
 }
+
+/// A size-contained caption of a table in a padded wrapper moves to the next
+/// column where it does not fit below the wrapper's padding and the caption
+/// before it, and one below the table moves without the rows above it.
+#[test]
+fn a_size_contained_caption_that_does_not_fit_moves_to_the_next_column() {
+    let columns = |inner: &str| {
+        format!(
+            "<div style='columns:2; gap:0; column-fill:auto; height:100px; width:100px'>\
+             <div id=g style='height:20px'></div>{inner}</div>"
+        )
+    };
+    check(
+        &columns(
+            "<div style='padding-top:30px'><div style='display:table'>\
+             <div id=c1 style='display:table-caption; contain:size; height:30px; width:50px'></div>\
+             <div id=c2 style='display:table-caption; contain:size; height:40px; width:50px'></div>\
+             </div></div>",
+        ),
+        100.0,
+        &[
+            ("g", &[[0.0, 0.0, 50.0, 20.0]]),
+            ("c1", &[[0.0, 50.0, 50.0, 30.0]]),
+            ("c2", &[[50.0, 0.0, 50.0, 40.0]]),
+        ],
+    );
+    check(
+        &columns(
+            "<div><div id=t style='display:table; border-spacing:0'>\
+             <div id=r style='display:table-row; height:50px'>\
+             <div style='display:table-cell; width:30px'></div></div>\
+             <div id=c style='display:table-caption; caption-side:bottom; contain:size; \
+             height:50px; width:50px'></div></div></div>",
+        ),
+        100.0,
+        &[
+            ("t", &[[0.0, 20.0, 50.0, 50.0]]),
+            ("r", &[[0.0, 20.0, 50.0, 50.0]]),
+            ("c", &[[50.0, 0.0, 50.0, 50.0]]),
+        ],
+    );
+}
+
+/// A table at the top of the columns whose size-contained caption follows
+/// an empty one with a 200px margin: the column end breaks in the margin,
+/// which is truncated, and the caption starts the next column.
+#[test]
+fn a_column_end_in_the_margin_of_a_caption_truncates_it() {
+    check(
+        "<div style='columns:2; gap:0; column-fill:auto; height:150px; width:100px'>\
+         <div><div style='display:table'><div style='display:table-caption'></div>\
+         <div id=c style='display:table-caption; margin-top:200px; contain:size; \
+         width:50px; height:100px'></div></div></div></div>",
+        150.0,
+        &[("c", &[[50.0, 0.0, 50.0, 100.0]])],
+    );
+}

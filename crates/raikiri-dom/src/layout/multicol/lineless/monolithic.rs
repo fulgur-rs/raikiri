@@ -833,6 +833,11 @@ impl Shape {
                         }
                     } else if after_break && border - start > EPSILON {
                         consider(Target::Flow(next), start - border, start, f32::INFINITY);
+                    } else if (column + 1.0) * column_height < border - EPSILON {
+                        // With no break before the table, its space is kept
+                        // up to the column end, which breaks in it.
+                        let boundary = (column + 1.0) * column_height;
+                        consider(Target::Flow(next), boundary - border, start, f32::INFINITY);
                     }
                     continue;
                 }
