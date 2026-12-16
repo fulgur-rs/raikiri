@@ -3601,7 +3601,7 @@ fn first_block_baseline(doc: &LayoutSession<'_>, idx: usize) -> Option<(usize, f
 /// non-atomic inline box is not laid out as a box of its own, so it never
 /// asks.
 /// spec: <https://www.w3.org/TR/css-contain-2/#containment-layout>
-fn exports_no_baseline(doc: &LayoutSession<'_>, idx: usize) -> bool {
+pub(crate) fn exports_no_baseline(doc: &LayoutSession<'_>, idx: usize) -> bool {
     doc.physical_style(idx).contain().contains(Contain::LAYOUT)
         && layout_containment_applies(doc, idx)
 }

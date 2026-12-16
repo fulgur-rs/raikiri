@@ -130,6 +130,20 @@ fn flex_and_grid_items_align_with_the_line_of_an_input() {
 }
 
 #[test]
+fn a_layout_contained_input_sits_on_its_bottom_edge() {
+    assert_eq!(
+        boxes("<div id=r>x<input id=a style=\"contain:layout\">y</div>"),
+        "r:0,0,800,18 a:10,0,208,16"
+    );
+    assert_eq!(
+        boxes(
+            "<div id=r>x<input id=a style=\"contain:content;height:30px;padding-top:9px\">y</div>"
+        ),
+        "r:0,0,800,46 a:10,0,208,44"
+    );
+}
+
+#[test]
 fn the_baseline_of_a_vertical_input_follows_its_line_over_edge() {
     for (mode, expected) in [
         (

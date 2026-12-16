@@ -5120,7 +5120,11 @@ fn atomic_baseline(
     output: &LayoutOutput,
     basis: f32,
 ) -> Option<f32> {
-    if let Some(baseline) = text_control_baseline(tree, node, output.size, Some(basis)) {
+    // Layout containment hides the line: the box then sits on its bottom
+    // margin edge, like any box without a baseline (CSS Contain 2 §3.2).
+    if !crate::layout::dispatch::exports_no_baseline(tree, node)
+        && let Some(baseline) = text_control_baseline(tree, node, output.size, Some(basis))
+    {
         return Some(baseline);
     }
     let overflow = tree.physical_style(node).overflow();
