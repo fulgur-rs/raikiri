@@ -13,6 +13,11 @@
 //! per-thread cache so that the same shadow on another box or in the next
 //! frame of an animation is not sampled again.
 //!
+//! A raster backend fills an image pixel several times slower than a
+//! gradient pixel, so when the image is placed without rotation or skew only
+//! its four corners are drawn from it: between them every row (or column)
+//! repeats one profile, which a linear gradient draws.
+//!
 //! Vector backends keep the analytic command: an image would make a PDF
 //! larger and resolution-bound.
 
@@ -249,8 +254,175 @@ fn shadow_pixels(shape: ShadowShape, color: [u8; 4]) -> Option<Vec<u8>> {
 /// through [`ShadowImageScene`] on it.
 #[derive(Default)]
 struct ShadowCache {
-    images: HashMap<([u32; 4], [u8; 4]), peniko::ImageBrush>,
+    images: HashMap<([u32; 4], [u8; 4]), CachedShadow>,
     bytes: usize,
+}
+
+/// A shadow image and the bands of it that gradients can draw.
+#[derive(Clone)]
+struct CachedShadow {
+    brush: peniko::ImageBrush,
+    slices: Option<Arc<ShadowSlices>>,
+}
+
+/// The rows and columns of a shadow image that repeat one profile.
+///
+/// Away from the corners a blurred rectangle varies across its edges only:
+/// every row of the band from `top` to `bottom` is the same, and so is every
+/// column from `left` to `right`. Inside those bands, a gradient along the
+/// repeated profile draws what the image's bilinear filter draws, and a
+/// gradient fill costs a fraction of an image fill; only the four corners
+/// need the image.
+struct ShadowSlices {
+    /// The first and last image rows equal to the middle row.
+    top: u32,
+    bottom: u32,
+    /// The first and last image columns equal to the middle column.
+    left: u32,
+    right: u32,
+    /// The middle row's profile across the left and right edges.
+    row: ProfileHalves,
+    /// The middle column's profile across the top and bottom edges.
+    column: ProfileHalves,
+}
+
+/// A profile drawn as two gradients, one over each edge.
+///
+/// A gradient looks its colors up in a table of at most a few thousand
+/// entries spread over its length, without interpolating between entries,
+/// so a gradient as long as a wide box would step visibly across a sharp
+/// edge. Each gradient spans one edge, up to where the profile reaches the
+/// value it holds across the middle, and pads that value past its end.
+struct ProfileHalves {
+    /// The gradient that holds from the profile's start to `split`.
+    start: peniko::Gradient,
+    /// The gradient that holds from `split` to the profile's end.
+    end: peniko::Gradient,
+    /// Where the two meet, in image pixels from the profile's start.
+    split: f64,
+    /// Bytes the gradients' stops take.
+    bytes: usize,
+}
+
+impl ProfileHalves {
+    /// The halves of `values`, the alpha of each image pixel along an
+    /// image row (`horizontal`) or column, in `color`.
+    fn new(values: &[u8], horizontal: bool, color: [u8; 4]) -> Self {
+        let len = values.len();
+        let mid = len / 2;
+        let middle = values[mid];
+        let run_start = (0..mid)
+            .rev()
+            .take_while(|i| values[*i] == middle)
+            .last()
+            .unwrap_or(mid);
+        let run_end = (mid + 1..len)
+            .take_while(|i| values[*i] == middle)
+            .last()
+            .unwrap_or(mid);
+        // Each half takes two samples past the middle, so the bilinear
+        // filter's value is exact on both sides of the split even once it
+        // is moved to a whole device pixel.
+        let start = Self::gradient(values, 0, (run_start + 2).min(len - 1), horizontal, color);
+        let end = Self::gradient(
+            values,
+            run_end.saturating_sub(2),
+            len - 1,
+            horizontal,
+            color,
+        );
+        let bytes = (start.stops.len() + end.stops.len()) * size_of::<peniko::ColorStop>();
+        Self {
+            start,
+            end,
+            split: mid as f64 + 0.5,
+            bytes,
+        }
+    }
+
+    /// The two gradients in the order a placement scaling the profile by
+    /// `scale` draws them: a mirroring placement swaps them.
+    fn in_device_order(&self, scale: f64) -> (&peniko::Gradient, &peniko::Gradient) {
+        if scale > 0.0 {
+            (&self.start, &self.end)
+        } else {
+            (&self.end, &self.start)
+        }
+    }
+
+    /// A gradient through the samples `first..=last` of `values`, set at
+    /// their pixel centers, where the bilinear filter returns the pixel
+    /// itself. A sample inside a run of equal values adds nothing to the
+    /// interpolation and is left out.
+    fn gradient(
+        values: &[u8],
+        first: usize,
+        last: usize,
+        horizontal: bool,
+        color: [u8; 4],
+    ) -> peniko::Gradient {
+        let span = (last + 1 - first) as f32;
+        let stops: Vec<peniko::ColorStop> = (first..=last)
+            .filter(|i| {
+                *i == first
+                    || *i == last
+                    || values[*i] != values[*i - 1]
+                    || values[*i] != values[*i + 1]
+            })
+            .map(|i| peniko::ColorStop {
+                offset: ((i - first) as f32 + 0.5) / span,
+                color: peniko::color::DynamicColor::from_alpha_color(Color::from_rgba8(
+                    color[0], color[1], color[2], values[i],
+                )),
+            })
+            .collect();
+        let (from, to) = (first as f64, (last + 1) as f64);
+        let (start, end) = if horizontal {
+            ((from, 0.0), (to, 0.0))
+        } else {
+            ((0.0, from), (0.0, to))
+        };
+        peniko::Gradient::new_linear(start, end).with_stops(stops.as_slice())
+    }
+}
+
+impl ShadowSlices {
+    /// The bands of `pixels`, a `width` x `height` shadow image in `color`,
+    /// or `None` when either band is empty.
+    fn new(pixels: &[u8], width: u32, height: u32, color: [u8; 4]) -> Option<Self> {
+        let (w, h) = (width as usize, height as usize);
+        let alpha = |x: usize, y: usize| pixels[(y * w + x) * 4 + 3];
+        let row_equal = |a: usize, b: usize| (0..w).all(|x| alpha(x, a) == alpha(x, b));
+        let column_equal = |a: usize, b: usize| (0..h).all(|y| alpha(a, y) == alpha(b, y));
+        let (mid_y, mid_x) = (h / 2, w / 2);
+        let top = (0..mid_y).rev().take_while(|y| row_equal(*y, mid_y)).last();
+        let bottom = (mid_y + 1..h).take_while(|y| row_equal(*y, mid_y)).last();
+        let left = (0..mid_x)
+            .rev()
+            .take_while(|x| column_equal(*x, mid_x))
+            .last();
+        let right = (mid_x + 1..w)
+            .take_while(|x| column_equal(*x, mid_x))
+            .last();
+        let (Some(top), Some(bottom), Some(left), Some(right)) = (top, bottom, left, right) else {
+            return None;
+        };
+        let row: Vec<u8> = (0..w).map(|x| alpha(x, mid_y)).collect();
+        let column: Vec<u8> = (0..h).map(|y| alpha(mid_x, y)).collect();
+        Some(Self {
+            top: top as u32,
+            bottom: bottom as u32,
+            left: left as u32,
+            right: right as u32,
+            row: ProfileHalves::new(&row, true, color),
+            column: ProfileHalves::new(&column, false, color),
+        })
+    }
+
+    /// Bytes the slices' gradients take.
+    fn bytes(&self) -> usize {
+        self.row.bytes + self.column.bytes
+    }
 }
 
 thread_local! {
@@ -259,14 +431,15 @@ thread_local! {
 
 /// The image brush of a shadow of `shape` in `color`, or `None` when it is
 /// too large to keep as an image.
-fn shadow_brush(shape: ShadowShape, color: [u8; 4]) -> Option<peniko::ImageBrush> {
+fn shadow_brush(shape: ShadowShape, color: [u8; 4]) -> Option<CachedShadow> {
     let key = (shape.key(), color);
-    if let Some(brush) = SHADOW_CACHE.with_borrow(|cache| cache.images.get(&key).cloned()) {
-        return Some(brush);
+    if let Some(shadow) = SHADOW_CACHE.with_borrow(|cache| cache.images.get(&key).cloned()) {
+        return Some(shadow);
     }
     let pixels = shadow_pixels(shape, color)?;
     let (width, height) = shape.image_size();
-    let bytes = pixels.len();
+    let slices = ShadowSlices::new(&pixels, width, height, color).map(Arc::new);
+    let bytes = pixels.len() + slices.as_ref().map_or(0, |slices| slices.bytes());
     let brush = peniko::ImageBrush::new(peniko::ImageData {
         data: peniko::Blob::new(Arc::new(pixels)),
         format: peniko::ImageFormat::Rgba8,
@@ -274,6 +447,7 @@ fn shadow_brush(shape: ShadowShape, color: [u8; 4]) -> Option<peniko::ImageBrush
         width,
         height,
     });
+    let shadow = CachedShadow { brush, slices };
     SHADOW_CACHE.with_borrow_mut(|cache| {
         // Dropping everything keeps the bound simple; an animation refills
         // the few shadows it draws on its next frame.
@@ -282,9 +456,9 @@ fn shadow_brush(shape: ShadowShape, color: [u8; 4]) -> Option<peniko::ImageBrush
             cache.bytes = 0;
         }
         cache.bytes += bytes;
-        cache.images.insert(key, brush.clone());
+        cache.images.insert(key, shadow.clone());
     });
-    Some(brush)
+    Some(shadow)
 }
 
 /// The resolution, in image pixels per unit of the shadow's own space, at
@@ -342,7 +516,7 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             radius: (radius.max(0.0) * resolution) as f32,
             std_dev: (std_dev * resolution) as f32,
         };
-        let Some(brush) = shadow_brush(shape, color.to_rgba8().to_u8_array()) else {
+        let Some(shadow) = shadow_brush(shape, color.to_rgba8().to_u8_array()) else {
             return false;
         };
         let margin = shape.margin();
@@ -351,13 +525,101 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             * Affine::translate((rect.x0, rect.y0))
             * Affine::scale(resolution.recip())
             * Affine::translate((-margin, -margin));
-        self.scene.fill(
-            Fill::NonZero,
-            place,
-            brush.as_ref(),
-            None,
-            &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        let image = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        if let Some(slices) = &shadow.slices
+            && self.draw_sliced(place, image, &shadow.brush, slices)
+        {
+            return true;
+        }
+        self.scene
+            .fill(Fill::NonZero, place, shadow.brush.as_ref(), None, &image);
+        true
+    }
+
+    /// Draw a shadow image placed by `place` in nine pieces: the four corners
+    /// from the image, the bands between them from gradients. Returns `false`
+    /// when `place` rotates or skews the image, or the bands cover no whole
+    /// device pixel.
+    ///
+    /// The pieces meet on whole device pixels, so no pixel is covered by two
+    /// pieces' antialiased edges.
+    fn draw_sliced(
+        &mut self,
+        place: Affine,
+        image: Rect,
+        brush: &peniko::ImageBrush,
+        slices: &ShadowSlices,
+    ) -> bool {
+        let [a, b, c, d, e, f] = place.as_coeffs();
+        if b != 0.0 || c != 0.0 {
+            return false;
+        }
+        // Device spans of the image and of its bands. A band holds where the
+        // bilinear filter reads only its rows (or columns): between the
+        // pixel centers of its first and last.
+        let span = |scale: f64, offset: f64, from: f64, to: f64| {
+            let (p, q) = (scale * from + offset, scale * to + offset);
+            (p.min(q), p.max(q))
+        };
+        let (x0, x1) = span(a, e, image.x0, image.x1);
+        let (y0, y1) = span(d, f, image.y0, image.y1);
+        let (band_x0, band_x1) = span(
+            a,
+            e,
+            f64::from(slices.left) + 0.5,
+            f64::from(slices.right) + 0.5,
         );
+        let (band_y0, band_y1) = span(
+            d,
+            f,
+            f64::from(slices.top) + 0.5,
+            f64::from(slices.bottom) + 0.5,
+        );
+        let (band_x0, band_x1) = (band_x0.ceil(), band_x1.floor());
+        let (band_y0, band_y1) = (band_y0.ceil(), band_y1.floor());
+        if !(band_x0 < band_x1 && band_y0 < band_y1) {
+            return false;
+        }
+        // Where the row's two gradients meet, on a whole device pixel. The
+        // middle band keeps the column's halves apart.
+        let split_x = (a * slices.row.split + e).round();
+        let (row_low, row_high) = slices.row.in_device_order(a);
+        let (column_low, column_high) = slices.column.in_device_order(d);
+        let mut piece = |paint: PaintRef<'_>, area: &kurbo::BezPath| {
+            self.scene
+                .fill(Fill::NonZero, Affine::IDENTITY, paint, Some(place), area);
+        };
+        // Every row of the middle band repeats the row profile, and every
+        // column between the corners above and below it repeats the column
+        // profile.
+        piece(
+            row_low.into(),
+            &Rect::new(x0, band_y0, split_x, band_y1).to_path(0.1),
+        );
+        piece(
+            row_high.into(),
+            &Rect::new(split_x, band_y0, x1, band_y1).to_path(0.1),
+        );
+        piece(
+            column_low.into(),
+            &Rect::new(band_x0, y0, band_x1, band_y0).to_path(0.1),
+        );
+        piece(
+            column_high.into(),
+            &Rect::new(band_x0, band_y1, band_x1, y1).to_path(0.1),
+        );
+        // The four corners in one image fill: a raster backend converts the
+        // whole image for each fill that draws it.
+        let mut corners = kurbo::BezPath::new();
+        for area in [
+            Rect::new(x0, y0, band_x0, band_y0),
+            Rect::new(band_x1, y0, x1, band_y0),
+            Rect::new(x0, band_y1, band_x0, y1),
+            Rect::new(band_x1, band_y1, x1, y1),
+        ] {
+            corners.extend(area.path_elements(0.1));
+        }
+        piece(brush.as_ref().into(), &corners);
         true
     }
 }
