@@ -7,6 +7,7 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0
   </clipPath>
   <clipPath id="nested"><circle r="2" transform="translate(5 6)"/><rect x="50" width="1" height="1" visibility="hidden"/></clipPath>
   <clipPath id="empty"/>
+  <clipPath id="curves"><path d="M0 0 Q10 20 20 0 C20 -10 0 -10 0 0Z"/></clipPath>
   <rect id="shape" width="1" height="1"/>
 </svg>"#;
 
@@ -66,4 +67,22 @@ fn an_empty_clip_path_in_a_sized_svg_outlines_nothing() {
     // once the parser drops the box the empty clip path clips.
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><clipPath id="e"/><circle r="5"/></svg>"#;
     assert_eq!(clip_path_outline(svg, "e", 100.0, 100.0).unwrap(), None);
+}
+
+#[test]
+fn curves_keep_their_kind() {
+    let path = clip_path_outline(SVG, "curves", 100.0, 50.0)
+        .unwrap()
+        .unwrap();
+    let kinds: Vec<_> = path.elements().iter().map(std::mem::discriminant).collect();
+    let expected = [
+        kurbo::PathEl::MoveTo(kurbo::Point::ZERO),
+        kurbo::PathEl::QuadTo(kurbo::Point::ZERO, kurbo::Point::ZERO),
+        kurbo::PathEl::CurveTo(kurbo::Point::ZERO, kurbo::Point::ZERO, kurbo::Point::ZERO),
+        kurbo::PathEl::ClosePath,
+    ]
+    .iter()
+    .map(std::mem::discriminant)
+    .collect::<Vec<_>>();
+    assert_eq!(kinds, expected, "{path:?}");
 }

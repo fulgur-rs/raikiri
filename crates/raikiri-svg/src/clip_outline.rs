@@ -45,27 +45,26 @@ pub fn clip_path_outline(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect id="{HOST_ID}" width="{width}" height="{height}" clip-path="url(#{id})"/></svg>"#
     );
     let document = SvgDocument::parse(host.as_bytes())?;
-    let Some(tree) = document.tree.as_ref() else {
-        return Ok(None);
-    };
+    Ok(document.tree.as_ref().and_then(host_outline))
+}
+
+/// The outline of the clip path of the host box of `tree`, or `None` when
+/// the parser left the box out.
+fn host_outline(tree: &usvg::Tree) -> Option<kurbo::BezPath> {
     // The parser leaves the box out when the clip path is missing or
     // invalid; another group of the document may then come last.
     let Some(Node::Group(group)) = tree.root().children().last() else {
-        return Ok(None);
+        return None;
     };
-    if !group
+    let hosts = |node: &Node| matches!(node, Node::Path(path) if path.id() == HOST_ID);
+    let clip = group
         .children()
         .iter()
-        .any(|node| matches!(node, Node::Path(path) if path.id() == HOST_ID))
-    {
-        return Ok(None);
-    }
-    let Some(clip) = group.clip_path() else {
-        return Ok(None);
-    };
+        .any(hosts)
+        .then(|| group.clip_path())??;
     let mut outline = kurbo::BezPath::new();
     shapes(clip.root(), clip.transform(), &mut outline);
-    Ok(Some(outline))
+    Some(outline)
 }
 
 /// Adds the shapes of `group`, drawn through `transform`, to `outline`.

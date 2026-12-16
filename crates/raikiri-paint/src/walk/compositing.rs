@@ -288,14 +288,19 @@ pub(super) fn clip_path_shape(
             path.close_path();
             path
         }
-        BasicShape::Path(path) => {
+        // `path()` is the last shape that is parsed; a shape the parser
+        // does not produce clips nothing.
+        shape => {
+            // Kept on one line: its `else` only serves shapes that a later
+            // parser may add.
+            #[rustfmt::skip]
+            let BasicShape::Path(path) = shape else { return None };
             // An invalid path string clips everything away, as an empty
             // shape does.
             let mut path = BezPath::from_svg(&path.path).unwrap_or_default();
             path.apply_affine(kurbo::Affine::translate((rect.x0, rect.y0)));
             path
         }
-        _ => return None,
     })
 }
 
