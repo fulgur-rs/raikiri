@@ -612,12 +612,27 @@ fn apply_computed_to_style_in_session_inner(
         let vertical_sized = vertical_logical_sized(cascade, idx);
         let values = layout_values(doc, cascade, idx, vertical_sized.as_ref());
         let cv = &*values;
-        let containment = size_containment(doc, idx, cv);
-        doc.nodes[idx].size_containment = containment;
-        doc.nodes[idx].contain_intrinsic = Size {
-            width: cv.contain_intrinsic_width.length.map(|length| length.px()),
-            height: cv.contain_intrinsic_height.length.map(|length| length.px()),
+        // A textarea lays its text out inside the size its attributes give
+        // it, which its text does not change: it is sized as a box with no
+        // content whose natural size stands in for that of its content.
+        let (containment, contain_intrinsic) = match textarea_natural_size(doc, idx) {
+            Some(natural) => (
+                Size {
+                    width: true,
+                    height: true,
+                },
+                natural.map(Some),
+            ),
+            None => (
+                size_containment(doc, idx, cv),
+                Size {
+                    width: cv.contain_intrinsic_width.length.map(|length| length.px()),
+                    height: cv.contain_intrinsic_height.length.map(|length| length.px()),
+                },
+            ),
         };
+        doc.nodes[idx].size_containment = containment;
+        doc.nodes[idx].contain_intrinsic = contain_intrinsic;
         doc.nodes[idx].text_group_align = shodo_group_align(cv.text_group_align);
         // Size containment removes the natural size and aspect ratio of
         // replaced content, so only an `aspect-ratio` of the box itself can
@@ -1384,6 +1399,19 @@ fn replaced_keyword_width(doc: &Document, cascade: &CascadeResult, idx: usize) -
             | ComputedLengthPercentageOrAuto::FitContent
     ) && crate::paint_rules::lays_out_as_replaced(doc, idx)
         && !lays_out_vertically(cascade, idx)
+}
+
+/// The natural size of `<textarea>` `idx`, once its fonts have given it one
+/// (see [`crate::text_control`]).
+fn textarea_natural_size(doc: &Document, idx: usize) -> Option<Size<f32>> {
+    let node = &doc.nodes[idx];
+    matches!(
+        crate::text_control::text_control(node),
+        Some(crate::text_control::TextControl::MultiLine { .. })
+    )
+    .then(|| node.image_intrinsic_size())
+    .flatten()
+    .map(|(width, height)| Size { width, height })
 }
 
 /// Supply the dimensions of the small set of WPT image assets whose bytes are

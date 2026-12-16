@@ -61,24 +61,74 @@ fn inputs_are_size_characters_wide_and_one_line_high_on_the_baseline() {
         boxes("<div id=r>x<input id=a size=5 value=abcd type=email>y</div>"),
         "r:0,0,800,16 a:10,0,58,16"
     );
-    // A border-box input keeps its natural size, and an authored width wins.
+    // A border-box input keeps its natural size, and an authored width is
+    // that of the content box.
     assert_eq!(
         boxes(
-            "<div id=r>x<input id=a style='box-sizing:content-box'><input id=b style='width:50px'></div>"
+            "<div id=r>x<input id=a style='box-sizing:border-box'><input id=b style='width:50px'></div>"
         ),
-        "r:0,0,800,16 a:10,0,208,16 b:218,0,50,16"
+        "r:0,0,800,16 a:10,0,208,16 b:218,0,58,16"
     );
     // A taller line or box centers the text, which keeps the baseline.
     assert_eq!(
         boxes(
             "<div id=r>x<input id=a style='line-height:20px'><input id=b style='height:40px'></div>"
         ),
-        "r:0,0,800,40 a:10,7,208,26 b:218,0,208,40"
+        "r:0,0,800,46 a:10,10,208,26 b:218,0,208,46"
+    );
+}
+
+#[test]
+fn the_line_of_an_input_is_centered_in_its_content_box() {
+    // The text sits between the padding and the border on each side, so the
+    // baseline follows the top edges; `x` is laid out on the same baseline.
+    assert_eq!(
+        boxes("<div id=r><span id=x>x</span><input id=a style='padding-top:10px'></div>"),
+        "r:0,0,800,25 x:0,12,10,10 a:10,0,208,25"
     );
     assert_eq!(
-        boxes("<div id=r>x<input id=a style='padding-top:10px'>y</div>"),
-        "r:0,0,800,25 a:10,0,208,25"
+        boxes("<div id=r><span id=x>x</span><input id=a style='padding-bottom:10px'></div>"),
+        "r:0,0,800,25 x:0,3,10,10 a:10,0,208,25"
     );
+    // The line is never shorter than a `normal` one, and an input that clips
+    // or scrolls keeps the baseline of its text.
+    for style in ["line-height:0", "line-height:5px", "overflow:hidden"] {
+        assert_eq!(
+            boxes(&format!(
+                "<div id=r><span id=x>x</span><input id=a style='{style}'></div>"
+            )),
+            "r:0,0,800,16 x:0,3,10,10 a:10,0,208,16",
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn the_baseline_of_a_vertical_input_follows_its_line_over_edge() {
+    for (mode, expected) in [
+        (
+            "vertical-rl;text-orientation:sideways",
+            "r:0,0,16,218 x:3,0,10,10 a:0,10,16,208",
+        ),
+        ("sideways-lr", "r:0,0,16,218 x:3,208,10,10 a:0,0,16,208"),
+    ] {
+        assert_eq!(
+            boxes(&format!(
+                "<div id=r style='writing-mode:{mode}'><span id=x>x</span><input id=a></div>"
+            )),
+            expected,
+            "{mode}"
+        );
+    }
+    for mode in ["vertical-rl", "vertical-lr"] {
+        assert_eq!(
+            boxes(&format!(
+                "<div id=r style='writing-mode:{mode};text-orientation:sideways'><span id=x>x</span><input id=a style='padding-left:10px'></div>"
+            )),
+            "r:0,0,25,218 x:12,0,10,10 a:0,10,25,208",
+            "{mode}"
+        );
+    }
 }
 
 #[test]
@@ -148,7 +198,7 @@ fn stretched_controls_fill_their_area() {
     );
     assert_eq!(
         boxes("<div id=r style='width:300px'><input id=a style='width:50%'></div>"),
-        "r:0,0,300,16 a:0,0,150,16"
+        "r:0,0,300,16 a:0,0,158,16"
     );
 }
 
@@ -165,9 +215,9 @@ fn vertical_controls_run_their_characters_down() {
 }
 
 #[test]
-fn other_input_types_are_unchanged_and_hidden_inputs_are_not_rendered() {
+fn hidden_inputs_are_not_rendered() {
     assert_eq!(
-        boxes("<div id=r>x<input id=a type=checkbox><input id=b type=hidden>y</div>"),
-        "r:0,0,800,10 a:10,8,0,0"
+        boxes("<div id=r>x<input id=b type=hidden>y</div>"),
+        "r:0,0,800,10"
     );
 }

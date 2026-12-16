@@ -147,3 +147,80 @@ fn a_face_without_an_average_takes_the_advance_of_zero() {
     );
     assert_eq!((sized.width, sized.height), (0.0, 0.0));
 }
+
+#[test]
+fn sizes_past_a_signed_32_bit_integer_take_the_default() {
+    assert_eq!(
+        control("input", &[("size", "2147483648")]),
+        Some(TextControl::SingleLine { size: 20 })
+    );
+    assert_eq!(
+        control("input", &[("size", "2147483647")]),
+        Some(TextControl::SingleLine { size: 2147483647 })
+    );
+}
+
+#[test]
+fn a_single_line_is_never_shorter_than_a_normal_one() {
+    let sized = natural_size(
+        &ahem_fonts(),
+        &ahem(10.0),
+        &ComputedLineHeight::Length(ComputedLength(4.0)),
+        TextControl::SingleLine { size: 1 },
+    );
+    assert_eq!((sized.height, sized.line), (10.0, Some((10.0, 8.0))));
+}
+
+/// Lay `document` out's text controls with Ahem, in a fresh cascade.
+fn resolve(document: &mut Document) {
+    document.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(document);
+    let cascade = raikiri_style::cascade(document, &rules).expect("cascade");
+    resolve_text_control_sizes(document, &cascade);
+}
+
+#[test]
+fn an_input_that_takes_another_type_drops_its_line() {
+    let mut document = Document::new();
+    let root = document.append_element(Some(0), "html", None::<&str>);
+    let input = document.append_element(Some(root), "input", Some("font:10px Ahem"));
+    // Without fonts nothing is measured.
+    resolve(&mut document);
+    assert_eq!(document.nodes[input].text_control_line(), None);
+    document.set_font_collection(ahem_fonts());
+    resolve(&mut document);
+    assert_eq!(document.nodes[input].text_control_line(), Some((10.0, 8.0)));
+    assert_eq!(
+        document.nodes[input].image_intrinsic_size(),
+        Some((200.0, 10.0))
+    );
+    // Measuring again changes nothing.
+    resolve(&mut document);
+    assert_eq!(
+        document.nodes[input].image_intrinsic_size(),
+        Some((200.0, 10.0))
+    );
+    document
+        .set_element_attribute(input, "type", "checkbox")
+        .unwrap();
+    resolve(&mut document);
+    assert_eq!(document.nodes[input].text_control_line(), None);
+}
+
+#[test]
+fn a_vertical_control_runs_its_characters_down() {
+    let mut document = Document::new();
+    let root = document.append_element(Some(0), "html", None::<&str>);
+    let textarea = document.append_element(
+        Some(root),
+        "textarea",
+        Some("font:10px/10px Ahem;writing-mode:vertical-rl"),
+    );
+    document.set_font_collection(ahem_fonts());
+    resolve(&mut document);
+    assert_eq!(
+        document.nodes[textarea].image_intrinsic_size(),
+        Some((20.0, 215.0))
+    );
+    assert_eq!(document.nodes[textarea].text_control_line(), None);
+}

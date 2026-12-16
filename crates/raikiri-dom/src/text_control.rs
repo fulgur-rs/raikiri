@@ -34,8 +34,8 @@ pub(crate) enum TextControl {
 /// The `<input>` states that take typed text are Text, Search, Telephone,
 /// URL, Email, Password and Number; a missing or unknown `type` is the Text
 /// state (HTML Standard §4.10.5). The attributes follow the rules for
-/// parsing non-negative integers, and a value that is not above zero takes
-/// the default: `size` 20 (§4.10.5.3.2), `cols` 20 and `rows` 2
+/// parsing non-negative integers, and a value that is not above zero, or is
+/// past the largest a signed 32-bit integer holds, takes the default: `size` 20 (§4.10.5.3.2), `cols` 20 and `rows` 2
 /// (§4.10.11).
 pub(crate) fn text_control(node: &Node) -> Option<TextControl> {
     if node.namespace_uri().is_some() {
@@ -44,7 +44,7 @@ pub(crate) fn text_control(node: &Node) -> Option<TextControl> {
     let positive = |name: &str, default: u32| {
         node.attribute(name)
             .and_then(parse_non_negative_integer)
-            .filter(|&value| value > 0)
+            .filter(|&value| value > 0 && value <= i32::MAX as u32)
             .unwrap_or(default)
     };
     match node.tag_name()? {
@@ -116,27 +116,34 @@ pub(crate) fn resolve_text_control_sizes(document: &mut Document, cascade: &Casc
         let NodeData::Element(element) = &node.data else {
             continue;
         };
-        let (Some(control), Some(cv)) = (text_control(node), cascade.computed.get(id)) else {
-            continue;
+        let sized = text_control(node)
+            .zip(cascade.computed.get(id))
+            .map(|(control, cv)| {
+                let key = ChFontKey::new(
+                    cv.font_family.clone(),
+                    cv.font_size,
+                    cv.font_weight,
+                    cv.font_style,
+                    cv.font_optical_sizing,
+                );
+                let sized = natural_size(&fonts, &key, &cv.line_height, control);
+                // The natural size is physical: a vertical control's
+                // characters run down its height.
+                let (width, height) = if cv.cssom_writing_mode.is_vertical() {
+                    (sized.height, sized.width)
+                } else {
+                    (sized.width, sized.height)
+                };
+                (raikiri_traits::IntrinsicBox::new(width, height), sized.line)
+            });
+        // An element that is no longer a text control keeps no line; its
+        // natural size is the other passes' to give.
+        let (natural, line) = match sized {
+            Some((natural, line)) => (Some(natural), line),
+            None => (element.image_intrinsic_size, None),
         };
-        let key = ChFontKey::new(
-            cv.font_family.clone(),
-            cv.font_size,
-            cv.font_weight,
-            cv.font_style,
-            cv.font_optical_sizing,
-        );
-        let sized = natural_size(&fonts, &key, &cv.line_height, control);
-        // The natural size is physical: a vertical control's characters run
-        // down its height.
-        let (width, height) = if cv.cssom_writing_mode.is_vertical() {
-            (sized.height, sized.width)
-        } else {
-            (sized.width, sized.height)
-        };
-        let natural = Some(raikiri_traits::IntrinsicBox::new(width, height));
-        if element.image_intrinsic_size != natural || element.text_control_line != sized.line {
-            sizes.push((id, natural, sized.line));
+        if element.image_intrinsic_size != natural || element.text_control_line != line {
+            sizes.push((id, natural, line));
         }
     }
     if sizes.is_empty() {
@@ -176,15 +183,17 @@ fn natural_size(
 ) -> NaturalSize {
     let size = key.size.0;
     let metrics = crate::layout::ifc::ch::control_font_metrics(fonts, key);
+    let normal = crate::layout::measure_normal_line_height(fonts, key).unwrap_or(size * 1.2);
     let line = match line_height {
-        ComputedLineHeight::Normal => {
-            crate::layout::measure_normal_line_height(fonts, key).unwrap_or(size * 1.2)
-        }
+        ComputedLineHeight::Normal => normal,
         ComputedLineHeight::Number(factor) => factor * size,
         ComputedLineHeight::Length(length) => length.0,
     };
     match control {
         TextControl::SingleLine { size: chars } => {
+            // The line of a single-line control is never shorter than a
+            // `normal` one.
+            let line = line.max(normal);
             let text = (metrics.average * chars as f32).ceil();
             let widest = metrics
                 .widest

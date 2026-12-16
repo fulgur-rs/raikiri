@@ -100,14 +100,11 @@ pub(crate) fn can_be_ifc_root_in(doc: &Document, boxes: BoxTree<'_>, idx: usize)
     // Images and inline SVG lay their content out by other means: text
     // inside them (an SVG `<title>`) is not a paragraph of theirs. Form
     // controls and the other replaced elements lay their content (a label,
-    // fallback content) out as a paragraph of their own. A text control is
-    // sized from its attributes, not from the text it holds, which is no
-    // paragraph either.
+    // fallback content) out as a paragraph of their own.
     let node = &doc.nodes[idx];
     let tag = node.tag_name().unwrap_or("");
     if node.is_inline_svg_content()
         || node.is_inline_svg_root()
-        || node.is_html_text_control()
         || super::projection::ATOMIC_TAGS.contains(&tag)
     {
         return false;
@@ -506,8 +503,8 @@ fn check_text_in_paragraphs(doc: &Document) -> Result<(), LayoutError> {
 /// unrendered hidden elements (`head`, `script`, `template`, ...), of elements
 /// that do not generate boxes (`display: none` on an ancestor), of table
 /// columns and column groups, whose content is not rendered (CSS 2.1
-/// §17.2), of text controls, which are sized as boxes of their own, and SVG
-/// content (drawn by the SVG renderer) is not text of the document flow.
+/// §17.2), and SVG content (drawn by the SVG renderer) is not text of the
+/// document flow.
 fn text_outside_paragraphs(doc: &Document) -> Option<usize> {
     (0..doc.nodes.len()).find(|&idx| {
         let node = &doc.nodes[idx];
@@ -529,7 +526,6 @@ fn text_outside_paragraphs(doc: &Document) -> Option<usize> {
             let element = &doc.nodes[id];
             element.kind() == NodeKind::Element
                 && (element.is_unrendered_html_element()
-                    || element.is_html_text_control()
                     || matches!(
                         doc.nodes[id].display(),
                         DisplayValue::None

@@ -1519,10 +1519,7 @@ impl LayoutSession<'_> {
             // The size of its contents is what a size-contained box gives up,
             // and `contain-intrinsic-*` names the size it takes instead.
             let contain_natural = contain_intrinsic_natural(&tree.nodes[idx]).filter(|_| empty);
-            // A text control is measured by its natural size whatever it
-            // holds: its text is shown inside that size, not laid out.
             let is_leaf = contain_natural.is_some()
-                || tree.nodes[idx].is_html_text_control()
                 || (tree.nodes[idx].children.is_empty()
                     && !tree.document.has_generated_items(idx)
                     && !ratio_block
@@ -4177,7 +4174,6 @@ fn compute_inline_block_shrink_wrap(
     // paragraph.
     let contain_natural = contain_intrinsic_natural(&tree.nodes[idx]).filter(|_| empty);
     let is_leaf = contain_natural.is_some()
-        || tree.nodes[idx].is_html_text_control()
         || (tree.nodes[idx].children.is_empty()
             && !ifc_root
             && !tree.document.has_generated_items(idx)
