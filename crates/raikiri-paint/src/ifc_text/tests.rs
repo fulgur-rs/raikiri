@@ -3990,6 +3990,50 @@ fn a_wrapping_vertical_inline_slices_its_shadow_from_the_joined_box() {
 }
 
 #[test]
+fn an_inline_casts_its_inset_shadow_inside_its_own_box() {
+    let (mut doc, cascade, _root) = paragraph("width:200px", |doc, root| {
+        let inner = doc.append_element(
+            Some(root),
+            "span",
+            Some("display:inline;box-shadow:inset 0 -2px rgb(0,255,0)"),
+        );
+        doc.append_text(inner, "aaaa");
+    });
+    lay_out(&mut doc, &cascade);
+    let scene = painted(&doc, &cascade);
+    let fills = fills_with(&scene, &solid(0, 255, 0));
+    assert_eq!(fills.len(), 1, "{fills:?}");
+    // The piece's padding box starts at the paragraph's top left; the hole
+    // moved 2px up reaches 2px above it.
+    assert_eq!(&fills[0][..2], &[0, px(-2)]);
+}
+
+#[test]
+fn a_wrapping_vertical_inline_casts_its_inset_shadow_inside_the_joined_box() {
+    let (mut doc, cascade, _root) =
+        paragraph("height:60px;writing-mode:vertical-rl", |doc, root| {
+            let inner = doc.append_element(
+                Some(root),
+                "span",
+                Some("display:inline;box-shadow:inset 0 4px rgb(0,255,0)"),
+            );
+            doc.append_text(inner, "aaaa bbbb");
+        });
+    lay_out(&mut doc, &cascade);
+    let scene = painted(&doc, &cascade);
+    // Each piece fills the padding box of the 80px joined box from its own
+    // place in it, line 1 at its top and line 2 at its bottom, around the
+    // hole moved 4px down past the box's end; the piece clips what it shows.
+    assert_eq!(
+        fills_with(&scene, &solid(0, 255, 0)),
+        [
+            [px(10), px(0), px(20), px(84)],
+            [px(0), px(-40), px(10), px(44)]
+        ]
+    );
+}
+
+#[test]
 fn characters_no_font_covers_draw_missing_glyph_boxes_and_keep_their_decorations() {
     // U+FDD0 is a noncharacter, so no font covers it and shodo shapes it with
     // its stub face, which has no outlines for a renderer to scale.

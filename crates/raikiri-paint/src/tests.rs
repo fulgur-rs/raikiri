@@ -248,7 +248,7 @@ fn paint_single_page_box_shadow_shrunk_to_nothing_is_not_painted() {
 }
 
 #[test]
-fn paint_single_page_box_shadow_resolves_current_color_and_skips_inset_or_transparent() {
+fn paint_single_page_box_shadow_resolves_current_color_and_skips_transparent() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let _head = doc.append_element(Some(html), "head", None::<&str>);
@@ -276,6 +276,130 @@ fn paint_single_page_box_shadow_resolves_current_color_and_skips_inset_or_transp
     assert_eq!(shadows.len(), 1);
     assert_eq!(shadows[0].rect, kurbo::Rect::new(4.0, 3.0, 104.0, 103.0));
     assert_eq!(shadows[0].brush, Color::from_rgba8(10, 20, 30, 255));
+}
+
+/// The RGBA pixels of a page `width` x `height` with no margins that holds
+/// one block box with `style`, rendered on the CPU.
+fn render_box(style: &str, width: u16, height: u16) -> Vec<u8> {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let _head = doc.append_element(Some(html), "head", None::<&str>);
+    let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let _box = doc.append_element(Some(body), "div", Some(style));
+    let rules = build_rule_tree(&doc);
+    let cr = cascade(&doc, &rules).expect("cascade Ok");
+    let mut page = PageBox::new();
+    page.width = f32::from(width);
+    page.height = f32::from(height);
+    layout_single_page(&mut doc, &cr, page).expect("layout Ok");
+    anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |painter| {
+            paint_single_page(&mut ShadowImageScene::new(painter), &doc, &cr, page)
+                .expect("paint succeeds");
+        },
+        u32::from(width),
+        u32::from(height),
+    )
+}
+
+/// The RGB of the pixel at (`x`, `y`) in `rgba`, a buffer `width` wide.
+fn rgb_at(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
+    let at = (y * width + x) * 4;
+    [rgba[at], rgba[at + 1], rgba[at + 2]]
+}
+
+// The expected pixels of the box-shadow tests below are what Chromium
+// paints for the same box.
+
+#[test]
+fn inset_box_shadow_paints_inside_the_padding_box() {
+    let rgba = render_box(
+        "display:block;margin:10px;width:181px;height:62px;background:#dbe8ff;\
+         border-radius:4px;box-shadow:inset 3px 0 0 #4c8bf5",
+        300,
+        100,
+    );
+    assert_eq!(rgb_at(&rgba, 300, 11, 40), [76, 139, 245], "the left band");
+    assert_eq!(rgb_at(&rgba, 300, 14, 40), [219, 232, 255], "past the band");
+
+    // The hole is the padding box moved by the offset and shrunk by the
+    // spread; the border paints over the shadow's clip.
+    let rgba = render_box(
+        "display:block;margin:10px;width:100px;height:60px;\
+         border:10px solid rgba(0,0,0,.3);border-radius:20px;background:yellow;\
+         box-shadow:inset 5px 8px 0 3px green",
+        300,
+        100,
+    );
+    assert_eq!(rgb_at(&rgba, 300, 24, 50), [0, 128, 0], "left of the hole");
+    assert_eq!(rgb_at(&rgba, 300, 60, 25), [0, 128, 0], "above the hole");
+    assert_eq!(rgb_at(&rgba, 300, 60, 50), [255, 255, 0], "in the hole");
+    assert_eq!(rgb_at(&rgba, 300, 15, 50), [178, 178, 0], "the border");
+    assert_eq!(rgb_at(&rgba, 300, 128, 40), [178, 178, 0], "the border");
+}
+
+#[test]
+fn inset_box_shadows_stack_with_the_first_on_top() {
+    let rgba = render_box(
+        "display:block;margin:30px;width:80px;height:50px;background:#fff;\
+         box-shadow:10px 10px 0 red, 15px 15px 0 blue, inset 6px 6px 0 green, \
+         inset 12px 12px 0 orange",
+        200,
+        120,
+    );
+    assert_eq!(rgb_at(&rgba, 200, 115, 85), [255, 0, 0], "outer, both");
+    assert_eq!(rgb_at(&rgba, 200, 122, 92), [0, 0, 255], "outer, second");
+    assert_eq!(rgb_at(&rgba, 200, 33, 50), [0, 128, 0], "inset, both");
+    assert_eq!(rgb_at(&rgba, 200, 40, 50), [255, 165, 0], "inset, second");
+    assert_eq!(rgb_at(&rgba, 200, 60, 60), [255, 255, 255], "no shadow");
+}
+
+#[test]
+fn inset_box_shadow_spread_can_close_or_open_the_hole() {
+    // A negative spread opens the hole past the box, which shows nothing; a
+    // spread past half the box closes it, which covers the whole box.
+    let rgba = render_box(
+        "display:block;margin:10px;width:100px;height:60px;background:#fff;\
+         box-shadow:inset 0 0 0 -5px red, inset 4px 4px 0 40px teal",
+        200,
+        100,
+    );
+    assert_eq!(rgb_at(&rgba, 200, 60, 40), [0, 128, 128]);
+    assert_eq!(rgb_at(&rgba, 200, 11, 11), [0, 128, 128]);
+}
+
+#[test]
+fn blurred_box_shadows_fall_off_as_chromium_draws_them() {
+    // A Gaussian of half the blur radius, inside the padding box for an
+    // inset shadow and outside the border box for an outer one.
+    let near = |got: [u8; 3], red: u8| {
+        assert!(got[0].abs_diff(red) <= 12, "{got:?} against {red}");
+    };
+    let rgba = render_box(
+        "display:block;margin:20px;width:120px;height:80px;border:4px solid black;\
+         background:#eee;box-shadow:inset 10px 10px 8px #800",
+        200,
+        140,
+    );
+    for (x, y, red) in [
+        (26, 60, 140),
+        (30, 60, 157),
+        (35, 60, 200),
+        (40, 60, 232),
+        (80, 32, 173),
+        (140, 60, 238),
+    ] {
+        near(rgb_at(&rgba, 200, x, y), red);
+    }
+    let rgba = render_box(
+        "display:block;margin:40px;width:120px;height:80px;background:#fff;\
+         box-shadow:0 0 12px blue",
+        200,
+        160,
+    );
+    for (x, red) in [(24, 254), (30, 239), (34, 206), (38, 151)] {
+        near(rgb_at(&rgba, 200, x, 80), red);
+    }
 }
 
 #[test]

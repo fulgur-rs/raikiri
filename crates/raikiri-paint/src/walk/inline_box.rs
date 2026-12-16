@@ -4,7 +4,8 @@
 use super::{
     BackgroundEnv, BorderImage, ImageBrushCache, InlineProgression, VisibleArea,
     paint_element_background_layers, paint_element_border_image, paint_element_border_rounded,
-    paint_element_box_shadows, paint_element_outline, paintable_border_radius,
+    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
+    paintable_border_radius,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
@@ -59,6 +60,7 @@ pub(crate) fn paint_inline_box(
     };
     inline_box.paint_shadows(scene);
     inline_box.paint_background(scene, &env, warnings);
+    inline_box.paint_inset_shadows(scene);
     if !suppress_edges && !inline_box.paint_border_image(scene, &env, warnings) {
         inline_box.paint_border(scene);
     }
@@ -362,6 +364,63 @@ impl InlineBox<'_> {
         if slice.is_some() {
             scene.pop_layer();
         }
+    }
+
+    /// Paint the inset box shadows of the piece over its background. A
+    /// joined box that reaches past the piece casts them inside its own
+    /// padding box, which the piece shows the part of.
+    fn paint_inset_shadows(&self, scene: &mut impl PaintScene) {
+        let cv = self.cv;
+        if !cv.box_shadow.iter().any(|shadow| shadow.inset) {
+            return;
+        }
+        let widths = |border: &Sides<raikiri_style::resolve::ComputedBorder>| {
+            (
+                f64::from(border.left.width().px()),
+                f64::from(border.top.width().px()),
+                f64::from(border.right.width().px()),
+                f64::from(border.bottom.width().px()),
+            )
+        };
+        let outer = self.outer;
+        let Some(slice) = self.joined else {
+            paint_element_inset_box_shadows(
+                scene,
+                outer.width,
+                outer.height,
+                self.abs_x,
+                self.abs_y,
+                &self.radius,
+                widths(&self.border),
+                &cv.box_shadow,
+                cv.color,
+            );
+            return;
+        };
+        scene.push_clip_layer(
+            Affine::IDENTITY,
+            &Rect::new(
+                f64::from(self.abs_x),
+                f64::from(self.abs_y),
+                f64::from(self.abs_x + outer.width),
+                f64::from(self.abs_y + outer.height),
+            ),
+        );
+        let joined_box = self
+            .progression
+            .with_span(outer, self.progression.span(slice.outer));
+        paint_element_inset_box_shadows(
+            scene,
+            joined_box.width,
+            joined_box.height,
+            self.x + joined_box.x,
+            self.y + joined_box.y,
+            &self.full_radius,
+            widths(&self.full_border),
+            &cv.box_shadow,
+            cv.color,
+        );
+        scene.pop_layer();
     }
 
     /// Paint the border image of the piece and tell whether one was drawn.

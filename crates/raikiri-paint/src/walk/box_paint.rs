@@ -9,9 +9,10 @@ use super::{
     color_only_background_layer, fixed_background_viewport, img_src_url, infer_url_color,
     paint_canvas, paint_collapsed_cell_border, paint_element_background,
     paint_element_border_image, paint_element_border_rounded, paint_element_border_with_top,
-    paint_element_box_shadows, paint_element_outline, paint_generated_pseudo, paint_image,
-    paint_list_marker_with_snapshots, paint_outline_break_bars, pop_decoration_clip,
-    push_decoration_clip, push_overflow_clip, solid_outline,
+    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
+    paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
+    paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, push_overflow_clip,
+    solid_outline,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
@@ -631,6 +632,23 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if table_part_clip.is_some() {
             self.scene.pop_layer();
         }
+        let border = &element.painted_border;
+        paint_element_inset_box_shadows(
+            &mut *self.scene,
+            own_paint_width,
+            own_paint_height,
+            own_paint_x,
+            own_paint_y,
+            &paint_border_radius,
+            (
+                f64::from(border.left.width().px()),
+                f64::from(border.top.width().px()),
+                f64::from(border.right.width().px()),
+                f64::from(border.bottom.width().px()),
+            ),
+            &cv.box_shadow,
+            cv.color,
+        );
         if clipped_to_page_content {
             self.scene.pop_layer();
         }
