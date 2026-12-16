@@ -175,8 +175,8 @@ fn blocks_on_alternating_pages_leave_the_rest_of_the_document_out() {
     // A float that is not shown and a box centred by auto margins leave
     // the content before them free to be left out.
     let left_out = same_pages(&format!(
-        "{ALTERNATING}<div style='display:none'><div style='float:left'>f</div></div>\
-         <div style='margin:auto;width:50px'>c</div>{blocks}"
+        "{ALTERNATING}<div><div style='display:none'><div style='float:left'>f</div></div>\
+         <div style='margin:auto;width:50px'>c</div></div>{blocks}"
     ));
     assert!(left_out.before > 5, "{}", left_out.before);
     assert!(left_out.windowed > 5, "{}", left_out.windowed);
