@@ -142,7 +142,7 @@ impl PageSink for &mut CheckedRanges<'_> {
             self.staged = 1;
             let _ = rows.read_batch()?;
             if self.variable == Exceptions::DirectError {
-                return Err(std::io::Error::other("direct staging failed"));
+                return Err(std::io::Error::other("table staging failed"));
             }
             return Ok(None);
         }
@@ -183,6 +183,9 @@ impl PageSink for &mut CheckedRanges<'_> {
         if matches!(self.variable, Exceptions::Cancel | Exceptions::DirectCancel) {
             self.controller.abort();
             return Ok(Some(self.batch.page_count()));
+        }
+        if self.variable == Exceptions::VariableError {
+            return Err(std::io::Error::other("table staging failed"));
         }
         if self.variable == Exceptions::InvalidCount {
             return Ok(Some(0));
@@ -249,6 +252,7 @@ enum Exceptions {
     DirectPartial,
     DirectCancel,
     DirectError,
+    VariableError,
     InvalidCount,
     Cancel,
 }
@@ -268,6 +272,7 @@ fn exercise_with_wrapping(
                 Exceptions::Variable
                     | Exceptions::Partial
                     | Exceptions::InvalidCount
+                    | Exceptions::VariableError
                     | Exceptions::Cancel
             ) && i % 31 < 15
                 || exceptions == Exceptions::Alternating && i % 2 == 1
@@ -353,9 +358,12 @@ fn exercise_with_wrapping(
         stream.feed(chunk).unwrap();
     }
     let result = stream.finish();
-    if exceptions == Exceptions::DirectError {
+    if matches!(
+        exceptions,
+        Exceptions::DirectError | Exceptions::VariableError
+    ) {
         assert!(
-            matches!(result, Err(RenderError::Io(e)) if e.to_string() == "direct staging failed")
+            matches!(result, Err(RenderError::Io(e)) if e.to_string() == "table staging failed")
         );
         assert_eq!(sink.staged + sink.delivered, 0);
         return (sink.sample_rows, sink.accepted_ranges, sink.discarded);
@@ -508,4 +516,12 @@ fn direct_pagination_commits_or_restarts_at_the_first_row() {
     assert_eq!(run(Exceptions::DirectPartial), (vec![144, 144], 1, 1));
     assert_eq!(run(Exceptions::DirectCancel), (vec![144], 0, 1));
     assert_eq!(run(Exceptions::DirectError), (vec![], 0, 1));
+}
+
+#[test]
+fn variable_staging_error_after_the_last_row_discards_output() {
+    assert_eq!(
+        exercise_with_wrapping(300, Exceptions::VariableError, None, true, "aaa bbb", true),
+        (vec![144], 0, 1)
+    );
 }
