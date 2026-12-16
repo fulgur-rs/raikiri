@@ -2036,9 +2036,9 @@ fn the_start_border_follows_the_elements_own_direction() {
 }
 
 #[test]
-fn an_inline_shadow_without_a_border_or_background_has_square_corners() {
-    // The element visit drops the radius of a box that draws neither a border
-    // nor a background; the shadow then has square corners on both paths.
+fn an_inline_shadow_without_a_border_or_background_keeps_its_corners() {
+    // A shadow follows the border radius whether or not the box draws a
+    // border or a background, as Chromium draws it.
     let build = |doc: &mut Document, root: usize| {
         doc.append_text(root, "aa");
         let inner = doc.append_element(
@@ -2051,11 +2051,8 @@ fn an_inline_shadow_without_a_border_or_background_has_square_corners() {
     let on = painted_root("width:200px", build);
     let shadows = box_shadows_with_radius(&on);
     assert_eq!(shadows.len(), 1);
-    assert_eq!(shadows[0].2, 0, "the corners are square");
-    assert_eq!(
-        format!("{:?}", box_shadows_with_radius(&on)),
-        "[([1408, 128, 2688, 768], Solid(AlphaColor { components: [0.0, 1.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> }), 0)]"
-    );
+    assert_eq!(shadows[0].0, [1408, 128, 2688, 768]);
+    assert_eq!(shadows[0].2, px(4), "the corners are rounded");
 }
 
 #[test]
@@ -3986,6 +3983,72 @@ fn a_wrapping_vertical_inline_slices_its_shadow_from_the_joined_box() {
             ([px(12), px(2), px(22), px(82)], green.clone()),
             ([px(2), px(-38), px(12), px(42)], green),
         ]
+    );
+}
+
+#[test]
+fn an_inline_casts_its_inset_shadow_inside_its_own_box() {
+    let (mut doc, cascade, _root) = paragraph("width:200px", |doc, root| {
+        let inner = doc.append_element(
+            Some(root),
+            "span",
+            Some("display:inline;box-shadow:inset 0 -2px rgb(0,255,0)"),
+        );
+        doc.append_text(inner, "aaaa");
+    });
+    lay_out(&mut doc, &cascade);
+    let scene = painted(&doc, &cascade);
+    let fills = fills_with(&scene, &solid(0, 255, 0));
+    assert_eq!(fills.len(), 1, "{fills:?}");
+    // The piece's padding box starts at the paragraph's top left; the hole
+    // moved 2px up reaches 2px above it.
+    assert_eq!(&fills[0][..2], &[0, px(-2)]);
+}
+
+#[test]
+fn a_wrapping_inline_casts_its_inset_shadow_inside_each_piece() {
+    let (mut doc, cascade, _root) =
+        paragraph("height:60px;writing-mode:vertical-rl", |doc, root| {
+            let inner = doc.append_element(
+                Some(root),
+                "span",
+                Some("display:inline;box-shadow:inset 0 4px rgb(0,255,0)"),
+            );
+            doc.append_text(inner, "aaaa bbbb");
+        });
+    lay_out(&mut doc, &cascade);
+    let scene = painted(&doc, &cascade);
+    // Line 1's piece is y 0..40 in the right column (x 10..20), line 2's
+    // y 0..40 in the left one (x 0..10). Each fills its own padding box
+    // around a hole moved 4px down; at the cut between them, line 2's hole
+    // reaches back over the offset, so only line 1 shows a band at its top.
+    assert_eq!(
+        fills_with(&scene, &solid(0, 255, 0)),
+        [
+            [px(10), px(0), px(20), px(44)],
+            [px(0), px(0), px(10), px(44)]
+        ]
+    );
+    let filled = |line: usize, x: f64, y: f64| {
+        scene
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                RenderCommand::Fill(fill) if fill.brush == solid(0, 255, 0) => Some(fill),
+                _ => None,
+            })
+            .nth(line)
+            .map(|fill| kurbo::Shape::winding(&fill.shape, kurbo::Point::new(x, y)) != 0)
+    };
+    assert_eq!(
+        filled(0, 15.0, 2.0),
+        Some(true),
+        "line 1 has a band at its top"
+    );
+    assert_eq!(
+        filled(1, 5.0, 2.0),
+        Some(false),
+        "line 2 has none at the cut"
     );
 }
 

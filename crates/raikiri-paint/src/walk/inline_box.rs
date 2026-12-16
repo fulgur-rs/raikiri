@@ -4,7 +4,8 @@
 use super::{
     BackgroundEnv, BorderImage, ImageBrushCache, InlineProgression, VisibleArea,
     paint_element_background_layers, paint_element_border_image, paint_element_border_rounded,
-    paint_element_box_shadows, paint_element_outline, paintable_border_radius,
+    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
+    paintable_border_radius,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
@@ -59,6 +60,7 @@ pub(crate) fn paint_inline_box(
     };
     inline_box.paint_shadows(scene);
     inline_box.paint_background(scene, &env, warnings);
+    inline_box.paint_inset_shadows(scene);
     if !suppress_edges && !inline_box.paint_border_image(scene, &env, warnings) {
         inline_box.paint_border(scene);
     }
@@ -364,6 +366,38 @@ impl InlineBox<'_> {
         }
     }
 
+    /// Paint the inset box shadows of the piece over its background. Each
+    /// piece casts them inside its own padding box, as Chromium draws them,
+    /// with no shadow from the offset at the ends where it is cut from the
+    /// rest of its box.
+    fn paint_inset_shadows(&self, scene: &mut impl PaintScene) {
+        let cv = self.cv;
+        let border = &self.border;
+        let (low, high) = (!self.low_edge, !self.high_edge);
+        let cut = if self.progression.vertical {
+            [false, low, false, high]
+        } else {
+            [low, false, high, false]
+        };
+        paint_element_inset_box_shadows(
+            scene,
+            self.outer.width,
+            self.outer.height,
+            self.abs_x,
+            self.abs_y,
+            &self.radius,
+            (
+                f64::from(border.left.width().px()),
+                f64::from(border.top.width().px()),
+                f64::from(border.right.width().px()),
+                f64::from(border.bottom.width().px()),
+            ),
+            cut,
+            &cv.box_shadow,
+            cv.color,
+        );
+    }
+
     /// Paint the border image of the piece and tell whether one was drawn.
     ///
     /// With `box-decoration-break: slice` the border image is laid out once
@@ -530,15 +564,16 @@ fn carried_edges(
         raikiri_style::resolve::ComputedLengthPercentageOrCalc::Px(0.0),
     );
     // The same rule as the element visit: radii only for a box that draws a
-    // border or a background.
+    // border, a background or a shadow.
     let has_background_image = cv.has_background_image();
+    let has_shadow = !cv.box_shadow.is_empty();
     let joined_radius = |border: &Sides<raikiri_style::resolve::ComputedBorder>| {
         let has_border = [&border.top, &border.right, &border.bottom, &border.left]
             .iter()
             .any(|side| side.width().px() > 0.0 && side.style() != BorderStyle::None);
         paintable_border_radius(
             &cv.border_radius,
-            has_border || cv.background_color.a > 0 || has_background_image,
+            has_border || cv.background_color.a > 0 || has_background_image || has_shadow,
         )
     };
     let full_radius = joined_radius(&cv.border);

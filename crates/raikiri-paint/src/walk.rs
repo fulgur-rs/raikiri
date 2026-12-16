@@ -18,7 +18,9 @@ use kurbo::{Affine, Arc, BezPath, Point, Rect, Vec2};
 use peniko::color::{
     AlphaColor, ColorSpaceTag, DynamicColor, HueDirection, Lab, Lch, LinearSrgb, Oklab, Oklch, Srgb,
 };
-use peniko::{Color, Extend as PenikoExtend, Fill, Gradient as PenikoGradient};
+use peniko::{
+    BlendMode, Color, Compose, Extend as PenikoExtend, Fill, Gradient as PenikoGradient, Mix,
+};
 use raikiri_dom::image_geometry::{
     DeviceGrid, VisibleArea, background_image_dimensions, background_tiles, position_offset,
     rounded_background_tile_size,
@@ -3616,14 +3618,45 @@ fn fill_rounded_background(
     }
 }
 
+/// The radius of a shadow corner whose border corner has the radius
+/// `radius`, for the spread distance `spread` (CSS Backgrounds 3 §7.1.1),
+/// the rule the overflow clip edge follows too.
+///
+/// A square corner stays square. A corner rounded less than the spread
+/// grows by the spread times `1 + (radius / spread - 1)^3`, so that a small
+/// radius does not round the shadow as much as the spread would; a negative
+/// spread shrinks the corner, down to square.
+fn spread_radius(radius: f64, spread: f64) -> f64 {
+    if radius <= 0.0 {
+        0.0
+    } else if spread > radius {
+        radius + spread * (1.0 + (radius / spread - 1.0).powi(3))
+    } else {
+        (radius + spread).max(0.0)
+    }
+}
+
+/// The `std_dev` that `draw_box_shadow` takes for a shadow with the blur
+/// radius `blur`.
+///
+/// The blur is a Gaussian whose standard deviation is half the blur radius
+/// (CSS Backgrounds 3 §7.2), as Chromium draws it. The blurred rectangle that
+/// `draw_box_shadow` draws falls off as `erf(distance / std_dev)`, which is
+/// a Gaussian of standard deviation `std_dev / sqrt(2)`, so the blur radius
+/// over `sqrt(2)` gives that Gaussian.
+fn shadow_std_dev(blur: f64) -> f64 {
+    blur.max(0.0) * std::f64::consts::FRAC_1_SQRT_2
+}
+
 /// Paint the outer `box-shadow`s of a box at (`abs_x`, `abs_y`) of size
 /// `width` x `height`.
 ///
 /// An outer shadow is drawn only outside the border box (CSS Backgrounds 3
 /// §7.1: it is clipped inside the border box), so the shadows are painted
 /// in a clip layer that leaves out the box's rounded border edge. The
-/// shadow shape itself takes the largest corner radius; inset shadows and
-/// per-corner shadow radii remain follow-up work.
+/// shadow shape itself takes the largest corner radius. The inset shadows
+/// paint over the background (see [`paint_element_inset_box_shadows`]). The
+/// first shadow is on top.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_element_box_shadows(
     scene: &mut impl PaintScene,
@@ -3648,7 +3681,7 @@ pub(crate) fn paint_element_box_shadows(
     );
     let mut painted = Vec::new();
     let mut reach = border_box;
-    for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
+    for shadow in shadows.iter().rev().filter(|shadow| !shadow.inset) {
         let color = match shadow.color {
             TextShadowColor::CurrentColor => current_color,
             TextShadowColor::Resolved(color) => color,
@@ -3679,12 +3712,12 @@ pub(crate) fn paint_element_box_shadows(
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             continue;
         }
-        let blur = blur.max(0.0);
+        let std_dev = shadow_std_dev(blur);
         // The blur reaches 2.5 standard deviations past the rectangle; a
         // pixel more covers antialiasing at its edge.
-        let extent = 2.5 * blur + 1.0;
+        let extent = 2.5 * std_dev + 1.0;
         reach = reach.union(rect.inflate(extent, extent));
-        painted.push((rect, color, (radius + spread).max(0.0), blur));
+        painted.push((rect, color, spread_radius(radius, spread), std_dev));
     }
     if painted.is_empty() {
         return;
@@ -3704,16 +3737,168 @@ pub(crate) fn paint_element_box_shadows(
         .reverse_subpaths(),
     );
     scene.push_clip_layer(Affine::IDENTITY, &clip);
-    for (rect, color, radius, blur) in painted {
+    for (rect, color, radius, std_dev) in painted {
         scene.draw_box_shadow(
             Affine::IDENTITY,
             rect,
             Color::from_rgba8(color.r, color.g, color.b, color.a),
             radius,
-            blur,
+            std_dev,
         );
     }
     scene.pop_layer();
+}
+
+/// Paint the inset `box-shadow`s of a box at (`abs_x`, `abs_y`) of size
+/// `width` x `height` whose border has the widths `border` (left, top,
+/// right, bottom).
+///
+/// An inset shadow is drawn inside the padding box, clipped to its rounded
+/// edge, above the background and below the border (CSS Backgrounds 3
+/// §7.1). It covers the padding box outside a hole: the padding box moved by
+/// the offset and shrunk by the spread, whose corners shrink by the spread
+/// too. The blur softens the edge of the hole, which then takes the smallest
+/// of its corner radii. The first shadow is on top.
+/// `cut` names the sides (left, top, right, bottom) at which the box is cut
+/// from the rest of an inline box broken across lines.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_element_inset_box_shadows(
+    scene: &mut impl PaintScene,
+    width: f32,
+    height: f32,
+    abs_x: f32,
+    abs_y: f32,
+    border_radius: &ComputedBorderRadius,
+    border: (f64, f64, f64, f64),
+    cut: [bool; 4],
+    shadows: &[raikiri_style::ComputedBoxShadowItem],
+    current_color: CssColor,
+) {
+    if !shadows.iter().any(|shadow| shadow.inset) {
+        return;
+    }
+    let (left, top, right, bottom) = border;
+    let padding_box = Rect::new(
+        f64::from(abs_x) + left,
+        f64::from(abs_y) + top,
+        f64::from(abs_x) + f64::from(width) - right,
+        f64::from(abs_y) + f64::from(height) - bottom,
+    );
+    if padding_box.width() <= 0.0 || padding_box.height() <= 0.0 {
+        return;
+    }
+    let radii = inset_border_radii(
+        used_border_radii(border_radius, f64::from(width), f64::from(height)),
+        border,
+    );
+    let clip = rounded_rect_path(
+        padding_box.x0,
+        padding_box.y0,
+        padding_box.x1,
+        padding_box.y1,
+        radii,
+    );
+    let mut clipped = false;
+    let finite = |shadow: &&raikiri_style::ComputedBoxShadowItem| {
+        [
+            shadow.offset_x.px(),
+            shadow.offset_y.px(),
+            shadow.spread_radius.px(),
+            shadow.blur_radius.px(),
+        ]
+        .iter()
+        .all(|length| length.is_finite())
+    };
+    for shadow in shadows
+        .iter()
+        .rev()
+        .filter(|shadow| shadow.inset)
+        .filter(finite)
+    {
+        let color = if let TextShadowColor::Resolved(color) = shadow.color {
+            color
+        } else {
+            current_color
+        };
+        if color.a == 0 {
+            continue;
+        }
+        let color = Color::from_rgba8(color.r, color.g, color.b, color.a);
+        let offset_x = f64::from(shadow.offset_x.px());
+        let offset_y = f64::from(shadow.offset_y.px());
+        let spread = f64::from(shadow.spread_radius.px());
+        let blur = f64::from(shadow.blur_radius.px()).max(0.0);
+        // On a side the box is cut at, the hole reaches back over the offset
+        // toward that side and over the blur, so the offset casts no shadow
+        // at the cut; the spread still does, as Chromium draws it.
+        let [cut_left, cut_top, cut_right, cut_bottom] = cut;
+        let past = |cut: bool, offset: f64| if cut { offset.max(0.0) + blur } else { 0.0 };
+        let hole = Rect::new(
+            padding_box.x0 + offset_x + spread - past(cut_left, offset_x),
+            padding_box.y0 + offset_y + spread - past(cut_top, offset_y),
+            padding_box.x1 + offset_x - spread + past(cut_right, -offset_x),
+            padding_box.y1 + offset_y - spread + past(cut_bottom, -offset_y),
+        );
+        // The hole's corners shrink by the spread, and grow by a negative
+        // one where they are rounded (CSS Backgrounds 3 §7.1.1).
+        let hole_radii = radii.map(|corner| {
+            let corner = corner.map(|radius| spread_radius(radius, -spread));
+            if corner.contains(&0.0) {
+                [0.0; 2]
+            } else {
+                corner
+            }
+        });
+        if !clipped {
+            scene.push_clip_layer(Affine::IDENTITY, &clip);
+            clipped = true;
+        }
+        let open = hole.width() > 0.0 && hole.height() > 0.0;
+        if blur > 0.0 && open {
+            // The blurred hole is cut out of the color in a group of its own.
+            scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &padding_box, None, None);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &padding_box);
+            scene.push_layer(
+                BlendMode::new(Mix::Normal, Compose::DestOut),
+                1.0,
+                Affine::IDENTITY,
+                &padding_box,
+                None,
+                None,
+            );
+            // The blurred hole has one radius for its four corners: the
+            // smallest, so that no rounded corner of the hole reaches into a
+            // square one of the padding box, such as at a cut.
+            let radius = hole_radii
+                .into_iter()
+                .flatten()
+                .fold(f64::INFINITY, f64::min);
+            scene.draw_box_shadow(
+                Affine::IDENTITY,
+                hole,
+                Color::BLACK,
+                radius,
+                shadow_std_dev(blur),
+            );
+            scene.pop_layer();
+            scene.pop_layer();
+        } else {
+            // The hole winds against the padding box, so the nonzero fill
+            // covers everything between the two.
+            let mut path = BezPath::new();
+            path.extend(kurbo::Shape::path_elements(&padding_box, 0.1));
+            if open {
+                path.extend(
+                    rounded_rect_path(hole.x0, hole.y0, hole.x1, hole.y1, hole_radii)
+                        .reverse_subpaths(),
+                );
+            }
+            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+        }
+    }
+    if clipped {
+        scene.pop_layer();
+    }
 }
 
 /// Paint a regular element border with a rounded outer edge when the four

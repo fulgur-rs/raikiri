@@ -9,9 +9,10 @@ use super::{
     color_only_background_layer, fixed_background_viewport, img_src_url, infer_url_color,
     paint_canvas, paint_collapsed_cell_border, paint_element_background,
     paint_element_border_image, paint_element_border_rounded, paint_element_border_with_top,
-    paint_element_box_shadows, paint_element_outline, paint_generated_pseudo, paint_image,
-    paint_list_marker_with_snapshots, paint_outline_break_bars, pop_decoration_clip,
-    push_decoration_clip, push_overflow_clip, solid_outline,
+    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
+    paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
+    paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, push_overflow_clip,
+    solid_outline,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
@@ -631,6 +632,39 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if table_part_clip.is_some() {
             self.scene.pop_layer();
         }
+        // A collapsed cell or table lays out with the used half of its
+        // lines, which places its padding box, as for the background.
+        let border = &element.painted_border;
+        let border = if element.node.centered_collapsed_borders()
+            || element.node.centered_collapsed_table()
+        {
+            let used = element.layout.border;
+            (used.left, used.top, used.right, used.bottom)
+        } else {
+            (
+                border.left.width().px(),
+                border.top.width().px(),
+                border.right.width().px(),
+                border.bottom.width().px(),
+            )
+        };
+        paint_element_inset_box_shadows(
+            &mut *self.scene,
+            own_paint_width,
+            own_paint_height,
+            own_paint_x,
+            own_paint_y,
+            &paint_border_radius,
+            (
+                f64::from(border.0),
+                f64::from(border.1),
+                f64::from(border.2),
+                f64::from(border.3),
+            ),
+            [false; 4],
+            &cv.box_shadow,
+            cv.color,
+        );
         if clipped_to_page_content {
             self.scene.pop_layer();
         }

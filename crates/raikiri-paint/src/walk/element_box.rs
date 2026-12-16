@@ -345,7 +345,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         .any(|side| side.width().px() > 0.0 && side.style() != BorderStyle::None);
         let paint_border_radius = paintable_border_radius(
             &cv.border_radius,
-            (has_border || cv.background_color.a > 0 || cv.has_background_image())
+            (has_border
+                || cv.background_color.a > 0
+                || cv.has_background_image()
+                || !cv.box_shadow.is_empty())
                 && raikiri_dom::paint_rules::border_radius_applies(cv),
         );
         let own_shift = self.own_vertical_align_shift(node, node_id, cv, parent_font_size);
