@@ -312,4 +312,8 @@ impl<'a> StyleElement for TestElementRef<'a> {
             .map(|(_, v)| v.as_str())
             .filter(|s| !s.is_empty())
     }
+    fn attr_before(&self, first: &str, second: &str) -> Option<bool> {
+        let position = |local: &str| self.node.attrs.iter().position(|(k, _)| k == local);
+        Some(position(first)? < position(second)?)
+    }
 }

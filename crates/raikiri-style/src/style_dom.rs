@@ -434,6 +434,15 @@ pub trait StyleElement {
             None
         }
     }
+
+    /// Whether the no-namespace attribute `first` comes before `second` in
+    /// the element's attribute list, when both are present. Presentational
+    /// hints of two attributes that set the same property follow this order,
+    /// the later one winning. `None` when either is absent or the order is
+    /// unknown.
+    fn attr_before(&self, _first: &str, _second: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// Shared class-token search for [`StyleElement::has_class`] /

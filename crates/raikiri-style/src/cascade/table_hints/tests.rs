@@ -173,3 +173,166 @@ fn cellpadding_uses_the_nearest_html_table_and_preserves_author_padding() {
         }
     }
 }
+
+/// `(width, style)` of the top, right, bottom and left borders.
+fn borders(cv: &crate::ComputedValues) -> [(f32, BorderStyle); 4] {
+    let b = &cv.border;
+    [b.top, b.right, b.bottom, b.left].map(|side| (side.width.0, side.style))
+}
+
+#[test]
+fn border_attribute_gives_the_table_an_outset_border_and_its_cells_an_inset_one() {
+    use BorderStyle::{Inset, None as NoStyle, Outset};
+    // Values as Chromium maps them: a value that does not parse is 1px.
+    for (value, table, cell) in [
+        ("1", (1.0, Outset), (1.0, Inset)),
+        ("5", (5.0, Outset), (1.0, Inset)),
+        (" 3px", (3.0, Outset), (1.0, Inset)),
+        ("abc", (1.0, Outset), (1.0, Inset)),
+        ("-2", (1.0, Outset), (1.0, Inset)),
+        ("0", (0.0, NoStyle), (0.0, NoStyle)),
+    ] {
+        let mut doc = TestDoc::new();
+        let t = doc.push_element_with_attrs(0, "table", None, &[("border", value)]);
+        let body = doc.push_element(t, "tbody", None);
+        let row = doc.push_element(body, "tr", None);
+        let td = doc.push_element(row, "td", None);
+        let th = doc.push_element(row, "th", Some("border-left-style: dashed"));
+        // A nested table does not take the outer table's cell borders.
+        let nested = doc.push_element(td, "table", None);
+        let nested_row = doc.push_element(nested, "tr", None);
+        let nested_cell = doc.push_element(nested_row, "td", None);
+        let tree = build_rule_tree(&doc);
+        let r = cascade(&doc, &tree).expect("cascade Ok");
+        assert_eq!(borders(&r.computed[t]), [table; 4], "{value:?}");
+        assert_eq!(borders(&r.computed[td]), [cell; 4], "{value:?}");
+        // Author style beats the hint.
+        assert_eq!(borders(&r.computed[th])[0], cell, "{value:?}");
+        if cell.0 > 0.0 {
+            assert_eq!(borders(&r.computed[th])[3], (1.0, BorderStyle::Dashed));
+        }
+        assert_eq!(
+            borders(&r.computed[nested_cell]),
+            [(0.0, NoStyle); 4],
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn frame_attribute_draws_the_named_sides_solid() {
+    use BorderStyle::{Hidden, Inset, Solid};
+    for (attrs, table, cell) in [
+        (
+            &[("frame", "BOX")][..],
+            [(1.0, Solid); 4],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        (
+            &[("frame", "hsides"), ("border", "2")][..],
+            [(2.0, Solid), (0.0, Hidden), (2.0, Solid), (0.0, Hidden)],
+            [(1.0, Inset); 4],
+        ),
+        // A `border` before `frame` leaves the thin frame width, as the
+        // later attribute wins.
+        (
+            &[("border", "3"), ("frame", "hsides")][..],
+            [(1.0, Solid), (0.0, Hidden), (1.0, Solid), (0.0, Hidden)],
+            [(1.0, Inset); 4],
+        ),
+        (
+            &[("frame", "lhs"), ("border", "2")][..],
+            [(0.0, Hidden), (0.0, Hidden), (0.0, Hidden), (2.0, Solid)],
+            [(1.0, Inset); 4],
+        ),
+        (
+            &[("frame", "void"), ("border", "2")][..],
+            [(0.0, Hidden); 4],
+            [(1.0, Inset); 4],
+        ),
+        (
+            &[("frame", "above")][..],
+            [(1.0, Solid), (0.0, Hidden), (0.0, Hidden), (0.0, Hidden)],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        (
+            &[("frame", "below")][..],
+            [(0.0, Hidden), (0.0, Hidden), (1.0, Solid), (0.0, Hidden)],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        (
+            &[("frame", "vsides")][..],
+            [(0.0, Hidden), (1.0, Solid), (0.0, Hidden), (1.0, Solid)],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        (
+            &[("frame", "rhs")][..],
+            [(0.0, Hidden), (1.0, Solid), (0.0, Hidden), (0.0, Hidden)],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        (
+            &[("frame", "border")][..],
+            [(1.0, Solid); 4],
+            [(0.0, BorderStyle::None); 4],
+        ),
+        // A value that is not a keyword leaves the `border` mapping.
+        (
+            &[("frame", "sides"), ("border", "2")][..],
+            [(2.0, BorderStyle::Outset); 4],
+            [(1.0, Inset); 4],
+        ),
+    ] {
+        let mut doc = TestDoc::new();
+        let t = doc.push_element_with_attrs(0, "table", None, attrs);
+        let row = doc.push_element(t, "tr", None);
+        let td = doc.push_element(row, "td", None);
+        let tree = build_rule_tree(&doc);
+        let r = cascade(&doc, &tree).expect("cascade Ok");
+        assert_eq!(borders(&r.computed[t]), table, "{attrs:?}");
+        assert_eq!(borders(&r.computed[td]), cell, "{attrs:?}");
+    }
+}
+
+#[test]
+fn rules_attribute_draws_cell_borders_and_keeps_a_drawn_table_border() {
+    use BorderStyle::{Hidden, None as NoStyle, Outset, Solid};
+    for (attrs, table, cell) in [
+        (&[("rules", "ALL")][..], Hidden, [(1.0, Solid); 4]),
+        (
+            &[("rules", "rows")][..],
+            Hidden,
+            [(1.0, Solid), (0.0, NoStyle), (1.0, Solid), (0.0, NoStyle)],
+        ),
+        (
+            &[("rules", "cols")][..],
+            Hidden,
+            [(0.0, NoStyle), (1.0, Solid), (0.0, NoStyle), (1.0, Solid)],
+        ),
+        (
+            &[("rules", "none"), ("border", "2")][..],
+            Outset,
+            [(0.0, NoStyle); 4],
+        ),
+        (
+            &[("rules", "groups"), ("border", "2")][..],
+            Outset,
+            [(0.0, NoStyle); 4],
+        ),
+        (
+            &[("rules", "all"), ("frame", "box")][..],
+            Solid,
+            [(1.0, Solid); 4],
+        ),
+    ] {
+        let mut doc = TestDoc::new();
+        let t = doc.push_element_with_attrs(0, "table", None, attrs);
+        let row = doc.push_element(t, "tr", None);
+        let td = doc.push_element(row, "td", None);
+        let tree = build_rule_tree(&doc);
+        let r = cascade(&doc, &tree).expect("cascade Ok");
+        let cv = &r.computed[t];
+        assert_eq!(cv.border_collapse, BorderCollapseValue::Collapse);
+        assert!(borders(cv).iter().all(|side| side.1 == table), "{attrs:?}");
+        assert_eq!(borders(&r.computed[td]), cell, "{attrs:?}");
+    }
+}

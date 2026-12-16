@@ -661,8 +661,9 @@ table { border-spacing: 2px; border-collapse: separate; }
  *
  * The hidden table border wins the collapsed-border conflict at the table's
  * outer edges, so only the borders between groups show. The `rows`, `cols`
- * and `all` cell borders and the `frame` and `border` attributes are not
- * mapped here. */
+ * and `all` cell borders and the `frame` and `border` attributes are
+ * presentational hints of the cascade, which also keep a border that
+ * `border` or `frame` draws on a table with `rules`. */
 table[rules=none i], table[rules=groups i], table[rules=rows i],
 table[rules=cols i], table[rules=all i] {
   border-style: hidden;
