@@ -608,3 +608,33 @@ fn a_policy_on_the_request_checks_the_type_of_a_data_url() {
             .is_ok()
     );
 }
+
+#[test]
+fn svg_fonts_are_consulted_for_both_scenes_and_pixels() {
+    use raikiri_svg::{SvgFontRequest, SvgFontSource};
+    use raikiri_traits::vector::FontFace;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Probe(AtomicUsize);
+    impl SvgFontSource for Probe {
+        fn select(&self, _: &SvgFontRequest) -> Option<FontFace> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        fn fallback(&self, _: &SvgFontRequest, _: char) -> Option<FontFace> {
+            None
+        }
+    }
+    let fonts = Arc::new(Probe(AtomicUsize::new(0)));
+    let source=StaticSvgProvider(br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="2" height="2"/><text y="20">ABC</text></svg>"#);
+    let resolver = ImageResolver::new_with_svg_fonts(source, fonts.clone());
+    let url = Url::parse("https://images.test/text.svg").unwrap();
+    resolver.resolve(ResolverRequest::new(&url)).unwrap();
+    let request = ImageVectorRequest::new(ImageRasterSize {
+        width: 40.0,
+        height: 40.0,
+    });
+    assert!(resolver.get_vector(&url, &request).is_some());
+    assert!(fonts.0.swap(0, Ordering::Relaxed) > 0);
+    assert!(resolver.get_decoded(&url).is_some());
+    assert!(fonts.0.load(Ordering::Relaxed) > 0);
+}

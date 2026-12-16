@@ -8,7 +8,7 @@ use crate::fonts::{
     FONT_SIZE_CAP, FontError, FontWarn, FontWarnObserver, PREFERRED_FIRST, emit_warn,
     read_font_file, walk_fonts,
 };
-use shodo::font::{FontCollection, FontOptions};
+use shodo::font::{FontCollection, FontOptions, SharedFontBytes};
 use shodo::limits::Limits;
 use shodo::style::GenericFamily;
 use skrifa::string::StringId;
@@ -49,11 +49,11 @@ pub struct BundledFace {
 /// belong to different families and only the font knows them.
 enum BundledSource {
     /// One font file registered under an authored family name.
-    Face(BundledFace),
+    Face(String, SharedFontBytes),
     /// A font file or collection whose every face is registered under the
     /// primary family name its name table records. A face without a name is
     /// kept as a last resort only, and takes no part in the generic families.
-    Collection(Vec<u8>),
+    Collection(SharedFontBytes),
 }
 
 /// The CSS descriptor of the first face of `bytes`, registered under
@@ -182,13 +182,28 @@ pub(crate) fn bundled_collection(
     faces: Vec<BundledFace>,
     system_fonts: bool,
 ) -> Result<FontCollection, shodo::font::FontError> {
+    shared_collection(
+        limits,
+        faces
+            .into_iter()
+            .map(|f| (f.family, f.bytes.into()))
+            .collect(),
+        system_fonts,
+    )
+}
+
+pub(crate) fn shared_collection(
+    limits: &Limits,
+    faces: Vec<(String, SharedFontBytes)>,
+    system_fonts: bool,
+) -> Result<FontCollection, shodo::font::FontError> {
     let sources = faces
         .into_iter()
-        .map(|face| {
-            if face.family.trim().is_empty() {
-                BundledSource::Collection(face.bytes)
+        .map(|(family, bytes)| {
+            if family.trim().is_empty() {
+                BundledSource::Collection(bytes)
             } else {
-                BundledSource::Face(face)
+                BundledSource::Face(family, bytes)
             }
         })
         .collect();
@@ -227,14 +242,14 @@ fn bundled_sources(
     let mut families: Vec<String> = Vec::new();
     for source in sources {
         let registered = match source {
-            BundledSource::Face(face) => {
-                let family = face.family.trim().to_owned();
-                let descriptor = bundled_descriptor(family.clone(), &face.bytes);
-                collection.register_face(face.bytes, 0, descriptor)?;
+            BundledSource::Face(name, bytes) => {
+                let family = name.trim().to_owned();
+                let descriptor = bundled_descriptor(family.clone(), bytes.as_ref());
+                collection.register_shared_face(bytes, 0, descriptor)?;
                 vec![family]
             }
             BundledSource::Collection(bytes) => {
-                let first = collection.register(bytes)?;
+                let first = collection.register_shared(bytes)?;
                 // Read the names from the registered blob, so that bytes the
                 // font library refuses are never walked.
                 collection.font_data(first).map_or_else(Vec::new, |data| {

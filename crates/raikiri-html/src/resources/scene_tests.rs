@@ -914,3 +914,24 @@ fn the_nearest_raster_is_the_one_stretched_least() {
         .unwrap();
     assert!(Arc::ptr_eq(&small, &flat), "only rasters within the limit");
 }
+
+#[test]
+fn svg_fonts_reuse_the_bundled_allocation_for_vectors_and_rasters() {
+    let bytes = Arc::new(AHEM.to_vec());
+    let fonts = crate::FontCollectionBuilder::new()
+        .shared_font(Some("Ahem".into()), bytes.clone())
+        .build()
+        .unwrap();
+    let resources = RenderResources::new().fonts(fonts);
+    let url = svg_url(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><text x='0' y='8' font-family='Ahem' font-size='8'>A</text></svg>",
+    );
+    preload(&resources, std::slice::from_ref(&url));
+    let scene = resources.get_vector(&url, &request(16.0, 16.0)).unwrap();
+    let owner: Arc<dyn AsRef<[u8]> + Send + Sync> = bytes;
+    assert!(Arc::ptr_eq(first_face(&scene).data(), &owner));
+    let pixels = resources
+        .get_decoded_at_size(&url, size(16.0, 16.0), None)
+        .unwrap();
+    assert!(pixels.rgba.chunks_exact(4).any(|rgba| rgba[3] > 0));
+}

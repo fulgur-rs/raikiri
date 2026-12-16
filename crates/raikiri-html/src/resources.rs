@@ -409,6 +409,12 @@ impl<'a> RenderResources<'a> {
         self
     }
 
+    /// The root fonts for external SVG images. A resolver holding these
+    /// fonts should be recreated whenever the font set changes.
+    pub fn svg_fonts(&self) -> crate::RenderFonts {
+        crate::RenderFonts::from_parts(self.inline_engine_fonts(), self.svg_faces.clone())
+    }
+
     /// The font layer text is laid out with: the layer of the font set given
     /// to [`fonts`](Self::fonts), or the process-wide layer of the installed
     /// fonts (`raikiri_dom::system_font_collection`).
@@ -1617,12 +1623,14 @@ impl ImagePixelSource for RenderResources<'_> {
                     let cache_limit = self.image_cache_effective_remaining(&canonical);
                     let limit = effective_limit.unwrap_or(u64::MAX).min(cache_limit);
                     let image = document
-                        .rasterize(
+                        .rasterize_with_fonts(
                             SvgViewport {
                                 width: size.width,
                                 height: size.height,
                             },
                             SvgRootStyle::default(),
+                            Some(&self.svg_fonts()),
+                            1.0,
                             Some(limit),
                         )
                         .ok()?;

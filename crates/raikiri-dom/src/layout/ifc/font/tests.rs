@@ -259,7 +259,7 @@ fn recorded_families_stops_at_the_declared_count_the_file_can_hold() {
 fn a_collection_registers_every_face_under_its_own_family() {
     let fonts = bundled_sources(
         &Limits::default(),
-        vec![BundledSource::Collection(ttc(&[AHEM, CANVAS_TEST]))],
+        vec![BundledSource::Collection(ttc(&[AHEM, CANVAS_TEST]).into())],
         false,
     )
     .expect("collection registers");
@@ -281,7 +281,7 @@ fn a_collection_registers_every_face_under_its_own_family() {
 fn the_families_of_a_collection_map_onto_the_generic_families_in_face_order() {
     let fonts = bundled_sources(
         &Limits::default(),
-        vec![BundledSource::Collection(ttc(&[CANVAS_TEST, AHEM]))],
+        vec![BundledSource::Collection(ttc(&[CANVAS_TEST, AHEM]).into())],
         false,
     )
     .expect("collection registers");
@@ -304,8 +304,8 @@ fn sources_register_in_order_and_a_collection_follows_what_came_before() {
     let fonts = bundled_sources(
         &Limits::default(),
         vec![
-            BundledSource::Face(face("Authored", AHEM)),
-            BundledSource::Collection(ttc(&[CANVAS_TEST, AHEM])),
+            BundledSource::Face("Authored".into(), AHEM.to_vec().into()),
+            BundledSource::Collection(ttc(&[CANVAS_TEST, AHEM]).into()),
         ],
         false,
     )
@@ -325,7 +325,7 @@ fn sources_register_in_order_and_a_collection_follows_what_came_before() {
 fn a_plain_font_as_a_collection_source_is_registered_under_its_recorded_family() {
     let fonts = bundled_sources(
         &Limits::default(),
-        vec![BundledSource::Collection(AHEM.to_vec())],
+        vec![BundledSource::Collection(AHEM.to_vec().into())],
         false,
     )
     .expect("font registers");
@@ -342,7 +342,7 @@ fn a_collection_counts_once_against_the_blob_budget() {
     // Registering each face on its own would charge the file twice.
     bundled_sources(
         &exactly,
-        vec![BundledSource::Collection(bytes.clone())],
+        vec![BundledSource::Collection(bytes.clone().into())],
         false,
     )
     .expect("the file is charged once");
@@ -350,7 +350,7 @@ fn a_collection_counts_once_against_the_blob_budget() {
         max_layer_blob_bytes: Some(bytes.len() as u64 - 1),
         ..Limits::default()
     };
-    let error = bundled_sources(&short, vec![BundledSource::Collection(bytes)], false)
+    let error = bundled_sources(&short, vec![BundledSource::Collection(bytes.into())], false)
         .expect_err("one byte short");
     assert!(matches!(
         error,
@@ -367,7 +367,7 @@ fn a_collection_over_the_face_limit_is_refused_whole() {
     };
     let error = bundled_sources(
         &two_faces,
-        vec![BundledSource::Collection(ttc(&[AHEM, CANVAS_TEST]))],
+        vec![BundledSource::Collection(ttc(&[AHEM, CANVAS_TEST]).into())],
         false,
     )
     .expect_err("two faces over a limit of one");
@@ -382,7 +382,7 @@ fn a_collection_over_the_face_limit_is_refused_whole() {
 fn a_collection_source_that_is_not_a_font_is_refused() {
     let error = bundled_sources(
         &Limits::default(),
-        vec![BundledSource::Collection(b"not a font".to_vec())],
+        vec![BundledSource::Collection(b"not a font".to_vec().into())],
         false,
     )
     .expect_err("garbage");
@@ -478,7 +478,9 @@ fn a_collection_whose_faces_record_no_family_still_answers_the_generic_families(
     assert!(recorded_families(&nameless, &Limits::default()).is_empty());
     let fonts = bundled_sources(
         &Limits::default(),
-        vec![BundledSource::Collection(ttc(&[nameless.as_slice()]))],
+        vec![BundledSource::Collection(
+            ttc(&[nameless.as_slice()]).into(),
+        )],
         false,
     )
     .expect("a nameless face registers");

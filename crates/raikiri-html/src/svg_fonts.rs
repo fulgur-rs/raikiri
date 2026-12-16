@@ -28,7 +28,7 @@ impl FaceCache {
             return Some(face.clone());
         }
         let data = collection.font_data(id)?;
-        let face = FontFace::new(std::sync::Arc::new(data.data), data.index);
+        let face = FontFace::new(data.data.into_raw_parts().0, data.index);
         faces.insert(id, face.clone());
         Some(face)
     }
