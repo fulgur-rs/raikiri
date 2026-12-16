@@ -53,6 +53,10 @@ fn parse_non_negative_integer_follows_the_html_integer_rules() {
     assert_eq!(parse_non_negative_integer("-0"), Some(0));
     assert_eq!(parse_non_negative_integer("7.9"), Some(7));
     assert_eq!(parse_non_negative_integer("99999999999"), Some(u32::MAX));
+    assert_eq!(
+        parse_wide_non_negative_integer("99999999999"),
+        Some(99_999_999_999)
+    );
     assert_eq!(parse_non_negative_integer("-1"), None);
     assert_eq!(parse_non_negative_integer(""), None);
     assert_eq!(parse_non_negative_integer("x1"), None);
@@ -190,6 +194,7 @@ fn border_attribute_gives_the_table_an_outset_border_and_its_cells_an_inset_one(
         (" 3px", (3.0, Outset), (1.0, Inset)),
         ("abc", (1.0, Outset), (1.0, Inset)),
         ("-2", (1.0, Outset), (1.0, Inset)),
+        ("99999999999", (1.0, Outset), (1.0, Inset)),
         ("0", (0.0, NoStyle), (0.0, NoStyle)),
     ] {
         let mut doc = TestDoc::new();
@@ -216,6 +221,37 @@ fn border_attribute_gives_the_table_an_outset_border_and_its_cells_an_inset_one(
             [(0.0, NoStyle); 4],
             "{value:?}"
         );
+    }
+}
+
+#[test]
+fn cells_with_a_hinted_border_take_the_table_border_colour() {
+    use crate::property::BorderColor;
+    for (attrs, inherits) in [
+        (&[("border", "1")][..], true),
+        (&[("rules", "rows")][..], true),
+        (&[("frame", "box")][..], false),
+        (&[("border", "0")][..], false),
+    ] {
+        let mut doc = TestDoc::new();
+        let t = doc.push_element_with_attrs(0, "table", Some("border-color: blue"), attrs);
+        // The UA stylesheet passes the table's border colour down rows.
+        let row = doc.push_element(t, "tr", Some("border-color: inherit"));
+        let td = doc.push_element(row, "td", None);
+        let th = doc.push_element(row, "th", Some("border-top-color: red"));
+        let tree = build_rule_tree(&doc);
+        let r = cascade(&doc, &tree).expect("cascade Ok");
+        let b = &r.computed[td].border;
+        let expected = if inherits {
+            r.computed[t].border.top.color
+        } else {
+            BorderColor::CurrentColor
+        };
+        for side in [b.top, b.right, b.bottom, b.left] {
+            assert_eq!(side.color, expected, "{attrs:?}");
+        }
+        // Author style beats the hint.
+        assert_ne!(r.computed[th].border.top.color, expected, "{attrs:?}");
     }
 }
 

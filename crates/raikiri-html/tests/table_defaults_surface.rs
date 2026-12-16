@@ -244,6 +244,23 @@ fn border_frame_and_rules_attributes_size_tables_as_chromium_does() {
                 (25.0, 3.0, 30.0, 10.0),
             ],
         ),
+        // `border` sets the frame's width only when it comes after `frame`.
+        (
+            "<table id=t frame=box border=3><tr><td id=a>aa</td><td id=b>bbb</td></tr></table>",
+            [
+                (0.0, 0.0, 66.0, 22.0),
+                (5.0, 5.0, 22.0, 12.0),
+                (29.0, 5.0, 32.0, 12.0),
+            ],
+        ),
+        (
+            "<table id=t border=3 frame=box><tr><td id=a>aa</td><td id=b>bbb</td></tr></table>",
+            [
+                (0.0, 0.0, 62.0, 18.0),
+                (3.0, 3.0, 22.0, 12.0),
+                (27.0, 3.0, 32.0, 12.0),
+            ],
+        ),
         (
             "<table id=t rules=all><tr><td id=a>aa</td><td id=b>bbb</td></tr>\
              <tr><td>c</td><td>d</td></tr></table>",
@@ -268,4 +285,22 @@ fn border_frame_and_rules_attributes_size_tables_as_chromium_does() {
         });
         assert_eq!(rects, expected, "{table}");
     }
+}
+
+#[test]
+fn cells_take_the_table_border_colour_through_rows_and_row_groups() {
+    let document = lay_out(
+        "<table border=1 style='border-color:red'><tbody id=g><tr id=r><td id=c>x</td></tr></tbody></table>",
+        "",
+    );
+    let page = document.page(0).unwrap();
+    let dom = page.dom();
+    let color = |id| {
+        let node = find_by_id(dom.root(), &dom, id).unwrap();
+        page.computed(node).unwrap().border.left.color
+    };
+    let red = color("c");
+    assert_ne!(red, raikiri_style::property::BorderColor::CurrentColor);
+    assert_eq!(color("g"), red);
+    assert_eq!(color("r"), red);
 }

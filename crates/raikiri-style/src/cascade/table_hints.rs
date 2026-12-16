@@ -20,6 +20,7 @@
 //!   'border-*-width' properties, with a default of 1px when the value does
 //!   not parse; `table[border]` takes `border-style: outset` when the width
 //!   is not zero, and the cells of such a table take a 1px inset border.
+//!   A value too large for the integer parser also gives 1px.
 //! - `frame` draws the named sides of the table solid and hides the others,
 //!   in place of the outset border. The sides are 1px wide unless a later
 //!   `border` attribute gives the width.
@@ -27,7 +28,9 @@
 //!   `all`, between rows for `rows` and between columns for `cols`; `none`
 //!   and `groups` give the cells none, even when `border` is set.
 //!
-//! The cell borders follow Chromium, which keeps the `rules` borders and the
+//! The cell borders follow Chromium, which gives the cells the table's
+//! border colour (`border-color: inherit`) whenever they take a border, and
+//! keeps the `rules` borders and the
 //! outset table border together and hides the table border for `rules` only
 //! when neither `border` nor `frame` draws one.
 //!
@@ -36,7 +39,7 @@
 
 use crate::error::CascadeError;
 use crate::property::{
-    BorderCollapseValue, BorderSpacingValue, BorderStyle, Length, LengthOrAuto,
+    BorderCollapseValue, BorderSpacingValue, BorderStyle, CssWideKeyword, Length, LengthOrAuto,
     LengthPercentageOrCalc, PropertyValue,
 };
 use crate::style_dom::{StyleDom, StyleElement, StyleNode, StyleNodeId};
@@ -74,11 +77,13 @@ impl CellHints {
 }
 
 /// The width in px the `border` attribute of `table` gives its border: the
-/// parsed value, or 1 when it does not parse.
+/// parsed value, or 1 when it does not parse or does not fit in `u32`.
 fn border_width(table: &impl StyleElement) -> Option<u32> {
-    table
-        .attr("border")
-        .map(|value| parse_non_negative_integer(value).unwrap_or(1))
+    table.attr("border").map(|value| {
+        parse_wide_non_negative_integer(value)
+            .and_then(|width| u32::try_from(width).ok())
+            .unwrap_or(1)
+    })
 }
 
 /// The sides, top, right, bottom and left, that a `frame` attribute value
@@ -161,6 +166,12 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
                         sides.map(|side| side.then_some(1.0)),
                         sides.map(|side| side.then_some(style)),
                     )?;
+                    // The cells take the table's border colour on every side.
+                    let inherit = CssWideKeyword::Inherit;
+                    push(PropertyValue::BorderTopColorCssWide(inherit))?;
+                    push(PropertyValue::BorderRightColorCssWide(inherit))?;
+                    push(PropertyValue::BorderBottomColorCssWide(inherit))?;
+                    push(PropertyValue::BorderLeftColorCssWide(inherit))?;
                 }
                 // A nested table without a valid hint does not borrow the outer table's hint.
                 break;
@@ -234,6 +245,13 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
 /// digits; anything after the digits is ignored), failing on a negative
 /// result. Values too large for `u32` saturate.
 fn parse_non_negative_integer(input: &str) -> Option<u32> {
+    parse_wide_non_negative_integer(input).map(|value| u32::try_from(value).unwrap_or(u32::MAX))
+}
+
+/// [`parse_non_negative_integer`] in a wider type, so a caller can tell a
+/// value too large for `u32` from `u32::MAX`. Values too large for `u64`
+/// saturate.
+fn parse_wide_non_negative_integer(input: &str) -> Option<u64> {
     let rest = input.trim_start_matches([' ', '\t', '\n', '\x0C', '\r']);
     let (negative, rest) = match rest.as_bytes().first() {
         Some(b'-') => (true, &rest[1..]),
@@ -241,9 +259,9 @@ fn parse_non_negative_integer(input: &str) -> Option<u32> {
         _ => (false, rest),
     };
     let digits = rest.bytes().take_while(u8::is_ascii_digit);
-    let mut value: Option<u32> = None;
+    let mut value: Option<u64> = None;
     for digit in digits {
-        let digit = u32::from(digit - b'0');
+        let digit = u64::from(digit - b'0');
         value = Some(value.unwrap_or(0).saturating_mul(10).saturating_add(digit));
     }
     match value {
