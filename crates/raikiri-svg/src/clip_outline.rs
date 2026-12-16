@@ -8,6 +8,12 @@ use crate::{SvgDocument, SvgError};
 /// The id of the box that references the clip path in the parsed document.
 const HOST_ID: &str = "raikiri-clip-path-host";
 
+/// The inline style of that box. It outweighs the style sheets of the
+/// document, which could otherwise leave the box unpainted, so the parser
+/// drops it, or give it a clip, mask or filter of their own.
+const HOST_STYLE: &str = "display:inline;visibility:visible;opacity:1;fill:#000;fill-opacity:1;\
+                          stroke:none;mask:none;filter:none;";
+
 /// The outline of the `clipPath` element `id` in the SVG document `source`,
 /// applied to a box of `width` by `height` at the origin: the union of the
 /// shapes it holds, in the coordinates of that box. Units of
@@ -42,7 +48,7 @@ pub fn clip_path_outline(
     // A box that references the clip path, after the document that holds
     // it, so that the parser keeps the clip path.
     let host = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect id="{HOST_ID}" width="{width}" height="{height}" clip-path="url(#{id})"/></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect id="{HOST_ID}" width="{width}" height="{height}" style="{HOST_STYLE}clip-path:url(#{id})"/></svg>"#
     );
     let document = SvgDocument::parse(host.as_bytes())?;
     Ok(document.tree.as_ref().and_then(host_outline))
@@ -74,6 +80,13 @@ fn shapes(group: &usvg::Group, transform: tiny_skia_path::Transform, outline: &m
             Node::Path(path) if path.is_visible() => {
                 let mut shape = bez_path(path.data());
                 shape.apply_affine(affine(transform));
+                // The clip region is the union of the shapes, but the
+                // outline is filled with the nonzero rule: a shape wound
+                // the other way would cancel where it overlaps another.
+                // Winding every shape the same way keeps the overlap.
+                if kurbo::Shape::area(&shape) < 0.0 {
+                    shape = shape.reverse_subpaths();
+                }
                 outline.extend(shape);
             }
             Node::Group(inner) => shapes(inner, transform.pre_concat(inner.transform()), outline),

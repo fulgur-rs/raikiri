@@ -7,7 +7,7 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0
   </clipPath>
   <clipPath id="nested"><circle r="2" transform="translate(5 6)"/><rect x="50" width="1" height="1" visibility="hidden"/></clipPath>
   <clipPath id="empty"/>
-  <clipPath id="curves"><path d="M0 0 Q10 20 20 0 C20 -10 0 -10 0 0Z"/></clipPath>
+  <clipPath id="curves"><path d="M0 0 C0 -10 20 -10 20 0 Q10 20 0 0Z"/></clipPath>
   <rect id="shape" width="1" height="1"/>
 </svg>"#;
 
@@ -77,12 +77,34 @@ fn curves_keep_their_kind() {
     let kinds: Vec<_> = path.elements().iter().map(std::mem::discriminant).collect();
     let expected = [
         kurbo::PathEl::MoveTo(kurbo::Point::ZERO),
-        kurbo::PathEl::QuadTo(kurbo::Point::ZERO, kurbo::Point::ZERO),
         kurbo::PathEl::CurveTo(kurbo::Point::ZERO, kurbo::Point::ZERO, kurbo::Point::ZERO),
+        kurbo::PathEl::QuadTo(kurbo::Point::ZERO, kurbo::Point::ZERO),
         kurbo::PathEl::ClosePath,
     ]
     .iter()
     .map(std::mem::discriminant)
     .collect::<Vec<_>>();
     assert_eq!(kinds, expected, "{path:?}");
+}
+
+#[test]
+fn overlapping_shapes_wound_either_way_add_up() {
+    // The second square runs the other way round over the first.
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="c">
+        <path d="M0 0 H10 V10 H0 Z"/><path d="M0 0 V10 H10 V0 Z" transform="scale(-1 1) translate(-10 0)"/>
+        <path d="M0 0 V10 H10 V0 Z"/></clipPath></svg>"#;
+    let path = clip_path_outline(svg, "c", 20.0, 20.0).unwrap().unwrap();
+    let winding = kurbo::Shape::winding(&path, kurbo::Point::new(5.0, 5.0));
+    assert_eq!(winding.abs(), 3, "{path:?}");
+}
+
+#[test]
+fn the_style_sheets_of_the_document_leave_the_host_box_alone() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>
+        rect { fill: none; stroke: none; display: none; visibility: hidden; clip-path: none; opacity: 0 }
+        </style><clipPath id="c"><circle cx="5" cy="5" r="5"/></clipPath></svg>"#;
+    let bounds = clip_path_outline(svg, "c", 20.0, 20.0)
+        .unwrap()
+        .map(|path| kurbo::Shape::bounding_box(&path).round());
+    assert_eq!(bounds, Some(kurbo::Rect::new(0.0, 0.0, 10.0, 10.0)));
 }
