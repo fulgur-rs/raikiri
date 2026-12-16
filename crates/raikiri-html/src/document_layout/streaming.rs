@@ -225,6 +225,25 @@ pub trait PageSink {
         Ok(None)
     }
 
+    /// Opt into [`PageSink::stage_direct_table`] before locating exceptional rows.
+    /// Requires both fixed range and wrapped cell validation.
+    fn wants_direct_table(&self) -> bool {
+        false
+    }
+
+    /// Try paginating a complete fixed table from a prefix with equal interior
+    /// page row counts. Later rows can still wrap or require new page breaks.
+    /// The validation, consumption, page limit and rollback requirements of
+    /// [`PageSink::stage_variable_table`] apply. Declining resumes range detection.
+    fn stage_direct_table(
+        &mut self,
+        _sample: &DocumentLayout,
+        _rows: &mut TableTextRows<'_>,
+        _page_limit: u32,
+    ) -> std::io::Result<Option<u32>> {
+        Ok(None)
+    }
+
     /// Try to paginate a whole fixed table whose interior sample pages have
     /// different row counts. Only sinks validating fixed ranges and wrapped
     /// cells can receive this call. The sample is a prefix, not the table end.
@@ -1923,12 +1942,33 @@ fn stream_table_windows<S: PageSink>(
                 .preferred_width()
                 .zip(table_width)
                 .is_some_and(|(a, b)| a > b);
+        let variable_sample = || {
+            let middle = body_rows(sample.page_at(1));
+            (2..sample.pages().len() - 1).any(|p| body_rows(sample.page_at(p)) != middle)
+        };
         let mut whole_sample = false;
         if (fixed_ranges || measured_ranges)
             && !needs_replay.get()
             && sample.pages().len() >= 3
             && sample.pages().all(|p| p.margin_boxes().is_empty())
         {
+            // Keep the two whole-table attempts disjoint even after a late decline.
+            if fixed_ranges
+                && sink.wants_direct_table()
+                && sink.validates_wrapped_cells()
+                && !variable_sample()
+                && sample.pages().map(body_rows).sum::<usize>() == sample_rows
+                && let Some(status) = stage_whole_table(
+                    windows,
+                    sink,
+                    &sample,
+                    page_limit,
+                    config.signal.as_ref(),
+                    S::stage_direct_table,
+                )?
+            {
+                return Ok(status);
+            }
             let options = mixed_table::MixedTableOptions {
                 fixed_ranges,
                 window_size: window_size.get(),
@@ -1955,39 +1995,18 @@ fn stream_table_windows<S: PageSink>(
             && fixed_ranges
             && !needs_replay.get()
             && sink.validates_wrapped_cells()
+            && variable_sample()
             && sample.pages().map(body_rows).sum::<usize>() == sample_rows
-            && {
-                let middle = body_rows(sample.page_at(1));
-                (2..sample.pages().len() - 1).any(|p| body_rows(sample.page_at(p)) != middle)
-            }
-        {
-            let mut rows = TableTextRows {
-                start: 0,
-                end: windows.len(),
+            && let Some(status) = stage_whole_table(
                 windows,
-                signal: config.signal.as_ref(),
-                next: 0,
-                next_cell: 0,
-            };
-            let result = sink.stage_variable_table(&sample, &mut rows, page_limit);
-            let aborted = config
-                .signal
-                .as_ref()
-                .is_some_and(|signal| signal.is_aborted());
-            if !aborted
-                && let Ok(Some(count)) = result
-                && count as usize >= sample.pages().len()
-                && count <= page_limit
-                && count as usize <= rows.row_count()
-                && rows.next == rows.row_count()
-            {
-                return Ok(StreamStatus::Completed(Some(count)));
-            }
-            sink.discard_staged_table_pages();
-            if aborted {
-                return Ok(StreamStatus::Aborted);
-            }
-            result.map_err(RenderError::Io)?;
+                sink,
+                &sample,
+                page_limit,
+                config.signal.as_ref(),
+                S::stage_variable_table,
+            )?
+        {
+            return Ok(status);
         }
         if !needs_replay.get()
             && (whole_sample
@@ -2155,6 +2174,46 @@ fn stream_table_windows<S: PageSink>(
         StreamStatus::Completed(count) => StreamStatus::Completed(Some(count)),
         StreamStatus::Aborted => StreamStatus::Aborted,
     })
+}
+
+fn stage_whole_table<S: PageSink>(
+    windows: &mut crate::sink::row_store::TableWindows,
+    sink: &mut S,
+    sample: &DocumentLayout,
+    page_limit: u32,
+    signal: Option<&raikiri_traits::AbortSignal>,
+    stage: impl FnOnce(
+        &mut S,
+        &DocumentLayout,
+        &mut TableTextRows<'_>,
+        u32,
+    ) -> std::io::Result<Option<u32>>,
+) -> Result<Option<StreamStatus<Option<u32>>>, RenderError> {
+    let mut rows = TableTextRows {
+        start: 0,
+        end: windows.len(),
+        windows,
+        signal,
+        next: 0,
+        next_cell: 0,
+    };
+    let result = stage(sink, sample, &mut rows, page_limit);
+    let aborted = signal.is_some_and(|signal| signal.is_aborted());
+    if !aborted
+        && let Ok(Some(count)) = result
+        && count as usize >= sample.pages().len()
+        && count <= page_limit
+        && count as usize <= rows.row_count()
+        && rows.next == rows.row_count()
+    {
+        return Ok(Some(StreamStatus::Completed(Some(count))));
+    }
+    sink.discard_staged_table_pages();
+    if aborted {
+        return Ok(Some(StreamStatus::Aborted));
+    }
+    result.map_err(RenderError::Io)?;
+    Ok(None)
 }
 
 fn body_rows(page: Page<'_>) -> usize {
