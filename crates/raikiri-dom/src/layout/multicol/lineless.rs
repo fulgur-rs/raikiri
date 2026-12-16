@@ -160,9 +160,11 @@ fn supported_with_wrapped_blocks(
         children.push(child);
     }
     let sized = scroll_box
-        || boxes
-            .iter()
-            .any(|&child| has_block_size(&style_of(tree, child)));
+        || boxes.iter().any(|&child| {
+            has_block_size(&style_of(tree, child))
+                || is_sliced_formatting_container(tree, child)
+                    && sliceable_flex_container(tree, child, None, false) == Some(true)
+        });
     // An empty containing block has no block size, but the absolutely
     // positioned boxes it holds still break across the columns, past the
     // last one if they start there.
@@ -631,6 +633,89 @@ fn column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize> {
     tree.nodes[owner].multicol.is_some().then_some(owner)
 }
 
+/// The captions of `table` that sit above its grid box, as laid out.
+fn captions_above_grid(tree: &LayoutSession<'_>, table: usize) -> Vec<usize> {
+    let Some(grid) = tree.nodes[table].table_grid_box else {
+        return Vec::new();
+    };
+    in_flow_elements(tree, table)
+        .into_iter()
+        .filter(|&child| {
+            let layout = &tree.nodes[child].layout;
+            layout_node(tree, child).display() == DisplayValue::TableCaption
+                && layout.location.y + layout.size.height <= grid.y + EPSILON
+        })
+        .collect()
+}
+
+/// Moves the grid box of `table`, if it is one, with the moves at breaks
+/// inside it: its block start by as much as the lowest of its
+/// `top_captions` moved, and its block end by as much as the end of its last
+/// row or row group did. Captions below it move apart from it.
+fn move_table_grid(
+    tree: &mut LayoutSession<'_>,
+    table: usize,
+    moved: &monolithic::Pushes,
+    top_captions: &[usize],
+) {
+    if tree.nodes[table].table_grid_box.is_none() {
+        return;
+    }
+    let change = |id: usize| {
+        moved
+            .changes
+            .iter()
+            .find(|&&(changed, _, _)| changed == id)
+            .map_or((0.0, 0.0), |&(_, shift, growth)| (shift, growth))
+    };
+    let children = in_flow_elements(tree, table);
+    // The children as laid out after the moves, by where they start.
+    let lowest = |ids: &mut dyn Iterator<Item = usize>| {
+        ids.max_by(|&a, &b| {
+            let top = |id: usize| tree.nodes[id].layout.location.y - change(id).0;
+            top(a).total_cmp(&top(b))
+        })
+    };
+    let top_shift = lowest(
+        &mut children
+            .iter()
+            .copied()
+            .filter(|id| top_captions.contains(id)),
+    )
+    .map_or(0.0, |id| change(id).0);
+    let end_shift = lowest(
+        &mut children
+            .iter()
+            .copied()
+            .filter(|&id| layout_node(tree, id).display() != DisplayValue::TableCaption),
+    )
+    .map_or(top_shift, |id| {
+        let (shift, growth) = change(id);
+        shift + growth
+    });
+    if let Some(grid) = tree.nodes[table].table_grid_box.as_mut() {
+        grid.y += top_shift;
+        grid.height = (grid.height + end_shift - top_shift).max(0.0);
+    }
+}
+
+/// [`column_owner`] for a box that may also sit in block wrappers whose
+/// blocks the stream holds in their place.
+fn wrapped_column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize> {
+    const WRAPPERS: [DisplayValue; 3] = [
+        DisplayValue::Contents,
+        DisplayValue::Block,
+        DisplayValue::FlowRoot,
+    ];
+    let mut owner = tree.nodes[child].parent?;
+    while tree.nodes[owner].multicol.is_none()
+        && WRAPPERS.contains(&layout_node(tree, owner).display())
+    {
+        owner = tree.nodes[owner].parent?;
+    }
+    tree.nodes[owner].multicol.is_some().then_some(owner)
+}
+
 /// Whether the columns of `owner` balance with no maximum, aspect ratio or
 /// outer column to stop them, so they grow to fit a box that is never cut. A
 /// definite height stops them too, which the caller that resolves it checks.
@@ -890,7 +975,6 @@ fn sliceable_flex_container(
     };
     let mut boxes = 0usize;
     let mut sized = false;
-    let table = layout_node(tree, child).display() == DisplayValue::Table;
     let breaking_items = breaks_between_items(tree, child);
     // Whether a box on the way down is the containing block of the absolutely
     // positioned boxes below it, so that they are cut with the container, and
@@ -961,17 +1045,6 @@ fn sliceable_flex_container(
         holds_absolute |= is_absolute_box(node) && !placed_from_the_top(&style_of(tree, id));
         let contained = contained || node.contains_absolute_boxes;
         let style = style_of(tree, id);
-        // Whether a box inside a cell is laid out at a size of its own around
-        // boxes that may reach past it, which the table, laid out before its
-        // boxes, cannot tell yet.
-        if table
-            && !is_table_part(node.display())
-            && (has_block_size(&style)
-                || style_dimension_length(style.max_size().height.into()).is_some())
-            && !in_flow_elements(tree, id).is_empty()
-        {
-            return None;
-        }
         let grid = node.display() == DisplayValue::Grid;
         // A row gap is truncated where a fragmentation break falls in it
         // (CSS Box Alignment 3, 8.1), which a grid or a multi-line flex
@@ -2106,6 +2179,40 @@ impl WrappedBlockTree {
 // Keep candidate discovery bounded so very deep wrapper trees fall back safely.
 const MAX_WRAPPED_BLOCK_DEPTH: usize = 32;
 
+/// A flex, grid or table container in a wrapper whose boxes move at breaks
+/// (see [`monolithic::Shape`]).
+struct LeafShape {
+    /// Its item in the stream.
+    index: usize,
+    /// The child of the column container that holds it.
+    order: usize,
+    leaf: usize,
+    shape: monolithic::Shape,
+    /// The padding and border of the wrappers that its item starts and ends
+    /// with.
+    leading: f32,
+    trailing: f32,
+}
+
+/// The moves at breaks inside each child of a column container that has
+/// them, and inside each flex, grid or table container in a wrapper that
+/// has them, in order.
+type AllPushes = (Vec<Option<monolithic::Pushes>>, Vec<monolithic::Pushes>);
+
+/// Whether `child`, a box inside a wrapper, is a flex, grid or table
+/// container the stream slices whole in the wrapper's place (see
+/// [`sliceable_flex_container`]), with nothing positioned inside it and no
+/// forced break around it, which the wrapper would have to pass on.
+fn is_wrapped_sliced_container(tree: &LayoutSession<'_>, child: usize) -> bool {
+    matches!(
+        layout_node(tree, child).display(),
+        DisplayValue::Flex | DisplayValue::Grid | DisplayValue::Table
+    ) && sliceable_flex_container(tree, child, None, false).is_some()
+        && holds_no_positioned_box(tree, child)
+        && !forced_column_break(tree, child, true)
+        && !forced_column_break(tree, child, false)
+}
+
 fn wrapped_blocks(
     tree: &LayoutSession<'_>,
     wrapper: usize,
@@ -2185,6 +2292,11 @@ fn wrapped_block_tree(
             if children_in_multicol_context && tree.nodes[child].column_span_all {
                 return None;
             }
+            children.push(WrappedBlockChild::Leaf(child));
+            leaf_count += 1;
+        } else if allow_sliced_wrappers && is_wrapped_sliced_container(tree, child) {
+            // A flex, grid or table container is sliced whole in the place
+            // the wrapper gives it, as one the columns hold directly is.
             children.push(WrappedBlockChild::Leaf(child));
             leaf_count += 1;
         } else {
@@ -3682,7 +3794,21 @@ fn push_wrapped_block(
         y: first.top - wrapper_first.top,
     };
     tree.set_unrounded_layout(NodeId::from(leaf), &layout);
-    let sliced = pieces.len() > 1 && slices_decorations(tree, leaf);
+    // A flex, grid or table container shows what it holds in each piece, so
+    // its pieces are the whole box moved up.
+    let container = is_sliced_formatting_container(tree, leaf);
+    let sliced = pieces.len() > 1 && (slices_decorations(tree, leaf) || container);
+    // What a container holds paints with it, so the clip of a piece admits
+    // what reaches past it inline, as for a container the columns hold.
+    let (reach_left, reach_right) = if container {
+        inline_reach(tree, leaf)
+    } else {
+        (0.0, size.width)
+    };
+    let clip_left = x.min(0.0).min(x + reach_left);
+    let clip_right = (x + size.width)
+        .max(context.column_width)
+        .max(x + reach_right);
     let mut taken = 0.0f32;
     for (index, piece) in pieces.iter().enumerate() {
         // Wrapper parents come from wrapper_pieces: one contiguous column range.
@@ -3711,9 +3837,9 @@ fn push_wrapped_block(
             // the box.
             fragmentainer_clip: (pieces.len() > 1).then_some(
                 FragmentRect {
-                    x: x.min(0.0),
+                    x: clip_left,
                     y: shift - parent.top,
-                    width: (x + size.width).max(context.column_width) - x.min(0.0),
+                    width: clip_right - clip_left,
                     height: sliced_piece_clip_height(sliced, pieces, index, column_height),
                 }
                 .into(),
@@ -4414,6 +4540,46 @@ pub(super) fn layout(
         break_after |= after;
         spans.push(first..items.len());
     }
+    // The flex, grid and table containers among the blocks of the wrappers,
+    // with the item each is in the stream and the boxes of it that move at
+    // breaks. Now that they are laid out at the column width, the boxes
+    // inside them must lie within them, and no forced break may cut them.
+    let mut leaf_shapes = Vec::new();
+    let mut wraps_sliced = false;
+    for (order, (wrapped_tree, span)) in wrapped.iter().zip(&spans).enumerate() {
+        let Some(wrapped_tree) = wrapped_tree else {
+            continue;
+        };
+        // The padding and border of the wrappers that the stream adds to
+        // the first and last of their blocks.
+        let mut adjustments = Vec::with_capacity(wrapped_tree.leaf_count);
+        wrapped_tree.append_leaf_adjustments(0.0, 0.0, &mut adjustments)?;
+        for (offset, (leaf, leading, trailing)) in adjustments.into_iter().enumerate() {
+            if !is_sliced_formatting_container(tree, leaf) {
+                continue;
+            }
+            wraps_sliced = true;
+            let height = tree.nodes[leaf].layout.size.height;
+            let breaks = self::flex_breaks(tree, leaf, height);
+            if sliceable_flex_container(tree, leaf, Some(height), false).is_none()
+                || breaks.before
+                || breaks.after
+                || !breaks.parts.is_empty()
+            {
+                return None;
+            }
+            if let Some(shape) = monolithic::Shape::build_with_starts(tree, leaf).ok()? {
+                leaf_shapes.push(LeafShape {
+                    index: span.start + offset,
+                    order,
+                    leaf,
+                    shape,
+                    leading,
+                    trailing,
+                });
+            }
+        }
+    }
     // How far the boxes inside each sliced container reach where they
     // overflow its block end. They continue in the columns after its last
     // piece, while the boxes after it follow its own block end, as in
@@ -4437,6 +4603,7 @@ pub(super) fn layout(
     // are then cut like the rest of the box, as the stream would cut them
     // without the moves.
     if reaches.iter().any(Option::is_some) {
+        leaf_shapes.retain(|leaf| !leaf.shape.moves_only_starts(tree));
         for shape in &mut shapes {
             if shape
                 .as_ref()
@@ -4448,6 +4615,7 @@ pub(super) fn layout(
     }
     if reaches.iter().any(Option::is_some)
         && (shapes.iter().any(Option::is_some)
+            || !leaf_shapes.is_empty()
             || flex_breaks
                 .iter()
                 .flatten()
@@ -4590,20 +4758,46 @@ pub(super) fn layout(
                     items: &mut Vec<Item>,
                     sizes: &mut Vec<Size<f32>>,
                     column_height: f32|
-     -> Option<Vec<Option<monolithic::Pushes>>> {
+     -> Option<AllPushes> {
         let mut pushes = Vec::with_capacity(shapes.len());
-        for (order, shape) in shapes.iter().enumerate() {
-            let Some(shape) = shape else {
-                pushes.push(None);
-                continue;
+        let mut leaf_pushes = Vec::with_capacity(leaf_shapes.len());
+        // The containers in the order of the stream: each child of the
+        // column container with a shape, and each in a wrapper.
+        // Each child of the column container with a shape, by its order,
+        // and each container in a wrapper with one, by its place among
+        // them, in the order of the stream.
+        let mut movers: Vec<(usize, Result<usize, usize>)> = shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, shape)| shape.is_some())
+            .map(|(order, _)| (spans[order].start, Ok(order)))
+            .chain(
+                leaf_shapes
+                    .iter()
+                    .enumerate()
+                    .map(|(at, leaf)| (leaf.index, Err(at))),
+            )
+            .collect();
+        movers.sort_by_key(|&(index, _)| index);
+        for (index, mover) in movers {
+            // A container in a wrapper starts below the padding and border
+            // of the wrappers that its item starts with.
+            let (shape, height, leading) = match mover {
+                Ok(order) => (shapes[order].as_ref()?, sizes[order].height, 0.0),
+                Err(at) => {
+                    let leaf = &leaf_shapes[at];
+                    (
+                        &leaf.shape,
+                        items[index].height - leaf.leading - leaf.trailing,
+                        leaf.leading,
+                    )
+                }
+            };
+            let top_of = |placements: &Placement| -> Option<f32> {
+                Some((placements.pieces[index].first()?.top + leading) % column_height)
             };
             let mut placements = place_items(tree, items, column_height)?;
-            let mut outcome = shape.push(
-                tree,
-                placements.pieces[spans[order].start].first()?.top,
-                column_height,
-                sizes[order].height,
-            );
+            let mut outcome = shape.push(tree, top_of(&placements)?, column_height, height, false);
             // A container that its first box moves to the next column starts
             // there, as after a break before it.
             let moves_container = match outcome {
@@ -4611,21 +4805,14 @@ pub(super) fn layout(
                 _ => None,
             };
             if moves_container.is_some() {
-                items[spans[order].start].break_before = true;
+                items[index].break_before = true;
                 placements = place_items(tree, items, column_height)?;
-                outcome = shape.push(
-                    tree,
-                    placements.pieces[spans[order].start].first()?.top,
-                    column_height,
-                    sizes[order].height,
-                );
+                outcome = shape.push(tree, top_of(&placements)?, column_height, height, true);
             }
-            let mut moved = match outcome {
-                monolithic::Outcome::Moves(moved) => moved,
-                _ => {
-                    pushes.push(Some(monolithic::Pushes::default()));
-                    continue;
-                }
+            // A box that the shape cannot move stays where it is.
+            let (mut moved, moves_container) = match outcome {
+                monolithic::Outcome::Moves(moved) => (moved, moves_container),
+                _ => (monolithic::Pushes::default(), None),
             };
             // A container that a column end in the block-start border or
             // padding of a box moved makes the columns grow as Chromium
@@ -4633,23 +4820,36 @@ pub(super) fn layout(
             if moves_container == Some(true)
                 && let Some(short) = shape.shortage_at_column_top(
                     tree,
-                    placements.pieces[spans[order].start].first()?.top,
+                    top_of(&placements)?,
                     column_height,
-                    sizes[order].height,
+                    height,
                     &moved,
                 )
             {
                 moved.shortage = Some(moved.shortage.map_or(short, |old| old.min(short)));
             }
-            items[spans[order].start].height += moved.growth;
-            sizes[order].height += moved.growth;
-            pushes.push(Some(moved));
+            items[index].height += moved.growth;
+            match mover {
+                Ok(order) => {
+                    sizes[order].height += moved.growth;
+                    pushes.push((order, moved));
+                }
+                // The wrapper that holds the container grows with it.
+                Err(at) => {
+                    sizes[leaf_shapes[at].order].height += moved.growth;
+                    leaf_pushes.push(moved);
+                }
+            }
         }
-        Some(pushes)
+        let mut by_child: Vec<Option<monolithic::Pushes>> = shapes.iter().map(|_| None).collect();
+        for (order, moved) in pushes {
+            by_child[order] = Some(moved);
+        }
+        Some((by_child, leaf_pushes))
     };
     let mut column_height = column_height;
-    let mut pushes = Vec::new();
-    if shapes.iter().any(Option::is_some) {
+    let mut pushes: AllPushes = (Vec::new(), Vec::new());
+    if shapes.iter().any(Option::is_some) || !leaf_shapes.is_empty() {
         // Balanced columns are as short as they can be with the moves
         // (CSS Multi-column 1, 7.1): where the moved boxes need more columns
         // than there are, the columns grow to what the grown boxes balance
@@ -4664,6 +4864,7 @@ pub(super) fn layout(
             let tallest = shapes
                 .iter()
                 .flatten()
+                .chain(leaf_shapes.iter().map(|leaf| &leaf.shape))
                 .map(|shape| shape.tallest(tree))
                 .fold(column_height, f32::max);
             column_height = limit.map_or(tallest, |limit| tallest.min(limit));
@@ -4674,7 +4875,7 @@ pub(super) fn layout(
         let mut fits = |height: f32,
                         items: &mut Vec<Item>,
                         sizes: &mut Vec<Size<f32>>|
-         -> Option<(bool, Vec<Option<monolithic::Pushes>>)> {
+         -> Option<(bool, AllPushes)> {
             items.clone_from(&base_items);
             sizes.clone_from(&base_sizes);
             let pushes = push_all(tree, items, sizes, height)?;
@@ -4698,8 +4899,10 @@ pub(super) fn layout(
             let rebalanced =
                 balanced_height(&items, context.column_count, max_pieces).max(column_height + 1.0);
             let taller = moved
+                .0
                 .iter()
                 .flatten()
+                .chain(&moved.1)
                 .filter_map(|pushes| pushes.shortage)
                 .filter(|&shortage| shortage > EPSILON)
                 .reduce(f32::min)
@@ -4734,6 +4937,7 @@ pub(super) fn layout(
             pushes = fits(column_height, &mut items, &mut sizes)?.1;
         }
     }
+    let (pushes, leaf_pushes) = pushes;
     let column_height = column_height;
     let placements = place_items(tree, &items, column_height)?;
     let (mut child_pieces, wrapped_leaf_pieces) =
@@ -4829,7 +5033,20 @@ pub(super) fn layout(
         layout.location.y += shift;
         tree.set_unrounded_layout(NodeId::from(id), &layout);
     }
-    for &(id, shift, growth) in pushes.iter().flatten().flat_map(|moved| &moved.changes) {
+    // The captions above the grid box of each table that moves, before the
+    // moves.
+    let top_captions: Vec<usize> = children
+        .iter()
+        .copied()
+        .chain(leaf_shapes.iter().map(|leaf| leaf.leaf))
+        .flat_map(|table| captions_above_grid(tree, table))
+        .collect();
+    for &(id, shift, growth) in pushes
+        .iter()
+        .flatten()
+        .chain(&leaf_pushes)
+        .flat_map(|moved| &moved.changes)
+    {
         let mut layout = tree.nodes[id].layout;
         layout.location.y += shift;
         layout.size.height += growth;
@@ -4839,9 +5056,23 @@ pub(super) fn layout(
     // that move are its rows and row groups, and the captions below them
     // move down with them.
     for (&child, moved) in children.iter().zip(&pushes) {
-        if let (Some(moved), Some(grid)) = (moved, tree.nodes[child].table_grid_box.as_mut()) {
-            grid.height += moved.growth;
+        if let Some(moved) = moved {
+            move_table_grid(tree, child, moved, &top_captions[..]);
         }
+    }
+    // A container in a wrapper grows by as much itself, and so do the
+    // wrappers inside the child that hold it, which the pieces of the
+    // wrappers follow.
+    for (leaf, moved) in leaf_shapes.iter().zip(&leaf_pushes) {
+        let child = children[leaf.order];
+        let mut id = leaf.leaf;
+        while id != child {
+            let mut layout = tree.nodes[id].layout;
+            layout.size.height += moved.growth;
+            tree.set_unrounded_layout(NodeId::from(id), &layout);
+            id = rendered_box_parent(tree, tree.nodes[id].parent?)?;
+        }
+        move_table_grid(tree, leaf.leaf, moved, &top_captions[..]);
     }
     tree.fragment_tree.retire_previous_roots(parent);
     tree.nodes[parent].multicol_groups.clear();
@@ -4866,6 +5097,7 @@ pub(super) fn layout(
             &pushes,
             &flex_breaks,
         )
+        && !wraps_sliced
         && reaches.iter().all(Option::is_none)
         // The pages place no forced break between the boxes they refill.
         && !items.iter().any(|item| item.break_before)

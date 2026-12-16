@@ -161,6 +161,7 @@ mod multicol_page_break_values;
 mod multicol_print_scroll_container;
 mod multicol_scroll_container;
 mod multicol_sized_wrapper;
+mod multicol_sliced_tables;
 mod multicol_spanner_in_inline;
 mod named_page_float_marker;
 mod negative_abspos_print;
