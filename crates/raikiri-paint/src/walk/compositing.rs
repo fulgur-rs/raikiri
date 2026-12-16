@@ -340,6 +340,16 @@ pub(super) fn svg_clip_outline(
             .is_some_and(|node| is_svg(node, "svg"))
     })?;
     let source = document.serialize_svg_subtree(svg).ok().flatten()?;
+    // An empty box has no bounding box for `objectBoundingBox` units to map
+    // onto, and they clip everything away. Units of `userSpaceOnUse` do not
+    // depend on the size of the box: any size outlines them.
+    let (width, height) = if width > 0.0 && height > 0.0 {
+        (width, height)
+    } else if document.get_node(clip)?.attribute("clipPathUnits") == Some("objectBoundingBox") {
+        return Some(BezPath::new());
+    } else {
+        (1.0, 1.0)
+    };
     // The parser leaves out a box that a clip path without shapes clips:
     // all of it is clipped away.
     raikiri_svg::clip_path_outline(&source, id, width as f32, height as f32)

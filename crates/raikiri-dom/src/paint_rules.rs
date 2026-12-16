@@ -1125,11 +1125,14 @@ pub fn blend_isolating_contexts(document: &Document, cascade: &CascadeResult) ->
         }
         let mut ancestor = document.nodes[id].parent;
         while let Some(context) = ancestor {
+            // A stacking context counts when its box paints a group of its
+            // own: the inline boxes of a paragraph paint with its lines.
             if Some(context) == root
-                || cascade
-                    .computed
-                    .get(context)
-                    .is_some_and(|cv| forms_stacking_context(document, cascade, context, cv))
+                || cascade.computed.get(context).is_some_and(|cv| {
+                    forms_stacking_context(document, cascade, context, cv)
+                        && !cv.display.is_inline_flow()
+                        && painted_display(document, context, cv) != DisplayValue::Contents
+                })
             {
                 contexts.insert(context);
                 break;

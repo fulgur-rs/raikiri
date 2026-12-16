@@ -5,6 +5,9 @@ use usvg::{Node, tiny_skia_path};
 
 use crate::{SvgDocument, SvgError};
 
+/// The id of the box that references the clip path in the parsed document.
+const HOST_ID: &str = "raikiri-clip-path-host";
+
 /// The outline of the `clipPath` element `id` in the SVG document `source`,
 /// applied to a box of `width` by `height` at the origin: the union of the
 /// shapes it holds, in the coordinates of that box. Units of
@@ -29,9 +32,9 @@ pub fn clip_path_outline(
     height: f32,
 ) -> Result<Option<kurbo::BezPath>, SvgError> {
     if id.is_empty()
-        || id
-            .chars()
-            .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '&') || c.is_whitespace())
+        || id.chars().any(|c| {
+            matches!(c, '"' | '\'' | '<' | '>' | '&' | '(' | ')' | '\\') || c.is_whitespace()
+        })
         || !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
     {
         return Ok(None);
@@ -39,15 +42,24 @@ pub fn clip_path_outline(
     // A box that references the clip path, after the document that holds
     // it, so that the parser keeps the clip path.
     let host = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect width="{width}" height="{height}" clip-path="url(#{id})"/></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{source}<rect id="{HOST_ID}" width="{width}" height="{height}" clip-path="url(#{id})"/></svg>"#
     );
     let document = SvgDocument::parse(host.as_bytes())?;
     let Some(tree) = document.tree.as_ref() else {
         return Ok(None);
     };
+    // The parser leaves the box out when the clip path is missing or
+    // invalid; another group of the document may then come last.
     let Some(Node::Group(group)) = tree.root().children().last() else {
         return Ok(None);
     };
+    if !group
+        .children()
+        .iter()
+        .any(|node| matches!(node, Node::Path(path) if path.id() == HOST_ID))
+    {
+        return Ok(None);
+    }
     let Some(clip) = group.clip_path() else {
         return Ok(None);
     };

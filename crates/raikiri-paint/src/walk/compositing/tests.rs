@@ -246,3 +246,75 @@ fn isolation_forms_a_group_and_inline_boxes_do_not() {
         assert!(layers.is_empty(), "{body}: {layers:?}");
     }
 }
+
+#[test]
+fn the_clip_follows_the_transform_of_the_element() {
+    let clip = clip_of("transform:translateX(200px);clip-path:inset(10px)");
+    assert_rect(clip, (210.0, 10.0, 290.0, 40.0), "translated clip");
+}
+
+#[test]
+fn an_empty_box_clips_with_user_space_units_only() {
+    let svg = "<svg width=0 height=0 style=\"position:absolute\">\
+               <clipPath id=u><rect width=30 height=40 /></clipPath>\
+               <clipPath id=o clipPathUnits=objectBoundingBox><rect width=1 height=1 /></clipPath></svg>";
+    let user = clip_with(
+        "",
+        &format!("{svg}<div style=\"height:0;clip-path:url(#u)\"></div>"),
+    );
+    assert_rect(user, (0.0, 0.0, 30.0, 40.0), "user space");
+    let object = clip_with(
+        "",
+        &format!("{svg}<div style=\"height:0;clip-path:url(#o)\"></div>"),
+    );
+    assert!(object.is_zero_area(), "{object:?}");
+}
+
+#[test]
+fn an_inline_stacking_context_leaves_the_isolation_to_the_root() {
+    // The span paints with the lines of its paragraph, not as a group, so
+    // the root element group isolates the blending image in it.
+    let layers = layers(
+        "",
+        "<p><span style=\"position:relative;z-index:1\">\
+         <span style=\"display:inline-block;width:5px;height:5px;mix-blend-mode:difference\"></span></span></p>",
+    );
+    assert_eq!(layers.len(), 2, "{layers:?}");
+    assert!(layers[0].2.width() > 700.0, "{layers:?}");
+    assert_eq!(
+        layers[1].0,
+        BlendMode::new(Mix::Difference, peniko::Compose::SrcOver)
+    );
+}
+
+#[test]
+fn the_root_group_holds_the_canvas_background() {
+    let markup = "<!DOCTYPE html><body style=\"background:yellow\">\
+                  <div style=\"width:5px;height:5px;mix-blend-mode:multiply\"></div></body>";
+    let mut parsed =
+        raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
+    let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
+    raikiri_dom::layout_single_page(&mut parsed.dom, &cascade, PageBox::A4).unwrap();
+    let mut scene = Scene::new();
+    crate::paint_single_page(&mut scene, &parsed.dom, &cascade, PageBox::A4)
+        .expect("paint succeeds");
+    let yellow = peniko::Color::from_rgb8(255, 255, 0);
+    let first_layer = scene
+        .commands
+        .iter()
+        .position(|command| matches!(command, RenderCommand::PushLayer(_)))
+        .unwrap();
+    let canvas = scene
+        .commands
+        .iter()
+        .position(|command| {
+            matches!(command, RenderCommand::Fill(fill)
+                if matches!(fill.brush, anyrender::Paint::Solid(color) if color == yellow))
+        })
+        .unwrap();
+    assert!(first_layer < canvas, "{:?}", scene.commands);
+    assert!(matches!(
+        scene.commands.last(),
+        Some(RenderCommand::PopLayer)
+    ));
+}

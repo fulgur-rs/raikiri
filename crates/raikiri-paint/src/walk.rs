@@ -2244,27 +2244,9 @@ pub(crate) fn paint_document_impl(
         PaintFrame::Visit(VisitFrame::root(root_id, root_font_size)),
     ];
     let mut blend_isolators = raikiri_dom::paint_rules::blend_isolating_contexts(document, cascade);
-    // The root element group has a transparent backdrop (CSS Compositing and
-    // Blending 1 §3.3): what blends in it does not blend with the canvas
-    // background painted before it. Its group encloses the whole walk, as
-    // content that waits for the end of the root layer paints after the
-    // visit of the root element.
-    let isolate_root = blend_isolators.remove(&root_id);
-    if isolate_root {
-        transformed_scene.push_layer(
-            Mix::Normal,
-            1.0,
-            Affine::IDENTITY,
-            &Rect::new(
-                0.0,
-                0.0,
-                f64::from(page_box.width.max(0.0)),
-                f64::from(page_box.height.max(0.0)),
-            ),
-            None,
-            None,
-        );
-    }
+    // The root element group is opened around the canvas background as well
+    // (see `PageLayers`), not by the visit of the root element.
+    blend_isolators.remove(&root_id);
     let mut walk = PaintWalk {
         image_cache,
         document,
@@ -2283,6 +2265,7 @@ pub(crate) fn paint_document_impl(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
+        clip_outlines: std::collections::HashMap::new(),
         // The document, cascade, and counter snapshots are stable for this
         // pass, so each node's generated flow height is computed once and
         // reused.
@@ -2311,9 +2294,6 @@ pub(crate) fn paint_document_impl(
         trace_clips: Vec::new(),
     };
     walk.run();
-    if isolate_root {
-        walk.scene.pop_layer();
-    }
 }
 
 /// Whether paragraph `root` has visible text for which `admits` holds,

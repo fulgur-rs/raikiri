@@ -47,11 +47,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         };
         let alpha = opacity.unwrap_or(1.0);
         match &clip {
-            Some(path) => {
-                self.scene
-                    .scene
-                    .push_layer(blend, alpha, Affine::IDENTITY, path, None, None)
-            }
+            // The shape lies in the space of the element's box, inside the
+            // transforms of the element and its ancestors.
+            Some(path) => self
+                .scene
+                .push_layer(blend, alpha, Affine::IDENTITY, path, None, None),
             None => self
                 .scene
                 .scene
@@ -67,7 +67,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
-    fn clip_path_shape(&self, element: &ElementBox<'w>) -> Option<kurbo::BezPath> {
+    fn clip_path_shape(&mut self, element: &ElementBox<'w>) -> Option<kurbo::BezPath> {
         let layout = element.layout;
         let boxes = compositing::ReferenceBoxes {
             border_box: Rect::new(
@@ -87,12 +87,20 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .get(self.root_id)
             .map_or(element.cv.font_size, |root| root.font_size);
         let viewport = (self.page_box.width, self.page_box.height);
+        let (document, outlines) = (self.document, &mut self.clip_outlines);
         compositing::clip_path_shape(
             element.cv,
             &boxes,
             root_font_size,
             viewport,
-            |url, width, height| compositing::svg_clip_outline(self.document, url, width, height),
+            |url, width, height| {
+                // Fragments and pages of the same box ask for the same
+                // outline: find, serialize and parse the SVG once.
+                outlines
+                    .entry((url.to_owned(), width.to_bits(), height.to_bits()))
+                    .or_insert_with(|| compositing::svg_clip_outline(document, url, width, height))
+                    .clone()
+            },
         )
     }
 

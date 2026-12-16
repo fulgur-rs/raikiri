@@ -47,6 +47,7 @@ fn nothing_outlines_a_missing_or_unusable_reference() {
         ("", 100.0, 50.0),
         ("a\"b", 100.0, 50.0),
         ("a b", 100.0, 50.0),
+        ("a)b", 100.0, 50.0),
         ("plain", 0.0, 50.0),
         ("plain", 100.0, f32::NAN),
     ] {
@@ -57,4 +58,12 @@ fn nothing_outlines_a_missing_or_unusable_reference() {
 #[test]
 fn an_unparsable_document_is_an_error() {
     assert!(clip_path_outline("<svg", "plain", 10.0, 10.0).is_err());
+}
+
+#[test]
+fn an_empty_clip_path_in_a_sized_svg_outlines_nothing() {
+    // The viewport of the sized SVG is a group of its own that comes last
+    // once the parser drops the box the empty clip path clips.
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><clipPath id="e"/><circle r="5"/></svg>"#;
+    assert_eq!(clip_path_outline(svg, "e", 100.0, 100.0).unwrap(), None);
 }
