@@ -1482,22 +1482,19 @@ pub(crate) fn standalone_runs<'a>(
                     Some((x + gx, y + gy, glyph.id, glyph.advance, range))
                 })
                 .collect();
-            let Some(PlacedRun {
+            let PlacedRun {
                 origin,
                 vertical,
                 glyph_transform,
                 glyphs,
-            }) = place_glyphs(
+            } = place_glyphs(
                 &converter,
                 (false, run.glyph_transform()),
                 run.bidi_level() % 2 == 1,
                 (x, y),
                 converter.point(0.0, line.block_offset() + run.baseline()),
                 placed,
-            )
-            else {
-                continue; // cov:ignore: enumerated marker glyphs always have origins; empty glyph runs are a defensive engine edge
-            };
+            );
             let metrics = run.metrics();
             if let Some(starts) = starts.as_deref_mut() {
                 // The text of the lines holds an object replacement character
@@ -1640,7 +1637,7 @@ fn place_glyphs(
     line_origin: (f32, f32),
     (baseline_x, baseline_y): (f32, f32),
     mut placed: Vec<PlacedGlyph>,
-) -> Option<PlacedRun> {
+) -> PlacedRun {
     let (inline_x, inline_y) = if turned {
         converter.vector(0.0, 1.0)
     } else {
@@ -1650,23 +1647,27 @@ fn place_glyphs(
     // Glyphs are listed in the direction the pen moves: left to right, or
     // top to bottom. A right-to-left run lists its last logical glyph first,
     // and so does a vertical run whose text runs upwards, as in
-    // `sideways-lr`, or an annotation turned to run leftwards.
-    let ends = placed.first().zip(placed.last());
+    // `sideways-lr`. An annotation is turned only beside horizontal text,
+    // where its line runs down.
     let reverse = if vertical {
-        ends.is_some_and(|(first, last)| last.1 < first.1)
-    } else if turned {
-        ends.is_some_and(|(first, last)| last.0 < first.0)
+        placed
+            .first()
+            .zip(placed.last())
+            .is_some_and(|(first, last)| last.1 < first.1)
     } else {
         rtl
     };
     if reverse {
         placed.reverse();
     }
-    let first = placed.first()?;
+    // The pen starts at the first glyph's position along the inline axis.
+    let start = placed
+        .first()
+        .map_or((line_origin.0, line_origin.1), |first| (first.0, first.1));
     let origin = if vertical {
-        (line_origin.0 + baseline_x, first.1)
+        (line_origin.0 + baseline_x, start.1)
     } else {
-        (first.0, line_origin.1 + baseline_y)
+        (start.0, line_origin.1 + baseline_y)
     };
     let mut pen = origin;
     let glyphs = placed
@@ -1691,12 +1692,12 @@ fn place_glyphs(
     let (c, d) = converter.vector(axes.inline_y, axes.block_y);
     let transform = PaintTransform::new(a, b, c, d, 0.0, 0.0);
     let glyph_transform = (transform != PaintTransform::IDENTITY).then_some(transform);
-    Some(PlacedRun {
+    PlacedRun {
         origin,
         vertical,
         glyph_transform,
         glyphs,
-    })
+    }
 }
 
 /// Build the public run for one positioned run, with the line's origin on the
@@ -1780,7 +1781,7 @@ fn glyph_run<'a>(
         (dx, dy),
         baseline,
         placed,
-    )?;
+    );
     let metrics = run.metrics();
     Some(PositionedGlyphRun {
         line: line_id,
