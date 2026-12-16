@@ -1179,10 +1179,7 @@ fn indexed_line_candidates_match_the_fresh_page_ownership_predicate() {
                     .filter_map(|(index, line)| {
                         let offset = fresh.line_offset(index)?;
                         let top = root.y + offset.1 + line.block_offset();
-                        let (top, bottom) =
-                            page.flow_axis
-                                .line_extent(root, top, top + line.block_size());
-                        page.owns_line(&projection.pages, top, bottom)
+                        page.owns_line(root, top, top + line.block_size())
                             .then_some(index)
                     })
                     .collect();

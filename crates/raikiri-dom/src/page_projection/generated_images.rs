@@ -1,7 +1,6 @@
 //! Page ownership of the images of `::before` and `::after` content.
 
 use super::flow_pages::FlowPages;
-use super::line_ownership::LineOwnership;
 use super::records::{PageFragment, ProjectedTextRoot};
 use crate::{Document, GeneratedKind};
 use raikiri_style::{CascadeResult, PseudoElem};
@@ -117,7 +116,6 @@ pub(super) fn prepare(
         roots.push((root, shift, images));
     }
     let flow_pages = FlowPages::new(pages);
-    let mut line_ownership = LineOwnership::new(pages);
     let flow_axis = pages
         .first()
         .map_or_else(Default::default, |page| page.flow_axis);
@@ -135,7 +133,7 @@ pub(super) fn prepare(
         } else {
             // Without a finite line extent the range stays empty, and so
             // does the candidate list. A line's extent holds its center, and
-            // a line taller than its page reaches the pages along all of it.
+            // a line crossing a page edge reaches the pages along all of it.
             let (low, high) = prepared
                 .iter()
                 .map(|&(top, height, _, _)| {
@@ -170,13 +168,8 @@ pub(super) fn prepare(
             let y = page.content_box.y + root.y + paint_shift.1 + dy;
             for &(top, height, line, image) in *prepared {
                 work.charge(1)?;
-                if !root.is_repeat {
-                    let (top, bottom) =
-                        page.flow_axis
-                            .line_extent(&root, root.y + top, root.y + top + height);
-                    if !line_ownership.owns(page, top, bottom) {
-                        continue;
-                    }
+                if !root.is_repeat && !page.owns_line(&root, root.y + top, root.y + top + height) {
+                    continue;
                 }
                 // A pseudo-element moves by its own relative offset and with
                 // its relatively positioned inline ancestors, as its text does.

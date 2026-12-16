@@ -70,7 +70,7 @@ fn lines(body: &str, css: &str) -> Vec<(u32, i32, i32, String)> {
         let Some(page) = result.page(index) else {
             continue;
         };
-        for run in page.text_runs() {
+        for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
             lines.push((
                 index,
                 run.origin.0.round() as i32,

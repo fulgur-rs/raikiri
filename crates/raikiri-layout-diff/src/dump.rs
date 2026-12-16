@@ -234,6 +234,11 @@ fn text_run(out: &mut String, run: &PositionedGlyphRun<'_>) {
         run.transform,
         run.color,
     );
+    // A line crossing a page edge is listed on each page it reaches, with
+    // its text on one of them.
+    if !run.owns_text {
+        let _ = writeln!(out, "    owns_text=false");
+    }
     for glyph in &run.glyphs {
         let _ = writeln!(
             out,

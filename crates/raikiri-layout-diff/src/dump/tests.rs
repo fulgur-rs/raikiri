@@ -368,3 +368,16 @@ fn a_margin_box_without_text_has_no_runs_or_lines() {
     assert!(!text.contains("source=MarginBox"), "{text}");
     assert!(!text.contains("  shaped "), "{text}");
 }
+
+#[test]
+fn a_line_crossing_a_page_edge_marks_where_its_text_is_not() {
+    // The negative margin pulls the last line back over the forced break, so
+    // the first page lists it as well, without its text.
+    let text = text_of(
+        "<!doctype html><style>@page{size:100px 100px;margin:0}\
+         body{margin:0;font:20px/30px Ahem}</style>\
+         <div style='height:30px'>a</div>\
+         <div style='break-before:page;margin-top:-20px'>XX</div>",
+    );
+    assert_eq!(text.matches("owns_text=false").count(), 1, "{text}");
+}

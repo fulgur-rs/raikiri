@@ -405,7 +405,13 @@ fn glyph_tops(body: &str) -> (u32, Vec<(u32, char, i32)>) {
             .find(|fragment| page.dom().attr(fragment.node(), "id") == Some("c"))
             .and_then(|fragment| fragment.overflow_clip())
             .map(|clip| clip.rect);
-        for run in page.text_runs() {
+        // A line crossing a page edge is listed on both pages; keep the
+        // page where its glyphs start.
+        for run in page
+            .text_runs()
+            .into_iter()
+            .filter(|run| run.origin.1 - run.ascent > -0.5)
+        {
             let top = run.origin.1 - run.ascent;
             let Some(glyph) = run.text.trim().chars().next() else {
                 continue;
@@ -481,7 +487,8 @@ fn a_paragraph_moved_inside_a_clipping_parent_keeps_the_parent_clip() {
     // The second paragraph keeps too few lines on the first page for its
     // orphans and moves to the next one; the parent keeps its height, so its
     // clip hides the last line there. Chromium prints the three lines above
-    // the clip and the block after the parent on the third page.
+    // the clip, the top 5px of the fourth one at the end of the clip and the
+    // page, and the block after the parent on the third page.
     let (pages, tops) = glyph_tops(
         "<div id='c' style='width:20px;height:200px;overflow:hidden'><p style='margin:0'>X X</p><p style='margin:0'>X X X X</p></div><div style='height:30px'>Z</div>",
     );
@@ -494,6 +501,7 @@ fn a_paragraph_moved_inside_a_clipping_parent_keeps_the_parent_clip() {
             (1, 'X', 5),
             (1, 'X', 35),
             (1, 'X', 65),
+            (1, 'X', 95),
             (2, 'Z', 5)
         ]
     );
@@ -572,7 +580,8 @@ fn a_moved_clipping_box_keeps_the_clip_of_the_box_around_it() {
 fn lines_in_a_clip_margin_past_the_box_stay_in_place() {
     // The clip margin keeps the lines past the box visible, but they are
     // overflow of the box and do not move: in Chromium the fourth line stays
-    // across the page end and the block after the box takes the next page.
+    // across the page end, its top 5px at the end of the first page, and the
+    // block after the box takes the next page.
     let (pages, tops) = clipped_parent_glyph_tops(
         0,
         90,
@@ -585,7 +594,13 @@ fn lines_in_a_clip_margin_past_the_box_stay_in_place() {
             .filter(|&&(page, glyph, _)| page == 0 || glyph == 'Z')
             .copied()
             .collect::<Vec<_>>(),
-        [(0, 'X', 5), (0, 'X', 35), (0, 'X', 65), (1, 'Z', 5)]
+        [
+            (0, 'X', 5),
+            (0, 'X', 35),
+            (0, 'X', 65),
+            (0, 'X', 95),
+            (1, 'Z', 5)
+        ]
     );
 }
 
@@ -594,15 +609,17 @@ fn lines_past_the_clip_of_a_fixed_height_paragraph_add_no_page() {
     // The fourth line runs over the clip edge at the bottom of a box that ends
     // on the first page, so it is no break point and the lines past it stay
     // hidden: only the block after the box moves to the next page, as in
-    // Chromium.
+    // Chromium. A box ending with the page shows the top 5px of the fourth
+    // line there.
     for height in [90, 100] {
+        let mut tops = vec![(0, 'X', 5), (0, 'X', 35), (0, 'X', 65), (1, 'Z', 5)];
+        if height == 100 {
+            tops.insert(3, (0, 'X', 95));
+        }
         for style in ["", "orphans:2;widows:2", "orphans:1;widows:1"] {
             assert_eq!(
                 clipped_paragraph_glyph_tops(0, height, 6, style),
-                (
-                    2,
-                    vec![(0, 'X', 5), (0, 'X', 35), (0, 'X', 65), (1, 'Z', 5)]
-                ),
+                (2, tops.clone()),
                 "{height} {style}"
             );
         }

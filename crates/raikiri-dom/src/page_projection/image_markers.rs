@@ -1,7 +1,6 @@
 //! Prepared marker placements shared by page paint events and raster consumers.
 
 use super::flow_pages::FlowPages;
-use super::line_ownership::LineOwnership;
 use super::records::{PageFragment, ProjectedTextRoot};
 use crate::generated_content::{computed_for_id, generated_origin};
 use crate::{Document, PositionedMarker};
@@ -200,7 +199,6 @@ pub(super) fn prepare(
             },
         );
     }
-    let mut line_ownership = LineOwnership::new(pages);
     let flow_axis = pages
         .first()
         .map_or_else(Default::default, |page| page.flow_axis);
@@ -231,8 +229,8 @@ pub(super) fn prepare(
                     )
                 }
                 MarkerRoot::Inline(inline_markers) => {
-                    // A line's extent holds its center, and a line taller
-                    // than its page reaches the pages along all of it.
+                    // A line's extent holds its center, and a line crossing
+                    // a page edge reaches the pages along all of it.
                     // Without a finite extent the range stays empty, and so
                     // does the candidate list.
                     let (low, high) = inline_markers
@@ -308,15 +306,10 @@ pub(super) fn prepare(
                 MarkerRoot::Inline(inline_markers) => {
                     for &(top, height, marker) in inline_markers {
                         work.charge(1)?;
-                        if !root.is_repeat {
-                            let (top, bottom) = page.flow_axis.line_extent(
-                                &root,
-                                root.y + top,
-                                root.y + top + height,
-                            );
-                            if !line_ownership.owns(page, top, bottom) {
-                                continue;
-                            }
+                        if !root.is_repeat
+                            && !page.owns_line(&root, root.y + top, root.y + top + height)
+                        {
+                            continue;
                         }
                         markers.insert(
                             NodeId::new(marker.owner as u64),

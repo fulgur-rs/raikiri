@@ -56,7 +56,7 @@ fn glyph_places(html: &str, letters: &str) -> Vec<(char, usize, f32)> {
                 .find_map(|(index, page)| {
                     page.text_runs()
                         .iter()
-                        .find(|run| run.text.trim() == letter.to_string())
+                        .find(|run| run.owns_text && run.text.trim() == letter.to_string())
                         .map(|run| (letter, index + 1, run.origin.1 - run.ascent))
                 })
                 .unwrap_or_else(|| panic!("no run for {letter} in {html}"))

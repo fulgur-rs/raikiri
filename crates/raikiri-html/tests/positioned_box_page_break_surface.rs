@@ -52,7 +52,7 @@ fn lines_of(body: &str, wanted: impl Fn(&str) -> bool) -> Vec<(u32, f32)> {
     let mut lines = with_pages(body, |index, page| {
         page.text_runs()
             .into_iter()
-            .filter(|run| wanted(run.text.trim_end()))
+            .filter(|run| run.owns_text && wanted(run.text.trim_end()))
             .map(|run| (index, run.origin.1 - ASCENT))
             .collect()
     });
