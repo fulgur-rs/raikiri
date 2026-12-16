@@ -15,6 +15,7 @@ use raikiri_style::property::{
     BreakInside, ContentComponent, DisplayValue, FloatValue, OverflowValue, PositionValue,
 };
 use raikiri_style::{CascadeResult, ComputedLengthPercentageOrAuto};
+use raikiri_style::{PseudoElem, StyleNodeId};
 use raikiri_traits::NodeKind;
 
 /// Whether the document as a whole lets a layout leave content out: the
@@ -251,26 +252,30 @@ fn is_shown_element(dom: &Document, cascade: &CascadeResult, id: usize) -> bool 
 }
 
 /// Whether the subtrees of `roots` hold an absolutely positioned or fixed
-/// box, or, with `floats`, a float: boxes that can reach pages away from the
-/// content around them.
+/// box, or, with `floats`, a float, or a box with a negative block margin:
+/// boxes that can reach pages away from the content around them, or pull
+/// the content after them back over it.
 pub(crate) fn holds_out_of_flow_boxes(
     dom: &Document,
     cascade: &CascadeResult,
     roots: &[usize],
     floats: bool,
 ) -> bool {
+    let out_of_flow = |computed: &ComputedValues| {
+        matches!(
+            computed.position,
+            PositionValue::Absolute | PositionValue::Fixed
+        ) || (floats && computed.float != FloatValue::None)
+            || !is_non_negative(&computed.margin.top)
+            || !is_non_negative(&computed.margin.bottom)
+    };
     let mut stack = roots.to_vec();
     while let Some(id) = stack.pop() {
         let computed = cascade.computed.get(id);
         if computed.is_some_and(|computed| computed.display == DisplayValue::None) {
             continue;
         }
-        if computed.is_some_and(|computed| {
-            matches!(
-                computed.position,
-                PositionValue::Absolute | PositionValue::Fixed
-            ) || (floats && computed.float != FloatValue::None)
-        }) {
+        if computed.is_some_and(out_of_flow) || generated_boxes(cascade, id).any(out_of_flow) {
             return true;
         }
         if let Some(node) = dom.get_node(id) {
@@ -278,6 +283,24 @@ pub(crate) fn holds_out_of_flow_boxes(
         }
     }
     false
+}
+
+/// Whether a margin is known not to be negative.
+fn is_non_negative(margin: &ComputedLengthPercentageOrAuto) -> bool {
+    match margin {
+        ComputedLengthPercentageOrAuto::Px(value)
+        | ComputedLengthPercentageOrAuto::Percent(value) => *value >= 0.0,
+        ComputedLengthPercentageOrAuto::Auto => true,
+        _ => false,
+    }
+}
+
+/// The computed values of the `::before` and `::after` of element `id`.
+fn generated_boxes(cascade: &CascadeResult, id: usize) -> impl Iterator<Item = &ComputedValues> {
+    [PseudoElem::Before, PseudoElem::After]
+        .into_iter()
+        .filter_map(move |pseudo| cascade.pseudo.get(&(StyleNodeId::new(id as u64), pseudo)))
+        .map(|computed| &**computed)
 }
 
 /// Whether the root element or the body paints its own box: a border, an
@@ -317,12 +340,13 @@ pub(crate) fn paints_images_over_its_box(computed: &ComputedValues) -> bool {
 /// of a layout, which a layout that leaves the content before its start out
 /// begins elsewhere.
 pub(crate) fn has_absolute_boxes(dom: &Document, cascade: &CascadeResult) -> bool {
+    let absolute = |computed: &ComputedValues| {
+        computed.position == PositionValue::Absolute && computed.display != DisplayValue::None
+    };
     (0..dom.node_count()).any(|id| {
         dom.get_node(id)
             .is_some_and(|node| node.kind() == NodeKind::Element && node.is_in_document())
-            && cascade.computed.get(id).is_some_and(|computed| {
-                computed.position == PositionValue::Absolute
-                    && computed.display != DisplayValue::None
-            })
+            && (cascade.computed.get(id).is_some_and(absolute)
+                || generated_boxes(cascade, id).any(absolute))
     })
 }

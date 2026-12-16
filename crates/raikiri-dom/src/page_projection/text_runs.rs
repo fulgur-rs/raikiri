@@ -1857,6 +1857,22 @@ pub(super) fn text_source(document: &Document, node: usize) -> usize {
 }
 
 impl Document {
+    /// The paragraphs with lines on one page, by the node that holds their
+    /// lines (a generated id for generated content), in no particular
+    /// order. Cheaper than [`Document::page_text_runs`] when only the
+    /// owners matter.
+    #[doc(hidden)]
+    pub fn page_text_roots(&self, page_index: u32) -> impl Iterator<Item = usize> + '_ {
+        let projection = &self.page_projection;
+        projection
+            .text_index
+            .positions(page_index)
+            .iter()
+            .filter_map(|&position| projection.text_roots_by_page.get(position))
+            .flatten()
+            .map(|&index| projection.text_roots[index].node)
+    }
+
     /// Positioned glyph runs of the paragraphs on one page, in document
     /// order. `cascade` is the one the document was laid out with.
     #[doc(hidden)]

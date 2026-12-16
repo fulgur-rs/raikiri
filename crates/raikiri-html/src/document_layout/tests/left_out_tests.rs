@@ -346,3 +346,42 @@ fn generated_text_of_a_box_crossing_the_start_keeps_the_content_before_it() {
          {blocks}"
     ));
 }
+
+#[test]
+fn content_that_paints_away_from_its_place_keeps_the_pages_it_reaches() {
+    let blocks = |count: usize| -> String {
+        (0..count)
+            .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+            .collect()
+    };
+    let before = blocks(30);
+    let after = blocks(60);
+    for (blocks, moved) in [
+        // A box overflowing its parent's fixed height.
+        (
+            &before,
+            "<div style='height:10px'><div style='height:300px;background:red'></div></div>",
+        ),
+        // Boxes offset down from or up to their place.
+        (&before, "<div style='position:relative;top:250px'>A</div>"),
+        (&before, "<div style='transform:translateY(250px)'>A</div>"),
+        (&after, "<div style='position:relative;top:-1500px'>A</div>"),
+        // Negative margins pulling the content after them back.
+        (
+            &after,
+            "<div style='height:10px'><div style='margin-top:-1500px'>A</div></div>",
+        ),
+        (
+            &after,
+            "<div style='margin-bottom:calc(10px - 1500px)'>A</div>",
+        ),
+        // A float generated for an earlier paragraph.
+        (
+            &before,
+            "<p class=f>x</p><style>.f::before { content: ''; float: left; width: 20px;\
+             height: 300px; background: red }</style>",
+        ),
+    ] {
+        same_pages(&format!("{ALTERNATING}{blocks}{moved}{blocks}"));
+    }
+}

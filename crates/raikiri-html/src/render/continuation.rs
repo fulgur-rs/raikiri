@@ -12,13 +12,15 @@
 //! follow the x axis and lines run down the page, so the page area's height
 //! takes the place of its width throughout.
 
+use std::ops::Range;
+
 use raikiri_dom::{
     CrossingBox, Document, PageLayoutControl, PageSlice, PageStart, PageStartToken,
     layout_pages_with_options,
 };
 use raikiri_style::CascadeResult;
 use raikiri_style::property::PageValue;
-use raikiri_traits::{ImagePixelSource, LayoutError, ReplacedResolver};
+use raikiri_traits::{ImagePixelSource, LayoutError, NodeId, ReplacedResolver};
 
 use raikiri_dom::ResolvedPageGeometry;
 use raikiri_dom::generated_content::generated_origin;
@@ -556,10 +558,15 @@ fn relayout_with_windows(
         .copied()
         .filter(|crossing| roots.contains(&(crossing.node.0 as usize)))
         .collect();
-    // Generated boxes of the content before the start can still reach the
-    // page of the start, past where the page start names it. Boxes crossing
-    // the start are continued, so their fragments there do not count.
-    let before = if left_out.reaches_the_page(&before, segment, resume.page, &all_crossing) {
+    // Content before the start can still paint from the page of the start
+    // on: the tail of a box overflowing its parent, a box offset down, or
+    // generated text past where the page start names it.
+    let before = if left_out.reaches(
+        &before,
+        segment.document,
+        resume.page..slices.len(),
+        &all_crossing,
+    ) {
         Vec::new()
     } else {
         before
@@ -721,48 +728,35 @@ impl<'d> LeftOut<'d> {
     }
 
     /// Whether content of the subtrees of `roots`, or boxes generated for
-    /// it, begins on page `page` of the segment: boxes in `crossing` continue
-    /// there from earlier pages.
-    fn reaches_the_page(
+    /// it, is on pages `pages` of `layout`. A box of `roots` crossing onto
+    /// the first of them with none of its lines there continues its
+    /// fragment instead.
+    fn reaches(
         &self,
         roots: &[usize],
-        segment: &Segment<'_>,
-        page: usize,
+        layout: &Document,
+        pages: Range<usize>,
         crossing: &[CrossingBox],
     ) -> bool {
         if roots.is_empty() {
             return false;
         }
         let inside = left_out::inside_subtrees(self.pristine, roots);
-        let is_inside = |node: raikiri_traits::NodeId| {
-            let id = node.0 as usize;
+        let is_inside = |id: usize| {
             let owner = generated_origin(id).map_or(id, |(element, _)| element);
             inside.get(owner).copied().unwrap_or(false)
         };
-        let boxes = segment
-            .document
-            .page_fragments(page as u32)
-            .any(|fragment| {
-                !crossing
-                    .iter()
-                    .any(|crossing| crossing.node == fragment.node())
-                    && is_inside(fragment.node())
-            });
-        // Lines of a box crossing the start, such as its generated text,
-        // have no fragments of their own.
-        boxes
-            || segment
-                .document
-                .page_text_runs(segment.cascade, page as u32)
-                .iter()
-                .any(|run| {
-                    matches!(
-                        run.source,
-                        crate::RunSource::Text(node)
-                        | crate::RunSource::Generated(node, _)
-                        | crate::RunSource::Ellipsis(node) if is_inside(node)
-                    )
-                })
+        let first = pages.start;
+        let continued = |page: usize, node: NodeId| {
+            page == first
+                && roots.contains(&(node.0 as usize))
+                && crossing.iter().any(|crossing| crossing.node == node)
+        };
+        pages.into_iter().any(|page| {
+            layout.page_fragments(page as u32).any(|fragment| {
+                is_inside(fragment.node().0 as usize) && !continued(page, fragment.node())
+            }) || layout.page_text_roots(page as u32).any(is_inside)
+        })
     }
 
     /// Where a window of `pages_ahead` pages of the first layout from the
@@ -775,13 +769,17 @@ impl<'d> LeftOut<'d> {
         }
         let first_page = *self.node_pages().get(token)?;
         let end = first_page.checked_add(pages_ahead)?;
-        let (_, start) = self.first.first_page_start(
+        let (cut_page, start) = self.first.first_page_start(
             self.cascade,
             (end..self.first_pages).take(WINDOW_END_CANDIDATES),
         )?;
         let cut = start.token.node();
         let after = left_out::skipped_after(self.pristine, self.first, self.cascade, cut)?;
-        (!after.is_empty()).then_some((cut, after))
+        // Content after the cut that paints in the window, such as a box
+        // offset up or pulled up by a negative margin, must stay.
+        let window = first_page as usize..cut_page as usize;
+        (!after.is_empty() && !self.reaches(&after, self.first, window, &[]))
+            .then_some((cut, after))
     }
 
     /// The first page of the first layout that each node has a fragment on,
