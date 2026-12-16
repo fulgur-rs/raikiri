@@ -4029,6 +4029,27 @@ fn a_wrapping_inline_casts_its_inset_shadow_inside_each_piece() {
             [px(0), px(0), px(10), px(44)]
         ]
     );
+    let filled = |line: usize, x: f64, y: f64| {
+        scene
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                RenderCommand::Fill(fill) if fill.brush == solid(0, 255, 0) => Some(fill),
+                _ => None,
+            })
+            .nth(line)
+            .map(|fill| kurbo::Shape::winding(&fill.shape, kurbo::Point::new(x, y)) != 0)
+    };
+    assert_eq!(
+        filled(0, 15.0, 2.0),
+        Some(true),
+        "line 1 has a band at its top"
+    );
+    assert_eq!(
+        filled(1, 5.0, 2.0),
+        Some(false),
+        "line 2 has none at the cut"
+    );
 }
 
 #[test]

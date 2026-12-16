@@ -347,6 +347,34 @@ fn inset_box_shadow_paints_inside_the_padding_box() {
 }
 
 #[test]
+fn inset_box_shadow_takes_the_current_color_and_skips_transparent_ones() {
+    let rgba = render_box(
+        "display:block;margin:10px;width:100px;height:60px;background:#fff;\
+         color:rgb(0,0,255);box-shadow:inset 0 0 0 4px transparent, \
+         inset 4px 0 0 currentcolor",
+        200,
+        100,
+    );
+    assert_eq!(rgb_at(&rgba, 200, 11, 40), [0, 0, 255], "the band");
+    assert_eq!(
+        rgb_at(&rgba, 200, 60, 11),
+        [255, 255, 255],
+        "no transparent band"
+    );
+}
+
+#[test]
+fn inset_box_shadow_of_a_box_its_border_fills_is_not_painted() {
+    let rgba = render_box(
+        "display:block;margin:10px;width:0;height:0;border:10px solid rgb(0,0,255);\
+         box-shadow:inset 0 0 0 4px red",
+        100,
+        60,
+    );
+    assert_eq!(rgb_at(&rgba, 100, 20, 20), [0, 0, 255]);
+}
+
+#[test]
 fn inset_box_shadows_stack_with_the_first_on_top() {
     let rgba = render_box(
         "display:block;margin:30px;width:80px;height:50px;background:#fff;\

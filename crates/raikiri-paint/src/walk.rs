@@ -3757,8 +3757,8 @@ pub(crate) fn paint_element_box_shadows(
 /// edge, above the background and below the border (CSS Backgrounds 3
 /// §7.1). It covers the padding box outside a hole: the padding box moved by
 /// the offset and shrunk by the spread, whose corners shrink by the spread
-/// too. The blur softens the edge of the hole; the hole takes the largest of
-/// its corner radii, as an outer shadow does. The first shadow is on top.
+/// too. The blur softens the edge of the hole, which then takes the smallest
+/// of its corner radii. The first shadow is on top.
 /// `cut` names the sides (left, top, right, bottom) at which the box is cut
 /// from the rest of an inline box broken across lines.
 #[allow(clippy::too_many_arguments)]
@@ -3815,10 +3815,10 @@ pub(crate) fn paint_element_inset_box_shadows(
         .filter(|shadow| shadow.inset)
         .filter(finite)
     {
-        let color = match shadow.color {
-            TextShadowColor::CurrentColor => current_color,
-            TextShadowColor::Resolved(color) => color,
-            _ => current_color, // cov:ignore: defensive fallback for future TextShadowColor variants
+        let color = if let TextShadowColor::Resolved(color) = shadow.color {
+            color
+        } else {
+            current_color
         };
         if color.a == 0 {
             continue;
@@ -3866,7 +3866,13 @@ pub(crate) fn paint_element_inset_box_shadows(
                 None,
                 None,
             );
-            let radius = hole_radii.into_iter().flatten().fold(0.0, f64::max);
+            // The blurred hole has one radius for its four corners: the
+            // smallest, so that no rounded corner of the hole reaches into a
+            // square one of the padding box, such as at a cut.
+            let radius = hole_radii
+                .into_iter()
+                .flatten()
+                .fold(f64::INFINITY, f64::min);
             scene.draw_box_shadow(
                 Affine::IDENTITY,
                 hole,

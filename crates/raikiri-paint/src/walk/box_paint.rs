@@ -651,7 +651,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         paint_element_inset_box_shadows(
             &mut *self.scene,
             own_paint_width,
-            own.background_height,
+            own_paint_height,
             own_paint_x,
             own_paint_y,
             &paint_border_radius,
