@@ -49,7 +49,13 @@ fn glyph_tops(body: &str) -> Vec<(u32, char, i32)> {
     let mut tops = Vec::new();
     for index in 0..result.page_count() {
         let page = result.page(index).unwrap();
-        for run in page.text_runs() {
+        // A line crossing a page edge is listed on both pages; keep the
+        // page where its glyphs start.
+        for run in page
+            .text_runs()
+            .into_iter()
+            .filter(|run| run.origin.1 - run.ascent > -0.5)
+        {
             for word in run.text.split_whitespace() {
                 let glyph = word.chars().next().unwrap();
                 tops.push((index, glyph, (run.origin.1 - run.ascent).round() as i32));

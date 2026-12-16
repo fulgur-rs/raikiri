@@ -1239,3 +1239,33 @@ fn a_text_line_of_the_marker_on_the_next_page_starts_below_the_marker() {
         assert_eq!(marker.y, 0.0, "{prefix} {line_height}");
     }
 }
+
+#[test]
+fn a_line_ending_at_the_page_edge_keeps_its_image_on_its_page() {
+    // The marker's line fills the first page to its end; the next page,
+    // which starts there, does not show the image.
+    let (doc, _, owner) = fixture_with(70, 20, |doc, owner| {
+        doc.append_element(Some(owner), "div", Some("display:block;height:50px"));
+    });
+    assert_eq!(doc.page_projection.pages.len(), 2);
+    let id = NodeId::new(owner as u64);
+    assert!(doc.page_marker_image(0, id).is_some());
+    assert!(doc.page_marker_image(1, id).is_none());
+}
+
+#[test]
+fn an_inside_image_on_a_line_ending_at_the_page_edge_stays_on_its_page() {
+    let (doc, _, owner) = fixture_with(0, 20, |doc, owner| {
+        doc.set_element_attribute(
+            owner,
+            "style",
+            "display:list-item;padding-top:70px;list-style:inside url(https://images.test/marker.png)",
+        )
+        .unwrap();
+        doc.append_element(Some(owner), "div", Some("display:block;height:50px"));
+    });
+    assert_eq!(doc.page_projection.pages.len(), 2);
+    let id = NodeId::new(owner as u64);
+    assert!(doc.page_marker_image(0, id).is_some());
+    assert!(doc.page_marker_image(1, id).is_none());
+}

@@ -207,6 +207,7 @@ mod spanner_page_end_surface;
 mod split_table_row_boxes_surface;
 mod split_table_row_cell_alignment_surface;
 mod sticky_position_surface;
+mod straddling_line_pages_surface;
 mod svg_data_budget_tests;
 mod svg_images;
 mod svg_namespace;

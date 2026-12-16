@@ -38,7 +38,7 @@ fn glyphs(body: &str) -> Vec<(u32, char, i32, i32)> {
     let mut glyphs = Vec::new();
     for index in 0..result.page_count() {
         let page = result.page(index).unwrap();
-        for run in page.text_runs() {
+        for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
             // Every Ahem glyph is 20px wide.
             for (offset, glyph) in run.text.chars().enumerate() {
                 if !glyph.is_whitespace() {

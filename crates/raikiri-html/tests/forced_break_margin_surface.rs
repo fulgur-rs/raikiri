@@ -44,7 +44,7 @@ fn words(body: &str) -> String {
     let mut words = Vec::new();
     for index in 0..result.page_count() {
         let page = result.page(index).expect("a page");
-        for run in page.text_runs() {
+        for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
             let mut x = run.origin.0;
             let y = (run.origin.1 - ASCENT).round();
             for word in run.text.split(' ') {

@@ -2039,7 +2039,8 @@ pub(crate) enum PageLines {
     /// A page that follows the y axis owns the lines that reach across its
     /// slice of the shared flow space, from `start` to `end`, where layout
     /// placed them: layout moves a line that does not fit to the next page
-    /// whole, so only a line taller than a page reaches across several.
+    /// whole, so only a line taller than a page, or one a negative margin
+    /// pulls back over a page break, reaches across several.
     /// Translations that paint adds move a line, not the page it belongs
     /// to.
     AlongY {

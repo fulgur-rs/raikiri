@@ -46,7 +46,7 @@ fn lines(body: &str) -> Vec<(u32, f32, f32)> {
         let Some(page) = result.page(index) else {
             continue;
         };
-        for run in page.text_runs() {
+        for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
             if run.text.trim_end() != "a" {
                 lines.push((index, run.origin.0, run.origin.1 - ASCENT));
             }
