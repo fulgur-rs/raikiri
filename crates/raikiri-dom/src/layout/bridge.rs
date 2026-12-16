@@ -612,24 +612,35 @@ fn apply_computed_to_style_in_session_inner(
         let vertical_sized = vertical_logical_sized(cascade, idx);
         let values = layout_values(doc, cascade, idx, vertical_sized.as_ref());
         let cv = &*values;
+        let authored = size_containment(doc, idx, cv);
+        let authored_intrinsic = Size {
+            width: cv.contain_intrinsic_width.length.map(|length| length.px()),
+            height: cv.contain_intrinsic_height.length.map(|length| length.px()),
+        };
         // A textarea lays its text out inside the size its attributes give
         // it, which its text does not change: it is sized as a box with no
-        // content whose natural size stands in for that of its content.
+        // content whose natural size stands in for that of its content. On
+        // an axis the author contains with a `contain-intrinsic-size` of
+        // their own, that size wins; containment alone keeps the natural
+        // size (Chromium).
         let (containment, contain_intrinsic) = match textarea_natural_size(doc, idx) {
             Some(natural) => (
                 Size {
                     width: true,
                     height: true,
                 },
-                natural.map(Some),
-            ),
-            None => (
-                size_containment(doc, idx, cv),
                 Size {
-                    width: cv.contain_intrinsic_width.length.map(|length| length.px()),
-                    height: cv.contain_intrinsic_height.length.map(|length| length.px()),
+                    width: authored_intrinsic
+                        .width
+                        .filter(|_| authored.width)
+                        .or(Some(natural.width)),
+                    height: authored_intrinsic
+                        .height
+                        .filter(|_| authored.height)
+                        .or(Some(natural.height)),
                 },
             ),
+            None => (authored, authored_intrinsic),
         };
         doc.nodes[idx].size_containment = containment;
         doc.nodes[idx].contain_intrinsic = contain_intrinsic;

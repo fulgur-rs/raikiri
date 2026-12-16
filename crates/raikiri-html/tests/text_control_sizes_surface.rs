@@ -152,6 +152,28 @@ fn textareas_are_cols_characters_and_a_scrollbar_wide_and_rows_lines_high() {
 }
 
 #[test]
+fn an_authored_contained_size_replaces_the_textarea_size() {
+    // Size containment of its own keeps the natural size; a
+    // `contain-intrinsic-size` of the author's takes its place.
+    assert_eq!(
+        boxes(
+            "<div id=r><textarea id=a style='display:block;contain:size;contain-intrinsic-size:40px 30px'></textarea></div>"
+        ),
+        "r:0,0,800,36 a:0,0,46,36"
+    );
+    assert_eq!(
+        boxes("<div id=r><textarea id=a style='display:block;contain:size'></textarea></div>"),
+        "r:0,0,800,26 a:0,0,221,26"
+    );
+    assert_eq!(
+        boxes(
+            "<div id=r><textarea id=a style='display:block;contain:inline-size;contain-intrinsic-size:40px 30px'></textarea></div>"
+        ),
+        "r:0,0,800,26 a:0,0,46,26"
+    );
+}
+
+#[test]
 fn block_level_floated_and_cell_controls_keep_their_natural_width() {
     assert_eq!(
         boxes(
