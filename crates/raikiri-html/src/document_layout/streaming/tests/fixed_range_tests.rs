@@ -117,6 +117,37 @@ impl PageSink for &mut CheckedRanges<'_> {
         self.accepted_ranges += 1;
         Ok(Some(pages))
     }
+    fn wants_direct_table(&self) -> bool {
+        matches!(
+            self.variable,
+            Exceptions::Direct
+                | Exceptions::Decline
+                | Exceptions::DirectPartial
+                | Exceptions::DirectCancel
+                | Exceptions::DirectError
+                | Exceptions::Variable
+        )
+    }
+    fn stage_direct_table(
+        &mut self,
+        sample: &DocumentLayout,
+        rows: &mut TableTextRows<'_>,
+        limit: u32,
+    ) -> std::io::Result<Option<u32>> {
+        assert!(self.variable != Exceptions::Variable);
+        let mut record = Record::default();
+        assert!(!PageSink::wants_direct_table(&&mut record));
+        assert_eq!((&mut record).stage_direct_table(sample, rows, limit)?, None);
+        if matches!(self.variable, Exceptions::Decline | Exceptions::DirectError) {
+            self.staged = 1;
+            let _ = rows.read_batch()?;
+            if self.variable == Exceptions::DirectError {
+                return Err(std::io::Error::other("table staging failed"));
+            }
+            return Ok(None);
+        }
+        self.stage_variable_table(sample, rows, limit)
+    }
     fn stage_variable_table(
         &mut self,
         sample: &DocumentLayout,
@@ -133,7 +164,10 @@ impl PageSink for &mut CheckedRanges<'_> {
             None
         );
         self.staged = 1;
-        if self.variable == Exceptions::Partial {
+        if matches!(
+            self.variable,
+            Exceptions::Partial | Exceptions::DirectPartial
+        ) {
             let _ = rows.read_batch()?;
             return Ok(Some(self.batch.page_count()));
         }
@@ -146,9 +180,12 @@ impl PageSink for &mut CheckedRanges<'_> {
                 read += 1;
             }
         }
-        if self.variable == Exceptions::Cancel {
+        if matches!(self.variable, Exceptions::Cancel | Exceptions::DirectCancel) {
             self.controller.abort();
             return Ok(Some(self.batch.page_count()));
+        }
+        if self.variable == Exceptions::VariableError {
+            return Err(std::io::Error::other("table staging failed"));
         }
         if self.variable == Exceptions::InvalidCount {
             return Ok(Some(0));
@@ -210,6 +247,12 @@ enum Exceptions {
     Alternating,
     Variable,
     Partial,
+    Direct,
+    Decline,
+    DirectPartial,
+    DirectCancel,
+    DirectError,
+    VariableError,
     InvalidCount,
     Cancel,
 }
@@ -229,6 +272,7 @@ fn exercise_with_wrapping(
                 Exceptions::Variable
                     | Exceptions::Partial
                     | Exceptions::InvalidCount
+                    | Exceptions::VariableError
                     | Exceptions::Cancel
             ) && i % 31 < 15
                 || exceptions == Exceptions::Alternating && i % 2 == 1
@@ -313,8 +357,19 @@ fn exercise_with_wrapping(
     for chunk in html.as_bytes().chunks(8192) {
         stream.feed(chunk).unwrap();
     }
-    let result = stream.finish().unwrap();
-    if exceptions == Exceptions::Cancel {
+    let result = stream.finish();
+    if matches!(
+        exceptions,
+        Exceptions::DirectError | Exceptions::VariableError
+    ) {
+        assert!(
+            matches!(result, Err(RenderError::Io(e)) if e.to_string() == "table staging failed")
+        );
+        assert_eq!(sink.staged + sink.delivered, 0);
+        return (sink.sample_rows, sink.accepted_ranges, sink.discarded);
+    }
+    let result = result.unwrap();
+    if matches!(exceptions, Exceptions::Cancel | Exceptions::DirectCancel) {
         assert!(matches!(result, StreamStatus::Aborted));
         assert_eq!(sink.staged + sink.delivered, 0);
         return (sink.sample_rows, sink.accepted_ranges, sink.discarded);
@@ -449,6 +504,24 @@ fn variable_pages_require_complete_consumption_and_a_valid_count() {
 fn abort_after_variable_staging_discards_output() {
     assert_eq!(
         exercise_with_wrapping(300, Exceptions::Cancel, None, true, "aaa bbb", true),
+        (vec![144], 0, 1)
+    );
+}
+
+#[test]
+fn direct_pagination_commits_or_restarts_at_the_first_row() {
+    let run = |mode| exercise_with_wrapping(300, mode, None, true, "aaa bbb", true);
+    assert_eq!(run(Exceptions::Direct), (vec![144], 1, 0));
+    assert_eq!(run(Exceptions::Decline), (vec![144], 1, 1));
+    assert_eq!(run(Exceptions::DirectPartial), (vec![144, 144], 1, 1));
+    assert_eq!(run(Exceptions::DirectCancel), (vec![144], 0, 1));
+    assert_eq!(run(Exceptions::DirectError), (vec![], 0, 1));
+}
+
+#[test]
+fn variable_staging_error_after_the_last_row_discards_output() {
+    assert_eq!(
+        exercise_with_wrapping(300, Exceptions::VariableError, None, true, "aaa bbb", true),
         (vec![144], 0, 1)
     );
 }
