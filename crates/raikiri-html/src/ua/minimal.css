@@ -626,6 +626,10 @@ tr { display: table-row; }
 td, th { display: table-cell; padding: 1px; }
 thead, tbody, tfoot, table > tr { vertical-align: middle; }
 tr, td, th { vertical-align: inherit; }
+/* HTML LS §15.3.8: row groups and rows pass the table's border colour down,
+ * so the cell borders that the `border` and `rules` attributes draw take
+ * the table's colour. */
+thead, tbody, tfoot, tr { border-color: inherit; }
 /* HTML LS §15.3.8 gives tables a 2px separated-borders spacing:
  *
  *   table {
@@ -643,7 +647,8 @@ tr, td, th { vertical-align: inherit; }
  * `box-sizing` and `text-indent` are not taken here. */
 table { border-spacing: 2px; border-collapse: separate; }
 /* HTML LS §15.3.8 maps the `rules` attribute of a table to collapsed
- * borders. A table with `rules` hides its own border, and `rules=groups`
+ * borders. A table with `rules` hides its own border unless its `border`
+ * or `frame` attribute draws one, and `rules=groups`
  * puts a 1px solid border on both block-axis edges of each row group and
  * both inline-axis edges of each column group:
  *
@@ -661,8 +666,9 @@ table { border-spacing: 2px; border-collapse: separate; }
  *
  * The hidden table border wins the collapsed-border conflict at the table's
  * outer edges, so only the borders between groups show. The `rows`, `cols`
- * and `all` cell borders and the `frame` and `border` attributes are not
- * mapped here. */
+ * and `all` cell borders and the `frame` and `border` attributes are
+ * presentational hints of the cascade, which also keep a border that
+ * `border` or `frame` draws on a table with `rules`. */
 table[rules=none i], table[rules=groups i], table[rules=rows i],
 table[rules=cols i], table[rules=all i] {
   border-style: hidden;

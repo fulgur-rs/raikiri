@@ -9,6 +9,11 @@ impl StyleElement for MinimalElement {
 }
 
 #[test]
+fn attribute_order_defaults_to_unknown() {
+    assert_eq!(MinimalElement.attr_before("frame", "border"), None);
+}
+
+#[test]
 fn animation_style_defaults_to_absent() {
     assert_eq!(MinimalElement.animation_style_source(), None);
 }

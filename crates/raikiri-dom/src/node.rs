@@ -238,6 +238,14 @@ impl ElementData {
             .map(|attribute| attribute.value.as_str())
     }
 
+    /// The position of the no-namespace attribute `local` in the attribute
+    /// list.
+    pub(crate) fn attribute_position(&self, local: &str) -> Option<usize> {
+        self.attributes
+            .iter()
+            .position(|attribute| attribute.namespace.is_none() && attribute.local == local)
+    }
+
     /// Namespace-qualified attribute value; see [`Node::attribute_ns`].
     #[inline]
     pub(crate) fn attribute_ns(&self, namespace: &str, local: &str) -> Option<&str> {
@@ -1614,6 +1622,15 @@ impl Node {
             return None;
         };
         element.attribute(local)
+    }
+
+    /// The position of the no-namespace attribute `local` in the element's
+    /// attribute list.
+    pub(crate) fn attribute_position(&self, local: &str) -> Option<usize> {
+        let NodeData::Element(element) = &self.data else {
+            return None;
+        };
+        element.attribute_position(local)
     }
 
     /// Return a namespace-qualified element attribute value, if present.

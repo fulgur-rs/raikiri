@@ -461,7 +461,7 @@ pub(crate) struct Collector<'a, 'r, D: StyleDom> {
     /// subject compounds.
     index: RuleIndex<'r>,
     block_cache: DeclarationBlockCache,
-    cell_padding_cache: HashMap<StyleNodeId, Option<u32>>,
+    cell_hints_cache: HashMap<StyleNodeId, super::table_hints::CellHints>,
     /// First and last substantial child per parent, for the quirks-mode
     /// margin-collapsing hints.
     substantial_bounds: SubstantialBoundsCache,
@@ -525,7 +525,7 @@ impl<'a, 'r, D: StyleDom> Collector<'a, 'r, D> {
             match_ctx,
             index,
             block_cache: DeclarationBlockCache::new(stored_block_budget),
-            cell_padding_cache: HashMap::new(),
+            cell_hints_cache: HashMap::new(),
             substantial_bounds: SubstantialBoundsCache::new(),
             candidate_rules: Vec::new(),
             candidates: CandidateBudget::new(limits),
@@ -607,7 +607,7 @@ impl<'a, 'r, D: StyleDom> Collector<'a, 'r, D> {
             dom,
             elem,
             ancestor_path,
-            &mut self.cell_padding_cache,
+            &mut self.cell_hints_cache,
             &mut sink,
         )?; // cov:ignore: the error branch needs a u32 handle overflow
         const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
