@@ -377,7 +377,7 @@ fn continue_from(
         let Some((page, relaid_out, redo)) = relaid_out else {
             // The pages of a window end before the document does: lay the
             // window out to the end, and look for the next run there.
-            match redo_window(
+            let redone = redo_window(
                 inputs,
                 left_out,
                 document,
@@ -386,7 +386,8 @@ fn continue_from(
                 geometries,
                 &mut continuations,
                 &mut redos,
-            )? {
+            );
+            match redone? {
                 Some(page) => {
                     run_start = page;
                     continue;
@@ -464,20 +465,22 @@ fn redo_window(
     continuations: &mut Vec<Continuation>,
     redos: &mut Vec<Option<Redo>>,
 ) -> Result<Option<usize>, LayoutError> {
-    while let Some(redo) = redos.last_mut().and_then(Option::take) {
+    let mut redone = None;
+    while redone.is_none()
+        && let Some(redo) = redos.last_mut().and_then(Option::take)
+    {
         redos.pop();
         continuations.pop();
         slices.truncate(redo.page);
         slices.extend(redo.slices);
         geometries.truncate(redo.page);
         geometries.extend(redo.geometries);
-        let segment = match continuations.last() {
-            Some(continuation) => Segment {
+        let segment = continuations
+            .last()
+            .map_or(Segment { document, cascade }, |continuation| Segment {
                 document: &continuation.document,
                 cascade: &continuation.cascade,
-            },
-            None => Segment { document, cascade },
-        };
+            });
         let axis = PageAxis::of(segment.document, segment.cascade);
         let resume = Resume {
             page: redo.page,
@@ -485,19 +488,19 @@ fn redo_window(
             content_before: &redo.content_before,
             segment: &segment,
         };
-        if let Some(relaid_out) =
-            relayout_with_windows(inputs, left_out, axis, slices, geometries, &resume, &[])?
-        {
+        let relaid_out =
+            relayout_with_windows(inputs, left_out, axis, slices, geometries, &resume, &[])?;
+        redone = relaid_out.map(|relaid_out| {
             slices.truncate(redo.page);
             slices.extend(relaid_out.pages);
             geometries.truncate(redo.page);
             geometries.extend(relaid_out.geometries);
             continuations.push(relaid_out.continuation);
             redos.push(None);
-            return Ok(Some(redo.page));
-        }
+            redo.page
+        });
     }
-    Ok(None)
+    Ok(redone)
 }
 
 /// Where the next continuation resumes the segment it continues.
@@ -643,13 +646,16 @@ fn count_left_out(before: &[usize], windowed: bool) {
 fn reaches_the_next_run(axis: PageAxis, copy: &RelaidOut, cut: usize) -> bool {
     let cut = raikiri_traits::NodeId::new(cut as u64);
     let document = &copy.continuation.document;
-    let Some(end) = copy.pages.iter().position(|slice| {
-        document
-            .page_fragments(slice.page_index)
-            .any(|fragment| fragment.node() == cut)
-    }) else {
-        return false;
-    };
+    // A copy that ends before `cut` holds only pages before it.
+    let end = copy
+        .pages
+        .iter()
+        .position(|slice| {
+            document
+                .page_fragments(slice.page_index)
+                .any(|fragment| fragment.node() == cut)
+        })
+        .unwrap_or(copy.pages.len());
     let width = axis.inline_size(copy.geometries[0]);
     let other_widths = (1..end)
         .filter(|&index| (axis.inline_size(copy.geometries[index]) - width).abs() > WIDTH_TOLERANCE)

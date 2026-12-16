@@ -172,7 +172,12 @@ fn blocks_on_alternating_pages_leave_the_rest_of_the_document_out() {
     let blocks: String = (0..30)
         .map(|index| format!("<div style='height:40px'>d{index}</div>"))
         .collect();
-    let left_out = same_pages(&format!("{ALTERNATING}{blocks}"));
+    // A float that is not shown and a box centred by auto margins leave
+    // the content before them free to be left out.
+    let left_out = same_pages(&format!(
+        "{ALTERNATING}<div style='display:none'><div style='float:left'>f</div></div>\
+         <div style='margin:auto;width:50px'>c</div>{blocks}"
+    ));
     assert!(left_out.before > 5, "{}", left_out.before);
     assert!(left_out.windowed > 5, "{}", left_out.windowed);
 }
@@ -373,7 +378,7 @@ fn content_that_paints_away_from_its_place_keeps_the_pages_it_reaches() {
         ),
         (
             &after,
-            "<div style='margin-bottom:calc(10px - 1500px)'>A</div>",
+            "<div style='margin-bottom:calc(1% - 1500px)'>A</div>",
         ),
         // A float generated for an earlier paragraph.
         (
