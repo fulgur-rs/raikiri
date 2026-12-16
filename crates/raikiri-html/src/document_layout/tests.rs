@@ -1,6 +1,7 @@
 use super::*;
 mod contents_named_string_tests;
 mod inline_svg_storage_tests;
+mod left_out_tests;
 use raikiri_traits::{NodeId, NodeKind, PaintRect, PaintTransform};
 
 fn dom(html: &str) -> crate::HtmlDocument {
