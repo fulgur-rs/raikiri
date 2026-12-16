@@ -972,9 +972,10 @@ fn collapsed_columns_resolve_borders_against_the_table_edge() {
 }
 
 #[test]
-fn a_column_group_without_columns_adds_its_span_in_any_table() {
-    // Without a collapse, `<colgroup span=3>` still stands for three columns:
-    // two empty ones follow the cell's column, each with its own spacing.
+fn a_column_group_without_columns_or_width_adds_no_columns() {
+    // `<colgroup span=3>` stands for three columns, but the two that no cell
+    // starts in state no width, so the table leaves them out together with
+    // their spacing, as Chromium does.
     let with_group = table_with(
         SEPARATE,
         &[Column::EmptyGroup(GROUP, Some(3))],
@@ -985,7 +986,7 @@ fn a_column_group_without_columns_adds_its_span_in_any_table() {
     );
     let without = table_with(SEPARATE, &[], &[30.0], 1, None, "");
     assert_eq!(table_size(&without).0, 50.0);
-    assert_eq!(table_size(&with_group).0, 70.0);
+    assert_eq!(table_size(&with_group).0, 50.0);
 }
 
 #[test]

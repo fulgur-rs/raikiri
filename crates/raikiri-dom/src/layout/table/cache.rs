@@ -10,7 +10,8 @@ use super::*;
 // parent width and the table border. A collapsing table with cells centers
 // its borders on the grid lines, which neither changes, so its entry keys on
 // neither: the used table border it publishes is its output. Temporary size
-// probes do not change those inputs. External temporary table-border changes
+// probes do not change those inputs, except which columns the grid merges
+// away, so the entry keys on those. External temporary table-border changes
 // must clear this cache; publishing resolved borders is an output, not an input.
 #[derive(Debug, Default)]
 pub(in crate::layout) struct TableCache {
@@ -57,6 +58,10 @@ impl TableCache {
 struct BorderKey {
     parent_width: Option<u32>,
     table_border: [u32; 4],
+    /// The columns the grid left out. Size probes can change which columns
+    /// a table merges (a fixed table probed at `auto` width merges its
+    /// unsized empty columns) without a new epoch.
+    merged_columns: Vec<bool>,
 }
 
 #[derive(Debug)]
@@ -77,25 +82,28 @@ pub(super) fn table_grid(
         .table_cache
         .synchronize(doc.document.layout_cache_context.publication_epoch());
     let Some(template) = doc.context.table_cache.grids.get(&table_idx) else {
-        let grid = build_table_grid(doc, table_idx)?;
+        let grid = build_table_placement(doc, table_idx)?;
         doc.context
             .table_cache
             .grids
             .insert(table_idx, grid.clone());
-        return Ok(grid);
+        return Ok(finish_table_grid(doc, table_idx, grid));
     };
     let mut grid = TableGrid {
         n_cols: template.n_cols,
         rows: template.rows.clone(),
         cells: template.cells.clone(),
         col_widths: collect_col_widths(doc, table_idx)?,
+        merged_columns: Vec::new(),
     };
     // Intrinsic-size probes temporarily override retained sizes. Keep their
-    // current values while sharing only the immutable placement topology.
+    // current values while sharing only the immutable placement topology;
+    // the columns the table leaves out depend on those sizes, so they are
+    // removed again on each use.
     for cell in &mut grid.cells {
         (cell.specified_width, cell.specified_min_width) = cell_specified_widths(doc, cell.node_id);
     }
-    Ok(grid)
+    Ok(finish_table_grid(doc, table_idx, grid))
 }
 
 pub(super) fn prepared_borders(
@@ -120,6 +128,7 @@ pub(super) fn prepared_borders(
         BorderKey {
             parent_width: None,
             table_border: [0.0f32; 4].map(f32::to_bits),
+            merged_columns: grid.merged_columns.clone(),
         }
     } else {
         BorderKey {
@@ -131,6 +140,7 @@ pub(super) fn prepared_borders(
                 table_border.bottom,
             ]
             .map(f32::to_bits),
+            merged_columns: grid.merged_columns.clone(),
         }
     };
     if let Some((cached_key, cached_epoch, prepared)) =
@@ -158,7 +168,7 @@ pub(super) fn prepared_borders(
         let state = borders.as_mut().expect("collapsed border state");
         resolve_centered_borders(doc, state, grid, index, table_idx, parent_width);
     }
-    let collapsed_cols = collapsed_columns(doc, table_idx, grid.n_cols);
+    let collapsed_cols = collapsed_columns(doc, table_idx, grid);
     // A vertical table stacks its columns along the block axis, which the
     // collapsed border rules here do not model: its borders resolve as if
     // every column showed.

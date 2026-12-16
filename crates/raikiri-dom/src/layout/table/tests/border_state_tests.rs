@@ -20,6 +20,7 @@ fn border_state_resolves_without_document_publication() {
             make_cell(right, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: Vec::new(),
+        merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
@@ -66,6 +67,7 @@ fn border_state_authored_ignores_previous_success_and_outer_width() {
         rows: vec![0],
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: Vec::new(),
+        merged_columns: Vec::new(),
     };
     let state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     assert_eq!(
@@ -94,6 +96,7 @@ fn border_state_resets_to_authored_not_outer_used() {
         rows: vec![0],
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
@@ -164,12 +167,14 @@ fn border_state_remaining_keeps_excluded_cells() {
             make_cell(right, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let shown = TableGrid {
         n_cols: 1,
         rows: vec![0],
         cells: vec![make_cell(right, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
@@ -211,6 +216,7 @@ fn border_state_mixes_width_without_replacing_paint() {
         rows: vec![0],
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let tree = LayoutSession::bridged(&mut doc, &session_cascade);
@@ -262,6 +268,7 @@ fn border_state_missing_computed_border_keeps_retained_width() {
         rows: vec![0],
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);

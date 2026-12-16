@@ -688,14 +688,18 @@ fn table_column_grid_accepts_exact_representable_boundary() {
         let attribute = if columns { "span" } else { "colspan" };
         doc.set_element_attributes(last, vec![(attribute.into(), "535".into())]);
         let grid = build_table_grid_in_document(&mut doc, table).unwrap();
-        assert_eq!(grid.n_cols, u16::MAX);
+        // The grid takes all 65535 columns, then leaves out the ones that
+        // no cell starts in and nothing sizes.
         if columns {
-            assert_eq!(grid.col_widths.len(), usize::from(u16::MAX));
+            assert_eq!(grid.n_cols, 0);
+            assert!(grid.col_widths.is_empty());
+            assert_eq!(grid.merged_columns.len(), usize::from(u16::MAX));
         } else {
+            assert_eq!(grid.n_cols, 66);
             let cell = grid.cells.last().unwrap();
             assert_eq!(
                 super::cell_column_range(cell, usize::from(grid.n_cols)).unwrap(),
-                65000..65535
+                65..66
             );
         }
         doc.set_element_attributes(last, vec![(attribute.into(), "536".into())]);
@@ -737,6 +741,7 @@ fn invalid_cell_column_ranges_are_rejected_before_both_slice_sinks() {
             rows: vec![0],
             cells: vec![fixed_cell(0, start, span, Dimension::auto())],
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         let session_cascade = crate::layout::test_support::cascaded(&doc);
         let mut session = LayoutSession::bridged(&mut doc, &session_cascade);
@@ -899,6 +904,7 @@ fn resolve_collapsed_cell_borders_harmonizes_both_grid_directions() {
             make_cell(cells[3], 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     let used =
@@ -1057,6 +1063,7 @@ fn an_edge_cell_side_takes_a_winning_table_border() {
             make_cell(tied, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     let used = resolve_collapsed_table_edges_in_document(&mut doc, &grid, table);
@@ -1103,6 +1110,7 @@ fn a_row_border_reaches_the_cells_on_it_and_the_row_paints_nothing() {
         rows: rows.clone(),
         cells: vec![make_cell(spanning, 0, 0, 1, 3, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     let used = resolve_collapsed_row_borders_in_document(&mut doc, &grid);
@@ -1152,6 +1160,7 @@ fn a_spanning_cell_does_not_carry_one_segment_winner_into_the_next() {
             make_cell(narrow, 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     resolve_collapsed_cell_borders_in_document(&mut doc, &grid, &super::CellIndex::new(&grid));
@@ -1196,6 +1205,7 @@ fn a_cell_paints_the_earlier_cell_border_it_ties_with() {
             make_cell(below, 1, 0, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     resolve_collapsed_cell_borders_in_document(&mut doc, &grid, &super::CellIndex::new(&grid));
@@ -1228,6 +1238,7 @@ fn an_anonymous_row_does_not_turn_its_first_cell_into_a_row() {
             make_cell(second, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     resolve_collapsed_row_borders_in_document(&mut doc, &grid);
@@ -1261,6 +1272,7 @@ fn collapsed_resolution_skips_boxes_without_computed_borders() {
         rows: vec![bare_row],
         cells: vec![make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let pair = super::TableGrid {
         n_cols: 2,
@@ -1270,6 +1282,7 @@ fn collapsed_resolution_skips_boxes_without_computed_borders() {
             make_cell(bare_cell, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
 
     with_layout_session(&mut doc, |session| {
@@ -2268,6 +2281,7 @@ fn resolve_fixed_column_widths_first_row_length_fixes_column_remainder_splits() 
             fixed_cell(0, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_fixed_column_widths(&grid, 400.0, 0.0);
     assert_eq!(widths, [100.0, 300.0]);
@@ -2287,6 +2301,7 @@ fn fixed_auto_columns_keep_free_space_while_respecting_first_row_floors() {
             rows: vec![],
             cells: vec![first, fixed_cell(0, 1, 1, Dimension::auto())],
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         assert_eq!(
             super::resolve_fixed_column_widths(&grid, 50.0, 0.0),
@@ -2304,6 +2319,7 @@ fn fixed_first_row_colspan_minimum_grows_its_columns() {
         rows: vec![],
         cells: vec![span],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     assert_eq!(
         super::resolve_fixed_column_widths(&grid, 40.0, 0.0),
@@ -2463,6 +2479,7 @@ fn resolve_fixed_column_widths_first_row_percent_resolves_against_avail() {
             fixed_cell(0, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_fixed_column_widths(&grid, 400.0, 0.0);
     assert_eq!(widths, [100.0, 300.0]);
@@ -2480,6 +2497,7 @@ fn resolve_fixed_column_widths_ignores_non_first_row_width() {
             fixed_cell(1, 0, 1, Dimension::length(300.0)),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_fixed_column_widths(&grid, 400.0, 0.0);
     assert_eq!(widths, [200.0, 200.0]);
@@ -2493,6 +2511,7 @@ fn resolve_fixed_column_widths_spanning_first_row_width_leaves_no_auto_columns()
         rows: vec![],
         cells: vec![fixed_cell(0, 0, 2, Dimension::length(300.0))],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_fixed_column_widths(&grid, 400.0, 0.0);
     assert_eq!(widths, [200.0, 200.0]);
@@ -2505,6 +2524,7 @@ fn a_first_row_span_leaves_the_remainder_for_other_auto_columns() {
         rows: vec![],
         cells: vec![fixed_cell(0, 0, 2, Dimension::length(200.0))],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     assert_eq!(
         super::resolve_fixed_column_widths(&grid, 400.0, 0.0),
@@ -2517,6 +2537,7 @@ fn resolve_fixed_column_widths_col_element_length_fixes_unspecified_column() {
     // No first-row cell width at all: a `<col>` length still fixes
     // the column (the §17.5.2.1 `<col>` fallback).
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![
@@ -2543,6 +2564,7 @@ fn resolve_fixed_column_widths_col_element_length_fixes_unspecified_column() {
 #[test]
 fn resolve_fixed_column_widths_col_element_takes_priority_over_first_row_cell() {
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![
@@ -2572,6 +2594,7 @@ fn resolve_fixed_column_widths_col_element_takes_priority_over_first_row_cell() 
 #[test]
 fn resolve_fixed_column_widths_col_element_percent_resolves_against_avail() {
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -2597,6 +2620,7 @@ fn resolve_fixed_column_widths_col_element_min_only_floors_column() {
     // A `<col>` with no width but a length min-width still fixes the
     // column (`v.is_none() && is_len(min_width)` fallback).
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -2620,6 +2644,7 @@ fn resolve_fixed_column_widths_col_element_min_only_floors_column() {
 #[test]
 fn resolve_fixed_column_widths_col_element_width_clamped_by_max_width() {
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -2650,6 +2675,7 @@ fn resolve_fixed_column_widths_underflow_clamps_unfixed_columns_to_zero() {
         rows: vec![],
         cells: vec![fixed_cell(0, 0, 1, Dimension::length(500.0))],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_fixed_column_widths(&grid, 400.0, 0.0);
     assert_eq!(widths, [500.0, 0.0]);
@@ -2944,6 +2970,7 @@ fn compute_collapsed_lines_resolves_2x2_grid_overlaps_and_outers() {
             make_cell(c11, 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     // The narrowest border of the edge cells is 4 on the left, 2 on the right,
     // 2 at the top and 3 at the bottom; the table's own border shows outside
@@ -2995,6 +3022,7 @@ fn compute_collapsed_lines_keeps_room_for_the_table_border_beside_a_cell_without
             make_cell(bare, 1, 0, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let table_border = Edges {
         left: 2.0,
@@ -3043,6 +3071,7 @@ fn compute_collapsed_lines_colspan_cell_only_absorbs_from_its_own_row() {
             make_cell(r1c2, 1, 2, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let lines = compute_collapsed_lines_in_document(
         &mut doc,
@@ -3106,6 +3135,7 @@ fn resolve_column_widths_colspan_one_percent_cell_sets_column_percentage() {
             make_cell(auto_cell, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let inputs = LayoutInput {
         known_dimensions: Size {
@@ -3139,6 +3169,7 @@ fn resolve_column_widths_col_percent_sets_percentage_of_occupied_column() {
     doc.mark_in_document_flags();
 
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![
@@ -3205,6 +3236,7 @@ fn resolve_column_widths_colspan_excess_distributes_min_and_max_across_targets()
             make_cell(c1, 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let inputs = LayoutInput {
         known_dimensions: Size {
@@ -3259,6 +3291,7 @@ fn resolve_column_widths_definite_avail_nonfit_keeps_colspan_minimum() {
             make_cell(c1, 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let inputs = LayoutInput {
         known_dimensions: Size {
@@ -3291,56 +3324,63 @@ fn resolve_column_widths_definite_avail_nonfit_keeps_colspan_minimum() {
 }
 
 #[test]
-fn resolve_column_widths_col_percent_ignored_for_unoccupied_column() {
-    let mut doc = Document::new();
-    let grid = super::TableGrid {
-        n_cols: 2,
-        rows: vec![], // no cells at all: column 1 is unoccupied
-        cells: vec![],
-        col_widths: vec![
-            super::ColSizing {
-                width: Dimension::length(60.0),
-                min_width: Dimension::auto(),
-                max_width: Dimension::auto(),
+fn resolve_column_widths_col_percent_on_unoccupied_column_follows_merging() {
+    // Where the table merges unsized columns away, an empty column with a
+    // percentage stayed only for it, and the 25% holds as in Chromium: the
+    // column takes its share of the table and the length column the rest.
+    // Where it keeps every column (fixed, vertical or streamed tables), the
+    // percentage is indefinite for a column without cells, which then
+    // takes the leftover space like an auto column.
+    for (merged_columns, expected) in [
+        (vec![false, false], [150.0, 50.0]),
+        (Vec::new(), [60.0, 140.0]),
+    ] {
+        let mut doc = Document::new();
+        let grid = super::TableGrid {
+            merged_columns,
+            n_cols: 2,
+            rows: vec![], // no cells at all: column 1 is unoccupied
+            cells: vec![],
+            col_widths: vec![
+                super::ColSizing {
+                    width: Dimension::length(60.0),
+                    min_width: Dimension::auto(),
+                    max_width: Dimension::auto(),
+                },
+                super::ColSizing {
+                    width: Dimension::percent(0.25),
+                    min_width: Dimension::auto(),
+                    max_width: Dimension::auto(),
+                },
+            ],
+        };
+        let inputs = LayoutInput {
+            known_dimensions: Size {
+                width: Some(200.0),
+                height: None,
             },
-            super::ColSizing {
-                width: Dimension::percent(0.25),
-                min_width: Dimension::auto(),
-                max_width: Dimension::auto(),
+            ..column_probe_input()
+        };
+        let widths = resolve_column_widths_in_session(
+            &mut doc,
+            &grid,
+            inputs,
+            Size {
+                width: 0.0,
+                height: 0.0,
             },
-        ],
-    };
-    let inputs = LayoutInput {
-        known_dimensions: Size {
-            width: Some(200.0),
-            height: None,
-        },
-        ..column_probe_input()
-    };
-    let widths = resolve_column_widths_in_session(
-        &mut doc,
-        &grid,
-        inputs,
-        Size {
-            width: 0.0,
-            height: 0.0,
-        },
-        0.0,
-    );
-
-    // If the 25% were (incorrectly) applied despite no cell occupying
-    // the column, column 1 would be pct-driven and would stop
-    // receiving the leftover space; instead it behaves as a plain auto
-    // column here, and takes all of it, as the auto column of a table in
-    // Chromium does.
-    assert!((widths[0] - 60.0).abs() < 1.0, "widths: {widths:?}");
-    assert!((widths[1] - 140.0).abs() < 1.0, "widths: {widths:?}");
+            0.0,
+        );
+        assert!((widths[0] - expected[0]).abs() < 1.0, "widths: {widths:?}");
+        assert!((widths[1] - expected[1]).abs() < 1.0, "widths: {widths:?}");
+    }
 }
 
 #[test]
 fn resolve_column_widths_col_length_floors_even_unoccupied_column() {
     let mut doc = Document::new();
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -3386,6 +3426,7 @@ fn resolve_column_widths_col_min_over_max_resolves_to_min() {
     // ignored), even though a base `width` is also specified.
     let mut doc = Document::new();
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -3424,9 +3465,10 @@ fn resolve_column_widths_col_min_over_max_resolves_to_min() {
 }
 
 #[test]
-fn resolve_column_widths_col_width_clamped_by_max_width() {
+fn resolve_column_widths_col_width_ignores_max_width() {
     let mut doc = Document::new();
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 2,
         rows: vec![],
         cells: vec![],
@@ -3461,7 +3503,8 @@ fn resolve_column_widths_col_width_clamped_by_max_width() {
         0.0,
     );
 
-    assert_eq!(widths, [60.0, 0.0]);
+    // Chromium ignores `max-width` on a column.
+    assert_eq!(widths, [100.0, 0.0]);
 }
 
 // -----------------------------------------------------------------
@@ -3885,6 +3928,7 @@ fn fixed_colspan_minimum_reclaims_only_unconstrained_column_space() {
             rows: vec![],
             cells: vec![span, last],
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         assert_eq!(
             super::resolve_fixed_column_widths(&grid, 90.0, 0.0),
@@ -3904,6 +3948,7 @@ fn fixed_span_redistribution_preserves_another_spans_minimum() {
         rows: vec![],
         cells: vec![first, second],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     assert_eq!(
         super::resolve_fixed_column_widths(&grid, 100.0, 0.0),
@@ -3916,6 +3961,7 @@ fn a_satisfied_span_minimum_keeps_all_authored_column_widths() {
     let mut span = fixed_cell(0, 0, 2, Dimension::auto());
     span.specified_min_width = Dimension::length(80.0);
     let grid = super::TableGrid {
+        merged_columns: Vec::new(),
         n_cols: 3,
         rows: vec![],
         cells: vec![span, fixed_cell(0, 2, 1, Dimension::auto())],
@@ -4062,6 +4108,7 @@ fn resolve_collapsed_border_pair_in_document(
             make_cell(trailing, 0, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     with_retained_border_state(doc, &grid, None, |doc, state| {
         if let (Some(left), Some(right)) = (

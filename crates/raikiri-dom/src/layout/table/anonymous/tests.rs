@@ -321,11 +321,13 @@ fn column_bounds_are_checked_before_projection_and_recover_without_stale_cells()
     doc.mark_in_document_flags();
     let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
     crate::layout::apply_computed_to_style(&mut doc, &computed).unwrap();
+    // All 65535 columns fit; the grid then keeps only the 67 that a cell
+    // starts in.
     assert_eq!(
         crate::layout::table::tests::build_table_grid_in_document(&mut doc, table)
             .unwrap()
             .n_cols,
-        u16::MAX
+        67
     );
     assert_eq!(doc.anonymous_table_cells(row).count(), 1);
 
@@ -351,7 +353,7 @@ fn column_bounds_are_checked_before_projection_and_recover_without_stale_cells()
         crate::layout::table::tests::build_table_grid_in_document(&mut doc, table)
             .unwrap()
             .n_cols,
-        u16::MAX
+        67
     );
     assert_eq!(doc.anonymous_table_cells(row).count(), 1);
 }

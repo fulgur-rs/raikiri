@@ -24,6 +24,7 @@ fn resolve_cell_width(doc: &mut Document, cell: usize, available_space: Availabl
         rows: vec![],
         cells: vec![super::make_cell(cell, 0, 0, 1, 1, Dimension::auto())],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let inputs = LayoutInput {
         known_dimensions: Size::NONE,
@@ -168,6 +169,7 @@ fn spanning_cell_min_width_max_content_distributes_across_tracks() {
             super::make_cell(second, 1, 1, 1, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths = super::resolve_column_widths_in_session(
         &mut doc,

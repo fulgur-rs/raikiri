@@ -165,6 +165,7 @@ fn an_invalid_vertical_track_keeps_pending_candidates() {
                 rows: vec![],
                 cells: vec![],
                 col_widths: vec![],
+                merged_columns: Vec::new(),
             };
             let result = super::super::reposition_cells_for_vertical_writing(
                 session,

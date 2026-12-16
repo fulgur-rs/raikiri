@@ -18,6 +18,7 @@ fn authored_length_checks_visit_each_cell_once() {
             rows: vec![],
             cells,
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         AUTHORED_LENGTH_CELL_VISITS.with(|count| count.set(0));
         let widths = resolve_column_widths_in_session(
@@ -65,6 +66,7 @@ fn later_definite_cell_keeps_spanning_excess_off_its_column() {
             make_cell(span, 2, 0, 2, 1, Dimension::auto()),
         ],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let widths =
         resolve_column_widths_in_session(&mut doc, &grid, column_probe_input(), Size::ZERO, 0.0);
