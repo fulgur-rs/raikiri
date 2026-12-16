@@ -655,3 +655,26 @@ fn a_node_counts_the_bytes_of_its_data() {
     );
     assert_eq!(Node::new_document().data_byte_len(), 0);
 }
+
+#[test]
+fn a_box_that_is_not_shown_keeps_no_box_state_through_layout() {
+    use crate::layout::layout_single_page;
+    use crate::layout::test_support::page_box_800x600;
+    let mut doc = crate::Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    let shown = doc.append_element(Some(body), "div", Some("display:block;height:10px"));
+    let hidden = doc.append_element(Some(body), "div", Some("display:none;width:10px"));
+    let inside = doc.append_element(Some(hidden), "div", Some("display:block"));
+    doc.append_text(inside, "text");
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(&doc);
+    let cascade = raikiri_style::cascade(&doc, &rules).expect("cascade");
+    for _ in 0..2 {
+        layout_single_page(&mut doc, &cascade, page_box_800x600()).expect("layout");
+        assert!(doc.nodes[shown].has_box_state());
+        assert!(!doc.nodes[hidden].has_box_state());
+        assert!(!doc.nodes[inside].has_box_state());
+        assert_eq!(doc.nodes[hidden].display(), DisplayValue::None);
+    }
+}
