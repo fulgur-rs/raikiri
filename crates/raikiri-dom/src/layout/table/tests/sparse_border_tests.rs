@@ -83,6 +83,7 @@ fn synthetic_grid(
         rows: vec![0; rows],
         cells,
         col_widths: vec![],
+        merged_columns: Vec::new(),
     }
 }
 

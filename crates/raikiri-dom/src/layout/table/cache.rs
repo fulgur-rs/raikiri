@@ -88,7 +88,11 @@ pub(super) fn table_grid(
         n_cols: template.n_cols,
         rows: template.rows.clone(),
         cells: template.cells.clone(),
-        col_widths: collect_col_widths(doc, table_idx)?,
+        col_widths: without_merged(
+            collect_col_widths(doc, table_idx)?,
+            &template.merged_columns,
+        ),
+        merged_columns: template.merged_columns.clone(),
     };
     // Intrinsic-size probes temporarily override retained sizes. Keep their
     // current values while sharing only the immutable placement topology.
@@ -158,7 +162,7 @@ pub(super) fn prepared_borders(
         let state = borders.as_mut().expect("collapsed border state");
         resolve_centered_borders(doc, state, grid, index, table_idx, parent_width);
     }
-    let collapsed_cols = collapsed_columns(doc, table_idx, grid.n_cols);
+    let collapsed_cols = collapsed_columns(doc, table_idx, grid);
     // A vertical table stacks its columns along the block axis, which the
     // collapsed border rules here do not model: its borders resolve as if
     // every column showed.

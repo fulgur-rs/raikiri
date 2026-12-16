@@ -33,6 +33,7 @@ fn a_rowspan_registers_its_shared_group_once_and_excludes_the_table_boundary() {
         rows: vec![first, second],
         cells: vec![spanning],
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     let parts = HashMap::from([
         (table, rect(0.0, 40.0)),
@@ -189,6 +190,7 @@ fn the_lists_of_part_backgrounds_match_a_visit_of_every_row_of_every_cell() {
             rows,
             cells,
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         let expected = backgrounds_by_visiting_every_row(&mut doc, table, &grid, &parts);
         with_layout_session(&mut doc, |session| {
@@ -253,6 +255,7 @@ fn empty_rows_of_one_group_are_visited_once_however_many_cells_span_them() {
         rows,
         cells,
         col_widths: vec![],
+        merged_columns: Vec::new(),
     };
     PART_ROW_VISITS.set(0);
     with_layout_session(&mut doc, |session| {

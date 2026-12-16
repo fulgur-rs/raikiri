@@ -131,6 +131,10 @@ struct TableGrid {
     /// `col` widths constrain columns even with no cells in them).
     /// `span` attributes are expanded (one entry per spanned column).
     col_widths: Vec<ColSizing>,
+    /// The columns of the `<col>` and `<colgroup>` elements, in their order,
+    /// that left the grid because no cell starts in them and nothing sizes
+    /// them (see [`merged_columns`]); empty when none did.
+    merged_columns: Vec<bool>,
 }
 
 /// How the row pass aligned the content of a horizontal cell, which a vertical
@@ -2190,7 +2194,7 @@ fn compute_table_layout_checked(
         // size of a column of a vertical table as `width` is of a horizontal
         // one; empty when none states one.
         let col_heights = if vertical_writing {
-            column_heights(doc, table_idx)
+            column_heights(doc, table_idx, &grid)
         } else {
             Vec::new()
         };
@@ -3344,16 +3348,29 @@ fn build_table_grid(
     n_cols = n_cols.max(rowspan::reserve_columns(doc, table_idx, &rows, &mut cells)?);
     let col_widths = collect_col_widths(doc, table_idx)?;
     n_cols = n_cols.max(col_widths.len() as u16);
-    if let Some(WindowColumns::Apply(measured)) = &doc.document.window_columns {
-        // Each measurement vector was allocated from a u16 grid column count.
-        n_cols = n_cols.max(u16::try_from(measured.len()).expect("table column count"));
-    }
-    Ok(TableGrid {
+    let grid = TableGrid {
         n_cols,
         rows,
         cells,
         col_widths,
-    })
+        merged_columns: Vec::new(),
+    };
+    let merged = merged_columns(doc, table_idx, &grid);
+    let mut grid = if merged.contains(&true) {
+        TableGrid {
+            merged_columns: merged.clone(),
+            ..without_collapsed_columns(&grid, &merged, true)
+        }
+    } else {
+        grid
+    };
+    if let Some(WindowColumns::Apply(measured)) = &doc.document.window_columns {
+        // Each measurement vector was allocated from a u16 grid column count.
+        grid.n_cols = grid
+            .n_cols
+            .max(u16::try_from(measured.len()).expect("table column count"));
+    }
+    Ok(grid)
 }
 
 /// Authored sizing of one `<col>`: width + min/max-width (lengths only;
@@ -3396,6 +3413,48 @@ fn collect_col_widths(
     Ok(out)
 }
 
+/// The columns of `grid` that the table leaves out before it sizes its
+/// columns: those in which no cell starts and whose `<col>` or `<colgroup>`
+/// states no width above zero, as a length or a percentage. Chromium merges
+/// such a column away together with the spacing beside it, so a cell that
+/// spans it, or a `<col>` with only `min-width` or `max-width`, adds no
+/// width. A table with the fixed layout algorithm keeps all its columns,
+/// and so does a vertical table, whose `<col>` elements size their columns
+/// with `height`.
+fn merged_columns(doc: &LayoutSession<'_>, table_idx: usize, grid: &TableGrid) -> Vec<bool> {
+    let fixed = doc.nodes[table_idx].table_layout == TableLayoutValue::Fixed
+        && !doc.table_style(table_idx).size().width.is_auto();
+    if fixed || table_writing_mode(doc, table_idx).is_vertical() {
+        return Vec::new();
+    }
+    let mut merged = vec![true; usize::from(grid.n_cols)];
+    for cell in &grid.cells {
+        merged[usize::from(cell.col_start)] = false;
+    }
+    for (column, sizing) in merged.iter_mut().zip(&grid.col_widths) {
+        let sized = match sizing.width.expand() {
+            ExpandedDimension::Length(width) | ExpandedDimension::Percent(width) => width > 0.0,
+            _ => false,
+        };
+        *column &= !sized;
+    }
+    merged
+}
+
+/// `per_column`, one entry for each column of the `<col>` and `<colgroup>`
+/// elements, without the columns in `merged`.
+fn without_merged<T>(per_column: Vec<T>, merged: &[bool]) -> Vec<T> {
+    if !merged.contains(&true) {
+        return per_column;
+    }
+    per_column
+        .into_iter()
+        .enumerate()
+        .filter(|(column, _)| !merged.get(*column).copied().unwrap_or(false))
+        .map(|(_, value)| value)
+        .collect()
+}
+
 /// Whether `visibility: collapse` removes a column of the table `table_idx`.
 pub(crate) fn has_collapsed_column(doc: &Document, table_idx: usize) -> bool {
     let mut collapsed = false;
@@ -3408,13 +3467,14 @@ pub(crate) fn has_collapsed_column(doc: &Document, table_idx: usize) -> bool {
 /// Columns removed by `visibility: collapse` on the `<col>` or its
 /// `<colgroup>` (CSS Tables 3, "Visibility-collapse rendering"), one entry
 /// per grid column.
-fn collapsed_columns(doc: &Document, table_idx: usize, n_cols: u16) -> Vec<bool> {
+fn collapsed_columns(doc: &Document, table_idx: usize, grid: &TableGrid) -> Vec<bool> {
     let mut out = Vec::new();
     // `collect_col_widths` has already rejected a column count past `u16`.
     each_column_run(doc, table_idx, |_, collapsed, span| {
         out.extend(std::iter::repeat_n(collapsed, span));
     });
-    out.resize(usize::from(n_cols), false);
+    let mut out = without_merged(out, &grid.merged_columns);
+    out.resize(usize::from(grid.n_cols), false);
     out
 }
 
@@ -4511,18 +4571,15 @@ fn resolve_column_widths(
         .iter()
         .map(|column| column.stated_length.is_some())
         .collect();
-    let occupied: Vec<bool> = contributions.iter().map(|column| column.occupied).collect();
     drop(contributions);
     let mut col_min_full = col_min.clone();
     let mut col_max_full = col_max.clone();
 
-    // A `<col>` percentage constrains an occupied column from the start,
-    // before the cells that span it ask for theirs (it is indefinite for a
-    // column with no cells).
+    // A `<col>` percentage constrains its column from the start, before
+    // the cells that span it ask for theirs. A column with no cells keeps
+    // it too, as Chromium does: the table only kept the column for it.
     for (c, sz) in grid.col_widths.iter().enumerate().take(n) {
-        if let ExpandedDimension::Percent(percent) = sz.width.expand()
-            && occupied[c]
-        {
+        if let ExpandedDimension::Percent(percent) = sz.width.expand() {
             col_pct[c] = f32_max_compat(col_pct[c], percent);
         }
     }
@@ -4618,39 +4675,19 @@ fn resolve_column_widths(
             col_max_full[c] = f32_max_compat(col_max_full[c], l);
         }
     }
-    // (C.3b) `<col>` authored sizing (css-tables-3 missing-cells-fixup /
-    // outer-max-content, WPT col-definite-*): definite lengths floor (and
-    // cap via max-width) even empty columns; percentages only constrain
-    // occupied columns (indefinite for missing cells); percent/calc
-    // min/max are indefinite and ignored. CSS Sizing 3 §4/§5: min > max
-    // resolves to min (max ignored).
+    // (C.3b) `<col>` authored sizing (CSS 2.1 §17.5.2.2): a definite
+    // `width` sets the column's width and `min-width` raises it, also for a
+    // column with no cells that the table kept (see [`merged_columns`]).
+    // Chromium ignores `max-width` on columns, and so do we; a percentage
+    // was taken above, and a percent or calc `min-width` is indefinite here.
     for (c, sz) in grid.col_widths.iter().enumerate() {
         if c >= n {
             break;
         }
-        let min_w = resolve_dimension(sz.min_width, None);
-        let max_w = resolve_dimension(sz.max_width, None);
-        // Base width: definite length always (a percentage was taken above).
-        let base = resolve_dimension(sz.width, None);
-        // Clamp base by min/max (min wins over max).
-        let mut floor = min_w;
-        if let (Some(mn), Some(mx)) = (min_w, max_w)
-            && mn > mx
-        {
-            floor = Some(mn);
-        }
-        if let Some(b) = base {
+        let mut floor = resolve_dimension(sz.min_width, None);
+        if let Some(width) = resolve_dimension(sz.width, None) {
             authored_length[c] = true;
-            let mut v = b;
-            if let Some(mn) = min_w {
-                v = f32_max_compat(v, mn);
-            }
-            if let Some(mx) = max_w
-                && !(min_w.is_some_and(|mn| mn > mx))
-            {
-                v = v.min(mx);
-            }
-            floor = Some(floor.map_or(v, |f| f32_max_compat(f, v)));
+            floor = Some(floor.map_or(width, |minimum| f32_max_compat(minimum, width)));
         }
         if let Some(f) = floor {
             col_min[c] = f32_max_compat(col_min[c], f);
@@ -5046,6 +5083,7 @@ fn without_collapsed_rows(grid: &TableGrid, collapsed: &[bool]) -> TableGrid {
             .collect(),
         cells,
         col_widths: grid.col_widths.clone(),
+        merged_columns: grid.merged_columns.clone(),
     }
 }
 
@@ -5091,6 +5129,7 @@ fn without_collapsed_columns(
             .filter(|(_, collapsed)| !**collapsed)
             .map(|(&sizing, _)| sizing)
             .collect(),
+        merged_columns: grid.merged_columns.clone(),
     }
 }
 
@@ -6428,12 +6467,13 @@ struct VerticalCellHeights {
 
 /// The heights `<col>` and `<colgroup>` elements of the table `table_idx`
 /// state, one per grid column, or nothing when none states a length.
-fn column_heights(doc: &LayoutSession<'_>, table_idx: usize) -> Vec<Option<f32>> {
+fn column_heights(doc: &LayoutSession<'_>, table_idx: usize, grid: &TableGrid) -> Vec<Option<f32>> {
     let mut out = Vec::new();
     each_column_run(doc, table_idx, |sizing_node, _, span| {
         let height = resolve_dimension(doc.table_style(sizing_node).size().height, None);
         out.extend(std::iter::repeat_n(height, span));
     });
+    let mut out = without_merged(out, &grid.merged_columns);
     if out.iter().all(Option::is_none) {
         out.clear();
     }
@@ -7866,13 +7906,11 @@ fn row_group_of(doc: &Document, row: usize) -> Option<usize> {
 fn column_parts(
     doc: &Document,
     table_idx: usize,
+    grid: &TableGrid,
     columns_removed: bool,
 ) -> Vec<(Option<usize>, Option<usize>)> {
     let mut out = Vec::new();
     each_column_run(doc, table_idx, |node, collapsed, span| {
-        if collapsed && columns_removed {
-            return;
-        }
         let part = if doc.nodes[node].display() == DisplayValue::TableColumnGroup {
             (None, Some(node))
         } else {
@@ -7882,9 +7920,13 @@ fn column_parts(
                 .filter(|&id| doc.nodes[id].display() == DisplayValue::TableColumnGroup);
             (Some(node), group)
         };
-        out.extend(std::iter::repeat_n(part, span));
+        out.extend(std::iter::repeat_n((part, collapsed), span));
     });
-    out
+    without_merged(out, &grid.merged_columns)
+        .into_iter()
+        .filter(|&(_, collapsed)| !(collapsed && columns_removed))
+        .map(|(part, _)| part)
+        .collect()
 }
 
 /// Resolve the sides of each cell that lie on the edges of its row group,
@@ -8229,7 +8271,7 @@ fn resolve_collapsed_borders(
     BORDER_RESOLUTIONS.with(|count| count.set(count.get() + 1));
     resolve_collapsed_row_borders(doc, state, grid);
     resolve_collapsed_cell_borders(doc, state, grid, index);
-    let columns = column_parts(doc, table_idx, columns_removed);
+    let columns = column_parts(doc, table_idx, grid, columns_removed);
     resolve_collapsed_part_borders(doc, state, grid, &columns);
     resolve_collapsed_table_edges(doc, state, grid, table_idx);
     if state.frame().is_horizontal() {
@@ -8252,7 +8294,7 @@ fn resolve_centered_borders(
     BORDER_RESOLUTIONS.with(|count| count.set(count.get() + 1));
     resolve_collapsed_row_borders(doc, state, grid);
     resolve_collapsed_cell_borders(doc, state, grid, index);
-    resolve_collapsed_part_borders(doc, state, grid, &column_parts(doc, table_idx, false));
+    resolve_collapsed_part_borders(doc, state, grid, &column_parts(doc, table_idx, grid, false));
     let metrics = state.centered_metrics_before_table_edges(doc, grid, table_idx, basis);
     resolve_collapsed_table_edges(doc, state, grid, table_idx);
     if state.frame().is_horizontal() {

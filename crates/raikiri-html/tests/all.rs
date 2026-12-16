@@ -222,6 +222,7 @@ mod table_generated_row_page_break_surface;
 mod table_header_repeat_surface;
 mod table_in_float_page_break_surface;
 mod table_last_row_avoided_break_surface;
+mod table_merged_columns_surface;
 mod table_row_breaks_with_header_groups_surface;
 mod table_rowspan_surface;
 mod tall_line_page_break_surface;

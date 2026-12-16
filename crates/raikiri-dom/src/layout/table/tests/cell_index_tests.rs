@@ -13,6 +13,7 @@ fn grid(
         rows: vec![0; rows],
         cells,
         col_widths: vec![],
+        merged_columns: Vec::new(),
     }
 }
 
@@ -265,7 +266,9 @@ fn built_grid_clips_spans_at_row_groups_before_indexing() {
         }
         let grid = super::build_table_grid_in_document(&mut doc, table).unwrap();
         let index = CellIndex::new(&grid);
-        assert_eq!(grid.n_cols, 3);
+        // No cell starts in the second column, so the grid leaves it out and
+        // the spanning cells cover one column.
+        assert_eq!(grid.n_cols, 2);
         assert_eq!(grid.cells[0].row_span, 2);
         assert_eq!(grid.cells[2].row_span, 2);
         for row in 0..4 {
@@ -273,7 +276,7 @@ fn built_grid_clips_spans_at_row_groups_before_indexing() {
                 grid.cells[index.at(row, 0).unwrap()].node_id,
                 ids[(row / 2 * 2) as usize]
             );
-            assert_eq!(index.at(row, 2), (row % 2 == 1).then_some(row as usize));
+            assert_eq!(index.at(row, 1), (row % 2 == 1).then_some(row as usize));
         }
         assert_matches_linear_search(&grid);
     }
@@ -371,6 +374,7 @@ fn collapsed_boundary_search_work_grows_with_grid_area() {
             rows: vec![0; usize::from(side)],
             cells,
             col_widths: vec![],
+            merged_columns: Vec::new(),
         };
         let index = CellIndex::new(&grid);
         TABLE_CELL_LOOKUP_STEPS.with(|steps| steps.set(0));
