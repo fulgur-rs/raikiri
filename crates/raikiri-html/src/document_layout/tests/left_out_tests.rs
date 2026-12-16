@@ -1,0 +1,392 @@
+//! Copies of the document laid out for pages of another width leave out the
+//! content wholly before their page start and wholly after the pages they
+//! are laid out for, where that is safe. The pages come out as a copy of the
+//! whole document gives them.
+
+use super::*;
+use crate::render::continuation::{LEAVE_CONTENT_OUT, LEFT_OUT_BEFORE, WINDOWED};
+
+/// Pages 200px by 100px; left pages are 50px narrower.
+const ALTERNATING: &str = "<style>\
+    @page { size: 200px 100px; margin: 0 }\
+    @page :left { margin-right: 50px }\
+    body { margin: 0; font: 10px/10px serif }\
+    </style>";
+
+/// What each page paints and reports, one entry per page.
+///
+/// A copy that leaves content out lays out boxes that cross the edges of
+/// what it leaves out shorter than a copy of the whole document does: the
+/// root and the body, which hold everything, and the boxes crossing a page
+/// start, which keep the top the earlier layout gave them. Where such a box
+/// begins and ends lies off the pages the copy gives, so the pages paint
+/// the same, but the box's whole extent and the count of its fragments
+/// differ. Those are left out of the comparison. So are the boxes of the
+/// root and the body, which content is left out of only when they paint
+/// nothing of their own, and the root's box, which the canvas does not use
+/// here.
+fn pages(html: &str) -> Vec<String> {
+    let layout = laid_out(html);
+    let document = &layout.out.document;
+    let roots: Vec<NodeId> = [
+        document.document_element_index(),
+        raikiri_dom::paint_rules::find_paint_root(document),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|id| NodeId::new(id as u64))
+    .collect();
+    (0..layout.page_count())
+        .map(|index| {
+            let page = layout.page(index).expect("page");
+            let top = page.geometry().content_box.y;
+            let fragments: Vec<_> = page
+                .fragments()
+                .filter(|fragment| !roots.contains(&fragment.node()))
+                .map(|fragment| {
+                    let rect = fragment.rect();
+                    // A box that begins on the page shows its whole extent.
+                    let begins_here = rect.y > top + 0.01;
+                    format!(
+                        "{:?} {:?} {:?} {:?} last={:?} {:?} {:?} {:?}",
+                        fragment.node(),
+                        fragment.kind(),
+                        rect,
+                        fragment.line_range(),
+                        fragment.is_last_fragment(),
+                        fragment.repeat(),
+                        fragment.overflow_clip(),
+                        begins_here
+                            .then(|| (fragment.is_first_fragment(), fragment.content_rect())),
+                    )
+                })
+                .collect();
+            let paint_order = [
+                "fragment_index",
+                "fragment_count",
+                "box_y",
+                "box_height",
+                "flow_box_y",
+                "content_rect",
+            ]
+            .iter()
+            .fold(
+                page.paint_order()
+                    .iter()
+                    .map(|event| format!("{event:?}"))
+                    .filter(|event| {
+                        !roots.iter().any(|root| {
+                            event.starts_with("Box(")
+                                && event.contains(&format!("node_id: {root:?},"))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                |text, key| without_field(&text, key),
+            );
+            format!(
+                "{:?}\n{fragments:#?}\n{paint_order}\n{:?}\n{:?}",
+                page.geometry(),
+                page.margin_boxes(),
+                page.text_runs(),
+            )
+        })
+        .collect()
+}
+
+/// `text`, a `Debug` rendering, without the field `key` and its value.
+fn without_field(text: &str, key: &str) -> String {
+    let pattern = format!("{key}: ");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&pattern) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + pattern.len()..];
+        let mut depth = 0_i32;
+        let end = rest
+            .char_indices()
+            .find(|&(_, c)| {
+                match c {
+                    '{' | '(' | '[' => depth += 1,
+                    '}' | ')' | ']' => depth -= 1,
+                    _ => {}
+                }
+                depth < 0 || (depth == 0 && c == ',')
+            })
+            .map_or(rest.len(), |(index, _)| index);
+        rest = rest[end..].strip_prefix(", ").unwrap_or(&rest[end..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// How many kept copies left content before their start out, and how many
+/// were windowed, when `html` was laid out.
+struct LeftOut {
+    before: usize,
+    windowed: usize,
+}
+
+/// Lay `html` out with and without content left out of the copies, check
+/// that every page comes out the same, and tell what was left out.
+fn same_pages(html: &str) -> LeftOut {
+    LEAVE_CONTENT_OUT.with(|leave| leave.set(false));
+    let whole = pages(html);
+    LEAVE_CONTENT_OUT.with(|leave| leave.set(true));
+    LEFT_OUT_BEFORE.with(|count| count.set(0));
+    WINDOWED.with(|count| count.set(0));
+    let left_out = pages(html);
+    assert_eq!(whole.len(), left_out.len(), "page count");
+    for (index, (whole, left_out)) in whole.iter().zip(&left_out).enumerate() {
+        if whole != left_out {
+            let at = whole
+                .bytes()
+                .zip(left_out.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let near =
+                |text: &str| text[at.saturating_sub(300)..(at + 200).min(text.len())].to_owned();
+            let fixture: String = html.chars().skip(ALTERNATING.len()).take(160).collect();
+            panic!(
+                "page {index} of {fixture} differs:\n whole: ...{}\n left out: ...{}",
+                near(whole),
+                near(left_out)
+            );
+        }
+    }
+    LeftOut {
+        before: LEFT_OUT_BEFORE.with(std::cell::Cell::get),
+        windowed: WINDOWED.with(std::cell::Cell::get),
+    }
+}
+
+fn words(count: usize) -> String {
+    (0..count)
+        .map(|index| format!("w{index}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn blocks_on_alternating_pages_leave_the_rest_of_the_document_out() {
+    let blocks: String = (0..30)
+        .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+        .collect();
+    // A float that is not shown and a box centred by auto margins leave
+    // the content before them free to be left out.
+    let left_out = same_pages(&format!(
+        "{ALTERNATING}<div><div style='display:none'><div style='float:left'>f</div></div>\
+         <div style='margin:auto;width:50px'>c</div></div>{blocks}"
+    ));
+    assert!(left_out.before > 5, "{}", left_out.before);
+    assert!(left_out.windowed > 5, "{}", left_out.windowed);
+}
+
+#[test]
+fn nested_sections_of_text_leave_the_rest_of_the_document_out() {
+    let sections: String = (0..12)
+        .map(|index| {
+            format!(
+                "<section style='margin:6px 0;padding:0 4px'><h2 style='margin:4px 0;font-size:12px'>T{index}</h2>\
+                 <p style='margin:3px 0'>{}</p><p style='margin:3px 0'>{}</p></section>",
+                words(20),
+                words(12)
+            )
+        })
+        .collect();
+    let left_out = same_pages(&format!("{ALTERNATING}{sections}"));
+    assert!(left_out.before > 0);
+    assert!(left_out.windowed > 0);
+}
+
+#[test]
+fn counters_and_named_strings_count_the_content_left_out() {
+    let sections: String = (0..12)
+        .map(|index| {
+            format!(
+                "<h2 style='margin:0;font-size:10px'>T{index}</h2><ol>{}</ol>",
+                (0..6)
+                    .map(|item| format!("<li>i{item}</li>"))
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    let left_out = same_pages(&format!(
+        "{ALTERNATING}<style>@page {{ @top-center {{ content: string(title) counter(page) }} }}\
+         @page :left {{ margin-top: 10px }}\
+         body {{ counter-reset: section }} h2 {{ string-set: title content(text); counter-increment: section }}\
+         h2::before {{ content: counter(section) '. ' }} ol {{ margin: 0 }}</style>{sections}"
+    ));
+    assert!(left_out.before > 0);
+}
+
+#[test]
+fn paragraphs_keep_their_orphans_and_widows() {
+    let paragraphs: String = (0..10)
+        .map(|_| {
+            format!(
+                "<p style='margin:0 0 6px;orphans:3;widows:3'>{}</p>",
+                words(60)
+            )
+        })
+        .collect();
+    same_pages(&format!("{ALTERNATING}{paragraphs}"));
+}
+
+#[test]
+fn forced_breaks_and_named_pages_leave_the_rest_of_the_document_out() {
+    let chapters: String = (0..8)
+        .map(|index| {
+            let page = if index % 3 == 0 { "page:wide;" } else { "" };
+            format!(
+                "<div style='break-before:page;{page}'><div style='height:150px'>c{index}</div></div>"
+            )
+        })
+        .collect();
+    same_pages(&format!(
+        "{ALTERNATING}<style>@page wide {{ size: 300px 100px }}</style>{chapters}"
+    ));
+}
+
+#[test]
+fn out_of_flow_boxes_keep_the_content_around_them() {
+    let blocks = |range: std::ops::Range<usize>| -> String {
+        range
+            .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+            .collect()
+    };
+    for out_of_flow in [
+        "<div style='float:left;width:40px;height:250px'>f</div>",
+        "<div style='position:absolute;top:30px;left:10px;width:20px;height:20px'>a</div>",
+        "<div style='position:fixed;top:0;right:0;width:10px;height:10px'>x</div>",
+    ] {
+        same_pages(&format!(
+            "{ALTERNATING}{}{out_of_flow}{}",
+            blocks(0..10),
+            blocks(10..30)
+        ));
+    }
+}
+
+#[test]
+fn boxes_sized_by_all_their_content_are_laid_out_whole() {
+    let rows: String = (0..20)
+        .map(|index| {
+            format!(
+                "<tr><td>r{index}</td><td>{}</td></tr>",
+                words(index % 5 + 1)
+            )
+        })
+        .collect();
+    let items: String = (0..20)
+        .map(|index| format!("<div style='height:30px'>{index}</div>"))
+        .collect();
+    for container in [
+        format!("<table>{rows}</table>"),
+        format!("<div style='display:flex;flex-direction:column'>{items}</div>"),
+        format!("<div style='width:max-content'>{items}</div>"),
+        format!(
+            "<div style='position:relative'>{items}<div style='position:absolute;bottom:0'>b</div></div>"
+        ),
+        format!("<div style='break-inside:avoid'>{items}</div>"),
+        format!("<div style='transform:rotate(1deg)'>{items}</div>"),
+    ] {
+        let before: String = (0..6)
+            .map(|index| format!("<div style='height:40px'>b{index}</div>"))
+            .collect();
+        same_pages(&format!("{ALTERNATING}{before}{container}{before}"));
+    }
+}
+
+#[test]
+fn a_root_or_body_that_paints_its_box_keeps_the_content_before_the_start() {
+    let blocks: String = (0..20)
+        .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+        .collect();
+    for style in [
+        "html { border-top: 4px solid }",
+        "body { border: 1px solid }",
+        "html { background: white } body { background: yellow }",
+        "body { box-shadow: 0 0 2px black }",
+        "body { outline: 1px solid }",
+    ] {
+        let left_out = same_pages(&format!("{ALTERNATING}<style>{style}</style>{blocks}"));
+        assert_eq!(left_out.before, 0, "{style}");
+    }
+    // A body background that paints the canvas has no box of its own.
+    let left_out = same_pages(&format!(
+        "{ALTERNATING}<style>body {{ background: yellow }}</style>{blocks}"
+    ));
+    assert!(left_out.before > 0);
+}
+
+#[test]
+fn widths_that_change_rarely_find_the_next_change_in_growing_windows() {
+    let blocks: String = (0..80)
+        .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+        .collect();
+    let left_out = same_pages(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 0 }} @page wide {{ size: 300px 100px }}\
+         body {{ margin: 0 }} .wide {{ page: wide }}</style>\
+         {blocks}<div class=wide>{blocks}</div>{blocks}<div class=wide>{blocks}</div>{blocks}"
+    ));
+    assert!(left_out.before > 0);
+}
+
+#[test]
+fn generated_text_of_a_box_crossing_the_start_keeps_the_content_before_it() {
+    // The generated text after a named last child starts a page of the box
+    // it ends, where the page start names the box after that box.
+    let blocks: String = (0..12)
+        .map(|index| {
+            format!(
+                "<div><div class=g style='display:contents'>\
+                 <div class=wide>d{index}</div></div></div><div>k{index}</div>"
+            )
+        })
+        .collect();
+    same_pages(&format!(
+        "<style>@page {{ size: 200px 100px; margin: 0 }} @page wide {{ size: 300px 100px }}\
+         body {{ margin: 0 }} .wide {{ page: wide }} .g::after {{ content: 'G' }}</style>\
+         {blocks}"
+    ));
+}
+
+#[test]
+fn content_that_paints_away_from_its_place_keeps_the_pages_it_reaches() {
+    let blocks = |count: usize| -> String {
+        (0..count)
+            .map(|index| format!("<div style='height:40px'>d{index}</div>"))
+            .collect()
+    };
+    let before = blocks(30);
+    let after = blocks(60);
+    for (blocks, moved) in [
+        // A box overflowing its parent's fixed height.
+        (
+            &before,
+            "<div style='height:10px'><div style='height:300px;background:red'></div></div>",
+        ),
+        // Boxes offset down from or up to their place.
+        (&before, "<div style='position:relative;top:250px'>A</div>"),
+        (&before, "<div style='transform:translateY(250px)'>A</div>"),
+        (&after, "<div style='position:relative;top:-1500px'>A</div>"),
+        // Negative margins pulling the content after them back.
+        (
+            &after,
+            "<div style='height:10px'><div style='margin-top:-1500px'>A</div></div>",
+        ),
+        (
+            &after,
+            "<div style='margin-bottom:calc(1% - 1500px)'>A</div>",
+        ),
+        // A float generated for an earlier paragraph.
+        (
+            &before,
+            "<p class=f>x</p><style>.f::before { content: ''; float: left; width: 20px;\
+             height: 300px; background: red }</style>",
+        ),
+    ] {
+        same_pages(&format!("{ALTERNATING}{blocks}{moved}{blocks}"));
+    }
+}

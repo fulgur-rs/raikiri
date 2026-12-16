@@ -69,6 +69,38 @@ impl ComputedStyles {
         self.values.iter_mut().map(Arc::make_mut)
     }
 
+    /// Changes the values of each node of `nodes` with `change`. Nodes that
+    /// shared one allocation share one changed copy of it afterwards, so
+    /// changing many nodes that hold a few distinct values copies only those
+    /// few. Indices out of range are ignored.
+    pub fn change_each(
+        &mut self,
+        nodes: impl IntoIterator<Item = usize>,
+        change: impl Fn(&mut ComputedValues),
+    ) {
+        // The original allocation is kept alive with its copy, so its address
+        // names no other allocation while the map holds it. A node listed
+        // twice already holds a copy the second time, and keeps it.
+        let mut copies: std::collections::HashMap<
+            *const ComputedValues,
+            (Arc<ComputedValues>, Arc<ComputedValues>),
+        > = std::collections::HashMap::new();
+        let mut made = std::collections::HashSet::new();
+        for node in nodes {
+            if let Some(slot) = self.values.get_mut(node)
+                && !made.contains(&Arc::as_ptr(slot))
+            {
+                let (_, copy) = copies.entry(Arc::as_ptr(slot)).or_insert_with(|| {
+                    let mut values = ComputedValues::clone(slot);
+                    change(&mut values);
+                    (Arc::clone(slot), Arc::new(values))
+                });
+                made.insert(Arc::as_ptr(copy));
+                *slot = Arc::clone(copy);
+            }
+        }
+    }
+
     /// Replaces the values of node `index`.
     ///
     /// # Panics

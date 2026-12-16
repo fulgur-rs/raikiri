@@ -363,16 +363,26 @@ impl Document {
     /// wholly before the start, which an earlier layout already placed on
     /// finished pages: the relayout spends no layout on it, but the counters
     /// in effect after it, such as list item numbers, do not change. The
-    /// shared counter snapshots therefore stay valid.
+    /// shared counter snapshots therefore stay valid. A layout of a few
+    /// pages uses it for the content wholly after them as well.
+    ///
+    /// Elements that shared their computed values before share the hidden
+    /// values after, so hiding many elements costs a copy per distinct value.
     pub fn skip_layout(&mut self, cascade: &mut CascadeResult, roots: &[usize]) {
+        let mut hidden = Vec::new();
         for &id in roots {
-            if let Some(computed) = cascade.computed.get_mut(id)
+            if let Some(computed) = cascade.computed.get(id)
                 && computed.display != DisplayValue::None
             {
                 self.skipped_displays.insert(id, computed.display);
-                computed.display = DisplayValue::None;
-                self.layout_dirty = true;
+                hidden.push(id);
             }
+        }
+        if !hidden.is_empty() {
+            cascade
+                .computed
+                .change_each(hidden, |computed| computed.display = DisplayValue::None);
+            self.layout_dirty = true;
         }
     }
 

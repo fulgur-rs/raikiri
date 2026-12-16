@@ -12,15 +12,20 @@
 //! follow the x axis and lines run down the page, so the page area's height
 //! takes the place of its width throughout.
 
+use std::ops::Range;
+
 use raikiri_dom::{
     CrossingBox, Document, PageLayoutControl, PageSlice, PageStart, PageStartToken,
     layout_pages_with_options,
 };
 use raikiri_style::CascadeResult;
 use raikiri_style::property::PageValue;
-use raikiri_traits::{ImagePixelSource, LayoutError, ReplacedResolver};
+use raikiri_traits::{ImagePixelSource, LayoutError, NodeId, ReplacedResolver};
 
 use raikiri_dom::ResolvedPageGeometry;
+use raikiri_dom::generated_content::generated_origin;
+
+use super::left_out;
 
 /// Pages laid out again at their own content width.
 #[doc(hidden)]
@@ -69,6 +74,17 @@ pub struct ContinuationInputs<'a> {
     /// wholly before the pages being laid out (see
     /// [`raikiri_dom::Document::skip_layout`]).
     pub skipped: &'a [usize],
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether relayouts on this thread leave content out of their copies.
+    pub(crate) static LEAVE_CONTENT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// How many windowed copies relayouts on this thread kept.
+    pub(crate) static WINDOWED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many copies that leave the content before their start out
+    /// relayouts on this thread kept.
+    pub(crate) static LEFT_OUT_BEFORE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -182,6 +198,16 @@ const MAX_SCHEDULE_PASSES: usize = 3;
 /// Measurements of one continuation before it gives up finding its page
 /// start within the document's page limit.
 const MAX_MEASURE_PASSES: usize = 8;
+/// The pages of the first layout that a windowed relayout lays out beyond
+/// the next page of another width, for the pages that leaving the content
+/// after the window out changes.
+const WINDOW_SLACK: u32 = 2;
+/// The pages of the first layout that a windowed relayout first lays out
+/// when no page of another width after it is known yet.
+const WINDOW_PAGES: u32 = 8;
+/// The pages of the first layout tried, from the end of a window on, for
+/// one whose start can be named.
+const WINDOW_END_CANDIDATES: usize = 4;
 
 /// The pages of one layout, with its document and cascade.
 struct Segment<'d> {
@@ -207,7 +233,17 @@ pub fn continue_at_page_widths(
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
 ) -> Result<Vec<Continuation>, LayoutError> {
-    continue_from(inputs, document, cascade, slices, geometries, Vec::new(), 0)
+    let left_out = LeftOut::new(inputs, document, cascade, slices.len());
+    continue_from(
+        inputs,
+        &left_out,
+        document,
+        cascade,
+        slices,
+        geometries,
+        Vec::new(),
+        0,
+    )
 }
 
 /// Lay the document out from page `page`, which begins at `start`, and
@@ -241,6 +277,7 @@ pub(super) fn resume_at(
             start,
             earlier: Some(earlier),
             content_before: None,
+            left_out: &[],
         },
     )?
     else {
@@ -250,8 +287,12 @@ pub(super) fn resume_at(
     slices.extend(pages);
     geometries.truncate(page);
     geometries.extend((inputs.page_geometries)(&slices[page..]));
+    // `document` is not laid out here, so it names no source position for
+    // a window of pages.
+    let left_out = LeftOut::new(inputs, document, cascade, 0);
     continue_from(
         inputs,
+        &left_out,
         document,
         cascade,
         slices,
@@ -265,8 +306,10 @@ pub(super) fn resume_at(
 /// [`continue_at_page_widths`] from the page run starting at `run_start`,
 /// whose pages come from the last of `continuations`, or from `document`
 /// when there is none.
+#[allow(clippy::too_many_arguments)]
 fn continue_from(
     inputs: &ContinuationInputs<'_>,
+    left_out: &LeftOut<'_>,
     document: &Document,
     cascade: &CascadeResult,
     slices: &mut Vec<PageSlice>,
@@ -274,6 +317,9 @@ fn continue_from(
     mut continuations: Vec<Continuation>,
     mut run_start: usize,
 ) -> Result<Vec<Continuation>, LayoutError> {
+    // For each continuation whose pages end at a window, how to lay it out
+    // again to the end of the document.
+    let mut redos: Vec<Option<Redo>> = continuations.iter().map(|_| None).collect();
     loop {
         let segment = match continuations.last() {
             Some(continuation) => Segment {
@@ -289,49 +335,477 @@ fn continue_from(
                 (axis.inline_size(geometries[page]) - run_width).abs() > WIDTH_TOLERANCE
             })
             .map(|page| page as u32);
-        let Some((page, start)) = segment
+        let next = segment
             .document
-            .first_page_start(segment.cascade, other_widths)
-        else {
-            break;
+            .first_page_start(segment.cascade, other_widths);
+        let relaid_out = match next {
+            Some((page, start)) => {
+                let page = page as usize;
+                let before =
+                    segment
+                        .document
+                        .page_content_before(segment.cascade, page as u32, start.token);
+                let resume = Resume {
+                    page,
+                    start,
+                    content_before: &before,
+                    segment: &segment,
+                };
+                let windows = windows_for(
+                    axis,
+                    geometries,
+                    page,
+                    redos.last().is_some_and(Option::is_some),
+                    left_out.first_pages,
+                );
+                relayout_with_windows(
+                    inputs, left_out, axis, slices, geometries, &resume, &windows,
+                )?
+                .map(|relaid_out| {
+                    let redo = relaid_out.windowed.then(|| Redo {
+                        page,
+                        start,
+                        content_before: before,
+                        slices: slices[page..].to_vec(),
+                        geometries: geometries[page..].to_vec(),
+                    });
+                    (page, relaid_out, redo)
+                })
+            }
+            None => None,
         };
-        let page = page as usize;
-        let before =
-            segment
-                .document
-                .page_content_before(segment.cascade, page as u32, start.token);
-        // Root and body retain their fragments across the resumed page.
-        // Other boxes crossing the start begin anew in the copy.
-        let roots: Vec<_> = root_boxes(segment.document).collect();
-        let crossing: Vec<CrossingBox> = segment
-            .document
-            .crossing_boxes(page as u32)
-            .into_iter()
-            .filter(|crossing| roots.contains(&(crossing.node.0 as usize)))
-            .collect();
-        let Some((continuation, pages)) = relayout_from(
+        let Some((page, relaid_out, redo)) = relaid_out else {
+            // The pages of a window end before the document does: lay the
+            // window out to the end, and look for the next run there.
+            let redone = redo_window(
+                inputs,
+                left_out,
+                document,
+                cascade,
+                slices,
+                geometries,
+                &mut continuations,
+                &mut redos,
+            );
+            match redone? {
+                Some(page) => {
+                    run_start = page;
+                    continue;
+                }
+                None => break,
+            }
+        };
+        slices.truncate(page);
+        slices.extend(relaid_out.pages);
+        geometries.truncate(page);
+        geometries.extend(relaid_out.geometries);
+        continuations.push(relaid_out.continuation);
+        redos.push(redo);
+        run_start = page;
+    }
+    Ok(continuations)
+}
+
+/// The windows, in pages of the first layout, that a relayout from page
+/// `page` tries. A page of another width after it, among the pages
+/// `geometries` describe, is the one the window must reach. When there is
+/// none and `windowed`, the pages end at an earlier window, so a page of
+/// another width can still follow them: windows of growing size look for
+/// one, up to `first_pages`.
+fn windows_for(
+    axis: PageAxis,
+    geometries: &[ResolvedPageGeometry],
+    page: usize,
+    windowed: bool,
+    first_pages: u32,
+) -> Vec<u32> {
+    let width = axis.inline_size(geometries[page]);
+    let next_run = (page + 1..geometries.len())
+        .find(|&later| (axis.inline_size(geometries[later]) - width).abs() > WIDTH_TOLERANCE);
+    match (axis, next_run) {
+        (PageAxis::X, _) => Vec::new(),
+        (PageAxis::Y, Some(next_run)) => vec![(next_run - page) as u32 + WINDOW_SLACK],
+        (PageAxis::Y, None) if windowed => {
+            std::iter::successors(Some(WINDOW_PAGES), |&pages| pages.checked_mul(2))
+                .take_while(|&pages| pages < first_pages)
+                .collect()
+        }
+        (PageAxis::Y, None) => Vec::new(),
+    }
+}
+
+/// How to lay a windowed continuation out again without its window.
+struct Redo {
+    page: usize,
+    start: PageStart,
+    content_before: Vec<usize>,
+    /// The pages, from `page` on, that the continuation replaced, and their
+    /// geometries.
+    slices: Vec<PageSlice>,
+    geometries: Vec<ResolvedPageGeometry>,
+}
+
+/// Lay the last continuation out again to the end of the document when its
+/// pages end at a window, and give back the page it begins at.
+///
+/// A windowed continuation is kept only when a later continuation resumes
+/// within its window; when that one cannot be laid out after all, the pages
+/// after the window would be missing. When the last continuation cannot be
+/// laid out without its window either, it is dropped, its pages are those it
+/// replaced again, and the continuation before it is looked at in turn.
+/// `None` when no continuation ends at a window.
+#[allow(clippy::too_many_arguments)]
+fn redo_window(
+    inputs: &ContinuationInputs<'_>,
+    left_out: &LeftOut<'_>,
+    document: &Document,
+    cascade: &CascadeResult,
+    slices: &mut Vec<PageSlice>,
+    geometries: &mut Vec<ResolvedPageGeometry>,
+    continuations: &mut Vec<Continuation>,
+    redos: &mut Vec<Option<Redo>>,
+) -> Result<Option<usize>, LayoutError> {
+    let mut redone = None;
+    while redone.is_none()
+        && let Some(redo) = redos.last_mut().and_then(Option::take)
+    {
+        redos.pop();
+        continuations.pop();
+        slices.truncate(redo.page);
+        slices.extend(redo.slices);
+        geometries.truncate(redo.page);
+        geometries.extend(redo.geometries);
+        let segment = continuations
+            .last()
+            .map_or(Segment { document, cascade }, |continuation| Segment {
+                document: &continuation.document,
+                cascade: &continuation.cascade,
+            });
+        let axis = PageAxis::of(segment.document, segment.cascade);
+        let resume = Resume {
+            page: redo.page,
+            start: redo.start,
+            content_before: &redo.content_before,
+            segment: &segment,
+        };
+        let relaid_out =
+            relayout_with_windows(inputs, left_out, axis, slices, geometries, &resume, &[])?;
+        redone = relaid_out.map(|relaid_out| {
+            slices.truncate(redo.page);
+            slices.extend(relaid_out.pages);
+            geometries.truncate(redo.page);
+            geometries.extend(relaid_out.geometries);
+            continuations.push(relaid_out.continuation);
+            redos.push(None);
+            redo.page
+        });
+    }
+    Ok(redone)
+}
+
+/// Where the next continuation resumes the segment it continues.
+struct Resume<'a, 'd> {
+    page: usize,
+    start: PageStart,
+    /// The content the segment has before the token of `start` on its page.
+    content_before: &'a [usize],
+    segment: &'a Segment<'d>,
+}
+
+/// A continuation with its pages, numbered from its first page, and their
+/// geometries.
+struct RelaidOut {
+    continuation: Continuation,
+    pages: Vec<PageSlice>,
+    geometries: Vec<ResolvedPageGeometry>,
+    /// Whether the pages end before the document does, at the end of a
+    /// window: they reach a page of another width, which a later
+    /// continuation lays out, so the pages after it are dropped.
+    windowed: bool,
+}
+
+/// Relay out the pages from `resume`, leaving out as much of the document
+/// as is safe.
+///
+/// The copy first leaves out the content wholly before the page start and,
+/// for each of `windows`, the content wholly after that many pages of the
+/// first layout from the start. A windowed copy is kept only when the pages
+/// before the window's end reach a page of another width that a later
+/// continuation can resume at. When no window does, the copy lays out the
+/// rest of the document; when leaving the content before the start out does
+/// not reproduce the page start, the copy lays out the whole document.
+fn relayout_with_windows(
+    inputs: &ContinuationInputs<'_>,
+    left_out: &LeftOut<'_>,
+    axis: PageAxis,
+    slices: &[PageSlice],
+    geometries: &[ResolvedPageGeometry],
+    resume: &Resume<'_, '_>,
+    windows: &[u32],
+) -> Result<Option<RelaidOut>, LayoutError> {
+    let segment = resume.segment;
+    let token = resume.start.token.node();
+    // Content is left out only of copies whose pages run down the flow.
+    let before = match axis {
+        PageAxis::X => Vec::new(),
+        PageAxis::Y => left_out.before(segment.document, token),
+    };
+    // Root and body retain their fragments across the resumed page. Other
+    // boxes crossing the start begin anew in the copy, unless the content
+    // before them is left out: they then continue their fragments, and
+    // keep the top the segment gave them.
+    let roots: Vec<_> = root_boxes(segment.document).collect();
+    let all_crossing = segment.document.crossing_boxes(resume.page as u32);
+    let root_crossing: Vec<CrossingBox> = all_crossing
+        .iter()
+        .copied()
+        .filter(|crossing| roots.contains(&(crossing.node.0 as usize)))
+        .collect();
+    // Content before the start can still paint from the page of the start
+    // on: the tail of a box overflowing its parent, a box offset down, or
+    // generated text past where the page start names it.
+    let before = if left_out.reaches(
+        &before,
+        segment.document,
+        resume.page..slices.len(),
+        &all_crossing,
+    ) {
+        Vec::new()
+    } else {
+        before
+    };
+    // `continues` tells whether the content before the start is left out.
+    let relayout = |left: &[usize], continues: bool| {
+        relayout_from(
             inputs,
             axis,
             slices,
             geometries,
             RelayoutStart {
-                page,
-                start,
-                earlier: Some(&crossing),
-                content_before: Some(&before),
+                page: resume.page,
+                start: resume.start,
+                earlier: Some(if continues {
+                    &all_crossing
+                } else {
+                    &root_crossing
+                }),
+                content_before: Some(resume.content_before),
+                left_out: left,
             },
-        )?
-        else {
+        )
+    };
+    let relaid_out = |(continuation, pages): (Continuation, Vec<PageSlice>), windowed| {
+        let geometries = (inputs.page_geometries)(&pages);
+        RelaidOut {
+            continuation,
+            pages,
+            geometries,
+            windowed,
+        }
+    };
+    for &pages_ahead in windows {
+        let Some((cut, after)) = left_out.after(token, pages_ahead) else {
             break;
         };
-        slices.truncate(page);
-        slices.extend(pages);
-        geometries.truncate(page);
-        geometries.extend((inputs.page_geometries)(&slices[page..]));
-        continuations.push(continuation);
-        run_start = page;
+        let left: Vec<usize> = before.iter().chain(&after).copied().collect();
+        let Some(copy) = relayout(&left, !before.is_empty())? else {
+            break;
+        };
+        let copy = relaid_out(copy, true);
+        if reaches_the_next_run(axis, &copy, cut) {
+            #[cfg(test)]
+            count_left_out(&before, true);
+            return Ok(Some(copy));
+        }
     }
-    Ok(continuations)
+    if !before.is_empty()
+        && let Some(copy) = relayout(&before, true)?
+    {
+        #[cfg(test)]
+        count_left_out(&before, false);
+        return Ok(Some(relaid_out(copy, false)));
+    }
+    Ok(relayout(&[], false)?.map(|copy| relaid_out(copy, false)))
+}
+
+/// Count a kept copy that leaves `before` out, and a window when `windowed`.
+#[cfg(test)]
+fn count_left_out(before: &[usize], windowed: bool) {
+    if !before.is_empty() {
+        LEFT_OUT_BEFORE.with(|count| count.set(count.get() + 1));
+    }
+    if windowed {
+        WINDOWED.with(|count| count.set(count.get() + 1));
+    }
+}
+
+/// Whether the pages of `copy` before the one its window ends on, where
+/// `cut` begins, reach a page of another width whose start a later
+/// continuation can resume at. Leaving out the content after `cut` changes
+/// only the pages from that one on.
+fn reaches_the_next_run(axis: PageAxis, copy: &RelaidOut, cut: usize) -> bool {
+    let cut = raikiri_traits::NodeId::new(cut as u64);
+    let document = &copy.continuation.document;
+    // A copy that ends before `cut` holds only pages before it.
+    let end = copy
+        .pages
+        .iter()
+        .position(|slice| {
+            document
+                .page_fragments(slice.page_index)
+                .any(|fragment| fragment.node() == cut)
+        })
+        .unwrap_or(copy.pages.len());
+    let width = axis.inline_size(copy.geometries[0]);
+    let other_widths = (1..end)
+        .filter(|&index| (axis.inline_size(copy.geometries[index]) - width).abs() > WIDTH_TOLERANCE)
+        .map(|index| copy.pages[index].page_index);
+    document
+        .first_page_start(&copy.continuation.cascade, other_widths)
+        .is_some()
+}
+
+/// What the copies of one layout run may leave out of their layout.
+struct LeftOut<'d> {
+    pristine: &'d Document,
+    /// The element cascade of the document.
+    cascade: &'d CascadeResult,
+    /// The first layout of the document, whose pages name where a window of
+    /// pages ends.
+    first: &'d Document,
+    /// The number of pages of `first`; none when it was not laid out.
+    first_pages: u32,
+    /// Whether the document lets any content be left out.
+    allowed: bool,
+    /// Whether the content before a page start can be left out too.
+    before_allowed: bool,
+    /// The first page of `first` that each node has a fragment on.
+    node_pages: std::cell::OnceCell<Vec<u32>>,
+}
+
+impl<'d> LeftOut<'d> {
+    fn new(
+        inputs: &ContinuationInputs<'d>,
+        first: &'d Document,
+        cascade: &'d CascadeResult,
+        first_pages: usize,
+    ) -> Self {
+        #[cfg(test)]
+        let enabled = LEAVE_CONTENT_OUT.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let enabled = true;
+        let allowed = enabled && left_out::may_leave_content_out(inputs.pristine, cascade);
+        Self {
+            pristine: inputs.pristine,
+            cascade,
+            first,
+            first_pages: u32::try_from(first_pages).unwrap_or(u32::MAX),
+            allowed,
+            before_allowed: allowed
+                && !left_out::layout_roots_paint_their_box(inputs.pristine, cascade)
+                && !left_out::has_absolute_boxes(inputs.pristine, cascade),
+            node_pages: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The elements wholly before `token` that a copy resuming at `token`
+    /// can leave out, laid out in `layout`; none when it cannot leave any
+    /// out. A float or a positioned box there could reach the pages from
+    /// the start on, so none is left out then. Nor is any when a box
+    /// crossing the start paints images over its box, which the copy begins
+    /// lower.
+    fn before(&self, layout: &Document, token: usize) -> Vec<usize> {
+        let crossing_images = || {
+            self.pristine.ancestors(token).any(|ancestor| {
+                self.cascade
+                    .computed
+                    .get(ancestor)
+                    .is_some_and(left_out::paints_images_over_its_box)
+            })
+        };
+        if !self.before_allowed || crossing_images() {
+            return Vec::new();
+        }
+        left_out::skipped_before(self.pristine, layout, self.cascade, token)
+            .filter(|skipped| {
+                !left_out::holds_out_of_flow_boxes(self.pristine, self.cascade, skipped, true)
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether content of the subtrees of `roots`, or boxes generated for
+    /// it, is on pages `pages` of `layout`. A box of `roots` crossing onto
+    /// the first of them with none of its lines there continues its
+    /// fragment instead.
+    fn reaches(
+        &self,
+        roots: &[usize],
+        layout: &Document,
+        pages: Range<usize>,
+        crossing: &[CrossingBox],
+    ) -> bool {
+        if roots.is_empty() {
+            return false;
+        }
+        let inside = left_out::inside_subtrees(self.pristine, roots);
+        let is_inside = |id: usize| {
+            let owner = generated_origin(id).map_or(id, |(element, _)| element);
+            inside.get(owner).copied().unwrap_or(false)
+        };
+        let first = pages.start;
+        let continued = |page: usize, node: NodeId| {
+            page == first
+                && roots.contains(&(node.0 as usize))
+                && crossing.iter().any(|crossing| crossing.node == node)
+        };
+        pages.into_iter().any(|page| {
+            layout.page_fragments(page as u32).any(|fragment| {
+                is_inside(fragment.node().0 as usize) && !continued(page, fragment.node())
+            }) || layout.page_text_roots(page as u32).any(is_inside)
+        })
+    }
+
+    /// Where a window of `pages_ahead` pages of the first layout from the
+    /// page holding `token` ends, and the elements wholly after that point
+    /// that a copy laying out the window can leave out; `None` when the
+    /// first layout ends before it or nothing there can be left out.
+    fn after(&self, token: usize, pages_ahead: u32) -> Option<(usize, Vec<usize>)> {
+        if !self.allowed {
+            return None;
+        }
+        let first_page = *self.node_pages().get(token)?;
+        let end = first_page.checked_add(pages_ahead)?;
+        let (cut_page, start) = self.first.first_page_start(
+            self.cascade,
+            (end..self.first_pages).take(WINDOW_END_CANDIDATES),
+        )?;
+        let cut = start.token.node();
+        let after = left_out::skipped_after(self.pristine, self.first, self.cascade, cut)?;
+        // Content after the cut that paints in the window, such as a box
+        // offset up or pulled up by a negative margin, must stay.
+        let window = first_page as usize..cut_page as usize;
+        (!after.is_empty() && !self.reaches(&after, self.first, window, &[]))
+            .then_some((cut, after))
+    }
+
+    /// The first page of the first layout that each node has a fragment on,
+    /// or `u32::MAX`.
+    fn node_pages(&self) -> &[u32] {
+        self.node_pages.get_or_init(|| {
+            let mut pages = vec![u32::MAX; self.pristine.node_count()];
+            for page in (0..self.first_pages).rev() {
+                for fragment in self.first.page_fragments(page) {
+                    if let Some(first) = usize::try_from(fragment.node().0)
+                        .ok()
+                        .and_then(|node| pages.get_mut(node))
+                    {
+                        *first = page;
+                    }
+                }
+            }
+            pages
+        })
+    }
 }
 
 /// Source root boxes whose fragment sequences span continuation layouts.
@@ -390,6 +864,10 @@ struct RelayoutStart<'a> {
     /// page. The relayout does not reproduce the page start when it puts
     /// other content there.
     content_before: Option<&'a [usize]>,
+    /// Elements the copy lays out as `display: none`, besides
+    /// [`ContinuationInputs::skipped`]: content wholly before the page start
+    /// or wholly after the pages the copy is laid out for.
+    left_out: &'a [usize],
 }
 
 /// The heights of the pages that a relayout lays out: a lead page first when
@@ -506,6 +984,7 @@ impl<'a> Relayout<'a> {
         let mut cascade = (inputs.cascade_for_page)(&slices[resume.page]);
         let mut document = inputs.pristine.clone();
         document.skip_layout(&mut cascade, inputs.skipped);
+        document.skip_layout(&mut cascade, resume.left_out);
         match resume.start.token {
             PageStartToken::Line { text, offset } => {
                 document.set_continuation_break(Some((text, offset)));

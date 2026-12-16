@@ -135,3 +135,31 @@ fn computed_styles_reads_and_writes_like_a_vector() {
         ])
     );
 }
+
+#[test]
+fn changing_many_nodes_copies_each_shared_allocation_once() {
+    let (mut result, cells, texts) = table(3);
+    let kept = cells[8];
+    let changed: Vec<usize> = cells[..8].iter().chain(&texts[..2]).copied().collect();
+    let len = result.computed.len();
+    result
+        .computed
+        .change_each(changed.iter().copied().chain([cells[0], len]), |values| {
+            values.display = DisplayValue::None
+        });
+    for &node in &changed {
+        assert_eq!(
+            result.computed[node].display,
+            DisplayValue::None,
+            "node {node}"
+        );
+    }
+    for &cell in &cells[1..8] {
+        assert!(result.computed.shares(cells[0], cell), "cell {cell}");
+    }
+    assert!(result.computed.shares(texts[0], texts[1]));
+    assert!(!result.computed.shares(cells[0], texts[0]));
+    assert_ne!(result.computed[kept].display, DisplayValue::None);
+    assert!(!result.computed.shares(cells[0], kept));
+    assert_eq!(result.computed.len(), len);
+}
