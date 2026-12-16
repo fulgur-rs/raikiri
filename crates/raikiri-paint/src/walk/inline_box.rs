@@ -564,15 +564,16 @@ fn carried_edges(
         raikiri_style::resolve::ComputedLengthPercentageOrCalc::Px(0.0),
     );
     // The same rule as the element visit: radii only for a box that draws a
-    // border or a background.
+    // border, a background or a shadow.
     let has_background_image = cv.has_background_image();
+    let has_shadow = !cv.box_shadow.is_empty();
     let joined_radius = |border: &Sides<raikiri_style::resolve::ComputedBorder>| {
         let has_border = [&border.top, &border.right, &border.bottom, &border.left]
             .iter()
             .any(|side| side.width().px() > 0.0 && side.style() != BorderStyle::None);
         paintable_border_radius(
             &cv.border_radius,
-            has_border || cv.background_color.a > 0 || has_background_image,
+            has_border || cv.background_color.a > 0 || has_background_image || has_shadow,
         )
     };
     let full_radius = joined_radius(&cv.border);

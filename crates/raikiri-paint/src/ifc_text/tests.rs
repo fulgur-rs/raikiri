@@ -2036,9 +2036,9 @@ fn the_start_border_follows_the_elements_own_direction() {
 }
 
 #[test]
-fn an_inline_shadow_without_a_border_or_background_has_square_corners() {
-    // The element visit drops the radius of a box that draws neither a border
-    // nor a background; the shadow then has square corners on both paths.
+fn an_inline_shadow_without_a_border_or_background_keeps_its_corners() {
+    // A shadow follows the border radius whether or not the box draws a
+    // border or a background, as Chromium draws it.
     let build = |doc: &mut Document, root: usize| {
         doc.append_text(root, "aa");
         let inner = doc.append_element(
@@ -2051,11 +2051,8 @@ fn an_inline_shadow_without_a_border_or_background_has_square_corners() {
     let on = painted_root("width:200px", build);
     let shadows = box_shadows_with_radius(&on);
     assert_eq!(shadows.len(), 1);
-    assert_eq!(shadows[0].2, 0, "the corners are square");
-    assert_eq!(
-        format!("{:?}", box_shadows_with_radius(&on)),
-        "[([1408, 128, 2688, 768], Solid(AlphaColor { components: [0.0, 1.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> }), 0)]"
-    );
+    assert_eq!(shadows[0].0, [1408, 128, 2688, 768]);
+    assert_eq!(shadows[0].2, px(4), "the corners are rounded");
 }
 
 #[test]

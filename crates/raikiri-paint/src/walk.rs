@@ -3619,12 +3619,18 @@ fn fill_rounded_background(
 }
 
 /// The radius of a shadow corner whose border corner has the radius
-/// `radius`, for the spread distance `spread`: a square corner stays square
-/// (CSS Backgrounds 3 §7.1.1), and a rounded one grows or shrinks by the
-/// spread, down to square.
+/// `radius`, for the spread distance `spread` (CSS Backgrounds 3 §7.1.1),
+/// the rule the overflow clip edge follows too.
+///
+/// A square corner stays square. A corner rounded less than the spread
+/// grows by the spread times `1 + (radius / spread - 1)^3`, so that a small
+/// radius does not round the shadow as much as the spread would; a negative
+/// spread shrinks the corner, down to square.
 fn spread_radius(radius: f64, spread: f64) -> f64 {
     if radius <= 0.0 {
         0.0
+    } else if spread > radius {
+        radius + spread * (1.0 + (radius / spread - 1.0).powi(3))
     } else {
         (radius + spread).max(0.0)
     }
@@ -3834,7 +3840,7 @@ pub(crate) fn paint_element_inset_box_shadows(
             padding_box.y1 + offset_y - spread + past(cut_bottom, -offset_y),
         );
         // The hole's corners shrink by the spread, and grow by a negative
-        // one where they are rounded.
+        // one where they are rounded (CSS Backgrounds 3 §7.1.1).
         let hole_radii = radii.map(|corner| {
             let corner = corner.map(|radius| spread_radius(radius, -spread));
             if corner.contains(&0.0) {

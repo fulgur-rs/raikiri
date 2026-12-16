@@ -1,4 +1,5 @@
-//! Outer box shadows drawn from a precomputed image on raster backends.
+//! Outer box shadows drawn from a precomputed image on raster backends, and
+//! unblurred ones as filled shapes.
 //!
 //! The blurred rounded rectangle model is the one vello_cpu evaluates for
 //! `fill_blurred_rounded_rect` (adapted from Raph Levien's `blurrr`
@@ -459,7 +460,14 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         radius: f64,
         std_dev: f64,
     ) {
-        if !self.draw_shadow_image(transform, rect, brush, radius, std_dev) {
+        if std_dev <= 0.0 {
+            // An unblurred shadow is a plain rounded rectangle, filled with
+            // antialiased edges as any other shape; the blurred model draws
+            // its edge hard.
+            let shape = kurbo::RoundedRect::from_rect(rect, radius.max(0.0));
+            self.scene
+                .fill(Fill::NonZero, transform, brush, None, &shape);
+        } else if !self.draw_shadow_image(transform, rect, brush, radius, std_dev) {
             self.scene
                 .draw_box_shadow(transform, rect, brush, radius, std_dev);
         }
