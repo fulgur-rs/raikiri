@@ -5080,6 +5080,35 @@ fn relative_inset(
     (dx, dy)
 }
 
+/// The baseline of a single-line text control from its border-box
+/// block-start edge, for a border box of `size`. The control centers its
+/// line of text in its content box, and its baseline is that of the line,
+/// whatever its overflow. `basis` is the width the percentages of the box's
+/// edges resolve against.
+pub(crate) fn text_control_baseline(
+    tree: &LayoutSession<'_>,
+    node: usize,
+    size: Size<f32>,
+    basis: Option<f32>,
+) -> Option<f32> {
+    use raikiri_style::property::WritingMode as Item;
+    let (line, baseline) = tree.nodes[node].text_control_line()?;
+    let style = tree.physical_style(node);
+    let edges = style.padding().resolve_or_zero(basis) + style.border().resolve_or_zero(basis);
+    // The line's over edge, which `baseline` is measured from, faces the
+    // block-start edge in every mode but `vertical-lr`, where it faces the
+    // block-end edge.
+    let (start, end, size, from_over) = match crate::layout::dispatch::used_writing_mode(tree, node)
+    {
+        Item::HorizontalTb => (edges.top, edges.bottom, size.height, true),
+        Item::VerticalLr => (edges.left, edges.right, size.width, false),
+        Item::SidewaysLr => (edges.left, edges.right, size.width, true),
+        _ => (edges.right, edges.left, size.width, true),
+    };
+    let baseline = if from_over { baseline } else { line - baseline };
+    Some(start + (size - start - end - line) / 2.0 + baseline)
+}
+
 /// The baseline of an atomic inline from its border-box block-start edge, if
 /// it has one. An inline-block that is a scroll container has none: it sits
 /// on its bottom margin edge (CSS 2.1 10.8.1). `overflow: clip` does not make
@@ -5091,25 +5120,8 @@ fn atomic_baseline(
     output: &LayoutOutput,
     basis: f32,
 ) -> Option<f32> {
-    // A single-line text control centers its line of text in its content
-    // box, and its baseline is that of the line, whatever its overflow.
-    if let Some((line, baseline)) = tree.nodes[node].text_control_line() {
-        use raikiri_style::property::WritingMode as Item;
-        let style = tree.physical_style(node);
-        let edges = style.padding().resolve_or_zero(Some(basis))
-            + style.border().resolve_or_zero(Some(basis));
-        // The line's over edge, which `baseline` is measured from, faces the
-        // block-start edge in every mode but `vertical-lr`, where it faces
-        // the block-end edge.
-        let (start, end, size, from_over) =
-            match crate::layout::dispatch::used_writing_mode(tree, node) {
-                Item::HorizontalTb => (edges.top, edges.bottom, output.size.height, true),
-                Item::VerticalLr => (edges.left, edges.right, output.size.width, false),
-                Item::SidewaysLr => (edges.left, edges.right, output.size.width, true),
-                _ => (edges.right, edges.left, output.size.width, true),
-            };
-        let baseline = if from_over { baseline } else { line - baseline };
-        return Some(start + (size - start - end - line) / 2.0 + baseline);
+    if let Some(baseline) = text_control_baseline(tree, node, output.size, Some(basis)) {
+        return Some(baseline);
     }
     let overflow = tree.physical_style(node).overflow();
     let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);

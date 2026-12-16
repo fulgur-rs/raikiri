@@ -104,6 +104,32 @@ fn the_line_of_an_input_is_centered_in_its_content_box() {
 }
 
 #[test]
+fn flex_and_grid_items_align_with_the_line_of_an_input() {
+    assert_eq!(
+        boxes(
+            "<div style=\"display:flex;align-items:baseline\"><input id=i>\
+             <span id=s style=\"font:20px/20px Ahem\">X</span></div>"
+        ),
+        "i:0,5,208,16 s:208,0,20,20"
+    );
+    assert_eq!(
+        boxes(
+            "<div style=\"display:grid;grid-template-columns:auto auto;\
+             align-items:baseline;justify-content:start\"><input id=i style=\"height:40px\">\
+             <span id=s style=\"font:20px/20px Ahem\">X</span></div>"
+        ),
+        "i:0,0,208,46 s:208,10,20,20"
+    );
+    assert_eq!(
+        boxes(
+            "<div style=\"display:inline-flex;align-items:baseline\">\
+             <input id=i style=\"padding:7px 1px\"><span id=s>X</span></div>"
+        ),
+        "i:0,0,206,28 s:206,9,10,10"
+    );
+}
+
+#[test]
 fn the_baseline_of_a_vertical_input_follows_its_line_over_edge() {
     for (mode, expected) in [
         (

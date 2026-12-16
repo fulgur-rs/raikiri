@@ -1238,6 +1238,18 @@ impl LayoutSession<'_> {
         // spec: https://www.w3.org/TR/css-contain-2/#containment-layout
         if exports_no_baseline(self, idx) {
             output.baselines = Baselines::NONE;
+        } else if used_writing_mode(self, idx) == raikiri_style::property::WritingMode::HorizontalTb
+            && let Some(baseline) = crate::layout::ifc::boxes::text_control_baseline(
+                self,
+                idx,
+                output.size,
+                inputs.parent_size.width,
+            )
+        {
+            // A single-line text control has no line box of its own for a
+            // flex or grid container to find: it exports the baseline of
+            // its centered line of text (CSS Box Alignment 3 §9.1).
+            output.baselines.first = Some(baseline);
         }
         // A grid container reads this when its algorithm returns, and the
         // last layout the algorithm performs of an item is the one that
