@@ -796,8 +796,10 @@ fn apply_computed_to_style_in_session_inner(
 }
 
 /// Whether element `idx`, one of `unshown`, has had nothing written to it by
-/// layout: such a box is never laid out, so it takes only its display and
-/// keeps no state of its own.
+/// layout: such a box lays out to nothing, so it takes only its display and
+/// keeps no state of its own. Block flow keeps it that way; a flex or grid
+/// container may still write to its hidden items, which are then bridged
+/// in full from the next pass on.
 fn stays_unbridged(doc: &mut Document, unshown: &[bool], idx: usize) -> bool {
     unshown.get(idx).copied().unwrap_or(false) && doc.nodes[idx].written_state().is_none()
 }
