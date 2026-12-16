@@ -133,7 +133,8 @@ struct TableGrid {
     col_widths: Vec<ColSizing>,
     /// The columns of the `<col>` and `<colgroup>` elements, in their order,
     /// that left the grid because no cell starts in them and nothing sizes
-    /// them (see [`merged_columns`]); empty when none did.
+    /// them (see [`merged_columns`]); empty when the table keeps every
+    /// column whatever its cells, as a fixed or vertical table does.
     merged_columns: Vec<bool>,
 }
 
@@ -3293,7 +3294,23 @@ fn cell_column_range(
     Ok(start..end)
 }
 
+#[cfg(test)]
 fn build_table_grid(
+    doc: &LayoutSession<'_>,
+    table_idx: usize,
+) -> Result<TableGrid, raikiri_traits::LayoutError> {
+    Ok(finish_table_grid(
+        doc,
+        table_idx,
+        build_table_placement(doc, table_idx)?,
+    ))
+}
+
+/// The table's cells placed on its grid, with every column the rows, row
+/// spans and `<col>` elements reach. The columns that the table then leaves
+/// out depend on sizes that probes may override, so [`finish_table_grid`]
+/// removes them on each use.
+fn build_table_placement(
     doc: &LayoutSession<'_>,
     table_idx: usize,
 ) -> Result<TableGrid, raikiri_traits::LayoutError> {
@@ -3348,13 +3365,19 @@ fn build_table_grid(
     n_cols = n_cols.max(rowspan::reserve_columns(doc, table_idx, &rows, &mut cells)?);
     let col_widths = collect_col_widths(doc, table_idx)?;
     n_cols = n_cols.max(col_widths.len() as u16);
-    let grid = TableGrid {
+    Ok(TableGrid {
         n_cols,
         rows,
         cells,
         col_widths,
         merged_columns: Vec::new(),
-    };
+    })
+}
+
+/// `grid`, as [`build_table_placement`] built it, without the columns that
+/// [`merged_columns`] leaves out, and with every column a streamed window
+/// measured.
+fn finish_table_grid(doc: &LayoutSession<'_>, table_idx: usize, grid: TableGrid) -> TableGrid {
     let merged = merged_columns(doc, table_idx, &grid);
     let mut grid = if merged.contains(&true) {
         TableGrid {
@@ -3362,7 +3385,10 @@ fn build_table_grid(
             ..without_collapsed_columns(&grid, &merged, true)
         }
     } else {
-        grid
+        TableGrid {
+            merged_columns: merged,
+            ..grid
+        }
     };
     if let Some(WindowColumns::Apply(measured)) = &doc.document.window_columns {
         // Each measurement vector was allocated from a u16 grid column count.
@@ -3370,7 +3396,7 @@ fn build_table_grid(
             .n_cols
             .max(u16::try_from(measured.len()).expect("table column count"));
     }
-    Ok(grid)
+    grid
 }
 
 /// Authored sizing of one `<col>`: width + min/max-width (lengths only;
@@ -3420,11 +3446,16 @@ fn collect_col_widths(
 /// spans it, or a `<col>` with only `min-width` or `max-width`, adds no
 /// width. A table with the fixed layout algorithm keeps all its columns,
 /// and so does a vertical table, whose `<col>` elements size their columns
-/// with `height`.
+/// with `height`. A table streamed in row windows keeps them too, since each
+/// window sees only some of the cells and all windows share one set of
+/// column widths.
 fn merged_columns(doc: &LayoutSession<'_>, table_idx: usize, grid: &TableGrid) -> Vec<bool> {
     let fixed = doc.nodes[table_idx].table_layout == TableLayoutValue::Fixed
         && !doc.table_style(table_idx).size().width.is_auto();
-    if fixed || table_writing_mode(doc, table_idx).is_vertical() {
+    if fixed
+        || doc.document.window_columns.is_some()
+        || table_writing_mode(doc, table_idx).is_vertical()
+    {
         return Vec::new();
     }
     let mut merged = vec![true; usize::from(grid.n_cols)];
@@ -4571,15 +4602,21 @@ fn resolve_column_widths(
         .iter()
         .map(|column| column.stated_length.is_some())
         .collect();
+    let occupied: Vec<bool> = contributions.iter().map(|column| column.occupied).collect();
     drop(contributions);
     let mut col_min_full = col_min.clone();
     let mut col_max_full = col_max.clone();
 
     // A `<col>` percentage constrains its column from the start, before
     // the cells that span it ask for theirs. A column with no cells keeps
-    // it too, as Chromium does: the table only kept the column for it.
+    // it too where the table merges unsized columns away, as Chromium
+    // does: the table only kept the column for it. Elsewhere it is
+    // indefinite for a column with no cells.
+    let keeps_for_width = !grid.merged_columns.is_empty();
     for (c, sz) in grid.col_widths.iter().enumerate().take(n) {
-        if let ExpandedDimension::Percent(percent) = sz.width.expand() {
+        if let ExpandedDimension::Percent(percent) = sz.width.expand()
+            && (occupied[c] || keeps_for_width)
+        {
             col_pct[c] = f32_max_compat(col_pct[c], percent);
         }
     }

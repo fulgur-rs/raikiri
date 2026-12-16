@@ -3324,49 +3324,56 @@ fn resolve_column_widths_definite_avail_nonfit_keeps_colspan_minimum() {
 }
 
 #[test]
-fn resolve_column_widths_col_percent_holds_for_unoccupied_column() {
-    let mut doc = Document::new();
-    let grid = super::TableGrid {
-        merged_columns: Vec::new(),
-        n_cols: 2,
-        rows: vec![], // no cells at all: column 1 is unoccupied
-        cells: vec![],
-        col_widths: vec![
-            super::ColSizing {
-                width: Dimension::length(60.0),
-                min_width: Dimension::auto(),
-                max_width: Dimension::auto(),
+fn resolve_column_widths_col_percent_on_unoccupied_column_follows_merging() {
+    // Where the table merges unsized columns away, an empty column with a
+    // percentage stayed only for it, and the 25% holds as in Chromium: the
+    // column takes its share of the table and the length column the rest.
+    // Where it keeps every column (fixed, vertical or streamed tables), the
+    // percentage is indefinite for a column without cells, which then
+    // takes the leftover space like an auto column.
+    for (merged_columns, expected) in [
+        (vec![false, false], [150.0, 50.0]),
+        (Vec::new(), [60.0, 140.0]),
+    ] {
+        let mut doc = Document::new();
+        let grid = super::TableGrid {
+            merged_columns,
+            n_cols: 2,
+            rows: vec![], // no cells at all: column 1 is unoccupied
+            cells: vec![],
+            col_widths: vec![
+                super::ColSizing {
+                    width: Dimension::length(60.0),
+                    min_width: Dimension::auto(),
+                    max_width: Dimension::auto(),
+                },
+                super::ColSizing {
+                    width: Dimension::percent(0.25),
+                    min_width: Dimension::auto(),
+                    max_width: Dimension::auto(),
+                },
+            ],
+        };
+        let inputs = LayoutInput {
+            known_dimensions: Size {
+                width: Some(200.0),
+                height: None,
             },
-            super::ColSizing {
-                width: Dimension::percent(0.25),
-                min_width: Dimension::auto(),
-                max_width: Dimension::auto(),
+            ..column_probe_input()
+        };
+        let widths = resolve_column_widths_in_session(
+            &mut doc,
+            &grid,
+            inputs,
+            Size {
+                width: 0.0,
+                height: 0.0,
             },
-        ],
-    };
-    let inputs = LayoutInput {
-        known_dimensions: Size {
-            width: Some(200.0),
-            height: None,
-        },
-        ..column_probe_input()
-    };
-    let widths = resolve_column_widths_in_session(
-        &mut doc,
-        &grid,
-        inputs,
-        Size {
-            width: 0.0,
-            height: 0.0,
-        },
-        0.0,
-    );
-
-    // The 25% holds even though no cell occupies the column, as in
-    // Chromium: the column takes its share of the table and the auto
-    // column the rest.
-    assert!((widths[0] - 150.0).abs() < 1.0, "widths: {widths:?}");
-    assert!((widths[1] - 50.0).abs() < 1.0, "widths: {widths:?}");
+            0.0,
+        );
+        assert!((widths[0] - expected[0]).abs() < 1.0, "widths: {widths:?}");
+        assert!((widths[1] - expected[1]).abs() < 1.0, "widths: {widths:?}");
+    }
 }
 
 #[test]
