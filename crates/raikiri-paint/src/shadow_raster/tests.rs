@@ -72,32 +72,192 @@ fn image_shadow_matches_through_a_rotation_and_scale() {
     assert!(difference <= 6, "channels differ by {difference}");
 }
 
+/// The image pixels and the image-to-device transform of the first image
+/// fill among `commands`.
+fn first_image(commands: &[RenderCommand]) -> (&peniko::ImageBrush, Affine) {
+    commands
+        .iter()
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => match &fill.brush {
+                anyrender::Paint::Image(image) => Some((
+                    image,
+                    fill.transform * fill.brush_transform.unwrap_or_default(),
+                )),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("an image fill")
+}
+
 #[test]
-fn blurred_shadow_is_drawn_as_one_image_fill() {
+fn blurred_shadow_is_drawn_from_image_corners_and_edge_gradients() {
     let rect = Rect::new(10.0, 20.0, 110.0, 70.0);
     let commands = shadow_commands(|scene| {
         scene.draw_box_shadow(Affine::IDENTITY, rect, GREY, 4.0, 8.0);
     });
-    let [RenderCommand::Fill(fill)] = commands.as_slice() else {
-        panic!("one fill, got {commands:?}");
-    };
-    let anyrender::Paint::Image(image) = &fill.brush else {
-        panic!("an image brush");
-    };
+    let place =
+        Affine::translate((10.0, 20.0)) * Affine::scale(2.0) * Affine::translate((-11.0, -11.0));
+    let mut images = 0;
+    let mut gradients = 0;
+    let mut covered = 0.0;
+    for command in &commands {
+        let RenderCommand::Fill(fill) = command else {
+            panic!("only fills, got {command:?}");
+        };
+        // Each piece is a device rectangle painted through the image's
+        // placement.
+        assert_eq!(fill.transform, Affine::IDENTITY);
+        assert_eq!(fill.brush_transform, Some(place));
+        match &fill.brush {
+            anyrender::Paint::Image(_) => images += 1,
+            anyrender::Paint::Gradient(_) => gradients += 1,
+            brush => panic!("an image or gradient brush, got {brush:?}"),
+        }
+        covered += kurbo::Shape::area(&fill.shape).abs();
+    }
+    // The four corners in one image fill; the middle band in two gradient
+    // fills, one per edge, and the bands above and below it in one each.
+    assert_eq!((images, gradients), (1, 4));
+    let (image, _) = first_image(&commands);
     // Four samples per standard deviation halve the resolution: 50x25
     // pixels, 2.5 standard deviations and one transparent pixel past each
     // side.
     assert_eq!((image.image.width, image.image.height), (72, 47));
-    assert_eq!(
-        fill.transform,
-        Affine::translate((10.0, 20.0)) * Affine::scale(2.0) * Affine::translate((-11.0, -11.0))
-    );
+    // The pieces tile the image's placement without overlapping.
+    assert!((covered - 144.0 * 94.0).abs() < 1e-6, "{covered}");
     // The pixel outside the painted extent is transparent.
     let pixels = image.image.data.data();
     assert_eq!(pixels[3], 0);
     let center = (23 * 72 + 36) * 4;
     assert_eq!(&pixels[center..center + 3], &[20, 30, 40]);
     assert!(pixels[center + 3] > 190, "the center is nearly opaque");
+}
+
+/// Rasterize the shadow image of `rect` placed by `transform` as one image
+/// fill, the way it is drawn when it cannot be cut into pieces.
+fn whole_image_raster(transform: Affine, rect: Rect, radius: f64, std_dev: f64) -> Vec<u8> {
+    let resolution = image_resolution(transform).min(SAMPLES_PER_STD_DEV / std_dev);
+    let shape = ShadowShape {
+        width: (rect.width() * resolution) as f32,
+        height: (rect.height() * resolution) as f32,
+        radius: (radius * resolution) as f32,
+        std_dev: (std_dev * resolution) as f32,
+    };
+    let shadow = shadow_brush(shape, GREY.to_rgba8().to_u8_array()).expect("an image");
+    let (width, height) = shape.image_size();
+    let place = transform
+        * Affine::translate((rect.x0, rect.y0))
+        * Affine::scale(resolution.recip())
+        * Affine::translate((-shape.margin(), -shape.margin()));
+    raster(|scene| {
+        scene.fill(
+            Fill::NonZero,
+            place,
+            shadow.brush.as_ref(),
+            None,
+            &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        );
+    })
+}
+
+#[test]
+fn pieces_draw_what_the_whole_image_draws() {
+    for (transform, rect, radius, std_dev) in [
+        (
+            Affine::IDENTITY,
+            Rect::new(30.0, 25.0, 170.0, 125.0),
+            12.0,
+            8.0,
+        ),
+        // Fractional placement and a scale between the image's steps.
+        (
+            Affine::translate((3.3, 1.7)) * Affine::scale(1.3),
+            Rect::new(20.0, 15.0, 120.0, 90.0),
+            8.0,
+            6.0,
+        ),
+        // A mirrored placement.
+        (
+            Affine::translate((200.0, 0.0)) * Affine::scale_non_uniform(-1.0, 1.0),
+            Rect::new(30.0, 25.0, 170.0, 125.0),
+            0.0,
+            10.0,
+        ),
+        // A box hundreds of image pixels long with a sharp blur: its edges'
+        // gradients must stay as fine as the image.
+        (
+            Affine::IDENTITY,
+            Rect::new(-800.0, 60.0, 180.0, 100.0),
+            0.0,
+            2.5,
+        ),
+        (
+            Affine::IDENTITY,
+            Rect::new(20.0, 60.0, 1000.0, 100.0),
+            0.0,
+            2.5,
+        ),
+        (
+            Affine::IDENTITY,
+            Rect::new(60.0, -700.0, 110.0, 140.0),
+            3.0,
+            2.5,
+        ),
+    ] {
+        let commands = shadow_commands(|scene| {
+            scene.draw_box_shadow(transform, rect, GREY, radius, std_dev);
+        });
+        assert_eq!(commands.len(), 5, "{rect:?} is drawn in pieces");
+        let whole = whole_image_raster(transform, rect, radius, std_dev);
+        let pieces = raster(|scene| {
+            ShadowImageScene::new(scene).draw_box_shadow(transform, rect, GREY, radius, std_dev);
+        });
+        // The gradients interpolate between the same samples the image's
+        // filter does, at their own precision: the pieces stay within the
+        // bound the whole image keeps to the blur model.
+        let analytic = raster(|scene| {
+            scene.draw_box_shadow(transform, rect, GREY, radius, std_dev);
+        });
+        let from_whole = largest_difference(&analytic, &whole);
+        let from_pieces = largest_difference(&analytic, &pieces);
+        assert!(
+            from_whole <= 3 && from_pieces <= 3 && largest_difference(&whole, &pieces) <= 3,
+            "{rect:?} {transform:?}: {from_pieces} from the model, the whole image {from_whole}"
+        );
+    }
+}
+
+#[test]
+fn rotated_or_thin_shadows_are_drawn_as_one_image_fill() {
+    for (transform, rect) in [
+        // A rotation would leave the pieces' seams between device pixels.
+        (
+            Affine::translate((100.0, 80.0)) * Affine::rotate(0.3),
+            Rect::new(-40.0, -25.0, 40.0, 25.0),
+        ),
+        // Scaled down, the repeated rows cover no whole device pixel.
+        (Affine::scale(0.3), Rect::new(0.0, 0.0, 40.0, 40.0)),
+    ] {
+        let commands = shadow_commands(|scene| {
+            scene.draw_box_shadow(transform, rect, GREY, 0.0, 8.0);
+        });
+        let [RenderCommand::Fill(fill)] = commands.as_slice() else {
+            panic!("{rect:?}: one fill, got {commands:?}");
+        };
+        assert!(matches!(fill.brush, anyrender::Paint::Image(_)));
+        assert_eq!(fill.brush_transform, None);
+    }
+    // The scaled-down shadow's image does repeat rows: drawn larger, it is
+    // cut into pieces.
+    let shape = ShadowShape {
+        width: 20.0,
+        height: 20.0,
+        radius: 0.0,
+        std_dev: 4.0,
+    };
+    let shadow = shadow_brush(shape, GREY.to_rgba8().to_u8_array()).expect("an image");
+    assert!(shadow.slices.is_some());
 }
 
 #[test]
@@ -152,24 +312,18 @@ fn magnified_shadow_is_rasterized_at_the_device_resolution() {
     let commands = shadow_commands(|scene| {
         scene.draw_box_shadow(Affine::scale(1.8), rect, GREY, 0.0, 1.5);
     });
-    let [RenderCommand::Fill(fill)] = commands.as_slice() else {
-        panic!("one fill, got {commands:?}");
-    };
-    let anyrender::Paint::Image(image) = &fill.brush else {
-        panic!("an image brush");
-    };
+    let (image, placed) = first_image(&commands);
     // The scale rounds up to 2: 80x40 pixels, an 8 pixel extent and one
     // transparent pixel past each side.
     assert_eq!((image.image.width, image.image.height), (98, 58));
     let expected = Affine::scale(1.8) * Affine::scale(0.5) * Affine::translate((-9.0, -9.0));
     assert!(
-        fill.transform
+        placed
             .as_coeffs()
             .iter()
             .zip(expected.as_coeffs())
             .all(|(a, b)| (a - b).abs() < 1e-9),
-        "{:?}",
-        fill.transform
+        "{placed:?}"
     );
 }
 
