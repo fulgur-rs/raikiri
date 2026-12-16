@@ -115,7 +115,9 @@ fn painter_reads_text_runs_through_raikiri_html_only() {
     let page = result.pages().next().expect("one page");
     let runs: Vec<PositionedGlyphRun<'_>> = page.text_runs();
     let texts: Vec<&str> = runs.iter().map(|run| run.text).collect();
-    assert_eq!(texts, ["go ", "ab ", "cd"]);
+    assert_eq!(texts, ["go ", "ab ", "cd", "up"]);
+    assert!(runs[..3].iter().all(|run| !run.vertical));
+    assert!(runs[3].vertical);
 
     let before = &runs[0];
     let RunSource::Generated(element, GeneratedKind::Before) = before.source else {
@@ -177,7 +179,7 @@ fn painter_reads_text_runs_through_raikiri_html_only() {
         .iter()
         .filter(|warning| matches!(warning.kind, WarningKind::TextRunsOmitted))
         .count();
-    assert_eq!(omitted, 1, "the vertical paragraph is reported as omitted");
+    assert_eq!(omitted, 0, "the vertical paragraph has runs");
 }
 
 #[test]

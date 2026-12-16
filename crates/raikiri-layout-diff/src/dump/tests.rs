@@ -232,13 +232,12 @@ fn the_text_of_margin_boxes_is_written_glyph_by_glyph() {
         "{text}"
     );
     assert!(text.contains("    line 0 mode=HorizontalTb "), "{text}");
-    // A box in a vertical writing mode has none, so its lines list their
-    // pieces.
-    assert!(!text.contains("source=MarginBox(LeftMiddle)"), "{text}");
+    // So does a box in a vertical writing mode.
+    assert!(text.contains("source=MarginBox(LeftMiddle)"), "{text}");
+    assert!(text.contains("vertical=true"), "{text}");
     assert!(text.contains("    line 0 mode=VerticalRl "), "{text}");
-    assert!(text.contains("      GlyphRun(GlyphRunView {"), "{text}");
-    // The pieces of horizontal lines are the runs above, not repeated.
-    assert_eq!(text.matches("      GlyphRun(").count(), 1, "{text}");
+    // The pieces of the lines are the runs above, not repeated.
+    assert!(!text.contains("GlyphRun("), "{text}");
 }
 
 #[test]
@@ -311,7 +310,7 @@ fn inline_opacity_groups_are_written_with_the_runs_they_draw() {
 }
 
 #[test]
-fn text_in_a_vertical_writing_mode_is_written_from_the_lines_of_its_paragraph() {
+fn text_in_a_vertical_writing_mode_is_written_from_its_runs() {
     let page = |align: &str| {
         text_of(&format!(
             "<style>body {{ margin: 0; font: 10px/12px Ahem }}</style>\
@@ -320,17 +319,18 @@ fn text_in_a_vertical_writing_mode_is_written_from_the_lines_of_its_paragraph() 
         ))
     };
     let text = page("start");
-    // The page gives the paragraph no runs, and says so.
-    assert!(text.contains("\ntext_runs: 0\n"), "{text}");
-    assert!(text.contains("TextRunsOmitted"), "{text}");
-    // Its four lines are listed under the paragraph with what they hold.
+    // The page gives the paragraph runs whose pen moves down.
+    assert!(!text.contains("\ntext_runs: 0\n"), "{text}");
+    assert!(!text.contains("TextRunsOmitted"), "{text}");
+    assert!(text.contains("vertical=true"), "{text}");
+    // Its four lines are listed under the paragraph.
     for index in 0..4 {
         assert!(
             text.contains(&format!("    line {index} mode=VerticalRl ")),
             "line {index} is missing:\n{text}"
         );
     }
-    assert_eq!(text.matches("\n      GlyphRun(").count(), 4, "{text}");
+    assert!(!text.contains("GlyphRun("), "{text}");
     // Moving the glyphs along the lines changes the text, though no box moves.
     let moved = page("end");
     assert_ne!(text, moved);
@@ -350,33 +350,6 @@ fn the_lines_of_horizontal_paragraphs_are_written_without_their_pieces() {
     // Their glyphs are in the runs of the page.
     assert!(!text.contains("GlyphRun("), "{text}");
     assert!(text.contains("\n  run line="), "{text}");
-}
-
-#[test]
-fn the_layer_of_a_font_is_not_part_of_the_text() {
-    assert_eq!(
-        without_font_layers("a: FontId { layer: 12, index: 3 }, b: FontId { layer: 7, index: 0 }"),
-        "a: FontId { index: 3 }, b: FontId { index: 0 }"
-    );
-    assert_eq!(without_font_layers("no ids here"), "no ids here");
-    assert_eq!(without_font_layers(""), "");
-    // Text that stops inside the marker is kept as far as it goes.
-    assert_eq!(without_font_layers("FontId { layer: 4"), "FontId { ");
-}
-
-#[test]
-fn pieces_of_vertical_lines_do_not_tell_how_many_font_layers_came_before() {
-    // The inline box in a vertical paragraph is a piece that names its font.
-    let html = "<style>body { margin: 0; font: 10px/12px Ahem }</style>\
-                <p style='writing-mode:vertical-rl; height:60px'>a <span style='border:1px solid'>\
-                inline box</span> b</p>";
-    let first = text_of(html);
-    assert!(first.contains("InlineBox(InlineBoxFragment {"), "{first}");
-    assert!(first.contains("FontId { index: "), "{first}");
-    assert!(!first.contains("layer:"), "{first}");
-    // Another case that registers a layer of fonts in between changes nothing.
-    text_of("<style>@font-face { font-family: Other; src: url(missing.ttf) }</style><p>x</p>");
-    assert_eq!(first, text_of(html));
 }
 
 #[test]

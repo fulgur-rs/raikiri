@@ -713,7 +713,7 @@ fn margin_box_calc_rem_terms_use_the_root_font_size() {
 }
 
 #[test]
-fn vertical_margin_box_text_has_no_runs() {
+fn vertical_margin_box_text_has_vertical_runs() {
     let (doc, cascade) = page_cascade_fixture(
         "@page { margin: 40px; \
            @top-left { content: 'abc'; font-family: Ahem; font-size: 10px; \
@@ -721,8 +721,10 @@ fn vertical_margin_box_text_has_no_runs() {
     );
     let boxes = layout_page(&doc, &cascade, small_page());
     assert_eq!(boxes.len(), 1);
-    assert!(boxes[0].text.is_some());
-    assert!(boxes[0].text_runs().is_empty());
+    let runs = boxes[0].text_runs();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].vertical);
+    assert_eq!(runs[0].glyphs.len(), 3);
 }
 
 #[test]

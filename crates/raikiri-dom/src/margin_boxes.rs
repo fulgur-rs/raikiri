@@ -386,10 +386,6 @@ impl MarginBox {
     /// [`Self::deferred`], in run and glyph order. A consumer that writes
     /// the page before the page count is known draws these glyphs where it
     /// can replace them, then writes [`DeferredSlot::text`] in their place.
-    ///
-    /// A box in a vertical writing mode has no glyph runs and so no deferred
-    /// glyphs; redraw such a box from margin boxes laid out with the real
-    /// page count instead.
     pub fn deferred_glyphs(&self) -> Vec<DeferredGlyph> {
         if self.deferred.is_empty() {
             return Vec::new();
@@ -422,14 +418,6 @@ impl MarginBox {
         let Some(text) = &self.text else {
             return out;
         };
-        if text
-            .shaped
-            .lines()
-            .iter()
-            .any(|line| line.writing_mode().is_vertical())
-        {
-            return out;
-        }
         let index = slot_index(self.slot);
         // Margin boxes are not DOM nodes: the line identity uses a key from
         // the top of the id space, one per slot.

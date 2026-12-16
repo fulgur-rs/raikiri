@@ -952,13 +952,15 @@ impl<'a> Page<'a> {
     /// principal fragment and is not repeated on continuation pages. Missing
     /// image markers retain their text fallback; usable images have their own
     /// [`PaintEvent::MarkerImage`] event.
+    /// Vertical text has runs whose pen moves down the page
+    /// ([`PositionedGlyphRun::vertical`]).
     /// Relative offsets and transforms are included: inside columns they
     /// move the positions, elsewhere [`PositionedGlyphRun::transform`] maps
     /// the positions to the page.
     /// A paragraph whose text is placed by geometry the runs do not model
-    /// has no runs here: a vertical writing mode, overlapping or unrooted
-    /// column placements, a transform other than a translation on the
-    /// paragraph or an ancestor inside columns, a singular transform, a
+    /// has no runs here: overlapping or unrooted column placements, a
+    /// transform other than a translation on the paragraph or an ancestor
+    /// inside columns, a singular transform, a
     /// percentage translation of a box split into column fragments, a
     /// relative offset or translation inside columns that moves an overflow
     /// or column clip around the paragraph, or a fixed box not placed by
