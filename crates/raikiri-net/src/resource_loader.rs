@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
 use bytes::Bytes;
-use raikiri_svg::{SvgDocument, SvgRootStyle, SvgViewport};
+use raikiri_svg::{SvgDocument, SvgFontSource, SvgResources, SvgRootStyle, SvgViewport};
 use raikiri_traits::vector::VectorImage;
 use raikiri_traits::{
     DecodedImage, FetchOutcome, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
@@ -223,6 +223,7 @@ fn parse_svg_source(bytes: &[u8]) -> Result<SvgDocument, raikiri_svg::SvgError> 
 /// construction, and the decoded-image cache. [`ImageDecoder`] remains a pure
 /// bytes-to-pixels component.
 pub(crate) struct ResourceLoader<N> {
+    svg_fonts: Option<Arc<dyn SvgFontSource>>,
     network: N,
     decoder: ImageDecoder,
     state: Mutex<LoadState>,
@@ -233,6 +234,7 @@ pub(crate) struct ResourceLoader<N> {
 }
 
 pub(crate) struct ImageSource {
+    svg_fonts: Option<Arc<dyn SvgFontSource>>,
     kind: ImageSourceKind,
     pub(crate) intrinsic: ImageIntrinsicSize,
     /// SVG rasters by paint size, least recently used first.
@@ -335,6 +337,7 @@ impl ImageSource {
                 Some(height),
                 (height > 0.0).then_some(width / height),
             ),
+            svg_fonts: None,
             raster_cache: Mutex::new(Vec::new()),
             scene_cache: Mutex::new(SceneCache::default()),
             raster_only: AtomicBool::new(false),
@@ -353,6 +356,7 @@ impl ImageSource {
                 intrinsic.height,
                 intrinsic.aspect_ratio,
             ),
+            svg_fonts: None,
             raster_cache: Mutex::new(Vec::new()),
             scene_cache: Mutex::new(SceneCache::default()),
             raster_only: AtomicBool::new(false),
@@ -366,16 +370,21 @@ impl ImageSource {
     /// `None` for a source that is not SVG, for a document the scene builder
     /// leaves to the raster path (remembered, so it is asked once), and for a
     /// document or size it cannot build a scene for. The caller asks for
-    /// pixels next. The document is built with the default style and without
-    /// fonts, as its raster is.
+    /// pixels next. Both paths use the same resolver-scoped fonts.
     pub(crate) fn scene(&self, size: ImageRasterSize) -> Option<Arc<VectorImage>> {
         self.scene_with(size, |document, size| {
-            match document.scene(
+            let mut resources = SvgResources::new();
+            if let Some(fonts) = self.svg_fonts.as_deref() {
+                resources = resources.with_fonts(fonts);
+            }
+            match document.scene_with_resources(
                 SvgViewport {
                     width: size.width,
                     height: size.height,
                 },
                 SvgRootStyle::default(),
+                None,
+                resources,
             ) {
                 Ok(scene) => Some(scene),
                 Err(error) => {
@@ -483,12 +492,14 @@ impl ImageSource {
                 // A render that unwinds gives no raster, rather than
                 // poisoning the locks every later image load needs.
                 let image = catch_unwind(AssertUnwindSafe(|| {
-                    document.rasterize(
+                    document.rasterize_with_fonts(
                         SvgViewport {
                             width: size.width,
                             height: size.height,
                         },
                         SvgRootStyle::default(),
+                        self.svg_fonts.as_deref(),
+                        1.0,
                         Some(limit),
                     )
                 }))
@@ -540,6 +551,13 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         Self::with_limits(network, MAX_CACHE_BYTES, MAX_CACHE_ENTRIES)
     }
 
+    pub(crate) fn with_svg_fonts(network: N, fonts: Arc<dyn SvgFontSource>) -> Self {
+        Self {
+            svg_fonts: Some(fonts),
+            ..Self::new(network)
+        }
+    }
+
     fn with_limits(network: N, max_bytes: u64, max_entries: usize) -> Self {
         Self::with_limits_and_concurrency(network, max_bytes, max_entries, MAX_CONCURRENT_LOADS)
     }
@@ -551,6 +569,7 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         max_in_flight: usize,
     ) -> Self {
         Self {
+            svg_fonts: None,
             network,
             decoder: ImageDecoder,
             state: Mutex::new(LoadState::default()),
@@ -817,7 +836,10 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         let source = if is_svg {
             let document = parse_svg_source(&bytes)
                 .map_err(|error| ResolverError::Decode(format!("SVG parse failed: {error}")))?;
-            ImageSource::svg(document, self.budget.clone())
+            ImageSource {
+                svg_fonts: self.svg_fonts.clone(),
+                ..ImageSource::svg(document, self.budget.clone())
+            }
         } else {
             let decoded = self.decoder.decode(&bytes, available).map_err(|error| {
                 if is_data_url {

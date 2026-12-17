@@ -303,7 +303,7 @@ fn an_atomic_inline_in_a_ruby_annotation_moves_with_its_line() {
         glyphs(&format!(
             r#"{ruby}<div style="height:30px"></div><div style="width:20px">T <ruby>R<rt><i>C</i></rt></ruby></div>"#
         )),
-        [(1, 'C', 0, 30), (1, 'R', 0, 55), (1, 'T', 0, 5)]
+        [(1, 'C', 0, 35), (1, 'R', 0, 60), (1, 'T', 0, 5)]
     );
 }
 

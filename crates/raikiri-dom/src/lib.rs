@@ -88,10 +88,11 @@ pub use text_decoration::{DecorationKind, DecorationLine, DecorationStyle};
 
 pub use document::{BaseUrlVersion, Document, DomMutationError};
 pub use dom_impl::{ChildIter, ElementRef, NodeRef, StyleChildIter};
+// cov:ignore: public re-exports have no executable coverage mapping.
 pub use fonts::{
     BundledFace, FontError, FontFaceApplyReport, FontFaceLoader, FontWarn,
-    build_bundled_font_collection, build_inline_document_fonts, build_wpt_font_collection,
-    system_font_collection,
+    build_bundled_font_collection, build_inline_document_fonts, build_shared_collection,
+    build_wpt_font_collection, system_font_collection,
 };
 #[doc(hidden)]
 pub use fragment::{FragmentRect, LayoutFragment};

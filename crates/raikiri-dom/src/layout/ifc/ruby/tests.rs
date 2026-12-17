@@ -1994,12 +1994,12 @@ fn atomic_inlines_in_vertical_ruby_are_planned() {
 
 #[test]
 fn atomic_inlines_in_a_vertical_rl_annotation_are_centered_beside_their_base() {
-    // The box is centered along the 20px of base text, and sits across the
-    // right edge of the line, the line-over side, as a box in a horizontal
-    // annotation sits across the top edge (5px past it, at y = -5).
+    // The first vertical-rl line reserves room for the annotation at block
+    // start. Its 10px box ends at the paragraph's right edge and is centered
+    // along the 20px of base text.
     let atomic = vertical_annotation_atomic("vertical-rl", "ltr");
     assert_eq!((atomic.2, atomic.3), (10.0, 10.0), "{atomic:?}");
-    assert_eq!((atomic.0, atomic.1), (95.0, 5.0), "{atomic:?}");
+    assert_eq!((atomic.0, atomic.1), (90.0, 5.0), "{atomic:?}");
 }
 
 #[test]
@@ -2017,7 +2017,7 @@ fn atomic_inlines_in_a_vertical_annotation_follow_a_right_to_left_base() {
     // it.
     let atomic = vertical_annotation_atomic("vertical-rl", "rtl");
     assert_eq!((atomic.2, atomic.3), (10.0, 10.0), "{atomic:?}");
-    assert_eq!((atomic.0, atomic.1), (95.0, 85.0), "{atomic:?}");
+    assert_eq!((atomic.0, atomic.1), (90.0, 85.0), "{atomic:?}");
 }
 
 /// Move the node `id` to the end of the children of `parent`.

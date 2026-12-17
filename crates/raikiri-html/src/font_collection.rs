@@ -17,7 +17,7 @@ pub const MAX_BUNDLED_FONT_BYTES: u64 = 100 * 1024 * 1024;
 #[non_exhaustive]
 pub struct BundledFont {
     family: String,
-    bytes: Arc<[u8]>,
+    bytes: shodo::font::SharedFontBytes,
     recorded_families: bool,
 }
 
@@ -29,7 +29,7 @@ impl BundledFont {
     pub fn new(family: impl Into<String>, bytes: impl Into<Arc<[u8]>>) -> Self {
         Self {
             family: family.into(),
-            bytes: bytes.into(),
+            bytes: bytes.into().into(),
             recorded_families: false,
         }
     }
@@ -51,7 +51,7 @@ impl BundledFont {
     pub fn from_ttc(bytes: impl Into<Arc<[u8]>>) -> Self {
         Self {
             family: String::new(),
-            bytes: bytes.into(),
+            bytes: bytes.into().into(),
             recorded_families: true,
         }
     }
@@ -65,35 +65,32 @@ impl BundledFont {
 
     /// Encoded font bytes.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.bytes.as_ref()
     }
 }
 
 impl BundledFont {
     /// The face handed to the font layer, after the checks that need no font
     /// parsing.
-    fn face(&self) -> Result<raikiri_dom::BundledFace, FontCollectionBuildError> {
+    fn face(&self) -> Result<(String, shodo::font::SharedFontBytes), FontCollectionBuildError> {
         let family = self.family.trim();
         if !self.recorded_families && family.is_empty() {
             return Err(FontCollectionBuildError::EmptyFamily);
         }
-        if self.bytes.is_empty() {
+        if self.bytes().is_empty() {
             return Err(FontCollectionBuildError::EmptyFont {
                 family: family.to_owned(),
             });
         }
-        if self.bytes.len() as u64 > MAX_BUNDLED_FONT_BYTES {
+        if self.bytes().len() as u64 > MAX_BUNDLED_FONT_BYTES {
             return Err(FontCollectionBuildError::FontTooLarge {
                 family: family.to_owned(),
                 limit: MAX_BUNDLED_FONT_BYTES,
-                actual: self.bytes.len() as u64,
+                actual: self.bytes().len() as u64,
             });
         }
         // An empty family registers the font under the names it records.
-        Ok(raikiri_dom::BundledFace {
-            family: family.to_owned(),
-            bytes: self.bytes.to_vec(),
-        })
+        Ok((family.to_owned(), self.bytes.clone()))
     }
 }
 
@@ -102,7 +99,7 @@ impl fmt::Debug for BundledFont {
         f.debug_struct("BundledFont")
             .field("family", &self.family)
             .field("recorded_families", &self.recorded_families)
-            .field("byte_len", &self.bytes.len())
+            .field("byte_len", &self.bytes().len())
             .finish()
     }
 }
@@ -119,6 +116,16 @@ pub struct FontCollectionBuilder {
 }
 
 impl FontCollectionBuilder {
+    /// Add an immutable file without copying its bytes. With no family,
+    /// register each face under its recorded family name.
+    pub fn shared_font(self, family: Option<String>, bytes: Arc<Vec<u8>>) -> Self {
+        self.font(BundledFont {
+            recorded_families: family.is_none(),
+            family: family.unwrap_or_default(),
+            bytes: bytes.into(),
+        })
+    }
+
     /// Create a deterministic builder with system font discovery disabled.
     pub fn new() -> Self {
         Self::default()
@@ -166,15 +173,14 @@ impl FontCollectionBuilder {
         }
         let system_fonts = self.system_fonts;
         let collection =
-            raikiri_dom::build_bundled_font_collection(faces, system_fonts).map_err(|_| {
+            raikiri_dom::build_shared_collection(faces, system_fonts).map_err(|_| {
                 // Name the first font the collection refuses on its own.
-                // Recreate owned bytes only on failure, from the shared sources.
                 let font = self
                     .fonts
                     .iter()
                     .find(|font| {
                         font.face().is_ok_and(|face| {
-                            raikiri_dom::build_bundled_font_collection(vec![face], false).is_err()
+                            raikiri_dom::build_shared_collection(vec![face], false).is_err()
                         })
                     })
                     .unwrap_or(&self.fonts[0]);
@@ -200,6 +206,16 @@ pub struct RenderFonts {
 }
 
 impl RenderFonts {
+    pub(crate) fn from_parts(
+        collection: shodo::font::FontCollection,
+        svg_faces: Arc<crate::svg_fonts::FaceCache>,
+    ) -> Self {
+        Self {
+            collection,
+            svg_faces,
+        }
+    }
+
     /// Whether the set was built without the installed fonts. Only then does
     /// the answer to a font lookup not depend on which installed face was
     /// loaded first.
