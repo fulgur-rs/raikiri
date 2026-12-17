@@ -1661,4 +1661,5 @@ fn web_font_retention_limit_does_not_reject_a_valid_font() {
         *malformed.decoded.lock().unwrap(),
         DecodeState::Invalid
     ));
+    assert!(malformed.decode().is_none());
 }
