@@ -457,7 +457,7 @@ fn anonymous_annotation_content_keeps_its_rtc_identity() {
         // when the atomic inline puts its baseline at its bottom edge.
         assert_eq!(
             painted(&render_first_page(&result), YELLOW).unwrap().count,
-            (30 - y) as usize * 60
+            (30 - y) * 60
         );
     }
 }
