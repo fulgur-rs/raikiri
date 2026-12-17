@@ -74,7 +74,12 @@ fn curves_keep_their_kind() {
     let path = clip_path_outline(SVG, "curves", 100.0, 50.0)
         .unwrap()
         .unwrap();
-    let kinds: Vec<_> = path.path.elements().iter().map(std::mem::discriminant).collect();
+    let kinds: Vec<_> = path
+        .path
+        .elements()
+        .iter()
+        .map(std::mem::discriminant)
+        .collect();
     let expected = [
         kurbo::PathEl::MoveTo(kurbo::Point::ZERO),
         kurbo::PathEl::CurveTo(kurbo::Point::ZERO, kurbo::Point::ZERO, kurbo::Point::ZERO),
@@ -115,7 +120,12 @@ fn one_shape_keeps_its_clip_rule() {
         <clipPath id="odd"><path clip-rule="evenodd" d="M0 0H10V10H0Z M2 2H8V8H2Z"/></clipPath>
         <clipPath id="two"><path clip-rule="evenodd" d="M0 0H10V10H0Z"/><rect x="20" width="5" height="5"/></clipPath>
         <clipPath id="plain"><path d="M0 0H10V10H0Z"/></clipPath></svg>"#;
-    let rule = |id| clip_path_outline(svg, id, 50.0, 50.0).unwrap().unwrap().even_odd;
+    let rule = |id| {
+        clip_path_outline(svg, id, 50.0, 50.0)
+            .unwrap()
+            .unwrap()
+            .even_odd
+    };
     assert!(rule("odd"));
     // Several shapes are filled together with the nonzero rule.
     assert!(!rule("two"));
