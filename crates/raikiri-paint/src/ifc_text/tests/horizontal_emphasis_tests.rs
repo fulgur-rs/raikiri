@@ -1,5 +1,22 @@
 use super::*;
 
+/// Lay `doc` out with the WPT fonts plus a Noto Sans subset as `Liga`.
+fn lay_out_with_liga(doc: &mut Document, cascade: &raikiri_style::CascadeResult) {
+    let fonts = raikiri_dom::build_wpt_font_collection(std::path::Path::new(FONT_DIR)).unwrap();
+    fonts
+        .register_face(
+            include_bytes!("../../../tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf").to_vec(),
+            0,
+            shodo::font::FontFaceDescriptor {
+                family: "Liga".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    doc.set_font_collection(fonts);
+    layout_single_page(doc, cascade, PageBox::A4).unwrap();
+}
+
 fn fixture(css: &str) -> (Document, raikiri_style::CascadeResult, usize) {
     let (mut doc, cascade, root) = paragraph(
         &format!(
@@ -22,19 +39,7 @@ fn fixture(css: &str) -> (Document, raikiri_style::CascadeResult, usize) {
             doc.append_text(annotation, "bb");
         },
     );
-    let fonts = raikiri_dom::build_wpt_font_collection(std::path::Path::new(FONT_DIR)).unwrap();
-    fonts
-        .register_face(
-            include_bytes!("../../../tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf").to_vec(),
-            0,
-            shodo::font::FontFaceDescriptor {
-                family: "Liga".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    doc.set_font_collection(fonts);
-    layout_single_page(&mut doc, &cascade, PageBox::A4).unwrap();
+    lay_out_with_liga(&mut doc, &cascade);
     (doc, cascade, root)
 }
 
@@ -120,4 +125,57 @@ fn horizontal_emphasis_does_not_place_marks_for_missing_input_glyphs() {
         peniko::Color::from_rgb8(255, 0, 0),
     );
     assert!(scene.commands.is_empty());
+}
+
+#[test]
+fn horizontal_emphasis_marks_rest_on_the_edge_of_the_font_that_sets_them() {
+    // The dot mark is missing from the primary face, so a fallback face with
+    // shallower edges sets it: Ahem's 16px ascent and 4px descent at the 20px
+    // mark size, inside the primary face's 21px and 6px. Blink's
+    // `ComputeEmphasisMarkOffset` rests a mark over the text on the descent
+    // of the font that sets it, and a mark under the text on its ascent,
+    // which is where a ruby annotation of the same mark rests on its em box.
+    for (side, edge) in [("over", -4.0), ("under", 16.0)] {
+        let (mut doc, cascade, root) = paragraph(
+            &format!(
+                "font-family:Liga, Ahem;font-size:40px;line-height:80px;text-emphasis:dot;\
+                 text-emphasis-position:{side} right"
+            ),
+            |doc, root| {
+                doc.append_text(root, "X");
+            },
+        );
+        lay_out_with_liga(&mut doc, &cascade);
+        let line = &doc.get_node(root).unwrap().ifc_lines().unwrap()[0];
+        let mark = line
+            .fragments()
+            .find_map(|fragment| match fragment {
+                Fragment::GlyphRun(run) => run.emphasis_mark(),
+                _ => None,
+            })
+            .unwrap();
+        let offset = if mark.line_over {
+            -mark.offset
+        } else {
+            mark.offset
+        };
+        let scene = painted(&doc, &cascade);
+        let baseline = |size: f32| {
+            scene
+                .commands
+                .iter()
+                .find_map(|command| match command {
+                    RenderCommand::GlyphRun(run) if run.font_size == size => {
+                        Some(run.transform.translation().y + f64::from(run.glyphs[0].y))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            baseline(20.0),
+            baseline(40.0) + f64::from(offset) + edge,
+            "{side}"
+        );
+    }
 }

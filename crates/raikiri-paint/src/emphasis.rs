@@ -6,9 +6,10 @@
 //! mark over each typographic character that takes one, centered on the
 //! character in the inline direction; a shared shaping cluster such as a
 //! ligature divides its advance evenly among its characters, as Blink does.
-//! A horizontal mark is placed as a one-character ruby annotation would be:
-//! its line box rests on that edge and it is centered in the same fixed-point
-//! units, so marks and the equivalent ruby land on the same pixels.
+//! A horizontal mark rests on that edge with the descent (line-over marks) or
+//! ascent (line-under marks) of the font that sets it, as Blink's
+//! `ComputeEmphasisMarkOffset` places it, and is centered in the same
+//! fixed-point units as a one-character ruby annotation.
 //! Marks stay upright in vertical text (CSS Text Decoration 3 §3.1), so a
 //! vertical run's marks are shaped as upright vertical text and centered on
 //! their character's em box.
@@ -28,10 +29,12 @@ struct ShapedMark {
     text: StandaloneText,
     /// Inline advance of the mark.
     advance: f32,
-    /// Block-start edge of the mark's line box from the shaped text's origin.
-    line_start: f32,
-    /// Block-end edge of the mark's line box from the shaped text's origin.
-    line_end: f32,
+    /// The mark font's ascent edge above its baseline, from the shaped
+    /// text's origin.
+    ascent_edge: f32,
+    /// The mark font's descent edge below its baseline, from the shaped
+    /// text's origin.
+    descent_edge: f32,
 }
 
 fn shape_mark(
@@ -55,10 +58,12 @@ fn shape_mark(
         _ => None,
     })?;
     let advance = run.inline_size();
+    let baseline = line.block_offset() + run.baseline();
+    let metrics = run.metrics();
     Some(ShapedMark {
         advance,
-        line_start: line.block_offset(),
-        line_end: line.block_offset() + line.block_size(),
+        ascent_edge: baseline - metrics.ascent,
+        descent_edge: baseline + metrics.descent,
         text,
     })
 }
@@ -135,14 +140,13 @@ pub(crate) fn draw_marks_in(
         let Some(glyph_ranges::GlyphSpan { start, end }) = span else {
             continue;
         };
-        // The mark's line box rests on the edge `offset` from the run's
-        // baseline as a ruby annotation's line rests on its base. The run's
-        // baseline is used rather than a glyph's origin, which carries the
-        // glyph's own vertical offset.
+        // The mark font's descent (or ascent) rests on the edge `offset`
+        // from the run's baseline. The run's baseline is used rather than a
+        // glyph's origin, which carries the glyph's own vertical offset.
         let mark_top = if mark.line_over {
-            baseline - mark.offset - shaped.line_end
+            baseline - mark.offset - shaped.descent_edge
         } else {
-            baseline + mark.offset - shaped.line_start
+            baseline + mark.offset - shaped.ascent_edge
         };
         // A right-to-left run lays its characters out from the right.
         let reversed = run.bidi_level() % 2 == 1;
