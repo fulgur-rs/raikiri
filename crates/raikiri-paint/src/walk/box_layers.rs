@@ -108,10 +108,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// Keep what `background` paints of the background of the box of
-    /// `node_id`, inside the clips open where it is painted: its
-    /// `background-clip: text` layers when `text`, for the glyphs of the box
-    /// to cut once it is painted, and its other layers otherwise, to paint
-    /// under them.
+    /// `node_id`, inside the clips open where it is painted, over what was
+    /// kept before: `background-clip: text` layers when `text`, for the
+    /// glyphs of the box to cut once it is painted, and other layers
+    /// otherwise.
     pub(super) fn keep_text_clip_background(
         &mut self,
         node_id: usize,
@@ -125,12 +125,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         #[rustfmt::skip]
         let Some(kept) = self.text_clip_backgrounds.last_mut().filter(|kept| kept.node_id == node_id) else { return };
-        let scene = if text {
-            &mut kept.text
-        } else {
-            &mut kept.under
-        };
-        scene.append_scene(clipped, Affine::IDENTITY);
+        kept.runs.push((text, clipped));
     }
 
     /// Paint the `background-clip: text` layers of an element where the
@@ -138,29 +133,35 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     pub(super) fn end_text_clip(&mut self) {
         let content = self.scene.scene.end_capture();
         let background = self.text_clip_backgrounds.pop().unwrap_or_default();
+        let mask = compositing::glyph_mask(&content);
         let page = self.page_rect();
         let scene = &mut self.scene.scene;
-        scene.append_scene(background.under, Affine::IDENTITY);
-        scene.push_layer(
-            BlendMode::default(),
-            1.0,
-            Affine::IDENTITY,
-            &page,
-            None,
-            None,
-        );
-        scene.append_scene(background.text, Affine::IDENTITY);
-        scene.push_layer(
-            BlendMode::new(Mix::Normal, Compose::DestIn),
-            1.0,
-            Affine::IDENTITY,
-            &page,
-            None,
-            None,
-        );
-        scene.append_scene(compositing::glyph_mask(&content), Affine::IDENTITY);
-        scene.pop_layer();
-        scene.pop_layer();
+        for (text, run) in background.runs {
+            if !text {
+                scene.append_scene(run, Affine::IDENTITY);
+                continue;
+            }
+            scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &page,
+                None,
+                None,
+            );
+            scene.append_scene(run, Affine::IDENTITY);
+            scene.push_layer(
+                BlendMode::new(Mix::Normal, Compose::DestIn),
+                1.0,
+                Affine::IDENTITY,
+                &page,
+                None,
+                None,
+            );
+            scene.append_scene(mask.clone(), Affine::IDENTITY);
+            scene.pop_layer();
+            scene.pop_layer();
+        }
         scene.append_scene(content, Affine::IDENTITY);
     }
 
@@ -443,8 +444,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
 #[derive(Default)]
 pub(super) struct TextClipBackground {
     node_id: usize,
-    /// The layers that are not clipped to the text.
-    under: anyrender::Scene,
-    /// The layers clipped to the text, which its glyphs cut.
-    text: anyrender::Scene,
+    /// Runs of consecutive layers, from the bottom one up, each with
+    /// whether its layers are clipped to the text.
+    runs: Vec<(bool, anyrender::Scene)>,
 }

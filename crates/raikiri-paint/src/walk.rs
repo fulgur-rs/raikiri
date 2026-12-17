@@ -2770,6 +2770,9 @@ pub(crate) struct BackgroundEnv {
     pub fixed_viewport: Option<Rect>,
     /// Which pass paints the layers clipped to the text.
     pub text_clip: TextClipPass,
+    /// The first and the last index of the layers this pass paints, when
+    /// it paints only some of them. The color paints with the final layer.
+    pub layers: Option<(usize, usize)>,
 }
 
 /// Whether a background layer of `cv` is clipped to the text.
@@ -2894,21 +2897,27 @@ fn paint_element_background_layers(
         }
         .paint(scene, warnings);
     };
+    let painted = |index: usize| {
+        env.layers
+            .is_none_or(|(first, last)| (first..=last).contains(&index))
+    };
     if let [layer] = layers {
         paint(scene, bg, layer, &layer.image, true, warnings);
         return;
     }
-    paint(
-        scene,
-        bg,
-        final_layer,
-        &BackgroundImage::None,
-        false,
-        warnings,
-    );
+    if painted(layers.len() - 1) {
+        paint(
+            scene,
+            bg,
+            final_layer,
+            &BackgroundImage::None,
+            false,
+            warnings,
+        );
+    }
     let layers = painted_background_layers(layers, warnings);
-    for layer in layers.iter().rev() {
-        if !matches!(layer.image, BackgroundImage::None) {
+    for (index, layer) in layers.iter().enumerate().rev() {
+        if !matches!(layer.image, BackgroundImage::None) && painted(index) {
             paint(
                 scene,
                 CssColor::TRANSPARENT,

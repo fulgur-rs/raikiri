@@ -642,3 +642,38 @@ fn a_nested_text_clipped_box_adds_its_glyphs_to_the_mask_once() {
     // own group, which the mask leaves out.
     assert!(shape.contains("[FD[]G]]"), "{shape}");
 }
+
+#[test]
+fn text_clipped_layers_keep_their_place_among_the_others() {
+    // The first image is not clipped to the text and covers the second,
+    // which is: it paints over the glyph-shaped blue.
+    let (scene, _) = painted(
+        "<div style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue);\
+         background-clip:border-box,text;color:transparent\">a</div>",
+    );
+    let shape = shape(&scene);
+    // Each gradient paints inside a clip of its own.
+    let masked = shape.find("[cF]D").expect(&shape);
+    assert_eq!(&shape[masked..], "[cF]DG]]cF]G", "{shape}");
+    let RenderCommand::Fill(red) = &scene.commands[scene.commands.len() - 3] else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&red.brush, anyrender::Paint::Gradient(_)),
+        "{:?}",
+        red.brush
+    );
+}
+
+#[test]
+fn a_blurred_text_shadow_is_not_part_of_the_mask() {
+    let (scene, _) = painted(
+        "<div style=\"background:green;background-clip:text;color:transparent;\
+         text-shadow:2px 2px 3px black\">a</div>",
+    );
+    let shape = shape(&scene);
+    // The mask holds the glyphs of the text only; the content then paints
+    // the blurred shadow in its filtered layer and the text.
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDG]][G]G", "{shape}");
+}

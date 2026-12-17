@@ -895,23 +895,40 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             ..
         } = *own;
         let paint_padding = background_padding_for_paint(cv, &layout, paint_padding);
-        let passes: &[TextClipPass] = if super::has_text_clip(cv) {
-            &[TextClipPass::Deferred, TextClipPass::Text]
+        // A box with text-clipped layers paints its layers in runs of
+        // consecutive layers clipped alike, from the bottom one up, each
+        // recorded apart: the text-clipped runs are cut by the glyphs of the
+        // box once it is painted, and the runs stack in their order.
+        let layers = cv.background_layers();
+        let passes: Vec<(TextClipPass, Option<(usize, usize)>)> = if super::has_text_clip(cv) {
+            let text = |index: usize| layers[index].clip == VisualBox::Text;
+            let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
+            for index in (0..layers.len()).rev() {
+                let pass = if text(index) {
+                    TextClipPass::Text
+                } else {
+                    TextClipPass::Deferred
+                };
+                match runs.last_mut() {
+                    Some((last, Some((first, _)))) if *last == pass => *first = index,
+                    _ => runs.push((pass, Some((index, index)))),
+                }
+            }
+            runs
         } else {
-            &[TextClipPass::Unsupported]
+            vec![(TextClipPass::Unsupported, None)]
         };
-        for &pass in passes {
+        for (run, &(pass, range)) in passes.iter().enumerate() {
             let env = BackgroundEnv {
                 text_clip: pass,
+                layers: range,
                 ..self.background_env(element)
             };
-            // The layers are recorded apart: the others to paint under
-            // the text-clipped ones, which the glyphs of the box cut once it
-            // is painted. A warning the first pass gave about all the layers
-            // is not given again.
-            let text = pass == TextClipPass::Text;
-            let mut text_warnings = Vec::new();
-            if pass != TextClipPass::Unsupported {
+            // A warning an earlier run gave about all the layers is not
+            // given again.
+            let recorded = pass != TextClipPass::Unsupported;
+            let mut run_warnings = Vec::new();
+            if recorded {
                 self.scene.scene.begin_capture();
             }
             paint_element_background(
@@ -922,31 +939,33 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 own_paint_x,
                 own_paint_y,
                 cv.background_color,
-                cv.background_layers(),
+                layers,
                 cv.color,
                 &paint_border_radius,
                 painted_border,
                 &paint_padding,
                 env,
                 self.pixel_source,
-                if text {
-                    &mut text_warnings
+                if run > 0 {
+                    &mut run_warnings
                 } else {
                     &mut *self.warnings
                 },
             );
-            if pass != TextClipPass::Unsupported {
+            if recorded {
                 let background = self.scene.scene.end_capture();
-                self.keep_text_clip_background(element.node_id, text, background);
-            }
-            if text {
-                let given: Vec<String> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
-                self.warnings.extend(
-                    text_warnings
-                        .into_iter()
-                        .filter(|warning| !given.contains(&format!("{warning:?}"))),
+                self.keep_text_clip_background(
+                    element.node_id,
+                    pass == TextClipPass::Text,
+                    background,
                 );
             }
+            let given: Vec<String> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
+            self.warnings.extend(
+                run_warnings
+                    .into_iter()
+                    .filter(|warning| !given.contains(&format!("{warning:?}"))),
+            );
         }
     }
 
@@ -975,6 +994,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 inside_fixed_containing_block || establishes_fixed_containing_block,
             ),
             text_clip: TextClipPass::Unsupported,
+            layers: None,
         }
     }
 

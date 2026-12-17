@@ -407,18 +407,23 @@ pub(super) fn svg_clip_outline(
 mod tests;
 
 /// The glyphs of `content` as a mask: its text runs in opaque black, under
-/// the clips and opacity groups they were painted in, and nothing else. A
+/// the clips and opacity groups they were painted in, and nothing else
+/// (blurred text shadows are left out). A
 /// `background-clip: text` layer shows only where the mask covers
 /// (CSS Backgrounds 4 §2.6), whatever color the text is painted in.
 pub(super) fn glyph_mask(content: &Scene) -> Scene {
     let mut commands = Vec::new();
-    // The depth inside the mask of a nested text-clipped box, whose glyphs
-    // are already in the content that follows it.
+    // The depth inside a layer left out: the mask of a nested text-clipped
+    // box, whose glyphs are already in the content that follows it, or a
+    // filtered layer, which holds the blurred shadow of text rather than
+    // the text itself.
     let mut nested_mask = 0usize;
     for command in &content.commands {
         let kept = match command {
             RenderCommand::PushLayer(layer)
-                if nested_mask > 0 || layer.blend.compose == Compose::DestIn =>
+                if nested_mask > 0
+                    || layer.blend.compose == Compose::DestIn
+                    || layer.filter.is_some() =>
             {
                 nested_mask += 1;
                 None
