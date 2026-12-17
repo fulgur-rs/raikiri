@@ -386,3 +386,37 @@ fn outside_marker_leading_keeps_the_following_line_advance() {
     assert_eq!(lines.lines[1].block_size(), 10.0);
     assert_eq!(lines.height, 42.0);
 }
+
+#[test]
+fn break_lines_shares_the_leading_around_ruby_annotations() {
+    // The second line's annotation reaches over its edge into the leading
+    // under the first line: 10px glyphs on 30px lines leave 10px there.
+    let fixture = block_fixture("line-height:30px", |doc, root| {
+        doc.append_text(root, "a");
+        doc.append_element(Some(root), "br", None::<&str>);
+        let ruby = doc.append_element(Some(root), "ruby", Some("display:ruby;font-size:20px"));
+        doc.append_text(ruby, "XX");
+        let rt = doc.append_element(Some(ruby), "rt", Some("display:ruby-text;font-size:10px"));
+        doc.append_text(rt, "YY");
+    });
+    let mut cx = LayoutContext::new();
+    let projected = project_ifc(
+        &fixture.doc,
+        &fixture.cascade,
+        fixture.root,
+        &mut cx,
+        &ahem_fonts(),
+        &Limits::default(),
+    )
+    .expect("project");
+    let lines = break_lines(&IfcRoot::new(projected), &mut cx, 100.0);
+    assert_eq!(lines.lines.len(), 2);
+    let (first, second) = (&lines.lines[0], &lines.lines[1]);
+    let shared = annotation_borrow(first, second, WritingMode::HorizontalTb);
+    assert!(shared > 0.0);
+    assert_eq!(
+        second.block_offset(),
+        first.block_offset() + first.block_size() - shared
+    );
+    assert_eq!(lines.height, 63.0);
+}
