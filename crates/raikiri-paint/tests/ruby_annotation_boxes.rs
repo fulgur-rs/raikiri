@@ -428,9 +428,12 @@ fn vertical_rtc_background_has_the_same_base_glyph_occlusion_as_rt_background() 
 fn empty_annotations_do_not_borrow_the_size_of_the_base() {
     for content in ["<rt></rt>", "<rt> </rt>", "<span></span>"] {
         let result = lay_out(&format!(
-            "<ruby>AAA<rtc id=rtc style='font-size:10px;background:yellow;color:transparent'>{content}</rtc></ruby>"
+            "<ruby id=base>AAA<rtc id=rtc style='font-size:10px;background:yellow;color:transparent'>{content}</rtc></ruby>"
         ));
-        assert_eq!(rect_of(&result, "rtc"), (38, 20, 0, 10));
+        // Empty readings leave the base on the first line. The empty
+        // annotation's baseline sits at the top of the base.
+        assert_eq!(rect_of(&result, "base"), (8, 20, 60, 20));
+        assert_eq!(rect_of(&result, "rtc"), (38, 12, 0, 10));
         assert_eq!(painted(&render_first_page(&result), YELLOW), None);
     }
 }
@@ -446,12 +449,15 @@ fn anonymous_annotation_content_keeps_its_rtc_identity() {
         ("<span style='visibility:hidden'>x</span>", 20),
     ] {
         let result = lay_out(&format!(
-            "<ruby>AAA<rtc id=rtc style='font-size:10px;background:yellow;color:transparent'>{content}</rtc></ruby>"
+            "<ruby id=base>AAA<rtc id=rtc style='font-size:10px;background:yellow;color:transparent'>{content}</rtc></ruby>"
         ));
+        assert_eq!(rect_of(&result, "base"), (8, 30, 60, 20));
         assert_eq!(rect_of(&result, "rtc"), (8, y, 60, 10));
+        // The opaque Ahem base covers the last two rows of the background
+        // when the atomic inline puts its baseline at its bottom edge.
         assert_eq!(
             painted(&render_first_page(&result), YELLOW).unwrap().count,
-            600
+            (30 - y) as usize * 60
         );
     }
 }
@@ -530,12 +536,12 @@ fn ordinary_inline_overflow_inside_nested_ruby_does_not_expand_rtc_bounds() {
          </rt></ruby></rt></rtc></ruby>",
     );
     let rect = rect_of(&result, "rtc");
-    // The retained RT boxes bound y=22..62. The ordinary span's border
-    // extends to y=82 without enlarging the annotation container.
-    assert_eq!(rect_of(&result, "root"), (8, 52, 60, 10));
+    // The retained RT boxes bound y=22..60. The ordinary span's border
+    // extends to y=80 without enlarging the annotation container.
+    assert_eq!(rect_of(&result, "root"), (8, 50, 60, 10));
     assert_eq!(rect_of(&result, "nested"), (18, 22, 40, 10));
-    assert_eq!(rect_of(&result, "overflow"), (18, 32, 40, 50));
-    assert_eq!(rect, (8, 22, 60, 40));
+    assert_eq!(rect_of(&result, "overflow"), (18, 30, 40, 50));
+    assert_eq!(rect, (8, 22, 60, 38));
 }
 
 #[test]
