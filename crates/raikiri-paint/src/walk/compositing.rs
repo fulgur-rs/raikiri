@@ -155,9 +155,8 @@ pub(super) fn css_filter(
                 FilterFunction::Blur(length) => {
                     let px =
                         resolve_length_percentage(*length, cv.font_size, line_height, &context);
-                    let ComputedLengthPercentage::Px(px) = px else {
-                        return None;
-                    };
+                    #[rustfmt::skip]
+                    let ComputedLengthPercentage::Px(px) = px else { return None };
                     FilterEffect::blur(px.max(0.0))
                 }
                 FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),

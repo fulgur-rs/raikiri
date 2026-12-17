@@ -217,6 +217,14 @@ fn the_image_reaches_as_far_as_the_effects_move_color() {
         Rect::new(-500.0, 20.0, 40.0, 40.0),
     );
     assert_eq!(area.x0, -22.0);
+    // A drop shadow reaches by its blur and the larger of its offsets.
+    let shadow = Filter::single(FilterEffect::drop_shadow(
+        -4.0,
+        2.0,
+        1.0,
+        AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
+    ));
+    assert_eq!(device_reach(&shadow, Affine::scale(2.0)), 14.0);
     // A flood covers its whole layer.
     let flood = Filter::single(FilterEffect::Flood(AlphaColor::new([0.0, 0.0, 0.0, 1.0])));
     assert_eq!(
