@@ -277,6 +277,17 @@ fn vertical_controls_run_their_characters_down() {
 }
 
 #[test]
+fn number_inputs_ignore_size() {
+    assert_eq!(
+        boxes(
+            "<input id=a type=number><br><input id=b type=NUMBER size=5><br>\
+             <input id=c type=number size=1><br><input id=d type=tel size=5>"
+        ),
+        "a:0,0,208,16 b:0,16,208,16 c:0,32,208,16 d:0,48,58,16"
+    );
+}
+
+#[test]
 fn hidden_inputs_are_not_rendered() {
     assert_eq!(
         boxes("<div id=r>x<input id=b type=hidden>y</div>"),

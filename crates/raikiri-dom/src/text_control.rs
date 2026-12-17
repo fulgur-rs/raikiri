@@ -36,7 +36,8 @@ pub(crate) enum TextControl {
 /// state (HTML Standard §4.10.5). The attributes follow the rules for
 /// parsing non-negative integers, and a value that is not above zero, or is
 /// past the largest a signed 32-bit integer holds, takes the default: `size` 20 (§4.10.5.3.2), `cols` 20 and `rows` 2
-/// (§4.10.11).
+/// (§4.10.11). The Number state does not take `size`, and keeps the
+/// default.
 pub(crate) fn text_control(node: &Node) -> Option<TextControl> {
     if node.namespace_uri().is_some() {
         return None;
@@ -53,7 +54,14 @@ pub(crate) fn text_control(node: &Node) -> Option<TextControl> {
             rows: positive("rows", 2),
         }),
         "input" if takes_typed_text(node.attribute("type")) => Some(TextControl::SingleLine {
-            size: positive("size", 20),
+            size: if node
+                .attribute("type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("number"))
+            {
+                20
+            } else {
+                positive("size", 20)
+            },
         }),
         _ => None,
     }
