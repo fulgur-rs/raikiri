@@ -638,9 +638,9 @@ fn a_nested_text_clipped_box_adds_its_glyphs_to_the_mask_once() {
          <p style=\"background:red;background-clip:text;margin:0\">a</p></div>",
     );
     let shape = shape(&scene);
-    // The outer mask holds the inner box's text once, after the inner box's
-    // own group, which the mask leaves out.
-    assert!(shape.contains("[FD[]G]]"), "{shape}");
+    // Each background is cut by the glyphs of its own box, which for the
+    // outer box are the inner box's text, once; then the text paints.
+    assert_eq!(&shape[1..], "[FDG]][FDG]]G", "{shape}");
 }
 
 #[test]
@@ -654,7 +654,8 @@ fn text_clipped_layers_keep_their_place_among_the_others() {
     let shape = shape(&scene);
     // Each gradient paints inside a clip of its own.
     let masked = shape.find("[cF]D").expect(&shape);
-    assert_eq!(&shape[masked..], "[cF]DG]]cF]G", "{shape}");
+    // The mask keeps the clip the red gradient was recorded in.
+    assert_eq!(&shape[masked..], "[cF]Dc]G]]cF]G", "{shape}");
     let RenderCommand::Fill(red) = &scene.commands[scene.commands.len() - 3] else {
         unreachable!()
     };
@@ -676,4 +677,17 @@ fn a_blurred_text_shadow_is_not_part_of_the_mask() {
     // the blurred shadow in its filtered layer and the text.
     let masked = shape.find("[FD").expect(&shape);
     assert_eq!(&shape[masked..], "[FDG]][G]G", "{shape}");
+}
+
+#[test]
+fn a_text_clipped_block_still_defers_its_text() {
+    // The text of a plain block paints after the backgrounds of the blocks
+    // that follow it, as without the text clip.
+    let (scene, _) = painted(
+        "<div style=\"height:40px;background:green;background-clip:text\">a</div>\
+         <div style=\"height:40px;margin-top:-40px;background:white\"></div>",
+    );
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDG]]FG", "{shape}");
 }

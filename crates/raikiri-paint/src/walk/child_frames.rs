@@ -432,9 +432,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             && visit.fragmentainer.is_none()
             && !visit.is_fragment_visit
             && !element.fixed_in_viewport;
-        // A box with `background-clip: text` paints the content its glyph
-        // mask is made of inside its own subtree.
-        let text_clip = self.clips_background_to_text(element);
+        // While the glyph masks are recorded, a box with `background-clip:
+        // text` paints the content its mask is made of inside its own
+        // subtree. The order of that walk's paint does not matter, as it is
+        // discarded.
+        let text_clip = self.records_text_clip_mask(element);
         let defers = defers_here
             && !text_clip
             && !self.negative_levels.holds(node_id)

@@ -81,7 +81,7 @@ use frames::{DeferralLayer, LayerClose, PaintFrame, VisitFrame};
 use inline_svg::InlineSvg;
 use margin_box::paint_margin_box;
 use page_geometry::PageGeometry;
-use paint_walk::{PaintWalk, index_fragments};
+use paint_walk::{PaintWalk, TextClipMasks, index_fragments};
 use rounded_dashes::{
     inner_edge_is_rounded, paint_rounded_dashed_border, within_rounded_outer_edge,
 };
@@ -2211,9 +2211,74 @@ pub(crate) fn paint_document_impl(
     root_transform: Affine,
     trace: Option<&mut Vec<crate::PaintTraceEvent>>,
 ) {
+    // The glyph masks of the boxes with `background-clip: text` are
+    // recorded by a first walk of the page, whose paint is discarded.
+    let text_clip_masks = if cascade.computed.iter().any(has_text_clip) {
+        let recorded = walk_document(
+            image_cache,
+            &mut anyrender::Scene::new(),
+            document,
+            cascade,
+            counter_snapshots,
+            page_box,
+            content_origin_y,
+            active_page_name,
+            fixed_page_width,
+            pixel_source,
+            &mut Vec::new(),
+            custom_highlights,
+            root_transform,
+            None,
+            TextClipMasks::Record(std::collections::HashMap::new()),
+        );
+        #[rustfmt::skip]
+        let masks = match recorded { TextClipMasks::Record(masks) => TextClipMasks::Apply(masks), other => other };
+        masks
+    } else {
+        TextClipMasks::Off
+    };
+    walk_document(
+        image_cache,
+        scene,
+        document,
+        cascade,
+        counter_snapshots,
+        page_box,
+        content_origin_y,
+        active_page_name,
+        fixed_page_width,
+        pixel_source,
+        warnings,
+        custom_highlights,
+        root_transform,
+        trace,
+        text_clip_masks,
+    );
+}
+
+/// Walk the document onto one page, with the glyph masks `text_clip_masks`
+/// of the boxes with `background-clip: text`, and return them.
+#[allow(clippy::too_many_arguments)]
+fn walk_document(
+    image_cache: &crate::walk::ImageBrushCache,
+    scene: &mut impl PaintScene,
+    document: &Document,
+    cascade: &CascadeResult,
+    counter_snapshots: &CompactCounterSnapshots,
+    page_box: PageBox,
+    content_origin_y: f32,
+    active_page_name: Option<Option<&str>>,
+    fixed_page_width: f32,
+    pixel_source: Option<&dyn ImagePixelSource>,
+    warnings: &mut Vec<RenderWarning>,
+    custom_highlights: &[crate::TextHighlightRange],
+    root_transform: Affine,
+    trace: Option<&mut Vec<crate::PaintTraceEvent>>,
+    text_clip_masks: TextClipMasks,
+) -> TextClipMasks {
     image_cache.set_root_transform(root_transform);
     let Some(root_id) = document.document_element_index() else {
-        return;
+        return text_clip_masks;
     };
 
     let root_font_size = cascade.computed[root_id].font_size.px();
@@ -2233,9 +2298,7 @@ pub(crate) fn paint_document_impl(
     let negative_levels =
         raikiri_dom::paint_rules::NegativeLevels::new(document, cascade, root_id, true);
     let mut capture_scene = crate::capture::CaptureScene::new(scene);
-    // The clips open where a text-clipped background is painted are
-    // repeated around it where the glyphs of its box cut it.
-    if !negative_levels.is_empty() || cascade.computed.iter().any(has_text_clip) {
+    if !negative_levels.is_empty() {
         capture_scene.track_clips();
     }
     let mut transformed_scene = crate::transform::TransformScene {
@@ -2269,7 +2332,8 @@ pub(crate) fn paint_document_impl(
         split_nodes,
         blend_isolators,
         clip_outlines: std::collections::HashMap::new(),
-        text_clip_backgrounds: Vec::new(),
+        text_clip_masks,
+        text_clip_nodes: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this
         // pass, so each node's generated flow height is computed once and
         // reused.
@@ -2298,6 +2362,7 @@ pub(crate) fn paint_document_impl(
         trace_clips: Vec::new(),
     };
     walk.run();
+    walk.text_clip_masks
 }
 
 /// Whether paragraph `root` has visible text for which `admits` holds,
@@ -2784,16 +2849,15 @@ pub(crate) fn has_text_clip(cv: &ComputedValues) -> bool {
 
 /// How a background pass treats the layers whose `background-clip` is
 /// `text`. Such a layer paints only where the box's glyphs are, so the
-/// painter records it apart and masks it with the glyphs of the box's
-/// content once that content has been painted.
+/// painter paints it apart, in a group that the glyph mask of the box cuts.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) enum TextClipPass {
     /// The painter cannot mask with glyphs here: skip the layers with a
     /// warning.
     #[default]
     Unsupported,
-    /// Paint every other layer and leave the text-clipped ones to a later
-    /// pass.
+    /// Paint only the layers that are not text-clipped; the painter cuts
+    /// the text-clipped runs apart.
     Deferred,
     /// Paint only the text-clipped layers, over the border box, for the
     /// glyph mask to cut.

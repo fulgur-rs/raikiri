@@ -5,7 +5,7 @@ use super::child_frames::{ChildFrames, ChildPlan};
 use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
-use super::paint_walk::{ClipScope, PaintWalk};
+use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
 use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
@@ -93,76 +93,66 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             )
     }
 
-    /// Start recording what `element` paints, when it has `background-clip:
-    /// text` layers, so they can be cut to the glyphs of it. The frame that
+    /// Whether this walk records the glyph masks of the boxes with
+    /// `background-clip: text`, and so records what `element` paints.
+    pub(super) fn records_text_clip_mask(&self, element: &ElementBox<'w>) -> bool {
+        matches!(self.text_clip_masks, TextClipMasks::Record(_))
+            && self.clips_background_to_text(element)
+    }
+
+    /// Start recording what `element` paints, when this walk records the
+    /// glyph masks and it has `background-clip: text` layers. The frame that
     /// ends the recording is pushed with the clips of the element (see
     /// [`Self::open_clips`]).
     pub(super) fn begin_text_clip(&mut self, element: &ElementBox<'w>) {
-        if self.clips_background_to_text(element) {
-            self.text_clip_backgrounds.push(TextClipBackground {
-                node_id: element.node_id,
-                ..TextClipBackground::default()
-            });
+        if self.records_text_clip_mask(element) {
+            self.text_clip_nodes.push(element.node_id);
             self.scene.scene.begin_capture();
         }
     }
 
-    /// Keep what `background` paints of the background of the box of
-    /// `node_id`, inside the clips open where it is painted, over what was
-    /// kept before: `background-clip: text` layers when `text`, for the
-    /// glyphs of the box to cut once it is painted, and other layers
-    /// otherwise.
-    pub(super) fn keep_text_clip_background(
-        &mut self,
-        node_id: usize,
-        text: bool,
-        background: anyrender::Scene,
-    ) {
-        let (mut clipped, clips) = self.scene.scene.clip_prefix(0);
-        clipped.append_scene(background, Affine::IDENTITY);
-        for _ in 0..clips {
-            clipped.pop_layer();
-        }
-        #[rustfmt::skip]
-        let Some(kept) = self.text_clip_backgrounds.last_mut().filter(|kept| kept.node_id == node_id) else { return };
-        kept.runs.push((text, clipped));
-    }
-
-    /// Paint the `background-clip: text` layers of an element where the
-    /// glyphs of its recorded content are, then that content over them.
+    /// Keep the glyphs of what the innermost recorded element painted as its
+    /// mask, and paint it.
     pub(super) fn end_text_clip(&mut self) {
         let content = self.scene.scene.end_capture();
-        let background = self.text_clip_backgrounds.pop().unwrap_or_default();
-        let mask = compositing::glyph_mask(&content);
-        let page = self.page_rect();
-        let scene = &mut self.scene.scene;
-        for (text, run) in background.runs {
-            if !text {
-                scene.append_scene(run, Affine::IDENTITY);
-                continue;
-            }
-            scene.push_layer(
-                BlendMode::default(),
-                1.0,
-                Affine::IDENTITY,
-                &page,
-                None,
-                None,
-            );
-            scene.append_scene(run, Affine::IDENTITY);
-            scene.push_layer(
-                BlendMode::new(Mix::Normal, Compose::DestIn),
-                1.0,
-                Affine::IDENTITY,
-                &page,
-                None,
-                None,
-            );
-            scene.append_scene(mask.clone(), Affine::IDENTITY);
-            scene.pop_layer();
-            scene.pop_layer();
+        let node_id = self.text_clip_nodes.pop().unwrap_or_default();
+        if let TextClipMasks::Record(masks) = &mut self.text_clip_masks {
+            masks
+                .entry(node_id)
+                .or_default()
+                .append_scene(compositing::glyph_mask(&content), Affine::IDENTITY);
         }
-        scene.append_scene(content, Affine::IDENTITY);
+        self.scene.scene.append_scene(content, Affine::IDENTITY);
+    }
+
+    /// Paint the `background-clip: text` layers that `paint` paints of
+    /// `node_id` where the glyphs of its mask are.
+    pub(super) fn paint_text_clipped(&mut self, node_id: usize, paint: impl FnOnce(&mut Self)) {
+        let page = self.page_rect();
+        self.scene.scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        paint(self);
+        #[rustfmt::skip]
+        let mask = if let TextClipMasks::Apply(masks) = &self.text_clip_masks { masks.get(&node_id).cloned() } else { None };
+        let mask = mask.unwrap_or_default();
+        let scene = &mut self.scene.scene;
+        scene.push_layer(
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        scene.append_scene(mask, Affine::IDENTITY);
+        scene.pop_layer();
+        scene.pop_layer();
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
@@ -230,7 +220,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // The recording of what the element paints for its text-clipped
         // layers started before the capture of its negative stack levels,
         // inside the fragment clips.
-        if self.clips_background_to_text(element) {
+        if self.records_text_clip_mask(element) {
             self.stack.push(PaintFrame::EndTextClip);
         }
         if self.negative_levels.holds(node_id) {
@@ -437,14 +427,4 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         stack.extend(block_frames);
     }
-}
-
-/// The background of a box with `background-clip: text` layers, kept while
-/// the box is painted.
-#[derive(Default)]
-pub(super) struct TextClipBackground {
-    node_id: usize,
-    /// Runs of consecutive layers, from the bottom one up, each with
-    /// whether its layers are clipped to the text.
-    runs: Vec<(bool, anyrender::Scene)>,
 }
