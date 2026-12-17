@@ -69,6 +69,9 @@ pub(super) enum PaintFrame<'a> {
     },
     /// Close an element opacity group after its complete subtree.
     PopOpacity,
+    /// Paint an element's `background-clip: text` layers cut to the glyphs
+    /// of its content, then the content, once its subtree is recorded.
+    EndTextClip,
     /// Paint an originating element's `::after` pseudo after its real
     /// children, while still inside any overflow clip pushed for the
     /// originating element.

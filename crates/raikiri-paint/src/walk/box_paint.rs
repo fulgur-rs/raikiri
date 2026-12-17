@@ -3,14 +3,14 @@
 
 use super::element_box::ElementBox;
 use super::page_geometry::PageGeometry;
-use super::paint_walk::PaintWalk;
+use super::paint_walk::{PaintWalk, TextClipMasks};
 use super::{
-    BackgroundEnv, InlineSvg, background_padding_for_paint, border_hides_background_edge,
-    color_only_background_layer, fixed_background_viewport, img_src_url, infer_url_color,
-    paint_canvas, paint_collapsed_cell_border, paint_element_background,
-    paint_element_border_image, paint_element_border_rounded, paint_element_border_with_top,
-    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
-    paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
+    BackgroundEnv, InlineSvg, TextClipPass, background_padding_for_paint,
+    border_hides_background_edge, color_only_background_layer, fixed_background_viewport,
+    img_src_url, infer_url_color, paint_canvas, paint_collapsed_cell_border,
+    paint_element_background, paint_element_border_image, paint_element_border_rounded,
+    paint_element_border_with_top, paint_element_box_shadows, paint_element_inset_box_shadows,
+    paint_element_outline, paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
     paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, push_overflow_clip,
     solid_outline,
 };
@@ -879,6 +879,59 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
 
     /// Paint the background color and layers of the box `own` of `element`.
     fn paint_background_layers(&mut self, element: &ElementBox<'w>, own: &OwnBox) {
+        let cv = element.cv;
+        let layers = cv.background_layers();
+        // A box with text-clipped layers paints its layers in runs of
+        // consecutive layers clipped alike, from the bottom one up, and cuts
+        // the text-clipped runs to its glyph mask, recorded by an earlier
+        // walk of the page.
+        let passes: Vec<(TextClipPass, Option<(usize, usize)>)> = if matches!(
+            self.text_clip_masks,
+            TextClipMasks::Apply(_)
+        ) && super::has_text_clip(cv)
+        {
+            let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
+            for index in (0..layers.len()).rev() {
+                let pass = if layers[index].clip == VisualBox::Text {
+                    TextClipPass::Text
+                } else {
+                    TextClipPass::Deferred
+                };
+                match runs.last_mut() {
+                    Some((last, Some((first, _)))) if *last == pass => *first = index,
+                    _ => runs.push((pass, Some((index, index)))),
+                }
+            }
+            runs
+        } else {
+            vec![(TextClipPass::Unsupported, None)]
+        };
+        for (run, &(pass, range)) in passes.iter().enumerate() {
+            let env = BackgroundEnv {
+                text_clip: pass,
+                layers: range,
+                ..self.background_env(element)
+            };
+            if pass == TextClipPass::Text {
+                self.paint_text_clipped(element.node_id, |walk| {
+                    walk.paint_background_run(element, own, env, run == 0);
+                });
+            } else {
+                self.paint_background_run(element, own, env, run == 0);
+            }
+        }
+    }
+
+    /// Paint the background layers of the box `own` of `element` that `env`
+    /// picks. A warning about all the layers that the first run gave is not
+    /// given again by the next runs.
+    fn paint_background_run(
+        &mut self,
+        element: &ElementBox<'w>,
+        own: &OwnBox,
+        env: BackgroundEnv,
+        first: bool,
+    ) {
         let ElementBox {
             cv,
             layout,
@@ -887,22 +940,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             ref painted_border,
             ..
         } = *element;
-        let OwnBox {
-            x: own_paint_x,
-            y: own_paint_y,
-            width: own_paint_width,
-            background_height: own_background_height,
-            ..
-        } = *own;
         let paint_padding = background_padding_for_paint(cv, &layout, paint_padding);
-        let env = self.background_env(element);
+        let mut run_warnings = Vec::new();
         paint_element_background(
             self.image_cache,
             &mut *self.scene,
-            own_paint_width,
-            own_background_height,
-            own_paint_x,
-            own_paint_y,
+            own.width,
+            own.background_height,
+            own.x,
+            own.y,
             cv.background_color,
             cv.background_layers(),
             cv.color,
@@ -911,7 +957,22 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             &paint_padding,
             env,
             self.pixel_source,
-            &mut *self.warnings,
+            if first {
+                &mut *self.warnings
+            } else {
+                &mut run_warnings
+            },
+        );
+        // A later run repeats the warnings of the first one: keep only the
+        // new ones.
+        if run_warnings.is_empty() {
+            return;
+        }
+        let given: Vec<String> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
+        self.warnings.extend(
+            run_warnings
+                .into_iter()
+                .filter(|warning| !given.contains(&format!("{warning:?}"))),
         );
     }
 
@@ -939,6 +1000,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 self.root_transform,
                 inside_fixed_containing_block || establishes_fixed_containing_block,
             ),
+            text_clip: TextClipPass::Unsupported,
+            layers: None,
         }
     }
 

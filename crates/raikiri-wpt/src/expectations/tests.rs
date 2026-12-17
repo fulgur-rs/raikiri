@@ -615,75 +615,31 @@ fn load_from_workspace_root_reads_the_header_only_files() {
         ),
         (
             "css/css-backgrounds/background-clip/clip-text-blend-mode.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-descendants.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-ellipsis.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-flex.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-fragmentation.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-inline-block-child.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "background-blend-mode is not implemented, so the layers clipped to the text are not blended (RAIKIRI-1937)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-text-inline.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-text-multiline-background-image.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-on-body-scroll.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-relative-child.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-text-scaled.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-stacking-context-child.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "css/css-backgrounds/background-clip/clip-text-on-body-scroll.html",
+            "The reference scrolls the window from script; printed as pages nothing scrolls",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-text-align.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-text-decorations.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-text-emphasis.html",
-            "background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)",
+            "css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html",
+            "An absolutely positioned ::before with a negative z-index is not painted, with or without background-clip:text (RAIKIRI-1938)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-border-area-border-on-top.html",

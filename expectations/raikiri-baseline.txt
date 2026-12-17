@@ -253,7 +253,6 @@ css/css-backgrounds/background-clip/clip-border-area-on-body-propagated-to-root.
 css/css-backgrounds/background-clip/clip-border-area-on-root.html
 css/css-backgrounds/background-clip/clip-border-area.html
 css/css-backgrounds/background-clip/clip-rounded-corner.html
-css/css-backgrounds/background-clip/clip-text-background-table-cell.html
 css/css-backgrounds/background-clip/clip-text-composited-descendant-with-bg-color.html
 css/css-backgrounds/background-clip/clip-text-constrain-geometry.html
 css/css-backgrounds/background-clip/clip-text-dynamic-2.html
@@ -5774,3 +5773,21 @@ css/css-masking/clip-path/clip-path-reference-box-003.html
 css/css-masking/clip-path/clip-path-rotated-will-change-transform.html
 css/css-masking/clip-rule/clip-rule-001.html
 css/css-masking/clip-rule/clip-rule-002.html
+# --- background-clip: text on block boxes ---
+# A block box with `background-clip: text` paints its text-clipped layers in a
+# group that the glyphs of its content cut (destination-in), then its content.
+# KEEP in two audit-vacuous-passes runs, except clip-text-ellipsis and
+# clip-text-text-align, which are VACUOUS-UNSTYLED; they stay as negative
+# guards, since they failed while the text-clipped background was skipped.
+css/css-backgrounds/background-clip/clip-text-descendants.html
+css/css-backgrounds/background-clip/clip-text-ellipsis.html
+css/css-backgrounds/background-clip/clip-text-flex.html
+css/css-backgrounds/background-clip/clip-text-fragmentation.html
+css/css-backgrounds/background-clip/clip-text-inline-block-child.html
+css/css-backgrounds/background-clip/clip-text-multi-line.html
+css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html
+css/css-backgrounds/background-clip/clip-text-relative-child.html
+css/css-backgrounds/background-clip/clip-text-stacking-context-child.html
+css/css-backgrounds/background-clip/clip-text-text-align.html
+css/css-backgrounds/background-clip/clip-text-text-decorations.html
+css/css-backgrounds/background-clip/clip-text-text-emphasis.html

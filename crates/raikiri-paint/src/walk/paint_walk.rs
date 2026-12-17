@@ -78,6 +78,21 @@ pub(super) fn scene_has_effects(scene: &anyrender::Scene) -> bool {
     })
 }
 
+/// The glyph masks that cut the `background-clip: text` layers of boxes, by
+/// box. A layer clipped to the text paints with the box's background, below
+/// its border and content, but its mask is made of the glyphs the box and
+/// its descendants paint later, some after the backgrounds of the blocks
+/// that follow (CSS 2.1 Appendix E). So a page with such boxes is walked
+/// twice: first to record the masks, then to paint.
+pub(super) enum TextClipMasks {
+    /// No box clips its background to the text.
+    Off,
+    /// The masks are being recorded, by a walk whose paint is discarded.
+    Record(HashMap<usize, anyrender::Scene>),
+    /// The masks an earlier walk of the page recorded.
+    Apply(HashMap<usize, anyrender::Scene>),
+}
+
 /// The walk of one page: what it paints into and the work that waits for
 /// frames further down the stack.
 pub(super) struct PaintWalk<'w, S> {
@@ -107,6 +122,11 @@ pub(super) struct PaintWalk<'w, S> {
     /// The outlines of the SVG clip paths that `clip-path: url()` names, by
     /// reference and box size, found once.
     pub(super) clip_outlines: HashMap<(String, u64, u64), Option<super::compositing::ClipShape>>,
+    /// The glyph masks of the boxes with `background-clip: text`.
+    pub(super) text_clip_masks: TextClipMasks,
+    /// The elements whose paint is being recorded for their glyph mask,
+    /// innermost last.
+    pub(super) text_clip_nodes: Vec<usize>,
     /// The height of the content generated for a node, found once.
     pub(super) generated_flow_heights: HashMap<usize, f32>,
     pub(super) pixel_source: Option<&'w dyn ImagePixelSource>,
@@ -181,6 +201,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             PaintFrame::PopClip => self.pop_clip(),
             PaintFrame::PushOpacity { node_id, alpha } => self.push_opacity(node_id, alpha),
             PaintFrame::PopOpacity => self.pop_opacity(),
+            PaintFrame::EndTextClip => self.end_text_clip(),
             PaintFrame::PaintAfter {
                 node_id,
                 x,
