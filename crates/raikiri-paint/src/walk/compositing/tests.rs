@@ -705,3 +705,15 @@ fn the_glyphs_of_a_positioned_descendant_are_part_of_the_mask() {
     let masked = shape.find("[FD").expect(&shape);
     assert_eq!(&shape[masked..], "[FDG]]G", "{shape}");
 }
+
+#[test]
+fn a_warning_repeated_by_a_later_background_run_is_given_once() {
+    // The two `border-area text` layers fall in two runs, apart from the
+    // text-clipped one between them; each run warns about its own.
+    let (_, warnings) = painted(
+        "<div style=\"background-image:linear-gradient(red,red),\
+         linear-gradient(green,green),linear-gradient(blue,blue);\
+         background-clip:border-area text,text,border-area text\">a</div>",
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}

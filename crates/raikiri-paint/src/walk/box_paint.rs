@@ -963,6 +963,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 &mut run_warnings
             },
         );
+        // A later run repeats the warnings of the first one: keep only the
+        // new ones.
+        if run_warnings.is_empty() {
+            return;
+        }
         let given: Vec<String> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
         self.warnings.extend(
             run_warnings
