@@ -107,6 +107,9 @@ pub(super) struct PaintWalk<'w, S> {
     /// The outlines of the SVG clip paths that `clip-path: url()` names, by
     /// reference and box size, found once.
     pub(super) clip_outlines: HashMap<(String, u64, u64), Option<super::compositing::ClipShape>>,
+    /// The `background-clip: text` layers of the elements whose paint is
+    /// being recorded, by element, innermost last.
+    pub(super) text_clip_backgrounds: Vec<super::box_layers::TextClipBackground>,
     /// The height of the content generated for a node, found once.
     pub(super) generated_flow_heights: HashMap<usize, f32>,
     pub(super) pixel_source: Option<&'w dyn ImagePixelSource>,
@@ -181,6 +184,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             PaintFrame::PopClip => self.pop_clip(),
             PaintFrame::PushOpacity { node_id, alpha } => self.push_opacity(node_id, alpha),
             PaintFrame::PopOpacity => self.pop_opacity(),
+            PaintFrame::EndTextClip => self.end_text_clip(),
             PaintFrame::PaintAfter {
                 node_id,
                 x,

@@ -9,7 +9,7 @@ use super::paint_walk::{ClipScope, PaintWalk};
 use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
-use peniko::{BlendMode, Compose};
+use peniko::{BlendMode, Compose, Mix};
 use raikiri_traits::{PaintInsets, PaintRect};
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
@@ -32,13 +32,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if opacity.is_none() && !compositing && !self.blend_isolators.contains(&node_id) {
             return;
         }
-        let page_box = self.page_box;
-        let page = Rect::new(
-            0.0,
-            0.0,
-            page_box.width.max(0.0) as f64,
-            page_box.height.max(0.0) as f64,
-        );
+        let page = self.page_rect();
         let clip = compositing.then(|| self.clip_path_shape(element)).flatten();
         let blend = if compositing {
             BlendMode::new(compositing::blend_mix(cv.mix_blend_mode), Compose::SrcOver)
@@ -74,6 +68,104 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if let Some(t) = self.trace.as_deref_mut() {
             t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
         }
+    }
+
+    /// The page area in the coordinates of the scene under the transforms.
+    fn page_rect(&self) -> Rect {
+        Rect::new(
+            0.0,
+            0.0,
+            f64::from(self.page_box.width.max(0.0)),
+            f64::from(self.page_box.height.max(0.0)),
+        )
+    }
+
+    /// Whether `element` paints `background-clip: text` layers, which are
+    /// cut to the glyphs of what it paints (CSS Backgrounds 4 §2.6).
+    pub(super) fn clips_background_to_text(&self, element: &ElementBox<'w>) -> bool {
+        element.paints_on_page
+            && self.canvas_owner != Some(element.node_id)
+            && super::has_text_clip(element.cv)
+            && !raikiri_dom::paint_rules::hides_empty_table_cell(
+                self.document,
+                self.cascade,
+                element.node_id,
+            )
+    }
+
+    /// Start recording what `element` paints, when it has `background-clip:
+    /// text` layers, so they can be cut to the glyphs of it. The frame that
+    /// ends the recording is pushed with the clips of the element (see
+    /// [`Self::open_clips`]).
+    pub(super) fn begin_text_clip(&mut self, element: &ElementBox<'w>) {
+        if self.clips_background_to_text(element) {
+            self.text_clip_backgrounds.push(TextClipBackground {
+                node_id: element.node_id,
+                ..TextClipBackground::default()
+            });
+            self.scene.scene.begin_capture();
+        }
+    }
+
+    /// Keep what `background` paints of the background of the box of
+    /// `node_id`, inside the clips open where it is painted: its
+    /// `background-clip: text` layers when `text`, for the glyphs of the box
+    /// to cut once it is painted, and its other layers otherwise, to paint
+    /// under them.
+    pub(super) fn keep_text_clip_background(
+        &mut self,
+        node_id: usize,
+        text: bool,
+        background: anyrender::Scene,
+    ) {
+        let (mut clipped, clips) = self.scene.scene.clip_prefix(0);
+        clipped.append_scene(background, Affine::IDENTITY);
+        for _ in 0..clips {
+            clipped.pop_layer();
+        }
+        if let Some(kept) = self
+            .text_clip_backgrounds
+            .last_mut()
+            .filter(|kept| kept.node_id == node_id)
+        {
+            let scene = if text {
+                &mut kept.text
+            } else {
+                &mut kept.under
+            };
+            scene.append_scene(clipped, Affine::IDENTITY);
+        }
+    }
+
+    /// Paint the `background-clip: text` layers of an element where the
+    /// glyphs of its recorded content are, then that content over them.
+    pub(super) fn end_text_clip(&mut self) {
+        let content = self.scene.scene.end_capture();
+        let background = self.text_clip_backgrounds.pop().unwrap_or_default();
+        let page = self.page_rect();
+        let scene = &mut self.scene.scene;
+        scene.append_scene(background.under, Affine::IDENTITY);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        scene.append_scene(background.text, Affine::IDENTITY);
+        scene.push_layer(
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        scene.append_scene(compositing::glyph_mask(&content), Affine::IDENTITY);
+        scene.pop_layer();
+        scene.pop_layer();
+        scene.append_scene(content, Affine::IDENTITY);
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
@@ -138,6 +230,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         // Fragment clips opened before the capture stay outside it. The
         // element's overflow clip below belongs inside the capture instead.
+        // The recording of what the element paints for its text-clipped
+        // layers started before the capture of its negative stack levels,
+        // inside the fragment clips.
+        if self.clips_background_to_text(element) {
+            self.stack.push(PaintFrame::EndTextClip);
+        }
         if self.negative_levels.holds(node_id) {
             self.stack.push(PaintFrame::EndNegativeContext(node_id));
         }
@@ -342,4 +440,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         stack.extend(block_frames);
     }
+}
+
+/// The background of a box with `background-clip: text` layers, kept while
+/// the box is painted.
+#[derive(Default)]
+pub(super) struct TextClipBackground {
+    node_id: usize,
+    /// The layers that are not clipped to the text.
+    under: anyrender::Scene,
+    /// The layers clipped to the text, which its glyphs cut.
+    text: anyrender::Scene,
 }

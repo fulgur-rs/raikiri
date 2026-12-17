@@ -3,9 +3,9 @@
 //! `background-clip`.
 
 use super::{
-    BackgroundEnv, ImageBrushCache, background_color_with_image_source, fill_rounded_background,
-    gradient, paint_background_from_source, paint_conic_gradient, paint_element_border_rounded,
-    redacted_image_url, rounded_background_path, used_border_radii,
+    BackgroundEnv, ImageBrushCache, TextClipPass, background_color_with_image_source,
+    fill_rounded_background, gradient, paint_background_from_source, paint_conic_gradient,
+    paint_element_border_rounded, redacted_image_url, rounded_background_path, used_border_radii,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
@@ -168,8 +168,8 @@ impl Edges {
                 ),
                 (bl + pl, bt + pt, br + pr, bb + pb),
             ),
-            // `border-box`, and a `border-area` clip that has no ring. The
-            // `text` clips are skipped before the painting area is worked out.
+            // `border-box`, a `border-area` clip that has no ring, and a
+            // `text` clip, which the glyph mask cuts from the border box.
             _ => match bleed_inset {
                 Some(fraction) => {
                     let inset = (bl * fraction, bt * fraction, br * fraction, bb * fraction);
@@ -190,7 +190,7 @@ impl ElementBackgroundLayer<'_> {
         let Some(visible) = self.visible() else {
             return;
         };
-        if self.skipped_as_text_clip(&visible, warnings) {
+        if self.skipped_in_text_clip_pass(&visible, warnings) {
             return;
         }
         let edges = Edges::new(self);
@@ -258,22 +258,35 @@ impl ElementBackgroundLayer<'_> {
         })
     }
 
-    /// Whether the layer is skipped for `background-clip: text`, which trims
-    /// to glyph shapes (CSS Backgrounds 4 section 2.6). Glyph-path clipping is
-    /// not implemented; warn and skip so the gap is visible instead of
-    /// silently mispainting an opaque rect. `border-area text` clips to the
-    /// union of the border area and the glyphs and needs the same glyph
-    /// clipping.
-    fn skipped_as_text_clip(&self, visible: &Visible, warnings: &mut Vec<RenderWarning>) -> bool {
-        if !matches!(self.clip, VisualBox::Text | VisualBox::BorderAreaText) {
-            return false;
-        }
-        warnings.push(RenderWarning::new(WarningKind::ResourceFallback {
+    /// Whether this pass skips the layer for its `background-clip`.
+    ///
+    /// `text` trims the layer to the glyph shapes of the box (CSS
+    /// Backgrounds 4 section 2.6): it paints in its own pass, which the
+    /// painter masks with the glyphs, and every other layer paints in the
+    /// pass before it. Where the painter cannot mask, warn and skip so the
+    /// gap is visible instead of silently mispainting an opaque rect.
+    /// `border-area text` clips to the union of the border area and the
+    /// glyphs and is not supported yet.
+    fn skipped_in_text_clip_pass(
+        &self,
+        visible: &Visible,
+        warnings: &mut Vec<RenderWarning>,
+    ) -> bool {
+        let pass = self.env.text_clip;
+        let unsupported = match self.clip {
+            VisualBox::Text => pass == TextClipPass::Unsupported,
+            VisualBox::BorderAreaText => pass != TextClipPass::Text,
+            _ => false,
+        };
+        if unsupported {
+            warnings.push(RenderWarning::new(WarningKind::ResourceFallback {
                 kind: ResourceKind::Image,
                 url: visible.url.as_ref().map(redacted_image_url),
             }, "background-clip: text for CSS backgrounds is not yet implemented; the background was skipped"
                     .into()));
-        true
+            return true;
+        }
+        (self.clip == VisualBox::Text) != (pass == TextClipPass::Text)
     }
 
     /// Whether the background and the borders are painted as one border-box

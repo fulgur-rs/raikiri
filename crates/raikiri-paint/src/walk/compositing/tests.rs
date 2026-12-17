@@ -1,7 +1,7 @@
 use super::*;
 use anyrender::Scene;
 use anyrender::recording::RenderCommand;
-use peniko::BlendMode;
+use peniko::{BlendMode, Compose};
 use raikiri_traits::PageBox;
 
 /// The layers painting `body` pushes, as their blend mode, alpha and the
@@ -399,4 +399,246 @@ fn a_clip_path_element_with_one_shape_keeps_its_clip_rule() {
         clip_rule_after("clip-path:url(#c)", &svg("nonzero")),
         Some(peniko::Fill::NonZero)
     );
+}
+
+/// What painting `body` records, and the warnings it gives.
+fn painted(body: &str) -> (Scene, Vec<raikiri_traits::RenderWarning>) {
+    struct NoImages;
+    impl raikiri_traits::ImagePixelSource for NoImages {
+        fn get_decoded(
+            &self,
+            _url: &url::Url,
+        ) -> Option<std::sync::Arc<raikiri_traits::DecodedImage>> {
+            None
+        }
+    }
+    let markup = format!(
+        "<!DOCTYPE html><html><head><style>body {{ margin: 0 }}</style></head><body>{body}</body></html>"
+    );
+    let mut parsed =
+        raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
+    let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
+    raikiri_dom::layout_single_page(&mut parsed.dom, &cascade, PageBox::A4).unwrap();
+    let mut scene = Scene::new();
+    let warnings = crate::paint_single_page_with_images_and_warnings(
+        &mut scene,
+        &parsed.dom,
+        &cascade,
+        PageBox::A4,
+        &NoImages,
+    )
+    .expect("paint succeeds");
+    (scene, warnings)
+}
+
+/// The commands of `scene` in short: `[`/`]` for a layer and its end, `D` for
+/// a layer that composes destination-in, `c` for a clip, `F` for a fill, `G`
+/// for glyphs and `o` for anything else.
+fn shape(scene: &Scene) -> String {
+    scene
+        .commands
+        .iter()
+        .map(|command| match command {
+            RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn => 'D',
+            RenderCommand::PushLayer(_) => '[',
+            RenderCommand::PushClipLayer(_) => 'c',
+            RenderCommand::PopLayer => ']',
+            RenderCommand::Fill(_) => 'F',
+            RenderCommand::GlyphRun(_) => 'G',
+            _ => 'o',
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_clipped_background_is_cut_to_the_glyphs_of_its_content() {
+    let (scene, warnings) = painted(
+        "<div style=\"background:green;background-clip:text;color:transparent;\
+         border:1px solid blue\">a<p style=\"opacity:.5;margin:0\">b</p></div>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    // The paper, then the green background in a group that the glyphs of
+    // both lines cut, inside the opacity group of the second, and then the
+    // border and the text over it.
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDG[G]]]FFFFG[G]");
+    let RenderCommand::Fill(background) = &scene.commands[masked + 1] else {
+        unreachable!()
+    };
+    assert_eq!(
+        background.brush,
+        anyrender::Paint::Solid(peniko::Color::from_rgba8(0, 128, 0, 255))
+    );
+    let RenderCommand::PushLayer(translucent) = &scene.commands[masked + 4] else {
+        unreachable!()
+    };
+    assert_eq!(translucent.alpha, 0.5);
+    // The mask draws the transparent text opaque.
+    let RenderCommand::GlyphRun(glyphs) = &scene.commands[masked + 3] else {
+        unreachable!()
+    };
+    assert_eq!(glyphs.brush, anyrender::Paint::Solid(peniko::Color::BLACK));
+    assert_eq!(glyphs.brush_alpha, 1.0);
+}
+
+#[test]
+fn only_the_text_clipped_layers_wait_for_the_glyphs() {
+    let (scene, warnings) = painted(
+        "<div style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue),none;\
+         background-color:yellow;background-clip:text,border-area text,padding-box\">a</div>",
+    );
+    // The `border-area text` layer is not painted, and warned about once.
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let shape = shape(&scene);
+    // The yellow color under the padding box paints with the box; the red
+    // gradient, clipped to the border box, waits for the glyphs.
+    assert!(shape.ends_with("[cF]DG]]G"), "{shape}");
+    let yellow = scene.commands.iter().position(|command| {
+        matches!(command, RenderCommand::Fill(fill)
+            if fill.brush == anyrender::Paint::Solid(peniko::Color::from_rgba8(255, 255, 0, 255)))
+    });
+    assert_eq!(yellow, Some(1), "{shape}");
+    // An inline box paints its text with the lines of its paragraph, apart
+    // from its background, so its text-clipped layers are skipped with a
+    // warning.
+    let (scene, warnings) =
+        painted("<p><span style=\"background:red;background-clip:text\">a</span></p>");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let inline = self::shape(&scene);
+    assert!(!inline.contains('D'), "{inline}");
+}
+
+#[test]
+fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
+    use anyrender::PaintScene;
+    let mut content = Scene::new();
+    let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+    content.push_layer(
+        BlendMode::new(Mix::Multiply, Compose::SrcOver),
+        0.25,
+        kurbo::Affine::IDENTITY,
+        &rect,
+        None,
+        None,
+    );
+    content.push_clip_layer(kurbo::Affine::IDENTITY, &rect);
+    content.fill(
+        Fill::NonZero,
+        kurbo::Affine::IDENTITY,
+        peniko::Color::WHITE,
+        None,
+        &rect,
+    );
+    content.stroke(
+        &kurbo::Stroke::new(1.0),
+        kurbo::Affine::IDENTITY,
+        peniko::Color::WHITE,
+        None,
+        &rect,
+    );
+    content.draw_box_shadow(
+        kurbo::Affine::IDENTITY,
+        rect,
+        peniko::Color::WHITE,
+        0.0,
+        1.0,
+    );
+    let font = peniko::FontData::new(peniko::Blob::new(std::sync::Arc::new(Vec::<u8>::new())), 0);
+    content.draw_glyphs(
+        &font,
+        10.0,
+        false,
+        &[],
+        kurbo::Vec2::ZERO,
+        peniko::Fill::NonZero,
+        peniko::Color::TRANSPARENT,
+        0.5,
+        kurbo::Affine::IDENTITY,
+        None,
+        [anyrender::Glyph {
+            id: 1,
+            x: 0.0,
+            y: 0.0,
+        }]
+        .into_iter(),
+    );
+    // A transparent fill, which sets the rule of the next clip, stays.
+    content.fill(
+        Fill::EvenOdd,
+        kurbo::Affine::IDENTITY,
+        peniko::Color::TRANSPARENT,
+        None,
+        &Rect::ZERO,
+    );
+    content.pop_layer();
+    content.pop_layer();
+    // The mask of a nested text-clipped box is left out.
+    content.push_layer(
+        BlendMode::new(Mix::Normal, Compose::DestIn),
+        1.0,
+        kurbo::Affine::IDENTITY,
+        &rect,
+        None,
+        None,
+    );
+    content.push_clip_layer(kurbo::Affine::IDENTITY, &rect);
+    content.fill(
+        Fill::NonZero,
+        kurbo::Affine::IDENTITY,
+        peniko::Color::BLACK,
+        None,
+        &rect,
+    );
+    content.pop_layer();
+    content.pop_layer();
+    let mask = glyph_mask(&content);
+    assert_eq!(shape(&mask), "[cGF]]");
+    let RenderCommand::PushLayer(layer) = &mask.commands[0] else {
+        unreachable!()
+    };
+    assert_eq!((layer.blend, layer.alpha), (BlendMode::default(), 0.25));
+    let RenderCommand::GlyphRun(glyphs) = &mask.commands[2] else {
+        unreachable!()
+    };
+    assert_eq!(glyphs.brush, anyrender::Paint::Solid(peniko::Color::BLACK));
+    assert_eq!(glyphs.brush_alpha, 1.0);
+}
+
+#[test]
+fn the_glyph_mask_balances_its_layers_in_columns_and_holds_the_marker() {
+    // A box placed whole in a column is painted inside the column clip,
+    // which closes after the box's own recording.
+    let (scene, _) = painted(
+        "<div style=\"column-count:2\"><div style=\"background:green;background-clip:text;\
+         color:transparent;display:grid\">a</div></div>",
+    );
+    let shape = shape(&scene);
+    let opened = shape.matches(['[', 'c', 'D']).count();
+    assert_eq!(opened, shape.matches(']').count(), "{shape}");
+    // The glyph of an outside list marker is part of the mask.
+    let (scene, _) = painted(
+        "<ul><li style=\"background:green;background-clip:text;color:transparent\">a</li></ul>",
+    );
+    let shape = self::shape(&scene);
+    let masked = shape.find('D').expect(&shape);
+    let mask_glyphs = shape[masked..]
+        .split(']')
+        .next()
+        .unwrap()
+        .matches('G')
+        .count();
+    assert!(mask_glyphs >= 2, "{shape}");
+}
+
+#[test]
+fn a_nested_text_clipped_box_adds_its_glyphs_to_the_mask_once() {
+    let (scene, _) = painted(
+        "<div style=\"background:green;background-clip:text;color:transparent\">\
+         <p style=\"background:red;background-clip:text;margin:0\">a</p></div>",
+    );
+    let shape = shape(&scene);
+    // The outer mask holds the inner box's text once, after the inner box's
+    // own group, which the mask leaves out.
+    assert!(shape.contains("[FD[]G]]"), "{shape}");
 }

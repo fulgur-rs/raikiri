@@ -2,8 +2,10 @@
 //! in: `clip-path` (CSS Masking 1 §5.1) and `mix-blend-mode` (CSS
 //! Compositing and Blending 1 §3.4.1).
 
+use anyrender::recording::{GlyphRunCommand, LayerCommand, RenderCommand};
+use anyrender::{Paint, Scene};
 use kurbo::{BezPath, Point, Rect, Shape};
-use peniko::{Fill, Mix};
+use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
     BasicShape, ClipPath, CssPosition, FillRule, GeometryBox, Length, MixBlendMode, ShapeRadius,
@@ -403,3 +405,58 @@ pub(super) fn svg_clip_outline(
 
 #[cfg(test)]
 mod tests;
+
+/// The glyphs of `content` as a mask: its text runs in opaque black, under
+/// the clips and opacity groups they were painted in, and nothing else. A
+/// `background-clip: text` layer shows only where the mask covers
+/// (CSS Backgrounds 4 §2.6), whatever color the text is painted in.
+pub(super) fn glyph_mask(content: &Scene) -> Scene {
+    let mut commands = Vec::new();
+    // The depth inside the mask of a nested text-clipped box, whose glyphs
+    // are already in the content that follows it.
+    let mut nested_mask = 0usize;
+    for command in &content.commands {
+        let kept = match command {
+            RenderCommand::PushLayer(layer)
+                if nested_mask > 0 || layer.blend.compose == Compose::DestIn =>
+            {
+                nested_mask += 1;
+                None
+            }
+            RenderCommand::PushClipLayer(_) if nested_mask > 0 => {
+                nested_mask += 1;
+                None
+            }
+            RenderCommand::PopLayer if nested_mask > 0 => {
+                nested_mask -= 1;
+                None
+            }
+            _ if nested_mask > 0 => None,
+            // A layer keeps its clip and its opacity, without its blend or
+            // filters, so translucent text masks the background partly.
+            RenderCommand::PushLayer(layer) => Some(RenderCommand::PushLayer(LayerCommand {
+                blend: BlendMode::default(),
+                filter: None,
+                backdrop_filter: None,
+                ..layer.clone()
+            })),
+            RenderCommand::GlyphRun(run) => Some(RenderCommand::GlyphRun(GlyphRunCommand {
+                brush: Paint::Solid(Color::BLACK),
+                brush_alpha: 1.0,
+                ..run.clone()
+            })),
+            // A fill that paints nothing still sets the fill rule that the
+            // CPU renderer clips the next layer with.
+            RenderCommand::Fill(fill) if matches!(fill.brush, Paint::Solid(color) if color.components[3] == 0.0) => {
+                Some(command.clone())
+            }
+            RenderCommand::PushClipLayer(_) | RenderCommand::PopLayer => Some(command.clone()),
+            RenderCommand::Fill(_) | RenderCommand::Stroke(_) | RenderCommand::BoxShadow(_) => None,
+        };
+        commands.extend(kept);
+    }
+    Scene {
+        commands,
+        ..Scene::new()
+    }
+}

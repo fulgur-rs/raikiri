@@ -5,12 +5,12 @@ use super::element_box::ElementBox;
 use super::page_geometry::PageGeometry;
 use super::paint_walk::PaintWalk;
 use super::{
-    BackgroundEnv, InlineSvg, background_padding_for_paint, border_hides_background_edge,
-    color_only_background_layer, fixed_background_viewport, img_src_url, infer_url_color,
-    paint_canvas, paint_collapsed_cell_border, paint_element_background,
-    paint_element_border_image, paint_element_border_rounded, paint_element_border_with_top,
-    paint_element_box_shadows, paint_element_inset_box_shadows, paint_element_outline,
-    paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
+    BackgroundEnv, InlineSvg, TextClipPass, background_padding_for_paint,
+    border_hides_background_edge, color_only_background_layer, fixed_background_viewport,
+    img_src_url, infer_url_color, paint_canvas, paint_collapsed_cell_border,
+    paint_element_background, paint_element_border_image, paint_element_border_rounded,
+    paint_element_border_with_top, paint_element_box_shadows, paint_element_inset_box_shadows,
+    paint_element_outline, paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
     paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, push_overflow_clip,
     solid_outline,
 };
@@ -895,24 +895,59 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             ..
         } = *own;
         let paint_padding = background_padding_for_paint(cv, &layout, paint_padding);
-        let env = self.background_env(element);
-        paint_element_background(
-            self.image_cache,
-            &mut *self.scene,
-            own_paint_width,
-            own_background_height,
-            own_paint_x,
-            own_paint_y,
-            cv.background_color,
-            cv.background_layers(),
-            cv.color,
-            &paint_border_radius,
-            painted_border,
-            &paint_padding,
-            env,
-            self.pixel_source,
-            &mut *self.warnings,
-        );
+        let passes: &[TextClipPass] = if super::has_text_clip(cv) {
+            &[TextClipPass::Deferred, TextClipPass::Text]
+        } else {
+            &[TextClipPass::Unsupported]
+        };
+        for &pass in passes {
+            let env = BackgroundEnv {
+                text_clip: pass,
+                ..self.background_env(element)
+            };
+            // The layers are recorded apart: the others to paint under
+            // the text-clipped ones, which the glyphs of the box cut once it
+            // is painted. A warning the first pass gave about all the layers
+            // is not given again.
+            let text = pass == TextClipPass::Text;
+            let mut text_warnings = Vec::new();
+            if pass != TextClipPass::Unsupported {
+                self.scene.scene.begin_capture();
+            }
+            paint_element_background(
+                self.image_cache,
+                &mut *self.scene,
+                own_paint_width,
+                own_background_height,
+                own_paint_x,
+                own_paint_y,
+                cv.background_color,
+                cv.background_layers(),
+                cv.color,
+                &paint_border_radius,
+                painted_border,
+                &paint_padding,
+                env,
+                self.pixel_source,
+                if text {
+                    &mut text_warnings
+                } else {
+                    &mut *self.warnings
+                },
+            );
+            if pass != TextClipPass::Unsupported {
+                let background = self.scene.scene.end_capture();
+                self.keep_text_clip_background(element.node_id, text, background);
+            }
+            if text {
+                let given: Vec<String> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
+                self.warnings.extend(
+                    text_warnings
+                        .into_iter()
+                        .filter(|warning| !given.contains(&format!("{warning:?}"))),
+                );
+            }
+        }
     }
 
     /// What surrounds the box of `element` and shapes how its background is
@@ -939,6 +974,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 self.root_transform,
                 inside_fixed_containing_block || establishes_fixed_containing_block,
             ),
+            text_clip: TextClipPass::Unsupported,
         }
     }
 

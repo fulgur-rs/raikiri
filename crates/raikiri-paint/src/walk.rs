@@ -2233,7 +2233,9 @@ pub(crate) fn paint_document_impl(
     let negative_levels =
         raikiri_dom::paint_rules::NegativeLevels::new(document, cascade, root_id, true);
     let mut capture_scene = crate::capture::CaptureScene::new(scene);
-    if !negative_levels.is_empty() {
+    // The clips open where a text-clipped background is painted are
+    // repeated around it where the glyphs of its box cut it.
+    if !negative_levels.is_empty() || cascade.computed.iter().any(has_text_clip) {
         capture_scene.track_clips();
     }
     let mut transformed_scene = crate::transform::TransformScene {
@@ -2267,6 +2269,7 @@ pub(crate) fn paint_document_impl(
         split_nodes,
         blend_isolators,
         clip_outlines: std::collections::HashMap::new(),
+        text_clip_backgrounds: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this
         // pass, so each node's generated flow height is computed once and
         // reused.
@@ -2765,6 +2768,33 @@ pub(crate) struct BackgroundEnv {
     /// positioned in. Without it a `fixed` layer is positioned like a
     /// `scroll` one, as inside a transform.
     pub fixed_viewport: Option<Rect>,
+    /// Which pass paints the layers clipped to the text.
+    pub text_clip: TextClipPass,
+}
+
+/// Whether a background layer of `cv` is clipped to the text.
+pub(crate) fn has_text_clip(cv: &ComputedValues) -> bool {
+    cv.background_layers()
+        .iter()
+        .any(|layer| layer.clip == raikiri_style::property::VisualBox::Text)
+}
+
+/// How a background pass treats the layers whose `background-clip` is
+/// `text`. Such a layer paints only where the box's glyphs are, so the
+/// painter records it apart and masks it with the glyphs of the box's
+/// content once that content has been painted.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum TextClipPass {
+    /// The painter cannot mask with glyphs here: skip the layers with a
+    /// warning.
+    #[default]
+    Unsupported,
+    /// Paint every other layer and leave the text-clipped ones to a later
+    /// pass.
+    Deferred,
+    /// Paint only the text-clipped layers, over the border box, for the
+    /// glyph mask to cut.
+    Text,
 }
 
 /// Paint an element's background color and every background layer.

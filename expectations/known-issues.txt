@@ -53,26 +53,14 @@ css/css-ruby/ | Non-goal for MVP (JIS X 4051 / 縦書き outside MVP scope, §2 
 # ── §2 Non-Goals — Accessibility tree construction ──
 accname/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
 wai-aria/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
-# --- background-clip:text quarantine (2026-09-11, clip-text postponed per user) ---
-css/css-backgrounds/background-clip/clip-text-blend-mode.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-descendants.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-ellipsis.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-flex.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-fragmentation.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-inline-block-child.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-inline.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-multi-line.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-multiline-background-image.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-on-body-scroll.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-relative-child.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-scaled.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-stacking-context-child.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-text-align.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-text-decorations.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
-css/css-backgrounds/background-clip/clip-text-text-emphasis.html | background-clip:text glyph-outline clipping not implemented (CSS Backgrounds 4 §2.6, requires skrifa→BezPath→push_clip_layer)
+# --- background-clip:text: the cases the glyph mask of a block box does not cover yet ---
+css/css-backgrounds/background-clip/clip-text-blend-mode.html | background-blend-mode is not implemented, so the layers clipped to the text are not blended (RAIKIRI-1937)
+css/css-backgrounds/background-clip/clip-text-inline.html | background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)
+css/css-backgrounds/background-clip/clip-text-multiline-background-image.html | background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)
+css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html | background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)
+css/css-backgrounds/background-clip/clip-text-scaled.html | background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)
+css/css-backgrounds/background-clip/clip-text-on-body-scroll.html | The reference scrolls the window from script; printed as pages nothing scrolls
+css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html | An absolutely positioned ::before with a negative z-index is not painted, with or without background-clip:text (RAIKIRI-1938)
 # --- background-clip Level 4 / multi-layer not yet implemented (2026-09-13) ---
 css/css-backgrounds/background-clip/clip-border-area-border-on-top.html | background-clip multi-layer (border-area, border-box) with background-image list not implemented (single-layer scope carving)
 css/css-backgrounds/background-clip/clip-border-area-multiple-backgrounds.html | background-clip multi-layer (border-area, border-box, content-box) with background-image list not implemented
@@ -375,6 +363,11 @@ css/css-text/text-align/text-align-last-011.html | Font-dependent: mismatches in
 # one-page reference lacks. Chromium's viewport screenshot matches.
 css/css-backgrounds/background-clip/clip-text-on-body-propagated-to-root.html | Font-dependent: with Ahem the text overflows onto a second page the reference does not have
 css/css-backgrounds/background-clip/clip-text-on-root.html | Font-dependent: with Ahem the text overflows onto a second page the reference does not have
+# The fuzzy budget of this test assumes the glyph coverage of a sans-serif
+# font; with Ahem each glyph is a full square, so the 42px row gradient that
+# the cell's padding gives differs from the reference's 40px one over many
+# more pixels than the budget allows.
+css/css-backgrounds/background-clip/clip-text-background-table-cell.html | Font-dependent: with Ahem the gradient difference covers whole glyph squares, beyond the fuzzy pixel budget
 css/css-flexbox/abspos/position-absolute-005.html | Font-dependent: mismatches in Chromium too when the default font is Ahem
 css/css-flexbox/flexbox_flex-0-0-N-shrink.html | Font-dependent: mismatches in Chromium too when the default font is Ahem
 css/css-flexbox/flexbox_flex-0-0-N.html | Font-dependent: mismatches in Chromium too when the default font is Ahem
