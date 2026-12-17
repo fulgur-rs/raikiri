@@ -978,7 +978,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
 
     /// What surrounds the box of `element` and shapes how its background is
     /// painted.
-    fn background_env(&self, element: &ElementBox<'w>) -> BackgroundEnv {
+    pub(super) fn background_env(&self, element: &ElementBox<'w>) -> BackgroundEnv {
         let ElementBox {
             cv,
             inside_fixed_containing_block,

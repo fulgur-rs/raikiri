@@ -717,3 +717,48 @@ fn a_warning_repeated_by_a_later_background_run_is_given_once() {
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
+
+#[test]
+fn a_mask_image_keeps_the_group_where_the_mask_is_opaque() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:linear-gradient(black, transparent)\"></div>",
+    );
+    // The group of the element, its background, then the mask over it,
+    // composed destination-in and clipped to its tile, before the group
+    // closes.
+    assert!(shape(&scene).ends_with("[FDcF]]]"), "{}", shape(&scene));
+    let mask = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => Some(fill),
+            _ => None,
+        })
+        .expect("the mask is filled");
+    // The mask covers the border box, the default `mask-origin` and
+    // `mask-clip`.
+    assert_rect(
+        mask.transform
+            .transform_rect_bbox(mask.shape.bounding_box()),
+        (0.0, 0.0, 100.0, 50.0),
+        "mask",
+    );
+}
+
+#[test]
+fn a_mask_that_paints_nothing_leaves_the_element_unmasked() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:url(missing.png)\"></div>",
+    );
+    assert!(!shape(&scene).contains('D'), "{}", shape(&scene));
+    let (scene, _) = painted(
+        "<span style=\"background:green;\
+         mask-image:linear-gradient(black, transparent)\">text</span>",
+    );
+    assert!(!shape(&scene).contains('D'), "{}", shape(&scene));
+}

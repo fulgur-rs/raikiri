@@ -201,6 +201,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             PaintFrame::PopClip => self.pop_clip(),
             PaintFrame::PushOpacity { node_id, alpha } => self.push_opacity(node_id, alpha),
             PaintFrame::PopOpacity => self.pop_opacity(),
+            PaintFrame::ApplyMask { mask, transform } => self.apply_mask(&mask, transform),
             PaintFrame::EndTextClip => self.end_text_clip(),
             PaintFrame::PaintAfter {
                 node_id,

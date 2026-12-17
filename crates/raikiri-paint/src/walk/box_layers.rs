@@ -10,12 +10,17 @@ use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
+use raikiri_style::property::{CssColor, MaskImage, VisualBox};
+use raikiri_style::resolve::ComputedBorderRadius;
+use raikiri_style::{ComputedBackgroundLayer, ComputedLength};
 use raikiri_traits::{PaintInsets, PaintRect};
+use std::sync::Arc;
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
     /// Open the group of `element` when it is translucent, clipped by
-    /// `clip-path`, blended by `mix-blend-mode` or isolated, and push the
-    /// frame that closes it after the complete subtree.
+    /// `clip-path`, masked by `mask-image`, blended by `mix-blend-mode` or
+    /// isolated, and push the frames that mask and close it after the
+    /// complete subtree.
     pub(super) fn open_opacity_group(&mut self, element: &ElementBox<'w>) {
         let (cv, node_id) = (element.cv, element.node_id);
         // CSS Color 4 §3.3: opacity applies to the complete
@@ -65,9 +70,71 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // optional overflow clip and generated `::after` paint.
         self.stack.push(PaintFrame::PopOpacity);
         self.open_opacities += 1;
+        // CSS Masking 1 §7: the mask applies to the group inside its clip
+        // and before its opacity, so it closes just before the group.
+        if let Some(mask) = compositing.then(|| self.mask_scene(element)).flatten() {
+            let transform = self.scene.transform;
+            self.stack.push(PaintFrame::ApplyMask { mask, transform });
+        }
         if let Some(t) = self.trace.as_deref_mut() {
             t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
         }
+    }
+
+    /// The `mask-image` of `element` painted over its border box, in the
+    /// space of the element, or `None` when it has none or it paints
+    /// nothing.
+    ///
+    /// The other mask longhands keep their initial values (CSS Masking 1
+    /// §7): one layer, placed at the top left of the border box
+    /// (`mask-origin: border-box`), sized `auto`, repeated, and clipped to
+    /// the border box without its corner curve. An image is used by its
+    /// alpha (`mask-mode: match-source`). An image that does not load
+    /// leaves the element unmasked.
+    fn mask_scene(&mut self, element: &ElementBox<'w>) -> Option<Arc<anyrender::Scene>> {
+        let cv = element.cv;
+        if cv.mask_image == MaskImage::None {
+            return None;
+        }
+        let mut layer = ComputedBackgroundLayer::initial();
+        layer.image = cv.mask_image.clone();
+        layer.origin = VisualBox::BorderBox;
+        layer.clip = VisualBox::BorderBox;
+        let mut mask = anyrender::Scene::new();
+        super::paint_element_background(
+            self.image_cache,
+            &mut mask,
+            element.layout.size.width,
+            element.layout.size.height,
+            element.paint_x,
+            element.paint_y,
+            CssColor::TRANSPARENT,
+            std::slice::from_ref(&layer),
+            cv.color,
+            &ComputedBorderRadius::all(ComputedLength(0.0)),
+            &element.painted_border,
+            &element.layout.padding,
+            self.background_env(element),
+            self.pixel_source,
+            &mut *self.warnings,
+        );
+        (!mask.commands.is_empty()).then(|| Arc::new(mask))
+    }
+
+    /// Keep what the open group painted where `mask`, drawn through
+    /// `transform`, is opaque.
+    pub(super) fn apply_mask(&mut self, mask: &anyrender::Scene, transform: Affine) {
+        let page = self.page_rect();
+        self.scene.scene.push_layer(
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        self.scene.scene.append_scene(mask.clone(), transform);
+        self.scene.scene.pop_layer();
     }
 
     /// The page area in the coordinates of the scene under the transforms.
