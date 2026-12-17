@@ -432,7 +432,13 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             && visit.fragmentainer.is_none()
             && !visit.is_fragment_visit
             && !element.fixed_in_viewport;
+        // While the glyph masks are recorded, a box with `background-clip:
+        // text` paints the content its mask is made of inside its own
+        // subtree. The order of that walk's paint does not matter, as it is
+        // discarded.
+        let text_clip = self.records_text_clip_mask(element);
         let defers = defers_here
+            && !text_clip
             && !self.negative_levels.holds(node_id)
             && overflow_clip_pushed.is_none()
             && raikiri_dom::paint_rules::defers_inline_content(document, cascade, node_id);
@@ -443,6 +449,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let merge = overflow_clip_pushed
             .filter(|_| {
                 defers_here
+                    && !text_clip
                     && !self.negative_levels.holds(node_id)
                     && self
                         .deferral_scopes

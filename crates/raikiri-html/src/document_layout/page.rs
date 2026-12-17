@@ -943,8 +943,12 @@ impl<'a> Page<'a> {
     /// order, at the positions the built-in painter draws them.
     ///
     /// A line belongs to the page that holds its center, the same rule as
-    /// [`Fragment::line_range`], so every line appears on exactly one page;
-    /// a paragraph repeated on every page (inside `position: fixed`) appears
+    /// [`Fragment::line_range`]. Down the page, a line that crosses the edge
+    /// between two pages (a line taller than the page, or one a negative
+    /// margin pulls back over a page break) is also listed on every other
+    /// page it reaches, where the built-in painter draws it too; its runs
+    /// carry its text on one page only ([`PositionedGlyphRun::owns_text`]).
+    /// A paragraph repeated on every page (inside `position: fixed`) appears
     /// on each. Propagated text decorations and used text shadows are
     /// included. Margin box text comes from [`Self::margin_boxes`].
     /// Text list markers are included, including standalone markers of

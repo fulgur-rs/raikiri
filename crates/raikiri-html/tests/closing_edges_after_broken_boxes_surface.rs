@@ -46,7 +46,7 @@ fn pages(body: &str) -> Vec<String> {
         .pages()
         .map(|page| {
             let mut glyphs = Vec::new();
-            for run in page.text_runs() {
+            for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
                 // The 20px Ahem baseline sits 21px below the top of its 30px line.
                 let top = (run.origin.1 - 21.0).round() as i32;
                 let mut x = run.origin.0.round() as i32;

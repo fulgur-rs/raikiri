@@ -2,55 +2,189 @@
 //! subtree.
 
 use super::child_frames::{ChildFrames, ChildPlan};
+use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
-use super::paint_walk::{ClipScope, PaintWalk};
+use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
 use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
-use peniko::Mix;
+use peniko::{BlendMode, Compose, Mix};
 use raikiri_traits::{PaintInsets, PaintRect};
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
-    /// Open the opacity group of `element` when it is translucent, and
-    /// push the frame that closes it after the complete subtree.
+    /// Open the group of `element` when it is translucent, clipped by
+    /// `clip-path`, blended by `mix-blend-mode` or isolated, and push the
+    /// frame that closes it after the complete subtree.
     pub(super) fn open_opacity_group(&mut self, element: &ElementBox<'w>) {
         let (cv, node_id) = (element.cv, element.node_id);
-        let page_box = self.page_box;
-        let scene = &mut *self.scene;
-        let trace = &mut self.trace;
-        let stack = &mut self.stack;
         // CSS Color 4 §3.3: opacity applies to the complete
         // element group, including its background, border, text,
         // generated content, and descendants. Keep this layer open
         // until the deferred `PaintAfter` and overflow clip frames
         // have finished so overlapping descendants are composited as
-        // one group instead of being alpha-blended individually.
-        let has_opacity_layer =
-            raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv).is_some();
-        if has_opacity_layer {
-            let opacity_clip = Rect::new(
-                0.0,
-                0.0,
-                page_box.width.max(0.0) as f64,
-                page_box.height.max(0.0) as f64,
-            );
-            scene.scene.push_layer(
-                Mix::Normal,
-                cv.opacity,
-                Affine::IDENTITY,
-                &opacity_clip,
-                None,
-                None,
-            );
-            // This frame is pushed first so it closes after the
-            // optional overflow clip and generated `::after` paint.
-            stack.push(PaintFrame::PopOpacity);
-            self.open_opacities += 1;
-            if let Some(t) = trace.as_deref_mut() {
-                t.push(crate::PaintTraceEvent::PushOpacity(node_id, cv.opacity));
-            }
+        // one group instead of being alpha-blended individually. The
+        // clip path, the blend mode and isolation apply to the same group
+        // (CSS Masking 1 §5.1, CSS Compositing and Blending 1 §3).
+        let opacity = raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv);
+        let compositing =
+            raikiri_dom::paint_rules::element_compositing_group(self.document, node_id, cv);
+        if opacity.is_none() && !compositing && !self.blend_isolators.contains(&node_id) {
+            return;
         }
+        let page = self.page_rect();
+        let clip = compositing.then(|| self.clip_path_shape(element)).flatten();
+        let blend = if compositing {
+            BlendMode::new(compositing::blend_mix(cv.mix_blend_mode), Compose::SrcOver)
+        } else {
+            BlendMode::default()
+        };
+        let alpha = opacity.unwrap_or(1.0);
+        match &clip {
+            // The shape lies in the space of the element's box, inside the
+            // transforms of the element and its ancestors.
+            Some((path, rule)) => {
+                // The CPU renderer clips a layer with the fill rule of the
+                // last fill, which an empty fill sets.
+                self.scene.fill(
+                    *rule,
+                    Affine::IDENTITY,
+                    peniko::Color::TRANSPARENT,
+                    None,
+                    &Rect::ZERO,
+                );
+                self.scene
+                    .push_layer(blend, alpha, Affine::IDENTITY, path, None, None);
+            }
+            None => self
+                .scene
+                .scene
+                .push_layer(blend, alpha, Affine::IDENTITY, &page, None, None),
+        }
+        // This frame is pushed first so it closes after the
+        // optional overflow clip and generated `::after` paint.
+        self.stack.push(PaintFrame::PopOpacity);
+        self.open_opacities += 1;
+        if let Some(t) = self.trace.as_deref_mut() {
+            t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
+        }
+    }
+
+    /// The page area in the coordinates of the scene under the transforms.
+    fn page_rect(&self) -> Rect {
+        Rect::new(
+            0.0,
+            0.0,
+            f64::from(self.page_box.width.max(0.0)),
+            f64::from(self.page_box.height.max(0.0)),
+        )
+    }
+
+    /// Whether `element` paints `background-clip: text` layers, which are
+    /// cut to the glyphs of what it paints (CSS Backgrounds 4 §2.6).
+    pub(super) fn clips_background_to_text(&self, element: &ElementBox<'w>) -> bool {
+        element.paints_on_page
+            && self.canvas_owner != Some(element.node_id)
+            && super::has_text_clip(element.cv)
+            && !raikiri_dom::paint_rules::hides_empty_table_cell(
+                self.document,
+                self.cascade,
+                element.node_id,
+            )
+    }
+
+    /// Whether this walk records the glyph masks of the boxes with
+    /// `background-clip: text`, and so records what `element` paints.
+    pub(super) fn records_text_clip_mask(&self, element: &ElementBox<'w>) -> bool {
+        matches!(self.text_clip_masks, TextClipMasks::Record(_))
+            && self.clips_background_to_text(element)
+    }
+
+    /// Start recording what `element` paints, when this walk records the
+    /// glyph masks and it has `background-clip: text` layers. The frame that
+    /// ends the recording is pushed with the clips of the element (see
+    /// [`Self::open_clips`]).
+    pub(super) fn begin_text_clip(&mut self, element: &ElementBox<'w>) {
+        if self.records_text_clip_mask(element) {
+            self.text_clip_nodes.push(element.node_id);
+            self.scene.scene.begin_capture();
+        }
+    }
+
+    /// Keep the glyphs of what the innermost recorded element painted as its
+    /// mask, and paint it.
+    pub(super) fn end_text_clip(&mut self) {
+        let content = self.scene.scene.end_capture();
+        let node_id = self.text_clip_nodes.pop().unwrap_or_default();
+        if let TextClipMasks::Record(masks) = &mut self.text_clip_masks {
+            masks
+                .entry(node_id)
+                .or_default()
+                .append_scene(compositing::glyph_mask(&content), Affine::IDENTITY);
+        }
+        self.scene.scene.append_scene(content, Affine::IDENTITY);
+    }
+
+    /// Paint the `background-clip: text` layers that `paint` paints of
+    /// `node_id` where the glyphs of its mask are.
+    pub(super) fn paint_text_clipped(&mut self, node_id: usize, paint: impl FnOnce(&mut Self)) {
+        let page = self.page_rect();
+        self.scene.scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        paint(self);
+        #[rustfmt::skip]
+        let mask = if let TextClipMasks::Apply(masks) = &self.text_clip_masks { masks.get(&node_id).cloned() } else { None };
+        let mask = mask.unwrap_or_default();
+        let scene = &mut self.scene.scene;
+        scene.push_layer(
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        scene.append_scene(mask, Affine::IDENTITY);
+        scene.pop_layer();
+        scene.pop_layer();
+    }
+
+    /// The shape the `clip-path` of `element` clips its group to.
+    fn clip_path_shape(&mut self, element: &ElementBox<'w>) -> Option<compositing::ClipShape> {
+        let layout = element.layout;
+        let boxes = compositing::ReferenceBoxes {
+            border_box: Rect::new(
+                f64::from(element.paint_x),
+                f64::from(element.paint_y),
+                f64::from(element.paint_x + layout.size.width),
+                f64::from(element.paint_y + layout.size.height),
+            ),
+            border: layout.border,
+            padding: layout.padding,
+            margin: layout.margin,
+            border_radius: element.paint_border_radius,
+        };
+        let root = self
+            .cascade
+            .computed
+            .get(self.root_id)
+            .unwrap_or(element.cv);
+        let viewport = (self.page_box.width, self.page_box.height);
+        let (document, outlines) = (self.document, &mut self.clip_outlines);
+        compositing::clip_path_shape(element.cv, &boxes, root, viewport, |url, width, height| {
+            // Fragments and pages of the same box ask for the same
+            // outline: find, serialize and parse the SVG once.
+            outlines
+                .entry((url.to_owned(), width.to_bits(), height.to_bits()))
+                .or_insert_with(|| compositing::svg_clip_outline(document, url, width, height))
+                .clone()
+        })
     }
 
     /// Push the frames that close the clips of `element` after its subtree,
@@ -83,6 +217,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         // Fragment clips opened before the capture stay outside it. The
         // element's overflow clip below belongs inside the capture instead.
+        // The recording of what the element paints for its text-clipped
+        // layers started before the capture of its negative stack levels,
+        // inside the fragment clips.
+        if self.records_text_clip_mask(element) {
+            self.stack.push(PaintFrame::EndTextClip);
+        }
         if self.negative_levels.holds(node_id) {
             self.stack.push(PaintFrame::EndNegativeContext(node_id));
         }
@@ -233,6 +373,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             blocks: mut block_frames,
         } = frames;
         let finish_lines = hold_lines.then_some(PaintFrame::FinishLines { root: node_id });
+        // While the glyph masks are recorded, a box with `background-clip:
+        // text` also keeps the positioned boxes of its subtree, whose glyphs
+        // are part of its mask.
+        let records_mask = self.records_text_clip_mask(element);
         let stack = &mut self.stack;
         let deferral_scopes = &mut self.deferral_scopes;
         // A `display: contents` element has no box, so its children
@@ -240,7 +384,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if !defers && generates_box {
             let allowed = deferral_scopes.last().is_some_and(|layer| layer.allowed)
                 && !node.is_multicol_container();
-            let close = if self.negative_levels.holds(node_id) {
+            let close = if self.negative_levels.holds(node_id) || records_mask {
                 LayerClose::Paint
             } else {
                 merge.unwrap_or(

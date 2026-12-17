@@ -79,6 +79,7 @@ pub mod layout;
 #[doc(hidden)]
 pub mod paint_rules;
 mod table_glyphs;
+mod text_control;
 #[doc(hidden)]
 pub mod text_decoration;
 pub use layout::TableGlyphRecorder;

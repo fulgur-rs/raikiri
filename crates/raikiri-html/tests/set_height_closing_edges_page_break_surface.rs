@@ -48,7 +48,7 @@ fn glyph_tops(body: &str) -> Vec<(u32, char, i32)> {
     let mut tops = Vec::new();
     for index in 0..result.page_count() {
         let page = result.page(index).unwrap();
-        for run in page.text_runs() {
+        for run in page.text_runs().into_iter().filter(|run| run.owns_text) {
             for word in run.text.split_whitespace() {
                 let glyph = word.chars().next().unwrap();
                 tops.push((index, glyph, (run.origin.1 - run.ascent).round() as i32));

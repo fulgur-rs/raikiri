@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::flow_pages::FlowPages;
-use super::line_ownership::LineOwnership;
 use super::records::{FlowAxis, PageFragment, ProjectedTextRoot};
 use super::text_runs::{MarkerText, text_source};
 use crate::Document;
@@ -85,7 +84,6 @@ impl PageTextIndex {
         }
         let mut selected = vec![HashMap::new(); pages.len()];
         let flow = FlowPages::new(pages);
-        let mut line_ownership = LineOwnership::new(pages);
         let axis = pages
             .first()
             .map_or(FlowAxis::default(), |page| page.flow_axis);
@@ -147,8 +145,7 @@ impl PageTextIndex {
                 if !same_axis {
                     for (position, page) in pages.iter().enumerate() {
                         work.charge(1)?;
-                        let (low, high) = page.flow_axis.line_extent(root, top, bottom);
-                        if line_ownership.owns(page, low, high) {
+                        if page.owns_line(root, top, bottom) {
                             push_line(&mut selected[position], placement, index);
                         }
                     }
@@ -159,23 +156,6 @@ impl PageTextIndex {
                     continue;
                 }
                 let center = (low + high) * 0.5;
-                let mut first_center: Option<(usize, f32)> = None;
-                for (position, page) in flow.around_slots(center, center) {
-                    if flow.ends_are_ordered() {
-                        work.check()?;
-                    } else {
-                        work.charge(1)?;
-                    }
-                    let (start, end) = page.flow_range.expect("flow index contains ranged pages");
-                    if crate::layout::line_center_on_page(low, high, start, end)
-                        && first_center.is_none_or(|(first, _)| position < first)
-                    {
-                        first_center = Some((position, end - start));
-                    }
-                }
-                let center_height = first_center.map(|(_, height)| height);
-                let tall = matches!(axis, FlowAxis::Y)
-                    && center_height.is_some_and(|height| high - low > height);
                 let (from, to) = if matches!(axis, FlowAxis::Y) {
                     (low, high)
                 } else {
@@ -188,10 +168,7 @@ impl PageTextIndex {
                     } else {
                         work.charge(1)?;
                     }
-                    let (start, end) = page.flow_range.expect("flow index contains ranged pages");
-                    if crate::layout::line_center_on_page(low, high, start, end)
-                        || (tall && low < end - 0.01 && high > start + 0.01)
-                    {
+                    if page.owns_line(root, top, bottom) {
                         if associations > 0 {
                             work.charge(1)?;
                         }

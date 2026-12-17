@@ -362,6 +362,13 @@ pub struct PositionedGlyphRun<'a> {
     /// covers the glyphs and [`Self::decorations`] alike, moved by its
     /// offset and filled with its color. Empty for `none`.
     pub shadows: Vec<TextShadow>,
+    /// Whether this page carries the run's text. A line that crosses the
+    /// edge between two pages is listed on each page it reaches, and paints
+    /// on each, but its text belongs to one of them: the page that holds
+    /// its baseline, or its center when the baseline lies outside the line.
+    /// Where this is `false`, paint the run without making its text
+    /// extractable, so that the text is not found twice.
+    pub owns_text: bool,
     /// The `::first-letter` box whose letters the run draws, by its
     /// generated node id, and the node those letters come from; `None` for
     /// other text.
@@ -1540,6 +1547,7 @@ pub(crate) fn standalone_runs<'a>(
                 shadows: shadows.to_vec(),
                 transform: None,
                 letter_box: None,
+                owns_text: true,
                 table_glyph_inputs: None,
             });
         }
@@ -1817,6 +1825,7 @@ fn glyph_run<'a>(
         decorations: Vec::new(),
         shadows: text_shadows(positioned.style),
         transform: None,
+        owns_text: true,
         table_glyph_inputs: if single_run_line
             && text_range == (0..line.line.text().len())
             && matches!(source, RunSource::Text(_))
@@ -1873,6 +1882,8 @@ fn root_runs<'a>(
             continue;
         };
         let line_origin = (x + line.offset.0, y + line.offset.1);
+        let owns_text =
+            flow_range.is_none_or(|range| owns_line_text(document, page, range, root, &line));
         let decorations = crate::text_decoration::positioned_line_decorations(
             document,
             cascade,
@@ -1902,6 +1913,7 @@ fn root_runs<'a>(
                     run.decorations = lines;
                 }
                 run.transform = transform;
+                run.owns_text = owns_text;
                 if let RunSource::Generated(owner, kind) = run.source
                     && let Some(own) =
                         pseudo_turn(document, cascade, page, root.node, owner, kind, line.index)
@@ -1913,6 +1925,46 @@ fn root_runs<'a>(
         }
     }
     Some(())
+}
+
+/// Whether `page`, whose slice of the flow is `range`, carries the text of
+/// `line`, a line of `root` that the page lists. A line down the page that
+/// crosses a page edge is listed on every page it reaches; its text goes
+/// with its alphabetic baseline, as in a PDF that Chromium prints. The page
+/// holding the baseline lists the line when the baseline lies inside the
+/// line both where layout put it and where it is painted
+/// ([`PageFragment::owns_line`]); otherwise the text goes with the line's
+/// painted center, which its own page always lists. Lines across the page,
+/// and the lines of a paragraph a page keeps whole, are listed on one page
+/// only.
+fn owns_line_text(
+    document: &Document,
+    page: &PageFragment,
+    (start, end): (f32, f32),
+    root: &ProjectedTextRoot,
+    line: &PositionedLine<'_>,
+) -> bool {
+    if page.flow_axis != FlowAxis::Y || root.lines_along_x {
+        return true;
+    }
+    let top = root.y + line.offset.1 + line.line.block_offset()
+        - crate::layout::ifc::outside_marker::fit_leading(document, root.node, line.index);
+    let bottom = top + crate::layout::ifc::outside_marker::fit_height(line.line);
+    let (low, high) = page.flow_axis.line_extent(root, top, bottom);
+    let baseline = root.y
+        + root.painted_shift
+        + line.offset.1
+        + line.line.block_offset()
+        + line
+            .line
+            .baseline(shodo::geometry::BaselineKind::Alphabetic);
+    let inside = |top: f32, bottom: f32| baseline > top + 0.02 && baseline < bottom - 0.02;
+    let point = if inside(low, high) && inside(top, bottom) {
+        baseline
+    } else {
+        (low + high) * 0.5
+    };
+    crate::layout::line_center_on_page(point, point, start, end)
 }
 
 /// The transform of the atomic `::before` or `::after` of `owner` whose text

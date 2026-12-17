@@ -1070,6 +1070,77 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
     element_opacity_layer(document, id, cv).is_some()
         || !cv.filter.is_empty()
         || crate::layout::has_applied_transform(document, id, cv)
+        || element_compositing_group(document, id, cv)
+}
+
+/// Whether the element paints its subtree as one group for a `clip-path`
+/// other than `none` (CSS Masking 1 §5.1), a `mix-blend-mode` other than
+/// `normal` (CSS Compositing and Blending 1 §3.4.1) or `isolation: isolate`
+/// (§3.4.2). Each of them makes the element a stacking context. Inline
+/// boxes of a paragraph do not form such a group here: their pieces paint
+/// with the lines of the paragraph.
+pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    (cv.clip_path != raikiri_style::property::ClipPath::None
+        || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
+        || cv.isolation == raikiri_style::property::Isolation::Isolate)
+        && !cv.display.is_inline_flow()
+        && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
+/// Whether the element `id` forms a stacking context: a positioned box with
+/// an integer `z-index`, a fixed or sticky box, a flex or grid item with an
+/// integer `z-index`, or a box with one of the effects of
+/// [`establishes_stacking_context`].
+fn forms_stacking_context(
+    document: &Document,
+    cascade: &CascadeResult,
+    id: usize,
+    cv: &ComputedValues,
+) -> bool {
+    // Fixed and sticky boxes form a stacking context whatever their
+    // `z-index` (CSS Positioned Layout 3 §4).
+    establishes_stacking_context(document, id, cv)
+        || is_z_indexed_item(document, cascade, id, cv)
+        || matches!(cv.position, PositionValue::Fixed | PositionValue::Sticky)
+        || (!matches!(cv.position, PositionValue::Static)
+            && matches!(cv.z_index, ZIndexValue::Integer(_)))
+}
+
+/// The stacking contexts that hold an element whose `mix-blend-mode` is not
+/// `normal`. An element blends with the content of its stacking context only
+/// (CSS Compositing and Blending 1 §3.3), so each of them paints its subtree
+/// as an isolated group. The root element group has a transparent backdrop:
+/// what it holds does not blend with the canvas background behind it.
+pub fn blend_isolating_contexts(document: &Document, cascade: &CascadeResult) -> HashSet<usize> {
+    let root = document.document_element_index();
+    let mut contexts = HashSet::new();
+    for (id, cv) in cascade.computed.iter().enumerate() {
+        if cv.mix_blend_mode == raikiri_style::property::MixBlendMode::Normal
+            || !document
+                .get_node(id)
+                .is_some_and(|node| node.kind() == NodeKind::Element)
+            || !element_compositing_group(document, id, cv)
+        {
+            continue;
+        }
+        let mut ancestor = document.nodes[id].parent;
+        while let Some(context) = ancestor {
+            // A stacking context counts when its box paints a group of its
+            // own: the inline boxes of a paragraph paint with its lines.
+            if Some(context) == root
+                || cascade.computed.get(context).is_some_and(|cv| {
+                    forms_stacking_context(document, cascade, context, cv)
+                        && !cv.display.is_inline_flow()
+                        && painted_display(document, context, cv) != DisplayValue::Contents
+                })
+            {
+                contexts.insert(context);
+                break;
+            }
+            ancestor = document.nodes[context].parent;
+        }
+    }
+    contexts
 }
 
 /// Whether a positioned box, a flex or grid item with an integer `z-index`,
@@ -1767,15 +1838,8 @@ enum HeldLevels {
 /// What boxes with a non-zero stack level element `id` holds when it is a
 /// positioned box with `z-index: auto` that forms no stacking context.
 fn held_levels(document: &Document, cascade: &CascadeResult, id: usize) -> HeldLevels {
-    // Fixed and sticky boxes form a stacking context whatever their
-    // `z-index` (CSS Positioned Layout 3 §4).
-    let forms_context = |id: usize, cv: &ComputedValues| {
-        establishes_stacking_context(document, id, cv)
-            || is_z_indexed_item(document, cascade, id, cv)
-            || matches!(cv.position, PositionValue::Fixed | PositionValue::Sticky)
-            || (!matches!(cv.position, PositionValue::Static)
-                && matches!(cv.z_index, ZIndexValue::Integer(_)))
-    };
+    let forms_context =
+        |id: usize, cv: &ComputedValues| forms_stacking_context(document, cascade, id, cv);
     let auto = cascade
         .computed
         .get(id)

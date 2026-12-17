@@ -1659,7 +1659,7 @@ fn column_child_layout_input(
         let style = style_of(tree, child);
         (
             column_room(&style, column_width),
-            style.float().is_floated() || layout_node(tree, child).is_html_button(),
+            style.float().is_floated() || layout_node(tree, child).fits_content_when_block_level(),
             style.size().width == Dimension::auto(),
         )
     };
@@ -8211,7 +8211,7 @@ impl AncestorFacts {
             // A float shrinks to fit, and so does a button, whose `auto` width
             // is the fit-content one; a box whose width follows its height
             // through the aspect ratio does not stretch.
-            || node.is_html_button()
+            || node.fits_content_when_block_level()
             // A fieldset, a size query container or a box that spans the
             // columns roots its own formatting context, so its `auto` width
             // is the room the floats beside it leave.

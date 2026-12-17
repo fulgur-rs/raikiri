@@ -158,31 +158,27 @@ impl PageFragment {
         )
     }
 
-    /// Whether this page, one of `pages`, owns the normal-flow line from
-    /// `top` to `bottom`, as [`FlowAxis::line_extent`] gives them.
+    /// Whether this page lists the normal-flow line of `root` from `top` to
+    /// `bottom` in the shared flow space, where layout put it.
     ///
-    /// A page owns the line holding its center. Down the page, a line taller
-    /// than the slice of the page holding its center overflows it, and also
-    /// belongs to every other page it reaches into, as the painter draws it
-    /// there. A page without flow geometry owns no line.
-    #[cfg(test)]
-    pub(crate) fn owns_line(&self, pages: &[PageFragment], top: f32, bottom: f32) -> bool {
+    /// A page lists the line holding its center where it is painted (see
+    /// [`FlowAxis::line_extent`]). Down the page, a line that reaches into
+    /// the page's slice of the flow paints there too, as the built-in
+    /// painter draws it, so the page lists it as well, when it reaches in
+    /// both where layout put it and where it is painted; its text still goes
+    /// with one page (see `PositionedGlyphRun::owns_text`). A paragraph
+    /// whose lines stack along x goes with the page holding the center of
+    /// each line, as the built-in painter keeps it whole. A page without
+    /// flow geometry lists no line.
+    pub(crate) fn owns_line(&self, root: &ProjectedTextRoot, top: f32, bottom: f32) -> bool {
         self.flow_range.is_some_and(|(start, end)| {
-            crate::layout::line_center_on_page(top, bottom, start, end)
+            let (low, high) = self.flow_axis.line_extent(root, top, bottom);
+            let reaches = |top: f32, bottom: f32| top < end - 0.01 && bottom > start + 0.01;
+            crate::layout::line_center_on_page(low, high, start, end)
                 || matches!(self.flow_axis, FlowAxis::Y)
-                    && top < end - 0.01
-                    && bottom > start + 0.01
-                    && pages
-                        .iter()
-                        .filter_map(|page| {
-                            #[cfg(test)]
-                            super::work_tests::line_owner_probe();
-                            page.flow_range
-                        })
-                        .find(|&(start, end)| {
-                            crate::layout::line_center_on_page(top, bottom, start, end)
-                        })
-                        .is_some_and(|(start, end)| bottom - top > end - start)
+                    && !root.lines_along_x
+                    && reaches(top, bottom)
+                    && reaches(low, high)
         })
     }
 
@@ -284,7 +280,8 @@ impl FlowAxis {
     /// The extent along the flow that decides which page owns the line of
     /// `root` from `top` to `bottom`, which are the line's block-axis edges
     /// measured as `root.y` plus the line's offset from the content box's
-    /// block-start edge. [`super::line_ownership::LineOwnership::owns`] tests it against a page.
+    /// block-start edge. [`PageFragment::owns_line`] tests its center against a
+    /// page.
     ///
     /// Along x, the lines of a paragraph on vertical axes stack along the
     /// flow from the block-start edge of its content box; a paragraph on

@@ -51,6 +51,7 @@ mod border_image;
 mod box_layers;
 mod box_paint;
 mod child_frames;
+mod compositing;
 mod element_background;
 mod element_border;
 mod element_box;
@@ -80,7 +81,7 @@ use frames::{DeferralLayer, LayerClose, PaintFrame, VisitFrame};
 use inline_svg::InlineSvg;
 use margin_box::paint_margin_box;
 use page_geometry::PageGeometry;
-use paint_walk::{PaintWalk, index_fragments};
+use paint_walk::{PaintWalk, TextClipMasks, index_fragments};
 use rounded_dashes::{
     inner_edge_is_rounded, paint_rounded_dashed_border, within_rounded_outer_edge,
 };
@@ -2039,7 +2040,8 @@ pub(crate) enum PageLines {
     /// A page that follows the y axis owns the lines that reach across its
     /// slice of the shared flow space, from `start` to `end`, where layout
     /// placed them: layout moves a line that does not fit to the next page
-    /// whole, so only a line taller than a page reaches across several.
+    /// whole, so only a line taller than a page, or one a negative margin
+    /// pulls back over a page break, reaches across several.
     /// Translations that paint adds move a line, not the page it belongs
     /// to.
     AlongY {
@@ -2209,9 +2211,74 @@ pub(crate) fn paint_document_impl(
     root_transform: Affine,
     trace: Option<&mut Vec<crate::PaintTraceEvent>>,
 ) {
+    // The glyph masks of the boxes with `background-clip: text` are
+    // recorded by a first walk of the page, whose paint is discarded.
+    let text_clip_masks = if cascade.computed.iter().any(has_text_clip) {
+        let recorded = walk_document(
+            image_cache,
+            &mut anyrender::Scene::new(),
+            document,
+            cascade,
+            counter_snapshots,
+            page_box,
+            content_origin_y,
+            active_page_name,
+            fixed_page_width,
+            pixel_source,
+            &mut Vec::new(),
+            custom_highlights,
+            root_transform,
+            None,
+            TextClipMasks::Record(std::collections::HashMap::new()),
+        );
+        #[rustfmt::skip]
+        let masks = match recorded { TextClipMasks::Record(masks) => TextClipMasks::Apply(masks), other => other };
+        masks
+    } else {
+        TextClipMasks::Off
+    };
+    walk_document(
+        image_cache,
+        scene,
+        document,
+        cascade,
+        counter_snapshots,
+        page_box,
+        content_origin_y,
+        active_page_name,
+        fixed_page_width,
+        pixel_source,
+        warnings,
+        custom_highlights,
+        root_transform,
+        trace,
+        text_clip_masks,
+    );
+}
+
+/// Walk the document onto one page, with the glyph masks `text_clip_masks`
+/// of the boxes with `background-clip: text`, and return them.
+#[allow(clippy::too_many_arguments)]
+fn walk_document(
+    image_cache: &crate::walk::ImageBrushCache,
+    scene: &mut impl PaintScene,
+    document: &Document,
+    cascade: &CascadeResult,
+    counter_snapshots: &CompactCounterSnapshots,
+    page_box: PageBox,
+    content_origin_y: f32,
+    active_page_name: Option<Option<&str>>,
+    fixed_page_width: f32,
+    pixel_source: Option<&dyn ImagePixelSource>,
+    warnings: &mut Vec<RenderWarning>,
+    custom_highlights: &[crate::TextHighlightRange],
+    root_transform: Affine,
+    trace: Option<&mut Vec<crate::PaintTraceEvent>>,
+    text_clip_masks: TextClipMasks,
+) -> TextClipMasks {
     image_cache.set_root_transform(root_transform);
     let Some(root_id) = document.document_element_index() else {
-        return;
+        return text_clip_masks;
     };
 
     let root_font_size = cascade.computed[root_id].font_size.px();
@@ -2242,6 +2309,10 @@ pub(crate) fn paint_document_impl(
         PaintFrame::EndDeferral,
         PaintFrame::Visit(VisitFrame::root(root_id, root_font_size)),
     ];
+    let mut blend_isolators = raikiri_dom::paint_rules::blend_isolating_contexts(document, cascade);
+    // The root element group is opened around the canvas background as well
+    // (see `PageLayers`), not by the visit of the root element.
+    blend_isolators.remove(&root_id);
     let mut walk = PaintWalk {
         image_cache,
         document,
@@ -2259,6 +2330,10 @@ pub(crate) fn paint_document_impl(
         fragments_by_parent_and_node,
         fragmented_nodes,
         split_nodes,
+        blend_isolators,
+        clip_outlines: std::collections::HashMap::new(),
+        text_clip_masks,
+        text_clip_nodes: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this
         // pass, so each node's generated flow height is computed once and
         // reused.
@@ -2287,6 +2362,7 @@ pub(crate) fn paint_document_impl(
         trace_clips: Vec::new(),
     };
     walk.run();
+    walk.text_clip_masks
 }
 
 /// Whether paragraph `root` has visible text for which `admits` holds,
@@ -2757,6 +2833,35 @@ pub(crate) struct BackgroundEnv {
     /// positioned in. Without it a `fixed` layer is positioned like a
     /// `scroll` one, as inside a transform.
     pub fixed_viewport: Option<Rect>,
+    /// Which pass paints the layers clipped to the text.
+    pub text_clip: TextClipPass,
+    /// The first and the last index of the layers this pass paints, when
+    /// it paints only some of them. The color paints with the final layer.
+    pub layers: Option<(usize, usize)>,
+}
+
+/// Whether a background layer of `cv` is clipped to the text.
+pub(crate) fn has_text_clip(cv: &ComputedValues) -> bool {
+    cv.background_layers()
+        .iter()
+        .any(|layer| layer.clip == raikiri_style::property::VisualBox::Text)
+}
+
+/// How a background pass treats the layers whose `background-clip` is
+/// `text`. Such a layer paints only where the box's glyphs are, so the
+/// painter paints it apart, in a group that the glyph mask of the box cuts.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum TextClipPass {
+    /// The painter cannot mask with glyphs here: skip the layers with a
+    /// warning.
+    #[default]
+    Unsupported,
+    /// Paint only the layers that are not text-clipped; the painter cuts
+    /// the text-clipped runs apart.
+    Deferred,
+    /// Paint only the text-clipped layers, over the border box, for the
+    /// glyph mask to cut.
+    Text,
 }
 
 /// Paint an element's background color and every background layer.
@@ -2856,21 +2961,27 @@ fn paint_element_background_layers(
         }
         .paint(scene, warnings);
     };
+    let painted = |index: usize| {
+        env.layers
+            .is_none_or(|(first, last)| (first..=last).contains(&index))
+    };
     if let [layer] = layers {
         paint(scene, bg, layer, &layer.image, true, warnings);
         return;
     }
-    paint(
-        scene,
-        bg,
-        final_layer,
-        &BackgroundImage::None,
-        false,
-        warnings,
-    );
+    if painted(layers.len() - 1) {
+        paint(
+            scene,
+            bg,
+            final_layer,
+            &BackgroundImage::None,
+            false,
+            warnings,
+        );
+    }
     let layers = painted_background_layers(layers, warnings);
-    for layer in layers.iter().rev() {
-        if !matches!(layer.image, BackgroundImage::None) {
+    for (index, layer) in layers.iter().enumerate().rev() {
+        if !matches!(layer.image, BackgroundImage::None) && painted(index) {
             paint(
                 scene,
                 CssColor::TRANSPARENT,

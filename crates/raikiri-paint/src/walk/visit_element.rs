@@ -29,6 +29,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         };
         self.open_opacity_group(&element);
         let has_column_rules = document.column_rules(cascade, node_id).next().is_some();
+        self.begin_text_clip(&element);
         let mut before_advance = self.paint_box(&element, has_column_rules);
         self.begin_negative_context(node_id);
         let children = self.paint_children(&element);

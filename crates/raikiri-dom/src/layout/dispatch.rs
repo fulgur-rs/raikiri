@@ -1238,6 +1238,18 @@ impl LayoutSession<'_> {
         // spec: https://www.w3.org/TR/css-contain-2/#containment-layout
         if exports_no_baseline(self, idx) {
             output.baselines = Baselines::NONE;
+        } else if used_writing_mode(self, idx) == raikiri_style::property::WritingMode::HorizontalTb
+            && let Some(baseline) = crate::layout::ifc::boxes::text_control_baseline(
+                self,
+                idx,
+                output.size,
+                inputs.parent_size.width,
+            )
+        {
+            // A single-line text control has no line box of its own for a
+            // flex or grid container to find: it exports the baseline of
+            // its centered line of text (CSS Box Alignment 3 §9.1).
+            output.baselines.first = Some(baseline);
         }
         // A grid container reads this when its algorithm returns, and the
         // last layout the algorithm performs of an item is the one that
@@ -3589,7 +3601,7 @@ fn first_block_baseline(doc: &LayoutSession<'_>, idx: usize) -> Option<(usize, f
 /// non-atomic inline box is not laid out as a box of its own, so it never
 /// asks.
 /// spec: <https://www.w3.org/TR/css-contain-2/#containment-layout>
-fn exports_no_baseline(doc: &LayoutSession<'_>, idx: usize) -> bool {
+pub(crate) fn exports_no_baseline(doc: &LayoutSession<'_>, idx: usize) -> bool {
     doc.physical_style(idx).contain().contains(Contain::LAYOUT)
         && layout_containment_applies(doc, idx)
 }
@@ -3789,7 +3801,7 @@ fn normal_flow_top(doc: &LayoutSession<'_>, idx: usize) -> f32 {
 /// does not (HTML Standard 15.5.3): its `auto` width is the fit-content one,
 /// which the column's width bounds.
 fn is_button_in_multicol(tree: &LayoutSession<'_>, idx: usize) -> bool {
-    tree.nodes[idx].is_html_button()
+    tree.nodes[idx].fits_content_when_block_level()
         && tree
             .taffy_parent_of(idx)
             .is_some_and(|parent| tree.nodes[parent].is_multicol_container())

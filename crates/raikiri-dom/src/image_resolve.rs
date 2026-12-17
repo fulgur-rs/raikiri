@@ -138,6 +138,8 @@ pub(crate) fn resolve_inline_svg_intrinsic_sizes(document: &mut Document) {
     let mut changed = false;
     for node in &mut document.nodes {
         let is_inline_svg_root = node.is_inline_svg_root();
+        // A text control's natural size comes from a pass after this one.
+        let is_text_control = node.is_html_text_control();
         let NodeData::Element(element) = &mut node.data else {
             continue;
         };
@@ -153,7 +155,9 @@ pub(crate) fn resolve_inline_svg_intrinsic_sizes(document: &mut Document) {
             let mut intrinsic = raikiri_traits::IntrinsicBox::new(default_width, default_height);
             intrinsic.aspect_ratio = ratio;
             Some(intrinsic)
-        } else if element.tag_name.as_str() == "img" || sets_natural_size_itself(&element.tag_name)
+        } else if element.tag_name.as_str() == "img"
+            || sets_natural_size_itself(&element.tag_name)
+            || is_text_control
         {
             // The resolver sizes an image, and a later pass the others.
             element.image_intrinsic_size

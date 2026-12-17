@@ -65,3 +65,69 @@ fn fragment_item_split_and_repeat_semantics_are_distinct() {
     assert!(!PageFragmentLineRange::new(0, 1).is_empty());
     assert!(PageFragmentLineRange::new(1, 1).is_empty());
 }
+
+fn ranged(range: Option<(f32, f32)>, flow_axis: FlowAxis) -> PageFragment {
+    let mut page = PageFragment::new();
+    page.flow_range = range;
+    page.flow_axis = flow_axis;
+    page
+}
+
+fn text_root(painted_shift: f32, lines_along_x: bool) -> ProjectedTextRoot {
+    ProjectedTextRoot {
+        node: 0,
+        x: 0.,
+        y: 0.,
+        width: 100.,
+        lines_along_x,
+        is_repeat: false,
+        fragmentainer: None,
+        fragment_clip: None,
+        overflow_chain: None,
+        painted_shift,
+    }
+}
+
+#[test]
+fn a_page_lists_the_lines_that_reach_into_it_where_laid_out_and_painted() {
+    let first = ranged(Some((0., 100.)), FlowAxis::Y);
+    let second = ranged(Some((100., 200.)), FlowAxis::Y);
+    let plain = text_root(0., false);
+    // The center decides one page; a line crossing the edge reaches both.
+    assert!(first.owns_line(&plain, 10., 40.));
+    assert!(!second.owns_line(&plain, 10., 40.));
+    assert!(first.owns_line(&plain, 80., 110.));
+    assert!(second.owns_line(&plain, 80., 110.));
+    // A line touching the edge does not reach past it.
+    assert!(!second.owns_line(&plain, 70., 100.));
+    // Painted 50px lower, the line at 30..60 has its center on the first page
+    // but reaches the second only where it is painted.
+    let moved = text_root(50., false);
+    assert!(first.owns_line(&moved, 30., 60.));
+    assert!(!second.owns_line(&moved, 30., 60.));
+    // Laid out across the edge and painted inside the second page, it is
+    // drawn there only.
+    assert!(!first.owns_line(&moved, 80., 110.));
+    assert!(second.owns_line(&moved, 80., 110.));
+    // The lines of a paragraph that stack along x go with their center.
+    let vertical = text_root(0., true);
+    assert!(!first.owns_line(&vertical, 90., 120.));
+    assert!(second.owns_line(&vertical, 90., 120.));
+    // No line without finite geometry or without a flow range.
+    assert!(!first.owns_line(&plain, f32::NAN, 40.));
+    assert!(!ranged(None, FlowAxis::Y).owns_line(&plain, 10., 40.));
+}
+
+#[test]
+fn pages_across_the_flow_list_a_line_by_its_center_only() {
+    let axis = FlowAxis::X {
+        right_to_left: false,
+        width: 300.,
+        page_width: 100.,
+    };
+    let root = text_root(0., true);
+    let first = ranged(Some((0., 100.)), axis);
+    let second = ranged(Some((100., 200.)), axis);
+    assert!(!first.owns_line(&root, 90., 120.));
+    assert!(second.owns_line(&root, 90., 120.));
+}

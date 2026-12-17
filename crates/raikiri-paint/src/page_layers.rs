@@ -20,6 +20,9 @@ pub(crate) struct PageLayers<'a> {
     cascade: &'a CascadeResult,
     page_box: PageBox,
     pixel_source: Option<&'a dyn ImagePixelSource>,
+    /// Whether the root element group isolates an element that blends in
+    /// it (see [`raikiri_dom::paint_rules::blend_isolating_contexts`]).
+    isolates_root: bool,
 }
 
 impl<'a> PageLayers<'a> {
@@ -34,6 +37,10 @@ impl<'a> PageLayers<'a> {
             cascade,
             page_box,
             pixel_source,
+            isolates_root: document.document_element_index().is_some_and(|root| {
+                raikiri_dom::paint_rules::blend_isolating_contexts(document, cascade)
+                    .contains(&root)
+            }),
         }
     }
 
@@ -69,6 +76,25 @@ impl<'a> PageLayers<'a> {
             self.pixel_source,
             warnings,
         );
+        // The root element group holds the canvas background and the
+        // document, and has a transparent backdrop: what blends in it does
+        // not blend with the paper behind (CSS Compositing and Blending 1
+        // §3.3). It closes before the margin boxes in front.
+        if self.isolates_root {
+            scene.push_layer(
+                peniko::Mix::Normal,
+                1.0,
+                kurbo::Affine::IDENTITY,
+                &kurbo::Rect::new(
+                    0.0,
+                    0.0,
+                    f64::from(self.page_box.width.max(0.0)),
+                    f64::from(self.page_box.height.max(0.0)),
+                ),
+                None,
+                None,
+            );
+        }
         walk::paint_canvas_background(
             image_cache,
             scene,
@@ -99,6 +125,9 @@ impl<'a> PageLayers<'a> {
         warnings: &mut Vec<RenderWarning>,
         in_front: &[MarginBox],
     ) {
+        if self.isolates_root {
+            scene.pop_layer();
+        }
         walk::paint_page_margin_boxes(
             image_cache,
             scene,

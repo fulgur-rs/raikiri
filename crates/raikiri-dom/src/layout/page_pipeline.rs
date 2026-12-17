@@ -1751,6 +1751,7 @@ fn prepare_page_root(
     if document.ifc.is_none() {
         document.set_font_collection(crate::fonts::system_font_collection());
     }
+    crate::text_control::resolve_text_control_sizes(document, cascade);
 
     document.fragment_tree.clear();
     document.column_rules.clear();
