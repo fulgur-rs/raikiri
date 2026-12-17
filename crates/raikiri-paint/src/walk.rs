@@ -51,6 +51,7 @@ mod border_image;
 mod box_layers;
 mod box_paint;
 mod child_frames;
+mod compositing;
 mod element_background;
 mod element_border;
 mod element_box;
@@ -2243,6 +2244,10 @@ pub(crate) fn paint_document_impl(
         PaintFrame::EndDeferral,
         PaintFrame::Visit(VisitFrame::root(root_id, root_font_size)),
     ];
+    let mut blend_isolators = raikiri_dom::paint_rules::blend_isolating_contexts(document, cascade);
+    // The root element group is opened around the canvas background as well
+    // (see `PageLayers`), not by the visit of the root element.
+    blend_isolators.remove(&root_id);
     let mut walk = PaintWalk {
         image_cache,
         document,
@@ -2260,6 +2265,8 @@ pub(crate) fn paint_document_impl(
         fragments_by_parent_and_node,
         fragmented_nodes,
         split_nodes,
+        blend_isolators,
+        clip_outlines: std::collections::HashMap::new(),
         // The document, cascade, and counter snapshots are stable for this
         // pass, so each node's generated flow height is computed once and
         // reused.
