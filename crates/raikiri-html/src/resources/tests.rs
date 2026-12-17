@@ -2316,7 +2316,9 @@ fn mask_images_are_preloaded_but_not_mask_element_references() {
     let html = br#"<!doctype html><style>
         div { mask-image:url(https://images.test/mask.svg) }
         p { mask-image:url(#mask) }
-        </style><div></div><p></p>"#;
+        section { visibility:hidden; background-image:url(https://images.test/hidden.svg);
+            mask-image:url(https://images.test/hidden-mask.svg) }
+        </style><div></div><p></p><section><span style="visibility:visible">shown</span></section>"#;
     let options = ParseOptions {
         extra_stylesheets: &[],
         network: None,
@@ -2327,12 +2329,14 @@ fn mask_images_are_preloaded_but_not_mask_element_references() {
     let warnings = Arc::new(Mutex::new(Vec::new()));
     let mut preloads = crate::resources::ImagePreloads::default();
     resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
+    // A hidden box paints no background, but its mask still applies to its
+    // visible descendants.
     assert_eq!(
         *provider.requests.lock().unwrap(),
-        [(
-            Url::parse("https://images.test/mask.svg").unwrap(),
+        ["mask.svg", "hidden-mask.svg"].map(|name| (
+            Url::parse(&format!("https://images.test/{name}")).unwrap(),
             ResourceKind::Image
-        )]
+        ))
     );
 }
 

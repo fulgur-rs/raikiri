@@ -787,3 +787,28 @@ fn a_mask_this_painter_cannot_draw_leaves_the_element_unmasked() {
     );
     assert!(!shape(&scene).contains('D'), "{}", shape(&scene));
 }
+
+#[test]
+fn a_mask_covers_the_generated_content_that_sizes_its_box() {
+    let (scene, _) = painted(
+        "<style>div::before { content: ''; display: block; height: 30px }</style>\
+         <div style=\"width:100px;background:green;mask-image:linear-gradient(black, black)\"></div>",
+    );
+    let mask = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => Some(fill),
+            _ => None,
+        })
+        .expect("the mask is filled");
+    assert_rect(
+        mask.transform
+            .transform_rect_bbox(mask.shape.bounding_box()),
+        (0.0, 0.0, 100.0, 30.0),
+        "mask",
+    );
+}

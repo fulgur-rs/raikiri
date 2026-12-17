@@ -111,7 +111,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             self.image_cache,
             &mut mask,
             element.layout.size.width,
-            element.layout.size.height,
+            // The painted height, which holds generated content that layout
+            // left out, as the background of the box does.
+            element.paint_background_height,
             element.paint_x,
             element.paint_y,
             CssColor::TRANSPARENT,
