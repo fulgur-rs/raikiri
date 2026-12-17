@@ -62,17 +62,14 @@ pub(crate) fn runs_filter(filter: &Filter) -> bool {
     !nodes.is_empty()
         && usize::from(filter.output().0) == nodes.len() - 1
         && nodes.iter().enumerate().all(|(index, node)| {
-            let chained = match &node.inputs {
-                FilterInputs {
-                    primary: None,
-                    secondary: None,
-                } => index == 0,
-                FilterInputs {
-                    primary: Some(FilterInput::Result(id)),
-                    secondary: None,
-                } => usize::from(id.0) + 1 == index,
-                _ => false,
-            };
+            let FilterInputs { primary, secondary } = &node.inputs;
+            let chained = secondary.is_none()
+                && match primary {
+                    None => index == 0,
+                    Some(input) => {
+                        matches!(input, FilterInput::Result(id) if usize::from(id.0) + 1 == index)
+                    }
+                };
             chained && runs_effect(&node.effect)
         })
 }
@@ -131,7 +128,10 @@ pub(crate) fn apply_filter(image: &mut FilterImage, filter: &Filter, transform: 
                     [row(0), row(1), row(2), row(3)]
                 });
             }
-            FilterEffect::ComponentTransfer(transfer) => {
+            // `runs_filter` admits no other effect than a component transfer here.
+            other => {
+                #[rustfmt::skip]
+                let FilterEffect::ComponentTransfer(transfer) = other else { continue };
                 let ComponentTransferFilter {
                     red_function,
                     green_function,
@@ -147,8 +147,6 @@ pub(crate) fn apply_filter(image: &mut FilterImage, filter: &Filter, transform: 
                     ]
                 });
             }
-            // `runs_filter` admits no other effect.
-            _ => {}
         }
     }
 }
@@ -281,24 +279,26 @@ fn blur_axis(
     let mut line = vec![[0.0f32; 4]; length];
     let mut scratch = vec![[0.0f32; 4]; length];
     let boxes = box_sizes(deviation);
-    let kernel = (boxes.is_none()).then(|| gaussian_kernel(deviation));
+    let kernel = match boxes {
+        Some(_) => Vec::new(),
+        None => gaussian_kernel(deviation),
+    };
     for index in 0..lines {
         let start = index * stride;
         for (i, pixel) in line.iter_mut().enumerate() {
             *pixel = pixels[start + i * step];
         }
-        match (&boxes, &kernel) {
-            (Some(boxes), _) => {
+        match &boxes {
+            Some(boxes) => {
                 for &(size, shift) in boxes {
                     box_blur(&line, &mut scratch, size, shift);
                     std::mem::swap(&mut line, &mut scratch);
                 }
             }
-            (None, Some(kernel)) => {
-                convolve(&line, &mut scratch, kernel);
+            None => {
+                convolve(&line, &mut scratch, &kernel);
                 std::mem::swap(&mut line, &mut scratch);
             }
-            (None, None) => {}
         }
         for (i, pixel) in line.iter().enumerate() {
             pixels[start + i * step] = *pixel;
