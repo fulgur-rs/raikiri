@@ -5706,7 +5706,6 @@ css/compositing/mix-blend-mode/mix-blend-mode-blended-element-with-transparent-p
 css/compositing/mix-blend-mode/mix-blend-mode-blended-with-3D-transform.html
 css/compositing/mix-blend-mode/mix-blend-mode-blended-with-transform-and-perspective.html
 css/compositing/mix-blend-mode/mix-blend-mode-blending-with-sibling.html
-css/compositing/mix-blend-mode/mix-blend-mode-filter.html
 css/compositing/mix-blend-mode/mix-blend-mode-intermediate-element-overflow-hidden-and-border-radius.html
 css/compositing/mix-blend-mode/mix-blend-mode-mask.html
 css/compositing/mix-blend-mode/mix-blend-mode-overflowing-child-of-blended-element.html
@@ -5791,3 +5790,26 @@ css/css-backgrounds/background-clip/clip-text-stacking-context-child.html
 css/css-backgrounds/background-clip/clip-text-text-align.html
 css/css-backgrounds/background-clip/clip-text-text-decorations.html
 css/css-backgrounds/background-clip/clip-text-text-emphasis.html
+# --- filter property (Filter Effects 1 section 5) ---
+# An element's filter functions apply to the group it paints in; raster output
+# runs them over an image of the group. KEEP in audit-vacuous-passes, except
+# backdrop-filter-backdrop-root-filter, drop-shadow-with-3d-transform and
+# filters-opacity-002-test, which are VACUOUS-UNSTYLED; they stay as negative
+# guards, since they failed while the filter was not drawn.
+css/filter-effects/backdrop-filter-backdrop-root-filter.html
+css/filter-effects/drop-shadow-clipped-001.html
+css/filter-effects/drop-shadow-currentcolor-dynamic-001.html
+css/filter-effects/drop-shadow-with-3d-transform.html
+css/filter-effects/filter-contrast-002.html
+css/filter-effects/filter-contrast-003.html
+css/filter-effects/filter-grayscale-001.html
+css/filter-effects/filter-grayscale-004.html
+css/filter-effects/filter-grayscale-005.html
+css/filter-effects/filter-hue_rotate-002-test.html
+css/filter-effects/filter-invert-002-test.html
+css/filter-effects/filter-saturate-001-test.html
+css/filter-effects/filters-drop-shadow-001.html
+css/filter-effects/filters-grayscale-001-test.html
+css/filter-effects/filters-opacity-002-test.html
+css/filter-effects/filters-sepia-001-test.html
+css/filter-effects/filters-test-brightness-002.html

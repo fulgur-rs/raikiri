@@ -419,3 +419,9 @@ css/filter-effects/filter-function/filter-function-conic-gradient.html | filter(
 css/filter-effects/filter-function/filter-function-repeating-linear-gradient.html | filter() image function is WebKit-only; Chromium drops the declaration and mismatches the reference too
 css/filter-effects/filter-function/filter-function-repeating-radial-gradient.html | filter() image function is WebKit-only; Chromium drops the declaration and mismatches the reference too
 css/filter-effects/filter-function/filter-function-repeating-conic-gradient.html | filter() image function is WebKit-only; Chromium drops the declaration and mismatches the reference too
+
+# --- test and reference differ by design ---
+# The test blends a red box with `filter: opacity(0.9)` over yellow by
+# `difference` (0.1, 1, 0); the reference draws a green box with the same
+# filter over white (0.1, 1, 0.1). Chromium 158 renders the same two colors.
+css/compositing/mix-blend-mode/mix-blend-mode-filter.html | The blended test (25, 255, 0) and its reference (26, 255, 26) differ in blue; Chromium renders the same two colors
