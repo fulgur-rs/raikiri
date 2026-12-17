@@ -2813,6 +2813,7 @@ dependencies = [
  "shodo",
  "skrifa 0.48.0",
  "url",
+ "vello_cpu",
 ]
 
 [[package]]

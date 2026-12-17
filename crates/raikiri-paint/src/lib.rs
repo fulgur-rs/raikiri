@@ -51,6 +51,7 @@ mod column_rules;
     reason = "no caller until the paint walk dispatches ifc roots"
 )]
 mod emphasis;
+mod filter_raster;
 #[cfg(any(test, feature = "generated-image-diagnostics"))]
 #[doc(hidden)]
 pub mod generated_image_diagnostics; // cov:ignore: module declaration has no executable coverage mapping.

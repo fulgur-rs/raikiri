@@ -717,3 +717,125 @@ fn a_warning_repeated_by_a_later_background_run_is_given_once() {
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
+
+/// Paint `body` and return the scene.
+fn painted_scene(body: &str) -> Scene {
+    let markup = format!(
+        "<!DOCTYPE html><html><head><style>body {{ margin: 0 }}</style></head><body>{body}</body></html>"
+    );
+    let mut parsed =
+        raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
+    let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
+    raikiri_dom::layout_single_page(&mut parsed.dom, &cascade, PageBox::A4).unwrap();
+    let mut scene = Scene::new();
+    crate::paint_single_page(&mut scene, &parsed.dom, &cascade, PageBox::A4)
+        .expect("paint succeeds");
+    scene
+}
+
+/// The effects of the filters of the layers painting `body` pushes.
+fn filters(body: &str) -> Vec<Vec<anyrender::filters::FilterEffect>> {
+    painted_scene(body)
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => layer.filter.as_ref().map(|filter| {
+                filter
+                    .nodes()
+                    .iter()
+                    .map(|node| node.effect.clone())
+                    .collect()
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_filter_functions_become_the_effects_of_the_group() {
+    use anyrender::filters::FilterEffect;
+    let effects = filters(
+        "<div style=\"font-size:10px;color:rgb(0,0,255);\
+         filter:blur(1em) brightness(2) contrast(50%) grayscale(150%) hue-rotate(90deg) \
+         invert(.5) opacity(2) saturate(3) sepia(1) drop-shadow(1px 2px 3px) \
+         drop-shadow(red 1px 1px)\">a</div>",
+    );
+    let red = peniko::Color::from_rgba8(255, 0, 0, 255);
+    assert_eq!(
+        effects,
+        vec![vec![
+            FilterEffect::blur(10.0),
+            FilterEffect::brightness(2.0),
+            FilterEffect::contrast(0.5),
+            FilterEffect::grayscale(1.0),
+            FilterEffect::hue_rotate(90f32.to_radians()),
+            FilterEffect::invert(0.5),
+            FilterEffect::opacity(1.0),
+            FilterEffect::saturate(3.0),
+            FilterEffect::sepia(1.0),
+            FilterEffect::drop_shadow(1.0, 2.0, 3.0, peniko::Color::from_rgba8(0, 0, 255, 255)),
+            FilterEffect::drop_shadow(1.0, 1.0, 0.0, red),
+        ]]
+    );
+}
+
+#[test]
+fn a_filter_referencing_an_svg_filter_is_not_applied() {
+    assert!(filters("<div style=\"filter:url(#f) invert(1)\">a</div>").is_empty());
+    // The element still paints as a group.
+    assert_eq!(layers("", "<div style=\"filter:url(#f)\">a</div>").len(), 1);
+}
+
+#[test]
+fn the_filter_layer_covers_the_page_in_the_space_of_the_element() {
+    let scene = painted_scene(
+        "<div style=\"transform:scale(2);transform-origin:0 0;filter:invert(1)\">a</div>",
+    );
+    let layer = scene
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            RenderCommand::PushLayer(layer) if layer.filter.is_some() => Some(layer),
+            _ => None,
+        })
+        .expect("a filtered layer");
+    assert_eq!(layer.transform, kurbo::Affine::scale(2.0));
+    let page = layer
+        .transform
+        .transform_rect_bbox(layer.clip.bounding_box());
+    assert_rect(
+        page,
+        (0.0, 0.0, 793.700_805_664_062_5, 1_122.519_653_320_312_5),
+        "the page",
+    );
+    // An element scaled to nothing paints nothing to filter.
+    assert!(filters("<div style=\"transform:scale(0);filter:invert(1)\">a</div>").is_empty());
+    // With a clip path, the clip path bounds the group instead.
+    let clipped = layers(
+        "",
+        "<div style=\"width:10px;height:10px;clip-path:inset(0);filter:invert(1)\"></div>",
+    );
+    assert_eq!(clipped.len(), 1);
+}
+
+#[test]
+fn a_filtered_element_rasterizes_its_text_with_the_filter() {
+    let scene = painted_scene("<div style=\"filter:invert(1);color:red\">filtered</div>");
+    let mut raster = Scene::new();
+    anyrender::PaintScene::append_scene(
+        &mut crate::ShadowImageScene::new(&mut raster),
+        scene,
+        kurbo::Affine::IDENTITY,
+    );
+    // The text and the box are drawn as one filtered image.
+    assert!(
+        raster
+            .commands
+            .iter()
+            .all(|command| !matches!(command, RenderCommand::GlyphRun(_)))
+    );
+    assert!(raster.commands.iter().any(|command| matches!(
+        command,
+        RenderCommand::Fill(fill) if matches!(fill.brush, anyrender::Paint::Image(_))
+    )));
+}

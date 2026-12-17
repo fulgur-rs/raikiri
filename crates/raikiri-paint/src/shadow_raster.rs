@@ -21,6 +21,10 @@
 //!
 //! Vector backends keep the analytic command: an image would make a PDF
 //! larger and resolution-bound.
+//!
+//! [`ShadowImageScene`] also draws the layers pushed with a filter: it
+//! records their content, renders it to an image and runs the filter over
+//! it (see the `filter_raster` module).
 
 use anyrender::{Filter, Glyph, NormalizedCoord, PaintRef, PaintScene, RenderContext};
 use kurbo::{Affine, Rect, Shape, Stroke, Vec2};
@@ -479,12 +483,90 @@ fn image_resolution(transform: Affine) -> f64 {
 /// of evaluating the blur model for every pixel.
 pub struct ShadowImageScene<'a, S> {
     scene: &'a mut S,
+    /// The filtered layer whose content is being recorded.
+    filtered: Option<FilteredLayer>,
 }
+
+/// A layer pushed with a filter that this scene runs, and what is drawn into
+/// it so far.
+struct FilteredLayer {
+    blend: BlendMode,
+    alpha: f32,
+    transform: Affine,
+    clip: kurbo::BezPath,
+    filter: Arc<Filter>,
+    /// The device pixels the layer's image covers.
+    area: Rect,
+    content: anyrender::Scene,
+    /// The layers pushed in the content and not popped yet.
+    depth: usize,
+}
+
+/// The most device pixels of one filtered layer's image. A larger layer is
+/// passed on to the backend with its filter.
+const MAX_FILTER_IMAGE_PIXELS: f64 = (1u64 << 26) as f64;
 
 impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
     /// Wrap `scene`, a scene that rasterizes what is drawn into it.
     pub fn new(scene: &'a mut S) -> Self {
-        Self { scene }
+        Self {
+            scene,
+            filtered: None,
+        }
+    }
+
+    /// Render the content of `layer` to an image, run its filter over the
+    /// image and draw the image.
+    fn draw_filtered(&mut self, layer: FilteredLayer) {
+        let FilteredLayer {
+            blend,
+            alpha,
+            transform,
+            clip,
+            filter,
+            area,
+            content,
+            ..
+        } = layer;
+        let (width, height) = (area.width() as u16, area.height() as u16);
+        let mut painter = anyrender_vello_cpu::VelloCpuScenePainter {
+            render_ctx: vello_cpu::RenderContext::new_with(
+                width,
+                height,
+                vello_cpu::RenderSettings {
+                    num_threads: 0,
+                    ..vello_cpu::RenderSettings::default()
+                },
+            ),
+            resources: vello_cpu::Resources::new(),
+        };
+        // Filtered layers and shadows inside the content are drawn as here.
+        ShadowImageScene::new(&mut painter)
+            .append_scene(content, Affine::translate((-area.x0, -area.y0)));
+        let pixmap = painter.finish();
+        let mut image = crate::filter_raster::FilterImage::from_premultiplied(
+            pixmap.data_as_u8_slice(),
+            usize::from(width),
+            usize::from(height),
+        );
+        crate::filter_raster::apply_filter(&mut image, &filter, transform);
+        let brush = peniko::ImageBrush::new(peniko::ImageData {
+            data: peniko::Blob::new(Arc::new(image.to_premultiplied())),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::AlphaPremultiplied,
+            width: u32::from(width),
+            height: u32::from(height),
+        });
+        self.scene
+            .push_layer(blend, alpha, transform, &clip, None, None);
+        self.scene.fill(
+            Fill::NonZero,
+            Affine::translate((area.x0, area.y0)),
+            brush.as_ref(),
+            None,
+            &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        );
+        self.scene.pop_layer();
     }
 
     /// Draw the shadow from an image, or return `false` when it is better
@@ -644,6 +726,7 @@ impl<S: RenderContext> RenderContext for ShadowImageScene<'_, S> {
 // through the methods below so that its shadows are drawn from images too.
 impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
     fn reset(&mut self) {
+        self.filtered = None;
         self.scene.reset();
     }
     fn push_layer(
@@ -655,14 +738,58 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         filter: Option<Arc<Filter>>,
         backdrop_filter: Option<Arc<Filter>>,
     ) {
+        if let Some(layer) = &mut self.filtered {
+            layer.depth += 1;
+            layer
+                .content
+                .push_layer(blend, alpha, transform, clip, filter, backdrop_filter);
+            return;
+        }
+        if let Some(filter) = &filter
+            && backdrop_filter.is_none()
+            && crate::filter_raster::runs_filter(filter)
+        {
+            let area = crate::filter_raster::device_area(clip.bounding_box(), transform, filter);
+            if area.width() >= 1.0
+                && area.height() >= 1.0
+                && area.width() <= f64::from(u16::MAX)
+                && area.height() <= f64::from(u16::MAX)
+                && area.area() <= MAX_FILTER_IMAGE_PIXELS
+            {
+                self.filtered = Some(FilteredLayer {
+                    blend: blend.into(),
+                    alpha,
+                    transform,
+                    clip: clip.to_path(0.1),
+                    filter: filter.clone(),
+                    area,
+                    content: anyrender::Scene::new(),
+                    depth: 0,
+                });
+                return;
+            }
+        }
         self.scene
             .push_layer(blend, alpha, transform, clip, filter, backdrop_filter);
     }
     fn push_clip_layer(&mut self, transform: Affine, clip: &impl Shape) {
+        if let Some(layer) = &mut self.filtered {
+            layer.depth += 1;
+            layer.content.push_clip_layer(transform, clip);
+            return;
+        }
         self.scene.push_clip_layer(transform, clip);
     }
     fn pop_layer(&mut self) {
-        self.scene.pop_layer();
+        match self.filtered.take() {
+            Some(mut layer) if layer.depth > 0 => {
+                layer.depth -= 1;
+                layer.content.pop_layer();
+                self.filtered = Some(layer);
+            }
+            Some(layer) => self.draw_filtered(layer),
+            None => self.scene.pop_layer(),
+        }
     }
     fn stroke<'a>(
         &mut self,
@@ -672,6 +799,12 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         brush_transform: Option<Affine>,
         shape: &impl Shape,
     ) {
+        if let Some(layer) = &mut self.filtered {
+            layer
+                .content
+                .stroke(style, transform, brush, brush_transform, shape);
+            return;
+        }
         self.scene
             .stroke(style, transform, brush, brush_transform, shape);
     }
@@ -683,6 +816,12 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         brush_transform: Option<Affine>,
         shape: &impl Shape,
     ) {
+        if let Some(layer) = &mut self.filtered {
+            layer
+                .content
+                .fill(style, transform, brush, brush_transform, shape);
+            return;
+        }
         self.scene
             .fill(style, transform, brush, brush_transform, shape);
     }
@@ -700,6 +839,22 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         glyph_transform: Option<Affine>,
         glyphs: impl Iterator<Item = Glyph> + Clone,
     ) {
+        if let Some(layer) = &mut self.filtered {
+            layer.content.draw_glyphs(
+                font,
+                font_size,
+                hint,
+                normalized_coords,
+                embolden,
+                style,
+                brush,
+                brush_alpha,
+                transform,
+                glyph_transform,
+                glyphs,
+            );
+            return;
+        }
         self.scene.draw_glyphs(
             font,
             font_size,
@@ -722,6 +877,12 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         radius: f64,
         std_dev: f64,
     ) {
+        if let Some(layer) = &mut self.filtered {
+            layer
+                .content
+                .draw_box_shadow(transform, rect, brush, radius, std_dev);
+            return;
+        }
         if std_dev <= 0.0 {
             // An unblurred shadow is a plain rounded rectangle, filled with
             // antialiased edges as any other shape; the blurred model draws

@@ -40,6 +40,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             BlendMode::default()
         };
         let alpha = opacity.unwrap_or(1.0);
+        // Filter Effects 1 §4: the filter applies first, then the clip and
+        // the opacity of the group, which is what a layer does with them.
+        let filter = compositing.then(|| self.css_filter(element)).flatten();
         match &clip {
             // The shape lies in the space of the element's box, inside the
             // transforms of the element and its ancestors.
@@ -54,7 +57,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     &Rect::ZERO,
                 );
                 self.scene
-                    .push_layer(blend, alpha, Affine::IDENTITY, path, None, None);
+                    .push_layer(blend, alpha, Affine::IDENTITY, path, filter, None);
+            }
+            // A filter works in the space of the element, which the
+            // transforms of the element and its ancestors map to the page.
+            None if filter.is_some() && self.scene.transform.determinant() != 0.0 => {
+                let area = self.scene.transform.inverse().transform_rect_bbox(page);
+                self.scene
+                    .push_layer(blend, alpha, Affine::IDENTITY, &area, filter, None);
             }
             None => self
                 .scene
@@ -156,6 +166,17 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
+    /// The filter of the group of `element`.
+    fn css_filter(&self, element: &ElementBox<'w>) -> Option<std::sync::Arc<anyrender::Filter>> {
+        let root = self
+            .cascade
+            .computed
+            .get(self.root_id)
+            .unwrap_or(element.cv);
+        let viewport = (self.page_box.width, self.page_box.height);
+        compositing::css_filter(element.cv, root, viewport)
+    }
+
     fn clip_path_shape(&mut self, element: &ElementBox<'w>) -> Option<compositing::ClipShape> {
         let layout = element.layout;
         let boxes = compositing::ReferenceBoxes {

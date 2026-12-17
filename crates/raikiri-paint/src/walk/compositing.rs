@@ -1,19 +1,23 @@
-//! The clip shape and blend mode of the group an element paints its subtree
-//! in: `clip-path` (CSS Masking 1 §5.1) and `mix-blend-mode` (CSS
-//! Compositing and Blending 1 §3.4.1).
+//! The clip shape, blend mode and filter of the group an element paints its
+//! subtree in: `clip-path` (CSS Masking 1 §5.1), `mix-blend-mode` (CSS
+//! Compositing and Blending 1 §3.4.1) and `filter` (Filter Effects 1 §5).
 
+use anyrender::filters::{Filter, FilterEffect};
 use anyrender::recording::{GlyphRunCommand, LayerCommand, RenderCommand};
 use anyrender::{Paint, Scene};
 use kurbo::{BezPath, Point, Rect, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
-    BasicShape, ClipPath, CssPosition, FillRule, GeometryBox, Length, MixBlendMode, ShapeRadius,
+    BasicShape, ClipPath, CssPosition, FillRule, FilterFunction, GeometryBox, Length, MixBlendMode,
+    ShapeRadius, TextShadowColor,
 };
 use raikiri_style::{
     ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ComputedValues, ResolveContext,
-    resolve_css_position, resolve_length_percentage, used_line_height_length,
+    resolve_css_position, resolve_length_percentage, resolve_text_shadow_item,
+    used_line_height_length,
 };
+use std::sync::Arc;
 
 /// The `<blend-mode>` of `mix-blend-mode` as the mix of a layer.
 pub(super) fn blend_mix(mode: MixBlendMode) -> Mix {
@@ -119,6 +123,72 @@ fn outset(rect: Rect, edges: Edges<f32>) -> Rect {
         rect.x1 + f64::from(edges.right),
         rect.y1 + f64::from(edges.bottom),
     )
+}
+
+/// The `filter` of `cv` as the filter of the layer its group paints in, the
+/// functions applied one after the other (Filter Effects 1 §5), with lengths
+/// in the space of the element. `None` when it has no filter, or when the
+/// chain references an SVG filter, which is not supported: a reference to a
+/// filter that does not exist leaves the element unfiltered, which is also
+/// what this draws.
+pub(super) fn css_filter(
+    cv: &ComputedValues,
+    root: &ComputedValues,
+    viewport: (f32, f32),
+) -> Option<Arc<Filter>> {
+    if cv.filter.is_empty() {
+        return None;
+    }
+    let context = ResolveContext::with_root_line_height(
+        root.font_size,
+        used_line_height_length(root.line_height, root.font_size),
+    )
+    .with_viewport(viewport.0, viewport.1);
+    let line_height = used_line_height_length(cv.line_height, cv.font_size);
+    // Filter Effects 1 §6.1: amounts past 100% clamp to 1 for these.
+    let unit = |amount: f32| amount.min(1.0);
+    let effects = cv
+        .filter
+        .iter()
+        .map(|function| {
+            Some(match function {
+                FilterFunction::Blur(length) => {
+                    let px =
+                        resolve_length_percentage(*length, cv.font_size, line_height, &context);
+                    let ComputedLengthPercentage::Px(px) = px else {
+                        return None;
+                    };
+                    FilterEffect::blur(px.max(0.0))
+                }
+                FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
+                FilterFunction::Contrast(amount) => FilterEffect::contrast(*amount),
+                FilterFunction::Grayscale(amount) => FilterEffect::grayscale(unit(*amount)),
+                FilterFunction::HueRotate(angle) => FilterEffect::hue_rotate(angle.0.to_radians()),
+                FilterFunction::Invert(amount) => FilterEffect::invert(unit(*amount)),
+                FilterFunction::Opacity(amount) => FilterEffect::opacity(unit(*amount)),
+                FilterFunction::Saturate(amount) => FilterEffect::saturate(*amount),
+                FilterFunction::Sepia(amount) => FilterEffect::sepia(unit(*amount)),
+                FilterFunction::DropShadow(shadow) => {
+                    // The third length is the standard deviation of the blur,
+                    // not a blur radius as for `box-shadow`.
+                    let shadow =
+                        resolve_text_shadow_item(*shadow, cv.font_size, line_height, &context);
+                    let color = match shadow.color {
+                        TextShadowColor::Resolved(color) => color,
+                        _ => cv.color,
+                    };
+                    FilterEffect::drop_shadow(
+                        shadow.offset_x.px(),
+                        shadow.offset_y.px(),
+                        shadow.blur_radius.px().max(0.0),
+                        peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
+                    )
+                }
+                _ => return None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Arc::new(Filter::linear_list(effects.into_iter())))
 }
 
 /// What resolves the lengths of a `clip-path` shape.
