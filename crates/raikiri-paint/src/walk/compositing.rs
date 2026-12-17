@@ -485,15 +485,18 @@ pub(super) fn glyph_mask(content: &Scene) -> Scene {
     let mut commands = Vec::new();
     // The depth inside a layer left out: the mask of a nested text-clipped
     // box, whose glyphs are already in the content that follows it, or a
-    // filtered layer, which holds the blurred shadow of text rather than
-    // the text itself.
+    // layer that only blurs, which holds the blurred shadow of text rather
+    // than the text itself (or an element blurred by its filter, whose
+    // glyphs blur away). The glyphs of an element under another filter are
+    // kept, unfiltered.
+    let only_blurs = |filter: &anyrender::filters::Filter| matches!(filter.nodes(), [node] if matches!(node.effect, FilterEffect::GaussianBlur(_)));
     let mut nested_mask = 0usize;
     for command in &content.commands {
         let kept = match command {
             RenderCommand::PushLayer(layer)
                 if nested_mask > 0
                     || layer.blend.compose == Compose::DestIn
-                    || layer.filter.is_some() =>
+                    || layer.filter.as_deref().is_some_and(only_blurs) =>
             {
                 nested_mask += 1;
                 None

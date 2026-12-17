@@ -551,45 +551,57 @@ fn filters_this_scene_does_not_run_reach_the_backend() {
         operator: anyrender::filters::morphology::MorphologyOperator::Dilate,
         radius: 1.0,
     });
+    let black = Color::BLACK;
     let commands = shadow_commands(|scene| {
-        for (filter, clip) in [
+        for (filter, backdrop, drawn) in [
             (
                 filter_of(vec![morphology.clone()]),
+                None,
                 Rect::new(0.0, 0.0, 10.0, 10.0),
             ),
-            // An empty layer, and one past the largest image.
-            (filter_of(vec![FilterEffect::invert(1.0)]), Rect::ZERO),
+            // A backdrop filter is not run here either.
             (
                 filter_of(vec![FilterEffect::invert(1.0)]),
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+            ),
+            // Past the largest image.
+            (
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
                 Rect::new(0.0, 0.0, 70000.0, 10.0),
             ),
             (
                 filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
                 Rect::new(0.0, 0.0, 10.0, 70000.0),
             ),
             (
                 filter_of(vec![FilterEffect::invert(1.0)]),
-                Rect::new(0.0, 0.0, 60000.0, 60000.0),
+                None,
+                Rect::new(0.0, 0.0, 6000.0, 6000.0),
             ),
         ] {
+            let clip = Rect::new(0.0, 0.0, 80000.0, 80000.0);
             scene.push_layer(
                 BlendMode::default(),
                 1.0,
                 Affine::IDENTITY,
                 &clip,
                 filter,
-                None,
+                backdrop,
             );
+            scene.fill(Fill::NonZero, Affine::IDENTITY, black, None, &drawn);
             scene.pop_layer();
         }
-        // A backdrop filter is not run here either.
+        // A layer with nothing drawn in it draws nothing.
         scene.push_layer(
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
             &Rect::new(0.0, 0.0, 10.0, 10.0),
             filter_of(vec![FilterEffect::invert(1.0)]),
-            filter_of(vec![FilterEffect::invert(1.0)]),
+            None,
         );
         scene.pop_layer();
     });
@@ -599,7 +611,12 @@ fn filters_this_scene_does_not_run_reach_the_backend() {
             |command| matches!(command, RenderCommand::PushLayer(layer) if layer.filter.is_some()),
         )
         .count();
-    assert_eq!(filtered, 6);
+    assert_eq!(filtered, 5);
+    let fills = commands
+        .iter()
+        .filter(|command| matches!(command, RenderCommand::Fill(_)))
+        .count();
+    assert_eq!(fills, 5);
 }
 
 #[test]

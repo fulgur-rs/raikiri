@@ -165,7 +165,6 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         scene.pop_layer();
     }
 
-    /// The shape the `clip-path` of `element` clips its group to.
     /// The filter of the group of `element`.
     fn css_filter(&self, element: &ElementBox<'w>) -> Option<std::sync::Arc<anyrender::Filter>> {
         let root = self
@@ -177,6 +176,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         compositing::css_filter(element.cv, root, viewport)
     }
 
+    /// The shape the `clip-path` of `element` clips its group to.
     fn clip_path_shape(&mut self, element: &ElementBox<'w>) -> Option<compositing::ClipShape> {
         let layout = element.layout;
         let boxes = compositing::ReferenceBoxes {

@@ -200,12 +200,144 @@ fn the_image_reaches_as_far_as_the_effects_move_color() {
         ]
         .into_iter(),
     );
+    let page = Rect::new(0.0, 0.0, 100.0, 100.0);
+    // What was drawn, as far as the effects move it: 6 + 5 units, twice.
     let area = device_area(
-        Rect::new(10.0, 10.0, 20.0, 20.0),
+        page,
         Affine::scale(2.0),
         &filter,
+        Rect::new(20.0, 20.0, 40.0, 40.0),
     );
     assert_eq!(area, Rect::new(-2.0, -2.0, 62.0, 62.0));
+    // Within the clip and its reach.
+    let area = device_area(
+        page,
+        Affine::scale(2.0),
+        &filter,
+        Rect::new(-500.0, 20.0, 40.0, 40.0),
+    );
+    assert_eq!(area.x0, -22.0);
+    // A flood covers its whole layer.
+    let flood = Filter::single(FilterEffect::Flood(AlphaColor::new([0.0, 0.0, 0.0, 1.0])));
+    assert_eq!(
+        device_area(page, Affine::IDENTITY, &flood, Rect::ZERO),
+        page
+    );
+}
+
+#[test]
+fn only_filters_that_lift_transparency_paint_from_nothing() {
+    use anyrender::filters::color_transformation::ColorMatrix;
+    assert!(!paints_from_nothing(&Filter::linear_list(
+        [
+            FilterEffect::invert(1.0),
+            FilterEffect::opacity(0.5),
+            FilterEffect::contrast(2.0),
+            FilterEffect::sepia(1.0),
+        ]
+        .into_iter()
+    )));
+    let mut lift = [0.0; 20];
+    lift[19] = 1.0;
+    assert!(paints_from_nothing(&Filter::single(
+        FilterEffect::ColorMatrix(ColorMatrix(lift))
+    )));
+    let mut transfer =
+        anyrender::filters::component_transfer::ComponentTransferFilter::opacity(1.0);
+    transfer.alpha_function = anyrender::filters::component_transfer::TransferFunction::Table(
+        [0.5, 1.0].into_iter().collect(),
+    );
+    assert!(paints_from_nothing(&Filter::single(
+        FilterEffect::ComponentTransfer(transfer)
+    )));
+}
+
+#[test]
+fn the_drawn_bounds_cover_every_command_and_nested_filters() {
+    use anyrender::PaintScene;
+    let mut scene = anyrender::Scene::new();
+    assert_eq!(drawn_bounds(&scene), Rect::ZERO);
+    let black = peniko::Color::BLACK;
+    scene.fill(
+        peniko::Fill::NonZero,
+        Affine::translate((10.0, 0.0)),
+        black,
+        None,
+        &Rect::new(0.0, 0.0, 5.0, 5.0),
+    );
+    assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
+    scene.stroke(
+        &kurbo::Stroke::new(2.0),
+        Affine::IDENTITY,
+        black,
+        None,
+        &Rect::new(0.0, 0.0, 5.0, 5.0),
+    );
+    assert!(drawn_bounds(&scene).x0 < 0.0);
+    scene.push_layer(
+        peniko::BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &Rect::new(0.0, 0.0, 100.0, 100.0),
+        Some(std::sync::Arc::new(Filter::single(FilterEffect::blur(
+            10.0,
+        )))),
+        None,
+    );
+    scene.push_clip_layer(Affine::IDENTITY, &Rect::new(0.0, 0.0, 100.0, 100.0));
+    scene.draw_box_shadow(
+        Affine::IDENTITY,
+        Rect::new(50.0, 50.0, 60.0, 60.0),
+        black,
+        0.0,
+        2.0,
+    );
+    scene.pop_layer();
+    scene.pop_layer();
+    // The shadow's blur and the layer's blur add up.
+    assert_eq!(drawn_bounds(&scene).x1, 60.0 + 6.0 + 30.0);
+    // A fill with no finite bounds adds nothing.
+    scene.fill(
+        peniko::Fill::NonZero,
+        Affine::IDENTITY,
+        black,
+        None,
+        &Rect::new(0.0, 0.0, f64::INFINITY, 1.0),
+    );
+    assert_eq!(drawn_bounds(&scene).x1, 96.0);
+}
+
+#[test]
+fn a_fraction_of_a_pixel_spreads_the_shift() {
+    let moved = filtered(
+        image_with(4, 1, (0, 0, 1, 1)),
+        vec![FilterEffect::Offset(Vec2::new(1.25, 0.0))],
+        Affine::IDENTITY,
+    );
+    assert!(
+        close(moved.pixels[1], [0.75, 0.0, 0.0, 0.75]),
+        "{:?}",
+        moved.pixels
+    );
+    assert!(
+        close(moved.pixels[2], [0.25, 0.0, 0.0, 0.25]),
+        "{:?}",
+        moved.pixels
+    );
+}
+
+#[test]
+fn a_rotated_blur_spreads_along_the_device_axes() {
+    // A quarter turn that stretches the element's x axis twice: on the
+    // device, the stretched axis is vertical.
+    let transform = Affine::new([0.0, 2.0, -1.0, 0.0, 0.0, 0.0]);
+    let blurred = filtered(
+        image_with(41, 41, (20, 20, 21, 21)),
+        vec![FilterEffect::blur(3.0)],
+        transform,
+    );
+    let along = |dx: usize, dy: usize| blurred.pixels[(20 + dy) * 41 + 20 + dx][3];
+    assert!(along(0, 6) > along(6, 0), "{} {}", along(0, 6), along(6, 0));
 }
 
 #[test]

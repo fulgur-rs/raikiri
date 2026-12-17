@@ -94,8 +94,8 @@ fn runs_effect(effect: &FilterEffect) -> bool {
 /// `transform` maps to the device, over `image`.
 pub(crate) fn apply_filter(image: &mut FilterImage, filter: &Filter, transform: Affine) {
     let [a, b, c, d, _, _] = transform.as_coeffs();
-    // The scale of the space along each device axis.
-    let scale = (a.hypot(b), c.hypot(d));
+    // How far one unit of the space reaches along each device axis.
+    let scale = (a.hypot(c), b.hypot(d));
     let linear = Affine::new([a, b, c, d, 0.0, 0.0]);
     for node in filter.nodes() {
         match &node.effect {
@@ -197,22 +197,34 @@ fn transfer_value(function: &TransferFunction, value: f32) -> f32 {
     }
 }
 
-/// `image` moved by `offset` device pixels, rounded to whole pixels, with
-/// transparency where nothing moved in.
+/// `image` moved by `offset` device pixels, with transparency where nothing
+/// moved in. A fraction of a pixel spreads each pixel over the two it falls
+/// between, along each axis.
 fn shifted(image: &FilterImage, offset: Vec2) -> FilterImage {
-    let (dx, dy) = (offset.x.round() as isize, offset.y.round() as isize);
     let (width, height) = (image.width, image.height);
-    let mut pixels = vec![[0.0; 4]; width * height];
-    for y in 0..height {
-        let Some(from_y) = y.checked_add_signed(-dy).filter(|&from| from < height) else {
-            continue;
-        };
-        for x in 0..width {
-            if let Some(from_x) = x.checked_add_signed(-dx).filter(|&from| from < width) {
-                pixels[y * width + x] = image.pixels[from_y * width + from_x];
+    let along =
+        |pixels: &[Pixel], length: usize, lines: usize, step: usize, stride: usize, by: f64| {
+            let whole = by.floor();
+            let (whole, part) = (whole as isize, (by - whole) as f32);
+            let mut moved = vec![[0.0f32; 4]; pixels.len()];
+            for line in 0..lines {
+                for i in 0..length {
+                    let pixel = pixels[line * stride + i * step];
+                    for (to, weight) in [(whole, 1.0 - part), (whole + 1, part)] {
+                        let Some(to) = i.checked_add_signed(to).filter(|&to| to < length) else {
+                            continue;
+                        };
+                        let target = &mut moved[line * stride + to * step];
+                        for c in 0..4 {
+                            target[c] += pixel[c] * weight;
+                        }
+                    }
+                }
             }
-        }
-    }
+            moved
+        };
+    let pixels = along(&image.pixels, width, height, 1, width, offset.x);
+    let pixels = along(&pixels, height, width, width, 1, offset.y);
     FilterImage {
         width,
         height,
@@ -370,14 +382,13 @@ fn convolve(from: &[Pixel], to: &mut [Pixel], kernel: &[f32]) {
     }
 }
 
-/// The device pixels the image of a filtered layer with `clip`, drawn
-/// through `transform`, covers: its clip, and as far past it as the effects
-/// of `filter` reach, since what is painted there still shows inside the
-/// clip once it is blurred or moved; rounded out to whole pixels.
-pub(crate) fn device_area(clip: Rect, transform: Affine, filter: &Filter) -> Rect {
-    // Each effect moves what it filters on by its own reach, so the reaches
-    // of a chain add up.
-    let reach: f64 = filter
+/// How far, in device pixels, the effects of `filter`, drawn through
+/// `transform`, move color: each effect moves what it filters on by its own
+/// reach, so the reaches of a chain add up.
+pub(crate) fn device_reach(filter: &Filter, transform: Affine) -> f64 {
+    let [a, b, c, d, _, _] = transform.as_coeffs();
+    let scale = a.hypot(c).max(b.hypot(d));
+    filter
         .nodes()
         .iter()
         .map(|node| {
@@ -390,14 +401,100 @@ pub(crate) fn device_area(clip: Rect, transform: Affine, filter: &Filter) -> Rec
                 FilterEffect::Offset(offset) => offset.x.abs().max(offset.y.abs()),
                 _ => 0.0,
             };
-            let [a, b, c, d, _, _] = transform.as_coeffs();
-            local * a.hypot(b).max(c.hypot(d))
+            local * scale
         })
-        .sum();
-    transform
-        .transform_rect_bbox(clip)
-        .inflate(reach, reach)
-        .expand()
+        .sum()
+}
+
+/// Whether `filter` paints where its input is transparent: a flood, or a
+/// transfer of alpha that lifts zero. Such a filter covers the whole of its
+/// layer, whatever was drawn in it.
+pub(crate) fn paints_from_nothing(filter: &Filter) -> bool {
+    filter.nodes().iter().any(|node| match &node.effect {
+        FilterEffect::Flood(_) => true,
+        FilterEffect::ComponentTransfer(transfer) => {
+            transfer_value(&transfer.alpha_function, 0.0) > 0.0
+        }
+        FilterEffect::ColorMatrix(matrix) => matrix.0[19] > 0.0,
+        _ => false,
+    })
+}
+
+/// The device pixels the image of a filtered layer covers: as far past what
+/// was drawn in it, `drawn`, as its effects move color, within its clip
+/// drawn through `transform` and as far past it again, since what is
+/// painted there still shows inside the clip once it is blurred or moved;
+/// rounded out to whole pixels.
+pub(crate) fn device_area(clip: Rect, transform: Affine, filter: &Filter, drawn: Rect) -> Rect {
+    let reach = device_reach(filter, transform);
+    let clip = transform.transform_rect_bbox(clip).inflate(reach, reach);
+    let area = if paints_from_nothing(filter) {
+        clip
+    } else {
+        drawn.inflate(reach, reach).intersect(clip)
+    };
+    area.expand()
+}
+
+/// An upper bound of the device pixels the commands of `scene` paint, which
+/// may hold layers with filters of their own.
+pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
+    use anyrender::recording::RenderCommand;
+    use kurbo::Shape;
+    let mut bounds: Option<Rect> = None;
+    // The reach of each open layer, which moves what is drawn in it.
+    let mut reaches: Vec<f64> = Vec::new();
+    let mut add = |rect: Rect, reaches: &[f64]| {
+        let reach: f64 = reaches.iter().sum();
+        let rect = rect.inflate(reach, reach);
+        if rect.is_finite() {
+            bounds = Some(bounds.map_or(rect, |bounds| bounds.union(rect)));
+        }
+    };
+    for command in &scene.commands {
+        match command {
+            RenderCommand::PushLayer(layer) => {
+                let reach = layer
+                    .filter
+                    .as_deref()
+                    .map_or(0.0, |filter| device_reach(filter, layer.transform));
+                reaches.push(reach);
+            }
+            RenderCommand::PushClipLayer(_) => reaches.push(0.0),
+            RenderCommand::PopLayer => {
+                reaches.pop();
+            }
+            RenderCommand::Fill(fill) => {
+                add(
+                    fill.transform
+                        .transform_rect_bbox(fill.shape.bounding_box()),
+                    &reaches,
+                );
+            }
+            RenderCommand::Stroke(stroke) => {
+                let half = stroke.style.width / 2.0 * stroke.style.miter_limit.max(1.0);
+                let shape = stroke.shape.bounding_box().inflate(half, half);
+                add(stroke.transform.transform_rect_bbox(shape), &reaches);
+            }
+            RenderCommand::GlyphRun(run) => {
+                // A glyph's ink stays within a few ems of its origin.
+                let em = f64::from(run.font_size);
+                let ink = Rect::new(-2.0 * em, -2.0 * em, 3.0 * em, 2.0 * em);
+                let glyph_transform = run.glyph_transform.unwrap_or_default();
+                for glyph in &run.glyphs {
+                    let origin = Affine::translate((f64::from(glyph.x), f64::from(glyph.y)));
+                    let ink = (run.transform * origin * glyph_transform).transform_rect_bbox(ink);
+                    add(ink, &reaches);
+                }
+            }
+            RenderCommand::BoxShadow(shadow) => {
+                let blur = 3.0 * shadow.std_dev.abs();
+                let rect = shadow.rect.inflate(blur, blur);
+                add(shadow.transform.transform_rect_bbox(rect), &reaches);
+            }
+        }
+    }
+    bounds.unwrap_or(Rect::ZERO)
 }
 
 #[cfg(test)]

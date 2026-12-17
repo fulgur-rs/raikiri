@@ -495,8 +495,6 @@ struct FilteredLayer {
     transform: Affine,
     clip: kurbo::BezPath,
     filter: Arc<Filter>,
-    /// The device pixels the layer's image covers.
-    area: Rect,
     content: anyrender::Scene,
     /// The layers pushed in the content and not popped yet.
     depth: usize,
@@ -504,7 +502,7 @@ struct FilteredLayer {
 
 /// The most device pixels of one filtered layer's image. A larger layer is
 /// passed on to the backend with its filter.
-const MAX_FILTER_IMAGE_PIXELS: f64 = (1u64 << 26) as f64;
+const MAX_FILTER_IMAGE_PIXELS: f64 = (1u64 << 24) as f64;
 
 impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
     /// Wrap `scene`, a scene that rasterizes what is drawn into it.
@@ -524,10 +522,29 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             transform,
             clip,
             filter,
-            area,
             content,
             ..
         } = layer;
+        let area = crate::filter_raster::device_area(
+            clip.bounding_box(),
+            transform,
+            &filter,
+            crate::filter_raster::drawn_bounds(&content),
+        );
+        if area.width() < 1.0 || area.height() < 1.0 {
+            return;
+        }
+        if area.width() > f64::from(u16::MAX)
+            || area.height() > f64::from(u16::MAX)
+            || area.area() > MAX_FILTER_IMAGE_PIXELS
+        {
+            // Too large an image: the backend gets the layer with its filter.
+            self.scene
+                .push_layer(blend, alpha, transform, &clip, Some(filter), None);
+            PaintScene::append_scene(self, content, Affine::IDENTITY);
+            self.scene.pop_layer();
+            return;
+        }
         let (width, height) = (area.width() as u16, area.height() as u16);
         let mut painter = anyrender_vello_cpu::VelloCpuScenePainter {
             render_ctx: vello_cpu::RenderContext::new_with(
@@ -749,25 +766,16 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
             && backdrop_filter.is_none()
             && crate::filter_raster::runs_filter(filter)
         {
-            let area = crate::filter_raster::device_area(clip.bounding_box(), transform, filter);
-            if area.width() >= 1.0
-                && area.height() >= 1.0
-                && area.width() <= f64::from(u16::MAX)
-                && area.height() <= f64::from(u16::MAX)
-                && area.area() <= MAX_FILTER_IMAGE_PIXELS
-            {
-                self.filtered = Some(FilteredLayer {
-                    blend: blend.into(),
-                    alpha,
-                    transform,
-                    clip: clip.to_path(0.1),
-                    filter: filter.clone(),
-                    area,
-                    content: anyrender::Scene::new(),
-                    depth: 0,
-                });
-                return;
-            }
+            self.filtered = Some(FilteredLayer {
+                blend: blend.into(),
+                alpha,
+                transform,
+                clip: clip.to_path(0.1),
+                filter: filter.clone(),
+                content: anyrender::Scene::new(),
+                depth: 0,
+            });
+            return;
         }
         self.scene
             .push_layer(blend, alpha, transform, clip, filter, backdrop_filter);
