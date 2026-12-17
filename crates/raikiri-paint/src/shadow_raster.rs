@@ -525,11 +525,18 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             content,
             ..
         } = layer;
+        // The image is made in the space the filter runs in, which what was
+        // drawn reaches through `to_space`, and drawn through `from_space`.
+        let space = crate::filter_raster::filter_space(transform);
+        if transform.determinant() == 0.0 || space.determinant() == 0.0 {
+            return;
+        }
+        let to_space = space * transform.inverse();
         let area = crate::filter_raster::device_area(
             clip.bounding_box(),
-            transform,
+            space,
             &filter,
-            crate::filter_raster::drawn_bounds(&content),
+            to_space.transform_rect_bbox(crate::filter_raster::drawn_bounds(&content)),
         );
         if area.width() < 1.0 || area.height() < 1.0 {
             return;
@@ -559,14 +566,14 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         };
         // Filtered layers and shadows inside the content are drawn as here.
         ShadowImageScene::new(&mut painter)
-            .append_scene(content, Affine::translate((-area.x0, -area.y0)));
+            .append_scene(content, Affine::translate((-area.x0, -area.y0)) * to_space);
         let pixmap = painter.finish();
         let mut image = crate::filter_raster::FilterImage::from_premultiplied(
             pixmap.data_as_u8_slice(),
             usize::from(width),
             usize::from(height),
         );
-        crate::filter_raster::apply_filter(&mut image, &filter, transform);
+        crate::filter_raster::apply_filter(&mut image, &filter, space);
         let brush = peniko::ImageBrush::new(peniko::ImageData {
             data: peniko::Blob::new(Arc::new(image.to_premultiplied())),
             format: peniko::ImageFormat::Rgba8,
@@ -578,7 +585,7 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             .push_layer(blend, alpha, transform, &clip, None, None);
         self.scene.fill(
             Fill::NonZero,
-            Affine::translate((area.x0, area.y0)),
+            transform * space.inverse() * Affine::translate((area.x0, area.y0)),
             brush.as_ref(),
             None,
             &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),

@@ -354,3 +354,32 @@ fn the_image_round_trips_through_premultiplied_bytes() {
     let image = FilterImage::from_premultiplied(&bytes, 3, 1);
     assert_eq!(image.to_premultiplied(), bytes);
 }
+
+#[test]
+fn a_layer_that_turns_its_axes_is_filtered_in_its_own_space() {
+    let mirrored = Affine::scale_non_uniform(-2.0, 3.0);
+    assert_eq!(filter_space(mirrored), mirrored);
+    let turned = Affine::translate((5.0, 5.0))
+        * Affine::rotate(std::f64::consts::FRAC_PI_2)
+        * Affine::scale_non_uniform(4.0, 2.0);
+    let space = filter_space(turned).as_coeffs();
+    for (value, expected) in space.iter().zip([4.0, 0.0, 0.0, 2.0, 0.0, 0.0]) {
+        assert!((value - expected).abs() < 1e-9, "{space:?}");
+    }
+}
+
+#[test]
+fn a_turned_offset_reaches_along_the_device_axes() {
+    let shadow = Filter::single(FilterEffect::drop_shadow(
+        20.0,
+        20.0,
+        0.0,
+        AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
+    ));
+    let turned = Affine::rotate(std::f64::consts::FRAC_PI_4);
+    assert!((device_reach(&shadow, turned) - 800f64.sqrt()).abs() < 1e-9);
+    let offset = Filter::single(FilterEffect::Offset(Vec2::new(0.0, 3.0)));
+    assert!(
+        (device_reach(&offset, Affine::rotate(std::f64::consts::FRAC_PI_2)) - 3.0).abs() < 1e-9
+    );
+}

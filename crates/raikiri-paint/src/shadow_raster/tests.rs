@@ -642,3 +642,55 @@ fn a_reset_drops_the_layer_being_recorded() {
     });
     assert!(matches!(commands.as_slice(), [RenderCommand::Fill(_)]));
 }
+
+#[test]
+fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
+    use anyrender::filters::FilterEffect;
+    let black = Color::from_rgba8(0, 0, 0, 255);
+    // The layer is stretched four times along its x axis, then turned by
+    // 45 degrees: its blur reaches four times as far along that axis.
+    let transform = Affine::translate((100.0, 80.0))
+        * Affine::rotate(std::f64::consts::FRAC_PI_4)
+        * Affine::scale_non_uniform(4.0, 1.0);
+    let image = raster(|scene| {
+        let mut scene = ShadowImageScene::new(scene);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            transform,
+            &Rect::new(-25.0, -100.0, 25.0, 100.0),
+            filter_of(vec![FilterEffect::blur(3.0)]),
+            None,
+        );
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            black,
+            None,
+            &Rect::new(-1.0, -1.0, 1.0, 1.0),
+        );
+        scene.pop_layer();
+        // A layer drawn through a transform that flattens it shows nothing.
+        let flat = Affine::scale_non_uniform(0.0, 1.0) * Affine::rotate(0.5);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            flat,
+            &Rect::new(0.0, 0.0, 200.0, 160.0),
+            filter_of(vec![FilterEffect::blur(3.0)]),
+            None,
+        );
+        scene.fill(
+            Fill::NonZero,
+            flat,
+            black,
+            None,
+            &Rect::new(0.0, 0.0, 9.0, 9.0),
+        );
+        scene.pop_layer();
+    });
+    // 20 pixels from the center along the stretched axis, and across it.
+    let along = pixel(&image, 114, 94)[3];
+    let across = pixel(&image, 86, 94)[3];
+    assert!(along > 0 && across == 0, "along {along}, across {across}");
+}

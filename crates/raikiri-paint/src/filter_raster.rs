@@ -388,22 +388,40 @@ fn convolve(from: &[Pixel], to: &mut [Pixel], kernel: &[f32]) {
 pub(crate) fn device_reach(filter: &Filter, transform: Affine) -> f64 {
     let [a, b, c, d, _, _] = transform.as_coeffs();
     let scale = a.hypot(c).max(b.hypot(d));
+    let linear = Affine::new([a, b, c, d, 0.0, 0.0]);
+    // How far an offset moves color along either device axis.
+    let shift = |x: f64, y: f64| {
+        let moved = linear * kurbo::Point::new(x, y);
+        moved.x.abs().max(moved.y.abs())
+    };
     filter
         .nodes()
         .iter()
-        .map(|node| {
-            let local = match &node.effect {
-                FilterEffect::GaussianBlur(blur) => 3.0 * f64::from(blur.std_deviation.abs()),
-                FilterEffect::DropShadow(shadow) => {
-                    3.0 * f64::from(shadow.std_deviation.abs())
-                        + f64::from(shadow.dx.abs().max(shadow.dy.abs()))
-                }
-                FilterEffect::Offset(offset) => offset.x.abs().max(offset.y.abs()),
-                _ => 0.0,
-            };
-            local * scale
+        .map(|node| match &node.effect {
+            FilterEffect::GaussianBlur(blur) => 3.0 * f64::from(blur.std_deviation.abs()) * scale,
+            FilterEffect::DropShadow(shadow) => {
+                3.0 * f64::from(shadow.std_deviation.abs()) * scale
+                    + shift(f64::from(shadow.dx), f64::from(shadow.dy))
+            }
+            FilterEffect::Offset(offset) => shift(offset.x, offset.y),
+            _ => 0.0,
         })
         .sum()
+}
+
+/// The space a layer drawn through `transform` is filtered in: the device
+/// space when `transform` keeps the axes, otherwise the space of the layer
+/// scaled as `transform` scales each of its axes, so that a blur or an
+/// offset keeps its direction in the layer once the image is drawn through
+/// the rest of `transform` (Filter Effects 1 §5: the filter applies in the
+/// local coordinate system of the element).
+pub(crate) fn filter_space(transform: Affine) -> Affine {
+    let [a, b, c, d, _, _] = transform.as_coeffs();
+    if b == 0.0 && c == 0.0 {
+        transform
+    } else {
+        Affine::scale_non_uniform(a.hypot(b), c.hypot(d))
+    }
 }
 
 /// Whether `filter` paints where its input is transparent: a flood, or a
