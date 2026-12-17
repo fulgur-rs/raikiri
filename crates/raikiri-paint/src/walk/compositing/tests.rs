@@ -691,3 +691,17 @@ fn a_text_clipped_block_still_defers_its_text() {
     let masked = shape.find("[FD").expect(&shape);
     assert_eq!(&shape[masked..], "[FDG]]FG", "{shape}");
 }
+
+#[test]
+fn the_glyphs_of_a_positioned_descendant_are_part_of_the_mask() {
+    // A positioned box with a stack level paints with the enclosing stacking
+    // context, after the text-clipped block, yet its glyphs still cut the
+    // block's background.
+    let (scene, _) = painted(
+        "<div style=\"background:green;background-clip:text\">\
+         <div style=\"position:relative;z-index:1\">a</div></div>",
+    );
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDG]]G", "{shape}");
+}

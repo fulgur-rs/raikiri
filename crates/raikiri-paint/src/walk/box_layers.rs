@@ -373,6 +373,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             blocks: mut block_frames,
         } = frames;
         let finish_lines = hold_lines.then_some(PaintFrame::FinishLines { root: node_id });
+        // While the glyph masks are recorded, a box with `background-clip:
+        // text` also keeps the positioned boxes of its subtree, whose glyphs
+        // are part of its mask.
+        let records_mask = self.records_text_clip_mask(element);
         let stack = &mut self.stack;
         let deferral_scopes = &mut self.deferral_scopes;
         // A `display: contents` element has no box, so its children
@@ -380,7 +384,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if !defers && generates_box {
             let allowed = deferral_scopes.last().is_some_and(|layer| layer.allowed)
                 && !node.is_multicol_container();
-            let close = if self.negative_levels.holds(node_id) {
+            let close = if self.negative_levels.holds(node_id) || records_mask {
                 LayerClose::Paint
             } else {
                 merge.unwrap_or(
