@@ -82,18 +82,24 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The `mask-image` of `element` painted over its border box, in the
-    /// space of the element, or `None` when it has none or it paints
-    /// nothing.
+    /// space of the element, or `None` when it has none or it cannot be
+    /// drawn here.
     ///
     /// The other mask longhands keep their initial values (CSS Masking 1
     /// §7): one layer, placed at the top left of the border box
     /// (`mask-origin: border-box`), sized `auto`, repeated, and clipped to
     /// the border box without its corner curve. An image is used by its
-    /// alpha (`mask-mode: match-source`). An image that does not load
-    /// leaves the element unmasked.
+    /// alpha (`mask-mode: match-source`). An image that does not load, and
+    /// an empty border box, mask the whole element away (§7.1: such a
+    /// reference is a transparent black layer). A reference to a `<mask>`
+    /// element of the document, and an image without any image source to
+    /// load it from, leave the element unmasked.
     fn mask_scene(&mut self, element: &ElementBox<'w>) -> Option<Arc<anyrender::Scene>> {
         let cv = element.cv;
-        if cv.mask_image == MaskImage::None {
+        let url = cv.mask_image.url();
+        let undrawable = url.is_some_and(|url| url.starts_with('#'))
+            || (url.is_some() && self.pixel_source.is_none());
+        if cv.mask_image == MaskImage::None || undrawable {
             return None;
         }
         let mut layer = ComputedBackgroundLayer::initial();
@@ -118,12 +124,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             self.pixel_source,
             &mut *self.warnings,
         );
-        (!mask.commands.is_empty()).then(|| Arc::new(mask))
+        Some(Arc::new(mask))
     }
 
     /// Keep what the open group painted where `mask`, drawn through
     /// `transform`, is opaque.
-    pub(super) fn apply_mask(&mut self, mask: &anyrender::Scene, transform: Affine) {
+    pub(super) fn apply_mask(&mut self, mask: Arc<anyrender::Scene>, transform: Affine) {
         let page = self.page_rect();
         self.scene.scene.push_layer(
             BlendMode::new(Mix::Normal, Compose::DestIn),
@@ -133,7 +139,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             None,
             None,
         );
-        self.scene.scene.append_scene(mask.clone(), transform);
+        self.scene
+            .scene
+            .append_scene(Arc::unwrap_or_clone(mask), transform);
         self.scene.scene.pop_layer();
     }
 
