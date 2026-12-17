@@ -123,18 +123,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         for _ in 0..clips {
             clipped.pop_layer();
         }
-        if let Some(kept) = self
-            .text_clip_backgrounds
-            .last_mut()
-            .filter(|kept| kept.node_id == node_id)
-        {
-            let scene = if text {
-                &mut kept.text
-            } else {
-                &mut kept.under
-            };
-            scene.append_scene(clipped, Affine::IDENTITY);
-        }
+        #[rustfmt::skip]
+        let Some(kept) = self.text_clip_backgrounds.last_mut().filter(|kept| kept.node_id == node_id) else { return };
+        let scene = if text {
+            &mut kept.text
+        } else {
+            &mut kept.under
+        };
+        scene.append_scene(clipped, Affine::IDENTITY);
     }
 
     /// Paint the `background-clip: text` layers of an element where the
