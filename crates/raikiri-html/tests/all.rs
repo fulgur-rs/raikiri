@@ -192,6 +192,7 @@ mod repeated_header_continuation_page_surface;
 mod replaced_page_break_surface;
 mod row_flex_line_forced_break_surface;
 mod rowspan_cell_forced_break_surface;
+mod ruby_line_leading_surface;
 mod running_cache_surface;
 mod running_element_surface;
 mod set_height_closing_edges_page_break_surface;
