@@ -2310,6 +2310,33 @@ fn border_images_of_elements_and_pseudo_elements_are_preloaded() {
 }
 
 #[test]
+fn mask_images_are_preloaded_but_not_mask_element_references() {
+    let provider = SvgNetworkProvider::default();
+    let resources = RenderResources::new().network_provider(&provider);
+    let html = br#"<!doctype html><style>
+        div { mask-image:url(https://images.test/mask.svg) }
+        p { mask-image:url(#mask) }
+        </style><div></div><p></p>"#;
+    let options = ParseOptions {
+        extra_stylesheets: &[],
+        network: None,
+        base_url: None,
+    };
+    let uncascaded = crate::parse(html.as_slice(), &options).unwrap();
+    let cascade = crate::build_cascaded(&uncascaded).expect("the cascade succeeds");
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let mut preloads = crate::resources::ImagePreloads::default();
+    resources.preload_background_images(&cascade, &warnings, &mut preloads, None);
+    assert_eq!(
+        *provider.requests.lock().unwrap(),
+        [(
+            Url::parse("https://images.test/mask.svg").unwrap(),
+            ResourceKind::Image
+        )]
+    );
+}
+
+#[test]
 fn images_of_pseudo_elements_without_a_box_are_not_preloaded() {
     let provider = SvgNetworkProvider::default();
     let resources = RenderResources::new().network_provider(&provider);
