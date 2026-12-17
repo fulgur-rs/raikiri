@@ -7660,11 +7660,14 @@ fn paragraph_with_input(css: &str) -> (f32, f32) {
 
 #[test]
 fn a_form_control_in_a_paragraph_is_an_atomic_box() {
-    // Hand-computed: "aaaa" followed by a 30x10 atomic, so the input starts
-    // at x = 40 on a single line. The input has no baseline, so its margin
-    // box's bottom sits on the line's baseline (CSS 2.1 10.8.1) and the
-    // strut's 2px descent hangs below it: the line is 12px tall.
-    assert_eq!(paragraph_with_input("width:30px;height:10px"), (40.0, 12.0));
+    // "aaaa" followed by a 30x10 atomic, so the input starts at x = 40 on a
+    // single line. Its line of text, 10px of Ahem, is centered in its box,
+    // so its baseline is the strut's and the line stays 10px tall, as in
+    // Chromium.
+    assert_eq!(
+        paragraph_with_input("width:30px;height:10px;font:10px Ahem"),
+        (40.0, 10.0)
+    );
 }
 
 #[test]

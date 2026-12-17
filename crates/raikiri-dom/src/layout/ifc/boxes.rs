@@ -2747,7 +2747,7 @@ pub(crate) fn measure_atomics(
         // line-under edge when there is none (CSS 2.1 10.8.1).
         let baseline = match root.line_paragraph.required_baseline(id) {
             Some(shodo::geometry::BaselineKind::Alphabetic) | None => {
-                atomic_baseline(tree, node, &output).and_then(|from_start| {
+                atomic_baseline(tree, node, &output, geometry.width).and_then(|from_start| {
                     baseline_from_line_over(
                         root.writing_mode,
                         crate::layout::dispatch::used_writing_mode(tree, node),
@@ -4644,7 +4644,7 @@ fn content_keyword_width(
     // sizes both the same way. So is the `auto` inline size of a block that
     // `justify-self` places at a position (CSS Box Alignment 3 §6.1).
     let fits_auto = keyword.expand() == ExpandedDimension::Auto
-        && (tree.nodes[node].is_html_button()
+        && (tree.nodes[node].fits_content_when_block_level()
             || (tree
                 .query_style(node, ReadRole::BlockContainer)
                 .is_compressible_replaced()
@@ -5080,11 +5080,53 @@ fn relative_inset(
     (dx, dy)
 }
 
-/// The baseline of an atomic inline from its border-box top, if it has one.
-/// An inline-block that is a scroll container has none: it sits on its
-/// bottom margin edge (CSS 2.1 10.8.1). `overflow: clip` does not make a
-/// scroll container (CSS Overflow 3 §3.1).
-fn atomic_baseline(tree: &LayoutSession<'_>, node: usize, output: &LayoutOutput) -> Option<f32> {
+/// The baseline of a single-line text control from its border-box
+/// block-start edge, for a border box of `size`. The control centers its
+/// line of text in its content box, and its baseline is that of the line,
+/// whatever its overflow. `basis` is the width the percentages of the box's
+/// edges resolve against.
+pub(crate) fn text_control_baseline(
+    tree: &LayoutSession<'_>,
+    node: usize,
+    size: Size<f32>,
+    basis: Option<f32>,
+) -> Option<f32> {
+    use raikiri_style::property::WritingMode as Item;
+    let (line, baseline) = tree.nodes[node].text_control_line()?;
+    let style = tree.physical_style(node);
+    let edges = style.padding().resolve_or_zero(basis) + style.border().resolve_or_zero(basis);
+    // The line's over edge, which `baseline` is measured from, faces the
+    // block-start edge in every mode but `vertical-lr`, where it faces the
+    // block-end edge.
+    let (start, end, size, from_over) = match crate::layout::dispatch::used_writing_mode(tree, node)
+    {
+        Item::HorizontalTb => (edges.top, edges.bottom, size.height, true),
+        Item::VerticalLr => (edges.left, edges.right, size.width, false),
+        Item::SidewaysLr => (edges.left, edges.right, size.width, true),
+        _ => (edges.right, edges.left, size.width, true),
+    };
+    let baseline = if from_over { baseline } else { line - baseline };
+    Some(start + (size - start - end - line) / 2.0 + baseline)
+}
+
+/// The baseline of an atomic inline from its border-box block-start edge, if
+/// it has one. An inline-block that is a scroll container has none: it sits
+/// on its bottom margin edge (CSS 2.1 10.8.1). `overflow: clip` does not make
+/// a scroll container (CSS Overflow 3 §3.1). `basis` is the width the
+/// percentages of the box's edges resolve against.
+fn atomic_baseline(
+    tree: &LayoutSession<'_>,
+    node: usize,
+    output: &LayoutOutput,
+    basis: f32,
+) -> Option<f32> {
+    // Layout containment hides the line: the box then sits on its bottom
+    // margin edge, like any box without a baseline (CSS Contain 2 §3.2).
+    if !crate::layout::dispatch::exports_no_baseline(tree, node)
+        && let Some(baseline) = text_control_baseline(tree, node, output.size, Some(basis))
+    {
+        return Some(baseline);
+    }
     let overflow = tree.physical_style(node).overflow();
     let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
     if scrolls(overflow.x) || scrolls(overflow.y) {

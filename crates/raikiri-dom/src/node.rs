@@ -217,6 +217,10 @@ pub struct ElementData {
     /// `ReplacedResolver` doc for why `Err` is terminal rather than silently
     /// substituting a size).
     pub(crate) image_intrinsic_size: Option<IntrinsicBox>,
+    /// For a single-line text control, the height of its line of text and the
+    /// distance from the top of that line to its baseline, populated with its
+    /// natural size by [`crate::text_control::resolve_text_control_sizes`].
+    pub(crate) text_control_line: Option<(f32, f32)>,
     /// Materialized bitmap for an HTML `<canvas>` element, populated through
     /// [`crate::Document::set_canvas_bitmap`] and read by paint. `None` means
     /// the canvas is implicitly transparent because it has not been drawn or
@@ -1068,6 +1072,7 @@ impl Node {
             attributes: Vec::new(),
             template_contents: None,
             image_intrinsic_size: None,
+            text_control_line: None,
             canvas_bitmap: None,
         })))
     }
@@ -1593,6 +1598,23 @@ impl Node {
         self.tag_name() == Some("button") && self.namespace_uri().is_none()
     }
 
+    /// Whether the node is a text entry control: a `<textarea>`, or an
+    /// `<input>` that takes typed text (see [`crate::text_control`]). It is
+    /// measured as a box of its natural size, whatever it holds, and like a
+    /// button its `auto` inline size is that size where it is block-level
+    /// too.
+    #[inline]
+    pub(crate) fn is_html_text_control(&self) -> bool {
+        crate::text_control::text_control(self).is_some()
+    }
+
+    /// Whether the `auto` inline size of this box is its fit-content size
+    /// where it is block-level too: a button or a text entry control.
+    #[inline]
+    pub(crate) fn fits_content_when_block_level(&self) -> bool {
+        self.is_html_button() || self.is_html_text_control()
+    }
+
     /// Whether this is an HTML `fieldset`.
     #[inline]
     pub(crate) fn is_html_fieldset(&self) -> bool {
@@ -1720,6 +1742,15 @@ impl Node {
     /// a width.
     pub(crate) fn size_gives_ratio(&self) -> bool {
         self.tag_name() == Some("img")
+    }
+
+    /// For a single-line text control, the height of its line of text and the
+    /// distance from the line's top to its baseline.
+    pub(crate) fn text_control_line(&self) -> Option<(f32, f32)> {
+        match &self.data {
+            NodeData::Element(element) => element.text_control_line,
+            _ => None,
+        }
     }
 
     /// Full intrinsic box, including an optional natural aspect ratio.

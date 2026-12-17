@@ -1091,7 +1091,7 @@ pub(super) fn layout(
             ExpandedDimension::Auto => {
                 !style.item_is_table
                     && !style.is_compressible_replaced()
-                    && !tree.nodes[usize::from(child)].is_html_button()
+                    && !tree.nodes[usize::from(child)].fits_content_when_block_level()
             }
             _ => false,
         };
