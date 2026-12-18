@@ -4756,6 +4756,7 @@ css/css-text-decor/text-emphasis-style-002.html
 css/css-text-decor/text-emphasis-style-007.html
 css/css-text-decor/text-emphasis-style-016.html
 css/css-text-decor/text-emphasis-style-021.html
+css/css-text-decor/text-emphasis-style-string-001.xht
 # --- scripts that clone nodes and edit character data (WPT pin 97ea26e2, EXACT, Linux, 2026-10-14) ---
 # Pass once cloneNode, importNode, the CharacterData edit methods, and splitText run; KEEP in two audit-vacuous-passes runs.
 css/css-flexbox/flex-item-contains-size-layout-001.html
