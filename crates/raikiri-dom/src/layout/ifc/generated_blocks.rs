@@ -1203,7 +1203,7 @@ fn contained_axes(cv: &ComputedValues) -> (bool, bool) {
 /// formatting context: any display other than a plain block or list item, a
 /// scroll container, a multi-column container, or layout or paint
 /// containment, or a size query container.
-fn establishes_formatting_context(cv: &ComputedValues) -> bool {
+pub(crate) fn establishes_formatting_context(cv: &ComputedValues) -> bool {
     let visible = |overflow| matches!(overflow, OverflowValue::Visible | OverflowValue::Clip);
     !matches!(cv.display, DisplayValue::Block | DisplayValue::ListItem)
         || !visible(cv.overflow.x)

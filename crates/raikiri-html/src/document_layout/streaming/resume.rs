@@ -29,6 +29,8 @@
 //! - the document has no running elements and no `target-counter()`,
 //!   `target-counters()` or `target-text()`, which look up the pages of
 //!   earlier content;
+//! - no page before the start was laid out again beside a float that ended
+//!   on an earlier page, which a run does a bounded number of times;
 //! - no absolutely positioned element arrived after the first delivery,
 //!   whose pages are checked against the delivered ones, unless it is
 //!   already left out for landing on a delivered page.
@@ -69,6 +71,16 @@ pub(super) fn resume_point(
     // can name.
     let slot = out.layout_slot_for_page(page);
     if slot > 0 && out.continuations[slot - 1].first_page == page {
+        return None;
+    }
+    // A run lays out a bounded number of pages again beside floats that
+    // ended before them, counted from its first page. A relayout from here
+    // would count from here, and lay out other pages again than the whole
+    // document's layout does.
+    if out.continuations[..slot]
+        .iter()
+        .any(|continuation| continuation.beside_floats)
+    {
         return None;
     }
     // A relayout lays its first page out at that page's own width. A layout

@@ -426,6 +426,12 @@ pub enum WarningKind {
     /// `RenderWarning::node_id` names the element and
     /// `RenderWarning::details` what was ignored.
     StreamingContentIgnored,
+    /// Pages whose content was placed beside a float that ended on an
+    /// earlier page were left as placed: the layout already laid out as many
+    /// copies of the document for such pages as it allows. Chromium lays
+    /// that content out again without the float, at the full width of its
+    /// page. `RenderWarning::details` says how many copies were laid out.
+    FloatRelayoutLimitReached,
 }
 
 /// Behavior when the consumer convergence loop exhausts `max_target_iterations`

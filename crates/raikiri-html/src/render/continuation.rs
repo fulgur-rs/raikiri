@@ -13,6 +13,7 @@
 //! takes the place of its width throughout.
 
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 use raikiri_dom::{
     CrossingBox, Document, PageLayoutControl, PageSlice, PageStart, PageStartToken,
@@ -20,7 +21,9 @@ use raikiri_dom::{
 };
 use raikiri_style::CascadeResult;
 use raikiri_style::property::PageValue;
-use raikiri_traits::{ImagePixelSource, LayoutError, NodeId, ReplacedResolver};
+use raikiri_traits::{
+    ImagePixelSource, LayoutError, NodeId, RenderWarning, ReplacedResolver, WarningKind,
+};
 
 use raikiri_dom::ResolvedPageGeometry;
 use raikiri_dom::generated_content::generated_origin;
@@ -37,6 +40,9 @@ pub struct Continuation {
     /// The element cascade of `document`, with the page context of
     /// `first_page`.
     pub cascade: CascadeResult,
+    /// Whether the pages were laid out again because their content was
+    /// placed beside a float that ended on an earlier page.
+    pub beside_floats: bool,
 }
 
 /// Record in the copies of the document the sizes of the images that the
@@ -74,6 +80,11 @@ pub struct ContinuationInputs<'a> {
     /// wholly before the pages being laid out (see
     /// [`raikiri_dom::Document::skip_layout`]).
     pub skipped: &'a [usize],
+    /// Where the run's warnings go, if anywhere: once the run laid out
+    /// [`MAX_FLOAT_RELAYOUTS`] copies for pages beside floats that ended on
+    /// an earlier page, it warns that later such pages are left as the
+    /// earlier layout placed them.
+    pub warnings: Option<&'a Mutex<Vec<RenderWarning>>>,
 }
 
 #[cfg(test)]
@@ -208,6 +219,10 @@ const WINDOW_PAGES: u32 = 8;
 /// The pages of the first layout tried, from the end of a window on, for
 /// one whose start can be named.
 const WINDOW_END_CANDIDATES: usize = 4;
+/// Copies one layout run lays out for pages whose content was placed beside
+/// a float that ended on an earlier page. Each lays out the rest of the
+/// document again.
+const MAX_FLOAT_RELAYOUTS: usize = 8;
 
 /// The pages of one layout, with its document and cascade.
 struct Segment<'d> {
@@ -320,6 +335,7 @@ fn continue_from(
     // For each continuation whose pages end at a window, how to lay it out
     // again to the end of the document.
     let mut redos: Vec<Option<Redo>> = continuations.iter().map(|_| None).collect();
+    let mut beside_floats = BesideFloats::default();
     loop {
         let segment = match continuations.last() {
             Some(continuation) => Segment {
@@ -330,14 +346,56 @@ fn continue_from(
         };
         let axis = PageAxis::of(segment.document, segment.cascade);
         let run_width = axis.inline_size(geometries[run_start]);
-        let other_widths = (run_start + 1..slices.len())
+        let other_widths: Vec<u32> = (run_start + 1..slices.len())
             .filter(|&page| {
                 (axis.inline_size(geometries[page]) - run_width).abs() > WIDTH_TOLERANCE
             })
-            .map(|page| page as u32);
+            .map(|page| page as u32)
+            .collect();
+        let float_pages = beside_floats.pages(axis, &segment, run_start);
+        let mut candidates: Vec<u32> = other_widths.iter().chain(&float_pages).copied().collect();
+        candidates.sort_unstable();
+        candidates.dedup();
         let next = segment
             .document
-            .first_page_start(segment.cascade, other_widths);
+            .first_page_start(segment.cascade, candidates);
+        if let Some((float_page, start)) = next
+            && float_pages.contains(&float_page)
+        {
+            // A float that ended before the page moved its content aside. A
+            // page of another width is laid out without the float too, when
+            // the float can be left out.
+            let page = float_page as usize;
+            let before =
+                segment
+                    .document
+                    .page_content_before(segment.cascade, float_page, start.token);
+            let resume = Resume {
+                page,
+                start,
+                content_before: &before,
+                segment: &segment,
+            };
+            match beside_floats.relayout(inputs, left_out, slices, geometries, &resume)? {
+                Some(relaid_out) => {
+                    slices.truncate(page);
+                    slices.extend(relaid_out.pages);
+                    geometries.truncate(page);
+                    geometries.extend(relaid_out.geometries);
+                    continuations.push(relaid_out.continuation);
+                    redos.push(None);
+                    beside_floats.relaid_out_from(page);
+                    run_start = page;
+                    continue;
+                }
+                None => {
+                    beside_floats.refused.insert(page);
+                }
+            }
+            if !other_widths.contains(&float_page) {
+                continue;
+            }
+        }
         let relaid_out = match next {
             Some((page, start)) => {
                 let page = page as usize;
@@ -401,9 +459,110 @@ fn continue_from(
         geometries.extend(relaid_out.geometries);
         continuations.push(relaid_out.continuation);
         redos.push(redo);
+        beside_floats.relaid_out_from(page);
         run_start = page;
     }
     Ok(continuations)
+}
+
+/// The pages of one layout run laid out again because their content was
+/// placed beside a float that ended on an earlier page.
+#[derive(Default)]
+struct BesideFloats {
+    /// The copies laid out for such pages.
+    laid_out: usize,
+    /// Pages that no copy could be laid out for.
+    refused: std::collections::HashSet<usize>,
+    /// Whether the run was told that it reached [`MAX_FLOAT_RELAYOUTS`].
+    limit_reported: bool,
+}
+
+impl BesideFloats {
+    /// The pages after `run_start` of `segment` whose content was placed
+    /// beside a float that ended on an earlier page, and that are still to
+    /// be tried. A root whose blocks stack on vertical axes has none.
+    fn pages(&self, axis: PageAxis, segment: &Segment<'_>, run_start: usize) -> Vec<u32> {
+        if matches!(axis, PageAxis::X) || self.limit_reported {
+            return Vec::new();
+        }
+        segment
+            .document
+            .pages_beside_ended_floats(segment.cascade)
+            .into_iter()
+            .filter(|&page| page as usize > run_start && !self.refused.contains(&(page as usize)))
+            .collect()
+    }
+
+    /// Relay out the pages from `resume`, whose content the segment placed
+    /// beside a float that ended on an earlier page, without that float.
+    ///
+    /// The copy leaves out the content wholly before the page start, which
+    /// holds the float, and lays out the rest of the document. `None` when
+    /// that content cannot be left out, when the run already laid out
+    /// [`MAX_FLOAT_RELAYOUTS`] such copies, which it reports once, or when
+    /// the copy does not reproduce the page start.
+    fn relayout(
+        &mut self,
+        inputs: &ContinuationInputs<'_>,
+        left_out: &LeftOut<'_>,
+        slices: &[PageSlice],
+        geometries: &[ResolvedPageGeometry],
+        resume: &Resume<'_, '_>,
+    ) -> Result<Option<RelaidOut>, LayoutError> {
+        let document = resume.segment.document;
+        let token = resume.start.token.node();
+        let before = left_out.before_ended_floats(document, token, resume.page..slices.len());
+        if before.is_empty() {
+            return Ok(None);
+        }
+        if self.laid_out == MAX_FLOAT_RELAYOUTS {
+            self.limit_reported = true;
+            if let Some(warnings) = inputs.warnings {
+                warnings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(limit_warning());
+            }
+            return Ok(None);
+        }
+        let crossing = document.crossing_boxes(resume.page as u32);
+        let start = RelayoutStart {
+            page: resume.page,
+            start: resume.start,
+            earlier: Some(&crossing),
+            content_before: Some(resume.content_before),
+            left_out: &before,
+        };
+        let copy = relayout_from(inputs, PageAxis::Y, slices, geometries, start)?;
+        Ok(copy.map(|(mut continuation, pages)| {
+            self.laid_out += 1;
+            continuation.beside_floats = true;
+            RelaidOut {
+                geometries: (inputs.page_geometries)(&pages),
+                continuation,
+                pages,
+                windowed: false,
+            }
+        }))
+    }
+
+    /// Note that a copy now lays out the pages from `page` on, so the pages
+    /// after it no copy could be laid out for may be tried again.
+    fn relaid_out_from(&mut self, page: usize) {
+        self.refused.retain(|&refused| refused <= page);
+    }
+}
+
+/// The warning that the run laid out [`MAX_FLOAT_RELAYOUTS`] copies for
+/// pages beside floats that ended on an earlier page.
+fn limit_warning() -> RenderWarning {
+    RenderWarning::new(
+        WarningKind::FloatRelayoutLimitReached,
+        format!(
+            "content beside floats that ended on an earlier page was laid out again \
+             on {MAX_FLOAT_RELAYOUTS} pages; later such pages keep the width beside the float"
+        ),
+    )
 }
 
 /// The windows, in pages of the first layout, that a relayout from page
@@ -715,22 +874,45 @@ impl<'d> LeftOut<'d> {
     /// crossing the start paints images over its box, which the copy begins
     /// lower.
     fn before(&self, layout: &Document, token: usize) -> Vec<usize> {
-        let crossing_images = || {
-            self.pristine.ancestors(token).any(|ancestor| {
-                self.cascade
-                    .computed
-                    .get(ancestor)
-                    .is_some_and(left_out::paints_images_over_its_box)
-            })
-        };
-        if !self.before_allowed || crossing_images() {
-            return Vec::new();
-        }
-        left_out::skipped_before(self.pristine, layout, self.cascade, token)
+        self.skipped_before(layout, token)
             .filter(|skipped| {
                 !left_out::holds_out_of_flow_boxes(self.pristine, self.cascade, skipped, true)
             })
             .unwrap_or_default()
+    }
+
+    /// The elements wholly before `token` that a copy resuming at `token`
+    /// can leave out, as [`LeftOut::before`] finds them, but with the floats
+    /// among them: none of their content may be on `pages` of `layout`,
+    /// where the copy is laid out.
+    fn before_ended_floats(
+        &self,
+        layout: &Document,
+        token: usize,
+        pages: Range<usize>,
+    ) -> Vec<usize> {
+        self.skipped_before(layout, token)
+            .filter(|skipped| {
+                !left_out::holds_out_of_flow_boxes(self.pristine, self.cascade, skipped, false)
+                    && !self.reaches(skipped, layout, pages, &[])
+            })
+            .unwrap_or_default()
+    }
+
+    /// The elements wholly before `token`, laid out in `layout`, when the
+    /// document lets a copy leave them out and no box crossing the start
+    /// paints images over its box, which the copy begins lower.
+    fn skipped_before(&self, layout: &Document, token: usize) -> Option<Vec<usize>> {
+        let crossing_images = self.pristine.ancestors(token).any(|ancestor| {
+            self.cascade
+                .computed
+                .get(ancestor)
+                .is_some_and(left_out::paints_images_over_its_box)
+        });
+        if !self.before_allowed || crossing_images {
+            return None;
+        }
+        left_out::skipped_before(self.pristine, layout, self.cascade, token)
     }
 
     /// Whether content of the subtrees of `roots`, or boxes generated for
@@ -1231,6 +1413,7 @@ impl<'a> Relayout<'a> {
                     first_page: self.resume.page as u32,
                     document: self.document,
                     cascade: self.cascade,
+                    beside_floats: false,
                 },
                 pages,
             )

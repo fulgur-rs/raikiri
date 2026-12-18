@@ -11,7 +11,7 @@ use raikiri_dom::{
     Document, PageContentInsets, PageMargins, PageSlice, ResolvedPageGeometry,
     layout_pages_with_options, resolve_page_geometry,
 };
-use raikiri_style::property::PageValue;
+use raikiri_style::property::{FloatValue, PageValue};
 use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
@@ -66,7 +66,8 @@ impl PageLayout<'_, '_> {
                 self.lay_out_resumed(dom, pristine, resume)
             }
             None => {
-                let pristine = self.page_areas_can_differ().then(|| dom.clone());
+                let pristine =
+                    (self.page_areas_can_differ() || self.has_floats()).then(|| dom.clone());
                 self.lay_out_fresh(dom, pristine)
             }
         }
@@ -80,6 +81,16 @@ impl PageLayout<'_, '_> {
                     .map(|geometry| (geometry.content_box.width, geometry.content_box.height)),
             )
         }) || (self.run.is_aborted)()
+    }
+
+    /// Whether an element of the document floats. Content placed beside a
+    /// float that ended on an earlier page is laid out again from a copy of
+    /// the document.
+    fn has_floats(&self) -> bool {
+        self.first_cascade
+            .computed
+            .iter()
+            .any(|computed| matches!(computed.float, FloatValue::Left | FloatValue::Right))
     }
 
     /// Whether two pages of the run can differ in their page box, margins or
@@ -220,6 +231,7 @@ impl PageLayout<'_, '_> {
                 max_pages: run.config.limits.max_document_pages,
                 abort_check: run.is_aborted,
                 skipped: &resume.skipped,
+                warnings: Some(&**self.run.warnings),
             },
             &document,
             self.first_cascade,
@@ -314,6 +326,7 @@ impl PageLayout<'_, '_> {
                     max_pages: run.config.limits.max_document_pages,
                     abort_check: run.is_aborted,
                     skipped: &[],
+                    warnings: Some(&**self.run.warnings),
                 },
                 &document,
                 self.first_cascade,

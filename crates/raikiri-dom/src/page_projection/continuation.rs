@@ -116,6 +116,14 @@ fn outside_normal_flow(document: &Document, cascade: &CascadeResult, node: usize
     })
 }
 
+/// Whether `float` sits beside `rect` on the same page: they share some of
+/// their height, and neither reaches across the other's side.
+fn beside(rect: super::records::PageFragmentRect, float: super::records::PageFragmentRect) -> bool {
+    let shares_height = rect.y < float.y + float.height && float.y < rect.y + rect.height;
+    let apart = float.x + float.width <= rect.x || rect.x + rect.width <= float.x;
+    shares_height && apart && float.width > 0.0 && float.height > 0.0
+}
+
 /// The first DOM text of paragraph line `line` of the inline formatting
 /// root `root`, as a text node and a byte offset in it.
 pub(crate) fn line_start(document: &Document, root: usize, line: usize) -> Option<(usize, u32)> {
@@ -447,6 +455,105 @@ impl Document {
             .into_values()
             .filter(|crossing| crossing.earlier_fragments > 0)
             .collect()
+    }
+
+    /// The projected pages whose content was placed beside a float that
+    /// ends on an earlier page, in page order.
+    ///
+    /// A block-level box that establishes a formatting context keeps its
+    /// border box clear of the floats beside it, so the paginated flow gives
+    /// it one width for its whole height. A page that the box goes on to
+    /// after the float's last page has no float there: Chromium lays the
+    /// rest of the box out again at the width of that page. Each such box
+    /// adds the first of its pages after the last page of a float it was
+    /// placed beside. `cascade` is the one the document was laid out with.
+    pub fn pages_beside_ended_floats(&self, cascade: &CascadeResult) -> Vec<u32> {
+        use std::collections::{BTreeSet, HashMap};
+        let mut floats: HashMap<u32, Vec<(usize, super::records::PageFragmentRect)>> =
+            HashMap::new();
+        let mut last_float_page: HashMap<usize, u32> = HashMap::new();
+        let mut boxes: HashMap<usize, Vec<(u32, super::records::PageFragmentRect)>> =
+            HashMap::new();
+        for page in &self.page_projection.pages {
+            for item in page
+                .items
+                .iter()
+                .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
+                .filter(|item| item.kind == PageFragmentKind::Box)
+            {
+                let node = item.node_id.0 as usize;
+                if is_floating_box_for_pagination(self, cascade, node) {
+                    floats
+                        .entry(page.page_index)
+                        .or_default()
+                        .push((node, item.rect));
+                    let last = last_float_page.entry(node).or_insert(page.page_index);
+                    *last = (*last).max(page.page_index);
+                } else if item.fragment_count > 1 && self.keeps_clear_of_floats(cascade, node) {
+                    boxes
+                        .entry(node)
+                        .or_default()
+                        .push((page.page_index, item.rect));
+                }
+            }
+        }
+        let mut pages = BTreeSet::new();
+        for (&node, fragments) in &boxes {
+            let beside_ended = fragments.iter().filter_map(|&(page, rect)| {
+                floats
+                    .get(&page)?
+                    .iter()
+                    .filter(|&&(float, float_rect)| {
+                        beside(rect, float_rect)
+                            && self.formatting_root(cascade, float)
+                                == self.formatting_root(cascade, node)
+                    })
+                    .map(|(float, _)| last_float_page[float])
+                    .max()
+            });
+            for last in beside_ended {
+                if let Some(&(page, _)) = fragments.iter().find(|&&(page, _)| page > last) {
+                    pages.insert(page);
+                }
+            }
+        }
+        pages.into_iter().collect()
+    }
+
+    /// The nearest ancestor of `node` that holds the floats around it: the
+    /// root, or a box that establishes a formatting context for its content,
+    /// such as a float, a flex or grid item, or a scroll container.
+    fn formatting_root(&self, cascade: &CascadeResult, node: usize) -> usize {
+        let establishes = |id: usize| {
+            let parent_lays_out_items = self.nodes[id].parent.is_some_and(|parent| {
+                cascade
+                    .computed
+                    .get(parent)
+                    .is_some_and(|computed| computed.display.is_flex_or_grid_container())
+            });
+            cascade.computed.get(id).is_some_and(|computed| {
+                computed.float != raikiri_style::property::FloatValue::None
+                    || crate::layout::ifc::generated_blocks::establishes_formatting_context(
+                        computed,
+                    )
+            }) || parent_lays_out_items
+        };
+        self.ancestors(node)
+            .find(|&id| id == self.root || establishes(id))
+            .unwrap_or(self.root)
+    }
+
+    /// Whether `node` is a block-level box in the normal flow that keeps its
+    /// border box clear of the floats beside it.
+    fn keeps_clear_of_floats(&self, cascade: &CascadeResult, node: usize) -> bool {
+        node != self.root
+            && self.nodes[node].kind() == NodeKind::Element
+            && !self.nodes[node].in_ifc_subtree()
+            && cascade
+                .computed
+                .get(node)
+                .is_some_and(crate::layout::ifc::generated_blocks::establishes_formatting_context)
+            && !outside_normal_flow(self, cascade, node)
     }
 
     /// The display counters see for element `id` whose computed display is

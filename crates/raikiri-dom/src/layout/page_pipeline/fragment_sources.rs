@@ -478,6 +478,9 @@ fn fragment_item(
 /// begins lower than in the earlier layout. It keeps the top the earlier
 /// layout gave it; its end, after the start, is the same in both. A box
 /// with no border or padding above the start begins at the start itself.
+/// The text of a paragraph keeps the top the relayout gave it: its lines
+/// are placed from that top, and the relayout can break the lines before
+/// the start differently, at another width.
 pub(super) fn restore_crossing_tops(
     document: &Document,
     sources: &mut [PageFragmentSource],
@@ -489,6 +492,7 @@ pub(super) fn restore_crossing_tops(
         for source in sources {
             if let Some(crossing) = earlier.get(&source.node_id)
                 && !source.is_repeat
+                && source.line_metrics.is_none()
                 && source.abs_y <= page_start + 0.01
             {
                 let bottom = source.abs_y + source.height;
