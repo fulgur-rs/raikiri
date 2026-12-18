@@ -158,7 +158,7 @@ impl<'a> Iterator for DecorationContextIter<'a> {
     }
 }
 
-fn element_decoration(
+pub(crate) fn element_decoration(
     origin: NodeId,
     cv: &ComputedValues,
     origin_shift_y: f32,
@@ -812,36 +812,7 @@ pub fn positioned_line_decorations(
                 let Some(&(left, right)) = extents.get(&spec.origin) else {
                     continue;
                 };
-                let Some((spans, count)) = decoration_spans(left, right, spec) else {
-                    continue;
-                };
-                let without_insets = DecorationSpec {
-                    inset_start: 0.0,
-                    inset_end: 0.0,
-                    ..*spec
-                };
-                for &(start, end) in spans.iter().take(count) {
-                    let x0 = if geometry.x0 == left {
-                        start
-                    } else {
-                        geometry.x0.max(start)
-                    };
-                    let x1 = if geometry.x1 == right {
-                        end
-                    } else {
-                        geometry.x1.min(end)
-                    };
-                    lines.extend(resolve_decoration_lines(
-                        &[&without_insets],
-                        DecorationGeometry {
-                            x0,
-                            x1,
-                            pattern_origin_x: Some(start),
-                            pattern_end_x: Some(end),
-                            ..geometry
-                        },
-                    ));
-                }
+                append_segment(&mut lines, spec, left, right, geometry);
             }
             lines.sort_by_key(|line| match line.kind {
                 DecorationKind::Underline => 0,
@@ -851,6 +822,46 @@ pub fn positioned_line_decorations(
             lines
         })
         .collect()
+}
+
+// Apply insets to the whole line before clipping to a single run.
+pub(crate) fn append_segment(
+    lines: &mut Vec<DecorationLine>,
+    spec: &DecorationSpec,
+    left: f64,
+    right: f64,
+    geometry: DecorationGeometry,
+) {
+    let Some((spans, count)) = decoration_spans(left, right, spec) else {
+        return;
+    };
+    let without_insets = DecorationSpec {
+        inset_start: 0.0,
+        inset_end: 0.0,
+        ..*spec
+    };
+    for &(start, end) in spans.iter().take(count) {
+        let x0 = if geometry.x0 == left {
+            start
+        } else {
+            geometry.x0.max(start)
+        };
+        let x1 = if geometry.x1 == right {
+            end
+        } else {
+            geometry.x1.min(end)
+        };
+        lines.extend(resolve_decoration_lines(
+            &[&without_insets],
+            DecorationGeometry {
+                x0,
+                x1,
+                pattern_origin_x: Some(start),
+                pattern_end_x: Some(end),
+                ..geometry
+            },
+        ));
+    }
 }
 
 #[cfg(test)]
