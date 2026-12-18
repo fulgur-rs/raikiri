@@ -13,7 +13,7 @@ use raikiri_dom::{
 };
 use raikiri_style::property::{FloatValue, PageValue};
 use raikiri_style::{CascadeResult, PageCascadeResult};
-use raikiri_traits::{LayoutError, PageBox, RenderError, RenderWarning, WarningKind};
+use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
 /// The pages of a run, laid out.
@@ -200,22 +200,6 @@ impl PageLayout<'_, '_> {
         )
     }
 
-    /// Warn that pages beside floats that ended on an earlier page were
-    /// left as placed.
-    fn report_float_relayout_limit(&self) {
-        crate::resources::push_resource_warning(
-            self.run.warnings,
-            RenderWarning::new(
-                WarningKind::FloatRelayoutLimitReached,
-                format!(
-                    "content beside floats that ended on an earlier page was laid out again \
-                     on {} pages; later such pages keep the width beside the float",
-                    continuation::MAX_FLOAT_RELAYOUTS
-                ),
-            ),
-        );
-    }
-
     /// Lay out the pages after the page `resume` names.
     fn lay_out_resumed(
         &self,
@@ -247,7 +231,7 @@ impl PageLayout<'_, '_> {
                 max_pages: run.config.limits.max_document_pages,
                 abort_check: run.is_aborted,
                 skipped: &resume.skipped,
-                float_relayout_limit: &|| self.report_float_relayout_limit(),
+                warnings: Some(&**self.run.warnings),
             },
             &document,
             self.first_cascade,
@@ -342,7 +326,7 @@ impl PageLayout<'_, '_> {
                     max_pages: run.config.limits.max_document_pages,
                     abort_check: run.is_aborted,
                     skipped: &[],
-                    float_relayout_limit: &|| self.report_float_relayout_limit(),
+                    warnings: Some(&**self.run.warnings),
                 },
                 &document,
                 self.first_cascade,

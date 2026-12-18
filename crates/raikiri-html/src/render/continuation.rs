@@ -13,6 +13,7 @@
 //! takes the place of its width throughout.
 
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 use raikiri_dom::{
     CrossingBox, Document, PageLayoutControl, PageSlice, PageStart, PageStartToken,
@@ -20,7 +21,9 @@ use raikiri_dom::{
 };
 use raikiri_style::CascadeResult;
 use raikiri_style::property::PageValue;
-use raikiri_traits::{ImagePixelSource, LayoutError, NodeId, ReplacedResolver};
+use raikiri_traits::{
+    ImagePixelSource, LayoutError, NodeId, RenderWarning, ReplacedResolver, WarningKind,
+};
 
 use raikiri_dom::ResolvedPageGeometry;
 use raikiri_dom::generated_content::generated_origin;
@@ -77,10 +80,11 @@ pub struct ContinuationInputs<'a> {
     /// wholly before the pages being laid out (see
     /// [`raikiri_dom::Document::skip_layout`]).
     pub skipped: &'a [usize],
-    /// Called once when pages beside floats that ended on an earlier page
-    /// are left as the earlier layout placed them, because the run already
-    /// laid out [`MAX_FLOAT_RELAYOUTS`] copies for such pages.
-    pub float_relayout_limit: &'a dyn Fn(),
+    /// Where the run's warnings go, if anywhere: once the run laid out
+    /// [`MAX_FLOAT_RELAYOUTS`] copies for pages beside floats that ended on
+    /// an earlier page, it warns that later such pages are left as the
+    /// earlier layout placed them.
+    pub warnings: Option<&'a Mutex<Vec<RenderWarning>>>,
 }
 
 #[cfg(test)]
@@ -218,7 +222,7 @@ const WINDOW_END_CANDIDATES: usize = 4;
 /// Copies one layout run lays out for pages whose content was placed beside
 /// a float that ended on an earlier page. Each lays out the rest of the
 /// document again.
-pub(crate) const MAX_FLOAT_RELAYOUTS: usize = 8;
+const MAX_FLOAT_RELAYOUTS: usize = 8;
 
 /// The pages of one layout, with its document and cascade.
 struct Segment<'d> {
@@ -386,10 +390,10 @@ fn continue_from(
                 }
                 None => {
                     beside_floats.refused.insert(page);
-                    if !other_widths.contains(&float_page) {
-                        continue;
-                    }
                 }
+            }
+            if !other_widths.contains(&float_page) {
+                continue;
             }
         }
         let relaid_out = match next {
@@ -513,23 +517,23 @@ impl BesideFloats {
         }
         if self.laid_out == MAX_FLOAT_RELAYOUTS {
             self.limit_reported = true;
-            (inputs.float_relayout_limit)();
+            if let Some(warnings) = inputs.warnings {
+                warnings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(limit_warning());
+            }
             return Ok(None);
         }
         let crossing = document.crossing_boxes(resume.page as u32);
-        let copy = relayout_from(
-            inputs,
-            PageAxis::Y,
-            slices,
-            geometries,
-            RelayoutStart {
-                page: resume.page,
-                start: resume.start,
-                earlier: Some(&crossing),
-                content_before: Some(resume.content_before),
-                left_out: &before,
-            },
-        )?;
+        let start = RelayoutStart {
+            page: resume.page,
+            start: resume.start,
+            earlier: Some(&crossing),
+            content_before: Some(resume.content_before),
+            left_out: &before,
+        };
+        let copy = relayout_from(inputs, PageAxis::Y, slices, geometries, start)?;
         Ok(copy.map(|(mut continuation, pages)| {
             self.laid_out += 1;
             continuation.beside_floats = true;
@@ -547,6 +551,18 @@ impl BesideFloats {
     fn relaid_out_from(&mut self, page: usize) {
         self.refused.retain(|&refused| refused <= page);
     }
+}
+
+/// The warning that the run laid out [`MAX_FLOAT_RELAYOUTS`] copies for
+/// pages beside floats that ended on an earlier page.
+fn limit_warning() -> RenderWarning {
+    RenderWarning::new(
+        WarningKind::FloatRelayoutLimitReached,
+        format!(
+            "content beside floats that ended on an earlier page was laid out again \
+             on {MAX_FLOAT_RELAYOUTS} pages; later such pages keep the width beside the float"
+        ),
+    )
 }
 
 /// The windows, in pages of the first layout, that a relayout from page

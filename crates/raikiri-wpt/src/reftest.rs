@@ -3640,7 +3640,7 @@ fn continue_at_page_widths(
             max_pages: None,
             abort_check: &|| false,
             skipped: &[],
-            float_relayout_limit: &|| {},
+            warnings: None,
         },
         document,
         cascade,
