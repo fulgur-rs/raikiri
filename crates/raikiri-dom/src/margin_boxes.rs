@@ -15,6 +15,9 @@ use crate::paint_rules::OverflowClipGeometry;
 use crate::running::{
     MAX_GENERATED_TEXT_BYTES, element_string_text, push_capped, string_set_text, string_set_value,
 };
+use crate::text_decoration::{
+    DecorationGeometry, DecorationSpec, append_segment, element_decoration,
+};
 use crate::{
     Document, PositionedGlyphRun, RunSource, StandaloneAlign, StandaloneImage, StandaloneStyle,
     StandaloneText, TextShadow,
@@ -152,6 +155,7 @@ fn margin_box_background_layers(style: &ComputedValues) -> Vec<MarginBoxBackgrou
 #[derive(Clone)]
 pub struct MarginBoxText {
     shaped: Arc<StandaloneText>,
+    decoration: Option<DecorationSpec>,
     origin: (f32, f32),
 }
 
@@ -376,8 +380,8 @@ impl MarginBox {
     /// [`Self::overflow_clip`] when it is `Some`; otherwise the text may
     /// extend beyond [`Self::rect`].
     ///
-    /// Vertical writing modes are not represented by glyph runs and return
-    /// no runs; [`Self::text`] still carries their shaped lines.
+    /// Horizontal runs carry the box's text decorations. Vertical runs
+    /// carry glyphs but no decoration segments.
     pub fn text_runs(&self) -> Vec<PositionedGlyphRun<'_>> {
         self.runs(None)
     }
@@ -418,22 +422,60 @@ impl MarginBox {
         let Some(text) = &self.text else {
             return out;
         };
-        let index = slot_index(self.slot);
-        // Margin boxes are not DOM nodes: the line identity uses a key from
-        // the top of the id space, one per slot.
-        let root = NodeId::new(u64::MAX - index as u64);
         standalone_runs(
             &text.shaped,
             text.origin,
             self.color,
             &self.text_shadows,
-            root,
+            margin_text_root(self.slot),
             RunSource::MarginBox(self.slot),
             &mut out,
             starts,
         );
+        if let Some(spec) = &text.decoration {
+            decorate_margin_runs(&mut out, spec);
+        }
         out
     }
+}
+
+fn decorate_margin_runs(runs: &mut [PositionedGlyphRun<'_>], spec: &DecorationSpec) {
+    for line in runs.chunk_by_mut(|a, b| a.line == b.line) {
+        if line[0].vertical {
+            continue;
+        }
+        let (left, right) =
+            line.iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), run| {
+                    (
+                        left.min(run.origin.0),
+                        right.max(run.origin.0 + run.advance),
+                    )
+                });
+        for run in line {
+            let baseline = f64::from(run.origin.1);
+            append_segment(
+                &mut run.decorations,
+                spec,
+                left.into(),
+                right.into(),
+                DecorationGeometry {
+                    x0: run.origin.0.into(),
+                    x1: (run.origin.0 + run.advance).into(),
+                    abs_y: baseline,
+                    baseline: Some(baseline),
+                    line_top: 0.0,
+                    pattern_origin_x: None,
+                    pattern_end_x: None,
+                },
+            );
+        }
+    }
+}
+
+// Margin boxes have no DOM node. Each slot uses a synthetic line and decoration origin.
+fn margin_text_root(slot: PageMarginBoxSlot) -> NodeId {
+    NodeId::new(u64::MAX - slot_index(slot) as u64)
 }
 
 /// The sixteen slots in the order their content is resolved. It is also the
@@ -510,6 +552,7 @@ struct MarginBoxSpec {
     height_keyword: Option<SizeKeyword>,
     text_color: CssColor,
     text_shadows: Vec<TextShadow>,
+    decoration: Option<DecorationSpec>,
     overflow: OverflowXY,
     overflow_clip_margin: ComputedOverflowClipMargin,
     z_index: i32,
@@ -1518,6 +1561,7 @@ fn margin_box_spec(
         height_keyword,
         text_color,
         text_shadows: margin_box_text_shadows(&style),
+        decoration: element_decoration(margin_text_root(rule.slot), &style, 0.0),
         overflow: style.overflow,
         overflow_clip_margin: style.overflow_clip_margin,
         z_index: match style.z_index {
@@ -1675,7 +1719,11 @@ fn place_margin_text(
     } else {
         (x, y + offset(height - shaped.height()))
     };
-    Some(MarginBoxText { shaped, origin })
+    Some(MarginBoxText {
+        shaped,
+        origin,
+        decoration: spec.decoration,
+    })
 }
 
 fn margin_box_rule(

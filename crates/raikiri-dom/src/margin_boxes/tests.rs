@@ -183,6 +183,7 @@ fn fixed_margin_spec() -> MarginBoxSpec {
         height_keyword: None,
         text_color: CssColor::BLACK,
         text_shadows: Vec::new(),
+        decoration: None,
         overflow: OverflowXY::both(OverflowValue::Visible),
         overflow_clip_margin: raikiri_style::resolve::ComputedOverflowClipMargin::INITIAL,
         z_index: 0,
@@ -632,6 +633,85 @@ fn margin_box_line_height_is_the_height_a_vertical_align_places() {
 }
 
 #[test]
+fn margin_box_decorations_follow_text_and_page_counters() {
+    let (doc, cascade) = page_cascade_fixture(
+        "@page { margin: 50px;
+           @top-center { content: 'Report'; color: blue; text-decoration: underline }
+           @bottom-center { content: counter(page); text-decoration: line-through solid red }
+           @top-right { content: 'plain'; text-decoration: none } }",
+    );
+    for page in 0..2 {
+        let boxes = page_margin_boxes(
+            &doc,
+            &cascade,
+            &cascade.page,
+            small_page(),
+            MarginBoxPageContext::new(page, 2, false),
+        );
+        let runs = |slot| boxes.iter().find(|b| b.slot == slot).unwrap().text_runs();
+        let heading = runs(PageMarginBoxSlot::TopCenter);
+        let run = &heading[0];
+        let line = &run.decorations[0];
+        assert_eq!(line.kind, crate::DecorationKind::Underline);
+        assert_eq!(line.color.b, 255);
+        assert_eq!(line.origin, run.line.root);
+        assert_eq!(line.x_start, run.origin.0);
+        assert_eq!(line.x_end, run.origin.0 + run.advance);
+        assert!(line.y > run.origin.1);
+        let footer = runs(PageMarginBoxSlot::BottomCenter);
+        let number = &footer[0];
+        assert_eq!(number.text, (page + 1).to_string());
+        let strike = &number.decorations[0];
+        assert_eq!(strike.kind, crate::DecorationKind::LineThrough);
+        assert_eq!(strike.color.r, 255);
+        assert!(strike.y < number.origin.1);
+        assert!(runs(PageMarginBoxSlot::TopRight)[0].decorations.is_empty());
+    }
+}
+
+#[test]
+fn margin_box_decorations_share_a_pattern_across_bidi_runs() {
+    let (doc, cascade) = page_cascade_fixture(
+        "@page { margin: 40px; @top-center { content: 'abc אבג xyz';
+            text-decoration: underline dashed; text-decoration-inset: 2px } }",
+    );
+    let boxes = layout_page(&doc, &cascade, small_page());
+    let runs = boxes[0].text_runs();
+    assert!(runs.len() > 1);
+    let left = runs
+        .iter()
+        .map(|run| run.origin.0)
+        .fold(f32::INFINITY, f32::min);
+    let right = runs
+        .iter()
+        .map(|run| run.origin.0 + run.advance)
+        .fold(f32::NEG_INFINITY, f32::max);
+    for run in &runs {
+        let line = &run.decorations[0];
+        assert_eq!(line.pattern_origin_x, left + 2.0);
+        assert_eq!(line.pattern_end_x, right - 2.0);
+        assert_eq!(line.x_start, run.origin.0.max(left + 2.0));
+        assert_eq!(line.x_end, (run.origin.0 + run.advance).min(right - 2.0));
+    }
+}
+
+#[test]
+fn margin_box_decorations_restart_on_each_wrapped_line() {
+    let (doc, cascade) = page_cascade_fixture(
+        "@page { margin: 90px; @top-center { width: 50px; font: 10px Ahem;
+            content: 'word word word'; text-decoration: underline dashed } }",
+    );
+    let boxes = layout_page(&doc, &cascade, small_page());
+    let runs = boxes[0].text_runs();
+    assert!(runs.last().unwrap().line.index > 0);
+    for run in &runs {
+        let line = &run.decorations[0];
+        assert_eq!(line.style, crate::DecorationStyle::Dashed);
+        assert!(line.y > run.origin.1 && line.y < run.origin.1 + run.font_size);
+    }
+}
+
+#[test]
 fn margin_box_text_runs_carry_the_text_shadow() {
     let (doc, cascade) = page_cascade_fixture(
         "html { text-shadow: 1px 1px blue } \
@@ -717,13 +797,14 @@ fn vertical_margin_box_text_has_vertical_runs() {
     let (doc, cascade) = page_cascade_fixture(
         "@page { margin: 40px; \
            @top-left { content: 'abc'; font-family: Ahem; font-size: 10px; \
-                       writing-mode: vertical-rl } }",
+                       writing-mode: vertical-rl; text-decoration: underline } }",
     );
     let boxes = layout_page(&doc, &cascade, small_page());
     assert_eq!(boxes.len(), 1);
     let runs = boxes[0].text_runs();
     assert_eq!(runs.len(), 1);
     assert!(runs[0].vertical);
+    assert!(runs[0].decorations.is_empty());
     assert_eq!(runs[0].glyphs.len(), 3);
 }
 

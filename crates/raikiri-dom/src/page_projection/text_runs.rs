@@ -352,7 +352,8 @@ pub struct PositionedGlyphRun<'a> {
     /// Text color (used value).
     pub color: CssColor,
     /// Used decoration segments, including lines propagated from ancestors.
-    /// Generated text, ellipses and vertical runs have no decoration segments
+    /// Margin boxes carry their own lines. Generated body text, ellipses
+    /// and vertical runs have no decoration segments
     /// in this version; the built-in painter draws no decoration lines on
     /// vertical text either.
     pub decorations: Vec<crate::DecorationLine>,
