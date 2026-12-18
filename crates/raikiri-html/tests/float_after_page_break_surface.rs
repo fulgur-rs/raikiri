@@ -2,10 +2,10 @@
 //! positions are the ones Chromium prints for the same documents.
 
 use raikiri_html::{
-    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
+    DocumentLayout, FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
     parse_html_with_resources,
 };
-use raikiri_traits::{LayoutConfig, PageDefaults};
+use raikiri_traits::{LayoutConfig, PageDefaults, WarningKind};
 
 /// Ahem's ascent is 0.8em, which puts the top of a 20px glyph 16px above the
 /// baseline.
@@ -34,8 +34,8 @@ fn ahem() -> RenderResources<'static> {
     RenderResources::new().fonts(fonts)
 }
 
-/// The page, left edge and top of every line of text but the lead-in `a`.
-fn lines(body: &str) -> Vec<(u32, f32, f32)> {
+/// The layout of `body` on 100px square pages, in 20px Ahem.
+fn lay_out(body: &str) -> DocumentLayout {
     let resources = ahem();
     let html = format!(
         "<!doctype html><style>@page{{size:100px 100px;margin:0}}\
@@ -51,6 +51,12 @@ fn lines(body: &str) -> Vec<(u32, f32, f32)> {
     .unwrap() else {
         panic!("layout must complete")
     };
+    result
+}
+
+/// The page, left edge and top of every line of text but the lead-in `a`.
+fn lines(body: &str) -> Vec<(u32, f32, f32)> {
+    let result = lay_out(body);
     let mut lines = Vec::new();
     for index in 0..4 {
         let Some(page) = result.page(index) else {
@@ -214,24 +220,78 @@ fn a_page_start_float_that_clears_still_clears_the_earlier_float() {
 
 #[test]
 fn a_formatting_context_box_sits_beside_the_page_start_float() {
-    // Its lines are as narrow as the room beside the float. Chromium lays the
-    // part of the box on the next page out at full width again.
-    let on_page_one = |body: &str| -> Vec<(u32, f32, f32)> {
-        lines(body)
-            .into_iter()
-            .filter(|&(page, _, _)| page <= 1)
-            .collect()
-    };
-    let beside = [(1, 40.0, 5.0), (1, 40.0, 35.0)];
+    // Its lines are as narrow as the room beside the float. The float ends
+    // on that page, so the part of the box on the next page is laid out at
+    // full width again, as in Chromium: the last two words share a line.
+    let beside = [(1, 40.0, 5.0), (1, 40.0, 35.0), (2, 0.0, 5.0)];
     let boxed = format!("<div style='overflow:hidden'>{TEXT}</div>");
     let body = format!("{BREAK}{}{boxed}", float("left", 40, 50));
-    assert_eq!(on_page_one(&body), beside);
+    assert_eq!(lines(&body), beside);
     let body = format!(
         "{}{SHORT_BREAK}{}{boxed}",
         float("left", 40, 60),
         float("left", 40, 50)
     );
-    assert_eq!(on_page_one(&body), beside);
+    assert_eq!(lines(&body), beside);
+    // The text of a box nested in it is laid out again with it.
+    let nested = format!("<div style='overflow:hidden'><div>{TEXT}</div></div>");
+    let body = format!("{BREAK}{}{nested}", float("left", 40, 50));
+    assert_eq!(lines(&body), beside);
+    // Beside a right float the box starts at the left edge on both pages.
+    let body = format!("{BREAK}{}{boxed}", float("right", 40, 50));
+    assert_eq!(lines(&body), [(1, 0.0, 5.0), (1, 0.0, 35.0), (2, 0.0, 5.0)]);
+    // A second float on the page the first box goes on to narrows the next
+    // box there, which goes on at full width on the page after.
+    let body = format!("{BREAK}{0}{boxed}{0}{boxed}", float("left", 40, 50));
+    assert_eq!(
+        lines(&body),
+        [
+            (1, 40.0, 5.0),
+            (1, 40.0, 35.0),
+            (2, 0.0, 5.0),
+            (2, 40.0, 35.0),
+            (2, 40.0, 65.0),
+            (3, 0.0, 5.0),
+        ]
+    );
+}
+
+#[test]
+fn boxes_beside_ended_floats_are_laid_out_again_on_eight_pages_at_most() {
+    // Each box goes on to the next page, where its last line comes before
+    // the next float and box. The first eight of those lines are laid out
+    // again at full width; the ninth keeps the width beside its float, and
+    // the layout says so once.
+    let boxed = format!("<div style='overflow:hidden'>{TEXT}</div>");
+    let pair = format!("{}{boxed}", float("left", 40, 50));
+    let result = lay_out(&format!("{BREAK}{}", pair.repeat(10)));
+    let first_lines: Vec<f32> = (2..result.page_count())
+        .filter_map(|index| {
+            let page = result.page(index)?;
+            let first = page.text_runs().first()?.origin.0;
+            Some(first)
+        })
+        .collect();
+    assert_eq!(
+        first_lines[..9],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 40.0]
+    );
+    let limits = result
+        .warnings()
+        .iter()
+        .filter(|warning| matches!(warning.kind, WarningKind::FloatRelayoutLimitReached))
+        .count();
+    assert_eq!(limits, 1);
+    // Content left as placed for another reason is no warning: a body that
+    // paints its own background cannot leave the float out of a copy.
+    let result = lay_out(&format!(
+        "<style>html{{background:white}}body{{background:silver}}</style>{BREAK}{pair}"
+    ));
+    let first = result
+        .page(2)
+        .and_then(|page| Some(page.text_runs().first()?.origin.0));
+    assert_eq!(first, Some(40.0));
+    assert!(result.warnings().is_empty());
 }
 
 #[test]
