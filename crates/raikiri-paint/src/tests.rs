@@ -2651,6 +2651,39 @@ fn paint_single_page_border_radius_unifies_matching_border_and_background() {
 }
 
 #[test]
+fn trace_records_the_inner_filter_layer_of_a_masked_element() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    let o = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            "display:block;height:50px;filter:invert(1);\
+             mask-image:linear-gradient(black, transparent)",
+        ),
+    );
+    let rules = build_rule_tree(&doc);
+    let cr = cascade(&doc, &rules).expect("cascade Ok");
+    layout_single_page(&mut doc, &cr, PageBox::A4).expect("layout Ok");
+
+    let trace = crate::trace_paint_order(&doc, &cr, PageBox::A4, 0.0, None).expect("trace");
+    let opened: Vec<f32> = trace
+        .iter()
+        .filter_map(|e| match e {
+            PaintTraceEvent::PushOpacity(id, alpha) if *id == o => Some(*alpha),
+            _ => None,
+        })
+        .collect();
+    let closed = trace
+        .iter()
+        .filter(|e| matches!(e, PaintTraceEvent::PopOpacity))
+        .count();
+    assert_eq!(opened, [1.0, 1.0]);
+    assert_eq!(closed, 2);
+}
+
+#[test]
 fn trace_records_box_clip_opacity_and_text_in_walk_order() {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
