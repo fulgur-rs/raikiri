@@ -38,6 +38,10 @@ jobs:
     name: detect dependency changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # dorny/paths-filter lists the PR's changed files through the GitHub API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       dependencies: ${{ github.event_name != 'pull_request' || steps.filter.outputs.dependencies == 'true' }}
     steps:
