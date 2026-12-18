@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import patch_coverage
@@ -59,6 +60,8 @@ from patch_coverage import (
     code_only,
     compute_exempt_lines,
     cov_ignore_reason,
+    excluded_workspace_dirs,
+    is_in_excluded_workspace,
     is_structurally_unreported,
     parse_moved_added_lines,
     structurally_unreported_paths,
@@ -255,6 +258,47 @@ class StructurallyUnreportedPathsTests(unittest.TestCase):
 
     def test_empty_metadata_yields_empty_set(self) -> None:
         self.assertEqual(structurally_unreported_paths({"packages": []}, REPO_ROOT), set())
+
+
+class ExcludedWorkspaceTests(unittest.TestCase):
+    def _dirs(self, manifest: str | None) -> list[str]:
+        with tempfile.TemporaryDirectory() as root:
+            if manifest is not None:
+                Path(root, "Cargo.toml").write_text(manifest)
+            return excluded_workspace_dirs(root)
+
+    def test_reads_workspace_exclude(self) -> None:
+        self.assertEqual(
+            self._dirs('[workspace]\nmembers = ["crates/*"]\nexclude = ["tools/x", "fuzz/"]\n'),
+            ["tools/x", "fuzz"],
+        )
+
+    def test_missing_or_invalid_manifest_yields_nothing(self) -> None:
+        self.assertEqual(self._dirs(None), [])
+        self.assertEqual(self._dirs("[workspace\n"), [])
+        self.assertEqual(self._dirs('[package]\nname = "a"\n'), [])
+
+    def test_without_tomllib_yields_nothing(self) -> None:
+        manifest = '[workspace]\nexclude = ["fuzz"]\n'
+        saved = sys.modules.get("tomllib")
+        sys.modules["tomllib"] = None  # type: ignore[assignment]
+        try:
+            self.assertEqual(self._dirs(manifest), [])
+        finally:
+            if saved is None:
+                del sys.modules["tomllib"]
+            else:
+                sys.modules["tomllib"] = saved
+
+    def test_ignores_non_string_and_empty_entries(self) -> None:
+        self.assertEqual(self._dirs('[workspace]\nexclude = ["", 3, "fuzz"]\n'), ["fuzz"])
+
+    def test_matches_only_paths_inside_an_excluded_dir(self) -> None:
+        dirs = ["fuzz", "tools/x"]
+        self.assertTrue(is_in_excluded_workspace("fuzz/fuzz_targets/a.rs", dirs))
+        self.assertTrue(is_in_excluded_workspace("tools/x/host/src/main.rs", dirs))
+        self.assertFalse(is_in_excluded_workspace("fuzzy/src/lib.rs", dirs))
+        self.assertFalse(is_in_excluded_workspace("crates/raikiri/src/lib.rs", dirs))
 
 
 class IsStructurallyUnreportedTests(unittest.TestCase):

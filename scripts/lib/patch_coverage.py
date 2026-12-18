@@ -112,6 +112,10 @@ this workspace's `cargo-llvm-cov 0.8.7` output rather than assumed:
     built-in default `--ignore-filename-regex`, so they get no SF: record
     even though their tests ran. Also classified **unreported**; see
     `is_structurally_unreported()`.
+  - Files under a directory in the root Cargo.toml's `[workspace] exclude`
+    (e.g. `fuzz/`): a separate workspace that `cargo llvm-cov --workspace`
+    never builds. Also classified **unreported**; see
+    `excluded_workspace_dirs()`.
 
 Git's moved-block colors are only candidates for a move exemption. A
 candidate must belong to a complete unchanged function deleted elsewhere
@@ -642,6 +646,36 @@ def is_structurally_unreported(path: str, unreported_paths: set[str]) -> bool:
     see `structurally_unreported_paths()` for why a `src/tests/` module
     must not be exempted by path shape alone."""
     return path in unreported_paths or bool(LLVM_COV_IGNORED_FILENAME_RE.search(path))
+
+
+def excluded_workspace_dirs(repo_root: str) -> list[str]:
+    """Repo-relative directories listed in the root Cargo.toml's
+    `[workspace] exclude`. Each is a separate Cargo workspace (for example
+    `fuzz/`, whose targets only the fuzzer runs, or a standalone tool) that
+    `cargo llvm-cov --workspace` never builds, so its files can have no SF:
+    record however they are exercised. A missing or unreadable Cargo.toml,
+    or a Python without `tomllib` (before 3.11, which the CLI still has to
+    start on), yields no directories, so those files stay gated."""
+    try:
+        import tomllib
+    except ImportError:
+        return []
+    try:
+        with open(os.path.join(repo_root, "Cargo.toml"), "rb") as f:
+            manifest = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    excluded = manifest.get("workspace", {}).get("exclude", [])
+    return [
+        posixpath.normpath(d).rstrip("/")
+        for d in excluded
+        if isinstance(d, str) and d.strip()
+    ]
+
+
+def is_in_excluded_workspace(path: str, excluded_dirs: list[str]) -> bool:
+    """True for a diff path inside one of `excluded_workspace_dirs()`."""
+    return any(path == d or path.startswith(d + "/") for d in excluded_dirs)
 
 
 @dataclass
@@ -1628,6 +1662,7 @@ def main() -> int:
         print(f"patch_coverage.py: {exc}", file=sys.stderr)
         return 2
     unreported_paths = structurally_unreported_paths(metadata, args.repo_root)
+    excluded_dirs = excluded_workspace_dirs(args.repo_root)
 
     diff_proc = subprocess.run(
         [
@@ -1669,11 +1704,15 @@ def main() -> int:
         da_map = lcov_by_file.get(path)
         if da_map is None:
             fr.no_lcov_record = True
-            if is_structurally_unreported(path, unreported_paths):
-                # A Cargo test/example target's entry file, or a
-                # `tests.rs`-named module file: cargo-llvm-cov never lists
-                # an SF: record for these regardless of whether they ran —
-                # see is_structurally_unreported(). Not a coverage failure.
+            if is_structurally_unreported(path, unreported_paths) or is_in_excluded_workspace(
+                path, excluded_dirs
+            ):
+                # A Cargo test/example target's entry file, a
+                # `tests.rs`-named module file, or a file of a separate
+                # workspace excluded from the root one: cargo-llvm-cov never
+                # lists an SF: record for these regardless of whether they
+                # ran — see is_structurally_unreported() and
+                # excluded_workspace_dirs(). Not a coverage failure.
                 fr.unreported.extend(fr.added_lines)
             else:
                 # benches/*.rs (or any other file cargo-llvm-cov's target
@@ -1713,7 +1752,7 @@ def main() -> int:
     print(f"changed .rs files with added lines: {len(results)}")
     print(f"total added lines (diff): {total_added}")
     print(f"total cov:ignore-exempted added lines: {total_exempted}")
-    print(f"total unreported added lines (test/example targets, tests.rs files; informational): {total_unreported}")
+    print(f"total unreported added lines (test/example targets, tests.rs files, excluded workspaces; informational): {total_unreported}")
     print(f"total moved uncovered lines (moved by this diff, not new; informational): {total_moved}")
     print(f"total uncovered added lines (FAIL if > 0): {total_uncovered}")
     print()
