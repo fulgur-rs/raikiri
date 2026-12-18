@@ -1465,6 +1465,12 @@ fn woff2_within_cap_rejects_oversized_total_sfnt_size() {
     assert!(!woff2_within_cap(&build_woff2_header(48, 1, over_cap)));
 }
 
+fn decode_web_font(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    WebFontSource::new(bytes, Default::default())
+        .decode()
+        .map(|file| file.as_ref().to_vec())
+}
+
 #[test]
 fn decode_web_font_passes_through_unrecognized_signature() {
     // Neither a WOFF nor a WOFF2 signature -- e.g. a bare sfnt (TTF/OTF)
@@ -1615,4 +1621,45 @@ fn the_system_collection_is_built_once_and_shared() {
     // Every layer gets an identity of its own, so equal identities mean
     // the second call returned the layer the first call built.
     assert_eq!(first.layer_handle().id(), second.layer_handle().id());
+}
+
+#[test]
+fn web_font_decodes_once_across_concurrent_readers() {
+    let retained = Arc::new(AtomicUsize::new(0));
+    let source = WebFontSource::new(build_woff1(b"ABCDEFGH"), retained.clone());
+    let fonts = std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| source.decode().unwrap()))
+            .collect();
+        readers
+            .into_iter()
+            .map(|reader| reader.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        fonts
+            .iter()
+            .all(|f| std::ptr::eq(f.as_ref(), fonts[0].as_ref()))
+    );
+    assert!(retained.load(Ordering::Relaxed) >= 36);
+}
+
+#[test]
+fn web_font_retention_limit_does_not_reject_a_valid_font() {
+    let source = WebFontSource::new(
+        build_woff1(b"ABCDEFGH"),
+        Arc::new(AtomicUsize::new(usize::MAX)),
+    );
+    assert!(source.decode().is_some());
+    assert!(matches!(
+        *source.decoded.lock().unwrap(),
+        DecodeState::Pending
+    ));
+    let malformed = WebFontSource::new(b"wOF2".to_vec(), Default::default());
+    assert!(malformed.decode().is_none());
+    assert!(matches!(
+        *malformed.decoded.lock().unwrap(),
+        DecodeState::Invalid
+    ));
+    assert!(malformed.decode().is_none());
 }

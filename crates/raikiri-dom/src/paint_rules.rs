@@ -1074,13 +1074,16 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
 }
 
 /// Whether the element paints its subtree as one group for a `clip-path`
-/// other than `none` (CSS Masking 1 §5.1), a `filter` other than `none`
-/// (Filter Effects 1 §5), a `mix-blend-mode` other than `normal` (CSS
-/// Compositing and Blending 1 §3.4.1) or `isolation: isolate` (§3.4.2). Each of them makes the element a stacking context. Inline
+/// or a `mask-image` other than `none` (CSS Masking 1 §5.1, §7.1), a
+/// `filter` other than `none` (Filter Effects 1 §5), a `mix-blend-mode`
+/// other than `normal` (CSS Compositing and Blending 1 §3.4.1) or
+/// `isolation: isolate` (§3.4.2). Each of them makes the element a stacking
+/// context. Inline
 /// boxes of a paragraph do not form such a group here: their pieces paint
 /// with the lines of the paragraph.
 pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     (cv.clip_path != raikiri_style::property::ClipPath::None
+        || cv.mask_image != raikiri_style::property::MaskImage::None
         || !cv.filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)

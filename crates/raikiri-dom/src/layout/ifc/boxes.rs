@@ -887,6 +887,12 @@ fn run_boxes_segment(
         None
     };
     let mut candidate_leading = 0.0;
+    // Where the last line ended, while the next line may still follow it
+    // directly, and how far the line being laid out moves up into it to share
+    // the leading around their ruby annotations.
+    let mut previous_end: Option<f32> = None;
+    let mut shared_leading = 0.0;
+    let mut shared_tried = false;
     let mut options = root.options;
     options.text_indent.length = resolve_indent(root.indent, width);
     // Atomic inlines are sized once, before any line: their width does not
@@ -951,7 +957,7 @@ fn run_boxes_segment(
     // Every float of a line is met, may be withdrawn and is met again, and
     // the line may be retried for its height; more calls than that for one
     // line mean the loop does not converge.
-    let max_calls = 3 * root.boxes.len() + MAX_SPACE_RETRIES + 2;
+    let max_calls = 3 * root.boxes.len() + MAX_SPACE_RETRIES + 3;
     let mut moves = 0;
     let mut calls = 0;
     // Bottom of the floats inside block children, from the content-box top.
@@ -1020,6 +1026,12 @@ fn run_boxes_segment(
         } else {
             y + pending.resolve()
         };
+        let follows = previous_end.is_some_and(|end| (line_y - end).abs() < 0.001);
+        if follows {
+            line_y -= shared_leading;
+        } else {
+            shared_leading = 0.0;
+        }
         if let Some(&(top, gap)) = line_gaps.get(gap_cursor)
             && line_y >= top - 0.01
         {
@@ -1027,6 +1039,11 @@ fn run_boxes_segment(
             y += gap;
             line_y += gap;
             last_gap = Some((y, gap));
+            // The gap was measured from where the line started when it
+            // shared leading with the line before: it keeps doing so.
+            if let Some(end) = previous_end.as_mut() {
+                *end += gap;
+            }
         }
         let floats_from_bottom = root.writing_mode == WritingMode::SidewaysLr;
         let base = from_line_left(
@@ -1298,6 +1315,16 @@ fn run_boxes_segment(
                     candidate_leading = wanted;
                     continue;
                 }
+                // The line moves up once: the floats beside it there can
+                // change what it holds, and the line stays where it is then.
+                let shared = lines.last().filter(|_| follows).map_or(0.0, |previous| {
+                    super::flow::annotation_borrow(previous, &line, root.writing_mode)
+                });
+                if shared != shared_leading && !shared_tried {
+                    shared_tried = true;
+                    shared_leading = shared;
+                    continue;
+                }
                 // The line may span more of an outer float than the height it
                 // was assumed to have; lay it out again if the space for its
                 // real height differs.
@@ -1442,12 +1469,14 @@ fn run_boxes_segment(
                 if narrowed {
                     beside = true;
                 }
+                // The floats of a line that shares leading with the line
+                // before still start where that line ends, as in Chromium.
                 for float in tentative.drain(..) {
                     ceiling = ceiling.max(commit_fragmented_float(
                         tree,
                         ctx,
                         float,
-                        line_y + line.block_start_leading(),
+                        line_y + shared_leading + line.block_start_leading(),
                         geometry,
                         FragmentedFloatOutput {
                             perform,
@@ -1468,6 +1497,9 @@ fn run_boxes_segment(
                 calls = 0;
                 moves = 0;
                 y = line_y + height;
+                previous_end = Some(y);
+                shared_leading = 0.0;
+                shared_tried = false;
                 if holds_marker {
                     if marker_pending.is_some()
                         && let Some(open) = open_block.as_mut()
@@ -1517,6 +1549,7 @@ fn run_boxes_segment(
                 }
             }
             LineResult::BlockInInline { node, token_after } => {
+                previous_end = None;
                 first_late = None;
                 // Floats anchored before the block and not placed yet go
                 // above it: the block starts below the last line.
@@ -2183,6 +2216,7 @@ fn generated_block_lines_height(
     let mut token = after;
     let mut count = 0;
     let mut height = 0.0;
+    let mut previous: Option<shodo::Line> = None;
     (0..MAX_MEASURED_LINES)
         .find_map(|_| {
             let (options, _) = open.line_options(count);
@@ -2200,8 +2234,12 @@ fn generated_block_lines_height(
                 Some(LineResult::Line(line)) => {
                     token = line.break_token();
                     if !is_empty_closure(tree, root, &line, width) {
-                        height += line.block_size();
+                        let shared = previous.as_ref().map_or(0.0, |previous| {
+                            super::flow::annotation_borrow(previous, &line, root.writing_mode)
+                        });
+                        height += line.block_size() - shared;
                         count += 1;
+                        previous = Some(line);
                     }
                     None
                 }

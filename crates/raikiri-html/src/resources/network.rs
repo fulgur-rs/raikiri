@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use raikiri_dom::FontFaceLoader;
+use raikiri_dom::{FontFaceLoader, fonts::WebFontSource};
 use raikiri_traits::{
     AbortSignal, FetchOutcome, FetchedResource, NetworkError, NetworkProvider, PolicyViolation,
     RenderWarning, Request, ResourceKind, ResourcePolicy, ViolationType, WarningKind,
@@ -264,6 +264,7 @@ impl NetworkProvider for ResourceNetworkProvider<'_> {
 /// `@font-face` rules of many sources each.
 #[derive(Default)]
 pub(crate) struct SharedFetches {
+    retained_font_bytes: Arc<AtomicUsize>,
     outcomes: Mutex<HashMap<Url, Arc<OnceLock<Fetched>>>>,
     /// Font source requests sent, and refused past the limit, so far.
     requests: AtomicUsize,
@@ -272,7 +273,7 @@ pub(crate) struct SharedFetches {
     pub(crate) images: Arc<super::ImageRequests>,
 }
 
-type FontSourceOutcome = (Option<Arc<[u8]>>, Option<RenderWarning>);
+type FontSourceOutcome = (Option<Arc<WebFontSource>>, Option<RenderWarning>);
 
 /// What reading a source gave.
 #[derive(Clone)]
@@ -408,6 +409,9 @@ impl<'a> NetworkFontFaceLoader<'a> {
 
 impl FontFaceLoader for NetworkFontFaceLoader<'_> {
     fn load(&self, source: &str) -> Option<Vec<u8>> {
+        self.load_shared(source).map(|b| b.bytes().to_vec())
+    }
+    fn load_shared(&self, source: &str) -> Option<Arc<WebFontSource>> {
         let Some(url) = resolve_url(source, self.base_url) else {
             self.report_once(
                 source,
@@ -454,7 +458,7 @@ impl FontFaceLoader for NetworkFontFaceLoader<'_> {
         if let Some(warning) = warning {
             self.report_once(url.as_str(), warning);
         }
-        outcome.map(|bytes| bytes.to_vec())
+        outcome
     }
 }
 
@@ -481,7 +485,13 @@ impl NetworkFontFaceLoader<'_> {
             return Fetched::Aborted;
         }
         Fetched::Kept(match result {
-            Ok(fetched) => (Some(Arc::from(&fetched.bytes[..])), None),
+            Ok(fetched) => (
+                Some(Arc::new(WebFontSource::new(
+                    fetched.bytes.to_vec(),
+                    self.sources.get().retained_font_bytes.clone(),
+                ))),
+                None,
+            ),
             Err(NetworkError::PolicyViolation(violation)) => {
                 let warning = RenderWarning::new(
                     policy_violation_warning_kind(&violation, ResourceKind::Font),

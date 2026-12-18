@@ -10,12 +10,17 @@ use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
+use raikiri_style::property::{CssColor, MaskImage, VisualBox};
+use raikiri_style::resolve::ComputedBorderRadius;
+use raikiri_style::{ComputedBackgroundLayer, ComputedLength};
 use raikiri_traits::{PaintInsets, PaintRect};
+use std::sync::Arc;
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
     /// Open the group of `element` when it is translucent, clipped by
-    /// `clip-path`, blended by `mix-blend-mode` or isolated, and push the
-    /// frame that closes it after the complete subtree.
+    /// `clip-path`, masked by `mask-image`, blended by `mix-blend-mode` or
+    /// isolated, and push the frames that mask and close it after the
+    /// complete subtree.
     pub(super) fn open_opacity_group(&mut self, element: &ElementBox<'w>) {
         let (cv, node_id) = (element.cv, element.node_id);
         // CSS Color 4 §3.3: opacity applies to the complete
@@ -40,9 +45,17 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             BlendMode::default()
         };
         let alpha = opacity.unwrap_or(1.0);
-        // Filter Effects 1 §4: the filter applies first, then the clip and
-        // the opacity of the group, which is what a layer does with them.
+        // Filter Effects 1 §4: the filter applies first, then the clip, the
+        // mask and the opacity of the group, which is what a layer does with
+        // a filter, a clip and an opacity. A mask is composed over what the
+        // group painted, so with a mask the filter runs in a layer of its own
+        // inside the group.
         let filter = compositing.then(|| self.css_filter(element)).flatten();
+        let mask = compositing.then(|| self.mask_scene(element)).flatten();
+        let (filter, inner_filter) = match mask {
+            Some(_) => (None, filter),
+            None => (filter, None),
+        };
         match &clip {
             // The shape lies in the space of the element's box, inside the
             // transforms of the element and its ancestors.
@@ -75,9 +88,97 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // optional overflow clip and generated `::after` paint.
         self.stack.push(PaintFrame::PopOpacity);
         self.open_opacities += 1;
+        // CSS Masking 1 §7: the mask applies to the group inside its clip
+        // and before its opacity, so it closes just before the group.
+        if let Some(mask) = mask {
+            let transform = self.scene.transform;
+            self.stack.push(PaintFrame::ApplyMask { mask, transform });
+        }
         if let Some(t) = self.trace.as_deref_mut() {
             t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
         }
+        if inner_filter.is_some() && self.scene.transform.determinant() != 0.0 {
+            let area = self.scene.transform.inverse().transform_rect_bbox(page);
+            self.scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &area,
+                inner_filter,
+                None,
+            );
+            self.stack.push(PaintFrame::PopOpacity);
+            self.open_opacities += 1;
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.push(crate::PaintTraceEvent::PushOpacity(node_id, 1.0));
+            }
+        }
+    }
+
+    /// The `mask-image` of `element` painted over its border box, in the
+    /// space of the element, or `None` when it has none or it cannot be
+    /// drawn here.
+    ///
+    /// The other mask longhands keep their initial values (CSS Masking 1
+    /// §7): one layer, placed at the top left of the border box
+    /// (`mask-origin: border-box`), sized `auto`, repeated, and clipped to
+    /// the border box without its corner curve. An image is used by its
+    /// alpha (`mask-mode: match-source`). An image that does not load, and
+    /// an empty border box, mask the whole element away (§7.1: such a
+    /// reference is a transparent black layer). A reference to a `<mask>`
+    /// element of the document, and an image without any image source to
+    /// load it from, leave the element unmasked.
+    fn mask_scene(&mut self, element: &ElementBox<'w>) -> Option<Arc<anyrender::Scene>> {
+        let cv = element.cv;
+        let url = cv.mask_image.url();
+        let undrawable = url.is_some_and(|url| url.starts_with('#'))
+            || (url.is_some() && self.pixel_source.is_none());
+        if cv.mask_image == MaskImage::None || undrawable {
+            return None;
+        }
+        let mut layer = ComputedBackgroundLayer::initial();
+        layer.image = cv.mask_image.clone();
+        layer.origin = VisualBox::BorderBox;
+        layer.clip = VisualBox::BorderBox;
+        let mut mask = anyrender::Scene::new();
+        super::paint_element_background(
+            self.image_cache,
+            &mut mask,
+            element.layout.size.width,
+            // The painted height, which holds generated content that layout
+            // left out, as the background of the box does.
+            element.paint_background_height,
+            element.paint_x,
+            element.paint_y,
+            CssColor::TRANSPARENT,
+            std::slice::from_ref(&layer),
+            cv.color,
+            &ComputedBorderRadius::all(ComputedLength(0.0)),
+            &element.painted_border,
+            &element.layout.padding,
+            self.background_env(element),
+            self.pixel_source,
+            &mut *self.warnings,
+        );
+        Some(Arc::new(mask))
+    }
+
+    /// Keep what the open group painted where `mask`, drawn through
+    /// `transform`, is opaque.
+    pub(super) fn apply_mask(&mut self, mask: Arc<anyrender::Scene>, transform: Affine) {
+        let page = self.page_rect();
+        self.scene.scene.push_layer(
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            None,
+            None,
+        );
+        self.scene
+            .scene
+            .append_scene(Arc::unwrap_or_clone(mask), transform);
+        self.scene.scene.pop_layer();
     }
 
     /// The page area in the coordinates of the scene under the transforms.

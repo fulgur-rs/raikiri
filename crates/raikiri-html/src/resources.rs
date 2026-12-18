@@ -409,6 +409,12 @@ impl<'a> RenderResources<'a> {
         self
     }
 
+    /// The root fonts for external SVG images. A resolver holding these
+    /// fonts should be recreated whenever the font set changes.
+    pub fn svg_fonts(&self) -> crate::RenderFonts {
+        crate::RenderFonts::from_parts(self.inline_engine_fonts(), self.svg_faces.clone())
+    }
+
     /// The font layer text is laid out with: the layer of the font set given
     /// to [`fonts`](Self::fonts), or the process-wide layer of the installed
     /// fonts (`raikiri_dom::system_font_collection`).
@@ -783,19 +789,29 @@ impl<'a> RenderResources<'a> {
                 !matches!(
                     computed.display,
                     DisplayValue::None | DisplayValue::Contents
-                ) && computed.visibility == Visibility::Visible
-                    && computed.opacity > 0.0
+                ) && computed.opacity > 0.0
             })
             // Every painted background layer, top first, then the border
-            // image. Layers under the painted ones are never drawn, so they
-            // do not spend the shared request budget.
+            // image, of a visible box, and the mask image of any box: a mask
+            // also applies to the visible descendants of a hidden box.
+            // Layers under the painted ones are never drawn, so they do not
+            // spend the shared request budget.
             .flat_map(|computed| {
+                let visible = computed.visibility == Visibility::Visible;
                 computed
                     .background_images()
-                    .take(MAX_PAINTED_BACKGROUND_LAYERS)
-                    .chain(std::iter::once(&computed.border_image.source))
+                    .take(if visible {
+                        MAX_PAINTED_BACKGROUND_LAYERS
+                    } else {
+                        0
+                    })
+                    .chain(visible.then_some(&computed.border_image.source))
+                    .chain([&computed.mask_image])
             })
-            .filter_map(background_url);
+            .filter_map(background_url)
+            // A fragment alone names a `<mask>` element of the document, not
+            // an image to fetch.
+            .filter(|url| !url.starts_with('#'));
         self.preload_background_urls(raw_urls, base_url, warnings, preloads, signal);
     }
 
@@ -1617,12 +1633,14 @@ impl ImagePixelSource for RenderResources<'_> {
                     let cache_limit = self.image_cache_effective_remaining(&canonical);
                     let limit = effective_limit.unwrap_or(u64::MAX).min(cache_limit);
                     let image = document
-                        .rasterize(
+                        .rasterize_with_fonts(
                             SvgViewport {
                                 width: size.width,
                                 height: size.height,
                             },
                             SvgRootStyle::default(),
+                            Some(&self.svg_fonts()),
+                            1.0,
                             Some(limit),
                         )
                         .ok()?;

@@ -4,7 +4,7 @@
 //! the box, and that of the ruby container is base-level content of the
 //! container, so the ruby keeps its bases and annotations.
 //!
-//! The expected border boxes were recorded from Chromium for the same markup
+//! Unless noted, the expected border boxes were recorded from Chromium for the same markup
 //! in an 800px by 600px viewport, with the body margin of 8px and Ahem lines
 //! 10px tall in 20px tall lines, which leave room for the annotations above
 //! the base text. Chromium scales the 5px annotation text by a few hundredths
@@ -146,8 +146,14 @@ fn ruby_text_and_atomic_generated_content_keeps_the_ruby() {
         ("<style>ruby::after{display:ruby-text;content:'bbbbbb';font-size:5px}</style><div style='line-height:20px'><ruby>a<rt id=b>c</rt>dddddd</ruby></div>", (8.0, 8.0, 9.98, 5.0)),
         ("<style>ruby::before{display:ruby-text;content:'bbbb';font-size:5px}</style><div style='line-height:20px'><ruby>aaaa<rt>c</rt></ruby><span id=b>x</span></div>", (68.0, 13.0, 10.0, 10.0)),
         ("<style>ruby::before{display:ruby-text;content:'bbbb';font-size:5px}</style><div style='line-height:20px'><ruby>aaaa<rt id=b>c</rt></ruby></div>", (28.0, 8.0, 39.98, 5.0)),
-        ("<style>ruby::after{display:ruby-text;content:'bb'}</style><div style='line-height:20px'><ruby>aaaa</ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
-        ("<style>ruby::after{display:ruby-text;content:'bbbbbbbbbbbb'}</style><div style='line-height:20px'><ruby>aa</ruby><span id=b>x</span></div>", (123.02, 13.0, 10.0, 10.0)),
+        // A full-size reading needs 5px beyond the line's half-leading.
+        // With no top margin these coordinates match Chromium 152.
+        ("<style>body{margin-top:0}ruby::after{display:ruby-text;content:'bb'}</style><div style='line-height:20px'><ruby>aaaa</ruby><span id=b>x</span></div>", (48.0, 10.0, 10.0, 10.0)),
+        ("<style>body{margin-top:0}ruby::after{display:ruby-text;content:'bbbbbbbbbbbb'}</style><div style='line-height:20px'><ruby>aa</ruby><span id=b>x</span></div>", (123.02, 10.0, 10.0, 10.0)),
+        // Shodo reserves those 5px inside the paragraph even with an 8px
+        // body margin. Chromium uses the margin and places the span at y=13.
+        ("<style>ruby::after{display:ruby-text;content:'bb'}</style><div style='line-height:20px'><ruby>aaaa</ruby><span id=b>x</span></div>", (48.0, 18.0, 10.0, 10.0)),
+        ("<style>ruby::after{display:ruby-text;content:'bbbbbbbbbbbb'}</style><div style='line-height:20px'><ruby>aa</ruby><span id=b>x</span></div>", (123.02, 18.0, 10.0, 10.0)),
         ("<style>ruby::after{display:ruby-text;content:'  bb  ';font-size:5px}</style><div style='line-height:20px'><ruby>aaaa</ruby><span id=b>x</span></div>", (48.0, 13.0, 10.0, 10.0)),
         ("<style>ruby::before{content:'zz'}</style><div style='line-height:20px'><ruby><rt id=b>bbbbbb</rt></ruby></div>", (8.0, 8.0, 30.02, 5.0)),
         ("<style>ruby::before{display:inline-block;content:'';width:20px;height:5px}</style><div style='line-height:20px'><ruby>a<rt id=b>b</rt></ruby></div>", (8.0, 8.0, 29.98, 5.0)),

@@ -54,6 +54,15 @@ pub struct ImageResolver<N> {
 }
 
 impl<N: NetworkProvider> ImageResolver<N> {
+    /// Use a fixed font set for both vector and raster SVG images.
+    /// Create a fresh resolver for a different font set. The provider
+    /// must not call back into this resolver during font selection.
+    pub fn new_with_svg_fonts(network: N, fonts: Arc<dyn raikiri_svg::SvgFontSource>) -> Self {
+        Self {
+            resources: ResourceLoader::with_svg_fonts(network, fonts),
+        }
+    }
+
     /// Wraps `network` with raster and SVG image resource loading.
     pub fn new(network: N) -> Self {
         Self {

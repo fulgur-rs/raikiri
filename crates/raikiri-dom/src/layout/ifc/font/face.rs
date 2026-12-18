@@ -5,9 +5,7 @@
 //! to another. Faces are registered under the authored family name, which
 //! makes rewriting computed `font-family` lists unnecessary.
 
-use crate::fonts::{
-    FONT_SIZE_CAP, FontFaceApplyReport, FontFaceLoader, decode_web_font, web_font_decode_bound,
-};
+use crate::fonts::{FONT_SIZE_CAP, FontFaceApplyReport, FontFaceLoader, web_font_decode_bound};
 use raikiri_style::{
     FontFaceRegistry, FontFaceRule, FontFaceSource, FontFaceStyle, FontFaceWeight,
 };
@@ -146,10 +144,11 @@ pub(crate) fn register_font_faces(
                     {
                         continue;
                     }
-                    let Some(bytes) = loader.load(url.as_str()) else {
+                    let Some(source) = loader.load_shared(url.as_str()) else {
                         unusable.insert(url.as_str());
                         continue;
                     };
+                    let bytes = source.bytes();
                     let loaded = bytes.len() as u64;
                     if loaded > FONT_SIZE_CAP {
                         unusable.insert(url.as_str());
@@ -158,13 +157,13 @@ pub(crate) fn register_font_faces(
                     }
                     // A WOFF/WOFF2 decode writes up to the declared sfnt size,
                     // whether or not it succeeds; a plain sfnt is not copied.
-                    let spent = loaded.saturating_add(web_font_decode_bound(&bytes));
-                    let Some(bytes) = decode_web_font(bytes) else {
+                    let spent = loaded.saturating_add(web_font_decode_bound(bytes));
+                    let Some(decoded) = source.decode() else {
                         unusable.insert(url.as_str());
                         failed_bytes = failed_bytes.saturating_add(spent);
                         continue;
                     };
-                    match document_fonts.register_face(bytes, 0, descriptor.clone()) {
+                    match document_fonts.register_shared_face(decoded, 0, descriptor.clone()) {
                         Ok(_) => {
                             report.applied.push(family.to_string());
                             break;

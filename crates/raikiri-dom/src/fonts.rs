@@ -18,6 +18,12 @@
 
 use raikiri_style::FontFaceRegistry;
 use raikiri_traits::io::RejectReason;
+use shodo::font::SharedFontBytes;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use std::path::{Path, PathBuf};
 
 /// Maximum byte count [`build_wpt_font_collection`] allows when reading an
@@ -556,6 +562,11 @@ pub trait FontFaceLoader {
     /// authored — server-absolute, relative, or `data:`; interpretation is
     /// the implementation's job).
     fn load(&self, url: &str) -> Option<Vec<u8>>;
+    #[doc(hidden)]
+    fn load_shared(&self, url: &str) -> Option<Arc<WebFontSource>> {
+        self.load(url)
+            .map(|data| Arc::new(WebFontSource::new(data, Default::default())))
+    }
 }
 
 /// What [`build_inline_document_fonts`] did with one [`FontFaceRegistry`].
@@ -696,33 +707,13 @@ fn woff2_within_cap(bytes: &[u8]) -> bool {
         && woff_u32(bytes, 16).is_some_and(|size| size as u64 <= FONT_SIZE_CAP)
 }
 
-/// Decode a web-font container into the sfnt bytes understood by the font library.
-///
-/// The container signature selects the decoder. `format(...)` values are
-/// capability hints rather than byte-format assertions, so a valid sfnt is
-/// passed through even when a WOFF/WOFF2 hint is present (as required by CSS
-/// Fonts format-specifier tests). A matching WOFF signature is validated before
-/// decompression; malformed, oversized, or unsupported containers fail closed.
-pub(crate) fn decode_web_font(bytes: Vec<u8>) -> Option<Vec<u8>> {
-    let kind = if bytes.starts_with(b"wOFF") {
-        Some("woff")
-    } else if bytes.starts_with(b"wOF2") {
-        Some("woff2")
+fn decode_encoded(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = if bytes.starts_with(b"wOFF") && woff1_within_cap(bytes) {
+        wuff::decompress_woff1(bytes).ok()?
+    } else if bytes.starts_with(b"wOF2") && woff2_within_cap(bytes) {
+        wuff::decompress_woff2(bytes).ok()?
     } else {
-        return Some(bytes);
-    };
-    let safe = match kind {
-        Some("woff") => woff1_within_cap(&bytes),
-        Some("woff2") => woff2_within_cap(&bytes),
-        _ => false,
-    };
-    if !safe {
         return None;
-    }
-    let decoded = match kind {
-        Some("woff") => wuff::decompress_woff1(&bytes).ok()?,
-        Some("woff2") => wuff::decompress_woff2(&bytes).ok()?,
-        _ => return None,
     };
     (decoded.len() as u64 <= FONT_SIZE_CAP).then_some(decoded)
 }
@@ -812,6 +803,88 @@ pub fn build_inline_document_fonts(
     let layer = document_layer(shared, &shodo::limits::Limits::default());
     let report = register_font_faces(&layer, faces, loader);
     (layer, report)
+}
+
+#[doc(hidden)]
+pub fn build_shared_collection(
+    faces: Vec<(String, shodo::font::SharedFontBytes)>,
+    system: bool,
+) -> Result<shodo::font::FontCollection, shodo::font::FontError> {
+    crate::layout::ifc::font::shared_collection(&shodo::limits::Limits::default(), faces, system)
+}
+
+/// One fetched file and its lazily decoded form. Only readers of this
+/// file wait for the decoder. Each registration still pays its own limits.
+#[doc(hidden)]
+pub struct WebFontSource {
+    bytes: SharedFontBytes,
+    retained: Arc<AtomicUsize>,
+    decoded: Mutex<DecodeState>,
+}
+
+#[derive(Default)]
+enum DecodeState {
+    #[default]
+    Pending,
+    Invalid,
+    Ready(SharedFontBytes),
+}
+
+impl WebFontSource {
+    /// The retention counter belongs to one document's fetch set.
+    pub fn new(bytes: Vec<u8>, retained: Arc<AtomicUsize>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            retained,
+            decoded: Mutex::default(),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+
+    /// Decode a web-font container into the sfnt bytes understood by the font library.
+    ///
+    /// The container signature selects the decoder. `format(...)` values are
+    /// capability hints rather than byte-format assertions, so a valid sfnt is
+    /// passed through even when a WOFF/WOFF2 hint is present (as required by CSS
+    /// Fonts format-specifier tests). A matching WOFF signature is validated before
+    /// decompression; malformed, oversized, or unsupported containers fail closed.
+    pub(crate) fn decode(&self) -> Option<SharedFontBytes> {
+        let bytes = self.bytes();
+        if !bytes.starts_with(b"wOFF") && !bytes.starts_with(b"wOF2") {
+            return Some(self.bytes.clone());
+        }
+        let mut slot = self
+            .decoded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*slot {
+            DecodeState::Ready(font) => return Some(font.clone()),
+            DecodeState::Invalid => return None,
+            DecodeState::Pending => {}
+        }
+        let Some(decoded) = decode_encoded(bytes) else {
+            *slot = DecodeState::Invalid;
+            return None;
+        };
+        // Charge the allocation actually kept, never a length from the header.
+        // Over-budget files remain usable for the current registration.
+        const MAX_RETAINED: usize = 32 * 1024 * 1024;
+        let size = decoded.capacity();
+        let data = SharedFontBytes::from(decoded);
+        if self
+            .retained
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(size).filter(|n| *n <= MAX_RETAINED)
+            })
+            .is_ok()
+        {
+            *slot = DecodeState::Ready(data.clone());
+        }
+        Some(data)
+    }
 }
 
 #[cfg(test)]

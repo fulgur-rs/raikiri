@@ -1113,7 +1113,8 @@ fn horizontal_ink_bounds(run: &ShadowRun<'_, '_>, (x, y): (f64, f64), pad: f64) 
         )
     });
     // The marks sit beyond the run's baseline by their offset, which the
-    // ruby annotations on their side push out, in a line box of their own.
+    // ruby annotations on their side push out, resting on the descent (or
+    // ascent) of the font that sets them.
     let marks = match (&run.marks, run.draw.run.emphasis_mark(), glyphs) {
         (ShadowMarks::Horizontal((_, baseline)), Some(mark), Some(glyphs)) => {
             let baseline = f64::from(*baseline) - y;

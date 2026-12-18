@@ -839,3 +839,118 @@ fn a_filtered_element_rasterizes_its_text_with_the_filter() {
         RenderCommand::Fill(fill) if matches!(fill.brush, anyrender::Paint::Image(_))
     )));
 }
+
+#[test]
+fn a_mask_image_keeps_the_group_where_the_mask_is_opaque() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:linear-gradient(black, transparent)\"></div>",
+    );
+    // The group of the element, its background, then the mask over it,
+    // composed destination-in and clipped to its tile, before the group
+    // closes.
+    assert!(shape(&scene).ends_with("[FDcF]]]"), "{}", shape(&scene));
+    let mask = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => Some(fill),
+            _ => None,
+        })
+        .expect("the mask is filled");
+    // The mask covers the border box, the default `mask-origin` and
+    // `mask-clip`.
+    assert_rect(
+        mask.transform
+            .transform_rect_bbox(mask.shape.bounding_box()),
+        (0.0, 0.0, 100.0, 50.0),
+        "mask",
+    );
+}
+
+#[test]
+fn a_mask_that_does_not_load_or_has_no_area_masks_everything() {
+    for body in [
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:url(missing.png)\"></div>",
+        "<div style=\"width:100px;height:0;mask-image:linear-gradient(black, black)\">\
+         <div style=\"height:50px;background:green\"></div></div>",
+    ] {
+        let (scene, _) = painted(body);
+        assert!(shape(&scene).ends_with("D]]"), "{body}: {}", shape(&scene));
+    }
+}
+
+#[test]
+fn a_mask_this_painter_cannot_draw_leaves_the_element_unmasked() {
+    // A `<mask>` element of the document.
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;mask-image:url(#m)\"></div>",
+    );
+    assert!(!shape(&scene).contains('D'), "{}", shape(&scene));
+    // An image without an image source to load it from.
+    let layers = layers(
+        "",
+        "<div style=\"width:100px;height:50px;background:green;mask-image:url(a.png)\"></div>",
+    );
+    assert!(
+        layers
+            .iter()
+            .all(|layer| layer.0.compose != Compose::DestIn),
+        "{layers:?}"
+    );
+    // An inline box forms no group to mask.
+    let (scene, _) = painted(
+        "<span style=\"background:green;\
+         mask-image:linear-gradient(black, transparent)\">text</span>",
+    );
+    assert!(!shape(&scene).contains('D'), "{}", shape(&scene));
+}
+
+#[test]
+fn a_mask_covers_the_generated_content_that_sizes_its_box() {
+    let (scene, _) = painted(
+        "<style>div::before { content: ''; display: block; height: 30px }</style>\
+         <div style=\"width:100px;background:green;mask-image:linear-gradient(black, black)\"></div>",
+    );
+    let mask = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .find_map(|command| match command {
+            RenderCommand::Fill(fill) => Some(fill),
+            _ => None,
+        })
+        .expect("the mask is filled");
+    assert_rect(
+        mask.transform
+            .transform_rect_bbox(mask.shape.bounding_box()),
+        (0.0, 0.0, 100.0, 30.0),
+        "mask",
+    );
+}
+
+#[test]
+fn a_masked_element_is_filtered_before_its_mask() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;filter:invert(1);\
+         mask-image:linear-gradient(black, transparent)\"></div>",
+    );
+    // The group, the filtered layer inside it and its background, then the
+    // mask over the filtered paint.
+    assert!(shape(&scene).ends_with("[[F]DcF]]]"), "{}", shape(&scene));
+    let filters: Vec<bool> = scene
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => Some(layer.filter.is_some()),
+            _ => None,
+        })
+        .collect();
+    assert!(filters.ends_with(&[false, true, false]), "{filters:?}");
+}

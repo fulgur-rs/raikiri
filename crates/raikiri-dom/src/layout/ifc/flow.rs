@@ -416,8 +416,11 @@ pub(crate) fn place_lines(
         let mut assumed_height = 0.0_f32;
         let mut retries = 0;
         let mut leading = 0.0;
+        let mut shared = 0.0;
+        let mut shared_tried = false;
         let line = loop {
-            let available = space(y, assumed_height);
+            let top = y - shared;
+            let available = space(top, assumed_height);
             first_width.get_or_insert(available.inline_size);
             let end_inset =
                 (content_width - available.inline_start - available.inline_size).max(0.0);
@@ -428,7 +431,7 @@ pub(crate) fn place_lines(
                 axes.writing_mode(),
                 axes.direction(),
             );
-            constraint.block_offset = y;
+            constraint.block_offset = top;
             constraint.block_start_leading = leading;
             match paragraph.next_line(cx, token, options, &constraint, atomics) {
                 LineResult::Line(line) => {
@@ -444,11 +447,19 @@ pub(crate) fn place_lines(
                         leading = wanted;
                         continue;
                     }
+                    let borrowed = lines.last().map_or(0.0, |previous| {
+                        annotation_borrow(previous, &line, axes.writing_mode())
+                    });
+                    if borrowed != shared && !shared_tried {
+                        shared_tried = true;
+                        shared = borrowed;
+                        continue;
+                    }
                     let height = line.block_size();
                     // The line may span more of a float than the height it
                     // was assumed to have; lay it out again if the space for
                     // its real height differs.
-                    if retries < MAX_SPACE_RETRIES && space(y, height) != available {
+                    if retries < MAX_SPACE_RETRIES && space(top, height) != available {
                         assumed_height = height;
                         retries += 1;
                         continue;
@@ -500,6 +511,39 @@ pub(crate) fn place_lines(
         forced_breaks: Vec::new(),
         line_floats: None,
     }
+}
+
+/// How far `line` moves up into `previous`, the line right before it, so
+/// that the two share the leading around their ruby annotations as Chromium
+/// lays them out: annotations past the previous line's block-end edge take
+/// this line's leading at its block-start, otherwise annotations past this
+/// line's block-start edge take the previous line's leading at its block-end.
+/// Each line already makes room for its own annotations. Line-over is
+/// block-end only in `vertical-lr`.
+pub(crate) fn annotation_borrow(
+    previous: &shodo::Line,
+    line: &shodo::Line,
+    writing_mode: WritingMode,
+) -> f32 {
+    let (before, after) = (previous.annotation_metrics(), line.annotation_metrics());
+    let ((end_overflow, end_space), (start_overflow, start_space)) =
+        if writing_mode == WritingMode::VerticalLr {
+            (
+                (before.overflow_over, before.space_over),
+                (after.overflow_under, after.space_under),
+            )
+        } else {
+            (
+                (before.overflow_under, before.space_under),
+                (after.overflow_over, after.space_over),
+            )
+        };
+    let shared = if end_overflow > 0.0 {
+        start_space.min(end_overflow)
+    } else {
+        start_overflow.min(end_space)
+    };
+    shared.max(0.0)
 }
 
 /// End each horizontal line that overflows `available` in an ellipsis when
