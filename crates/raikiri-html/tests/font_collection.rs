@@ -460,3 +460,52 @@ fn a_ttc_is_checked_as_one_file() {
     assert_eq!(font.family(), "");
     assert!(font.bytes().starts_with(b"ttcf"));
 }
+
+fn layout_without_fonts(html: &str) -> raikiri_html::DocumentLayout {
+    let resources = RenderResources::new().fonts(raikiri_html::RenderFonts::without_fonts());
+    assert!(resources.inline_engine_fonts().is_bundled_only());
+    assert!(resources.svg_fonts().is_bundled_only());
+    let document = parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+    match layout(
+        &document,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .unwrap()
+    {
+        LayoutStatus::Completed(result) => result,
+        _ => panic!("expected complete layout"),
+    }
+}
+
+#[test]
+fn fontless_layout_preserves_images_and_shapes() {
+    const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR4nGP4z8BANiJf56jmEaMZADFExzl02osRAAAAAElFTkSuQmCC";
+    let layout = layout_without_fonts(&format!(
+        r#"<style>@page {{ margin:40px; @top-left {{ content:url({RED}) }} }}</style><body style="background:red"><svg width="60" height="40"><rect width="60" height="40" fill="blue"/></svg>"#
+    ));
+    let page = layout.pages().next().unwrap();
+    assert!(page.text_runs().is_empty());
+    let boxes = page.margin_boxes();
+    let image = boxes.iter().flat_map(|b| &b.content_images).next().unwrap();
+    assert_eq!(image.url, RED);
+    assert_eq!((image.rect.width, image.rect.height), (20.0, 10.0));
+    let svg = page
+        .fragments()
+        .find(|f| page.inline_svg(f).unwrap().is_some())
+        .unwrap();
+    assert_eq!((svg.rect().width, svg.rect().height), (60.0, 40.0));
+}
+
+#[test]
+fn fontless_text_uses_missing_glyphs() {
+    let layout = layout_without_fonts("<p>Hello</p>");
+    let page = layout.pages().next().unwrap();
+    let runs = page.text_runs();
+    assert_eq!(runs.iter().map(|run| run.text).collect::<String>(), "Hello");
+    assert!(
+        runs.iter()
+            .all(|run| !run.glyphs.is_empty() && run.glyphs.iter().all(|glyph| glyph.id == 0))
+    );
+}

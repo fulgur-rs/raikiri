@@ -163,6 +163,7 @@ impl FontCollectionBuilder {
     /// # Errors
     /// Returns a structured error for an empty font list, invalid family name,
     /// oversized input, or bytes rejected by the font collection.
+    /// For an intentionally empty set, use [`RenderFonts::without_fonts`].
     pub fn build(self) -> Result<RenderFonts, FontCollectionBuildError> {
         if self.fonts.is_empty() {
             return Err(FontCollectionBuildError::NoFonts);
@@ -195,7 +196,7 @@ impl FontCollectionBuilder {
     }
 }
 
-/// A font set for layout and paint, built by [`FontCollectionBuilder`].
+/// A font set for layout and paint, built by [`FontCollectionBuilder`] or [`RenderFonts::without_fonts`].
 ///
 /// Cloning shares the font set.
 #[derive(Clone)]
@@ -206,6 +207,23 @@ pub struct RenderFonts {
 }
 
 impl RenderFonts {
+    /// Start without bundled or installed fonts for documents made of images and shapes.
+    ///
+    /// Document-provided fonts can still be loaded through `@font-face`.
+    /// Without a matching face, text can occupy space but its runs contain
+    /// missing glyphs (glyph ID zero). Supply fonts for readable text.
+    pub fn without_fonts() -> Self {
+        let collection = shodo::font::FontCollection::with_options(
+            &Default::default(),
+            shodo::font::FontOptions {
+                system_fonts: false,
+                whole_pixel_metrics: true,
+                ..Default::default()
+            },
+        );
+        Self::from_parts(collection, Arc::default())
+    }
+
     pub(crate) fn from_parts(
         collection: shodo::font::FontCollection,
         svg_faces: Arc<crate::svg_fonts::FaceCache>,
