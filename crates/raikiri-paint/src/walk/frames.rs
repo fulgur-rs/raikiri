@@ -69,6 +69,12 @@ pub(super) enum PaintFrame<'a> {
     },
     /// Close an element opacity group after its complete subtree.
     PopOpacity,
+    /// Keep what the group of an element painted only where its
+    /// `mask-image`, recorded in the element's space, is opaque.
+    ApplyMask {
+        mask: std::sync::Arc<anyrender::Scene>,
+        transform: Affine,
+    },
     /// Paint an element's `background-clip: text` layers cut to the glyphs
     /// of its content, then the content, once its subtree is recorded.
     EndTextClip,

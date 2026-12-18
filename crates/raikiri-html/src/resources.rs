@@ -789,19 +789,29 @@ impl<'a> RenderResources<'a> {
                 !matches!(
                     computed.display,
                     DisplayValue::None | DisplayValue::Contents
-                ) && computed.visibility == Visibility::Visible
-                    && computed.opacity > 0.0
+                ) && computed.opacity > 0.0
             })
             // Every painted background layer, top first, then the border
-            // image. Layers under the painted ones are never drawn, so they
-            // do not spend the shared request budget.
+            // image, of a visible box, and the mask image of any box: a mask
+            // also applies to the visible descendants of a hidden box.
+            // Layers under the painted ones are never drawn, so they do not
+            // spend the shared request budget.
             .flat_map(|computed| {
+                let visible = computed.visibility == Visibility::Visible;
                 computed
                     .background_images()
-                    .take(MAX_PAINTED_BACKGROUND_LAYERS)
-                    .chain(std::iter::once(&computed.border_image.source))
+                    .take(if visible {
+                        MAX_PAINTED_BACKGROUND_LAYERS
+                    } else {
+                        0
+                    })
+                    .chain(visible.then_some(&computed.border_image.source))
+                    .chain([&computed.mask_image])
             })
-            .filter_map(background_url);
+            .filter_map(background_url)
+            // A fragment alone names a `<mask>` element of the document, not
+            // an image to fetch.
+            .filter(|url| !url.starts_with('#'));
         self.preload_background_urls(raw_urls, base_url, warnings, preloads, signal);
     }
 
