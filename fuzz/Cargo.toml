@@ -1,0 +1,36 @@
+[package]
+name = "raikiri-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Separate workspace: cargo-fuzz builds with a nightly toolchain and
+# sanitizer flags that the main workspace does not use.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+raikiri = { path = "../crates/raikiri" }
+raikiri-html = { path = "../crates/raikiri-html" }
+
+[[bin]]
+name = "render_html"
+path = "fuzz_targets/render_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_html"
+path = "fuzz_targets/parse_html.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

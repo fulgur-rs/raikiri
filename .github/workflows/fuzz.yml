@@ -1,0 +1,97 @@
+name: fuzz
+
+# Runs the cargo-fuzz targets in fuzz/ every night with the default render
+# limits. A crash, timeout, out-of-memory or leak fails the run and uploads
+# the input that triggered it; reproduce it with
+# `cargo +nightly fuzz run -O <target> <file>` in fuzz/.
+#
+# The corpus is kept in the Actions cache so each night continues from the
+# inputs found earlier.
+
+on:
+  schedule:
+    # Every day 18:23 UTC.
+    - cron: "23 18 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Fuzzing time per target, in seconds
+        default: "1200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [parse_html, render_html]
+    env:
+      SECONDS_PER_TARGET: ${{ inputs.seconds || '1200' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-fuzz
+
+      - name: Cache cargo registry + fuzz target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+          prefix-key: v1-fuzz
+
+      - name: Restore the corpus
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Build
+        working-directory: fuzz
+        run: cargo +nightly fuzz build -O "${{ matrix.target }}"
+
+      - name: Fuzz
+        working-directory: fuzz
+        run: >-
+          cargo +nightly fuzz run -O "${{ matrix.target }}"
+          "corpus/${{ matrix.target }}" seeds
+          -- -max_total_time="$SECONDS_PER_TARGET"
+          -timeout=30 -rss_limit_mb=4096 -max_len=16384
+
+      - name: Minimize the corpus
+        if: success()
+        working-directory: fuzz
+        run: cargo +nightly fuzz cmin -O "${{ matrix.target }}" "corpus/${{ matrix.target }}"
+
+      - name: Save the corpus
+        if: success()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30

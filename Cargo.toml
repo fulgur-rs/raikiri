@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["tools/raikiri-js-wasmtime"]
+exclude = ["tools/raikiri-js-wasmtime", "fuzz"]
 members = [
     "crates/raikiri-traits",
     "crates/raikiri-svg",
