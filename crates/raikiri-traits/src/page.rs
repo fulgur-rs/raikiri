@@ -226,19 +226,29 @@ impl Default for PageBox {
     }
 }
 
-/// Page-level defaults supplied by consumers when rendering begins. Currently
-/// minimal, containing only paper size. Later add margins, orientation, named pages, etc.
-///
-/// All fields use CSS px (see `PageBox`). Consumers handle pt/mm/in conversion.
+/// Paper size and optional orientation override supplied by the consumer.
+/// Dimensions use CSS pixels. Consumers handle pt/mm/in conversion.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default)]
 pub struct PageDefaults {
     /// Default paper size, used when `@page size` is absent, `auto`, or an
     /// orientation alone (which rotates this size). Defaults to A4.
     pub page_box: PageBox,
+    /// Force this orientation after resolving each page's CSS size.
+    /// This does not change the display rotation from `page-orientation`.
+    pub orientation_override: Option<PageOrientation>,
 }
 
 impl PageDefaults {
+    /// Resolve the page dimensions before layout, preserving the selected
+    /// paper size even when the consumer forces a different orientation.
+    pub fn resolve_page_box(&self, size: Option<PageSize>) -> PageBox {
+        let paper = PageBox::from_page_size_or(size, self.page_box);
+        let (width, height) =
+            apply_page_orientation(paper.width, paper.height, self.orientation_override);
+        PageBox { width, height }
+    }
+
     /// Shortcut equivalent to `Default`.
     pub fn new() -> Self {
         Self::default()
@@ -255,6 +265,7 @@ impl PageDefaults {
 #[derive(Debug, Default, Clone)]
 pub struct PageDefaultsBuilder {
     page_box: Option<PageBox>,
+    orientation_override: Option<PageOrientation>,
 }
 
 impl PageDefaultsBuilder {
@@ -264,10 +275,18 @@ impl PageDefaultsBuilder {
         self
     }
 
+    /// Force the orientation of each sheet, including named and custom
+    /// sizes. Omit this to use the orientation chosen by the document.
+    pub fn orientation_override(mut self, orientation: PageOrientation) -> Self {
+        self.orientation_override = Some(orientation);
+        self
+    }
+
     /// Build; unset fields use their default values.
     pub fn build(self) -> PageDefaults {
         PageDefaults {
             page_box: self.page_box.unwrap_or_default(),
+            orientation_override: self.orientation_override,
         }
     }
 }

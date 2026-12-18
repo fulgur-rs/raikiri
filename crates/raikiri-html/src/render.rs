@@ -659,7 +659,7 @@ fn page_query_for_slice(slice: &PageSlice) -> PageContextQuery {
 }
 
 fn page_box_for_page(page: &PageCascadeResult, defaults: &PageDefaults) -> PageBox {
-    PageBox::from_page_size_or(page.size(), defaults.page_box)
+    defaults.resolve_page_box(page.size())
 }
 
 /// Reruns only the `@page` cascade for page queries of one pipeline run.
