@@ -1841,7 +1841,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "raikiri-dom"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-js"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -1927,11 +1927,11 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-geometry"
-version = "0.0.12"
+version = "0.0.13"
 
 [[package]]
 name = "raikiri-layout-style"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "raikiri-layout-geometry",
  "raikiri-style",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-style"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "cssparser",
  "precomputed-hash",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-traits"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "bytes",
  "libc",
