@@ -40,8 +40,9 @@ ignore = true
 
 [bans]
 multiple-versions = "allow"
-# Published crates must depend on versioned crates.io releases; path
-# dependencies are allowed only between crates that are not published.
+# Published crates must depend on versioned crates.io releases. Path-only
+# dependencies are allowed in crates that are not published and in
+# dev-dependencies, which cargo strips when it publishes a crate.
 wildcards = "deny"
 allow-wildcard-paths = true
 

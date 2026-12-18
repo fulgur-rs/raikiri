@@ -1,21 +1,24 @@
 name: cargo-deny
 
 # Checks dependencies for RustSec advisories, yanked releases, licenses and
-# sources (crates.io only). License, ban and source checks depend only on the
-# manifests and lockfiles, so pull requests run them when those change.
-# Advisories are published independently of this repository, so a scheduled
-# run on main reports new ones even when no pull request touches the
-# dependencies.
+# sources (crates.io only), for the root workspace and for
+# tools/raikiri-js-wasmtime, which keeps its own lockfile.
+#
+# The workflow starts for every pull request so that the `cargo-deny` job
+# always reports a check run (a required check that is never reported would
+# block merging). The `changes` job decides whether the dependency checks
+# run: license, ban and source results depend only on manifests, lockfiles
+# and deny.toml.
+#
+# Advisories are published independently of this repository. On pull
+# requests they are reported but do not fail the run, because a new
+# advisory for an existing dependency is not caused by the pull request.
+# Pushes to main, the weekly schedule and manual runs fail on them.
 
 on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - "**/Cargo.toml"
-      - "**/Cargo.lock"
-      - "deny.toml"
-      - ".github/workflows/deny.yml"
   schedule:
     # Every Monday 00:17 UTC.
     - cron: "17 0 * * 1"
@@ -25,12 +28,35 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Keep the scheduled run separate from push runs on main so a merge does
+  # not cancel the weekly advisory report.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deny:
+  changes:
+    name: detect dependency changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dependencies: ${{ github.event_name != 'pull_request' || steps.filter.outputs.dependencies == 'true' }}
+    steps:
+      - name: Determine whether dependency files changed
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            dependencies:
+              - '**/Cargo.toml'
+              - '**/Cargo.lock'
+              - 'deny.toml'
+              - '.github/workflows/deny.yml'
+
+  check:
     name: cargo-deny (${{ matrix.workspace.name }})
+    needs: changes
+    if: needs.changes.outputs.dependencies == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -50,8 +76,35 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          # Pinned: deny.toml keys change between cargo-deny releases.
+          tool: cargo-deny@0.22.3
 
-      # Run from the repository root so both workspaces use ./deny.toml.
-      - name: Check advisories, bans, licenses and sources
-        run: cargo deny --manifest-path "${{ matrix.workspace.manifest }}" --workspace check
+      - name: Check bans, licenses and sources
+        run: >-
+          cargo deny --config deny.toml
+          --manifest-path "${{ matrix.workspace.manifest }}" --workspace
+          check bans licenses sources
+
+      - name: Check advisories
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: >-
+          cargo deny --config deny.toml
+          --manifest-path "${{ matrix.workspace.manifest }}" --workspace
+          check advisories
+
+  # Keep this name: it is the check to require in branch protection.
+  cargo-deny:
+    name: cargo-deny
+    needs: [changes, check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the dependency checks to pass or be skipped
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "changes=$CHANGES check=$CHECK"
+          [ "$CHANGES" = success ] || exit 1
+          [ "$CHECK" = success ] || [ "$CHECK" = skipped ] || exit 1
