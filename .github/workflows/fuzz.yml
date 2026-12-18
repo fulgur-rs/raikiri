@@ -69,6 +69,8 @@ jobs:
 
       - name: Fuzz
         working-directory: fuzz
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/fuzz/lsan.supp
         run: >-
           cargo +nightly fuzz run -O "${{ matrix.target }}"
           "corpus/${{ matrix.target }}" seeds
