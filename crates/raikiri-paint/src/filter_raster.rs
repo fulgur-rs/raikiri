@@ -472,10 +472,14 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
     for command in &scene.commands {
         match command {
             RenderCommand::PushLayer(layer) => {
-                let reach = layer
-                    .filter
-                    .as_deref()
-                    .map_or(0.0, |filter| device_reach(filter, layer.transform));
+                let filter = layer.filter.as_deref();
+                // A layer whose filter paints from nothing covers its clip
+                // without any drawing inside it.
+                if filter.is_some_and(paints_from_nothing) {
+                    let clip = layer.clip.bounding_box();
+                    add(layer.transform.transform_rect_bbox(clip), &reaches);
+                }
+                let reach = filter.map_or(0.0, |filter| device_reach(filter, layer.transform));
                 reaches.push(reach);
             }
             RenderCommand::PushClipLayer(_) => reaches.push(0.0),

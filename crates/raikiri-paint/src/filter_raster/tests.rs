@@ -313,6 +313,19 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         &Rect::new(0.0, 0.0, f64::INFINITY, 1.0),
     );
     assert_eq!(drawn_bounds(&scene).x1, 96.0);
+    // A nested flood covers its clip with nothing drawn in it.
+    scene.push_layer(
+        peniko::BlendMode::default(),
+        1.0,
+        Affine::translate((100.0, 0.0)),
+        &Rect::new(0.0, 0.0, 50.0, 20.0),
+        Some(std::sync::Arc::new(Filter::single(FilterEffect::Flood(
+            AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
+        )))),
+        None,
+    );
+    scene.pop_layer();
+    assert_eq!(drawn_bounds(&scene).x1, 150.0);
 }
 
 #[test]
