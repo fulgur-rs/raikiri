@@ -3258,8 +3258,18 @@ pub(crate) fn render_raikiri_pages_with_resources(
     // when a later page really changes its content geometry; fixed-size WPT
     // documents can keep the already-laid-out result and avoid a second full
     // parse/layout pass.
+    // Content beside a float that ended on an earlier page is laid out
+    // again from a fresh copy too, the way `raikiri_html::layout` does.
+    let has_floats = first_cascade.computed.iter().any(|computed| {
+        matches!(
+            computed.float,
+            raikiri_style::property::FloatValue::Left | raikiri_style::property::FloatValue::Right
+        )
+    });
     let mut pages_projected = false;
-    let (mut uncascaded, slices, mut cascade, page_tree, mut continuations) = if geometry_varies {
+    let (mut uncascaded, slices, mut cascade, page_tree, mut continuations) = if geometry_varies
+        || has_floats
+    {
         let mut fresh = parse_document()?;
         if let Some(path) = resources.focused_path {
             restore_focus(&mut fresh.dom, path);
@@ -3290,13 +3300,14 @@ pub(crate) fn render_raikiri_pages_with_resources(
                 .dom
                 .prepare_list_marker_images(&fresh_cascade, source, base_url);
         }
-        // Pages of another content width are laid out again from a copy of
-        // the document as it is before any layout.
+        // Pages of another content width, and pages beside floats that
+        // ended earlier, are laid out again from a copy of the document as
+        // it is before any layout.
         let widths_vary = page_widths
             .iter()
             .any(|width| (width - base_width).abs() > 0.001);
-        pages_projected = widths_vary;
-        let pristine = widths_vary.then(|| fresh.dom.clone());
+        pages_projected = widths_vary || has_floats;
+        let pristine = pages_projected.then(|| fresh.dom.clone());
         let mut fresh_slices = if let Some(resolver) = image_resolver {
             // The geometry-varying path reparses the source, so the image
             // intrinsic pre-pass must run on the fresh DOM as well.

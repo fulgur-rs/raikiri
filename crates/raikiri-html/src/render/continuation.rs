@@ -20,7 +20,7 @@ use raikiri_dom::{
     layout_pages_with_options,
 };
 use raikiri_style::CascadeResult;
-use raikiri_style::property::PageValue;
+use raikiri_style::property::{FloatValue, PageValue};
 use raikiri_traits::{
     ImagePixelSource, LayoutError, NodeId, RenderWarning, ReplacedResolver, WarningKind,
 };
@@ -891,7 +891,19 @@ impl<'d> LeftOut<'d> {
         token: usize,
         pages: Range<usize>,
     ) -> Vec<usize> {
-        self.skipped_before(layout, token)
+        // A page that starts inside a float keeps the whole float, which
+        // goes on from where the earlier pages left it.
+        let floats = |id: &usize| {
+            self.cascade
+                .computed
+                .get(*id)
+                .is_some_and(|computed| computed.float != FloatValue::None)
+        };
+        let outermost_float = std::iter::once(token)
+            .chain(self.pristine.ancestors(token))
+            .filter(floats)
+            .last();
+        self.skipped_before(layout, outermost_float.unwrap_or(token))
             .filter(|skipped| {
                 !left_out::holds_out_of_flow_boxes(self.pristine, self.cascade, skipped, false)
                     && !self.reaches(skipped, layout, pages, &[])

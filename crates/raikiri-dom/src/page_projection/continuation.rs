@@ -103,10 +103,16 @@ fn tree_positions(document: &Document) -> Vec<u32> {
 /// relatively positioned table cell, is printed on the pages its painted
 /// position reaches, away from where layout put it in the flow.
 fn outside_normal_flow(document: &Document, cascade: &CascadeResult, node: usize) -> bool {
+    outside_flow(document, cascade, node, true)
+}
+
+/// Whether `node` is outside the normal flow of its page for a reason
+/// other than a float around it, or, with `floats`, for any reason.
+fn outside_flow(document: &Document, cascade: &CascadeResult, node: usize, floats: bool) -> bool {
     document.inclusive_ancestors(node).any(|id| {
         document.nodes[id].kind() == NodeKind::Element
             && cascade.computed.get(id).is_some_and(|_| {
-                is_floating_box_for_pagination(document, cascade, id)
+                (floats && is_floating_box_for_pagination(document, cascade, id))
                     || matches!(
                         document.nodes[id].position(),
                         PositionValue::Absolute | PositionValue::Fixed | PositionValue::Running(_)
@@ -175,14 +181,36 @@ impl Document {
         order: &[u32],
     ) -> Option<PageStart> {
         let page = self.page_projection.page(page_index)?;
-        let mut start = page
+        // Floats that began on an earlier page and go on on this one.
+        let continued_floats: Vec<usize> = page
             .items
             .iter()
-            .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
-            .filter_map(|item| Some((item, self.item_start(item)?)))
-            .filter(|(item, _)| !outside_normal_flow(self, cascade, item.node_id.0 as usize))
-            .min_by_key(|(item, _)| order[item.node_id.0 as usize])?
-            .1;
+            .filter(|item| !item.is_repeat && item.fragment_index > 0)
+            .map(|item| item.node_id.0 as usize)
+            .filter(|&node| is_floating_box_for_pagination(self, cascade, node))
+            .collect();
+        let first_start = |in_flow: bool| {
+            page.items
+                .iter()
+                .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
+                .filter_map(|item| Some((item, self.item_start(item)?)))
+                .filter(|(item, _)| {
+                    let node = item.node_id.0 as usize;
+                    if in_flow {
+                        !outside_normal_flow(self, cascade, node)
+                    } else {
+                        !outside_flow(self, cascade, node, false)
+                            && self
+                                .inclusive_ancestors(node)
+                                .any(|id| continued_floats.contains(&id))
+                    }
+                })
+                .min_by_key(|(item, _)| order[item.node_id.0 as usize])
+                .map(|(_, start)| start)
+        };
+        // A page that holds nothing of the normal flow but floats going on
+        // from an earlier page starts in the first of them.
+        let mut start = first_start(true).or_else(|| first_start(false))?;
         let target = start.token.node();
         // Columns are balanced over their whole container, so content
         // inside one cannot resume from a single page start.
@@ -482,14 +510,18 @@ impl Document {
                 .filter(|item| item.kind == PageFragmentKind::Box)
             {
                 let node = item.node_id.0 as usize;
-                if is_floating_box_for_pagination(self, cascade, node) {
+                let floating = is_floating_box_for_pagination(self, cascade, node);
+                if floating {
                     floats
                         .entry(page.page_index)
                         .or_default()
                         .push((node, item.rect));
                     let last = last_float_page.entry(node).or_insert(page.page_index);
                     *last = (*last).max(page.page_index);
-                } else if item.fragment_count > 1 && self.keeps_clear_of_floats(cascade, node) {
+                }
+                if item.fragment_count > 1
+                    && (floating || self.keeps_clear_of_floats(cascade, node))
+                {
                     boxes
                         .entry(node)
                         .or_default()

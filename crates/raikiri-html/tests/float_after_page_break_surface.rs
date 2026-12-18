@@ -740,3 +740,38 @@ fn text_beside_a_left_and_a_taller_right_float_is_narrowed_by_both() {
         [(1, 40.0, 15.0), (1, 0.0, 45.0), (1, 0.0, 75.0)]
     );
 }
+
+#[test]
+fn a_float_taller_than_a_page_goes_on_at_the_left_edge_of_the_next_page() {
+    // The second float sits beside the first one, which ends on the first
+    // page. Its part on the next page starts at the left edge, as Chromium
+    // places it.
+    let block = |text: &str| format!("<div style='height:40px;width:40px'>{text}</div>");
+    let body = format!(
+        "<div style='float:left'>{}</div>\
+         <div style='float:left;break-inside:avoid'>{}{}{}</div>",
+        block("a"),
+        block("b"),
+        block("c"),
+        block("d"),
+    );
+    let result = lay_out(&body);
+    let runs: Vec<(u32, String, f32)> = (0..result.page_count())
+        .flat_map(|index| {
+            let page = result.page(index).unwrap();
+            page.text_runs()
+                .iter()
+                .map(|run| (index, run.text.trim_end().to_owned(), run.origin.0))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (0, "a".to_owned(), 0.0),
+            (0, "b".to_owned(), 40.0),
+            (0, "c".to_owned(), 40.0),
+            (1, "d".to_owned(), 0.0),
+        ]
+    );
+}
