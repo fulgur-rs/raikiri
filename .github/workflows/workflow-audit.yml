@@ -1,0 +1,42 @@
+name: workflow audit
+
+# Audits the GitHub Actions workflows with zizmor (https://docs.zizmor.sh/):
+# unpinned actions, credentials persisted in checkouts, template injection,
+# excessive permissions and similar problems.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/**"
+  pull_request:
+    paths:
+      - ".github/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Audits .github/workflows and .github/dependabot.yml. Results go to
+      # the job log instead of code scanning, so no extra permission is needed.
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false
+          online-audits: false
