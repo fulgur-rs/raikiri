@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Fuzzing time per target, in seconds
+        description: Fuzzing time per target, in seconds (at most 5400)
         default: "1200"
 
 permissions:
@@ -29,13 +29,17 @@ jobs:
   fuzz:
     name: fuzz (${{ matrix.target }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         target: [parse_html, render_html]
     env:
       SECONDS_PER_TARGET: ${{ inputs.seconds || '1200' }}
+      # Makes every cargo call, and rust-cache's cache key, use nightly
+      # instead of the stable toolchain pinned in rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: nightly
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/fuzz/lsan.supp
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -65,12 +69,13 @@ jobs:
 
       - name: Build
         working-directory: fuzz
-        run: cargo +nightly fuzz build -O "${{ matrix.target }}"
+        run: |
+          cargo +nightly fuzz build -O "${{ matrix.target }}"
+          # libFuzzer refuses a corpus directory that does not exist yet.
+          mkdir -p "corpus/${{ matrix.target }}"
 
       - name: Fuzz
         working-directory: fuzz
-        env:
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/fuzz/lsan.supp
         run: >-
           cargo +nightly fuzz run -O "${{ matrix.target }}"
           "corpus/${{ matrix.target }}" seeds
@@ -80,17 +85,21 @@ jobs:
       - name: Minimize the corpus
         if: success()
         working-directory: fuzz
-        run: cargo +nightly fuzz cmin -O "${{ matrix.target }}" "corpus/${{ matrix.target }}"
+        run: >-
+          cargo +nightly fuzz cmin -O "${{ matrix.target }}"
+          "corpus/${{ matrix.target }}"
+          -- -timeout=30 -rss_limit_mb=4096
 
+      # Kept after a finding too, so the inputs found before it are not lost.
       - name: Save the corpus
-        if: success()
+        if: ${{ !cancelled() }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
 
       - name: Upload the failing input
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}

@@ -16,6 +16,7 @@ rustup toolchain install nightly
 cargo install cargo-fuzz
 cd fuzz
 export LSAN_OPTIONS=suppressions=$PWD/lsan.supp
+mkdir -p corpus/parse_html
 cargo +nightly fuzz run -O parse_html corpus/parse_html seeds -- \
     -max_total_time=600 -timeout=30 -rss_limit_mb=4096 -max_len=16384
 # Reproduce a finding:
