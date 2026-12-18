@@ -3255,9 +3255,10 @@ pub(crate) fn render_raikiri_pages_with_resources(
             .iter()
             .any(|width| (width - base_width).abs() > 0.001);
     // The provisional pagination mutates arena layout locations.  Reparse only
-    // when a later page really changes its content geometry; fixed-size WPT
-    // documents can keep the already-laid-out result and avoid a second full
-    // parse/layout pass.
+    // when a later page really changes its content geometry, or when the
+    // document floats boxes, whose later pages may be laid out again; other
+    // fixed-size WPT documents keep the already-laid-out result and avoid a
+    // second full parse/layout pass.
     // Content beside a float that ended on an earlier page is laid out
     // again from a fresh copy too, the way `raikiri_html::layout` does.
     let has_floats = first_cascade.computed.iter().any(|computed| {
