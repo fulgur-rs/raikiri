@@ -32,6 +32,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # --offline: no GitHub API calls, so no token is needed.
+      # Audits .github/workflows and .github/dependabot.yml. Results go to
+      # the job log instead of code scanning, so no extra permission is needed.
       - name: Run zizmor
-        run: pipx run zizmor==1.33.1 --offline .github/workflows
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false
+          online-audits: false

@@ -77,10 +77,11 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # release-plz pushes release branches and tags with the checkout's
-      # credentials, so they stay persisted here.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 # zizmor: ignore[artipacked]
+      # release-plz authenticates with the token in its GITHUB_TOKEN env, so
+      # the checkout does not need to persist credentials.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Cache Cargo registry
@@ -109,7 +110,8 @@ jobs:
 
       - name: Check out Release PR to synchronize the tools workspace
         if: steps.release-pr.outputs.prs_created == 'true'
-        # The next step pushes a commit to the Release PR branch.
+        # The next step pushes a commit to the Release PR branch with these
+        # credentials (the GitHub App token, not the default token).
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 # zizmor: ignore[artipacked]
         with:
           ref: ${{ fromJSON(steps.release-pr.outputs.pr).head_branch }}
@@ -146,10 +148,11 @@ jobs:
       pull-requests: read
       id-token: write  # crates.io Trusted Publishing (OIDC)
     steps:
-      # release-plz pushes release branches and tags with the checkout's
-      # credentials, so they stay persisted here.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 # zizmor: ignore[artipacked]
+      # release-plz authenticates with the token in its GITHUB_TOKEN env, so
+      # the checkout does not need to persist credentials.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # cargo publish builds every package before uploading it, and

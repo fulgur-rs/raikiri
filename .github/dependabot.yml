@@ -10,10 +10,12 @@ updates:
       default-days: 7
       semver-major-days: 14
       semver-minor-days: 7
-      semver-patch-days: 3
+      # Patch releases often carry fixes; a short wait is intended.
+      semver-patch-days: 3 # zizmor: ignore[dependabot-cooldown]
 
   - package-ecosystem: github-actions
-    directory: /.github
+    # "/" makes Dependabot scan .github/workflows.
+    directory: /
     schedule:
       interval: weekly
       day: monday
