@@ -48,7 +48,7 @@ jobs:
       - name: Determine whether dependency files changed
         id: filter
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         with:
           filters: |
             dependencies:
@@ -73,12 +73,12 @@ jobs:
             manifest: tools/raikiri-js-wasmtime/Cargo.toml
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # Pinned: deny.toml keys change between cargo-deny releases.
           tool: cargo-deny@0.22.3
