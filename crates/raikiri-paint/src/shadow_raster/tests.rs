@@ -436,3 +436,261 @@ fn resource_calls_reach_the_wrapped_scene() {
     assert!(wrapped.renderer_specific_context().is_none());
     assert!(inner.commands.is_empty());
 }
+
+/// The premultiplied color at `(x, y)` of a 200x160 raster.
+fn pixel(raster: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let i = (y * 200 + x) * 4;
+    [raster[i], raster[i + 1], raster[i + 2], raster[i + 3]]
+}
+
+fn filter_of(effects: Vec<anyrender::filters::FilterEffect>) -> Option<Arc<Filter>> {
+    Some(Arc::new(Filter::linear_list(effects.into_iter())))
+}
+
+#[test]
+fn a_filtered_layer_is_drawn_from_its_filtered_image() {
+    use anyrender::filters::FilterEffect;
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    let page = Rect::new(0.0, 0.0, 200.0, 160.0);
+    let image = raster(|scene| {
+        let mut scene = ShadowImageScene::new(scene);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            filter_of(vec![FilterEffect::invert(1.0)]),
+            None,
+        );
+        // Clips, strokes, glyph-free fills and shadows inside the layer are
+        // recorded with it.
+        scene.push_clip_layer(Affine::IDENTITY, &Rect::new(0.0, 0.0, 100.0, 100.0));
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            red,
+            None,
+            &Rect::new(10.0, 10.0, 150.0, 50.0),
+        );
+        scene.pop_layer();
+        scene.stroke(
+            &Stroke::new(2.0),
+            Affine::IDENTITY,
+            red,
+            None,
+            &Rect::new(20.0, 100.0, 60.0, 140.0),
+        );
+        scene.draw_box_shadow(
+            Affine::IDENTITY,
+            Rect::new(120.0, 100.0, 140.0, 120.0),
+            red,
+            0.0,
+            0.0,
+        );
+        scene.pop_layer();
+        // Drawing goes to the scene again once the layer is closed.
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            red,
+            None,
+            &Rect::new(180.0, 0.0, 200.0, 20.0),
+        );
+    });
+    assert_eq!(pixel(&image, 50, 30), [0, 255, 255, 255]);
+    // The clip in the layer kept the fill short of x = 150.
+    assert_eq!(pixel(&image, 120, 30), [0, 0, 0, 0]);
+    assert_eq!(pixel(&image, 130, 110), [0, 255, 255, 255]);
+    assert_eq!(pixel(&image, 20, 120), [0, 255, 255, 255]);
+    assert_eq!(pixel(&image, 190, 10), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_blur_reaches_in_from_past_the_clip_of_its_layer() {
+    use anyrender::filters::FilterEffect;
+    let green = Color::from_rgba8(0, 128, 0, 255);
+    let image = raster(|scene| {
+        let mut scene = ShadowImageScene::new(scene);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 200.0, 160.0),
+            filter_of(vec![FilterEffect::blur(4.0)]),
+            None,
+        );
+        // Nested filtered layers are filtered as well.
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &Rect::new(-100.0, -100.0, 300.0, 300.0),
+            filter_of(vec![FilterEffect::opacity(1.0)]),
+            None,
+        );
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            green,
+            None,
+            &Rect::new(-50.0, -50.0, 60.0, 60.0),
+        );
+        scene.pop_layer();
+        scene.pop_layer();
+    });
+    // Far from the box's edges the blur leaves the color whole.
+    assert_eq!(pixel(&image, 5, 5), [0, 128, 0, 255]);
+    let edge = pixel(&image, 60, 30);
+    assert!(edge[3] > 64 && edge[3] < 192, "{edge:?}");
+}
+
+#[test]
+fn filters_this_scene_does_not_run_reach_the_backend() {
+    use anyrender::filters::FilterEffect;
+    let morphology = FilterEffect::Morphology(anyrender::filters::morphology::MorphologyFilter {
+        operator: anyrender::filters::morphology::MorphologyOperator::Dilate,
+        radius: 1.0,
+    });
+    let black = Color::BLACK;
+    let commands = shadow_commands(|scene| {
+        for (filter, backdrop, drawn) in [
+            (
+                filter_of(vec![morphology.clone()]),
+                None,
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+            ),
+            // A backdrop filter is not run here either.
+            (
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+            ),
+            // Past the largest image.
+            (
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
+                Rect::new(0.0, 0.0, 70000.0, 10.0),
+            ),
+            (
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
+                Rect::new(0.0, 0.0, 10.0, 70000.0),
+            ),
+            (
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
+                Rect::new(0.0, 0.0, 6000.0, 6000.0),
+            ),
+        ] {
+            let clip = Rect::new(0.0, 0.0, 80000.0, 80000.0);
+            scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &clip,
+                filter,
+                backdrop,
+            );
+            scene.fill(Fill::NonZero, Affine::IDENTITY, black, None, &drawn);
+            scene.pop_layer();
+        }
+        // A layer with nothing drawn in it draws nothing.
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 10.0, 10.0),
+            filter_of(vec![FilterEffect::invert(1.0)]),
+            None,
+        );
+        scene.pop_layer();
+    });
+    let filtered = commands
+        .iter()
+        .filter(
+            |command| matches!(command, RenderCommand::PushLayer(layer) if layer.filter.is_some()),
+        )
+        .count();
+    assert_eq!(filtered, 5);
+    let fills = commands
+        .iter()
+        .filter(|command| matches!(command, RenderCommand::Fill(_)))
+        .count();
+    assert_eq!(fills, 5);
+}
+
+#[test]
+fn a_reset_drops_the_layer_being_recorded() {
+    use anyrender::filters::FilterEffect;
+    let commands = shadow_commands(|scene| {
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 10.0, 10.0),
+            filter_of(vec![FilterEffect::invert(1.0)]),
+            None,
+        );
+        scene.reset();
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            Color::BLACK,
+            None,
+            &Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+    });
+    assert!(matches!(commands.as_slice(), [RenderCommand::Fill(_)]));
+}
+
+#[test]
+fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
+    use anyrender::filters::FilterEffect;
+    let black = Color::from_rgba8(0, 0, 0, 255);
+    // The layer is stretched four times along its x axis, then turned by
+    // 45 degrees: its blur reaches four times as far along that axis.
+    let transform = Affine::translate((100.0, 80.0))
+        * Affine::rotate(std::f64::consts::FRAC_PI_4)
+        * Affine::scale_non_uniform(4.0, 1.0);
+    let image = raster(|scene| {
+        let mut scene = ShadowImageScene::new(scene);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            transform,
+            &Rect::new(-25.0, -100.0, 25.0, 100.0),
+            filter_of(vec![FilterEffect::blur(3.0)]),
+            None,
+        );
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            black,
+            None,
+            &Rect::new(-1.0, -1.0, 1.0, 1.0),
+        );
+        scene.pop_layer();
+        // A layer drawn through a transform that flattens it shows nothing.
+        let flat = Affine::scale_non_uniform(0.0, 1.0) * Affine::rotate(0.5);
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            flat,
+            &Rect::new(0.0, 0.0, 200.0, 160.0),
+            filter_of(vec![FilterEffect::blur(3.0)]),
+            None,
+        );
+        scene.fill(
+            Fill::NonZero,
+            flat,
+            black,
+            None,
+            &Rect::new(0.0, 0.0, 9.0, 9.0),
+        );
+        scene.pop_layer();
+    });
+    // 20 pixels from the center along the stretched axis, and across it.
+    let along = pixel(&image, 114, 94)[3];
+    let across = pixel(&image, 86, 94)[3];
+    assert!(along > 0 && across == 0, "along {along}, across {across}");
+}

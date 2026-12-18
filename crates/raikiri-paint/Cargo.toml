@@ -26,6 +26,11 @@ anyrender      = { workspace = true }
 peniko         = { workspace = true }
 kurbo          = { workspace = true }
 url            = { workspace = true }
+# Raster scenes render the content of a filtered layer to an image to run its
+# filter (`ShadowImageScene`). The CPU renderer is already a dependency of the
+# crates that rasterize pages.
+anyrender_vello_cpu = { workspace = true }
+vello_cpu      = { workspace = true }
 
 [dev-dependencies]
 raikiri-html         = { workspace = true }
@@ -36,21 +41,6 @@ raikiri-html         = { workspace = true }
 # for the version pin + Pure Rust / WASM rationale — raikiri-paint is a
 # third consumer, not a reason to re-litigate that decision).
 criterion            = { workspace = true }
-# Probe-only dependency (rasterizer memory/panic characterization) — real
-# CPU rasterizer backend, not used by production code (production stays
-# anyrender-backend-agnostic via the `PaintScene` trait, per this crate's
-# module doc).
-#
-# Principle 5 Pure Rust / WASM check (package-boundary rule): this is not a new package in
-# the dependency graph. `anyrender_vello_cpu` is already a workspace
-# dependency consumed by `raikiri-vrt`, `raikiri`, and `raikiri-wpt`
-# (`grep -rl anyrender_vello_cpu crates/*/Cargo.toml`), so adding this edge
-# adds a single line to `Cargo.lock` (`raikiri-paint`'s own `dependencies`
-# list gains one entry) and zero new `[[package]]` entries — verified via
-# `git diff main -- Cargo.lock`. Whatever Pure-Rust/WASM posture this
-# dependency already has for the existing consumers is unchanged by this dev-
-# only edge; there is no new dep to evaluate.
-anyrender_vello_cpu  = { workspace = true }
 
 [[bench]]
 name = "walk"

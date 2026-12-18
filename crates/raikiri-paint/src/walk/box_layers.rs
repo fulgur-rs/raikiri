@@ -45,6 +45,17 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             BlendMode::default()
         };
         let alpha = opacity.unwrap_or(1.0);
+        // Filter Effects 1 §4: the filter applies first, then the clip, the
+        // mask and the opacity of the group, which is what a layer does with
+        // a filter, a clip and an opacity. A mask is composed over what the
+        // group painted, so with a mask the filter runs in a layer of its own
+        // inside the group.
+        let filter = compositing.then(|| self.css_filter(element)).flatten();
+        let mask = compositing.then(|| self.mask_scene(element)).flatten();
+        let (filter, inner_filter) = match mask {
+            Some(_) => (None, filter),
+            None => (filter, None),
+        };
         match &clip {
             // The shape lies in the space of the element's box, inside the
             // transforms of the element and its ancestors.
@@ -59,7 +70,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     &Rect::ZERO,
                 );
                 self.scene
-                    .push_layer(blend, alpha, Affine::IDENTITY, path, None, None);
+                    .push_layer(blend, alpha, Affine::IDENTITY, path, filter, None);
+            }
+            // A filter works in the space of the element, which the
+            // transforms of the element and its ancestors map to the page.
+            None if filter.is_some() && self.scene.transform.determinant() != 0.0 => {
+                let area = self.scene.transform.inverse().transform_rect_bbox(page);
+                self.scene
+                    .push_layer(blend, alpha, Affine::IDENTITY, &area, filter, None);
             }
             None => self
                 .scene
@@ -72,12 +90,28 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         self.open_opacities += 1;
         // CSS Masking 1 §7: the mask applies to the group inside its clip
         // and before its opacity, so it closes just before the group.
-        if let Some(mask) = compositing.then(|| self.mask_scene(element)).flatten() {
+        if let Some(mask) = mask {
             let transform = self.scene.transform;
             self.stack.push(PaintFrame::ApplyMask { mask, transform });
         }
         if let Some(t) = self.trace.as_deref_mut() {
             t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
+        }
+        if inner_filter.is_some() && self.scene.transform.determinant() != 0.0 {
+            let area = self.scene.transform.inverse().transform_rect_bbox(page);
+            self.scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &area,
+                inner_filter,
+                None,
+            );
+            self.stack.push(PaintFrame::PopOpacity);
+            self.open_opacities += 1;
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.push(crate::PaintTraceEvent::PushOpacity(node_id, 1.0));
+            }
         }
     }
 
@@ -230,6 +264,17 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         scene.append_scene(mask, Affine::IDENTITY);
         scene.pop_layer();
         scene.pop_layer();
+    }
+
+    /// The filter of the group of `element`.
+    fn css_filter(&self, element: &ElementBox<'w>) -> Option<std::sync::Arc<anyrender::Filter>> {
+        let root = self
+            .cascade
+            .computed
+            .get(self.root_id)
+            .unwrap_or(element.cv);
+        let viewport = (self.page_box.width, self.page_box.height);
+        compositing::css_filter(element.cv, root, viewport)
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
