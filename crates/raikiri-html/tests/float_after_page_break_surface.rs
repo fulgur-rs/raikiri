@@ -304,6 +304,17 @@ fn boxes_beside_ended_floats_are_laid_out_again_on_eight_pages_at_most() {
         .and_then(|page| Some(page.text_runs().first()?.origin.0));
     assert_eq!(first, Some(40.0));
     assert!(result.warnings().is_empty());
+    // A narrower page is still laid out again for its width, beside the
+    // float it keeps: its two words no longer share a line.
+    let result = lay_out(&format!(
+        "<style>@page :right{{margin-right:20px}}html{{background:white}}\
+         body{{background:silver}}</style>{BREAK}{pair}"
+    ));
+    let lines: Vec<f32> = result
+        .page(2)
+        .map(|page| page.text_runs().iter().map(|run| run.origin.0).collect())
+        .unwrap_or_default();
+    assert_eq!(lines, [40.0, 40.0]);
 }
 
 #[test]
