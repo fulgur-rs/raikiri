@@ -20,7 +20,7 @@ use raikiri_dom::{
     layout_pages_with_options,
 };
 use raikiri_style::CascadeResult;
-use raikiri_style::property::PageValue;
+use raikiri_style::property::{FloatValue, PageValue};
 use raikiri_traits::{
     ImagePixelSource, LayoutError, NodeId, RenderWarning, ReplacedResolver, WarningKind,
 };
@@ -356,9 +356,18 @@ fn continue_from(
         let mut candidates: Vec<u32> = other_widths.iter().chain(&float_pages).copied().collect();
         candidates.sort_unstable();
         candidates.dedup();
-        let next = segment
-            .document
-            .first_page_start(segment.cascade, candidates);
+        // A float page that is not also a page of another width may start
+        // inside a float going on from an earlier page: a copy that leaves
+        // out the floats before it keeps that float whole.
+        let in_floats: Vec<u32> = float_pages
+            .iter()
+            .copied()
+            .filter(|page| !other_widths.contains(page))
+            .collect();
+        let next =
+            segment
+                .document
+                .first_page_start_in_floats(segment.cascade, candidates, &in_floats);
         if let Some((float_page, start)) = next
             && float_pages.contains(&float_page)
         {
@@ -891,7 +900,18 @@ impl<'d> LeftOut<'d> {
         token: usize,
         pages: Range<usize>,
     ) -> Vec<usize> {
-        self.skipped_before(layout, token)
+        // A page that starts inside a float keeps the whole float, which
+        // goes on from where the earlier pages left it.
+        let floats = |id: &usize| {
+            self.cascade.computed.get(*id).is_some_and(|computed| {
+                matches!(computed.float, FloatValue::Left | FloatValue::Right)
+            })
+        };
+        let outermost_float = std::iter::once(token)
+            .chain(self.pristine.ancestors(token))
+            .filter(floats)
+            .last();
+        self.skipped_before(layout, outermost_float.unwrap_or(token))
             .filter(|skipped| {
                 !left_out::holds_out_of_flow_boxes(self.pristine, self.cascade, skipped, false)
                     && !self.reaches(skipped, layout, pages, &[])

@@ -103,10 +103,16 @@ fn tree_positions(document: &Document) -> Vec<u32> {
 /// relatively positioned table cell, is printed on the pages its painted
 /// position reaches, away from where layout put it in the flow.
 fn outside_normal_flow(document: &Document, cascade: &CascadeResult, node: usize) -> bool {
+    outside_flow(document, cascade, node, true)
+}
+
+/// Whether `node` is outside the normal flow of its page for a reason
+/// other than a float around it, or, with `floats`, for any reason.
+fn outside_flow(document: &Document, cascade: &CascadeResult, node: usize, floats: bool) -> bool {
     document.inclusive_ancestors(node).any(|id| {
         document.nodes[id].kind() == NodeKind::Element
             && cascade.computed.get(id).is_some_and(|_| {
-                is_floating_box_for_pagination(document, cascade, id)
+                (floats && is_floating_box_for_pagination(document, cascade, id))
                     || matches!(
                         document.nodes[id].position(),
                         PositionValue::Absolute | PositionValue::Fixed | PositionValue::Running(_)
@@ -144,8 +150,8 @@ impl Document {
     /// `Document::project_pages_with_control`. Repeated content, boxes
     /// outside the normal flow and inline-level boxes are skipped. Returns
     /// `None` when the page has no starting content this function can name,
-    /// for example a page that only continues one tall box, or one that
-    /// starts inside a multicolumn container.
+    /// for example a page that only continues one tall box or float, or one
+    /// that starts inside a multicolumn container.
     pub fn page_start(&self, cascade: &CascadeResult, page_index: u32) -> Option<PageStart> {
         self.first_page_start(cascade, [page_index])
             .map(|(_, start)| start)
@@ -160,9 +166,27 @@ impl Document {
         cascade: &CascadeResult,
         page_indices: impl IntoIterator<Item = u32>,
     ) -> Option<(u32, PageStart)> {
+        self.first_page_start_in_floats(cascade, page_indices, &[])
+    }
+
+    /// [`Document::first_page_start`], where a page of `in_floats` that
+    /// holds nothing of the normal flow, only floats going on from an
+    /// earlier page, starts in the first of those floats. Only a layout that
+    /// keeps those floats whole, and leaves out the content before them,
+    /// can resume there.
+    pub fn first_page_start_in_floats(
+        &self,
+        cascade: &CascadeResult,
+        page_indices: impl IntoIterator<Item = u32>,
+        in_floats: &[u32],
+    ) -> Option<(u32, PageStart)> {
         let order = tree_positions(self);
         page_indices.into_iter().find_map(|page_index| {
-            Some((page_index, self.page_start_in(cascade, page_index, &order)?))
+            let floats = in_floats.contains(&page_index);
+            Some((
+                page_index,
+                self.page_start_in(cascade, page_index, &order, floats)?,
+            ))
         })
     }
 
@@ -173,16 +197,44 @@ impl Document {
         cascade: &CascadeResult,
         page_index: u32,
         order: &[u32],
+        in_floats: bool,
     ) -> Option<PageStart> {
         let page = self.page_projection.page(page_index)?;
-        let mut start = page
+        // Floats that began on an earlier page and go on on this one.
+        let continued_floats: Vec<usize> = page
             .items
             .iter()
-            .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
-            .filter_map(|item| Some((item, self.item_start(item)?)))
-            .filter(|(item, _)| !outside_normal_flow(self, cascade, item.node_id.0 as usize))
-            .min_by_key(|(item, _)| order[item.node_id.0 as usize])?
-            .1;
+            .filter(|item| !item.is_repeat && item.fragment_index > 0)
+            .map(|item| item.node_id.0 as usize)
+            .filter(|&node| is_floating_box_for_pagination(self, cascade, node))
+            .collect();
+        let first_start = |in_flow: bool| {
+            page.items
+                .iter()
+                .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
+                .filter_map(|item| Some((item, self.item_start(item)?)))
+                .filter(|(item, _)| {
+                    let node = item.node_id.0 as usize;
+                    if in_flow {
+                        !outside_normal_flow(self, cascade, node)
+                    } else {
+                        !outside_flow(self, cascade, node, false)
+                            && self
+                                .inclusive_ancestors(node)
+                                .any(|id| continued_floats.contains(&id))
+                    }
+                })
+                .min_by_key(|(item, _)| order[item.node_id.0 as usize])
+                .map(|(_, start)| start)
+        };
+        // A page that holds nothing of the normal flow but floats going on
+        // from an earlier page starts in the first of them.
+        let mut start = match first_start(true) {
+            Some(start) => start,
+            None if in_floats => first_start(false)?,
+            None => return None,
+        };
+        let in_floats = in_floats && outside_normal_flow(self, cascade, start.token.node());
         let target = start.token.node();
         // Columns are balanced over their whole container, so content
         // inside one cannot resume from a single page start.
@@ -197,7 +249,7 @@ impl Document {
             !item.is_repeat
                 && item.fragment_index > 0
                 && !self.is_ancestor_or_self(node, target)
-                && !outside_normal_flow(self, cascade, node)
+                && !outside_flow(self, cascade, node, !in_floats)
                 && crate::generated_content::is_in_flow_generated_text(
                     cascade,
                     node,
@@ -482,14 +534,18 @@ impl Document {
                 .filter(|item| item.kind == PageFragmentKind::Box)
             {
                 let node = item.node_id.0 as usize;
-                if is_floating_box_for_pagination(self, cascade, node) {
+                let floating = is_floating_box_for_pagination(self, cascade, node);
+                if floating {
                     floats
                         .entry(page.page_index)
                         .or_default()
                         .push((node, item.rect));
                     let last = last_float_page.entry(node).or_insert(page.page_index);
                     *last = (*last).max(page.page_index);
-                } else if item.fragment_count > 1 && self.keeps_clear_of_floats(cascade, node) {
+                }
+                if item.fragment_count > 1
+                    && (floating || self.keeps_clear_of_floats(cascade, node))
+                {
                     boxes
                         .entry(node)
                         .or_default()
@@ -497,6 +553,14 @@ impl Document {
                 }
             }
         }
+        let order = tree_positions(self);
+        let side = |node: usize| cascade.computed.get(node).map(|computed| computed.float);
+        // A float is placed after the floats before it in source order on
+        // its own side: only those move it.
+        let moves = |float: usize, node: usize| {
+            !is_floating_box_for_pagination(self, cascade, node)
+                || (side(float) == side(node) && order[float] < order[node])
+        };
         let mut pages = BTreeSet::new();
         for (&node, fragments) in &boxes {
             let beside_ended = fragments.iter().filter_map(|&(page, rect)| {
@@ -505,6 +569,7 @@ impl Document {
                     .iter()
                     .filter(|&&(float, float_rect)| {
                         beside(rect, float_rect)
+                            && moves(float, node)
                             && self.formatting_root(cascade, float)
                                 == self.formatting_root(cascade, node)
                     })
