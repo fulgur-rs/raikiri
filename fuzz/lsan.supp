@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for allocations that live as long as the
+# process, not leaks: per-thread state of the rasterizer's worker threads
+# (rayon pool threads and their thread-local and epoch handles), which are
+# still running when the fuzzer exits, and fontconfig caches.
+leak:crossbeam_channel::context
+leak:rayon_core::registry::ThreadBuilder::run
+leak:libfontconfig
+leak:libexpat

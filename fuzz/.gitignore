@@ -1,0 +1,8 @@
+target/
+corpus/
+artifacts/
+coverage/
+# Resolved fresh on every run so that the path dependencies' versions and the
+# latest compatible third-party crates are fuzzed, without a lockfile that
+# every release bump leaves stale.
+Cargo.lock
