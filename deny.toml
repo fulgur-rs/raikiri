@@ -1,0 +1,53 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+# Checked by .github/workflows/deny.yml for the root workspace and for
+# tools/raikiri-js-wasmtime, which keeps its own lockfile.
+
+[graph]
+all-features = true
+
+[advisories]
+# Vulnerabilities and unsound advisories always fail. Unmaintained notices
+# fail only for direct dependencies of workspace crates.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licenses the published crates may depend on. A new license needs a review
+# before it is added here.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+# The tools workspace uses fewer licenses than the root one.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Crates with `publish = false` (test tools and harnesses) are not shipped.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+# Published crates must depend on versioned crates.io releases; path
+# dependencies are allowed only between crates that are not published.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: no git dependencies and no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

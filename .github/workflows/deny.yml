@@ -1,0 +1,57 @@
+name: cargo-deny
+
+# Checks dependencies for RustSec advisories, yanked releases, licenses and
+# sources (crates.io only). License, ban and source checks depend only on the
+# manifests and lockfiles, so pull requests run them when those change.
+# Advisories are published independently of this repository, so a scheduled
+# run on main reports new ones even when no pull request touches the
+# dependencies.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/deny.yml"
+  schedule:
+    # Every Monday 00:17 UTC.
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    name: cargo-deny (${{ matrix.workspace.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace:
+          - name: root
+            manifest: Cargo.toml
+          - name: raikiri-js-wasmtime
+            manifest: tools/raikiri-js-wasmtime/Cargo.toml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # Run from the repository root so both workspaces use ./deny.toml.
+      - name: Check advisories, bans, licenses and sources
+        run: cargo deny --manifest-path "${{ matrix.workspace.manifest }}" --workspace check
