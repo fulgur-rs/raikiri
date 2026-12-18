@@ -218,7 +218,7 @@ const WINDOW_END_CANDIDATES: usize = 4;
 /// Copies one layout run lays out for pages whose content was placed beside
 /// a float that ended on an earlier page. Each lays out the rest of the
 /// document again.
-pub const MAX_FLOAT_RELAYOUTS: usize = 8;
+pub(crate) const MAX_FLOAT_RELAYOUTS: usize = 8;
 
 /// The pages of one layout, with its document and cascade.
 struct Segment<'d> {
