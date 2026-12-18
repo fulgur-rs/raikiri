@@ -37,6 +37,9 @@ pub struct Continuation {
     /// The element cascade of `document`, with the page context of
     /// `first_page`.
     pub cascade: CascadeResult,
+    /// Whether the pages were laid out again because their content was
+    /// placed beside a float that ended on an earlier page.
+    pub beside_floats: bool,
 }
 
 /// Record in the copies of the document the sizes of the images that the
@@ -345,45 +348,49 @@ fn continue_from(
             })
             .map(|page| page as u32)
             .collect();
-        let float_pages = beside_floats.pages(inputs, axis, &segment, run_start);
+        let float_pages = beside_floats.pages(axis, &segment, run_start);
         let mut candidates: Vec<u32> = other_widths.iter().chain(&float_pages).copied().collect();
         candidates.sort_unstable();
         candidates.dedup();
         let next = segment
             .document
             .first_page_start(segment.cascade, candidates);
-        if let Some((page, start)) = next
-            && !other_widths.contains(&page)
+        if let Some((float_page, start)) = next
+            && float_pages.contains(&float_page)
         {
-            // The page keeps its width: only a float that ended before it
-            // moved its content aside.
-            let page = page as usize;
+            // A float that ended before the page moved its content aside. A
+            // page of another width is laid out without the float too, when
+            // the float can be left out.
+            let page = float_page as usize;
             let before =
                 segment
                     .document
-                    .page_content_before(segment.cascade, page as u32, start.token);
+                    .page_content_before(segment.cascade, float_page, start.token);
             let resume = Resume {
                 page,
                 start,
                 content_before: &before,
                 segment: &segment,
             };
-            match relayout_beside_floats(inputs, left_out, slices, geometries, &resume)? {
+            match beside_floats.relayout(inputs, left_out, slices, geometries, &resume)? {
                 Some(relaid_out) => {
-                    beside_floats.laid_out += 1;
                     slices.truncate(page);
                     slices.extend(relaid_out.pages);
                     geometries.truncate(page);
                     geometries.extend(relaid_out.geometries);
                     continuations.push(relaid_out.continuation);
                     redos.push(None);
+                    beside_floats.relaid_out_from(page);
                     run_start = page;
+                    continue;
                 }
                 None => {
                     beside_floats.refused.insert(page);
+                    if !other_widths.contains(&float_page) {
+                        continue;
+                    }
                 }
             }
-            continue;
         }
         let relaid_out = match next {
             Some((page, start)) => {
@@ -448,6 +455,7 @@ fn continue_from(
         geometries.extend(relaid_out.geometries);
         continuations.push(relaid_out.continuation);
         redos.push(redo);
+        beside_floats.relaid_out_from(page);
         run_start = page;
     }
     Ok(continuations)
@@ -469,73 +477,76 @@ impl BesideFloats {
     /// The pages after `run_start` of `segment` whose content was placed
     /// beside a float that ended on an earlier page, and that are still to
     /// be tried. A root whose blocks stack on vertical axes has none.
-    fn pages(
-        &mut self,
-        inputs: &ContinuationInputs<'_>,
-        axis: PageAxis,
-        segment: &Segment<'_>,
-        run_start: usize,
-    ) -> Vec<u32> {
+    fn pages(&self, axis: PageAxis, segment: &Segment<'_>, run_start: usize) -> Vec<u32> {
         if matches!(axis, PageAxis::X) || self.limit_reported {
             return Vec::new();
         }
-        let pages: Vec<u32> = segment
+        segment
             .document
             .pages_beside_ended_floats(segment.cascade)
             .into_iter()
             .filter(|&page| page as usize > run_start && !self.refused.contains(&(page as usize)))
-            .collect();
-        if self.laid_out < MAX_FLOAT_RELAYOUTS {
-            return pages;
+            .collect()
+    }
+
+    /// Relay out the pages from `resume`, whose content the segment placed
+    /// beside a float that ended on an earlier page, without that float.
+    ///
+    /// The copy leaves out the content wholly before the page start, which
+    /// holds the float, and lays out the rest of the document. `None` when
+    /// that content cannot be left out, when the run already laid out
+    /// [`MAX_FLOAT_RELAYOUTS`] such copies, which it reports once, or when
+    /// the copy does not reproduce the page start.
+    fn relayout(
+        &mut self,
+        inputs: &ContinuationInputs<'_>,
+        left_out: &LeftOut<'_>,
+        slices: &[PageSlice],
+        geometries: &[ResolvedPageGeometry],
+        resume: &Resume<'_, '_>,
+    ) -> Result<Option<RelaidOut>, LayoutError> {
+        let document = resume.segment.document;
+        let token = resume.start.token.node();
+        let before = left_out.before_ended_floats(document, token, resume.page..slices.len());
+        if before.is_empty() {
+            return Ok(None);
         }
-        if !pages.is_empty() {
+        if self.laid_out == MAX_FLOAT_RELAYOUTS {
             self.limit_reported = true;
             (inputs.float_relayout_limit)();
+            return Ok(None);
         }
-        Vec::new()
+        let crossing = document.crossing_boxes(resume.page as u32);
+        let copy = relayout_from(
+            inputs,
+            PageAxis::Y,
+            slices,
+            geometries,
+            RelayoutStart {
+                page: resume.page,
+                start: resume.start,
+                earlier: Some(&crossing),
+                content_before: Some(resume.content_before),
+                left_out: &before,
+            },
+        )?;
+        Ok(copy.map(|(mut continuation, pages)| {
+            self.laid_out += 1;
+            continuation.beside_floats = true;
+            RelaidOut {
+                geometries: (inputs.page_geometries)(&pages),
+                continuation,
+                pages,
+                windowed: false,
+            }
+        }))
     }
-}
 
-/// Relay out the pages from `resume`, whose content the segment placed
-/// beside a float that ended on an earlier page, without that float.
-///
-/// The copy leaves out the content wholly before the page start, which holds
-/// the float, and lays out the rest of the document. `None` when that
-/// content cannot be left out, or the copy does not reproduce the page
-/// start: a copy that keeps the float places the content beside it again.
-fn relayout_beside_floats(
-    inputs: &ContinuationInputs<'_>,
-    left_out: &LeftOut<'_>,
-    slices: &[PageSlice],
-    geometries: &[ResolvedPageGeometry],
-    resume: &Resume<'_, '_>,
-) -> Result<Option<RelaidOut>, LayoutError> {
-    let document = resume.segment.document;
-    let token = resume.start.token.node();
-    let crossing = document.crossing_boxes(resume.page as u32);
-    let before = left_out.before_ended_floats(document, token, resume.page..slices.len());
-    if before.is_empty() {
-        return Ok(None);
+    /// Note that a copy now lays out the pages from `page` on, so the pages
+    /// after it no copy could be laid out for may be tried again.
+    fn relaid_out_from(&mut self, page: usize) {
+        self.refused.retain(|&refused| refused <= page);
     }
-    let copy = relayout_from(
-        inputs,
-        PageAxis::Y,
-        slices,
-        geometries,
-        RelayoutStart {
-            page: resume.page,
-            start: resume.start,
-            earlier: Some(&crossing),
-            content_before: Some(resume.content_before),
-            left_out: &before,
-        },
-    )?;
-    Ok(copy.map(|(continuation, pages)| RelaidOut {
-        geometries: (inputs.page_geometries)(&pages),
-        continuation,
-        pages,
-        windowed: false,
-    }))
 }
 
 /// The windows, in pages of the first layout, that a relayout from page
@@ -1386,6 +1397,7 @@ impl<'a> Relayout<'a> {
                     first_page: self.resume.page as u32,
                     document: self.document,
                     cascade: self.cascade,
+                    beside_floats: false,
                 },
                 pages,
             )

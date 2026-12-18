@@ -237,6 +237,18 @@ fn a_formatting_context_box_sits_beside_the_page_start_float() {
     let nested = format!("<div style='overflow:hidden'><div>{TEXT}</div></div>");
     let body = format!("{BREAK}{}{nested}", float("left", 40, 50));
     assert_eq!(lines(&body), beside);
+    // On a narrower page the box goes on at that page's full width.
+    let narrower = "<style>@page :right{margin-right:20px}</style>";
+    let body = format!("{narrower}{BREAK}{}{boxed}", float("left", 40, 50));
+    assert_eq!(
+        lines(&body),
+        [
+            (1, 40.0, 5.0),
+            (1, 40.0, 35.0),
+            (2, 0.0, 5.0),
+            (2, 0.0, 35.0)
+        ]
+    );
     // Beside a right float the box starts at the left edge on both pages.
     let body = format!("{BREAK}{}{boxed}", float("right", 40, 50));
     assert_eq!(lines(&body), [(1, 0.0, 5.0), (1, 0.0, 35.0), (2, 0.0, 5.0)]);

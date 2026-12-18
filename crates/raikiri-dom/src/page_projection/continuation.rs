@@ -504,12 +504,12 @@ impl Document {
                     .get(&page)?
                     .iter()
                     .filter(|&&(float, float_rect)| {
-                        !self.is_ancestor_or_self(float, node)
-                            && !self.is_ancestor_or_self(node, float)
-                            && beside(rect, float_rect)
+                        beside(rect, float_rect)
+                            && self.formatting_root(cascade, float)
+                                == self.formatting_root(cascade, node)
                     })
                     .map(|(float, _)| last_float_page[float])
-                    .min()
+                    .max()
             });
             for last in beside_ended {
                 if let Some(&(page, _)) = fragments.iter().find(|&&(page, _)| page > last) {
@@ -518,6 +518,29 @@ impl Document {
             }
         }
         pages.into_iter().collect()
+    }
+
+    /// The nearest ancestor of `node` that holds the floats around it: the
+    /// root, or a box that establishes a formatting context for its content,
+    /// such as a float, a flex or grid item, or a scroll container.
+    fn formatting_root(&self, cascade: &CascadeResult, node: usize) -> usize {
+        let establishes = |id: usize| {
+            let parent_lays_out_items = self.nodes[id].parent.is_some_and(|parent| {
+                cascade
+                    .computed
+                    .get(parent)
+                    .is_some_and(|computed| computed.display.is_flex_or_grid_container())
+            });
+            cascade.computed.get(id).is_some_and(|computed| {
+                computed.float != raikiri_style::property::FloatValue::None
+                    || crate::layout::ifc::generated_blocks::establishes_formatting_context(
+                        computed,
+                    )
+            }) || parent_lays_out_items
+        };
+        self.ancestors(node)
+            .find(|&id| id == self.root || establishes(id))
+            .unwrap_or(self.root)
     }
 
     /// Whether `node` is a block-level box in the normal flow that keeps its

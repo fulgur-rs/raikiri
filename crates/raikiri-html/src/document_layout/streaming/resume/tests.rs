@@ -886,3 +886,42 @@ fn a_box_sized_by_its_content_streams_like_batch() {
     .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Boxes beside floats that end before the boxes' later pages are laid out
+/// again, as many times in a streamed layout as in a batch one, so the
+/// streamed layouts stop resuming once one of them was laid out again.
+#[test]
+fn boxes_beside_ended_floats_stream_like_batch() {
+    let mut html = String::from("<!doctype html><body>");
+    for section in 0..12 {
+        html.push_str(&format!(
+            "<section style='break-before: page'>\
+             <div style='float: left; width: 200px; height: 100px'></div>\
+             <div style='overflow: hidden'>{}</div></section>",
+            paragraphs(1, 900).replace("<p id=p0>", &format!("<p id=p{section}>"))
+        ));
+    }
+    html.push_str("</body>");
+    let (expected, _) = batch(&html);
+    let (pages, summary, resumed) = stream(&html, 2048);
+    assert!(expected.len() > 12, "every box goes on to another page");
+    assert_eq!(pages.len(), expected.len());
+    for (streamed, batch) in pages.iter().zip(&expected) {
+        assert!(
+            same(streamed, batch),
+            "streamed:\n{streamed}\nbatch:\n{batch}"
+        );
+    }
+    assert_eq!(resumed, 0);
+    let limits = summary
+        .warnings
+        .iter()
+        .filter(|warning| {
+            matches!(
+                warning.kind,
+                raikiri_traits::WarningKind::FloatRelayoutLimitReached
+            )
+        })
+        .count();
+    assert_eq!(limits, 1);
+}
