@@ -14,7 +14,6 @@ tiny-skia      = { workspace = true }
 [dev-dependencies]
 anyrender           = { workspace = true }
 anyrender_vello_cpu = { workspace = true }
-vello_cpu           = { workspace = true }  # rayon thread-pin test only; production path stays anyrender-only.
 peniko              = { workspace = true }
 kurbo               = { workspace = true }
 tempfile            = { workspace = true }  # Synthetic fixture dirs for reference-harness self-tests; workspace-centralized (root Cargo.toml declares tempfile = "3").

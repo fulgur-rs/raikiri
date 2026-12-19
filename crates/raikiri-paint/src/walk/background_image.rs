@@ -1,6 +1,7 @@
 //! The tiling of a decoded URL background image (CSS Backgrounds 3 §3.4–§3.6).
 
 use super::*;
+use anyrender::AntiAliasing;
 use raikiri_dom::image_geometry::BackgroundTiles;
 use raikiri_style::property::{BackgroundRepeat, BackgroundRepeatKeyword};
 
@@ -88,7 +89,7 @@ impl ImageLayer<'_> {
             x: self.x_tiles(&tiles),
             y: self.y_tiles(&tiles),
         };
-        scene.push_clip_layer(Affine::IDENTITY, &self.painting);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &self.painting);
         match (grid.x.continuous, grid.y.continuous) {
             (true, true) => self.fill_covering(scene, &grid, &brush),
             (true, false) => self.fill_rows(scene, &grid, &brush),
@@ -182,6 +183,7 @@ impl ImageLayer<'_> {
             grid.pattern(brush).as_ref(),
             Some(Affine::translate((origin_x, origin_y)) * self.tile_scale(tile_w, tile_h)),
             &self.painting,
+            AntiAliasing::Enabled,
         );
     }
 
@@ -201,6 +203,7 @@ impl ImageLayer<'_> {
                     self.painting.x1,
                     *tile_y + height,
                 ),
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -221,6 +224,7 @@ impl ImageLayer<'_> {
                 pattern.as_ref(),
                 Some(Affine::translate((*tile_x, origin_y)) * self.tile_scale(*width, tile_h)),
                 &Rect::new(*tile_x, self.painting.y0, *tile_x + width, self.painting.y1),
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -241,6 +245,7 @@ impl ImageLayer<'_> {
                     brush.as_ref(),
                     None,
                     &tile_shape,
+                    AntiAliasing::Enabled,
                 );
             }
         }

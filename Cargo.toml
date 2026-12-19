@@ -75,7 +75,7 @@ skrifa = "0.50"
 unicode-script = "0.5"
 
 # ── Rendering (anyrender + peniko + kurbo) ─────────────────────────────
-anyrender = "0.13"
+anyrender = "0.16"
 peniko    = "0.6"
 kurbo     = "0.13"
 
@@ -135,14 +135,22 @@ wuff = "0.2.9"
 time = { version = "0.3", default-features = false, features = ["std", "parsing", "macros"] }
 
 # ── Dev-only: VRT rasterizer / snapshot / oracle ───────────────────────
-anyrender_vello_cpu = { version = "0.16", features = ["multithreading"] }
-vello_cpu           = "0.1"                      # m1.18 thread-pin test; RenderContext::new_with(RenderSettings::num_threads)
+# Rasterization runs on the calling thread: anyrender_vello_cpu builds its
+# own vello_cpu render context and offers no thread count, and raikiri's
+# raster callers parallelize across frames and tests instead. Keep its
+# `multithreading` feature off, so vello's default settings stay
+# single-threaded.
+anyrender_vello_cpu = "0.20"
 tiny-skia           = "0.12"
 insta               = "1"
 blitz-traits        = "=0.3.0-beta.2"
 blitz-html          = "=0.3.0-beta.2"
 blitz-dom           = "=0.3.0-beta.2"
 blitz-paint         = "=0.3.0-beta.2"
+# blitz-paint 0.3.0-beta.2 paints through anyrender 0.13, so the oracle
+# rasterizes with the backend release built on it, apart from raikiri's own.
+blitz-anyrender            = { package = "anyrender", version = "0.13" }
+blitz-anyrender-vello-cpu  = { package = "anyrender_vello_cpu", version = "0.16", features = ["multithreading"] }
 
 # ── Dev-only: lint fixtures + bin tests (raikiri-spike-yps) ────────────
 tempfile   = "3"

@@ -155,13 +155,13 @@ fn paint_single_page_box_shadow_emits_basic_outer_shadow_command() {
         _ => None,
     });
     let shadow = shadow.expect("basic outer box-shadow should reach the scene");
-    assert_eq!(shadow.rect.x0, 10.0);
-    assert_eq!(shadow.rect.y0, 10.0);
-    assert_eq!(shadow.rect.x1, 110.0);
-    assert_eq!(shadow.rect.y1, 110.0);
-    assert_eq!(shadow.radius, 0.0);
+    assert_eq!(shadow.box_shape.rect.x0, 10.0);
+    assert_eq!(shadow.box_shape.rect.y0, 10.0);
+    assert_eq!(shadow.box_shape.rect.x1, 110.0);
+    assert_eq!(shadow.box_shape.rect.y1, 110.0);
+    assert_eq!(shadow.box_shape.radii.top_left.x, 0.0);
     assert_eq!(shadow.std_dev, 0.0);
-    assert_eq!(shadow.brush, Color::from_rgba8(0, 255, 0, 255));
+    assert_eq!(shadow.color, Color::from_rgba8(0, 255, 0, 255));
 }
 
 #[test]
@@ -274,8 +274,11 @@ fn paint_single_page_box_shadow_resolves_current_color_and_skips_transparent() {
         })
         .collect();
     assert_eq!(shadows.len(), 1);
-    assert_eq!(shadows[0].rect, kurbo::Rect::new(4.0, 3.0, 104.0, 103.0));
-    assert_eq!(shadows[0].brush, Color::from_rgba8(10, 20, 30, 255));
+    assert_eq!(
+        shadows[0].box_shape.rect,
+        kurbo::Rect::new(4.0, 3.0, 104.0, 103.0)
+    );
+    assert_eq!(shadows[0].color, Color::from_rgba8(10, 20, 30, 255));
 }
 
 /// The RGBA pixels of a page `width` x `height` with no margins that holds
@@ -461,7 +464,7 @@ fn a_spread_shadow_rounds_only_rounded_corners() {
             .commands
             .iter()
             .find_map(|command| match command {
-                RenderCommand::BoxShadow(shadow) => Some(shadow.radius),
+                RenderCommand::BoxShadow(shadow) => Some(shadow.box_shape.radii.top_left.x),
                 _ => None,
             })
             .expect("the shadow is painted")

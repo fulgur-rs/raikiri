@@ -7,6 +7,7 @@ use raikiri_dom::ColumnRule;
 use raikiri_style::property::{BorderStyle, CssColor};
 
 use crate::bevel;
+use anyrender::AntiAliasing;
 
 const MAX_RULE_SEGMENTS: usize = 4096;
 
@@ -40,6 +41,7 @@ pub(crate) fn paint(scene: &mut impl PaintScene, rule: ColumnRule) {
             color(rule.color),
             None,
             &bounds,
+            AntiAliasing::Enabled,
         ),
     }
 }
@@ -59,6 +61,7 @@ fn paint_double(scene: &mut impl PaintScene, bounds: Rect, rule: ColumnRule) {
             color(rule.color),
             None,
             &rect,
+            AntiAliasing::Enabled,
         );
     }
 }
@@ -80,7 +83,14 @@ fn paint_ridge_or_groove(scene: &mut impl PaintScene, bounds: Rect, rule: Column
         (Rect::new(x0, y0, middle, y1), left),
         (Rect::new(middle, y0, x1, y1), right),
     ] {
-        scene.fill(Fill::NonZero, Affine::IDENTITY, color(shade), None, &rect);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            color(shade),
+            None,
+            &rect,
+            AntiAliasing::Enabled,
+        );
     }
 }
 
@@ -100,7 +110,7 @@ fn paint_dotted(scene: &mut impl PaintScene, bounds: Rect, rule: ColumnRule) {
     let spacing = length / count;
     let first = ((y0 - width / 2.0 - origin) / spacing).ceil().max(0.0) as usize;
     let last = ((y1 + width / 2.0 - origin) / spacing).floor().min(count) as usize;
-    scene.push_clip_layer(Affine::IDENTITY, &bounds);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &bounds);
     for index in first..=last {
         let dot = Circle::new(
             ((x0 + x1) / 2.0, origin + index as f64 * spacing),
@@ -112,6 +122,7 @@ fn paint_dotted(scene: &mut impl PaintScene, bounds: Rect, rule: ColumnRule) {
             color(rule.color),
             None,
             &dot,
+            AntiAliasing::Enabled,
         );
     }
     scene.pop_layer();
@@ -142,7 +153,14 @@ fn paint_dashed(scene: &mut impl PaintScene, bounds: Rect, rule: ColumnRule) {
     let stroke = Stroke::new(width)
         .with_caps(Cap::Butt)
         .with_dashes(0.0, [dash, gap]);
-    scene.push_clip_layer(Affine::IDENTITY, &bounds);
-    scene.stroke(&stroke, Affine::IDENTITY, color(rule.color), None, &path);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &bounds);
+    scene.stroke(
+        &stroke,
+        Affine::IDENTITY,
+        color(rule.color),
+        None,
+        &path,
+        AntiAliasing::Enabled,
+    );
     scene.pop_layer();
 }

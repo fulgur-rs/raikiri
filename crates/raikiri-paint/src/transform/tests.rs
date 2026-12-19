@@ -31,6 +31,7 @@ fn appending_a_captured_gradient_moves_its_stop_storage() {
             &gradient,
             brush_transform,
             &Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         let RenderCommand::Fill(fill) = &source.commands[0] else {
             panic!("fill")
@@ -109,6 +110,7 @@ fn affine_adapter_has_no_renderer_specific_context() {
 fn affine_adapter_reset_clears_inner_scene() {
     let mut inner = Scene::new();
     inner.push_layer(
+        Fill::NonZero,
         peniko::BlendMode::default(),
         1.0,
         Affine::IDENTITY,
@@ -119,4 +121,25 @@ fn affine_adapter_reset_clears_inner_scene() {
     assert!(!inner.commands.is_empty());
     adapter(&mut inner).reset();
     assert!(inner.commands.is_empty());
+}
+
+#[test]
+fn a_mask_layer_takes_the_adapter_transform() {
+    use anyrender::recording::RenderCommand;
+    let mut scene = Scene::new();
+    let mut adapter = adapter(&mut scene);
+    adapter.transform = Affine::translate((5.0, 6.0));
+    adapter.push_mask_layer(
+        peniko::Fill::EvenOdd,
+        anyrender::MaskMode::Alpha,
+        Affine::scale(2.0),
+        &kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+    );
+    let RenderCommand::PushMaskLayer(layer) = &scene.commands[0] else {
+        panic!("a mask layer")
+    };
+    assert_eq!(
+        layer.transform,
+        Affine::translate((5.0, 6.0)) * Affine::scale(2.0)
+    );
 }

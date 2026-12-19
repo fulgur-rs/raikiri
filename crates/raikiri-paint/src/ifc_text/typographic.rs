@@ -4,6 +4,7 @@
 use crate::walk::InlineProgression;
 use anyrender::{PaintScene, Scene};
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use peniko::Mix;
 use raikiri_dom::{BoxRect, Document, InlineBoxPiece, Node, NodeKind};
 use raikiri_style::PseudoElem;
@@ -762,7 +763,15 @@ impl TypographicPaint {
         first_line.finish(&mut content, clip, paint_transform, None);
         (!content.commands.is_empty()).then(|| {
             let mut composite = Scene::new();
-            composite.push_layer(Mix::Normal, opacity, clip_transform, &clip, None, None);
+            composite.push_layer(
+                Fill::NonZero,
+                Mix::Normal,
+                opacity,
+                clip_transform,
+                &clip,
+                None,
+                None,
+            );
             composite.append_scene(content, Affine::IDENTITY);
             composite.pop_layer();
             (self.normal.commands.len(), 0, 0, composite)
@@ -800,7 +809,15 @@ impl TypographicPaint {
         let mut composite = Scene::new();
         if !content.commands.is_empty() && crate::transform::is_invertible(transform) {
             if let Some(opacity) = group.opacity {
-                composite.push_layer(Mix::Normal, opacity, clip_transform, &clip, None, None);
+                composite.push_layer(
+                    Fill::NonZero,
+                    Mix::Normal,
+                    opacity,
+                    clip_transform,
+                    &clip,
+                    None,
+                    None,
+                );
             }
             composite.append_scene(content, transform);
             if group.opacity.is_some() {

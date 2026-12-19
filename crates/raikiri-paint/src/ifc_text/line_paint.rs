@@ -5,6 +5,7 @@
 use super::typographic::{self, BackgroundSlice, GroupShape, Paragraph, TypographicPaint};
 use super::{IfcPosition, draw_custom_highlights, line_rect, piece_fixed_viewport};
 use crate::text::DecorationContext;
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::Fill;
@@ -447,6 +448,7 @@ impl<'a> LinePaint<'a, '_> {
                 brush.as_ref(),
                 None,
                 &Rect::new(0.0, 0.0, f64::from(image.width), f64::from(image.height)),
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -662,6 +664,7 @@ impl<'a> LinePaint<'a, '_> {
             let target = paint.target(group);
             if clipped {
                 target.push_clip_layer(
+                    Fill::NonZero,
                     Affine::IDENTITY,
                     &Rect::new(
                         left,
@@ -682,6 +685,7 @@ impl<'a> LinePaint<'a, '_> {
                 brush.as_ref(),
                 None,
                 &Rect::new(0.0, 0.0, f64::from(pixels.width), f64::from(pixels.height)),
+                AntiAliasing::Enabled,
             );
             if clipped {
                 target.pop_layer();

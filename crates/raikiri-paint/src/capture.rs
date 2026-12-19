@@ -2,8 +2,11 @@
 //! can place it later, such as inside an opacity group that is composited
 //! once the rest of its content is known.
 
-use anyrender::{Glyph, NormalizedCoord, PaintRef, PaintScene, RenderContext, Scene};
-use kurbo::{Affine, BezPath, Rect, Shape, Stroke, Vec2};
+use anyrender::{
+    AntiAliasing, BoxShadowKind, Glyph, GlyphPixelSnap, MaskMode, NonUniformRoundedRect,
+    NormalizedCoord, PaintRef, PaintScene, RenderContext, Scene,
+};
+use kurbo::{Affine, BezPath, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Fill, FontData, StyleRef};
 use std::{any::Any, sync::Arc};
 
@@ -12,7 +15,7 @@ pub(crate) struct CaptureScene<'a, S> {
     /// Open captures, innermost last. Paint goes to the innermost one, or
     /// to `scene` when none is open.
     captures: Vec<Scene>,
-    layers: Option<Vec<Option<(Affine, BezPath)>>>,
+    layers: Option<Vec<Option<(Fill, Affine, BezPath)>>>,
 }
 
 impl<'a, S> CaptureScene<'a, S> {
@@ -52,8 +55,8 @@ impl<'a, S> CaptureScene<'a, S> {
         let mut prefix = Scene::new();
         let mut count = 0;
         if let Some(layers) = &self.layers {
-            for (transform, path) in layers[start..].iter().flatten() {
-                prefix.push_clip_layer(*transform, path);
+            for (fill, transform, path) in layers[start..].iter().flatten() {
+                prefix.push_clip_layer(*fill, *transform, path);
                 count += 1;
             }
         }
@@ -96,6 +99,7 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
     }
     fn push_layer(
         &mut self,
+        fill: Fill,
         blend: impl Into<BlendMode>,
         alpha: f32,
         transform: Affine,
@@ -106,13 +110,26 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
         if let Some(layers) = &mut self.layers {
             layers.push(None);
         }
-        forward!(self.push_layer(blend, alpha, transform, clip, filter, backdrop_filter));
+        forward!(self.push_layer(fill, blend, alpha, transform, clip, filter, backdrop_filter));
     }
-    fn push_clip_layer(&mut self, transform: Affine, clip: &impl Shape) {
+    fn push_clip_layer(&mut self, fill: Fill, transform: Affine, clip: &impl Shape) {
         if let Some(layers) = &mut self.layers {
-            layers.push(Some((transform, clip.to_path(0.1))));
+            layers.push(Some((fill, transform, clip.to_path(0.1))));
         }
-        forward!(self.push_clip_layer(transform, clip));
+        forward!(self.push_clip_layer(fill, transform, clip));
+    }
+    fn push_mask_layer(
+        &mut self,
+        fill: Fill,
+        mode: MaskMode,
+        transform: Affine,
+        clip: &impl Shape,
+    ) {
+        // A mask layer is not a plain clip, so a clip prefix does not repeat it.
+        if let Some(layers) = &mut self.layers {
+            layers.push(None);
+        }
+        forward!(self.push_mask_layer(fill, mode, transform, clip));
     }
     fn pop_layer(&mut self) {
         if let Some(layers) = &mut self.layers {
@@ -127,8 +144,16 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
-        forward!(self.stroke(style, transform, brush, brush_transform, shape));
+        forward!(self.stroke(
+            style,
+            transform,
+            brush,
+            brush_transform,
+            shape,
+            anti_aliasing
+        ));
     }
     fn fill<'a>(
         &mut self,
@@ -137,14 +162,22 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
-        forward!(self.fill(style, transform, brush, brush_transform, shape));
+        forward!(self.fill(
+            style,
+            transform,
+            brush,
+            brush_transform,
+            shape,
+            anti_aliasing
+        ));
     }
     fn draw_glyphs<'a, 's: 'a>(
         &'s mut self,
         font: &'a FontData,
         font_size: f32,
-        hint: bool,
+        pixel_snap: GlyphPixelSnap,
         normalized_coords: &'a [NormalizedCoord],
         embolden: Vec2,
         style: impl Into<StyleRef<'a>>,
@@ -153,11 +186,12 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
         transform: Affine,
         glyph_transform: Option<Affine>,
         glyphs: impl Iterator<Item = Glyph> + Clone,
+        anti_aliasing: AntiAliasing,
     ) {
         forward!(self.draw_glyphs(
             font,
             font_size,
-            hint,
+            pixel_snap,
             normalized_coords,
             embolden,
             style,
@@ -166,17 +200,20 @@ impl<S: PaintScene> PaintScene for CaptureScene<'_, S> {
             transform,
             glyph_transform,
             glyphs,
+            anti_aliasing,
         ));
     }
     fn draw_box_shadow(
         &mut self,
         transform: Affine,
-        rect: Rect,
-        brush: Color,
-        radius: f64,
+        box_shape: &NonUniformRoundedRect,
+        offset: Vec2,
+        spread: f64,
         std_dev: f64,
+        color: Color,
+        kind: BoxShadowKind,
     ) {
-        forward!(self.draw_box_shadow(transform, rect, brush, radius, std_dev));
+        forward!(self.draw_box_shadow(transform, box_shape, offset, spread, std_dev, color, kind));
     }
     fn append_scene(&mut self, scene: Scene, scene_transform: Affine) {
         forward!(self.append_scene(scene, scene_transform));

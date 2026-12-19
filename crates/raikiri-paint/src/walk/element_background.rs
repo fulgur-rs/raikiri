@@ -7,6 +7,7 @@ use super::{
     fill_rounded_background, gradient, paint_background_from_source, paint_conic_gradient,
     paint_element_border_rounded, redacted_image_url, rounded_background_path, used_border_radii,
 };
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
@@ -386,7 +387,15 @@ impl ElementBackgroundLayer<'_> {
     ) {
         let (bx0, by0, bx1, by1) = edges.border_box;
         let border_box = Rect::new(bx0, by0, bx1, by1);
-        scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &border_box, None, None);
+        scene.push_layer(
+            Fill::NonZero,
+            Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &border_box,
+            None,
+            None,
+        );
         let mut mask = *self.border;
         for side in [
             &mut mask.top,
@@ -407,6 +416,7 @@ impl ElementBackgroundLayer<'_> {
             self.border_radius,
         );
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::SrcIn),
             1.0,
             Affine::IDENTITY,
@@ -440,11 +450,18 @@ impl ElementBackgroundLayer<'_> {
     /// the gradient over it, and show more of it past the curve.
     fn paint_gradient(&self, scene: &mut impl PaintScene, gradient: &Gradient, areas: &Areas) {
         if let Some(curve) = areas.rounded.as_ref() {
-            scene.push_clip_layer(Affine::IDENTITY, curve);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, curve);
         }
         if self.bg.a != 0 {
             let base = Color::from_rgba8(self.bg.r, self.bg.g, self.bg.b, self.bg.a);
-            scene.fill(Fill::NonZero, Affine::IDENTITY, base, None, &areas.painting);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                base,
+                None,
+                &areas.painting,
+                AntiAliasing::Enabled,
+            );
         }
         if let Gradient::Conic(conic) = gradient {
             paint_conic_gradient(
@@ -488,7 +505,7 @@ impl ElementBackgroundLayer<'_> {
         let image = visible.url.as_ref().zip(self.pixel_source);
         let grouped = areas.rounded.as_ref().filter(|_| image.is_some());
         if let Some(curve) = grouped {
-            scene.push_clip_layer(Affine::IDENTITY, curve);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, curve);
         }
         if visible.color.a != 0 {
             let color = Color::from_rgba8(
@@ -499,7 +516,14 @@ impl ElementBackgroundLayer<'_> {
             );
             if grouped.is_some() {
                 // The layer clips this fill to the curve.
-                scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &painting);
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    color,
+                    None,
+                    &painting,
+                    AntiAliasing::Enabled,
+                );
             } else {
                 fill_rounded_background(
                     scene,

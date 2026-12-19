@@ -9,6 +9,7 @@ fn fill(scene: &mut impl PaintScene) {
         Color::BLACK,
         None,
         &Rect::new(0.0, 0.0, 1.0, 1.0),
+        AntiAliasing::Enabled,
     );
 }
 
@@ -56,9 +57,10 @@ fn negative_prefix_copies_only_inner_clips_and_reset_forgets_them() {
     assert_eq!(capture.clip_prefix(0).1, 0);
     capture.track_clips();
     let rect = Rect::new(0.0, 0.0, 10.0, 20.0);
-    capture.push_clip_layer(Affine::IDENTITY, &rect);
+    capture.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &rect);
     let depth = capture.layer_depth();
     capture.push_layer(
+        Fill::NonZero,
         BlendMode::default(),
         0.5,
         Affine::IDENTITY,
@@ -66,7 +68,7 @@ fn negative_prefix_copies_only_inner_clips_and_reset_forgets_them() {
         None,
         None,
     );
-    capture.push_clip_layer(Affine::translate((3.0, 4.0)), &rect);
+    capture.push_clip_layer(Fill::NonZero, Affine::translate((3.0, 4.0)), &rect);
     let (prefix, count) = capture.clip_prefix(depth);
     assert_eq!(count, 1);
     assert_eq!(prefix.commands.len(), 1);
@@ -91,4 +93,32 @@ fn resources_and_context_come_from_the_wrapped_scene() {
     );
     capture.unregister_resource(anyrender::ResourceId::new());
     assert!(capture.renderer_specific_context().is_none());
+}
+
+#[test]
+fn a_mask_layer_is_forwarded_but_left_out_of_clip_prefixes() {
+    let mut inner = Scene::new();
+    let mut capture = CaptureScene::new(&mut inner);
+    capture.track_clips();
+    let rect = Rect::new(0.0, 0.0, 10.0, 20.0);
+    capture.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &rect);
+    capture.push_mask_layer(
+        Fill::NonZero,
+        anyrender::MaskMode::Luminance,
+        Affine::IDENTITY,
+        &rect,
+    );
+    assert_eq!(capture.layer_depth(), 2);
+    let (prefix, count) = capture.clip_prefix(0);
+    assert_eq!(count, 1);
+    assert!(matches!(
+        prefix.commands.as_slice(),
+        [anyrender::recording::RenderCommand::PushClipLayer(_)]
+    ));
+    capture.pop_layer();
+    capture.pop_layer();
+    assert!(matches!(
+        inner.commands[1],
+        anyrender::recording::RenderCommand::PushMaskLayer(_)
+    ));
 }

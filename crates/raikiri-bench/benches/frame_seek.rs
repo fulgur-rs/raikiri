@@ -15,6 +15,7 @@ mod common {
     pub mod workloads;
 }
 
+use anyrender::ImageRenderer;
 use anyrender::{PaintScene, Scene};
 use common::workloads;
 use criterion::{BatchSize, Criterion};
@@ -75,40 +76,31 @@ fn page() -> PageBox {
     page
 }
 
-/// A single-threaded painter for one frame size, reused across frames.
+/// A painter for one frame size, reused across frames.
 // cov:ignore: bench-only item; workspace tests do not instrument this target.
-fn painter() -> anyrender_vello_cpu::VelloCpuScenePainter {
-    anyrender_vello_cpu::VelloCpuScenePainter {
-        render_ctx: vello_cpu::RenderContext::new_with(
-            WIDTH,
-            HEIGHT,
-            vello_cpu::RenderSettings {
-                num_threads: 0,
-                ..Default::default()
-            },
-        ),
-        resources: vello_cpu::Resources::new(),
-    }
+fn painter() -> anyrender_vello_cpu::VelloCpuImageRenderer {
+    anyrender_vello_cpu::VelloCpuImageRenderer::new(u32::from(WIDTH), u32::from(HEIGHT))
 }
 
 /// Rasterize `scene` into `buffer` with `painter`.
 // cov:ignore: bench-only item; workspace tests do not instrument this target.
 fn raster(
-    painter: &mut anyrender_vello_cpu::VelloCpuScenePainter,
+    painter: &mut anyrender_vello_cpu::VelloCpuImageRenderer,
     scene: Scene,
     buffer: &mut [u8],
     shadow_images: bool,
 ) {
-    painter.render_ctx.reset();
-    if shadow_images {
-        raikiri_paint::ShadowImageScene::new(painter).append_scene(scene, Default::default());
-    } else {
-        painter.append_scene(scene, Default::default());
-    }
-    painter.render_ctx.flush();
-    painter.render_ctx.render(
-        vello_cpu::PixmapMut::new(WIDTH, HEIGHT, buffer).expect("buffer fits the frame"),
-        &mut painter.resources,
+    painter.reset();
+    painter.render(
+        |painter| {
+            if shadow_images {
+                raikiri_paint::ShadowImageScene::new(painter)
+                    .append_scene(scene, Default::default());
+            } else {
+                painter.append_scene(scene, Default::default());
+            }
+        },
+        buffer,
     );
 }
 
@@ -176,13 +168,12 @@ fn bench_frames(c: &mut Criterion) {
         });
     }
     // Paint and raster end to end: a one-off PNG snapshot (fresh render
-    // context, vello's default worker threads, PNG encoding) against a reused
-    // single-threaded frame renderer writing RGBA.
+    // context, PNG encoding) against a reused frame renderer writing RGBA.
     let scene = raikiri::build_page_scene(&document.dom, &cascade, page);
     group.bench_function("png_snapshot_frame", |b| {
         b.iter(|| black_box(scene.rasterize(&document.dom, &cascade, page).expect("png")))
     });
-    let mut renderer = raikiri::FrameRenderer::new(page, 0).expect("frame renderer");
+    let mut renderer = raikiri::FrameRenderer::new(page).expect("frame renderer");
     // The frame is opaque, so its straight RGBA equals the premultiplied
     // raster above.
     let mut rgba = vec![0; renderer.buffer_len()];

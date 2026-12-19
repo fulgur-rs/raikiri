@@ -11,6 +11,8 @@ use super::{
 use crate::text::{
     DecorationPhase, css_color_to_peniko, draw_resolved_decoration_phase, synthetic_embolden,
 };
+use anyrender::AntiAliasing;
+use anyrender::GlyphPixelSnap;
 use anyrender::PaintScene;
 use kurbo::Affine;
 use peniko::Fill;
@@ -238,7 +240,7 @@ impl<'a> LinePaint<'a, '_> {
                 scene.draw_glyphs(
                     &font,
                     font_size,
-                    true,
+                    GlyphPixelSnap::Hinted,
                     &coords,
                     synthetic_embolden(draw.run.embolden(), font_size),
                     Fill::NonZero,
@@ -247,6 +249,7 @@ impl<'a> LinePaint<'a, '_> {
                     run_transform,
                     glyph_transform,
                     draw.glyphs.iter().map(anyrender_glyph),
+                    AntiAliasing::Enabled,
                 );
             } else if !vertical && !draw.turned {
                 // Horizontal runs only: a vertical run's advances run

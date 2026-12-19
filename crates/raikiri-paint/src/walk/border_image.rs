@@ -4,6 +4,7 @@ use super::{
     ImageBrushCache, PixelCrop, averaged_part_brush, css_color, gradient_first_color, pixel_crop,
     redacted_image_url,
 };
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::Fill;
@@ -309,6 +310,7 @@ fn part_crops(
 fn paint_solid_tiles(scene: &mut impl PaintScene, part: &BorderImagePart, color: CssColor) {
     let (area_x, area_y, area_w, area_h) = part.area;
     scene.push_clip_layer(
+        Fill::NonZero,
         Affine::IDENTITY,
         &Rect::new(area_x, area_y, area_x + area_w, area_y + area_h),
     );
@@ -325,6 +327,7 @@ fn paint_solid_tiles(scene: &mut impl PaintScene, part: &BorderImagePart, color:
                     tile_x + part.tile_width,
                     tile_y + part.tile_height,
                 ),
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -343,6 +346,7 @@ fn paint_tiles(
     let (area_x, area_y, area_w, area_h) = part.area;
     let source = Rect::new(src_x, src_y, src_x + src_w, src_y + src_h);
     scene.push_clip_layer(
+        Fill::NonZero,
         Affine::IDENTITY,
         &Rect::new(area_x, area_y, area_x + area_w, area_y + area_h),
     );
@@ -356,6 +360,7 @@ fn paint_tiles(
                 brush.as_ref(),
                 Some(pixels),
                 &source,
+                AntiAliasing::Enabled,
             );
         }
     }

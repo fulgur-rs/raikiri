@@ -1,7 +1,11 @@
+use super::DrawBlurredRoundedRect;
 use super::*;
 use anyrender::Scene;
 use anyrender::recording::RenderCommand;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
+
+/// A filter region that holds everything these tests draw.
+const FILTER_REGION: kurbo::Rect = kurbo::Rect::new(-1.0e6, -1.0e6, 1.0e6, 1.0e6);
 
 const GREY: Color = Color::from_rgba8(20, 30, 40, 200);
 
@@ -35,10 +39,10 @@ fn image_shadow_matches_the_analytic_shadow() {
         (Rect::new(-1900.0, 60.0, 2100.0, 100.0), 0.0, 2.0),
     ] {
         let analytic = raster(|scene| {
-            scene.draw_box_shadow(Affine::IDENTITY, rect, GREY, radius, std_dev);
+            scene.draw_blurred_rounded_rect(Affine::IDENTITY, rect, GREY, radius, std_dev);
         });
         let image = raster(|scene| {
-            ShadowImageScene::new(scene).draw_box_shadow(
+            ShadowImageScene::new(scene).draw_blurred_rounded_rect(
                 Affine::IDENTITY,
                 rect,
                 GREY,
@@ -63,10 +67,10 @@ fn image_shadow_matches_through_a_rotation_and_scale() {
     let rect = Rect::new(-40.0, -25.0, 40.0, 25.0);
     let transform = Affine::translate((100.0, 80.0)) * Affine::rotate(0.3) * Affine::scale(1.3);
     let analytic = raster(|scene| {
-        scene.draw_box_shadow(transform, rect, GREY, 10.0, 8.0);
+        scene.draw_blurred_rounded_rect(transform, rect, GREY, 10.0, 8.0);
     });
     let image = raster(|scene| {
-        ShadowImageScene::new(scene).draw_box_shadow(transform, rect, GREY, 10.0, 8.0);
+        ShadowImageScene::new(scene).draw_blurred_rounded_rect(transform, rect, GREY, 10.0, 8.0);
     });
     let difference = largest_difference(&analytic, &image);
     assert!(difference <= 6, "channels differ by {difference}");
@@ -94,7 +98,7 @@ fn first_image(commands: &[RenderCommand]) -> (&peniko::ImageBrush, Affine) {
 fn blurred_shadow_is_drawn_from_image_corners_and_edge_gradients() {
     let rect = Rect::new(10.0, 20.0, 110.0, 70.0);
     let commands = shadow_commands(|scene| {
-        scene.draw_box_shadow(Affine::IDENTITY, rect, GREY, 4.0, 8.0);
+        scene.draw_blurred_rounded_rect(Affine::IDENTITY, rect, GREY, 4.0, 8.0);
     });
     let place =
         Affine::translate((10.0, 20.0)) * Affine::scale(2.0) * Affine::translate((-11.0, -11.0));
@@ -157,6 +161,7 @@ fn whole_image_raster(transform: Affine, rect: Rect, radius: f64, std_dev: f64) 
             shadow.brush.as_ref(),
             None,
             &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+            AntiAliasing::Enabled,
         );
     })
 }
@@ -206,18 +211,19 @@ fn pieces_draw_what_the_whole_image_draws() {
         ),
     ] {
         let commands = shadow_commands(|scene| {
-            scene.draw_box_shadow(transform, rect, GREY, radius, std_dev);
+            scene.draw_blurred_rounded_rect(transform, rect, GREY, radius, std_dev);
         });
         assert_eq!(commands.len(), 5, "{rect:?} is drawn in pieces");
         let whole = whole_image_raster(transform, rect, radius, std_dev);
         let pieces = raster(|scene| {
-            ShadowImageScene::new(scene).draw_box_shadow(transform, rect, GREY, radius, std_dev);
+            ShadowImageScene::new(scene)
+                .draw_blurred_rounded_rect(transform, rect, GREY, radius, std_dev);
         });
         // The gradients interpolate between the same samples the image's
         // filter does, at their own precision: the pieces stay within the
         // bound the whole image keeps to the blur model.
         let analytic = raster(|scene| {
-            scene.draw_box_shadow(transform, rect, GREY, radius, std_dev);
+            scene.draw_blurred_rounded_rect(transform, rect, GREY, radius, std_dev);
         });
         let from_whole = largest_difference(&analytic, &whole);
         let from_pieces = largest_difference(&analytic, &pieces);
@@ -240,7 +246,7 @@ fn rotated_or_thin_shadows_are_drawn_as_one_image_fill() {
         (Affine::scale(0.3), Rect::new(0.0, 0.0, 40.0, 40.0)),
     ] {
         let commands = shadow_commands(|scene| {
-            scene.draw_box_shadow(transform, rect, GREY, 0.0, 8.0);
+            scene.draw_blurred_rounded_rect(transform, rect, GREY, 0.0, 8.0);
         });
         let [RenderCommand::Fill(fill)] = commands.as_slice() else {
             panic!("{rect:?}: one fill, got {commands:?}");
@@ -297,7 +303,7 @@ fn faint_or_invalid_shadows_stay_analytic() {
         ),
     ] {
         let commands = shadow_commands(|scene| {
-            scene.draw_box_shadow(transform, rect, GREY, radius, std_dev);
+            scene.draw_blurred_rounded_rect(transform, rect, GREY, radius, std_dev);
         });
         assert!(
             matches!(commands.as_slice(), [RenderCommand::BoxShadow(_)]),
@@ -310,7 +316,7 @@ fn faint_or_invalid_shadows_stay_analytic() {
 fn magnified_shadow_is_rasterized_at_the_device_resolution() {
     let rect = Rect::new(0.0, 0.0, 40.0, 20.0);
     let commands = shadow_commands(|scene| {
-        scene.draw_box_shadow(Affine::scale(1.8), rect, GREY, 0.0, 1.5);
+        scene.draw_blurred_rounded_rect(Affine::scale(1.8), rect, GREY, 0.0, 1.5);
     });
     let (image, placed) = first_image(&commands);
     // The scale rounds up to 2: 80x40 pixels, an 8 pixel extent and one
@@ -331,7 +337,7 @@ fn magnified_shadow_is_rasterized_at_the_device_resolution() {
 fn the_same_shadow_reuses_its_image() {
     let image_id = |rect: Rect, color: Color| {
         let commands = shadow_commands(|scene| {
-            scene.draw_box_shadow(Affine::IDENTITY, rect, color, 3.0, 7.0);
+            scene.draw_blurred_rounded_rect(Affine::IDENTITY, rect, color, 3.0, 7.0);
         });
         let [RenderCommand::Fill(fill)] = commands.as_slice() else {
             panic!("one fill");
@@ -376,6 +382,7 @@ fn other_commands_pass_through_unchanged() {
     let mut source = Scene::new();
     let clip = Rect::new(0.0, 0.0, 50.0, 40.0);
     source.push_layer(
+        Fill::NonZero,
         BlendMode::default(),
         0.5,
         Affine::translate((1.0, 2.0)),
@@ -383,20 +390,28 @@ fn other_commands_pass_through_unchanged() {
         None,
         None,
     );
-    source.push_clip_layer(Affine::scale(2.0), &clip);
+    source.push_clip_layer(Fill::NonZero, Affine::scale(2.0), &clip);
     source.stroke(
         &Stroke::new(2.0),
         Affine::IDENTITY,
         GREY,
         Some(Affine::translate((3.0, 0.0))),
         &clip,
+        AntiAliasing::Enabled,
     );
-    source.fill(Fill::EvenOdd, Affine::IDENTITY, GREY, None, &clip);
+    source.fill(
+        Fill::EvenOdd,
+        Affine::IDENTITY,
+        GREY,
+        None,
+        &clip,
+        AntiAliasing::Enabled,
+    );
     let font = FontData::new(peniko::Blob::from(vec![0_u8; 4]), 0);
     source.draw_glyphs(
         &font,
         12.0,
-        false,
+        GlyphPixelSnap::None,
         &[],
         Vec2::ZERO,
         Fill::NonZero,
@@ -410,8 +425,16 @@ fn other_commands_pass_through_unchanged() {
             y: 2.0,
         }]
         .into_iter(),
+        AntiAliasing::Enabled,
     );
-    source.draw_box_shadow(Affine::IDENTITY, clip, GREY, 0.0, 0.5);
+    source.draw_blurred_rounded_rect(Affine::IDENTITY, clip, GREY, 0.0, 0.5);
+    source.push_mask_layer(
+        Fill::EvenOdd,
+        MaskMode::Luminance,
+        Affine::scale(3.0),
+        &clip,
+    );
+    source.pop_layer();
     source.pop_layer();
     source.pop_layer();
 
@@ -444,7 +467,7 @@ fn pixel(raster: &[u8], x: usize, y: usize) -> [u8; 4] {
 }
 
 fn filter_of(effects: Vec<anyrender::filters::FilterEffect>) -> Option<Arc<Filter>> {
-    Some(Arc::new(Filter::linear_list(effects.into_iter())))
+    Some(Arc::new(Filter::linear_list(effects, FILTER_REGION)))
 }
 
 #[test]
@@ -455,6 +478,7 @@ fn a_filtered_layer_is_drawn_from_its_filtered_image() {
     let image = raster(|scene| {
         let mut scene = ShadowImageScene::new(scene);
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -464,13 +488,18 @@ fn a_filtered_layer_is_drawn_from_its_filtered_image() {
         );
         // Clips, strokes, glyph-free fills and shadows inside the layer are
         // recorded with it.
-        scene.push_clip_layer(Affine::IDENTITY, &Rect::new(0.0, 0.0, 100.0, 100.0));
+        scene.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 100.0, 100.0),
+        );
         scene.fill(
             Fill::NonZero,
             Affine::IDENTITY,
             red,
             None,
             &Rect::new(10.0, 10.0, 150.0, 50.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         scene.stroke(
@@ -479,8 +508,9 @@ fn a_filtered_layer_is_drawn_from_its_filtered_image() {
             red,
             None,
             &Rect::new(20.0, 100.0, 60.0, 140.0),
+            AntiAliasing::Enabled,
         );
-        scene.draw_box_shadow(
+        scene.draw_blurred_rounded_rect(
             Affine::IDENTITY,
             Rect::new(120.0, 100.0, 140.0, 120.0),
             red,
@@ -495,6 +525,7 @@ fn a_filtered_layer_is_drawn_from_its_filtered_image() {
             red,
             None,
             &Rect::new(180.0, 0.0, 200.0, 20.0),
+            AntiAliasing::Enabled,
         );
     });
     assert_eq!(pixel(&image, 50, 30), [0, 255, 255, 255]);
@@ -512,6 +543,7 @@ fn a_blur_reaches_in_from_past_the_clip_of_its_layer() {
     let image = raster(|scene| {
         let mut scene = ShadowImageScene::new(scene);
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -521,6 +553,7 @@ fn a_blur_reaches_in_from_past_the_clip_of_its_layer() {
         );
         // Nested filtered layers are filtered as well.
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -534,6 +567,7 @@ fn a_blur_reaches_in_from_past_the_clip_of_its_layer() {
             green,
             None,
             &Rect::new(-50.0, -50.0, 60.0, 60.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         scene.pop_layer();
@@ -549,7 +583,8 @@ fn filters_this_scene_does_not_run_reach_the_backend() {
     use anyrender::filters::FilterEffect;
     let morphology = FilterEffect::Morphology(anyrender::filters::morphology::MorphologyFilter {
         operator: anyrender::filters::morphology::MorphologyOperator::Dilate,
-        radius: 1.0,
+        radius_x: 1.0,
+        radius_y: 1.0,
     });
     let black = Color::BLACK;
     let commands = shadow_commands(|scene| {
@@ -584,6 +619,7 @@ fn filters_this_scene_does_not_run_reach_the_backend() {
         ] {
             let clip = Rect::new(0.0, 0.0, 80000.0, 80000.0);
             scene.push_layer(
+                Fill::NonZero,
                 BlendMode::default(),
                 1.0,
                 Affine::IDENTITY,
@@ -591,11 +627,19 @@ fn filters_this_scene_does_not_run_reach_the_backend() {
                 filter,
                 backdrop,
             );
-            scene.fill(Fill::NonZero, Affine::IDENTITY, black, None, &drawn);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                black,
+                None,
+                &drawn,
+                AntiAliasing::Enabled,
+            );
             scene.pop_layer();
         }
         // A layer with nothing drawn in it draws nothing.
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -624,6 +668,7 @@ fn a_reset_drops_the_layer_being_recorded() {
     use anyrender::filters::FilterEffect;
     let commands = shadow_commands(|scene| {
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -638,6 +683,7 @@ fn a_reset_drops_the_layer_being_recorded() {
             Color::BLACK,
             None,
             &Rect::new(0.0, 0.0, 1.0, 1.0),
+            AntiAliasing::Enabled,
         );
     });
     assert!(matches!(commands.as_slice(), [RenderCommand::Fill(_)]));
@@ -655,6 +701,7 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
     let image = raster(|scene| {
         let mut scene = ShadowImageScene::new(scene);
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             transform,
@@ -668,11 +715,13 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
             black,
             None,
             &Rect::new(-1.0, -1.0, 1.0, 1.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         // A layer drawn through a transform that flattens it shows nothing.
         let flat = Affine::scale_non_uniform(0.0, 1.0) * Affine::rotate(0.5);
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             flat,
@@ -686,6 +735,7 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
             black,
             None,
             &Rect::new(0.0, 0.0, 9.0, 9.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
     });
@@ -693,4 +743,44 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
     let along = pixel(&image, 114, 94)[3];
     let across = pixel(&image, 86, 94)[3];
     assert!(along > 0 && across == 0, "along {along}, across {across}");
+}
+
+#[test]
+fn a_mask_layer_inside_a_filtered_layer_is_recorded_with_it() {
+    use anyrender::filters::FilterEffect;
+    let page = Rect::new(0.0, 0.0, 200.0, 160.0);
+    let mut target = Scene::new();
+    let mut scene = ShadowImageScene::new(&mut target);
+    scene.push_layer(
+        Fill::NonZero,
+        BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &page,
+        filter_of(vec![FilterEffect::invert(1.0)]),
+        None,
+    );
+    scene.push_mask_layer(Fill::NonZero, MaskMode::Alpha, Affine::IDENTITY, &page);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        GREY,
+        None,
+        &Rect::new(10.0, 10.0, 50.0, 50.0),
+        AntiAliasing::Enabled,
+    );
+    scene.pop_layer();
+    scene.pop_layer();
+    // The mask layer closes inside the filtered layer, which is then drawn
+    // as one image.
+    assert!(
+        target
+            .commands
+            .iter()
+            .all(|command| !matches!(command, RenderCommand::PushMaskLayer(_)))
+    );
+    assert!(target.commands.iter().any(|command| matches!(
+        command,
+        RenderCommand::Fill(fill) if matches!(fill.brush, anyrender::Paint::Image(_))
+    )));
 }

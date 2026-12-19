@@ -3953,8 +3953,8 @@ fn render_blitz_inner(
     width: u32,
     height: u32,
 ) -> Result<RenderedImage, Box<dyn std::error::Error>> {
-    use anyrender::render_to_buffer;
-    use anyrender_vello_cpu::VelloCpuImageRenderer;
+    use blitz_anyrender::render_to_buffer;
+    use blitz_anyrender_vello_cpu::VelloCpuImageRenderer;
     use blitz_dom::DocumentConfig;
     use blitz_html::HtmlDocument;
     use blitz_paint::paint_scene;

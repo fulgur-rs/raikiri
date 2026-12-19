@@ -2,6 +2,8 @@
 //! pseudo-element text, list markers), shaped by the inline engine with the
 //! document's fonts.
 
+use anyrender::AntiAliasing;
+use anyrender::GlyphPixelSnap;
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::{Glyph as AnyrenderGlyph, PaintScene};
 use kurbo::{Affine, Rect};
@@ -70,11 +72,15 @@ pub(crate) fn draw_shadows(
             let clip =
                 (bounds + kurbo::Vec2::new(f64::from(dx), f64::from(dy))).inflate(extent, extent);
             scene.push_layer(
+                Fill::NonZero,
                 Mix::Normal,
                 1.0,
                 Affine::IDENTITY,
                 &clip,
-                Some(Arc::new(Filter::single(FilterEffect::blur(blur / 2.0)))),
+                Some(Arc::new(Filter::single(
+                    FilterEffect::blur(blur / 2.0),
+                    clip,
+                ))),
                 None,
             );
         }
@@ -173,7 +179,7 @@ pub(crate) fn draw(
             scene.draw_glyphs(
                 &font,
                 font_size,
-                true,
+                GlyphPixelSnap::Hinted,
                 &coords,
                 crate::text::synthetic_embolden(run.embolden(), font_size),
                 Fill::NonZero,
@@ -182,6 +188,7 @@ pub(crate) fn draw(
                 transform,
                 glyph_transform,
                 glyphs.into_iter(),
+                AntiAliasing::Enabled,
             );
         }
     }

@@ -5,6 +5,7 @@ use super::{
     ImageBrushCache, clip_inset_rect, css_color, origin_inset_rect, paint_background_from_source,
     push_overflow_clip, redacted_image_url, warn_unpainted_background_layers,
 };
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{Color, Fill};
@@ -123,6 +124,7 @@ impl<'a> MarginBoxPaint<'a> {
                         css_color(color),
                         None,
                         &painting,
+                        AntiAliasing::Enabled,
                     );
                 }
             }
@@ -145,6 +147,7 @@ impl<'a> MarginBoxPaint<'a> {
                     css_color(color),
                     None,
                     &ring,
+                    AntiAliasing::Enabled,
                 );
             }
             None => warnings.push(RenderWarning::new(
@@ -215,6 +218,7 @@ impl<'a> MarginBoxPaint<'a> {
                 Color::from_rgba8(0, 255, 0, 255),
                 None,
                 &rect,
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -239,6 +243,7 @@ impl<'a> MarginBoxPaint<'a> {
                 css_color(border.color),
                 None,
                 &border_rect,
+                AntiAliasing::Enabled,
             );
         }
     }
@@ -328,6 +333,7 @@ impl<'a> MarginBoxPaint<'a> {
                     f64::from(decoded.width),
                     f64::from(decoded.height),
                 ),
+                AntiAliasing::Enabled,
             );
         }
     }

@@ -21,6 +21,7 @@
 
 use super::element_border::{band_color, bands, closed_dash_lengths};
 use super::*;
+use anyrender::AntiAliasing;
 
 /// The sides of a border in the order of the corners that follow them:
 /// top, right, bottom and left.
@@ -120,15 +121,29 @@ pub(super) fn paint_rounded_border_bands(
                     .iter(),
             );
             if whole {
-                scene.fill(Fill::EvenOdd, Affine::IDENTITY, color, None, &band_path);
+                scene.fill(
+                    Fill::EvenOdd,
+                    Affine::IDENTITY,
+                    color,
+                    None,
+                    &band_path,
+                    AntiAliasing::Enabled,
+                );
                 continue;
             }
             let mut clip = BezPath::new();
             for index in members {
                 clip.extend(clips[index].iter());
             }
-            scene.push_clip_layer(Affine::IDENTITY, &clip);
-            scene.fill(Fill::EvenOdd, Affine::IDENTITY, color, None, &band_path);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
+            scene.fill(
+                Fill::EvenOdd,
+                Affine::IDENTITY,
+                color,
+                None,
+                &band_path,
+                AntiAliasing::Enabled,
+            );
             scene.pop_layer();
         }
     }
@@ -202,8 +217,8 @@ fn paint_dashed_side(
         ring.extend(inner.reverse_subpaths().iter());
         ring
     };
-    scene.push_clip_layer(Affine::IDENTITY, clip);
-    scene.push_clip_layer(Affine::IDENTITY, &ring);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, clip);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &ring);
     let half = widths.map(|width| width / 2.0);
     let centerline = rounded_rect_path(
         edges.x0 + half[LEFT],
@@ -214,7 +229,14 @@ fn paint_dashed_side(
     );
     let thickness = widths[index];
     match closed_dash_lengths(centerline.perimeter(ACCURACY), thickness, dotted) {
-        None => scene.fill(Fill::EvenOdd, Affine::IDENTITY, color, None, &ring),
+        None => scene.fill(
+            Fill::EvenOdd,
+            Affine::IDENTITY,
+            color,
+            None,
+            &ring,
+            AntiAliasing::Enabled,
+        ),
         Some(dashes) => {
             // The pattern starts where the upper-left corner ends.
             let centerline = from_end_of_first_curve(&centerline);
@@ -224,7 +246,14 @@ fn paint_dashed_side(
                 let dashed: BezPath =
                     kurbo::dash(centerline.iter(), 0.0, &[dashes.dash, dashes.gap]).collect();
                 let stroke = Stroke::new(thickness + STROKE_BLEED).with_caps(Cap::Butt);
-                scene.stroke(&stroke, Affine::IDENTITY, color, None, &dashed);
+                scene.stroke(
+                    &stroke,
+                    Affine::IDENTITY,
+                    color,
+                    None,
+                    &dashed,
+                    AntiAliasing::Enabled,
+                );
             }
         }
     }

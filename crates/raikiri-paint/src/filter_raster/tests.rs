@@ -1,6 +1,12 @@
 use super::*;
+use crate::shadow_raster::DrawBlurredRoundedRect;
+use anyrender::AntiAliasing;
 use anyrender::filters::FilterEffect;
+use peniko::Fill;
 use peniko::color::{AlphaColor, Srgb};
+
+/// A filter region that holds everything these tests draw.
+const FILTER_REGION: kurbo::Rect = kurbo::Rect::new(-1.0e6, -1.0e6, 1.0e6, 1.0e6);
 
 /// A `width` by `height` image, transparent but for an opaque `color` in
 /// the rectangle `x0..x1` by `y0..y1`.
@@ -20,7 +26,7 @@ fn image_with(width: usize, height: usize, area: (usize, usize, usize, usize)) -
 }
 
 fn filtered(mut image: FilterImage, effects: Vec<FilterEffect>, transform: Affine) -> FilterImage {
-    let filter = Filter::linear_list(effects.into_iter());
+    let filter = Filter::linear_list(effects, FILTER_REGION);
     assert!(runs_filter(&filter));
     apply_filter(&mut image, &filter, transform);
     image
@@ -162,8 +168,8 @@ fn an_offset_and_a_flood_cover_the_image() {
 
 #[test]
 fn only_chains_of_known_effects_run_here() {
-    assert!(!runs_filter(&Filter::empty()));
-    let mut graph = Filter::empty();
+    assert!(!runs_filter(&Filter::new(FILTER_REGION)));
+    let mut graph = Filter::new(FILTER_REGION);
     let first = graph.add(FilterEffect::blur(1.0), FilterInputs::NONE);
     graph.add(
         FilterEffect::blur(1.0),
@@ -175,9 +181,10 @@ fn only_chains_of_known_effects_run_here() {
     assert!(!runs_filter(&graph));
     let morphology = FilterEffect::Morphology(anyrender::filters::morphology::MorphologyFilter {
         operator: anyrender::filters::morphology::MorphologyOperator::Dilate,
-        radius: 1.0,
+        radius_x: 1.0,
+        radius_y: 1.0,
     });
-    assert!(!runs_filter(&Filter::single(morphology)));
+    assert!(!runs_filter(&Filter::single(morphology, FILTER_REGION)));
     for mut mirrored in [
         FilterEffect::blur(1.0),
         FilterEffect::drop_shadow(1.0, 1.0, 1.0, AlphaColor::new([0.0, 0.0, 0.0, 1.0])),
@@ -187,7 +194,7 @@ fn only_chains_of_known_effects_run_here() {
             FilterEffect::DropShadow(shadow) => shadow.edge_mode = EdgeMode::Mirror,
             _ => {}
         }
-        assert!(!runs_filter(&Filter::single(mirrored)));
+        assert!(!runs_filter(&Filter::single(mirrored, FILTER_REGION)));
     }
 }
 
@@ -197,8 +204,8 @@ fn the_image_reaches_as_far_as_the_effects_move_color() {
         [
             FilterEffect::blur(2.0),
             FilterEffect::Offset(Vec2::new(-5.0, 1.0)),
-        ]
-        .into_iter(),
+        ],
+        FILTER_REGION,
     );
     let page = Rect::new(0.0, 0.0, 100.0, 100.0);
     // What was drawn, as far as the effects move it: 6 + 5 units, twice.
@@ -218,15 +225,16 @@ fn the_image_reaches_as_far_as_the_effects_move_color() {
     );
     assert_eq!(area.x0, -22.0);
     // A drop shadow reaches by its blur and the larger of its offsets.
-    let shadow = Filter::single(FilterEffect::drop_shadow(
-        -4.0,
-        2.0,
-        1.0,
-        AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
-    ));
+    let shadow = Filter::single(
+        FilterEffect::drop_shadow(-4.0, 2.0, 1.0, AlphaColor::new([0.0, 0.0, 0.0, 1.0])),
+        FILTER_REGION,
+    );
     assert_eq!(device_reach(&shadow, Affine::scale(2.0)), 14.0);
     // A flood covers its whole layer.
-    let flood = Filter::single(FilterEffect::Flood(AlphaColor::new([0.0, 0.0, 0.0, 1.0])));
+    let flood = Filter::single(
+        FilterEffect::Flood(AlphaColor::new([0.0, 0.0, 0.0, 1.0])),
+        FILTER_REGION,
+    );
     assert_eq!(
         device_area(page, Affine::IDENTITY, &flood, Rect::ZERO),
         page
@@ -243,12 +251,14 @@ fn only_filters_that_lift_transparency_paint_from_nothing() {
             FilterEffect::contrast(2.0),
             FilterEffect::sepia(1.0),
         ]
-        .into_iter()
+        .into_iter(),
+        FILTER_REGION
     )));
     let mut lift = [0.0; 20];
     lift[19] = 1.0;
     assert!(paints_from_nothing(&Filter::single(
-        FilterEffect::ColorMatrix(ColorMatrix(lift))
+        FilterEffect::ColorMatrix(ColorMatrix(lift)),
+        FILTER_REGION
     )));
     let mut transfer =
         anyrender::filters::component_transfer::ComponentTransferFilter::opacity(1.0);
@@ -256,7 +266,8 @@ fn only_filters_that_lift_transparency_paint_from_nothing() {
         [0.5, 1.0].into_iter().collect(),
     );
     assert!(paints_from_nothing(&Filter::single(
-        FilterEffect::ComponentTransfer(transfer)
+        FilterEffect::ComponentTransfer(transfer),
+        FILTER_REGION
     )));
 }
 
@@ -272,6 +283,7 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         black,
         None,
         &Rect::new(0.0, 0.0, 5.0, 5.0),
+        AntiAliasing::Enabled,
     );
     assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
     scene.stroke(
@@ -280,20 +292,27 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         black,
         None,
         &Rect::new(0.0, 0.0, 5.0, 5.0),
+        AntiAliasing::Enabled,
     );
     assert!(drawn_bounds(&scene).x0 < 0.0);
     scene.push_layer(
+        Fill::NonZero,
         peniko::BlendMode::default(),
         1.0,
         Affine::IDENTITY,
         &Rect::new(0.0, 0.0, 100.0, 100.0),
-        Some(std::sync::Arc::new(Filter::single(FilterEffect::blur(
-            10.0,
-        )))),
+        Some(std::sync::Arc::new(Filter::single(
+            FilterEffect::blur(10.0),
+            FILTER_REGION,
+        ))),
         None,
     );
-    scene.push_clip_layer(Affine::IDENTITY, &Rect::new(0.0, 0.0, 100.0, 100.0));
-    scene.draw_box_shadow(
+    scene.push_clip_layer(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &Rect::new(0.0, 0.0, 100.0, 100.0),
+    );
+    scene.draw_blurred_rounded_rect(
         Affine::IDENTITY,
         Rect::new(50.0, 50.0, 60.0, 60.0),
         black,
@@ -311,17 +330,20 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         black,
         None,
         &Rect::new(0.0, 0.0, f64::INFINITY, 1.0),
+        AntiAliasing::Enabled,
     );
     assert_eq!(drawn_bounds(&scene).x1, 96.0);
     // A nested flood covers its clip with nothing drawn in it.
     scene.push_layer(
+        Fill::NonZero,
         peniko::BlendMode::default(),
         1.0,
         Affine::translate((100.0, 0.0)),
         &Rect::new(0.0, 0.0, 50.0, 20.0),
-        Some(std::sync::Arc::new(Filter::single(FilterEffect::Flood(
-            AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
-        )))),
+        Some(std::sync::Arc::new(Filter::single(
+            FilterEffect::Flood(AlphaColor::new([0.0, 0.0, 0.0, 1.0])),
+            FILTER_REGION,
+        ))),
         None,
     );
     scene.pop_layer();
@@ -383,15 +405,13 @@ fn a_layer_that_turns_its_axes_is_filtered_in_its_own_space() {
 
 #[test]
 fn a_turned_offset_reaches_along_the_device_axes() {
-    let shadow = Filter::single(FilterEffect::drop_shadow(
-        20.0,
-        20.0,
-        0.0,
-        AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
-    ));
+    let shadow = Filter::single(
+        FilterEffect::drop_shadow(20.0, 20.0, 0.0, AlphaColor::new([0.0, 0.0, 0.0, 1.0])),
+        FILTER_REGION,
+    );
     let turned = Affine::rotate(std::f64::consts::FRAC_PI_4);
     assert!((device_reach(&shadow, turned) - 800f64.sqrt()).abs() < 1e-9);
-    let offset = Filter::single(FilterEffect::Offset(Vec2::new(0.0, 3.0)));
+    let offset = Filter::single(FilterEffect::Offset(Vec2::new(0.0, 3.0)), FILTER_REGION);
     assert!(
         (device_reach(&offset, Affine::rotate(std::f64::consts::FRAC_PI_2)) - 3.0).abs() < 1e-9
     );

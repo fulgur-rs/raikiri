@@ -1,5 +1,6 @@
 use super::*;
 
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use kurbo::{Affine, Rect};
@@ -20,7 +21,14 @@ const H: u32 = 100;
 fn draw_red_rect<S: PaintScene>(scene: &mut S) {
     let color: Color = css::RED;
     let rect = Rect::new(10.0, 10.0, 90.0, 90.0);
-    scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        color,
+        None,
+        &rect,
+        AntiAliasing::Enabled,
+    );
 }
 
 #[test]
@@ -67,7 +75,14 @@ fn render_to_buffer_leaves_untouched_pixels_transparent() {
     fn draw_blue_rect<S: PaintScene>(scene: &mut S) {
         let color: Color = css::BLUE;
         let rect = Rect::new(0.0, 0.0, 50.0, 50.0);
-        scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            color,
+            None,
+            &rect,
+            AntiAliasing::Enabled,
+        );
     }
 
     #[allow(clippy::redundant_closure)]
@@ -95,77 +110,6 @@ fn render_to_buffer_leaves_untouched_pixels_transparent() {
         inside,
         &[0, 0, 0, 0],
         "blue_buf(25,25) transparent — blue rect did not render at all",
-    );
-}
-
-/// Spec §5.2 — pinning rayon worker count and verifying byte-identity.
-///
-/// `anyrender_vello_cpu::VelloCpuImageRenderer` internally constructs
-/// `vello_cpu::RenderContext::new(w, h)` which uses `RenderSettings::default()`
-/// (num_threads = `min(available_parallelism - 1, 8)`). To check the worker count
-/// we bypass `VelloCpuImageRenderer::new` and construct `RenderContext::new_with`
-/// directly, then wrap it in `VelloCpuScenePainter` (whose fields are `pub`) to
-/// stay on the exact same production render path (`draw_fn → flush →
-/// render(PixmapMut)`) that `VelloCpuImageRenderer::render` uses
-/// (`render` uses default `RasterizerSettings`, i.e. `OptimizeSpeed`).
-///
-/// Both `num_threads: 1` and `num_threads: 4` route through
-/// `MultiThreadedDispatcher` (only `num_threads == 0` selects
-/// `SingleThreadedDispatcher`), so this test verifies rayon work-stealing
-/// determinism, not scalar-vs-rayon parity.
-fn render_with_threads(num_threads: u16) -> Vec<u8> {
-    use anyrender_vello_cpu::VelloCpuScenePainter;
-    use vello_cpu::{PixmapMut, RenderContext, RenderSettings, Resources};
-
-    let settings = RenderSettings {
-        num_threads,
-        ..Default::default()
-    };
-    let render_ctx = RenderContext::new_with(W as u16, H as u16, settings);
-    let mut scene = VelloCpuScenePainter {
-        render_ctx,
-        resources: Resources::new(),
-    };
-    draw_red_rect(&mut scene);
-    scene.render_ctx.flush();
-    let mut buf = vec![0u8; (W as usize) * (H as usize) * 4];
-    let (w, h) = (scene.render_ctx.width(), scene.render_ctx.height());
-    scene.render_ctx.render(
-        PixmapMut::new(w, h, &mut buf).unwrap(),
-        &mut scene.resources,
-    );
-    buf
-}
-
-/// Sanity: pinned-thread render still produces a non-empty buffer with the
-/// red rectangle drawn. Guards against silent no-op regressions in the
-/// pinned path (e.g. flush order, dispatcher initialization).
-#[test]
-fn rayon_thread_pin_produces_expected_buffer_shape() {
-    let buf = render_with_threads(4);
-    assert_eq!(buf.len(), (W as usize) * (H as usize) * 4);
-    let idx = (50 * (W as usize) + 50) * 4;
-    assert_ne!(
-        &buf[idx..idx + 4],
-        &[0, 0, 0, 0],
-        "pinned num_threads=4 render left (50,50) transparent — scene did not render",
-    );
-}
-
-/// spec §5.2 — pinning rayon at 1 and 4 workers must give byte-identical
-/// output. Both paths use `MultiThreadedDispatcher`; a divergence would mean
-/// rayon scheduling non-determinism leaks into pixel output, invalidating
-/// the VRT/T1 pixel-exact baseline (design doc §12.8).
-#[test]
-fn rayon_thread_pin_1_vs_4_is_byte_identical() {
-    let a = render_with_threads(1);
-    let b = render_with_threads(4);
-    assert_eq!(a.len(), b.len());
-    assert!(
-        a == b,
-        "rayon 1 vs 4 threads diverged: {} of {} bytes differ",
-        a.iter().zip(&b).filter(|(x, y)| x != y).count(),
-        a.len(),
     );
 }
 

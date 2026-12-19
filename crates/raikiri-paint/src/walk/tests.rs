@@ -1,10 +1,20 @@
 use super::*;
+use anyrender::AntiAliasing;
 use anyrender::Scene;
 use anyrender::recording::RenderCommand;
 use raikiri_dom::Document;
 use raikiri_style::property::ContentComponent;
 use raikiri_style::{ComputedLengthPercentage, build_rule_tree, cascade};
 use raikiri_traits::PaintRect;
+
+/// The effects of `filter`, in order.
+fn filter_effects(filter: &anyrender::filters::Filter) -> Vec<anyrender::filters::FilterEffect> {
+    filter
+        .nodes()
+        .iter()
+        .map(|node| node.effect.clone())
+        .collect()
+}
 
 mod canvas_sharing_tests;
 mod conic_budget_tests;
@@ -2808,7 +2818,7 @@ fn background_rounded_clip_pixel_corners() {
     )
     .expect("rounded clip must exist");
     let mut scene = Scene::new();
-    scene.push_clip_layer(kurbo::Affine::IDENTITY, &rounded);
+    scene.push_clip_layer(Fill::NonZero, kurbo::Affine::IDENTITY, &rounded);
     paint_background_image(
         &crate::walk::ImageBrushCache::default(),
         &mut scene,
@@ -3309,6 +3319,7 @@ fn background_rounded_color_and_image_are_clipped_to_the_curve_together() {
             peniko::Color::from_rgba8(255, 255, 255, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 20.0, 20.0),
+            AntiAliasing::Enabled,
         );
         let mut layer = raikiri_style::ComputedBackgroundLayer::initial();
         layer.image = BackgroundImage::Url("https://example.test/blue.png".into());
@@ -3651,6 +3662,7 @@ fn background_tile_is_placed_unsnapped_and_drawn_on_device_pixels() {
             peniko::Color::from_rgba8(255, 255, 255, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 40.0, 10.0),
+            AntiAliasing::Enabled,
         );
         let mut layer = raikiri_style::ComputedBackgroundLayer::initial();
         layer.image = BackgroundImage::Url("https://example.test/blue.png".into());
@@ -3792,6 +3804,7 @@ fn background_is_pulled_in_from_a_rounded_edge_only_when_the_border_hides_it() {
             peniko::Color::from_rgba8(255, 255, 255, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 20.0, 20.0),
+            AntiAliasing::Enabled,
         );
         paint_element_background(
             &crate::walk::ImageBrushCache::default(),
@@ -5129,15 +5142,13 @@ fn margin_box_text_shadows_are_drawn_below_the_text() {
         .commands
         .iter()
         .filter_map(|command| match command {
-            RenderCommand::PushLayer(layer) => layer.filter.as_deref().cloned(),
+            RenderCommand::PushLayer(layer) => layer.filter.as_deref().map(filter_effects),
             _ => None,
         })
         .collect();
     assert_eq!(
         filters,
-        [anyrender::filters::Filter::single(
-            anyrender::filters::FilterEffect::blur(2.0)
-        )],
+        [vec![anyrender::filters::FilterEffect::blur(2.0)]],
         "only the blurred shadow uses a filter layer, with a standard deviation of half its radius"
     );
 }

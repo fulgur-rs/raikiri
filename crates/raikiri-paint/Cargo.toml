@@ -30,7 +30,6 @@ url            = { workspace = true }
 # filter (`ShadowImageScene`). The CPU renderer is already a dependency of the
 # crates that rasterize pages.
 anyrender_vello_cpu = { workspace = true }
-vello_cpu      = { workspace = true }
 
 [dev-dependencies]
 raikiri-html         = { workspace = true }

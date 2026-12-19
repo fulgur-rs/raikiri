@@ -39,8 +39,8 @@ const FRAME: &str = "<style>body{margin:0}\
 #[test]
 fn frames_match_the_png_snapshot_across_reuse() {
     let page_box = page_box(96.0, 80.0);
-    for threads in [0, 2] {
-        let mut renderer = FrameRenderer::new(page_box, threads).expect("renderer");
+    {
+        let mut renderer = FrameRenderer::new(page_box).expect("renderer");
         assert_eq!((renderer.width(), renderer.height()), (96, 80));
         assert_eq!(renderer.buffer_len(), 96 * 80 * 4);
         let mut rgba = vec![0; renderer.buffer_len()];
@@ -57,7 +57,7 @@ fn frames_match_the_png_snapshot_across_reuse() {
                 .expect("snapshot renders");
             assert!(
                 rgba == png_pixels(&png),
-                "{threads} threads, left {left}px: frame differs from the PNG"
+                "left {left}px: frame differs from the PNG"
             );
         }
     }
@@ -102,7 +102,7 @@ fn frames_draw_images_like_the_png_snapshot() {
         <img src='https://images.test/blue.png' style='display:block;width:20px;height:10px'>";
     let (dom, cascade) = laid_out(html, page_box);
     let scene = build_page_scene(&dom, &cascade, page_box);
-    let mut renderer = FrameRenderer::new(page_box, 0).expect("renderer");
+    let mut renderer = FrameRenderer::new(page_box).expect("renderer");
     let mut rgba = vec![0; renderer.buffer_len()];
     renderer
         .render_with_images(&dom, &cascade, &Blue, &mut rgba)
@@ -119,7 +119,7 @@ fn a_buffer_of_the_wrong_size_is_rejected() {
     let page_box = page_box(16.0, 8.0);
     let (dom, cascade) = laid_out("<p>Hi</p>", page_box);
     let scene = build_page_scene(&dom, &cascade, page_box);
-    let mut renderer = FrameRenderer::new(page_box, 0).expect("renderer");
+    let mut renderer = FrameRenderer::new(page_box).expect("renderer");
     let mut rgba = vec![7; renderer.buffer_len() - 4];
     let error = renderer
         .render(&scene, &dom, &cascade, &mut rgba)
@@ -133,7 +133,7 @@ fn a_buffer_of_the_wrong_size_is_rejected() {
 
 #[test]
 fn page_boxes_past_the_raster_budget_are_rejected() {
-    let error = FrameRenderer::new(page_box(crate::MAX_RASTER_EDGE as f32 + 1.0, 1.0), 0)
+    let error = FrameRenderer::new(page_box(crate::MAX_RASTER_EDGE as f32 + 1.0, 1.0))
         .err()
         .expect("oversized page box");
     assert!(matches!(
@@ -144,7 +144,7 @@ fn page_boxes_past_the_raster_budget_are_rejected() {
         }
     ));
     assert!(matches!(
-        FrameRenderer::new(page_box(f32::NAN, 1.0), 0).err(),
+        FrameRenderer::new(page_box(f32::NAN, 1.0)).err(),
         Some(RenderError::Configuration(_))
     ));
 }

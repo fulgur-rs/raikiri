@@ -12,6 +12,7 @@
 
 use super::element_border::{Dashes, closed_dash_lengths};
 use super::*;
+use anyrender::AntiAliasing;
 use kurbo::{Cap, Circle, ParamCurve, ParamCurveArclen, PathEl, Shape, Stroke};
 
 /// The accuracy of the arc lengths, in px.
@@ -62,14 +63,25 @@ pub(super) fn paint_rounded_dashed_border(
     // The pattern is clipped to the border, as Chromium does: next to an
     // elliptical corner, or one that is rounder than the border is wide, the
     // stroke of the centerline reaches past the ring that the border covers.
-    scene.push_clip_layer(Affine::IDENTITY, &border_ring(edges, radii, thickness));
+    scene.push_clip_layer(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &border_ring(edges, radii, thickness),
+    );
     if dotted && thickness > 3.0 {
         paint_dots(scene, &centerline, dashes, thickness, color);
     } else {
         let dashed: BezPath =
             kurbo::dash(centerline.iter(), 0.0, &[dashes.dash, dashes.gap]).collect();
         let stroke = Stroke::new(thickness + STROKE_BLEED).with_caps(Cap::Butt);
-        scene.stroke(&stroke, Affine::IDENTITY, color, None, &dashed);
+        scene.stroke(
+            &stroke,
+            Affine::IDENTITY,
+            color,
+            None,
+            &dashed,
+            AntiAliasing::Enabled,
+        );
     }
     scene.pop_layer();
 }
@@ -105,7 +117,7 @@ pub(super) fn within_rounded_outer_edge<S: PaintScene>(
 ) {
     let edges = snapped_edges(rect);
     let outer = rounded_rect_path(edges.x0, edges.y0, edges.x1, edges.y1, radii);
-    scene.push_clip_layer(Affine::IDENTITY, &outer);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &outer);
     paint(scene);
     scene.pop_layer();
 }
@@ -189,5 +201,12 @@ pub(super) fn paint_dots(
         let center = segment.eval(t);
         dots.extend(Circle::new(center, thickness / 2.0).path_elements(DOT_TOLERANCE));
     }
-    scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &dots);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        color,
+        None,
+        &dots,
+        AntiAliasing::Enabled,
+    );
 }

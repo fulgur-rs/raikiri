@@ -9,6 +9,7 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
     BackgroundImage, BorderImageOutsetSide, BorderImageWidthSide, BorderStyle, Sides,
@@ -252,6 +253,7 @@ impl InlineBox<'_> {
                 f64::from(along_origin + slice_start + slice_size) + overflow_along
             };
             scene.push_clip_layer(
+                Fill::NonZero,
                 Affine::IDENTITY,
                 &progression.rect(
                     (low, high),
@@ -327,7 +329,7 @@ impl InlineBox<'_> {
                     - self.full_border.right.width().px())
                 .max(0.0);
             }
-            scene.push_clip_layer(Affine::IDENTITY, &piece_rect);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &piece_rect);
         }
         paint_element_background_layers(
             env.image_cache,
@@ -429,6 +431,7 @@ impl InlineBox<'_> {
                 piece_along.1
             };
             scene.push_clip_layer(
+                Fill::NonZero,
                 Affine::IDENTITY,
                 &progression.rect((low, high), (-UNBOUNDED, UNBOUNDED)),
             );

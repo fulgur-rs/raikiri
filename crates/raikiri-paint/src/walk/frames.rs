@@ -4,6 +4,7 @@
 use crate::text;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use raikiri_dom::paint_rules::{self, LeavingParagraphs};
 use raikiri_dom::{Document, FragmentRect};
 use raikiri_style::CascadeResult;
@@ -318,7 +319,7 @@ pub(super) fn leave_groups<'a>(
         let waiting = matches!(entry, std::collections::hash_map::Entry::Occupied(_));
         let paint = entry.or_default();
         if let Some((transform, clip)) = clip {
-            paint.push_clip_layer(transform, &clip);
+            paint.push_clip_layer(Fill::NonZero, transform, &clip);
             paint.append_scene(content, Affine::IDENTITY);
             paint.pop_layer();
         } else {

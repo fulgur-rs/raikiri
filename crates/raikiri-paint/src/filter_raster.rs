@@ -97,16 +97,22 @@ pub(crate) fn apply_filter(image: &mut FilterImage, filter: &Filter, transform: 
     for node in filter.nodes() {
         match &node.effect {
             FilterEffect::GaussianBlur(blur) => {
-                let deviation = f64::from(blur.std_deviation);
-                gaussian_blur(image, (deviation * scale.0, deviation * scale.1));
+                let deviation = (
+                    f64::from(blur.std_deviation_x),
+                    f64::from(blur.std_deviation_y),
+                );
+                gaussian_blur(image, (deviation.0 * scale.0, deviation.1 * scale.1));
             }
             FilterEffect::DropShadow(shadow) => {
-                let deviation = f64::from(shadow.std_deviation);
+                let deviation = (
+                    f64::from(shadow.std_deviation_x),
+                    f64::from(shadow.std_deviation_y),
+                );
                 let offset = linear * kurbo::Point::new(f64::from(shadow.dx), f64::from(shadow.dy));
                 let color = shadow.color.premultiply().components;
                 drop_shadow(
                     image,
-                    (deviation * scale.0, deviation * scale.1),
+                    (deviation.0 * scale.0, deviation.1 * scale.1),
                     offset.to_vec2(),
                     color,
                 );
@@ -398,9 +404,15 @@ pub(crate) fn device_reach(filter: &Filter, transform: Affine) -> f64 {
         .nodes()
         .iter()
         .map(|node| match &node.effect {
-            FilterEffect::GaussianBlur(blur) => 3.0 * f64::from(blur.std_deviation.abs()) * scale,
+            FilterEffect::GaussianBlur(blur) => {
+                3.0 * f64::from(blur.std_deviation_x.abs().max(blur.std_deviation_y.abs())) * scale
+            }
             FilterEffect::DropShadow(shadow) => {
-                3.0 * f64::from(shadow.std_deviation.abs()) * scale
+                let deviation = shadow
+                    .std_deviation_x
+                    .abs()
+                    .max(shadow.std_deviation_y.abs());
+                3.0 * f64::from(deviation) * scale
                     + shift(f64::from(shadow.dx), f64::from(shadow.dy))
             }
             FilterEffect::Offset(offset) => shift(offset.x, offset.y),
@@ -482,7 +494,7 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
                 let reach = filter.map_or(0.0, |filter| device_reach(filter, layer.transform));
                 reaches.push(reach);
             }
-            RenderCommand::PushClipLayer(_) => reaches.push(0.0),
+            RenderCommand::PushClipLayer(_) | RenderCommand::PushMaskLayer(_) => reaches.push(0.0),
             RenderCommand::PopLayer => {
                 reaches.pop();
             }
@@ -510,8 +522,15 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
                 }
             }
             RenderCommand::BoxShadow(shadow) => {
-                let blur = 3.0 * shadow.std_dev.abs();
-                let rect = shadow.rect.inflate(blur, blur);
+                let rect = anyrender::BoxShadowGeometry::new(
+                    &shadow.box_shape,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.std_dev,
+                    shadow.kind,
+                )
+                .area
+                .bounding_box();
                 add(shadow.transform.transform_rect_bbox(rect), &reaches);
             }
         }

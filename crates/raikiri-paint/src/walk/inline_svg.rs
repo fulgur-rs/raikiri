@@ -1,7 +1,9 @@
 //! The painting of an inline `<svg>` root, rasterized from its subtree.
 
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use raikiri_dom::Document;
 use raikiri_dom::inline_svg_cache::InlineSvgRaster;
 use raikiri_dom::inline_svg_style::InlineSvgElementDeclarations;
@@ -280,7 +282,7 @@ impl<'a> InlineSvg<'a> {
             content_x + f64::from(content_w),
             content_y + f64::from(content_h),
         );
-        scene.push_clip_layer(Affine::IDENTITY, &clip);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
         scene.fill(
             peniko::Fill::NonZero,
             // SVG pixels retain the CSS pixel grid. The buffer is rounded up,
@@ -289,6 +291,7 @@ impl<'a> InlineSvg<'a> {
             brush.as_ref(),
             None,
             &Rect::new(0.0, 0.0, raster_w, raster_h),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
     }

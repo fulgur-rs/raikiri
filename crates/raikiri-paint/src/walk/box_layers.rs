@@ -9,6 +9,7 @@ use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
 use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use peniko::{BlendMode, Compose, Mix};
 use raikiri_style::property::{CssColor, MaskImage, VisualBox};
 use raikiri_style::resolve::ComputedBorderRadius;
@@ -60,29 +61,32 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             // The shape lies in the space of the element's box, inside the
             // transforms of the element and its ancestors.
             Some((path, rule)) => {
-                // The CPU renderer clips a layer with the fill rule of the
-                // last fill, which an empty fill sets.
-                self.scene.fill(
-                    *rule,
-                    Affine::IDENTITY,
-                    peniko::Color::TRANSPARENT,
-                    None,
-                    &Rect::ZERO,
-                );
                 self.scene
-                    .push_layer(blend, alpha, Affine::IDENTITY, path, filter, None);
+                    .push_layer(*rule, blend, alpha, Affine::IDENTITY, path, filter, None);
             }
             // A filter works in the space of the element, which the
             // transforms of the element and its ancestors map to the page.
             None if filter.is_some() && self.scene.transform.determinant() != 0.0 => {
                 let area = self.scene.transform.inverse().transform_rect_bbox(page);
-                self.scene
-                    .push_layer(blend, alpha, Affine::IDENTITY, &area, filter, None);
+                self.scene.push_layer(
+                    Fill::NonZero,
+                    blend,
+                    alpha,
+                    Affine::IDENTITY,
+                    &area,
+                    filter,
+                    None,
+                );
             }
-            None => self
-                .scene
-                .scene
-                .push_layer(blend, alpha, Affine::IDENTITY, &page, None, None),
+            None => self.scene.scene.push_layer(
+                Fill::NonZero,
+                blend,
+                alpha,
+                Affine::IDENTITY,
+                &page,
+                None,
+                None,
+            ),
         }
         // This frame is pushed first so it closes after the
         // optional overflow clip and generated `::after` paint.
@@ -100,6 +104,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         if inner_filter.is_some() && self.scene.transform.determinant() != 0.0 {
             let area = self.scene.transform.inverse().transform_rect_bbox(page);
             self.scene.push_layer(
+                Fill::NonZero,
                 BlendMode::default(),
                 1.0,
                 Affine::IDENTITY,
@@ -168,6 +173,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     pub(super) fn apply_mask(&mut self, mask: Arc<anyrender::Scene>, transform: Affine) {
         let page = self.page_rect();
         self.scene.scene.push_layer(
+            Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::DestIn),
             1.0,
             Affine::IDENTITY,
@@ -241,6 +247,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     pub(super) fn paint_text_clipped(&mut self, node_id: usize, paint: impl FnOnce(&mut Self)) {
         let page = self.page_rect();
         self.scene.scene.push_layer(
+            Fill::NonZero,
             BlendMode::default(),
             1.0,
             Affine::IDENTITY,
@@ -254,6 +261,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let mask = mask.unwrap_or_default();
         let scene = &mut self.scene.scene;
         scene.push_layer(
+            Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::DestIn),
             1.0,
             Affine::IDENTITY,
@@ -274,7 +282,17 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .get(self.root_id)
             .unwrap_or(element.cv);
         let viewport = (self.page_box.width, self.page_box.height);
-        compositing::css_filter(element.cv, root, viewport)
+        // The filter region grows from the page, mapped into the space of the
+        // element: only what lands on the page can show.
+        let page = self.page_rect();
+        let transform = self.scene.transform;
+        // A transform that flattens the element leaves it nothing to show,
+        // so the page itself does.
+        let inverse = Some(transform)
+            .filter(|transform| transform.determinant() != 0.0)
+            .map_or(Affine::IDENTITY, |transform| transform.inverse());
+        let bounds = inverse.transform_rect_bbox(page);
+        compositing::css_filter(element.cv, root, viewport, bounds)
     }
 
     /// The shape the `clip-path` of `element` clips its group to.

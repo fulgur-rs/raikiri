@@ -26,7 +26,10 @@
 //! records their content, renders it to an image and runs the filter over
 //! it (see the `filter_raster` module).
 
-use anyrender::{Filter, Glyph, NormalizedCoord, PaintRef, PaintScene, RenderContext};
+use anyrender::{
+    AntiAliasing, BoxShadowKind, Filter, Glyph, GlyphPixelSnap, MaskMode, NonUniformRoundedRect,
+    NormalizedCoord, PaintRef, PaintScene, RenderContext,
+};
 use kurbo::{Affine, Rect, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Fill, FontData, StyleRef};
 use std::cell::RefCell;
@@ -490,6 +493,7 @@ pub struct ShadowImageScene<'a, S> {
 /// A layer pushed with a filter that this scene runs, and what is drawn into
 /// it so far.
 struct FilteredLayer {
+    fill: Fill,
     blend: BlendMode,
     alpha: f32,
     transform: Affine,
@@ -517,6 +521,7 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
     /// image and draw the image.
     fn draw_filtered(&mut self, layer: FilteredLayer) {
         let FilteredLayer {
+            fill,
             blend,
             alpha,
             transform,
@@ -547,23 +552,13 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         {
             // Too large an image: the backend gets the layer with its filter.
             self.scene
-                .push_layer(blend, alpha, transform, &clip, Some(filter), None);
+                .push_layer(fill, blend, alpha, transform, &clip, Some(filter), None);
             PaintScene::append_scene(self, content, Affine::IDENTITY);
             self.scene.pop_layer();
             return;
         }
         let (width, height) = (area.width() as u16, area.height() as u16);
-        let mut painter = anyrender_vello_cpu::VelloCpuScenePainter {
-            render_ctx: vello_cpu::RenderContext::new_with(
-                width,
-                height,
-                vello_cpu::RenderSettings {
-                    num_threads: 0,
-                    ..vello_cpu::RenderSettings::default()
-                },
-            ),
-            resources: vello_cpu::Resources::new(),
-        };
+        let mut painter = anyrender_vello_cpu::VelloCpuScenePainter::new(width, height);
         // Filtered layers and shadows inside the content are drawn as here.
         ShadowImageScene::new(&mut painter)
             .append_scene(content, Affine::translate((-area.x0, -area.y0)) * to_space);
@@ -582,13 +577,14 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             height: u32::from(height),
         });
         self.scene
-            .push_layer(blend, alpha, transform, &clip, None, None);
+            .push_layer(fill, blend, alpha, transform, &clip, None, None);
         self.scene.fill(
             Fill::NonZero,
             transform * space.inverse() * Affine::translate((area.x0, area.y0)),
             brush.as_ref(),
             None,
             &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+            AntiAliasing::Enabled,
         );
         self.scene.pop_layer();
     }
@@ -638,8 +634,14 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         {
             return true;
         }
-        self.scene
-            .fill(Fill::NonZero, place, shadow.brush.as_ref(), None, &image);
+        self.scene.fill(
+            Fill::NonZero,
+            place,
+            shadow.brush.as_ref(),
+            None,
+            &image,
+            AntiAliasing::Enabled,
+        );
         true
     }
 
@@ -693,8 +695,14 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         let (row_low, row_high) = slices.row.in_device_order(a);
         let (column_low, column_high) = slices.column.in_device_order(d);
         let mut piece = |paint: PaintRef<'_>, area: &kurbo::BezPath| {
-            self.scene
-                .fill(Fill::NonZero, Affine::IDENTITY, paint, Some(place), area);
+            self.scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                paint,
+                Some(place),
+                area,
+                AntiAliasing::Enabled,
+            );
         };
         // Every row of the middle band repeats the row profile, and every
         // column between the corners above and below it repeats the column
@@ -755,6 +763,7 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
     }
     fn push_layer(
         &mut self,
+        fill: Fill,
         blend: impl Into<BlendMode>,
         alpha: f32,
         transform: Affine,
@@ -766,7 +775,7 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
             layer.depth += 1;
             layer
                 .content
-                .push_layer(blend, alpha, transform, clip, filter, backdrop_filter);
+                .push_layer(fill, blend, alpha, transform, clip, filter, backdrop_filter);
             return;
         }
         if let Some(filter) = &filter
@@ -774,6 +783,7 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
             && crate::filter_raster::runs_filter(filter)
         {
             self.filtered = Some(FilteredLayer {
+                fill,
                 blend: blend.into(),
                 alpha,
                 transform,
@@ -785,15 +795,29 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
             return;
         }
         self.scene
-            .push_layer(blend, alpha, transform, clip, filter, backdrop_filter);
+            .push_layer(fill, blend, alpha, transform, clip, filter, backdrop_filter);
     }
-    fn push_clip_layer(&mut self, transform: Affine, clip: &impl Shape) {
+    fn push_clip_layer(&mut self, fill: Fill, transform: Affine, clip: &impl Shape) {
         if let Some(layer) = &mut self.filtered {
             layer.depth += 1;
-            layer.content.push_clip_layer(transform, clip);
+            layer.content.push_clip_layer(fill, transform, clip);
             return;
         }
-        self.scene.push_clip_layer(transform, clip);
+        self.scene.push_clip_layer(fill, transform, clip);
+    }
+    fn push_mask_layer(
+        &mut self,
+        fill: Fill,
+        mode: MaskMode,
+        transform: Affine,
+        clip: &impl Shape,
+    ) {
+        if let Some(layer) = &mut self.filtered {
+            layer.depth += 1;
+            layer.content.push_mask_layer(fill, mode, transform, clip);
+            return;
+        }
+        self.scene.push_mask_layer(fill, mode, transform, clip);
     }
     fn pop_layer(&mut self) {
         match self.filtered.take() {
@@ -813,15 +837,27 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
         if let Some(layer) = &mut self.filtered {
-            layer
-                .content
-                .stroke(style, transform, brush, brush_transform, shape);
+            layer.content.stroke(
+                style,
+                transform,
+                brush,
+                brush_transform,
+                shape,
+                anti_aliasing,
+            );
             return;
         }
-        self.scene
-            .stroke(style, transform, brush, brush_transform, shape);
+        self.scene.stroke(
+            style,
+            transform,
+            brush,
+            brush_transform,
+            shape,
+            anti_aliasing,
+        );
     }
     fn fill<'a>(
         &mut self,
@@ -830,21 +866,33 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
         if let Some(layer) = &mut self.filtered {
-            layer
-                .content
-                .fill(style, transform, brush, brush_transform, shape);
+            layer.content.fill(
+                style,
+                transform,
+                brush,
+                brush_transform,
+                shape,
+                anti_aliasing,
+            );
             return;
         }
-        self.scene
-            .fill(style, transform, brush, brush_transform, shape);
+        self.scene.fill(
+            style,
+            transform,
+            brush,
+            brush_transform,
+            shape,
+            anti_aliasing,
+        );
     }
     fn draw_glyphs<'a, 's: 'a>(
         &'s mut self,
         font: &'a FontData,
         font_size: f32,
-        hint: bool,
+        pixel_snap: GlyphPixelSnap,
         normalized_coords: &'a [NormalizedCoord],
         embolden: Vec2,
         style: impl Into<StyleRef<'a>>,
@@ -853,12 +901,13 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         transform: Affine,
         glyph_transform: Option<Affine>,
         glyphs: impl Iterator<Item = Glyph> + Clone,
+        anti_aliasing: AntiAliasing,
     ) {
         if let Some(layer) = &mut self.filtered {
             layer.content.draw_glyphs(
                 font,
                 font_size,
-                hint,
+                pixel_snap,
                 normalized_coords,
                 embolden,
                 style,
@@ -867,13 +916,14 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
                 transform,
                 glyph_transform,
                 glyphs,
+                anti_aliasing,
             );
             return;
         }
         self.scene.draw_glyphs(
             font,
             font_size,
-            hint,
+            pixel_snap,
             normalized_coords,
             embolden,
             style,
@@ -882,33 +932,116 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
             transform,
             glyph_transform,
             glyphs,
+            anti_aliasing,
         );
     }
     fn draw_box_shadow(
         &mut self,
         transform: Affine,
-        rect: Rect,
-        brush: Color,
-        radius: f64,
+        box_shape: &NonUniformRoundedRect,
+        offset: Vec2,
+        spread: f64,
         std_dev: f64,
+        color: Color,
+        kind: BoxShadowKind,
     ) {
         if let Some(layer) = &mut self.filtered {
             layer
                 .content
-                .draw_box_shadow(transform, rect, brush, radius, std_dev);
+                .draw_box_shadow(transform, box_shape, offset, spread, std_dev, color, kind);
             return;
         }
+        let Some((rect, radius)) = plain_blurred_rect(box_shape, offset, spread, kind) else {
+            self.scene
+                .draw_box_shadow(transform, box_shape, offset, spread, std_dev, color, kind);
+            return;
+        };
         if std_dev <= 0.0 {
             // An unblurred shadow is a plain rounded rectangle, filled with
             // antialiased edges as any other shape; the blurred model draws
             // its edge hard.
             let shape = kurbo::RoundedRect::from_rect(rect, radius.max(0.0));
+            self.scene.fill(
+                Fill::NonZero,
+                transform,
+                color,
+                None,
+                &shape,
+                AntiAliasing::Enabled,
+            );
+        } else if !self.draw_shadow_image(transform, rect, color, radius, std_dev) {
             self.scene
-                .fill(Fill::NonZero, transform, brush, None, &shape);
-        } else if !self.draw_shadow_image(transform, rect, brush, radius, std_dev) {
-            self.scene
-                .draw_box_shadow(transform, rect, brush, radius, std_dev);
+                .draw_box_shadow(transform, box_shape, offset, spread, std_dev, color, kind);
         }
+    }
+}
+
+/// The rectangle and corner radius of a shadow drawn by
+/// [`DrawBlurredRoundedRect`]: an unclipped outer shadow with no offset or
+/// spread, whose four corners share one circular radius. Any other shadow
+/// returns `None`.
+fn plain_blurred_rect(
+    box_shape: &NonUniformRoundedRect,
+    offset: Vec2,
+    spread: f64,
+    kind: BoxShadowKind,
+) -> Option<(Rect, f64)> {
+    let radii = box_shape.radii;
+    let radius = radii.top_left;
+    let uniform = [radii.top_right, radii.bottom_right, radii.bottom_left]
+        .iter()
+        .all(|corner| *corner == radius);
+    (kind == BoxShadowKind::OutsetUnclipped
+        && offset == Vec2::ZERO
+        && spread == 0.0
+        && uniform
+        && radius.x == radius.y)
+        .then_some((box_shape.rect, radius.x))
+}
+
+/// Drawing a blurred rounded rectangle, the shape every `box-shadow` is
+/// painted from.
+pub(crate) trait DrawBlurredRoundedRect {
+    /// Paint `rect` with its corners rounded by `radius`, blurred by a
+    /// gaussian filter with a standard deviation of `std_dev`, in `color`.
+    fn draw_blurred_rounded_rect(
+        &mut self,
+        transform: Affine,
+        rect: Rect,
+        color: Color,
+        radius: f64,
+        std_dev: f64,
+    );
+}
+
+impl<S: PaintScene> DrawBlurredRoundedRect for S {
+    fn draw_blurred_rounded_rect(
+        &mut self,
+        transform: Affine,
+        rect: Rect,
+        color: Color,
+        radius: f64,
+        std_dev: f64,
+    ) {
+        let corner = Vec2::new(radius, radius);
+        let shape = NonUniformRoundedRect::new(
+            rect,
+            anyrender::NonUniformRoundedRectRadii {
+                top_left: corner,
+                top_right: corner,
+                bottom_right: corner,
+                bottom_left: corner,
+            },
+        );
+        self.draw_box_shadow(
+            transform,
+            &shape,
+            Vec2::ZERO,
+            0.0,
+            std_dev,
+            color,
+            BoxShadowKind::OutsetUnclipped,
+        );
     }
 }
 

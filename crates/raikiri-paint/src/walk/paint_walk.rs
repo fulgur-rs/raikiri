@@ -13,6 +13,7 @@ use crate::capture::CaptureScene;
 use crate::transform::TransformScene;
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use peniko::Mix;
 use raikiri_dom::paint_rules::{self, LeavingParagraphs};
 use raikiri_dom::{CompactCounterSnapshots, Document};
@@ -657,6 +658,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             t.push(crate::PaintTraceEvent::PushOpacity(node_id, alpha));
         }
         self.scene.scene.push_layer(
+            Fill::NonZero,
             Mix::Normal,
             alpha,
             Affine::IDENTITY,

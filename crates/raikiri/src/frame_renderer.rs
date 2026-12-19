@@ -2,22 +2,24 @@
 //! buffers.
 //!
 //! [`PageScene::rasterize`] suits a one-off snapshot: it builds a fresh
-//! vello_cpu render context (with vello's default worker pool of up to
-//! `cores - 1` threads), rasterizes, and encodes a PNG. A caller that streams
-//! frames, for example to a video encoder, pays all three costs on every
-//! frame, and several such callers on one machine compete for the same cores.
+//! vello_cpu render context, rasterizes, and encodes a PNG. A caller that
+//! streams frames, for example to a video encoder, would pay all three costs
+//! on every frame.
 //!
-//! A `FrameRenderer` keeps one render context for its lifetime, lets the
-//! caller pick the worker thread count, and writes straight (not
-//! premultiplied) RGBA8 into a buffer the caller owns. The pixels are the
-//! ones [`PageScene::rasterize`] would encode into its PNG.
+//! A `FrameRenderer` keeps one render context for its lifetime and writes
+//! straight (not premultiplied) RGBA8 into a buffer the caller owns. The
+//! pixels are the ones [`PageScene::rasterize`] would encode into its PNG.
+//! Every frame is rasterized on the thread that calls
+//! [`FrameRenderer::render`], so several renderers can run side by side.
+//! This holds while nothing in the build turns on the `multithreading`
+//! feature of `anyrender_vello_cpu`, which would hand rasterization to
+//! worker threads instead.
 
-use anyrender::PaintScene;
-use anyrender_vello_cpu::VelloCpuScenePainter;
+use anyrender::ImageRenderer;
+use anyrender_vello_cpu::{VelloCpuImageRenderer, VelloCpuScenePainter};
 use raikiri_dom::Document;
 use raikiri_style::CascadeResult;
 use raikiri_traits::{PageBox, RenderError};
-use vello_cpu::{Level, RenderContext, RenderSettings, Resources};
 
 use crate::PageScene;
 use crate::raster_budget::{RasterBufferBudget, RasterBufferSize};
@@ -30,8 +32,7 @@ use crate::raster_budget::{RasterBufferBudget, RasterBufferSize};
 /// // `frames` holds documents laid out for `page_box`, for example one per
 /// // animation time; `page_box` comes from their `@page { size }`.
 /// fn encode(page_box: PageBox, frames: &[(Document, CascadeResult)]) -> Result<(), RenderError> {
-///     // Rasterize on the calling thread, so several renderers can run side by side.
-///     let mut renderer = FrameRenderer::new(page_box, 0)?;
+///     let mut renderer = FrameRenderer::new(page_box)?;
 ///     let mut rgba = vec![0; renderer.buffer_len()];
 ///     for (dom, cascade) in frames {
 ///         let scene = build_page_scene(dom, cascade, page_box);
@@ -42,40 +43,22 @@ use crate::raster_budget::{RasterBufferBudget, RasterBufferSize};
 /// }
 /// ```
 pub struct FrameRenderer {
-    painter: VelloCpuScenePainter,
+    renderer: VelloCpuImageRenderer,
     page_box: PageBox,
     size: RasterBufferSize,
 }
 
 impl FrameRenderer {
-    /// Create a renderer for frames of `page_box`, rasterized with
-    /// `threads` worker threads. With `0` threads every frame is rasterized
-    /// on the thread that calls [`Self::render`].
+    /// Create a renderer for frames of `page_box`.
     ///
     /// # Errors
     /// Returns `RenderError::Configuration` for non-finite or non-positive
     /// dimensions and `RenderError::LimitExceeded` when the page exceeds the
     /// raster edge or byte budget [`PageScene::rasterize`] uses.
-    pub fn new(page_box: PageBox, threads: u16) -> Result<Self, RenderError> {
+    pub fn new(page_box: PageBox) -> Result<Self, RenderError> {
         let size = RasterBufferBudget::new().reserve_page_box(page_box)?;
-        // Every field is set here: vello's `RenderSettings::default()` also
-        // computes its own thread count, which panics where the core count
-        // cannot be read.
-        let settings = RenderSettings {
-            level: Level::try_detect().unwrap_or(Level::baseline()),
-            num_threads: threads,
-        };
-        // The budget caps each edge at `MAX_RASTER_EDGE`, which fits in u16.
-        let render_ctx = RenderContext::new_with(
-            u16::try_from(size.width()).expect("raster edge fits in u16"),
-            u16::try_from(size.height()).expect("raster edge fits in u16"),
-            settings,
-        );
         Ok(Self {
-            painter: VelloCpuScenePainter {
-                render_ctx,
-                resources: Resources::new(),
-            },
+            renderer: VelloCpuImageRenderer::new(size.width(), size.height()),
             page_box,
             size,
         })
@@ -109,7 +92,8 @@ impl FrameRenderer {
     /// # Errors
     /// Returns `RenderError::Configuration` when `rgba` is not
     /// [`Self::buffer_len`] bytes long, and any error painting the page
-    /// returns.
+    /// returns. After a painting error `rgba` holds an unspecified,
+    /// partly painted frame.
     pub fn render(
         &mut self,
         scene: &PageScene,
@@ -171,18 +155,16 @@ impl FrameRenderer {
                 self.buffer_len(),
             )));
         }
-        self.painter.reset();
+        // The render context keeps what was drawn into it until reset, so
+        // each frame starts from an empty one.
+        self.renderer.reset();
+        let mut painted = Ok(());
         // Blurred shadows are drawn from cached images on raster output.
-        paint(&mut raikiri_paint::ShadowImageScene::new(&mut self.painter))?;
-        let painter = &mut self.painter;
-        painter.render_ctx.flush();
-        let width = painter.render_ctx.width();
-        let height = painter.render_ctx.height();
-        painter.render_ctx.render(
-            vello_cpu::PixmapMut::new(width, height, rgba)
-                .expect("buffer length was checked against the frame size"),
-            &mut painter.resources,
+        self.renderer.render(
+            |painter| painted = paint(&mut raikiri_paint::ShadowImageScene::new(painter)),
+            rgba,
         );
+        painted?;
         demultiply(rgba);
         Ok(())
     }

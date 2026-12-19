@@ -6,6 +6,15 @@ use raikiri_style::{build_rule_tree, cascade};
 use raikiri_traits::PageBox;
 use shodo::Fragment;
 
+/// The effects of `filter`, in order.
+fn filter_effects(filter: &anyrender::filters::Filter) -> Vec<anyrender::filters::FilterEffect> {
+    filter
+        .nodes()
+        .iter()
+        .map(|node| node.effect.clone())
+        .collect()
+}
+
 const FONT_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../raikiri-dom/tests/data/text-autospace"
@@ -1356,16 +1365,11 @@ fn a_blurred_shadow_is_drawn_inside_a_filter_layer() {
         .commands
         .iter()
         .filter_map(|c| match c {
-            RenderCommand::PushLayer(layer) => layer.filter.as_deref().cloned(),
+            RenderCommand::PushLayer(layer) => layer.filter.as_deref().map(filter_effects),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        filters,
-        [anyrender::filters::Filter::single(
-            anyrender::filters::FilterEffect::blur(1.5)
-        )]
-    );
+    assert_eq!(filters, [vec![anyrender::filters::FilterEffect::blur(1.5)]]);
     assert_eq!(
         format!("{:?}", runs_in_order(&on)),
         "[(67, 64, 576, \"Solid(AlphaColor { components: [1.0, 0.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> })\"), (68, 704, 576, \"Solid(AlphaColor { components: [1.0, 0.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> })\"), (67, 0, 512, \"Solid(AlphaColor { components: [0.0, 0.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> })\"), (68, 640, 512, \"Solid(AlphaColor { components: [0.0, 0.0, 0.0, 1.0], cs: PhantomData<color::colorspace::Srgb> })\")]"
@@ -1963,12 +1967,12 @@ fn box_shadows_with_radius(scene: &Scene) -> Vec<([i64; 4], anyrender::Paint, i6
         .iter()
         .filter_map(|command| match command {
             RenderCommand::BoxShadow(shadow) => {
-                let b = shadow.transform.transform_rect_bbox(shadow.rect);
+                let b = shadow.transform.transform_rect_bbox(shadow.box_shape.rect);
                 let r = |v: f64| (v * 64.0).round() as i64;
                 Some((
                     [r(b.x0), r(b.y0), r(b.x1), r(b.y1)],
-                    anyrender::Paint::Solid(shadow.brush),
-                    r(shadow.radius),
+                    anyrender::Paint::Solid(shadow.color),
+                    r(shadow.box_shape.radii.top_left.x),
                 ))
             }
             _ => None,
@@ -3601,10 +3605,8 @@ fn a_blurred_vertical_shadow_is_drawn_inside_a_layer_that_covers_its_glyphs() {
         .collect();
     assert_eq!(layers.len(), 1);
     assert_eq!(
-        layers[0].filter.as_deref(),
-        Some(&anyrender::filters::Filter::single(
-            anyrender::filters::FilterEffect::blur(2.0)
-        ))
+        layers[0].filter.as_deref().map(filter_effects),
+        Some(vec![anyrender::filters::FilterEffect::blur(2.0)])
     );
     // The blur reaches three times its radius past the glyphs, shadow
     // offset included, down the whole line.

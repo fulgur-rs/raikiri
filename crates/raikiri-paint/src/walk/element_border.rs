@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::bevel;
+use anyrender::AntiAliasing;
 use kurbo::{Circle, Shape};
 
 /// The square border of one box. A `double` side draws its outer and inner
@@ -399,7 +400,14 @@ impl<'a> ElementBorder<'a> {
                 && square.area() > 0.0
                 && let Some(color) = self.color(&line, 0, true)
             {
-                scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &square);
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    color,
+                    None,
+                    &square,
+                    AntiAliasing::Enabled,
+                );
             }
         }
     }
@@ -733,10 +741,24 @@ impl Strip {
             } else {
                 Rect::new(across0, y0, across1, y1)
             };
-            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                color,
+                None,
+                &rect,
+                AntiAliasing::Enabled,
+            );
         } else {
             let band = self.shape(across0, across1);
-            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &band);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                color,
+                None,
+                &band,
+                AntiAliasing::Enabled,
+            );
         }
     }
 }
@@ -823,11 +845,22 @@ fn fill_dashes(
     let cut = !strip.is_rectangle();
     let clip = cut || (round && (visible0 > start || visible1 < end));
     if cut {
-        scene.push_clip_layer(Affine::IDENTITY, &strip.shape(across0, across1));
+        scene.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &strip.shape(across0, across1),
+        );
     } else if clip {
-        scene.push_clip_layer(Affine::IDENTITY, &strip.rect);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &strip.rect);
     }
-    scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        color,
+        None,
+        &path,
+        AntiAliasing::Enabled,
+    );
     if clip {
         scene.pop_layer();
     }

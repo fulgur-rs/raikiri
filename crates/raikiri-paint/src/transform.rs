@@ -1,8 +1,11 @@
 //! Paint-only affine context. Geometry, brushes, glyphs and clips share the
 //! same matrix; layout coordinates and the backend contract stay unchanged.
 
-use anyrender::{Filter, Glyph, NormalizedCoord, PaintRef, PaintScene, RenderContext, Scene};
-use kurbo::{Affine, Rect, Shape, Stroke, Vec2};
+use anyrender::{
+    AntiAliasing, BoxShadowKind, Filter, Glyph, GlyphPixelSnap, MaskMode, NonUniformRoundedRect,
+    NormalizedCoord, PaintRef, PaintScene, RenderContext, Scene,
+};
+use kurbo::{Affine, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Fill, FontData, StyleRef};
 use std::{any::Any, sync::Arc};
 
@@ -53,6 +56,7 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
     }
     fn push_layer(
         &mut self,
+        fill: Fill,
         blend: impl Into<BlendMode>,
         alpha: f32,
         transform: Affine,
@@ -61,6 +65,7 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
         backdrop_filter: Option<Arc<Filter>>,
     ) {
         self.scene.push_layer(
+            fill,
             blend,
             alpha,
             self.transform * transform,
@@ -69,8 +74,19 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
             backdrop_filter,
         );
     }
-    fn push_clip_layer(&mut self, transform: Affine, clip: &impl Shape) {
-        self.scene.push_clip_layer(self.transform * transform, clip);
+    fn push_clip_layer(&mut self, fill: Fill, transform: Affine, clip: &impl Shape) {
+        self.scene
+            .push_clip_layer(fill, self.transform * transform, clip);
+    }
+    fn push_mask_layer(
+        &mut self,
+        fill: Fill,
+        mode: MaskMode,
+        transform: Affine,
+        clip: &impl Shape,
+    ) {
+        self.scene
+            .push_mask_layer(fill, mode, self.transform * transform, clip);
     }
     fn pop_layer(&mut self) {
         self.scene.pop_layer();
@@ -82,6 +98,7 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
         self.scene.stroke(
             style,
@@ -89,6 +106,7 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
             brush,
             brush_transform,
             shape,
+            anti_aliasing,
         );
     }
     fn fill<'a>(
@@ -98,6 +116,7 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
         brush: impl Into<PaintRef<'a>>,
         brush_transform: Option<Affine>,
         shape: &impl Shape,
+        anti_aliasing: AntiAliasing,
     ) {
         self.scene.fill(
             style,
@@ -105,13 +124,14 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
             brush,
             brush_transform,
             shape,
+            anti_aliasing,
         );
     }
     fn draw_glyphs<'a, 's: 'a>(
         &'s mut self,
         font: &'a FontData,
         font_size: f32,
-        hint: bool,
+        pixel_snap: GlyphPixelSnap,
         normalized_coords: &'a [NormalizedCoord],
         embolden: Vec2,
         style: impl Into<StyleRef<'a>>,
@@ -120,11 +140,12 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
         transform: Affine,
         glyph_transform: Option<Affine>,
         glyphs: impl Iterator<Item = Glyph> + Clone,
+        anti_aliasing: AntiAliasing,
     ) {
         self.scene.draw_glyphs(
             font,
             font_size,
-            hint,
+            pixel_snap,
             normalized_coords,
             embolden,
             style,
@@ -133,18 +154,28 @@ impl<S: PaintScene> PaintScene for TransformScene<'_, S> {
             self.transform * transform,
             glyph_transform,
             glyphs,
+            anti_aliasing,
         );
     }
     fn draw_box_shadow(
         &mut self,
         transform: Affine,
-        rect: Rect,
-        brush: Color,
-        radius: f64,
+        box_shape: &NonUniformRoundedRect,
+        offset: Vec2,
+        spread: f64,
         std_dev: f64,
+        color: Color,
+        kind: BoxShadowKind,
     ) {
-        self.scene
-            .draw_box_shadow(self.transform * transform, rect, brush, radius, std_dev);
+        self.scene.draw_box_shadow(
+            self.transform * transform,
+            box_shape,
+            offset,
+            spread,
+            std_dev,
+            color,
+            kind,
+        );
     }
 }
 

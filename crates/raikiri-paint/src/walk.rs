@@ -13,6 +13,8 @@
 //! `sort_paint_children`, ...) live in `raikiri_dom::paint_rules` so the page
 //! paint-order generator shares them with this walker.
 
+use crate::shadow_raster::DrawBlurredRoundedRect;
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, Arc, BezPath, Point, Rect, Vec2};
 use peniko::color::{
@@ -98,6 +100,7 @@ pub(crate) fn paint_blank_paper(scene: &mut impl PaintScene, page_box: PageBox) 
         Color::from_rgba8(255, 255, 255, 255),
         None,
         &Rect::new(0.0, 0.0, page_box.width as f64, page_box.height as f64),
+        AntiAliasing::Enabled,
     );
 }
 
@@ -109,6 +112,7 @@ fn fill_rect(scene: &mut impl PaintScene, color: peniko::Color, rect: kurbo::Rec
         color,
         None,
         &rect,
+        AntiAliasing::Enabled,
     );
 }
 
@@ -1075,7 +1079,7 @@ fn paint_canvas_background_image(
     };
     let clipped = transform != Affine::IDENTITY;
     if clipped {
-        scene.push_clip_layer(Affine::IDENTITY, &area.painting);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &area.painting);
     }
     let mut scene = crate::transform::TransformScene { scene, transform };
     // CSS Backgrounds 3 §2.1: paint from the last layer to the first.
@@ -1510,7 +1514,7 @@ fn paint_generated_pseudo(
 /// opened.
 fn push_decoration_clip(scene: &mut impl PaintScene, clip: Option<Rect>) -> bool {
     if let Some(clip) = clip {
-        scene.push_clip_layer(Affine::IDENTITY, &clip);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
     }
     clip.is_some()
 }
@@ -1680,6 +1684,7 @@ fn paint_list_marker_with_snapshots(
             brush.as_ref(),
             None,
             &Rect::new(0.0, 0.0, decoded.width as f64, decoded.height as f64),
+            AntiAliasing::Enabled,
         );
         return;
     }
@@ -2634,6 +2639,7 @@ fn paint_image(
         brush.as_ref(),
         None,
         &Rect::new(0.0, 0.0, raster_w, raster_h),
+        AntiAliasing::Enabled,
     );
     true
 }
@@ -2771,6 +2777,7 @@ fn paint_canvas(
         brush.as_ref(),
         None,
         &Rect::new(0.0, 0.0, natural_w, natural_h),
+        AntiAliasing::Enabled,
     );
     true
 }
@@ -3717,7 +3724,14 @@ fn fill_rounded_background(
     reference: (f64, f64),
 ) {
     if let Some(path) = rounded_background_path(x0, y0, x1, y1, radius, inset, reference) {
-        scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            color,
+            None,
+            &path,
+            AntiAliasing::Enabled,
+        );
     } else {
         scene.fill(
             Fill::NonZero,
@@ -3725,6 +3739,7 @@ fn fill_rounded_background(
             color,
             None,
             &Rect::new(x0, y0, x1, y1),
+            AntiAliasing::Enabled,
         );
     }
 }
@@ -3747,12 +3762,12 @@ fn spread_radius(radius: f64, spread: f64) -> f64 {
     }
 }
 
-/// The `std_dev` that `draw_box_shadow` takes for a shadow with the blur
+/// The `std_dev` that `draw_blurred_rounded_rect` takes for a shadow with the blur
 /// radius `blur`.
 ///
 /// The blur is a Gaussian whose standard deviation is half the blur radius
 /// (CSS Backgrounds 3 §7.2), as Chromium draws it. The blurred rectangle that
-/// `draw_box_shadow` draws falls off as `erf(distance / std_dev)`, which is
+/// `draw_blurred_rounded_rect` draws falls off as `erf(distance / std_dev)`, which is
 /// a Gaussian of standard deviation `std_dev / sqrt(2)`, so the blur radius
 /// over `sqrt(2)` gives that Gaussian.
 fn shadow_std_dev(blur: f64) -> f64 {
@@ -3847,9 +3862,9 @@ pub(crate) fn paint_element_box_shadows(
         )
         .reverse_subpaths(),
     );
-    scene.push_clip_layer(Affine::IDENTITY, &clip);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
     for (rect, color, radius, std_dev) in painted {
-        scene.draw_box_shadow(
+        scene.draw_blurred_rounded_rect(
             Affine::IDENTITY,
             rect,
             Color::from_rgba8(color.r, color.g, color.b, color.a),
@@ -3961,15 +3976,31 @@ pub(crate) fn paint_element_inset_box_shadows(
             }
         });
         if !clipped {
-            scene.push_clip_layer(Affine::IDENTITY, &clip);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
             clipped = true;
         }
         let open = hole.width() > 0.0 && hole.height() > 0.0;
         if blur > 0.0 && open {
             // The blurred hole is cut out of the color in a group of its own.
-            scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &padding_box, None, None);
-            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &padding_box);
             scene.push_layer(
+                Fill::NonZero,
+                Mix::Normal,
+                1.0,
+                Affine::IDENTITY,
+                &padding_box,
+                None,
+                None,
+            );
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                color,
+                None,
+                &padding_box,
+                AntiAliasing::Enabled,
+            );
+            scene.push_layer(
+                Fill::NonZero,
                 BlendMode::new(Mix::Normal, Compose::DestOut),
                 1.0,
                 Affine::IDENTITY,
@@ -3984,7 +4015,7 @@ pub(crate) fn paint_element_inset_box_shadows(
                 .into_iter()
                 .flatten()
                 .fold(f64::INFINITY, f64::min);
-            scene.draw_box_shadow(
+            scene.draw_blurred_rounded_rect(
                 Affine::IDENTITY,
                 hole,
                 Color::BLACK,
@@ -4004,7 +4035,14 @@ pub(crate) fn paint_element_inset_box_shadows(
                         .reverse_subpaths(),
                 );
             }
-            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                color,
+                None,
+                &path,
+                AntiAliasing::Enabled,
+            );
         }
     }
     if clipped {
@@ -4151,7 +4189,14 @@ fn fill_rounded_border_ring(
     );
     let mut ring = outer;
     ring.extend(inner.iter());
-    scene.fill(Fill::EvenOdd, kurbo::Affine::IDENTITY, color, None, &ring);
+    scene.fill(
+        Fill::EvenOdd,
+        kurbo::Affine::IDENTITY,
+        color,
+        None,
+        &ring,
+        AntiAliasing::Enabled,
+    );
     let x0 = abs_x as f64;
     let y0 = abs_y as f64;
     let x1 = (abs_x + width) as f64;
@@ -4175,7 +4220,14 @@ fn fill_rounded_border_ring(
         ),
     ] {
         if corner == [0.0; 2] {
-            scene.fill(Fill::NonZero, kurbo::Affine::IDENTITY, color, None, &rect);
+            scene.fill(
+                Fill::NonZero,
+                kurbo::Affine::IDENTITY,
+                color,
+                None,
+                &rect,
+                AntiAliasing::Enabled,
+            );
         }
     }
 }
@@ -4276,6 +4328,7 @@ pub(crate) fn paint_outline_break_bars(
                 color,
                 None,
                 &Rect::new(left, near, right, far),
+                AntiAliasing::Enabled,
             );
         }
         painted.push(bar);
@@ -4831,10 +4884,24 @@ fn paint_conic_gradient(
     };
     match fill {
         gradient::GradientFill::Brush(gradient, _) => {
-            scene.fill(Fill::NonZero, Affine::IDENTITY, &*gradient, None, &painting);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                &*gradient,
+                None,
+                &painting,
+                AntiAliasing::Enabled,
+            );
         }
         gradient::GradientFill::Solid(color) => {
-            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &painting);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                color,
+                None,
+                &painting,
+                AntiAliasing::Enabled,
+            );
         }
     }
 }
@@ -5367,9 +5434,9 @@ fn push_overflow_clip(
         )
     });
     if let Some(rounded) = rounded {
-        scene.push_clip_layer(Affine::IDENTITY, &rounded);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &rounded);
     } else {
-        scene.push_clip_layer(Affine::IDENTITY, &clip);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
     }
     clip
 }

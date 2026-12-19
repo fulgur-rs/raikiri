@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use anyrender::AntiAliasing;
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Cap, Circle, Point, Rect, Stroke, Vec2};
 use peniko::{Color, Fill};
@@ -64,7 +65,14 @@ pub(crate) fn draw_missing_glyph_boxes(
             x + size - inset,
             y - line / 2.0,
         );
-        scene.stroke(&stroke, transform, color, None, &rect);
+        scene.stroke(
+            &stroke,
+            transform,
+            color,
+            None,
+            &rect,
+            AntiAliasing::Enabled,
+        );
     }
 }
 
@@ -457,6 +465,7 @@ fn paint_dotted_decoration(
     let index = ((x0 - radius - first_center) / step).ceil();
     let mut x = first_center + index * step;
     scene.push_clip_layer(
+        Fill::NonZero,
         Affine::IDENTITY,
         &Rect::new(x0, center - radius, x1, center + radius),
     );
@@ -468,6 +477,7 @@ fn paint_dotted_decoration(
             color,
             None,
             &Circle::new(Point::new(x, center), radius),
+            AntiAliasing::Enabled,
         );
         x += step;
         segments += 1;
@@ -494,7 +504,14 @@ fn paint_dashed_decoration(
     let stroke = Stroke::new(thickness)
         .with_caps(Cap::Butt)
         .with_dashes((x0 - pattern.start).rem_euclid(dash + gap), [dash, gap]);
-    scene.stroke(&stroke, Affine::IDENTITY, color, None, &path);
+    scene.stroke(
+        &stroke,
+        Affine::IDENTITY,
+        color,
+        None,
+        &path,
+        AntiAliasing::Enabled,
+    );
 }
 
 /// A wavy line from `x0` to `x1` around `center`. The waves follow the pattern
@@ -538,6 +555,7 @@ fn paint_wavy_decoration(
     }
     let stroke = Stroke::new(thickness).with_caps(Cap::Round);
     scene.push_clip_layer(
+        Fill::NonZero,
         Affine::IDENTITY,
         &Rect::new(
             x0,
@@ -546,7 +564,14 @@ fn paint_wavy_decoration(
             center + amplitude + thickness,
         ),
     );
-    scene.stroke(&stroke, Affine::IDENTITY, color, None, &path);
+    scene.stroke(
+        &stroke,
+        Affine::IDENTITY,
+        color,
+        None,
+        &path,
+        AntiAliasing::Enabled,
+    );
     scene.pop_layer();
 }
 
@@ -559,7 +584,14 @@ fn fill_decoration_rect(
     thickness: f64,
 ) {
     let rect = Rect::new(x0, center - thickness * 0.5, x1, center + thickness * 0.5);
-    scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        color,
+        None,
+        &rect,
+        AntiAliasing::Enabled,
+    );
 }
 
 /// Convert raikiri-style CssColor (r/g/b/a: u8) to peniko::Color.

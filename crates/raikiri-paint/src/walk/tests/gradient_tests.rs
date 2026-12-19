@@ -1,4 +1,5 @@
 use super::*;
+use anyrender::AntiAliasing;
 
 /// The computed values of a `div` with `style`.
 pub(super) fn computed_for(style: &str) -> ComputedValues {
@@ -398,6 +399,7 @@ fn rounded_box_color_and_gradient_are_clipped_to_the_curve_together() {
             peniko::Color::from_rgba8(255, 255, 255, 255),
             None,
             &Rect::new(0.0, 0.0, 20.0, 20.0),
+            AntiAliasing::Enabled,
         );
         paint_element_background(
             &ImageBrushCache::default(),
@@ -3296,4 +3298,99 @@ fn a_too_short_polar_period_averages_the_authored_stops() {
     };
     let (got, want) = (raster("lch"), raster("lab"));
     assert_eq!(pixel(&got, 20, 10, 10), pixel(&want, 20, 10, 10));
+}
+
+#[test]
+fn a_radial_gradient_too_large_for_the_renderer_takes_the_color_at_the_tile_center() {
+    // The tile sits just past the closest corner, where a repeating ramp
+    // starts over and a padded one has reached its last color.
+    let repeating = raster_layer(
+        "background-image: repeating-radial-gradient(closest-corner circle at 1e10% 1e10%, red, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&repeating, 20, 1, 1), RED);
+    assert_eq!(pixel(&repeating, 20, 18, 18), RED);
+    let padded = raster_layer(
+        "background-image: radial-gradient(closest-corner circle at 1e10% 50%, red, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&padded, 20, 1, 1), BLUE);
+    assert_eq!(pixel(&padded, 20, 18, 18), BLUE);
+    // The ellipse through the corner is sqrt(2) times as wide as the tile is
+    // far from its center, so the tile shows the color 1/sqrt(2) of the way.
+    let ellipse = raster_layer(
+        "background-image: radial-gradient(closest-corner ellipse at 1e10% 50%, red, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&ellipse, 20, 1, 1), pixel(&ellipse, 20, 18, 18));
+    assert_eq!(pixel(&ellipse, 20, 1, 1), [75, 0, 180, 255]);
+}
+
+#[test]
+fn a_radial_gradient_with_a_huge_ring_keeps_the_stops_inside_the_tile() {
+    // The ray ends 2e7px out, past what the renderer holds, but the first
+    // two stops still make a small disc around the near center.
+    let layer = raster_layer(
+        "background-image: radial-gradient(circle 2e7px at 10px 10px, red 5px, blue 6px, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&layer, 20, 10, 10), RED);
+    assert_eq!(pixel(&layer, 20, 1, 1), BLUE);
+    assert_eq!(pixel(&layer, 20, 18, 18), BLUE);
+}
+
+#[test]
+fn a_radial_gradient_too_thin_for_the_renderer_takes_one_color() {
+    // Even the distances inside the tile overflow so flat an ellipse, so
+    // the tile takes the color half way through what it shows.
+    let layer = raster_layer(
+        "background-image: radial-gradient(1e9px 1px at 10px 10px, red, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&layer, 20, 1, 1), pixel(&layer, 20, 18, 18));
+    assert_eq!(pixel(&layer, 20, 1, 1), pixel(&layer, 20, 10, 10));
+    let repeating = raster_layer(
+        "background-image: repeating-radial-gradient(1e9px 1px at 10px 10px, red, blue)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&repeating, 20, 1, 1), pixel(&repeating, 20, 18, 18));
+}
+
+#[test]
+fn a_repeating_radial_gradient_centered_far_away_keeps_its_stripes() {
+    // The center is 2e9px to the right, a whole number of 10px periods from
+    // the tile's left edge, so the rings run as vertical stripes: blue in
+    // the 5px just left of each period boundary, red in the 5px before.
+    let layer = raster_layer(
+        "background-image: repeating-radial-gradient(circle at 1e10% 50%, red 0, red 5px, blue 5px, blue 10px)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&layer, 20, 2, 10), BLUE);
+    assert_eq!(pixel(&layer, 20, 7, 10), RED);
+    assert_eq!(pixel(&layer, 20, 12, 10), BLUE);
+    assert_eq!(pixel(&layer, 20, 17, 1), RED);
+}
+
+#[test]
+fn a_repeating_radial_gradient_finer_than_a_pixel_far_away_takes_its_average() {
+    // Twenty 0.05px rings per pixel blend into their average color.
+    let layer = raster_layer(
+        "background-image: repeating-radial-gradient(circle at 1e10% 50%, red 0, red 0.025px, blue 0.025px, blue 0.05px)",
+        20,
+        20,
+    );
+    assert_eq!(pixel(&layer, 20, 1, 1), pixel(&layer, 20, 18, 18));
+    let [r, g, b, a] = pixel(&layer, 20, 9, 9);
+    assert!(
+        r.abs_diff(b) <= 2 && g == 0 && a == 255,
+        "{:?}",
+        [r, g, b, a]
+    );
 }

@@ -11,6 +11,8 @@ use crate::text::{
     DecorationContext, DecorationPhase, css_color_to_peniko, draw_resolved_decoration_phase,
     synthetic_embolden,
 };
+use anyrender::AntiAliasing;
+use anyrender::GlyphPixelSnap;
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::{Glyph as AnyrenderGlyph, PaintScene, Scene};
 use kurbo::{Affine, Rect};
@@ -821,7 +823,14 @@ fn fill_highlight(
             f64::from(x + placed.width),
             f64::from(y + placed.height),
         );
-        scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            color,
+            None,
+            &rect,
+            AntiAliasing::Enabled,
+        );
     }
 }
 
@@ -986,11 +995,15 @@ fn draw_shadow(scene: &mut impl PaintScene, pieces: &[ShadowPiece<'_, '_>]) {
             .reduce(|clip, next| clip.union(next))
             .unwrap_or(Rect::ZERO);
         scene.push_layer(
+            Fill::NonZero,
             Mix::Normal,
             1.0,
             Affine::IDENTITY,
             &clip,
-            Some(Arc::new(Filter::single(FilterEffect::blur(blur / 2.0)))),
+            Some(Arc::new(Filter::single(
+                FilterEffect::blur(blur / 2.0),
+                clip,
+            ))),
             None,
         );
     }
@@ -1174,7 +1187,7 @@ fn draw_shadow_glyphs(
         scene.draw_glyphs(
             run.font,
             font_size,
-            true,
+            GlyphPixelSnap::Hinted,
             run.coords,
             synthetic_embolden(run.draw.run.embolden(), font_size),
             Fill::NonZero,
@@ -1183,6 +1196,7 @@ fn draw_shadow_glyphs(
             shadow_transform,
             run.glyph_transform,
             run.draw.glyphs.iter().map(anyrender_glyph),
+            AntiAliasing::Enabled,
         );
     } else if run.missing_glyph_boxes {
         crate::text::draw_missing_glyph_boxes(

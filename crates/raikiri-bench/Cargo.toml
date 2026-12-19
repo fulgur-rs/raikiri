@@ -32,10 +32,9 @@ raikiri-dom = { workspace = true, features = ["continuation-diagnostics", "table
 raikiri-traits = { workspace = true }
 raikiri-paint = { workspace = true }
 anyrender = { workspace = true }
-# The frame_seek bench rasterizes on one thread with a reused vello_cpu
-# context, as a frame renderer would.
+# The frame_seek bench rasterizes with a reused vello_cpu render
+# context, as a frame renderer does.
 anyrender_vello_cpu = { workspace = true }
-vello_cpu = { workspace = true }
 # Decodes the WOFF/WOFF2 fonts the document corpus loads from the WPT checkout.
 wuff = { workspace = true }
 

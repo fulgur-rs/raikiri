@@ -130,11 +130,13 @@ fn outset(rect: Rect, edges: Edges<f32>) -> Rect {
 /// in the space of the element. `None` when it has no filter, or when the
 /// chain references an SVG filter, which is not supported: a reference to a
 /// filter that does not exist leaves the element unfiltered, which is also
-/// what this draws.
+/// what this draws. `bounds` is the part of the element's space that can
+/// show; the filter region is `bounds` grown by the reach of the functions.
 pub(super) fn css_filter(
     cv: &ComputedValues,
     root: &ComputedValues,
     viewport: (f32, f32),
+    bounds: Rect,
 ) -> Option<Arc<Filter>> {
     if cv.filter.is_empty() {
         return None;
@@ -187,7 +189,17 @@ pub(super) fn css_filter(
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(Arc::new(Filter::linear_list(effects.into_iter())))
+    // The region also clips what the effects read, so it takes in what lies
+    // within their reach of `bounds` on every side: an offset shadow can
+    // move content from beyond the far edge onto it.
+    let reach = crate::filter_raster::device_reach(
+        &Filter::linear_list(effects.clone(), bounds),
+        kurbo::Affine::IDENTITY,
+    );
+    Some(Arc::new(Filter::linear_list(
+        effects,
+        bounds.inflate(reach, reach),
+    )))
 }
 
 /// What resolves the lengths of a `clip-path` shape.
@@ -500,7 +512,9 @@ pub(super) fn glyph_mask(content: &Scene) -> Scene {
                 nested_mask += 1;
                 None
             }
-            RenderCommand::PushClipLayer(_) if nested_mask > 0 => {
+            RenderCommand::PushClipLayer(_) | RenderCommand::PushMaskLayer(_)
+                if nested_mask > 0 =>
+            {
                 nested_mask += 1;
                 None
             }
@@ -522,12 +536,9 @@ pub(super) fn glyph_mask(content: &Scene) -> Scene {
                 brush_alpha: 1.0,
                 ..run.clone()
             })),
-            // A fill that paints nothing still sets the fill rule that the
-            // CPU renderer clips the next layer with.
-            RenderCommand::Fill(fill) if matches!(fill.brush, Paint::Solid(color) if color.components[3] == 0.0) => {
-                Some(command.clone())
-            }
-            RenderCommand::PushClipLayer(_) | RenderCommand::PopLayer => Some(command.clone()),
+            RenderCommand::PushClipLayer(_)
+            | RenderCommand::PushMaskLayer(_)
+            | RenderCommand::PopLayer => Some(command.clone()),
             RenderCommand::Fill(_) | RenderCommand::Stroke(_) | RenderCommand::BoxShadow(_) => None,
         };
         commands.extend(kept);

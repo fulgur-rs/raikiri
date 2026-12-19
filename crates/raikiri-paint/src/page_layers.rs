@@ -12,6 +12,7 @@ use raikiri_style::CascadeResult;
 use raikiri_traits::{ImagePixelSource, PageBox, RenderWarning};
 
 use crate::walk;
+use peniko::Fill;
 
 /// What every layer of one page reads: the laid-out document, its cascade, the
 /// page box and, when images are painted, where their pixels come from.
@@ -82,6 +83,7 @@ impl<'a> PageLayers<'a> {
         // §3.3). It closes before the margin boxes in front.
         if self.isolates_root {
             scene.push_layer(
+                Fill::NonZero,
                 peniko::Mix::Normal,
                 1.0,
                 kurbo::Affine::IDENTITY,

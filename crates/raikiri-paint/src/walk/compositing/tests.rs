@@ -1,4 +1,7 @@
 use super::*;
+use crate::shadow_raster::DrawBlurredRoundedRect;
+use anyrender::AntiAliasing;
+use anyrender::GlyphPixelSnap;
 use anyrender::Scene;
 use anyrender::recording::RenderCommand;
 use peniko::{BlendMode, Compose};
@@ -336,8 +339,8 @@ fn line_height_lengths_resolve_against_the_element_and_the_root() {
     );
 }
 
-/// The rule of the empty fill that sets the fill rule of the clip of the one
-/// layer that painting a `div` with the style `style` pushes.
+/// The fill rule of the clip of the one layer that painting a `div` with the
+/// style `style` pushes.
 fn clip_rule_of(style: &str) -> Option<peniko::Fill> {
     clip_rule_after(style, "")
 }
@@ -355,14 +358,10 @@ fn clip_rule_after(style: &str, after: &str) -> Option<peniko::Fill> {
     let mut scene = Scene::new();
     crate::paint_single_page(&mut scene, &parsed.dom, &cascade, PageBox::A4)
         .expect("paint succeeds");
-    let layer = scene
-        .commands
-        .iter()
-        .position(|command| matches!(command, RenderCommand::PushLayer(_)))?;
-    match &scene.commands[layer.checked_sub(1)?] {
-        RenderCommand::Fill(fill) => Some(fill.fill),
+    scene.commands.iter().find_map(|command| match command {
+        RenderCommand::PushLayer(layer) => Some(layer.fill),
         _ => None,
-    }
+    })
 }
 
 #[test]
@@ -515,6 +514,7 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
     let mut content = Scene::new();
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
     content.push_layer(
+        Fill::NonZero,
         BlendMode::new(Mix::Multiply, Compose::SrcOver),
         0.25,
         kurbo::Affine::IDENTITY,
@@ -522,13 +522,14 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
         None,
         None,
     );
-    content.push_clip_layer(kurbo::Affine::IDENTITY, &rect);
+    content.push_clip_layer(Fill::NonZero, kurbo::Affine::IDENTITY, &rect);
     content.fill(
         Fill::NonZero,
         kurbo::Affine::IDENTITY,
         peniko::Color::WHITE,
         None,
         &rect,
+        AntiAliasing::Enabled,
     );
     content.stroke(
         &kurbo::Stroke::new(1.0),
@@ -536,8 +537,9 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
         peniko::Color::WHITE,
         None,
         &rect,
+        AntiAliasing::Enabled,
     );
-    content.draw_box_shadow(
+    content.draw_blurred_rounded_rect(
         kurbo::Affine::IDENTITY,
         rect,
         peniko::Color::WHITE,
@@ -548,7 +550,7 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
     content.draw_glyphs(
         &font,
         10.0,
-        false,
+        GlyphPixelSnap::None,
         &[],
         kurbo::Vec2::ZERO,
         peniko::Fill::NonZero,
@@ -562,19 +564,22 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
             y: 0.0,
         }]
         .into_iter(),
+        AntiAliasing::Enabled,
     );
-    // A transparent fill, which sets the rule of the next clip, stays.
+    // Fills are left out, transparent ones too.
     content.fill(
         Fill::EvenOdd,
         kurbo::Affine::IDENTITY,
         peniko::Color::TRANSPARENT,
         None,
         &Rect::ZERO,
+        AntiAliasing::Enabled,
     );
     content.pop_layer();
     content.pop_layer();
     // The mask of a nested text-clipped box is left out.
     content.push_layer(
+        Fill::NonZero,
         BlendMode::new(Mix::Normal, Compose::DestIn),
         1.0,
         kurbo::Affine::IDENTITY,
@@ -582,18 +587,19 @@ fn the_glyph_mask_keeps_glyphs_clips_and_opacity() {
         None,
         None,
     );
-    content.push_clip_layer(kurbo::Affine::IDENTITY, &rect);
+    content.push_clip_layer(Fill::NonZero, kurbo::Affine::IDENTITY, &rect);
     content.fill(
         Fill::NonZero,
         kurbo::Affine::IDENTITY,
         peniko::Color::BLACK,
         None,
         &rect,
+        AntiAliasing::Enabled,
     );
     content.pop_layer();
     content.pop_layer();
     let mask = glyph_mask(&content);
-    assert_eq!(shape(&mask), "[cGF]]");
+    assert_eq!(shape(&mask), "[cG]]");
     let RenderCommand::PushLayer(layer) = &mask.commands[0] else {
         unreachable!()
     };
@@ -816,6 +822,25 @@ fn the_filter_layer_covers_the_page_in_the_space_of_the_element() {
         "<div style=\"width:10px;height:10px;clip-path:inset(0);filter:invert(1)\"></div>",
     );
     assert_eq!(clipped.len(), 1);
+}
+
+#[test]
+fn the_filter_region_reaches_past_the_page_on_every_side() {
+    // A shadow 200px to the right can bring content from 200px left of the
+    // page onto it, so the region reaches that far on the left too.
+    let scene = painted_scene("<div style=\"filter:drop-shadow(200px 0 0 red)\">a</div>");
+    let region = scene
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            RenderCommand::PushLayer(layer) => layer.filter.as_deref(),
+            _ => None,
+        })
+        .and_then(|filter| filter.nodes().first())
+        .expect("a filtered layer")
+        .region;
+    assert!(region.x0 <= -200.0, "{region:?}");
+    assert!(region.x1 >= 793.0 + 200.0, "{region:?}");
 }
 
 #[test]

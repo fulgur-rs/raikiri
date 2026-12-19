@@ -1,6 +1,8 @@
 //! Literal font and paint checks for typographic first-letter styling.
 
+use anyrender::AntiAliasing;
 use anyrender::{Scene, recording::RenderCommand};
+use peniko::Fill;
 use raikiri_dom::{BundledFace, Document, build_bundled_font_collection, layout_single_page};
 use raikiri_style::{CascadeResult, build_rule_tree, cascade};
 use raikiri_traits::PageBox;
@@ -1506,12 +1508,18 @@ fn first_letter_shadow_slices_exclude_real_owner_margins() {
                 peniko::Color::from_rgba8(255, 255, 255, 255),
                 None,
                 &paper,
+                AntiAliasing::Enabled,
             );
             // The Ahem slices meet at 10px padding + 20px glyph advance.
-            reference.push_clip_layer(Affine::IDENTITY, &Rect::new(0.0, 0.0, 30.0, 80.0));
+            reference.push_clip_layer(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                &Rect::new(0.0, 0.0, 30.0, 80.0),
+            );
             reference.append_scene(source.clone(), Affine::IDENTITY);
             reference.pop_layer();
             reference.push_clip_layer(
+                Fill::NonZero,
                 Affine::IDENTITY,
                 &Rect::new(30.0 + f64::from(gap), 0.0, 100.0, 80.0),
             );

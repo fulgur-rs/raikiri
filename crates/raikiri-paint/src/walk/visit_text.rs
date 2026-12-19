@@ -5,6 +5,7 @@ use super::frames::VisitFrame;
 use super::paint_walk::PaintWalk;
 use super::{box_intersects_page, fixed_background_viewport};
 use anyrender::PaintScene;
+use peniko::Fill;
 use raikiri_dom::Node;
 use raikiri_layout_geometry::BoxLayout;
 
@@ -52,7 +53,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(clip) = &text_clip {
                 scene
                     .scene
-                    .push_clip_layer(geometry.page_clip_transform, clip);
+                    .push_clip_layer(Fill::NonZero, geometry.page_clip_transform, clip);
             }
             if node.is_ifc_root() {
                 // A text node laid out as an anonymous flex or grid

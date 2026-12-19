@@ -5,6 +5,7 @@
 //! every tile with a brush transform.
 
 use super::*;
+use anyrender::AntiAliasing;
 use raikiri_dom::image_geometry::BackgroundTiles;
 use raikiri_style::property::{
     BackgroundRepeat, BackgroundRepeatKeyword, GradientColorInterpolation, GradientColorStop,
@@ -266,7 +267,7 @@ impl GradientLayer<'_> {
             fill_average(scene, fill, self.painting);
             return;
         }
-        scene.push_clip_layer(Affine::IDENTITY, &self.painting);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &self.painting);
         for tile_y in &tiles.y {
             for tile_x in &tiles.x {
                 self.fill_tile(scene, fill, tiles, (*tile_x, *tile_y), sizes);
@@ -315,10 +316,16 @@ impl GradientLayer<'_> {
                 brush.as_ref(),
                 Some(offset * brush_transform.unwrap_or(Affine::IDENTITY)),
                 &shape,
+                AntiAliasing::Enabled,
             ),
-            GradientFill::Solid(color) => {
-                scene.fill(Fill::NonZero, Affine::IDENTITY, *color, None, &shape)
-            }
+            GradientFill::Solid(color) => scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                *color,
+                None,
+                &shape,
+                AntiAliasing::Enabled,
+            ),
         }
     }
 }
@@ -355,8 +362,15 @@ fn fill_average(scene: &mut impl PaintScene, fill: &GradientFill, painting: Rect
         GradientFill::Brush(brush, _) => brush_average_color(brush),
         GradientFill::Solid(color) => *color,
     };
-    scene.push_clip_layer(Affine::IDENTITY, &painting);
-    scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &painting);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &painting);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        color,
+        None,
+        &painting,
+        AntiAliasing::Enabled,
+    );
     scene.pop_layer();
 }
 
@@ -627,6 +641,24 @@ fn radial_fill(
             Normalized::Solid(color) => return Some(GradientFill::Solid(color)),
             Normalized::Stops { first, last, stops } => (first, last, stops),
         };
+    if ![center.x, center.y, rx * first, rx * last, ry * last]
+        .into_iter()
+        .all(|value| value.abs() <= MAX_BRUSH_COORDINATE)
+    {
+        return Some(oversized_radial_fill(
+            &OversizedRadial {
+                center,
+                rx,
+                ry,
+                first,
+                last,
+                repeating: radial.repeating,
+            },
+            &stops,
+            &interpolation,
+            tile,
+        ));
+    }
     let brush = PenikoGradient::new_two_point_radial(
         center,
         (rx * first) as f32,
@@ -648,6 +680,226 @@ fn radial_fill(
         )),
         ellipse,
     ))
+}
+
+/// The largest coordinate, in CSS pixels, a gradient brush is drawn with.
+/// Past it an f32 no longer places a point within a pixel.
+const MAX_BRUSH_COORDINATE: f64 = 1.0e7;
+
+/// Most stops a ramp redrawn over the part of a radial gradient that one
+/// tile shows may have. Past it the rings are finer than a pixel, and the
+/// tile takes their average color.
+const MAX_WINDOW_STOPS: usize = 1024;
+
+/// A radial gradient whose center or rings lie too far out for the renderer.
+/// `first` and `last` are the ramp's ends as multiples of `rx`.
+struct OversizedRadial {
+    center: Point,
+    rx: f64,
+    ry: f64,
+    first: f64,
+    last: f64,
+    repeating: bool,
+}
+
+/// The fill of a radial gradient too large for the renderer, which works in
+/// f32. The ramp is redrawn over only the distances that the tile shows.
+/// With the center near, that is a smaller radial brush around the same
+/// center; with the center far away, the rings are flat across the tile and
+/// a linear brush along the direction to the center draws them.
+fn oversized_radial_fill(
+    radial: &OversizedRadial,
+    stops: &[(f32, DynamicColor)],
+    interpolation: &GradientColorInterpolation,
+    tile: Rect,
+) -> GradientFill {
+    let OversizedRadial {
+        center,
+        rx,
+        ry,
+        first,
+        last,
+        repeating,
+    } = *radial;
+    let squash = rx / ry;
+    let distance = |p: Point| (p.x - center.x).hypot((p.y - center.y) * squash) / rx;
+    let corners = [
+        Point::new(tile.x0, tile.y0),
+        Point::new(tile.x1, tile.y0),
+        Point::new(tile.x0, tile.y1),
+        Point::new(tile.x1, tile.y1),
+    ];
+    let center_near =
+        center.x.abs() <= MAX_BRUSH_COORDINATE && center.y.abs() <= MAX_BRUSH_COORDINATE;
+    let (near, far, brush, ellipse) = if center_near {
+        // The nearest point of the tile, even under the ellipse's metric, is
+        // the center clamped into it.
+        let nearest = Point::new(
+            center.x.clamp(tile.x0, tile.x1),
+            center.y.clamp(tile.y0, tile.y1),
+        );
+        let near = distance(nearest);
+        let far = corners.into_iter().map(distance).fold(near, f64::max);
+        let ellipse = (ry != rx).then(|| {
+            Affine::translate(center.to_vec2())
+                * Affine::scale_non_uniform(1.0, ry / rx)
+                * Affine::translate(-center.to_vec2())
+        });
+        let brush = PenikoGradient::new_two_point_radial(
+            center,
+            (rx * near) as f32,
+            center,
+            (rx * far) as f32,
+        );
+        (near, far, brush, ellipse)
+    } else {
+        // The distance grows along its gradient at the tile center; rings
+        // this far out bend by far less than a pixel across the tile.
+        let middle = tile.center();
+        let offset = Vec2::new(middle.x - center.x, (middle.y - center.y) * squash);
+        let length = offset.hypot();
+        let slope = Vec2::new(offset.x, offset.y * squash) / (length * rx);
+        let at_middle = length / rx;
+        let along = |p: Point| at_middle + slope.dot(p - middle);
+        let near = corners.into_iter().map(along).fold(f64::INFINITY, f64::min);
+        let far = corners
+            .into_iter()
+            .map(along)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let to = |value: f64| middle + slope * ((value - at_middle) / slope.hypot2());
+        (
+            near,
+            far,
+            PenikoGradient::new_linear(to(near), to(far)),
+            None,
+        )
+    };
+    let span = last - first;
+    let window = ((near - first) / span, (far - first) / span);
+    // An ellipse so thin that even the distances in the tile overflow keeps
+    // one color for the tile.
+    let fits = !center_near || rx * far <= MAX_BRUSH_COORDINATE;
+    match fits.then(|| ramp_window(stops, repeating, window, interpolation)) {
+        Some(Some(Window::Stops(window_stops))) => GradientFill::Brush(
+            Box::new(finish_brush(
+                brush,
+                &window_stops,
+                false,
+                interpolation.color_space,
+                interpolation.hue_method,
+            )),
+            ellipse,
+        ),
+        Some(Some(Window::Solid(color))) => GradientFill::Solid(color),
+        // Rings finer than a pixel blend into their average.
+        Some(None) if repeating => {
+            let stops: Vec<(f64, DynamicColor)> = stops
+                .iter()
+                .map(|&(offset, color)| (f64::from(offset), color))
+                .collect();
+            GradientFill::Solid(ramp_average_color(&stops, interpolation))
+        }
+        _ => {
+            let middle = (window.0 + window.1) / 2.0;
+            let middle = if repeating {
+                middle.rem_euclid(1.0)
+            } else {
+                middle.clamp(0.0, 1.0)
+            };
+            GradientFill::Solid(ramp_color_at(stops, middle, interpolation))
+        }
+    }
+}
+
+/// A ramp redrawn over a window of the original one.
+enum Window {
+    Stops(Vec<(f32, DynamicColor)>),
+    Solid(Color),
+}
+
+/// The normalized `stops` between `from` and `to`, two fractions of the way
+/// along the ramp, redrawn so that `from` is offset 0 and `to` offset 1. A
+/// repeating ramp is unrolled across every period the window touches.
+/// `None` when the window would need more than [`MAX_WINDOW_STOPS`] stops,
+/// or is not finite.
+fn ramp_window(
+    stops: &[(f32, DynamicColor)],
+    repeating: bool,
+    (from, to): (f64, f64),
+    interpolation: &GradientColorInterpolation,
+) -> Option<Window> {
+    let wrap = |along: f64| {
+        if repeating {
+            along.rem_euclid(1.0)
+        } else {
+            along.clamp(0.0, 1.0)
+        }
+    };
+    let width = to - from;
+    if width <= f64::from(f32::EPSILON) {
+        // Too narrow to draw: the color at its middle.
+        return Some(Window::Solid(ramp_color_at(
+            stops,
+            wrap(from + width / 2.0),
+            interpolation,
+        )));
+    }
+    let periods = if repeating {
+        from.floor()..=to.floor()
+    } else {
+        0.0..=0.0
+    };
+    let count = (periods.end() - periods.start() + 1.0) * stops.len() as f64;
+    // A window that is not finite has no count either.
+    if !(count.is_finite() && count <= MAX_WINDOW_STOPS as f64) {
+        return None;
+    }
+    let mut window = vec![(0.0, ramp_dynamic_at(stops, wrap(from), interpolation)?)];
+    let mut period = *periods.start();
+    while period <= *periods.end() {
+        for &(offset, color) in stops {
+            let at = period + f64::from(offset);
+            if at > from && at < to {
+                window.push((((at - from) / width) as f32, color));
+            }
+        }
+        period += 1.0;
+    }
+    // The end takes the color reached just before it: at a period boundary
+    // a repeating ramp has reached its last color, not started over.
+    let end = wrap(to);
+    let end = if repeating && end == 0.0 { 1.0 } else { end };
+    let end = ramp_dynamic_at(stops, end, interpolation)?;
+    window.push((1.0, end));
+    Some(Window::Stops(window))
+}
+
+/// The color `along` (0..1) the way through normalized `stops`.
+fn ramp_color_at(
+    stops: &[(f32, DynamicColor)],
+    along: f64,
+    interpolation: &GradientColorInterpolation,
+) -> Color {
+    ramp_dynamic_at(stops, along, interpolation).map_or(Color::TRANSPARENT, solid_color)
+}
+
+/// The color `along` (0..1) the way through normalized `stops`, in the
+/// ramp's own color space. `None` for an empty ramp.
+fn ramp_dynamic_at(
+    stops: &[(f32, DynamicColor)],
+    along: f64,
+    interpolation: &GradientColorInterpolation,
+) -> Option<DynamicColor> {
+    let after = stops.partition_point(|(offset, _)| f64::from(*offset) <= along);
+    let before = after.checked_sub(1).map(|i| stops[i]);
+    let next = stops.get(after).copied();
+    if let (Some((from_at, from)), Some((to_at, to))) = (before, next)
+        && to_at > from_at
+    {
+        let t = (along - f64::from(from_at)) / f64::from(to_at - from_at);
+        return Some(lerp_color(from, to, t, interpolation));
+    }
+    before.or(next).map(|(_, color)| color)
 }
 
 /// Font size assumed for font-relative stop positions and radii, which the

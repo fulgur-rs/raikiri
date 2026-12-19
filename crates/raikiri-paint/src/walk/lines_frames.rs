@@ -12,6 +12,7 @@ use super::{
 use crate::ifc_text::{HeldLines, IfcPosition};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use raikiri_dom::{Document, Node, paint_rules};
 use raikiri_traits::NodeKind;
 
@@ -25,9 +26,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             self.geometry
                 .text_page_clip(self.cascade, self.page_box, paragraph.inside_fixed);
         if let Some(clip) = &clip {
-            self.scene
-                .scene
-                .push_clip_layer(self.geometry.page_clip_transform, clip);
+            self.scene.scene.push_clip_layer(
+                Fill::NonZero,
+                self.geometry.page_clip_transform,
+                clip,
+            );
         }
         self.paint_anonymous_cell_border(&paragraph);
         self.trace_anonymous_paragraph(&paragraph);
@@ -220,9 +223,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // part at a time.
         let clipped = text_clip.is_some() && !around_blocks;
         if let Some(clip) = text_clip.as_ref().filter(|_| clipped) {
-            self.scene
-                .scene
-                .push_clip_layer(self.geometry.page_clip_transform, clip);
+            self.scene.scene.push_clip_layer(
+                Fill::NonZero,
+                self.geometry.page_clip_transform,
+                clip,
+            );
         }
         self.trace_lines_text(node_id);
         let saved_transform = self.scene.transform;
@@ -345,9 +350,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         );
         for (content, blocks) in [(below, early), (above, Vec::new())] {
             if let Some(clip) = &text_clip {
-                self.scene
-                    .scene
-                    .push_clip_layer(self.geometry.page_clip_transform, clip);
+                self.scene.scene.push_clip_layer(
+                    Fill::NonZero,
+                    self.geometry.page_clip_transform,
+                    clip,
+                );
             }
             self.scene.append_scene(content, Affine::IDENTITY);
             if text_clip.is_some() {

@@ -12,6 +12,7 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::Fill;
 use raikiri_dom::{Document, Node};
 use raikiri_layout_geometry::{BoxLayout, Edges};
 use raikiri_style::property::{BorderCollapseValue, BorderStyle, DisplayValue, PositionValue};
@@ -628,7 +629,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     bottom: false,
                 },
             );
-            scene.push_clip_layer(Affine::IDENTITY, &clip);
+            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
             multicol_clip_pushed = true;
             if let Some(t) = trace.as_deref_mut() {
                 let event = crate::PaintTraceEvent::PushFragmentainerClip(node_id);
@@ -645,7 +646,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 open_edges,
             );
             if clips_content {
-                scene.push_clip_layer(Affine::IDENTITY, &clip);
+                scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
                 fragmentainer_clip_pushed = true;
                 if let Some(t) = trace.as_deref_mut() {
                     let event = crate::PaintTraceEvent::PushFragmentainerClip(node_id);

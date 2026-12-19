@@ -16,6 +16,7 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
+use peniko::Fill;
 use raikiri_style::property::{
     BackgroundImage, BorderCollapseValue, BorderColor, BorderStyle, DisplayValue, PositionValue,
     VisualBox,
@@ -179,7 +180,7 @@ pub(super) fn push_split_line_clip(
             UNBOUNDED
         },
     );
-    scene.push_clip_layer(Affine::IDENTITY, &clip);
+    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
     true
 }
 
@@ -315,7 +316,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         };
         let (own, cloned_clip) = self.cloned_page_fragment(element, own);
         if let Some(clip) = cloned_clip {
-            self.scene.push_clip_layer(Affine::IDENTITY, &clip);
+            self.scene
+                .push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
         }
         // The box's own geometry, which its outline follows.
         let (fragment_paint_y, fragment_paint_height) = (own.y, own.height);
@@ -393,9 +395,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         });
         let clip = cut.and_then(|cut| page_area_clip(ring, cut.area, true));
         if let Some(clip) = clip {
-            self.scene
-                .scene
-                .push_clip_layer(self.geometry.page_clip_transform, &clip);
+            self.scene.scene.push_clip_layer(
+                Fill::NonZero,
+                self.geometry.page_clip_transform,
+                &clip,
+            );
         }
         // The bars are given in the coordinates of the page, which a transform
         // of the box or of an ancestor would move, so a transformed box has
@@ -574,6 +578,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     UNBOUNDED
                 };
                 scene.push_clip_layer(
+                    Fill::NonZero,
                     Affine::IDENTITY,
                     &Rect::new(-UNBOUNDED, top, UNBOUNDED, bottom),
                 );
@@ -697,7 +702,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             })
             .or_else(|| self.absolute_page_cut(element));
         if let Some(clip) = clip_background {
-            self.scene.scene.push_clip_layer(page_clip_transform, &clip);
+            self.scene
+                .scene
+                .push_clip_layer(Fill::NonZero, page_clip_transform, &clip);
         }
         clip_background.is_some()
     }
@@ -722,9 +729,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             )
         });
         if let Some(clip) = clip {
-            self.scene
-                .scene
-                .push_clip_layer(self.geometry.page_clip_transform, &clip);
+            self.scene.scene.push_clip_layer(
+                Fill::NonZero,
+                self.geometry.page_clip_transform,
+                &clip,
+            );
         }
         clip.is_some()
     }
@@ -872,6 +881,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             path.close_path();
         }
         self.scene.scene.push_clip_layer(
+            Fill::NonZero,
             Affine::translate((f64::from(own.x), f64::from(own.y))),
             &path,
         );
@@ -1153,7 +1163,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         path.line_to((gap.x1, gap.y1));
         path.line_to((gap.x1, gap.y0));
         path.close_path();
-        self.scene.scene.push_clip_layer(Affine::IDENTITY, &path);
+        self.scene
+            .scene
+            .push_clip_layer(Fill::NonZero, Affine::IDENTITY, &path);
         true
     }
 
@@ -1183,6 +1195,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             // at the break (CSS Fragmentation 3 §5.4).
             const UNBOUNDED: f64 = 1.0e7;
             scene.push_clip_layer(
+                Fill::NonZero,
                 Affine::IDENTITY,
                 &Rect::new(-UNBOUNDED, f64::from(own_paint_y), UNBOUNDED, UNBOUNDED),
             );
@@ -1378,7 +1391,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     )
             });
             if let Some(clip) = clip_background {
-                scene.scene.push_clip_layer(page_clip_transform, &clip);
+                scene
+                    .scene
+                    .push_clip_layer(Fill::NonZero, page_clip_transform, &clip);
             }
             paint_element_background(
                 image_cache,
