@@ -1065,3 +1065,24 @@ fn mixed_batches_reject_controls_missing_faces_bidi_and_wraps() {
         );
     }
 }
+
+#[test]
+fn projected_line_preserves_script_boundaries_and_declines_bidi() {
+    let doc = enabled();
+    let text = "aΩb";
+    let projected = shape(&doc, text, Some(40.))
+        .project_cell_line(0, text)
+        .unwrap();
+    let cells = doc
+        .shape_standalone_cell_runs(text, &ahem(10.), 40.)
+        .unwrap();
+    assert_eq!(projected.run_starts, cells[0].run_starts);
+    assert_eq!(projected.glyphs, cells[0].glyphs);
+
+    let rtl = "aא";
+    assert!(
+        shape(&doc, rtl, Some(40.))
+            .project_cell_line(0, rtl)
+            .is_none()
+    );
+}

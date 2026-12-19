@@ -1268,6 +1268,9 @@ fn cell_runs_preserve_text_and_decline_vertical_lines_without_appending() {
     };
     let horizontal = shape(shodo::geometry::WritingMode::HorizontalTb);
     let vertical = shape(shodo::geometry::WritingMode::VerticalRl);
+    assert!(vertical.project_cell_line(0, "cell").is_none());
+    assert!(horizontal.project_cell_line(1, "cell").is_none());
+    assert!(horizontal.project_cell_line(0, "sell").is_none());
     let cell = NodeId::new(1);
     let text = NodeId::new(2);
     let mut runs = Vec::new();
@@ -1278,4 +1281,54 @@ fn cell_runs_preserve_text_and_decline_vertical_lines_without_appending() {
     assert_eq!(runs[0].line.root, cell);
     assert!(!vertical.append_cell_runs((2.0, 3.0), CssColor::BLACK, cell, text, &mut runs));
     assert_eq!(runs.len(), 1);
+}
+
+#[test]
+fn projected_cell_lines_match_general_runs_including_byte_ranges() {
+    let mut document = Document::new();
+    document.set_font_collection(
+        crate::build_wpt_font_collection(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/text-autospace"
+        )))
+        .unwrap(),
+    );
+    let source = "cell\nabc\nXYZ";
+    let shaped = document
+        .shape_standalone_text(
+            source,
+            &Default::default(),
+            Some(120.0),
+            crate::StandaloneAlign::Center,
+        )
+        .unwrap();
+    let mut runs = Vec::new();
+    assert!(shaped.append_cell_runs(
+        (0., 0.),
+        CssColor::BLACK,
+        NodeId::new(1),
+        NodeId::new(2),
+        &mut runs
+    ));
+    assert_eq!(runs.len(), 3);
+    for (index, run) in runs.into_iter().enumerate() {
+        let projected = shaped.project_cell_line(index, source).unwrap();
+        assert_eq!(projected.font, run.font.id);
+        assert_eq!(projected.font_size, run.font_size);
+        assert_eq!(projected.baseline, run.origin.1);
+        assert_eq!(
+            projected.text_range,
+            run.text_offset..run.text_offset + run.text.len()
+        );
+        assert!(projected.run_starts.is_empty());
+        let mut expected = run.glyphs;
+        for glyph in &mut expected {
+            glyph.x_offset += run.origin.0;
+        }
+        assert_eq!(projected.glyphs, expected);
+        assert_eq!(
+            projected.advance,
+            expected.iter().map(|g| g.advance).sum::<f32>()
+        );
+    }
 }
