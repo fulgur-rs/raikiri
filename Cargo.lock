@@ -1457,13 +1457,13 @@ dependencies = [
 
 [[package]]
 name = "harfrust"
-version = "0.15.0"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
 dependencies = [
  "bitflags",
  "bytemuck",
- "read-fonts 0.46.0",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -2671,7 +2671,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shodo",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "smol_str",
  "stacker",
  "taffy 0.15.1",
@@ -2811,7 +2811,7 @@ dependencies = [
  "raikiri-svg",
  "raikiri-traits",
  "shodo",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "url",
  "vello_cpu",
 ]
@@ -2841,7 +2841,7 @@ dependencies = [
  "resvg",
  "roxmltree 0.21.1",
  "simplecss",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "svgtypes",
  "usvg",
 ]
@@ -2966,21 +2966,9 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.45.0"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a5b7bed3d16ab428d8fa533640ab805ff50e7ad8a4d00649de1259e70023282"
-dependencies = [
- "bytemuck",
- "font-types",
- "once_cell",
- "yoke",
-]
-
-[[package]]
-name = "read-fonts"
-version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
  "foldhash",
@@ -3294,20 +3282,20 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.52"
+version = "0.0.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2493d1e45ff38405e4c2621dea128daf3a1a204c57f4f781219319d83c10d883"
+checksum = "51a020a91c1905d6fbe3c2d4b71827d7b0fa9fe4128bf4db6efa26a4ea28971a"
 dependencies = [
  "foldhash",
  "fontique",
- "harfrust 0.15.0",
+ "harfrust 0.16.2",
  "icu_casemap",
  "icu_locale_core",
  "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
  "peniko",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "unicode-bidi",
 ]
 
@@ -3350,12 +3338,15 @@ dependencies = [
 
 [[package]]
 name = "skrifa"
-version = "0.48.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5213b4825bac3587046330052d61bfac7bd3bd0d203c758d7c2ef726fcea034"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
 dependencies = [
  "bytemuck",
- "read-fonts 0.45.0",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
