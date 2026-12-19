@@ -1,6 +1,9 @@
 //! Positioned glyph runs of the paragraphs on a page, for a painter that
 //! draws text itself.
 
+mod cell_line;
+pub use cell_line::StandaloneCellLine;
+
 use super::flow_pages::FlowPages;
 use super::records::{FlowAxis, PageFragment, ProjectedTextRoot};
 use crate::Document;

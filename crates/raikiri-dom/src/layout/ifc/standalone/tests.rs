@@ -648,6 +648,7 @@ fn shape_with_images(
 fn an_image_sits_on_the_baseline_after_the_text_before_it() {
     let doc = enabled();
     let text = shape_with_images(&doc, "ab", &[image(2, 30.0, 20.0)], None);
+    assert!(text.project_cell_line(0, "ab").is_none());
     // The image is 20px over the baseline, the strut descends 2px under it.
     assert_eq!((text.width(), text.height()), (50.0, 22.0));
     let placed = text.images();
@@ -1064,4 +1065,25 @@ fn mixed_batches_reject_controls_missing_faces_bidi_and_wraps() {
             "{source:?}"
         );
     }
+}
+
+#[test]
+fn projected_line_preserves_script_boundaries_and_declines_bidi() {
+    let doc = enabled();
+    let text = "aΩb";
+    let projected = shape(&doc, text, Some(40.))
+        .project_cell_line(0, text)
+        .unwrap();
+    let cells = doc
+        .shape_standalone_cell_runs(text, &ahem(10.), 40.)
+        .unwrap();
+    assert_eq!(projected.run_starts, cells[0].run_starts);
+    assert_eq!(projected.glyphs, cells[0].glyphs);
+
+    let rtl = "aא";
+    assert!(
+        shape(&doc, rtl, Some(40.))
+            .project_cell_line(0, rtl)
+            .is_none()
+    );
 }
