@@ -59,6 +59,7 @@ pub use diagnostics::StreamingDiagnostics;
 
 /// Input bytes between two layouts of the document parsed so far.
 const CHECKPOINT_BYTES: usize = 64 * 1024;
+const TABLE_WINDOW_ROWS: usize = 512;
 
 /// Every checkpoint cascades the whole document parsed so far, so a fixed
 /// interval would make the cascade work of a stream grow with the square of
@@ -418,6 +419,9 @@ pub enum StreamStatus<T> {
 /// container, are laid out from the start each time. Input must be UTF-8.
 /// [`StreamingLayout::new`] parses it as HTML and
 /// [`StreamingLayout::new_xhtml`] as XHTML.
+/// HTML supplied through [`StreamingLayout::feed`] can also use table windows
+/// when input ends before the first checkpoint and the table spans more
+/// than one window.
 /// The input byte cap and the other parse limits come from the
 /// [`RenderResources`]. Only print media is supported.
 ///
@@ -1289,39 +1293,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             let take = bytes.len().min(CHECKPOINT_BYTES - prefix.len());
             prefix.extend_from_slice(&bytes[..take]);
             if prefix.len() == CHECKPOINT_BYTES {
-                let prefix = self.table_prefix.take().expect("first checkpoint");
-                // The byte scan is only a cost heuristic. The parsed tree and
-                // styles determine whether this table can actually be streamed.
-                if prefix
-                    .windows(3)
-                    .filter(|tag| tag.eq_ignore_ascii_case(b"<tr"))
-                    .take(128)
-                    .count()
-                    == 128
-                {
-                    let limits = self.settings.resources.parse_limits();
-                    if let Ok(mut probe) = crate::sink::row_store::TableInput::new(&limits)
-                        && probe.feed(&prefix)?
-                        && probe.recorded_rows() >= 128
-                    {
-                        #[cfg(feature = "streaming-diagnostics")]
-                        self.settings.diagnostics.update(|mut stats| {
-                            stats.table_inputs += 1;
-                            stats
-                        });
-                        self.table_input = Some(probe);
-                        self.input = StreamInput::Html(Utf8Feed::new(html_document_parser(
-                            RaikiriTreeSink::with_limits(
-                                limits.max_parse_warnings,
-                                limits.max_dom_nodes,
-                            ),
-                        )));
-                        self.input_bytes = 0;
-                        self.parsed_bytes = 0;
-                        self.cascaded_bytes = 0;
-                        self.unchecked_bytes = 0;
-                        bytes = &bytes[take..];
-                    }
+                self.select_table_prefix(128)?;
+                if self.table_input.is_some() {
+                    bytes = &bytes[take..];
                 }
             }
         }
@@ -1333,6 +1307,45 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             return Ok(());
         }
         self.feed_unchecked(bytes)
+    }
+
+    fn select_table_prefix(&mut self, min_rows: usize) -> Result<(), RenderError> {
+        let Some(prefix) = self.table_prefix.take() else {
+            return Ok(());
+        };
+        if prefix.len() < min_rows * b"<tr>".len() {
+            return Ok(());
+        }
+        // The byte scan is only a cost heuristic. The parsed tree and
+        // styles determine whether this table can actually be streamed.
+        if prefix
+            .windows(3)
+            .filter(|tag| tag.eq_ignore_ascii_case(b"<tr"))
+            .take(min_rows)
+            .count()
+            == min_rows
+        {
+            let limits = self.settings.resources.parse_limits();
+            if let Ok(mut probe) = crate::sink::row_store::TableInput::new(&limits)
+                && probe.feed(&prefix)?
+                && probe.recorded_rows() >= min_rows
+            {
+                #[cfg(feature = "streaming-diagnostics")]
+                self.settings.diagnostics.update(|mut stats| {
+                    stats.table_inputs += 1;
+                    stats
+                });
+                self.table_input = Some(probe);
+                self.input = StreamInput::Html(Utf8Feed::new(html_document_parser(
+                    RaikiriTreeSink::with_limits(limits.max_parse_warnings, limits.max_dom_nodes),
+                )));
+                self.input_bytes = 0;
+                self.parsed_bytes = 0;
+                self.cascaded_bytes = 0;
+                self.unchecked_bytes = 0;
+            }
+        }
+        Ok(())
     }
 
     fn replay_table(&mut self, mut file: std::fs::File) -> Result<(), RenderError> {
@@ -1603,6 +1616,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         if self.aborted {
             return Ok(StreamStatus::Aborted);
         }
+        // A compact table can span several windows before the first checkpoint.
+        // At EOF the row count is final, so skip tables that fit in one window.
+        self.select_table_prefix(TABLE_WINDOW_ROWS + 1)?;
         if let Some(input) = self.table_input.take() {
             let extra = self.settings.resources.extra_stylesheets();
             let network = self
@@ -1621,7 +1637,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 let status = stream_table_windows(
                     &self.settings,
                     &mut windows,
-                    std::num::NonZeroUsize::new(512).unwrap(),
+                    std::num::NonZeroUsize::new(TABLE_WINDOW_ROWS).unwrap(),
                     &mut self.sink,
                 );
                 match status {

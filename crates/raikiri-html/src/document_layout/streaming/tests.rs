@@ -1905,10 +1905,19 @@ fn window_passes_use_the_streams_configured_stylesheet() {
 
 #[test]
 fn public_html_stream_automatically_delivers_large_table_windows() {
+    check_table_windows(1400, true);
+}
+
+#[test]
+fn compact_table_selects_windows_at_eof() {
+    check_table_windows(TABLE_WINDOW_ROWS + 1, false);
+}
+
+fn check_table_windows(rows: usize, selected_during_feed: bool) {
     let mut html = String::from(
         "<!doctype html><style>@page{size:320px 420px;margin:0}body{margin:0}table{border-spacing:0}td{height:20px}tr{break-inside:avoid}</style><table>",
     );
-    for row in 0..1400 {
+    for row in 0..rows {
         use std::fmt::Write;
         write!(html, "<tr><td>{row}</td><td>table window content</td></tr>").unwrap();
     }
@@ -1932,7 +1941,8 @@ fn public_html_stream_automatically_delivers_large_table_windows() {
     for chunk in html.as_bytes().chunks(3001) {
         stream.feed(chunk).unwrap();
     }
-    assert!(stream.table_input.is_some());
+    assert_eq!(html.len() >= CHECKPOINT_BYTES, selected_during_feed);
+    assert_eq!(stream.table_input.is_some(), selected_during_feed);
     let summary = completed(stream.finish().unwrap());
     assert!(summary.page_count > 2);
     assert!(record.offered_table_pages > 0);
@@ -2127,10 +2137,39 @@ fn a_stray_end_tag_preserves_parse_warnings_when_replaying_the_table() {
 }
 
 #[test]
+fn compact_table_counts_real_rows_before_switching_parsers() {
+    // The comment passes the byte scan but the table still fits one window.
+    let html = format!(
+        "<!doctype html><!-- <tr> --><table>{}</table>",
+        "<tr><td>row</td></tr>".repeat(TABLE_WINDOW_ROWS)
+    );
+    let resources = RenderResources::new();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut record,
+    );
+    stream.feed(html.as_bytes()).unwrap();
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count as usize, record.pages.len());
+    #[cfg(feature = "streaming-diagnostics")]
+    assert_eq!(summary.diagnostics.table_inputs, 0);
+    assert_eq!(record.offered_table_pages, 0);
+    assert_eq!(record.pages, batch_pages(&html));
+}
+
+#[test]
 fn content_after_a_complete_table_is_replayed_with_its_anchor() {
+    check_table_suffix(54000);
+    check_table_suffix(0);
+}
+
+fn check_table_suffix(padding: usize) {
     let html = format!(
         "<!doctype html><!--{}--><table>{}</table><p id=end>after</p>",
-        " ".repeat(54000),
+        " ".repeat(padding),
         "<tr><td>row</td></tr>".repeat(600)
     );
     let resources = RenderResources::new();
@@ -2142,7 +2181,7 @@ fn content_after_a_complete_table_is_replayed_with_its_anchor() {
         &mut record,
     );
     stream.feed(html.as_bytes()).unwrap();
-    assert!(stream.table_input.is_some());
+    assert_eq!(stream.table_input.is_some(), padding != 0);
     let summary = completed(stream.finish().unwrap());
     let expected = batch_pages(&html);
     assert_eq!(record.pages, expected);
