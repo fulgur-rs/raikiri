@@ -69,23 +69,17 @@ impl crate::StandaloneText {
                 run.font_size(),
                 baseline,
             );
-            if face
-                .replace(current)
-                .is_some_and(|previous| previous != current)
-            {
-                return None;
-            }
             let range = run.text_range();
+            if let Some(previous) = face {
+                check_continuation(previous, current, end, range.start)?;
+                run_starts.push(glyphs.len());
+            } else {
+                face = Some(current);
+            }
             if source.get(range.clone())? != line.text().get(range.clone())? {
                 return None;
             }
             let first = *start.get_or_insert(range.start);
-            if !glyphs.is_empty() {
-                if range.start != end {
-                    return None;
-                }
-                run_starts.push(glyphs.len());
-            }
             end = range.end;
             // Match the general projection's rounding: each run advances
             // from its own origin before being rebased onto the line.
@@ -97,21 +91,14 @@ impl crate::StandaloneText {
                 // For monotone clusters the next start is the exclusive end.
                 let from = glyph.cluster as usize;
                 let to = iter.peek().map_or(end, |(_, next)| next.cluster as usize);
-                if from < range.start
-                    || to <= from
-                    || to > end
-                    || !source.is_char_boundary(from)
-                    || !source.is_char_boundary(to)
-                {
-                    return None;
-                }
+                let text_range = cluster_range(source, &range, first, from, to)?;
                 let (x, y) = run.glyph_origin(i)?;
                 glyphs.push(Glyph {
                     id: glyph.id,
                     advance: glyph.advance,
                     x_offset: (x + hang - pen) + shift,
                     y_offset: (y + line.block_offset()) - baseline,
-                    text_range: from - first..to - first,
+                    text_range,
                 });
                 advance += glyph.advance;
                 pen += glyph.advance;
@@ -129,3 +116,34 @@ impl crate::StandaloneText {
         })
     }
 }
+
+// A projected line carries only one face, size, baseline and source span.
+fn check_continuation(
+    previous: (FontId, f32, f32),
+    current: (FontId, f32, f32),
+    previous_end: usize,
+    start: usize,
+) -> Option<()> {
+    (previous == current && previous_end == start).then_some(())
+}
+
+fn cluster_range(
+    source: &str,
+    run: &Range<usize>,
+    line_start: usize,
+    from: usize,
+    to: usize,
+) -> Option<Range<usize>> {
+    if from < run.start
+        || to <= from
+        || to > run.end
+        || !source.is_char_boundary(from)
+        || !source.is_char_boundary(to)
+    {
+        return None;
+    }
+    Some(from - line_start..to - line_start)
+}
+
+#[cfg(test)]
+mod tests;

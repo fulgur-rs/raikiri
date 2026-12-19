@@ -648,6 +648,7 @@ fn shape_with_images(
 fn an_image_sits_on_the_baseline_after_the_text_before_it() {
     let doc = enabled();
     let text = shape_with_images(&doc, "ab", &[image(2, 30.0, 20.0)], None);
+    assert!(text.project_cell_line(0, "ab").is_none());
     // The image is 20px over the baseline, the strut descends 2px under it.
     assert_eq!((text.width(), text.height()), (50.0, 22.0));
     let placed = text.images();
