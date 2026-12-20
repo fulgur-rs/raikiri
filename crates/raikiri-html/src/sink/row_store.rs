@@ -827,7 +827,7 @@ impl TableWindows {
         let mut first_new = 0usize;
         let mut read_ahead = lookahead.get();
         while first_new < self.len() {
-            // Replaying the preceding page makes the first emitted header a
+            // Replaying rows from the preceding page makes the first emitted header a
             // repeated header with the same paint treatment as the full table.
             let skip = usize::from(!plan.is_empty());
             let end = if self.len() - first_new <= lookahead.get() {
@@ -846,7 +846,7 @@ impl TableWindows {
                     (self.body_row_nodes(&document), result)
                 }
             };
-            let Some((complete_pages, guard, next)) = self.page_prefix(
+            let Some((complete_pages, last_page, first_page_rows)) = self.page_prefix(
                 rows.clone(),
                 &row_nodes,
                 &result,
@@ -856,12 +856,13 @@ impl TableWindows {
             ) else {
                 return Ok(None);
             };
+            let next = last_page.end;
             if next <= first_new || complete_pages <= skip {
                 return Ok(None);
             }
             // Keep one row beyond a predicted full page to confirm its break.
             // The prefix check still decides which pages are final.
-            let last_page_rows = next - guard;
+            let last_page_rows = last_page.len();
             if last_page_rows > 0 && last_page_rows < lookahead.get() {
                 read_ahead = ((lookahead.get() - 1) / last_page_rows) * last_page_rows + 1;
             }
@@ -870,7 +871,10 @@ impl TableWindows {
                 rows,
                 pages: skip..complete_pages,
             });
-            start = guard;
+            // A top margin can leave less room on the first page of each window.
+            // Replay only the suffix predicted to fit there. The next window must
+            // still confirm the exact break and all overlapping row rectangles.
+            start = next - last_page_rows.min(first_page_rows);
             first_new = next;
         }
         Ok(Some(plan))
@@ -886,8 +890,8 @@ impl TableWindows {
             .collect()
     }
 
-    // Return the complete page count, preceding page start and next output row. The
-    // last page of a nonfinal window can still change as more rows arrive.
+    // Return the complete page count, last complete page’s row range and first page
+    // row count. The last page of a nonfinal window can still change as more rows arrive.
     fn page_prefix(
         &self,
         range: Range<usize>,
@@ -896,7 +900,7 @@ impl TableWindows {
         first_new: usize,
         skip: usize,
         overlap: &mut Vec<raikiri_traits::PaintRect>,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<(usize, Range<usize>, usize)> {
         if rows.len() != range.len() {
             return None;
         }
@@ -909,6 +913,7 @@ impl TableWindows {
         let mut next = 0;
         let mut confirmed = 0;
         let mut guard = 0;
+        let mut first_page_rows = 0;
         let previous = std::mem::take(overlap);
         for (index, page) in layout.pages().enumerate() {
             let before = next;
@@ -950,11 +955,18 @@ impl TableWindows {
             if next == before {
                 return None;
             }
+            if index == 0 {
+                first_page_rows = next;
+            }
             if index < complete {
                 confirmed = next;
             }
         }
-        (next == rows.len()).then_some((complete, range.start + guard, range.start + confirmed))
+        (next == rows.len()).then_some((
+            complete,
+            range.start + guard..range.start + confirmed,
+            first_page_rows,
+        ))
     }
 
     pub(crate) fn document(
