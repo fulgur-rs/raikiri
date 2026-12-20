@@ -643,7 +643,10 @@ pub(crate) fn compound_matches<D: StyleDom, E: StyleElement>(
                 // so no namespace branch is needed here.
                 Some(attr_value) => {
                     let case = resolve_case_sensitivity(*case_sensitivity, elem);
-                    attribute_value_matches(*operator, attr_value, value.0.as_str(), case)
+                    let (matched, compared) =
+                        attribute_value_compare(*operator, attr_value, value.0.as_str(), case);
+                    ctx.caches.work.charge(class_index::scan_work(compared))?;
+                    matched
                 }
                 None => false,
             },
@@ -2352,6 +2355,40 @@ fn match_from_element<'s, D: StyleDom>(
 // `ancestors` is walked from `.last()` (immediate parent) toward `.first()`
 // (document root).
 // ---------------------------------------------------------------------------
+
+/// [`attribute_value_matches`], with an upper bound on the byte comparisons
+/// it makes, which selector work charges for.
+///
+/// `~=` reads the attribute's whitespace-separated parts up to the first
+/// one equal to the value, as a class selector does, and is answered by the
+/// same scan so it pays only for the bytes it read. `*=` reads the whole
+/// attribute; a case-insensitive short value is compared at every position.
+/// The other operators compare at most the shorter of the two values.
+fn attribute_value_compare(
+    operator: AttrSelectorOperator,
+    attribute: &str,
+    value: &str,
+    case: CaseSensitivity,
+) -> (bool, usize) {
+    let compared = match (operator, case) {
+        (AttrSelectorOperator::Includes, _) => {
+            let folded = case == CaseSensitivity::AsciiCaseInsensitive;
+            return class_index::scan_matches(attribute, value, folded);
+        }
+        (AttrSelectorOperator::Substring, _) if value.is_empty() => 0,
+        (AttrSelectorOperator::Substring, CaseSensitivity::AsciiCaseInsensitive)
+            if value.len() <= SHORT_NEEDLE =>
+        {
+            attribute.len().saturating_mul(value.len())
+        }
+        (AttrSelectorOperator::Substring, _) => attribute.len().saturating_add(value.len()),
+        _ => attribute.len().min(value.len()),
+    };
+    (
+        attribute_value_matches(operator, attribute, value, case),
+        compared,
+    )
+}
 
 /// Whether an attribute value matches an attribute selector's `operator` and
 /// `value`, as `AttrSelectorOperator::eval_str` decides.

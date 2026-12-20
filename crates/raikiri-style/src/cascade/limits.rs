@@ -58,10 +58,15 @@ pub struct CascadeLimits {
     /// An operation is charged before its node is inspected or queued;
     /// exceeding the limit returns a terminal error, never partial styles.
     ///
-    /// Other string bytes, including repeated borrowed class-token scans, are not
-    /// counted; neither are arbitrary DOM trait implementations
-    /// or total CPU time. Bounded DOM queries use a separate
-    /// `SelectorWorkBudget`; compatibility bool methods are unlimited.
+    /// Byte comparisons of an attribute value by a class or attribute selector
+    /// count one unit per 64, so values shorter than that add nothing; they
+    /// are charged as each comparison finishes. Building a class token index,
+    /// once a compound has scanned a value several times over, reserves one
+    /// unit per byte of it. Other string bytes are not counted; neither are
+    /// arbitrary DOM trait implementations (a class test on an element that
+    /// does not hand out its class value) or total CPU time. Bounded DOM
+    /// queries use a separate `SelectorWorkBudget`; compatibility bool
+    /// methods are unlimited.
     /// `None` disables this limit. Defaults to `Some(2^26)`.
     pub max_selector_work: Option<u64>,
     /// The most bytes of candidate declarations the result may keep, for the

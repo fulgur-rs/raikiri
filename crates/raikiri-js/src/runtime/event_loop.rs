@@ -65,8 +65,10 @@ pub struct Limits {
     /// entire lifetime, including repeated evaluations and all four CSS
     /// query methods. `None` disables the limit. Defaults to the cascade's
     /// selector work default; this is a separate budget. Outer DOM/ancestor
-    /// walks and result entries count. Parsing, string bytes and dirty-gated
-    /// connectivity flag maintenance are excluded; this is not a CPU limit.
+    /// walks and result entries count, and so do attribute value bytes that
+    /// class and attribute selectors compare. Parsing, other string bytes and
+    /// dirty-gated connectivity flag maintenance are excluded; this is not a
+    /// CPU limit.
     pub max_selector_work: Option<u64>,
     /// Boa's per-frame loop iteration limit.
     pub max_loop_iterations: u64,

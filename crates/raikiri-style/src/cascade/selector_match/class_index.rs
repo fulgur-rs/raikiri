@@ -9,6 +9,15 @@ pub(super) const CLASS_INDEX_MAX_BYTES: usize = 65_536;
 pub(super) const CLASS_INDEX_MAX_TOKENS: usize = 512;
 const CLASS_INDEX_WARMUP: u8 = 3;
 const CLASS_INDEX_SCAN_MULTIPLIER: usize = 4;
+/// Bytes of an attribute value compared for one unit of selector work: about
+/// what one component evaluation costs. Values shorter than this, as nearly
+/// every class attribute is, add nothing to the component's own unit.
+pub(super) const SCAN_BYTES_PER_WORK: usize = 64;
+
+/// The selector work of comparing `bytes` bytes of an attribute value.
+pub(super) fn scan_work(bytes: usize) -> u64 {
+    (bytes / SCAN_BYTES_PER_WORK) as u64
+}
 
 #[cfg(test)]
 thread_local! {
@@ -113,9 +122,19 @@ impl<'a> ClassIndex<'a> {
 }
 
 enum LookupState<'a> {
-    Warmup(u8),
+    /// The element has not been asked for its class value yet.
+    Unread,
+    /// Raw checks of the value so far, before scans start counting toward
+    /// an index.
+    Warmup {
+        checks: u8,
+        source: &'a str,
+    },
     Legacy,
-    Borrowed { source: &'a str, scanned: usize },
+    Borrowed {
+        source: &'a str,
+        scanned: usize,
+    },
     Indexed(ClassIndex<'a>),
     ScanOnly(&'a str),
 }
@@ -128,7 +147,7 @@ pub(super) struct ClassLookup<'a> {
 impl Default for ClassLookup<'_> {
     fn default() -> Self {
         Self {
-            state: LookupState::Warmup(0),
+            state: LookupState::Unread,
         }
     }
 }
@@ -141,8 +160,10 @@ fn legacy_matches(elem: &impl StyleElement, class: &str, folded: bool) -> bool {
     }
 }
 
+/// Whether a whitespace-separated part of `source` equals `class`, and the
+/// bytes read to decide.
 #[inline]
-fn scan_matches(source: &str, class: &str, folded: bool) -> (bool, usize) {
+pub(super) fn scan_matches(source: &str, class: &str, folded: bool) -> (bool, usize) {
     if class.is_empty() {
         return (false, 0);
     }
@@ -175,6 +196,18 @@ fn scan_matches(source: &str, class: &str, folded: bool) -> (bool, usize) {
     (false, source.len())
 }
 
+/// A raw scan that pays for the bytes it compared.
+fn raw_matches(
+    source: &str,
+    class: &str,
+    folded: bool,
+    work: &SelectorWork,
+) -> Result<bool, CascadeError> {
+    let (matched, bytes) = scan_matches(source, class, folded);
+    work.charge(scan_work(bytes))?;
+    Ok(matched)
+}
+
 impl<'a> ClassLookup<'a> {
     pub(super) fn matches(
         &mut self,
@@ -183,26 +216,30 @@ impl<'a> ClassLookup<'a> {
         folded: bool,
         work: &SelectorWork,
     ) -> Result<bool, CascadeError> {
-        if let LookupState::Warmup(checks) = &mut self.state {
+        if let LookupState::Unread = self.state {
+            self.state = match elem.class_attribute_for_matching() {
+                Some(source) => LookupState::Warmup { checks: 0, source },
+                None => LookupState::Legacy,
+            };
+        }
+        if let LookupState::Warmup { checks, source } = &mut self.state {
+            let source = *source;
             if *checks < CLASS_INDEX_WARMUP {
                 *checks += 1;
-                return Ok(legacy_matches(elem, class, folded));
+                return raw_matches(source, class, folded, work);
             }
-            self.state = match elem.class_attribute_for_matching() {
-                None => LookupState::Legacy,
-                Some(source)
-                    if (CLASS_INDEX_MIN_BYTES..=CLASS_INDEX_MAX_BYTES).contains(&source.len()) =>
-                {
-                    LookupState::Borrowed { source, scanned: 0 }
-                }
-                Some(source) => LookupState::ScanOnly(source),
+            self.state = if (CLASS_INDEX_MIN_BYTES..=CLASS_INDEX_MAX_BYTES).contains(&source.len())
+            {
+                LookupState::Borrowed { source, scanned: 0 }
+            } else {
+                LookupState::ScanOnly(source)
             };
         }
         if let LookupState::Borrowed { source, scanned } = &self.state
             && *scanned > source.len().saturating_mul(CLASS_INDEX_SCAN_MULTIPLIER)
         {
             let source = *source;
-            // Ordinary raw comparisons keep component-only accounting. Reserve
+            // Raw comparisons pay for the bytes they scan as they go. Reserve
             // all source bytes before the one permitted index scan/allocation.
             work.charge(source.len() as u64)?;
             self.state = match ClassIndex::new(source, folded) {
@@ -211,14 +248,17 @@ impl<'a> ClassLookup<'a> {
             };
         }
         Ok(match &mut self.state {
-            LookupState::Warmup(_) | LookupState::Legacy => legacy_matches(elem, class, folded),
+            LookupState::Unread | LookupState::Warmup { .. } | LookupState::Legacy => {
+                legacy_matches(elem, class, folded)
+            }
             LookupState::Borrowed { source, scanned } => {
                 let (matched, bytes) = scan_matches(source, class, folded);
+                work.charge(scan_work(bytes))?;
                 *scanned = scanned.saturating_add(bytes);
                 matched
             }
             LookupState::Indexed(index) => index.contains(class),
-            LookupState::ScanOnly(source) => scan_matches(source, class, folded).0,
+            LookupState::ScanOnly(source) => raw_matches(source, class, folded, work)?,
         })
     }
 }

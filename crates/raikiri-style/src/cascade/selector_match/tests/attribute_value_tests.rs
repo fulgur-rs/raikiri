@@ -48,9 +48,15 @@ fn every_operator_agrees_with_the_selectors_crate() {
         ] {
             for attribute in attributes {
                 for value in values {
+                    let expected = operator.eval_str(attribute, value, case);
                     assert_eq!(
                         attribute_value_matches(operator, attribute, value, case),
-                        operator.eval_str(attribute, value, case),
+                        expected,
+                        "{attribute:?} {name} {value:?} {case:?}"
+                    );
+                    assert_eq!(
+                        attribute_value_compare(operator, attribute, value, case).0,
+                        expected,
                         "{attribute:?} {name} {value:?} {case:?}"
                     );
                 }
@@ -98,4 +104,64 @@ fn a_case_insensitive_substring_search_is_linear() {
         &value,
         CaseSensitivity::AsciiCaseInsensitive,
     ));
+}
+
+#[test]
+fn compared_bytes_bound_the_work_of_each_operator() {
+    let attribute = format!("{} tail", "x".repeat(1_000));
+    let len = attribute.len();
+    let sensitive = CaseSensitivity::CaseSensitive;
+    let insensitive = CaseSensitivity::AsciiCaseInsensitive;
+    for (index, (operator, value, case, compared)) in [
+        // `~=` stops at the first equal part.
+        (AttrSelectorOperator::Includes, "tail", sensitive, len),
+        (AttrSelectorOperator::Includes, "x", sensitive, len),
+        (AttrSelectorOperator::Includes, "TAIL", insensitive, len),
+        (AttrSelectorOperator::Includes, "", sensitive, 0),
+        (AttrSelectorOperator::Substring, "tail", sensitive, len + 4),
+        (
+            AttrSelectorOperator::Substring,
+            "TAIL",
+            insensitive,
+            len * 4,
+        ),
+        (AttrSelectorOperator::Substring, "", insensitive, 0),
+        (AttrSelectorOperator::Equal, "xx", sensitive, 2),
+        (AttrSelectorOperator::Prefix, "xxx", sensitive, 3),
+        (AttrSelectorOperator::Suffix, "tail", sensitive, 4),
+        (AttrSelectorOperator::DashMatch, "x", sensitive, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            attribute_value_compare(operator, &attribute, value, case).1,
+            compared,
+            "case {index}: {value:?}"
+        );
+    }
+    let first = format!("tail {}", "x".repeat(1_000));
+    assert_eq!(
+        attribute_value_compare(AttrSelectorOperator::Includes, &first, "tail", sensitive),
+        (true, 4)
+    );
+    // A long case-insensitive value takes the linear search.
+    let long = "T".repeat(SHORT_NEEDLE + 1);
+    assert_eq!(
+        attribute_value_compare(
+            AttrSelectorOperator::Substring,
+            &attribute,
+            &long,
+            insensitive
+        )
+        .1,
+        len + long.len()
+    );
+    // A selector value longer than the attribute compares at most the
+    // attribute.
+    let huge = "x".repeat(10 * len);
+    assert_eq!(
+        attribute_value_compare(AttrSelectorOperator::Prefix, &attribute, &huge, sensitive).1,
+        len
+    );
 }

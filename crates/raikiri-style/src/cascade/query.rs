@@ -34,8 +34,10 @@ pub struct SelectorQuery {
 /// failure, and rejected bulk work is never reported as executed.
 /// The units match cascade selector work. Callers may additionally charge
 /// their outer traversal before inspecting or enqueueing nodes. Class-token
-/// index source bytes are reserved before construction. Other string bytes,
-/// selector parsing and arbitrary DOM implementations are outside this bound.
+/// index source bytes are reserved before construction; attribute value
+/// bytes that class and attribute selectors compare count as in
+/// `CascadeLimits::max_selector_work`. Other string bytes, selector parsing
+/// and arbitrary DOM implementations are outside this bound.
 #[doc(hidden)]
 pub struct SelectorWorkBudget {
     work: Rc<SelectorWork>,
