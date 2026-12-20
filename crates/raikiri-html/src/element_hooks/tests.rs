@@ -1,32 +1,45 @@
 use super::*;
 use crate::resources::ResourceLimits;
 use crate::types::ParseOptions;
-use raikiri_traits::DataBlockError;
+use raikiri_traits::ElementHookError;
 use raikiri_traits::{ResourcePolicy, ViolationType};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const CHART: &str = "application/vnd.test.chart+json";
-
-/// Draws `application/vnd.test.chart+json` blocks as a fixed SVG, or fails
-/// when the text is `fail`, and records the blocks it was given.
+/// Matches elements with a `data-test-hook` attribute and draws them as a
+/// fixed SVG, or fails when the text is `fail`. Records the name of every
+/// element it was offered, and the attributes and text of every one it drew.
 #[derive(Default)]
-struct Charts {
-    seen: Mutex<Vec<(String, String)>>,
+struct Hook {
+    offered: Mutex<Vec<String>>,
+    drawn: Mutex<Vec<(Vec<(String, String)>, String, String)>>,
 }
 
-impl DataBlockRenderer for Charts {
-    fn accepts(&self, mime_type: &str) -> bool {
-        mime_type == CHART
-    }
-
-    fn render_svg(&self, block: DataBlock<'_>) -> Result<String, DataBlockError> {
-        self.seen
+impl ElementHook for Hook {
+    fn matches(&self, element: &HookedElement<'_>) -> bool {
+        self.offered
             .lock()
             .unwrap()
-            .push((block.mime_type.to_owned(), block.text.to_owned()));
-        if block.text.trim() == "fail" {
-            return Err(DataBlockError::new("bad spec"));
+            .push(format!("{} {}", element.namespace(), element.name()));
+        element.attribute("data-test-hook").is_some()
+    }
+
+    fn render_svg(
+        &self,
+        element: &HookedElement<'_>,
+        content: &HookedContent<'_>,
+    ) -> Result<String, ElementHookError> {
+        let attributes = element
+            .attributes()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        self.drawn.lock().unwrap().push((
+            attributes,
+            content.text().to_owned(),
+            content.markup().to_owned(),
+        ));
+        if content.text().trim() == "fail" {
+            return Err(ElementHookError::new("bad spec"));
         }
         Ok("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20'/></svg>".to_owned())
     }
@@ -53,7 +66,7 @@ fn elements(document: &UncascadedDocument, tag: &str) -> Vec<usize> {
         .collect()
 }
 
-fn draw(body: &str, max_bytes: Option<u64>) -> (UncascadedDocument, Charts) {
+fn draw(body: &str, max_bytes: Option<u64>) -> (UncascadedDocument, Hook) {
     let resources =
         RenderResources::new().resource_limits(ResourceLimits::new().max_resource_bytes(max_bytes));
     draw_with(body, &resources, &RenderLimits::default())
@@ -63,14 +76,14 @@ fn draw_with(
     body: &str,
     resources: &RenderResources<'_>,
     limits: &RenderLimits,
-) -> (UncascadedDocument, Charts) {
+) -> (UncascadedDocument, Hook) {
     let mut document = parse(body);
-    let charts = Charts::default();
-    draw_data_blocks(&mut document, &charts, resources, limits);
-    (document, charts)
+    let hook = Hook::default();
+    replace_hooked_elements(&mut document, &hook, resources, limits);
+    (document, hook)
 }
 
-const BLOCK: &str = r#"<script type="application/vnd.test.chart+json">{}</script>"#;
+const SCRIPT: &str = r#"<script type="application/x-test" data-test-hook>{}</script>"#;
 
 /// A policy that allows everything, with its own image MIME types.
 struct Policy {
@@ -115,7 +128,7 @@ impl ResourcePolicy for Policy {
 }
 
 fn only_warning(document: &UncascadedDocument) -> &RenderWarning {
-    assert_eq!(elements(document, "script").len(), 1, "the block stays");
+    assert_eq!(elements(document, "script").len(), 1, "the script stays");
     assert!(elements(document, "img").is_empty());
     let [warning] = &document.warnings[..] else {
         panic!("one warning: {:?}", document.warnings)
@@ -124,14 +137,14 @@ fn only_warning(document: &UncascadedDocument) -> &RenderWarning {
 }
 
 #[test]
-fn an_accepted_block_becomes_an_image_of_its_svg() {
-    let (document, charts) = draw(
-        r#"<p>a</p><script type=" Application/VND.test.chart+JSON ; charset=utf-8" id=c class="k" style="width:80px" aria-label="Sales" data-x=1>{"a":"<b>&amp;"}</script><p>b</p>"#,
+fn a_matched_script_becomes_an_image_of_its_svg() {
+    let (document, hook) = draw(
+        r#"<p>a</p><script type="application/x-test" data-test-hook id=c class="k" style="width:80px" aria-label="Sales" data-x=1>{"a":"<b>&amp;"}</script><p>b</p>"#,
         None,
     );
     assert!(
         elements(&document, "script").is_empty(),
-        "the block is gone"
+        "the script is gone"
     );
     let [image] = elements(&document, "img")[..] else {
         panic!("one image")
@@ -146,7 +159,7 @@ fn an_accepted_block_becomes_an_image_of_its_svg() {
     assert_eq!(dom.element_attribute(image, "aria-label"), Some("Sales"));
     assert_eq!(dom.element_attribute(image, "data-x"), None);
     assert!(dom.element_inline_style_snapshot(image).is_some());
-    // The image stands where the block stood, between the paragraphs.
+    // The image stands where the script stood, between the paragraphs.
     let body = dom.parent_of(image).unwrap();
     let siblings: Vec<Option<&str>> = dom
         .get_node(body)
@@ -156,33 +169,91 @@ fn an_accepted_block_becomes_an_image_of_its_svg() {
         .map(|&child| dom.get_node(child).unwrap().tag_name())
         .collect();
     assert_eq!(siblings, [Some("p"), Some("img"), Some("p")]);
-    // The raw text reaches the renderer unescaped.
+    // The hook sees every attribute and the raw, unescaped text.
+    let drawn = hook.drawn.lock().unwrap();
+    let [(attributes, text, _)] = &drawn[..] else {
+        panic!("one script drawn")
+    };
+    assert_eq!(text, r#"{"a":"<b>&amp;"}"#);
+    let names: Vec<&str> = attributes.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
-        *charts.seen.lock().unwrap(),
-        [(CHART.to_owned(), r#"{"a":"<b>&amp;"}"#.to_owned())]
+        names,
+        [
+            "type",
+            "data-test-hook",
+            "id",
+            "class",
+            "aria-label",
+            "data-x",
+            "style"
+        ]
     );
     assert!(document.warnings.is_empty());
 }
 
 #[test]
-fn other_scripts_are_left_alone() {
-    let (document, charts) = draw(
-        r#"<script>1</script><script type="text/javascript">2</script><script type="module">3</script><script type="application/ld+json">{}</script><svg><script type="application/vnd.test.chart+json">{}</script></svg>"#,
+fn every_element_is_offered_with_its_namespace() {
+    let (document, hook) = draw(
+        r#"<script>1</script><svg><g/></svg><math><mi>x</mi></math>"#,
         None,
     );
-    assert_eq!(elements(&document, "script").len(), 5);
+    assert_eq!(elements(&document, "script").len(), 1);
     assert!(elements(&document, "img").is_empty());
-    assert!(charts.seen.lock().unwrap().is_empty());
+    assert_eq!(
+        *hook.offered.lock().unwrap(),
+        [
+            "http://www.w3.org/1999/xhtml html",
+            "http://www.w3.org/1999/xhtml head",
+            "http://www.w3.org/1999/xhtml body",
+            "http://www.w3.org/1999/xhtml script",
+            "http://www.w3.org/2000/svg svg",
+            "http://www.w3.org/2000/svg g",
+            "http://www.w3.org/1998/Math/MathML math",
+            "http://www.w3.org/1998/Math/MathML mi",
+        ]
+    );
+    assert!(hook.drawn.lock().unwrap().is_empty());
 }
 
 #[test]
-fn a_failed_block_stays_hidden_and_is_reported() {
-    let (document, _) = draw(
-        r#"<script type="application/vnd.test.chart+json">fail</script>"#,
+fn a_math_element_is_drawn_from_its_markup() {
+    let (document, hook) = draw(
+        r#"<p>a <math data-test-hook><mi>x</mi><mo>+</mo></math> b</p>"#,
         None,
     );
+    assert_eq!(elements(&document, "img").len(), 1);
+    let drawn = hook.drawn.lock().unwrap();
+    let [(_, text, markup)] = &drawn[..] else {
+        panic!("one element drawn")
+    };
+    assert_eq!(text, "x+");
+    assert_eq!(markup, "<mi>x</mi><mo>+</mo>");
+}
+
+#[test]
+fn any_element_can_be_drawn_and_nested_matches_go_with_it() {
+    let (document, hook) = draw(
+        r#"<div data-test-hook id=d>a<span data-test-hook>b</span></div>"#,
+        None,
+    );
+    assert!(elements(&document, "div").is_empty());
+    assert!(elements(&document, "span").is_empty());
+    let [image] = elements(&document, "img")[..] else {
+        panic!("one image")
+    };
+    assert_eq!(document.dom.element_attribute(image, "id"), Some("d"));
+    let drawn = hook.drawn.lock().unwrap();
+    let [(_, text, _)] = &drawn[..] else {
+        panic!("only the outer element is drawn")
+    };
+    assert_eq!(text, "ab");
+}
+
+#[test]
+fn a_failed_script_stays_hidden_and_is_reported() {
+    let (document, _) = draw(r#"<script data-test-hook>fail</script>"#, None);
     let [script] = elements(&document, "script")[..] else {
-        panic!("the block stays")
+        panic!("the script stays")
     };
     assert!(elements(&document, "img").is_empty());
     let [warning] = &document.warnings[..] else {
@@ -201,7 +272,7 @@ fn a_failed_block_stays_hidden_and_is_reported() {
 
 #[test]
 fn an_svg_over_the_byte_limit_is_reported() {
-    let (document, _) = draw(BLOCK, Some(10));
+    let (document, _) = draw(SCRIPT, Some(10));
     let warning = only_warning(&document);
     assert!(matches!(
         warning.kind,
@@ -223,10 +294,7 @@ fn the_data_url_escapes_what_a_url_cannot_hold() {
 
 #[test]
 fn the_title_names_the_image_without_an_aria_label() {
-    let (document, _) = draw(
-        r#"<script type="application/vnd.test.chart+json" title="Sales">{}</script>"#,
-        None,
-    );
+    let (document, _) = draw(r#"<script data-test-hook title="Sales">{}</script>"#, None);
     let [image] = elements(&document, "img")[..] else {
         panic!("one image")
     };
@@ -238,13 +306,13 @@ fn the_title_names_the_image_without_an_aria_label() {
 }
 
 #[test]
-fn a_policy_that_denies_svg_images_keeps_the_block() {
+fn a_policy_that_denies_svg_images_keeps_the_script() {
     let policy = Policy {
         image_mime_types: vec!["image/png".to_owned()],
         data_scheme: true,
     };
     let resources = RenderResources::new().network_policy(&policy);
-    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    let (document, _) = draw_with(SCRIPT, &resources, &RenderLimits::default());
     assert!(matches!(
         only_warning(&document).kind,
         WarningKind::PolicyWarning { .. }
@@ -252,22 +320,22 @@ fn a_policy_that_denies_svg_images_keeps_the_block() {
 }
 
 #[test]
-fn a_policy_that_allows_svg_images_draws_the_block() {
+fn a_policy_that_allows_svg_images_draws_the_script() {
     let policy = Policy {
         image_mime_types: vec!["IMAGE/SVG+XML".to_owned()],
         data_scheme: true,
     };
     let resources = RenderResources::new().network_policy(&policy);
-    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    let (document, _) = draw_with(SCRIPT, &resources, &RenderLimits::default());
     assert_eq!(elements(&document, "img").len(), 1);
 }
 
 #[test]
-fn blocks_share_the_aggregate_image_budget() {
+fn scripts_share_the_aggregate_image_budget() {
     let resources = RenderResources::new()
         .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(150)));
     let (document, _) = draw_with(
-        &format!("{BLOCK}{BLOCK}"),
+        &format!("{SCRIPT}{SCRIPT}"),
         &resources,
         &RenderLimits::default(),
     );
@@ -283,11 +351,11 @@ fn blocks_share_the_aggregate_image_budget() {
 }
 
 #[test]
-fn a_full_dom_keeps_the_block() {
-    let document = parse(BLOCK);
+fn a_full_dom_keeps_the_script() {
+    let document = parse(SCRIPT);
     let mut limits = RenderLimits::default();
     limits.max_dom_nodes = Some(document.dom.node_count() as u64);
-    let (document, _) = draw_with(BLOCK, &RenderResources::new(), &limits);
+    let (document, _) = draw_with(SCRIPT, &RenderResources::new(), &limits);
     assert!(matches!(
         only_warning(&document).kind,
         WarningKind::ResourceLimitExceeded { .. }
@@ -299,7 +367,7 @@ fn warnings_stop_at_the_parse_warning_cap() {
     let mut limits = RenderLimits::default();
     limits.max_parse_warnings = Some(0);
     let (document, _) = draw_with(
-        r#"<script type="application/vnd.test.chart+json">fail</script>"#,
+        r#"<script data-test-hook>fail</script>"#,
         &RenderResources::new(),
         &limits,
     );
@@ -308,7 +376,7 @@ fn warnings_stop_at_the_parse_warning_cap() {
 }
 
 #[test]
-fn a_policy_that_denies_data_urls_keeps_the_block_and_its_budget() {
+fn a_policy_that_denies_data_urls_keeps_the_script_and_its_budget() {
     let policy = Policy {
         image_mime_types: Vec::new(),
         data_scheme: false,
@@ -316,7 +384,7 @@ fn a_policy_that_denies_data_urls_keeps_the_block_and_its_budget() {
     let resources = RenderResources::new()
         .network_policy(&policy)
         .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(150)));
-    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    let (document, _) = draw_with(SCRIPT, &resources, &RenderLimits::default());
     let WarningKind::PolicyWarning { violation } = &only_warning(&document).kind else {
         panic!("a policy warning")
     };
@@ -331,4 +399,17 @@ fn a_policy_that_denies_data_urls_keeps_the_block_and_its_budget() {
             .admit_generated_image(&url, SVG_MIME_TYPE, 150)
             .is_ok()
     );
+}
+
+#[test]
+fn a_registered_hook_runs_when_the_document_is_parsed() {
+    let hook = Hook::default();
+    let resources = RenderResources::new().element_hook(&hook);
+    assert!(format!("{resources:?}").contains("has_element_hook: true"));
+    let html = format!("<!doctype html><body>{SCRIPT}<script data-test-hook>fail</script>");
+    let (document, _) = crate::parse_html_with_resources(html.as_bytes(), &resources)
+        .expect("HTML parses")
+        .into_parts();
+    assert_eq!(elements(&document, "img").len(), 1);
+    assert_eq!(document.warnings.len(), 1);
 }

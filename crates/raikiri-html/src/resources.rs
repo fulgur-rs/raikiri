@@ -275,7 +275,7 @@ pub struct RenderResources<'a> {
     svg_faces: Arc<crate::svg_fonts::FaceCache>,
     resolver: Option<&'a (dyn ReplacedResolver + Send + Sync)>,
     image_pixel_source: Option<&'a (dyn ImagePixelSource + Send + Sync)>,
-    data_block_renderer: Option<&'a dyn raikiri_traits::DataBlockRenderer>,
+    element_hook: Option<&'a dyn raikiri_traits::ElementHook>,
     render_limits: RenderLimits,
     resource_limits: ResourceLimits,
     border_width_device_scale: Option<f32>,
@@ -295,10 +295,7 @@ impl fmt::Debug for RenderResources<'_> {
             .field("has_font_collection", &self.font_collection.is_some())
             .field("has_replaced_resolver", &self.resolver.is_some())
             .field("has_image_pixel_source", &self.image_pixel_source.is_some())
-            .field(
-                "has_data_block_renderer",
-                &self.data_block_renderer.is_some(),
-            )
+            .field("has_element_hook", &self.element_hook.is_some())
             .field("render_limits", &self.render_limits)
             .field("resource_limits", &self.resource_limits)
             .field("border_width_device_scale", &self.border_width_device_scale)
@@ -326,7 +323,7 @@ impl<'a> RenderResources<'a> {
             svg_faces: Arc::default(),
             resolver: None,
             image_pixel_source: None,
-            data_block_renderer: None,
+            element_hook: None,
             render_limits: RenderLimits::default(),
             resource_limits: ResourceLimits::default(),
             border_width_device_scale: None,
@@ -394,27 +391,24 @@ impl<'a> RenderResources<'a> {
         self
     }
 
-    /// Draw the data blocks that `renderer` accepts: each `<script>` whose
-    /// `type` names an accepted MIME type is replaced, before the cascade, by
-    /// an `<img>` showing the SVG the renderer draws for its text.
+    /// Call `hook` on every HTML `<script>` element after parsing: each one
+    /// it matches is replaced, before the cascade, by an `<img>` showing the
+    /// SVG the hook draws for it. Raikiri gives the element's attributes and
+    /// text no meaning of its own; the hook decides.
     ///
-    /// The image keeps the block's `id`, `class`, `style`, `title`, `lang`,
+    /// The image keeps the script's `id`, `class`, `style`, `title`, `lang`,
     /// `dir`, `width`, `height` and `aria-label`, and takes its `alt` from
     /// `aria-label`, so selectors and the tagged-PDF alternative text apply
     /// to the picture; `alt` falls back to `title`. The SVG is admitted as an
     /// inline `data:` image is: within [`ResourceLimits`], the policy's image
     /// byte cap and MIME types (`image/svg+xml`), and the DOM node budget. A
-    /// block the renderer fails on, or that is not admitted, stays hidden and
-    /// is reported as a warning of the parsed document.
+    /// script the hook fails on, or whose picture is not admitted, stays
+    /// hidden and is reported as a warning of the parsed document.
     ///
     /// Only [`parse_html_with_resources`] and [`parse_xhtml_with_resources`]
-    /// draw data blocks; a [`StreamingLayout`](crate::StreamingLayout) leaves
-    /// them hidden.
-    pub fn data_block_renderer(
-        mut self,
-        renderer: &'a dyn raikiri_traits::DataBlockRenderer,
-    ) -> Self {
-        self.data_block_renderer = Some(renderer);
+    /// call the hook; a [`StreamingLayout`](crate::StreamingLayout) does not.
+    pub fn element_hook(mut self, hook: &'a dyn raikiri_traits::ElementHook) -> Self {
+        self.element_hook = Some(hook);
         self
     }
 
@@ -1479,7 +1473,7 @@ impl<'a> RenderResources<'a> {
     }
 
     /// Admit an image of `bytes` bytes of type `mime` that this crate made
-    /// itself (a drawn data block) as an inline `data:` image is admitted:
+    /// itself (a picture a script hook drew) as an inline `data:` image is admitted:
     /// within the per-resource byte limit and the policy's image byte cap,
     /// of a MIME type the policy allows, and within the aggregate budget,
     /// which it is charged to.
@@ -1944,8 +1938,8 @@ fn parse_cascaded_with_resources<R: Read>(
     let options = resources.parse_options(&extra_stylesheets, network_ref);
     let limits = resources.parse_limits();
     let mut uncascaded = parse(input, &options, &limits)?;
-    if let Some(renderer) = resources.data_block_renderer {
-        crate::data_blocks::draw_data_blocks(&mut uncascaded, renderer, resources, &limits);
+    if let Some(hook) = resources.element_hook {
+        crate::element_hooks::replace_hooked_elements(&mut uncascaded, hook, resources, &limits);
     }
     crate::document_parse::assemble_document(
         uncascaded,

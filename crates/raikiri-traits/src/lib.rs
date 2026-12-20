@@ -29,8 +29,8 @@
 
 pub mod config;
 pub mod consumer;
-pub mod data_block;
 pub mod dom;
+pub mod element_hook;
 pub mod error;
 pub mod image;
 #[doc(hidden)]
@@ -54,8 +54,8 @@ pub use config::{
     LookaheadConfigBuilder, RenderLimits, RenderLimitsBuilder,
 };
 pub use consumer::{ConsumerPropertyEvent, ConsumerPropertyObserver, ConsumerPropertyValue};
-pub use data_block::{DataBlock, DataBlockError, DataBlockRenderer};
 pub use dom::{Dom, Element, Node, NodeId, NodeKind, QuirksMode, StylesheetKind, Symbol};
+pub use element_hook::{ElementHook, ElementHookError, HookedContent, HookedElement};
 pub use error::{
     CascadeError, EmittedSlotInfo, ExhaustionPolicy, LayoutError, LimitKind, ParseError,
     RenderError, RenderSummary, RenderWarning, TargetDiscrepancy, TargetKind, TargetSlotId,
