@@ -19415,6 +19415,11 @@ impl ParagraphLineFit {
         self.free_break == Some(self.lines_before_break)
     }
 
+    fn needs_block_move(&self) -> bool {
+        (self.starts_on_page || self.top_edges_end_page)
+            && (self.violates_line_constraints || self.lone_line_moves_with_edges)
+    }
+
     /// How to repair the break between the paragraph's lines on the page
     /// `current_page`. A block that can move whole moves whenever the break
     /// leaves too few orphans, as lines moved down inside it would leave
@@ -19440,9 +19445,7 @@ impl ParagraphLineFit {
         can_move_block: bool,
         can_move_lines: impl FnOnce() -> bool,
     ) -> LineBreakFix {
-        let move_block = can_move_block
-            && (self.starts_on_page || self.top_edges_end_page)
-            && (self.violates_line_constraints || self.lone_line_moves_with_edges);
+        let move_block = can_move_block && self.needs_block_move();
         let moves = if !(move_block && self.leaves_too_few_orphans())
             && self.starts_on_page
             && (self.lines_before_break < self.total_lines || self.tail_overflows)
