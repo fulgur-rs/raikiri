@@ -114,6 +114,8 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 # Converts a raster image's embedded ICC profile to sRGB. Already in the build
 # graph through `image`, so it adds no new crate.
 moxcms = "0.8"
+# Test-only: draws chart data blocks in raikiri-html's data block surface test.
+fulgur-chart = "0.13.2"
 data-url = "0.3"
 png = "0.18"
 
