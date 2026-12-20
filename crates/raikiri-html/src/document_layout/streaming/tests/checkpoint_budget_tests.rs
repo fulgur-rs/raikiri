@@ -154,3 +154,45 @@ fn one_large_feed_spaces_checkpoints_by_the_parsed_input() {
     assert_eq!(whole.cascades, pieces.cascades);
     assert_eq!(whole.cascaded_bytes, pieces.cascaded_bytes);
 }
+
+#[test]
+fn only_steady_resumed_delivery_extends_the_next_interval() {
+    fn block(pages: usize, bytes: usize) -> String {
+        let mut s = "<p>Text</p>".repeat(pages);
+        s.push_str(&format!("<!--{}-->", "x".repeat(bytes - s.len() - 7)));
+        s
+    }
+    let resources = RenderResources::new();
+    let shared = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        shared.clone(),
+    );
+    let base = CHECKPOINT_BYTES;
+    let mut html = String::from("<!doctype html><style>p{margin:0;break-after:page}</style><body>");
+    html.push_str(&block(10, base - html.len()));
+    stream.feed(html.as_bytes()).unwrap();
+    assert!(!shared.0.borrow().is_empty());
+    assert_eq!(stream.checkpoint_interval(), base);
+    for (pages, bytes, next) in [
+        (10, base, 2 * base),
+        (20, 2 * base, 2 * base),
+        (40, 2 * base, base),
+        (2, base, base),
+    ] {
+        let piece = block(pages, bytes);
+        html.push_str(&piece);
+        stream.feed(piece.as_bytes()).unwrap();
+        assert_eq!(stream.checkpoint_interval(), next, "{pages} pages");
+    }
+    let whole = fed(&resources, &html, html.len(), base, LayoutConfig::default());
+    assert_eq!(whole.cascades, stream.cascades);
+    assert_eq!(whole.cascaded_bytes, stream.cascaded_bytes);
+    assert!(matches!(
+        stream.finish().unwrap(),
+        StreamStatus::Completed(_)
+    ));
+    assert_eq!(*shared.0.borrow(), batch_pages(&html));
+}
