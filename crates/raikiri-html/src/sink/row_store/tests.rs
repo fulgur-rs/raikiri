@@ -551,10 +551,18 @@ fn measured_windows_keep_the_column_boundary_set_by_an_absent_row() {
 
 #[test]
 fn page_windows_preserve_body_row_coordinates_after_each_break() {
+    check_page_windows("margin:0", 6);
+}
+
+#[test]
+fn page_windows_allow_fewer_rows_on_the_first_page() {
+    check_page_windows("margin:0;margin-top:15px", 5);
+}
+
+fn check_page_windows(body_style: &str, first_rows: usize) {
     use std::fmt::Write;
-    let mut html = String::from(
-        "<!doctype html><style>@page{size:300px 180px;margin:10px;@bottom-center{content:counter(page) '/' counter(pages)}}body{margin:0}table{width:100%;border-spacing:0}td,th{height:21.25px;padding:0}tr{break-inside:avoid}</style><table><thead><tr><th>Header</thead><tbody>",
-    );
+    let mut html = "<!doctype html><style>@page{size:300px 180px;margin:10px;@bottom-center{content:counter(page) '/' counter(pages)}}body{BODY_STYLE}table{width:100%;border-spacing:0}td,th{height:21.25px;padding:0}tr{break-inside:avoid}</style><table><thead><tr><th>Header</thead><tbody>"
+        .replace("BODY_STYLE", body_style);
     for row in 0..53 {
         write!(html, "<tr><td>{row}").unwrap();
     }
@@ -601,6 +609,8 @@ fn page_windows_preserve_body_row_coordinates_after_each_break() {
         pages(&crate::parse_html_with_limits(html.as_bytes(), &options, limits.clone()).unwrap());
     let (reference_layout, expected) = expected;
     assert!(expected.len() >= 5);
+    assert_eq!(expected[0].len(), first_rows);
+    assert_eq!(expected[1].len(), 6);
     for lookahead in [14, 23] {
         let assemble =
             |shell| crate::document_parse::assemble_document(shell, &options, &limits, None, None);
@@ -1194,6 +1204,7 @@ fn stored_cells_can_be_visited_before_layout_including_empty_and_decoded_text() 
 fn page_templates_only_reuse_geometry_with_supported_size_rules() {
     let limits = Default::default();
     for (css, reusable) in [
+        ("table { table-layout: auto; width: 600px }", true),
         ("table { width: 100% } td, th { padding: 2px }", true),
         ("td { height: 18px } tr { break-inside: avoid }", true),
         ("table { height: 90% }", false),

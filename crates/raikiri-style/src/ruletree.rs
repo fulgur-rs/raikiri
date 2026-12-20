@@ -435,7 +435,7 @@ impl RuleTree {
     }
 
     fn permits_window_styles(&self, fixed: bool) -> bool {
-        use crate::property::{ContentComponent, PropertyKey, PropertyValue};
+        use crate::property::{ContentComponent, PropertyKey, PropertyValue, TableLayoutValue};
         use selectors::parser::{Combinator, Component};
 
         fn local_selector(selector: &Selector<RaikiriSelectorImpl>) -> bool {
@@ -495,8 +495,12 @@ impl RuleTree {
                 .filter(|rule| rule.origin != Origin::UserAgent)
                 .all(|rule| {
                     let local_values = rule.declarations.iter().all(|decl| {
-                        if fixed && decl.key == PropertyKey::TableLayout {
-                            return true;
+                        if decl.key == PropertyKey::TableLayout {
+                            return fixed
+                                || matches!(
+                                    decl.value(),
+                                    PropertyValue::TableLayout(TableLayoutValue::Auto)
+                                );
                         }
                         // The border shorthand resets border-image as well as the four edges.
                         if let PropertyValue::BorderImageSource(image) = decl.value() {
