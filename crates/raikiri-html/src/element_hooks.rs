@@ -45,11 +45,10 @@ fn with_element<R>(
     node: usize,
     f: impl FnOnce(&HookedElement<'_>) -> R,
 ) -> Option<R> {
-    let element = dom.get_node(node)?;
+    let element = dom
+        .get_node(node)
+        .filter(|element| element.is_in_document())?;
     let name = element.tag_name()?;
-    if !element.is_in_document() {
-        return None;
-    }
     let namespace = dom.element_namespace_uri(node).unwrap_or(HTML_NAMESPACE);
     let attributes = DomAttributes { dom, node };
     Some(f(&HookedElement::with_source(namespace, name, &attributes)))

@@ -439,3 +439,17 @@ fn siblings_are_replaced_in_place_in_one_pass() {
     assert_eq!(siblings, ["p", "imgx", "p", "imgy", "imgz"]);
     assert!(elements(&document, "i").is_empty());
 }
+
+#[test]
+fn template_contents_are_not_offered() {
+    let (document, hook) = draw(r#"<template><i data-test-hook>x</i></template>"#, None);
+    assert!(elements(&document, "img").is_empty());
+    assert!(
+        !hook
+            .offered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|name| name.ends_with(" i"))
+    );
+}
