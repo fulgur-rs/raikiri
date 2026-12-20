@@ -22,6 +22,16 @@ impl NegativeLevels {
         root: usize,
         separate_first_line: bool,
     ) -> Self {
+        // Only a negative flex or grid item can populate either context
+        // set. Pseudo-elements can join an existing pass but cannot start
+        // one. Scan the shared styles before walking the tree for each page.
+        if !cascade
+            .computed
+            .iter()
+            .any(|cv| matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0))
+        {
+            return Self::default();
+        }
         let mut result = Self::default();
         let mut pending = vec![(root, root, false, None, None)];
         let mut first_line_atoms = HashMap::new();
