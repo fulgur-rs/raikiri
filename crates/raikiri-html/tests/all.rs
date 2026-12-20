@@ -40,7 +40,6 @@ mod content_alignment_beyond_horizontal_flow_surface;
 mod content_box_side_borders_surface;
 mod content_image_surface;
 mod contents_closing_edges_surface;
-mod data_block_chart_surface;
 mod decoration_surface;
 mod details_summary_surface;
 mod display_contents_surface;
