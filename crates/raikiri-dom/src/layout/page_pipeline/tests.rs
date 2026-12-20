@@ -7,6 +7,7 @@ mod positioned_followers_tests;
 mod rebreak_context_tests;
 
 thread_local! {
+    pub(super) static PRECEDING_WALKS: Cell<usize> = const { Cell::new(0) };
     pub(super) static GEOMETRY_COMPARISONS: Cell<usize> = const { Cell::new(0) };
     pub(super) static SIBLING_ADJACENCY_WORK: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
     pub(super) static FLOAT_SUBTREE_WALKS: Cell<usize> = const { Cell::new(0) };
@@ -20690,6 +20691,29 @@ fn the_margin_after_a_marker_only_item_does_not_move_it() {
         &[],
     );
     assert_eq!(ys, [0.0, 35.0, 70.0, 100.0]);
+}
+
+#[test]
+fn generated_content_queries_skip_preceding_walks_without_pseudo_styles() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let body = doc.append_element(Some(0), "body", Some("display:block"));
+    let paragraphs: Vec<_> = (0..64)
+        .map(|_| doc.append_element(Some(body), "p", Some("display:block")))
+        .collect();
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert!(cascade.pseudo.is_empty());
+    PRECEDING_WALKS.set(0);
+    for id in paragraphs {
+        assert_eq!(
+            generated_content_end_above(&doc, &cascade, body, id, 0.0),
+            None
+        );
+        assert!(!generated_content_runs_past(&doc, &cascade, body, id, 0.0));
+    }
+    assert_eq!(PRECEDING_WALKS.get(), 0);
 }
 
 #[test]
