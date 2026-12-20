@@ -102,6 +102,7 @@ thread_local! {
 thread_local! {
     /// How many copies of the document relayouts on this thread made.
     pub(super) static RELAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEASURE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static SCHEDULE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1165,6 +1166,9 @@ fn relayout_from<'a>(
     resume: RelayoutStart<'a>,
 ) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
     let mut relayout = Relayout::new(inputs, axis, slices, geometries, resume);
+    if let Some(y) = relayout.plain_block_y() {
+        return relayout.resume_at_token(y);
+    }
     // The token was found on the earlier layout's page, and the copy lays out
     // the same source before it, so one of the measuring pages holds it.
     let Some(token_y) = relayout.measure_token_y()? else {
@@ -1211,6 +1215,97 @@ impl<'a> Relayout<'a> {
         }
     }
 
+    fn automatic_page_names(&self) -> bool {
+        self.cascade
+            .page_values
+            .iter()
+            .all(|v| matches!(v, PageValue::Auto))
+    }
+
+    // After skipping earlier blocks, a plain text block directly in the
+    // body starts at its collapsed top margin. Restrict this shortcut to
+    // cases where that margin dominates the body's and no intervening box
+    // can change it. The scheduled layout still verifies the page start.
+    fn plain_block_y(&self) -> Option<f32> {
+        use raikiri_style::property::{
+            Contain, DisplayValue, OverflowValue, PositionValue, WhiteSpaceCollapse, WritingMode,
+        };
+        use raikiri_style::{
+            ComputedLengthPercentageOrAuto::Px, ComputedLengthPercentageOrCalc, ComputedPadding,
+        };
+
+        let PageStartToken::Node(id) = self.resume.start.token else {
+            return None;
+        };
+        if self.inputs.skipped.is_empty()
+            || self.resume.earlier.is_none()
+            || self.resume.start.offset != 0.0
+            || !self.cascade.pseudo.is_empty()
+            || !self.automatic_page_names()
+        {
+            return None;
+        }
+        let dom = &self.document;
+        let body = dom.parent_of(id)?;
+        let root = dom.document_element_index()?;
+        let styles = &self.cascade.computed;
+        let parent = dom.get_node(body)?;
+        let omitted = |&child: &usize| {
+            dom.get_node(child).is_some_and(|node| {
+                if node.tag_name().is_some() {
+                    return styles[child].display == DisplayValue::None;
+                }
+                styles[body].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
+                    && node.text_content().is_some_and(|text| {
+                        text.bytes()
+                            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                    })
+            })
+        };
+        if dom.parent_of(body) != Some(root)
+            || parent.tag_name() != Some("body")
+            || !parent
+                .children
+                .iter()
+                .take_while(|&&child| child != id)
+                .all(omitted)
+        {
+            return None;
+        }
+        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
+            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
+        {
+            return None;
+        }
+        for node in [root, body, id] {
+            let style = &styles[node];
+            if style.display != DisplayValue::Block
+                || style.position != PositionValue::Static
+                || style.float != FloatValue::None
+                || style.writing_mode != WritingMode::HorizontalTb
+                || style.asks_for_columns()
+                || style.effective_containment() != Contain::NONE
+                || style.overflow.x != OverflowValue::Visible
+                || style.overflow.y != OverflowValue::Visible
+                || style.border.top.width().px() != 0.0
+                || !matches!(
+                    style.padding.top,
+                    ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
+                )
+            {
+                return None;
+            }
+        }
+        match (
+            &styles[root].margin.top,
+            &styles[body].margin.top,
+            &styles[id].margin.top,
+        ) {
+            (Px(0.0), Px(parent), Px(top)) if *parent >= 0.0 && top >= parent => Some(*top),
+            _ => None,
+        }
+    }
+
     /// Measure where the copy places the page start, on one page tall enough
     /// to hold everything before it. Page names would force a break before
     /// the token, such as the change to its own named page, and move it off
@@ -1218,18 +1313,15 @@ impl<'a> Relayout<'a> {
     /// page the measurement ends then starts at that break, which the later
     /// layout, with the names, places there again.
     fn measure_token_y(&mut self) -> Result<Option<f32>, LayoutError> {
+        #[cfg(test)]
+        MEASURE_PASSES.with(|passes| passes.set(passes.get() + 1));
         // The changes of named page still give the boxes after them clearance,
         // as in the later layout: preparing the cascade had the document keep
         // them.
         // Reuse the measured paragraphs when streaming resumes with the
         // same cascade. Named pages require a temporary change in place,
         // which paragraph retention cannot detect.
-        let page_values = if self
-            .cascade
-            .page_values
-            .iter()
-            .all(|v| matches!(v, PageValue::Auto))
-        {
+        let page_values = if self.automatic_page_names() {
             if !self.inputs.skipped.is_empty() {
                 self.document.set_ifc_retain_paragraphs(true);
             }
