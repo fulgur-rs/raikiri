@@ -1663,3 +1663,86 @@ fn web_font_retention_limit_does_not_reject_a_valid_font() {
     ));
     assert!(malformed.decode().is_none());
 }
+
+fn shared(bytes: &[u8]) -> SharedFontBytes {
+    SharedFontBytes::from(bytes.to_vec())
+}
+
+#[test]
+fn decoded_font_cache_finds_files_by_content() {
+    let cache = DecodedFontCache::new();
+    assert!(cache.is_empty());
+    cache.insert(&shared(b"wOF2-a"), &shared(b"sfnt-a"));
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.get(b"wOF2-a").expect("kept").as_ref(), b"sfnt-a");
+    assert!(cache.get(b"wOF2-b").is_none());
+    // Keeping the same file again replaces the entry.
+    cache.insert(&shared(b"wOF2-a"), &shared(b"sfnt-a2"));
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.get(b"wOF2-a").expect("kept").as_ref(), b"sfnt-a2");
+}
+
+#[test]
+fn decoded_font_cache_drops_the_least_recently_used_file() {
+    let cache = DecodedFontCache::new();
+    for index in 0..DecodedFontCache::MAX_ENTRIES {
+        cache.insert(&shared(format!("file-{index}").as_bytes()), &shared(b"sfnt"));
+    }
+    // Reading the first file makes the second the least recently used.
+    assert!(cache.get(b"file-0").is_some());
+    cache.insert(&shared(b"file-new"), &shared(b"sfnt"));
+    assert_eq!(cache.len(), DecodedFontCache::MAX_ENTRIES);
+    assert!(cache.get(b"file-0").is_some());
+    assert!(cache.get(b"file-1").is_none());
+    assert!(cache.get(b"file-new").is_some());
+}
+
+#[test]
+fn decoded_font_cache_keeps_within_its_byte_limit() {
+    let cache = DecodedFontCache::new();
+    let half = vec![0u8; DecodedFontCache::MAX_BYTES / 2];
+    cache.insert(&shared(b"big-a"), &SharedFontBytes::from(half.clone()));
+    cache.insert(&shared(b"big-b"), &SharedFontBytes::from(half.clone()));
+    assert_eq!(cache.len(), 1, "two halves plus their keys exceed the limit");
+    assert!(cache.get(b"big-a").is_none());
+    assert!(cache.get(b"big-b").is_some());
+    // A file larger than the whole cache is not kept and drops nothing.
+    let whole = vec![0u8; DecodedFontCache::MAX_BYTES];
+    cache.insert(&shared(b"huge"), &SharedFontBytes::from(whole));
+    assert!(cache.get(b"huge").is_none());
+    assert!(cache.get(b"big-b").is_some());
+}
+
+#[test]
+fn web_font_source_reads_the_decoded_form_from_the_cache() {
+    let encoded = build_woff1(b"ABCDEFGH");
+    let cache = Arc::new(DecodedFontCache::default());
+    let first = WebFontSource::new(encoded.clone(), Default::default())
+        .with_decoded_fonts(Arc::clone(&cache));
+    let decoded = first.decode().expect("well-formed WOFF1 decodes");
+    assert_eq!(&decoded.as_ref()[28..36], b"ABCDEFGH");
+    assert_eq!(cache.len(), 1);
+
+    // Another document's source of the same file takes the kept form
+    // without decoding: the cache answers with what it holds.
+    cache.insert(&shared(&encoded), &shared(b"kept"));
+    let second =
+        WebFontSource::new(encoded, Default::default()).with_decoded_fonts(Arc::clone(&cache));
+    assert_eq!(second.decode().expect("kept").as_ref(), b"kept");
+    assert_eq!(second.decode().expect("kept").as_ref(), b"kept");
+}
+
+#[test]
+fn web_font_source_does_not_keep_files_that_fail_to_decode() {
+    let cache = Arc::new(DecodedFontCache::new());
+    let mut bytes = build_woff1(b"ABCDEFGH");
+    bytes.truncate(20);
+    let source = WebFontSource::new(bytes, Default::default()).with_decoded_fonts(Arc::clone(&cache));
+    assert!(source.decode().is_none());
+    assert!(cache.is_empty());
+    // Plain sfnt files need no decoding and are not kept either.
+    let plain = WebFontSource::new(b"\0\x01\0\0rest".to_vec(), Default::default())
+        .with_decoded_fonts(Arc::clone(&cache));
+    assert!(plain.decode().is_some());
+    assert!(cache.is_empty());
+}

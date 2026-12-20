@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use raikiri_dom::{FontFaceLoader, fonts::WebFontSource};
+use raikiri_dom::{
+    FontFaceLoader,
+    fonts::{DecodedFontCache, WebFontSource},
+};
 use raikiri_traits::{
     AbortSignal, FetchOutcome, FetchedResource, NetworkError, NetworkProvider, PolicyViolation,
     RenderWarning, Request, ResourceKind, ResourcePolicy, ViolationType, WarningKind,
@@ -362,6 +365,8 @@ pub(crate) struct NetworkFontFaceLoader<'a> {
     reported: Mutex<HashSet<String>>,
     /// Whether this loader already reported the request limit.
     reported_limit: AtomicBool,
+    /// Decoded files kept across documents.
+    decoded_fonts: Option<Arc<DecodedFontCache>>,
 }
 
 impl<'a> NetworkFontFaceLoader<'a> {
@@ -378,7 +383,14 @@ impl<'a> NetworkFontFaceLoader<'a> {
             signal: None,
             reported: Mutex::new(HashSet::new()),
             reported_limit: AtomicBool::new(false),
+            decoded_fonts: None,
         }
+    }
+
+    /// Looks decoded files up in `cache`, which outlives the document.
+    pub(crate) fn decoded_fonts(mut self, cache: Arc<DecodedFontCache>) -> Self {
+        self.decoded_fonts = Some(cache);
+        self
     }
 
     /// Stops fetching sources once `signal` is raised.
@@ -485,13 +497,17 @@ impl NetworkFontFaceLoader<'_> {
             return Fetched::Aborted;
         }
         Fetched::Kept(match result {
-            Ok(fetched) => (
-                Some(Arc::new(WebFontSource::new(
+            Ok(fetched) => {
+                let source = WebFontSource::new(
                     fetched.bytes.to_vec(),
                     self.sources.get().retained_font_bytes.clone(),
-                ))),
-                None,
-            ),
+                );
+                let source = match &self.decoded_fonts {
+                    Some(cache) => source.with_decoded_fonts(Arc::clone(cache)),
+                    None => source,
+                };
+                (Some(Arc::new(source)), None)
+            }
             Err(NetworkError::PolicyViolation(violation)) => {
                 let warning = RenderWarning::new(
                     policy_violation_warning_kind(&violation, ResourceKind::Font),

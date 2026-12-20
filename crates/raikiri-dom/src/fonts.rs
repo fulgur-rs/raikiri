@@ -820,6 +820,8 @@ pub struct WebFontSource {
     bytes: SharedFontBytes,
     retained: Arc<AtomicUsize>,
     decoded: Mutex<DecodeState>,
+    /// Decoded files kept across documents, when the caller shares one.
+    decoded_fonts: Option<Arc<DecodedFontCache>>,
 }
 
 #[derive(Default)]
@@ -837,7 +839,14 @@ impl WebFontSource {
             bytes: bytes.into(),
             retained,
             decoded: Mutex::default(),
+            decoded_fonts: None,
         }
+    }
+
+    /// Looks the decoded form up in `cache` before decoding, and keeps it there.
+    pub fn with_decoded_fonts(mut self, cache: Arc<DecodedFontCache>) -> Self {
+        self.decoded_fonts = Some(cache);
+        self
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -865,15 +874,28 @@ impl WebFontSource {
             DecodeState::Invalid => return None,
             DecodeState::Pending => {}
         }
-        let Some(decoded) = decode_encoded(bytes) else {
-            *slot = DecodeState::Invalid;
-            return None;
+        let cached = self.decoded_fonts.as_ref().and_then(|cache| cache.get(bytes));
+        let (data, size) = match cached {
+            Some(data) => {
+                let size = data.as_ref().len();
+                (data, size)
+            }
+            None => {
+                let Some(decoded) = decode_encoded(bytes) else {
+                    *slot = DecodeState::Invalid;
+                    return None;
+                };
+                let size = decoded.capacity();
+                let data = SharedFontBytes::from(decoded);
+                if let Some(cache) = &self.decoded_fonts {
+                    cache.insert(&self.bytes, &data);
+                }
+                (data, size)
+            }
         };
         // Charge the allocation actually kept, never a length from the header.
         // Over-budget files remain usable for the current registration.
         const MAX_RETAINED: usize = 32 * 1024 * 1024;
-        let size = decoded.capacity();
-        let data = SharedFontBytes::from(decoded);
         if self
             .retained
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
@@ -884,6 +906,121 @@ impl WebFontSource {
             *slot = DecodeState::Ready(data.clone());
         }
         Some(data)
+    }
+}
+
+/// Decoded WOFF and WOFF2 files kept across documents, keyed by the encoded
+/// bytes, so documents that embed the same `@font-face` files decode each
+/// file once. Entries are found by content, never by URL, so a hit needs the
+/// exact same encoded file. The least recently used entries are dropped past
+/// [`DecodedFontCache::MAX_BYTES`] of encoded plus decoded bytes.
+#[doc(hidden)]
+pub struct DecodedFontCache {
+    hasher: std::collections::hash_map::RandomState,
+    entries: Mutex<DecodedFontEntries>,
+}
+
+#[derive(Default)]
+struct DecodedFontEntries {
+    /// Least recently used first.
+    list: Vec<DecodedFontEntry>,
+    bytes: usize,
+}
+
+struct DecodedFontEntry {
+    hash: u64,
+    encoded: SharedFontBytes,
+    decoded: SharedFontBytes,
+}
+
+impl DecodedFontEntry {
+    fn bytes(&self) -> usize {
+        self.encoded.as_ref().len() + self.decoded.as_ref().len()
+    }
+}
+
+impl Default for DecodedFontCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DecodedFontCache {
+    /// Encoded plus decoded bytes the cache keeps.
+    pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+    /// Files the cache keeps, so lookups stay short.
+    pub const MAX_ENTRIES: usize = 64;
+
+    pub fn new() -> Self {
+        Self {
+            hasher: Default::default(),
+            entries: Mutex::default(),
+        }
+    }
+
+    fn hash(&self, encoded: &[u8]) -> u64 {
+        use std::hash::BuildHasher;
+        self.hasher.hash_one(encoded)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DecodedFontEntries> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The decoded form of `encoded`, if kept.
+    pub fn get(&self, encoded: &[u8]) -> Option<SharedFontBytes> {
+        let hash = self.hash(encoded);
+        let mut entries = self.lock();
+        let at = entries
+            .list
+            .iter()
+            .position(|entry| entry.hash == hash && entry.encoded.as_ref() == encoded)?;
+        let entry = entries.list.remove(at);
+        let decoded = entry.decoded.clone();
+        entries.list.push(entry);
+        Some(decoded)
+    }
+
+    /// Keeps `decoded` as the decoded form of `encoded`, dropping the least
+    /// recently used entries to make room. A file larger than the whole cache
+    /// is not kept.
+    pub fn insert(&self, encoded: &SharedFontBytes, decoded: &SharedFontBytes) {
+        let entry = DecodedFontEntry {
+            hash: self.hash(encoded.as_ref()),
+            encoded: encoded.clone(),
+            decoded: decoded.clone(),
+        };
+        let size = entry.bytes();
+        if size > Self::MAX_BYTES {
+            return;
+        }
+        let mut entries = self.lock();
+        let entries = &mut *entries;
+        if let Some(at) = entries.list.iter().position(|kept| {
+            kept.hash == entry.hash && kept.encoded.as_ref() == entry.encoded.as_ref()
+        }) {
+            entries.bytes -= entries.list.remove(at).bytes();
+        }
+        while !entries.list.is_empty()
+            && (entries.bytes + size > Self::MAX_BYTES
+                || entries.list.len() >= Self::MAX_ENTRIES)
+        {
+            entries.bytes -= entries.list.remove(0).bytes();
+        }
+        entries.bytes += size;
+        entries.list.push(entry);
+    }
+
+    /// Files kept.
+    pub fn len(&self) -> usize {
+        self.lock().list.len()
+    }
+
+    /// Whether no file is kept.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
