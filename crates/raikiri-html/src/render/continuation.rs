@@ -102,6 +102,7 @@ thread_local! {
 thread_local! {
     /// How many copies of the document relayouts on this thread made.
     pub(super) static RELAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static SCHEDULE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The axis the pages of a layout follow. The paginator lays lines out at
@@ -268,9 +269,10 @@ pub fn continue_at_page_widths(
 /// `slices` and `geometries` describe pages `0..=page`; the pages before
 /// `page` are left as they are, without content. On success they describe
 /// every page and the continuations hold the content of the pages from
-/// `page` on. `earlier` holds the boxes crossing `start` in the earlier
-/// layout, which the relayout continues. Returns `None` when the relayout does not reproduce the
-/// page start.
+/// `page` on. Extra geometries after the resumed page seed the first
+/// schedule only and are replaced by the actual pages. `earlier` holds the
+/// boxes crossing `start` in the earlier layout, which the relayout continues.
+/// Returns `None` when the relayout does not reproduce the page start.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resume_at(
     inputs: &ContinuationInputs<'_>,
@@ -1219,10 +1221,25 @@ impl<'a> Relayout<'a> {
         // The changes of named page still give the boxes after them clearance,
         // as in the later layout: preparing the cascade had the document keep
         // them.
-        let page_values = std::mem::replace(
-            &mut self.cascade.page_values,
-            vec![PageValue::Auto; self.document.node_count()],
-        );
+        // Reuse the measured paragraphs when streaming resumes with the
+        // same cascade. Named pages require a temporary change in place,
+        // which paragraph retention cannot detect.
+        let page_values = if self
+            .cascade
+            .page_values
+            .iter()
+            .all(|v| matches!(v, PageValue::Auto))
+        {
+            if !self.inputs.skipped.is_empty() {
+                self.document.set_ifc_retain_paragraphs(true);
+            }
+            None
+        } else {
+            Some(std::mem::replace(
+                &mut self.cascade.page_values,
+                vec![PageValue::Auto; self.document.node_count()],
+            ))
+        };
         // The measuring page holds everything the earlier layout placed before
         // the token, with room to spare. Content that grows at this width can
         // still run past it, onto more measuring pages than the document's page
@@ -1250,7 +1267,9 @@ impl<'a> Relayout<'a> {
                 .map_or(first_origin, |slice| slice.content_origin_y);
             measure_height = 2.0 * (last_origin - first_origin + measure_height);
         }
-        self.cascade.page_values = page_values;
+        if let Some(values) = page_values {
+            self.cascade.page_values = values;
+        }
         Ok(token_y)
     }
 
@@ -1326,6 +1345,8 @@ impl<'a> Relayout<'a> {
         }))
         .with_abort_check(self.inputs.abort_check);
         for _ in 0..MAX_SCHEDULE_PASSES {
+            #[cfg(test)]
+            SCHEDULE_PASSES.with(|passes| passes.set(passes.get() + 1));
             let laid_out = self.lay_out_steps(&steps, skipped, &control)?;
             if schedule.misses_the_lead(&laid_out) {
                 return Ok(None); // cov:ignore: defensive; the lead page ends at a line or box edge, so the copy breaks there
@@ -1337,6 +1358,7 @@ impl<'a> Relayout<'a> {
                 steps = next_steps;
                 continue;
             }
+            self.document.set_ifc_retain_paragraphs(false);
             let projection: Vec<_> = resumed
                 .iter()
                 .map(|geometry| (geometry.page_box, geometry.margins, geometry.content_insets))
