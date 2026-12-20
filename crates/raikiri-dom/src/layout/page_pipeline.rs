@@ -14309,8 +14309,11 @@ fn edges_beyond_broken_ancestor(
     let mut broken = false;
     let mut id = node_id;
     while let Some(parent) = document.layout_parent_of(id) {
+        // Only a box in the flow can be the last one in its parent's flow;
+        // asking the parent first would walk its children for every float.
         let ends_parent = document.nodes[id].display() == DisplayValue::TableFooterGroup
-            || last_flow_child(document, cascade, parent) == Some(id);
+            || (takes_part_in_flow(document, cascade, id)
+                && last_flow_child(document, cascade, parent) == Some(id));
         if !ends_parent {
             break;
         }
