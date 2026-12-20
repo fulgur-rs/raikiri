@@ -2,7 +2,7 @@ use super::*;
 use crate::resources::ResourceLimits;
 use crate::types::ParseOptions;
 use raikiri_traits::DataBlockError;
-use raikiri_traits::ResourcePolicy;
+use raikiri_traits::{ResourcePolicy, ViolationType};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -75,11 +75,12 @@ const BLOCK: &str = r#"<script type="application/vnd.test.chart+json">{}</script
 /// A policy that allows everything, with its own image MIME types.
 struct Policy {
     image_mime_types: Vec<String>,
+    data_scheme: bool,
 }
 
 impl ResourcePolicy for Policy {
-    fn is_scheme_allowed(&self, _scheme: &str, _kind: ResourceKind) -> bool {
-        true
+    fn is_scheme_allowed(&self, scheme: &str, _kind: ResourceKind) -> bool {
+        self.data_scheme || scheme != "data"
     }
     fn is_host_allowed(&self, _host: &str, _kind: ResourceKind) -> bool {
         true
@@ -240,6 +241,7 @@ fn the_title_names_the_image_without_an_aria_label() {
 fn a_policy_that_denies_svg_images_keeps_the_block() {
     let policy = Policy {
         image_mime_types: vec!["image/png".to_owned()],
+        data_scheme: true,
     };
     let resources = RenderResources::new().network_policy(&policy);
     let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
@@ -253,6 +255,7 @@ fn a_policy_that_denies_svg_images_keeps_the_block() {
 fn a_policy_that_allows_svg_images_draws_the_block() {
     let policy = Policy {
         image_mime_types: vec!["IMAGE/SVG+XML".to_owned()],
+        data_scheme: true,
     };
     let resources = RenderResources::new().network_policy(&policy);
     let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
@@ -302,4 +305,30 @@ fn warnings_stop_at_the_parse_warning_cap() {
     );
     assert_eq!(elements(&document, "script").len(), 1);
     assert!(document.warnings.is_empty());
+}
+
+#[test]
+fn a_policy_that_denies_data_urls_keeps_the_block_and_its_budget() {
+    let policy = Policy {
+        image_mime_types: Vec::new(),
+        data_scheme: false,
+    };
+    let resources = RenderResources::new()
+        .network_policy(&policy)
+        .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(150)));
+    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    let WarningKind::PolicyWarning { violation } = &only_warning(&document).kind else {
+        panic!("a policy warning")
+    };
+    assert!(matches!(
+        violation.violation_type,
+        ViolationType::SchemeNotAllowed
+    ));
+    // Nothing was charged: the whole aggregate budget is still free.
+    let url = Url::parse("https://example.com/a.svg").unwrap();
+    assert!(
+        resources
+            .admit_generated_image(&url, SVG_MIME_TYPE, 150)
+            .is_ok()
+    );
 }

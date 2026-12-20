@@ -1508,20 +1508,25 @@ impl<'a> RenderResources<'a> {
         }
         if let Some(policy) = self.policy {
             let allowed = policy.allowed_mime_types(ResourceKind::Image);
-            if !allowed.is_empty() && !allowed.iter().any(|a| a.eq_ignore_ascii_case(mime)) {
+            let violation_type =
+                url_policy_violation(policy, url, ResourceKind::Image).or_else(|| {
+                    (!allowed.is_empty() && !allowed.iter().any(|a| a.eq_ignore_ascii_case(mime)))
+                        .then(|| ViolationType::MimeNotAllowed {
+                            mime: mime.to_owned(),
+                        })
+                });
+            if let Some(violation_type) = violation_type {
                 let violation = PolicyViolation::new(
                     ResourceKind::Image,
                     url.clone(),
-                    ViolationType::MimeNotAllowed {
-                        mime: mime.to_owned(),
-                    },
-                    "generated image MIME type denied by resource policy".to_owned(),
+                    violation_type,
+                    "generated image denied by resource policy".to_owned(),
                 );
                 return Err(Box::new(RenderWarning::new(
                     WarningKind::PolicyWarning {
                         violation: sanitize_policy_violation(violation),
                     },
-                    "generated image MIME type was denied by the resource policy".into(),
+                    "generated image was denied by the resource policy".into(),
                 )));
             }
         }
