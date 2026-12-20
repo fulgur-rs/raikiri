@@ -22384,3 +22384,34 @@ fn has_sibling_cell_needs_another_cell_in_the_row() {
         assert!(!has_sibling_cell(session, body));
     });
 }
+
+#[test]
+fn fitting_cell_lines_skip_preceding_content_walks() {
+    PRECEDING_WALKS.set(0);
+    let (_, pages) = paged_body_with_ifc(|doc, body| {
+        let table = doc.append_element(
+            Some(body),
+            "table",
+            Some("display:table;border-spacing:0;width:90px;font:10px/12px Ahem"),
+        );
+        let group = doc.append_element(Some(table), "tbody", Some("display:table-row-group"));
+        for _ in 0..48 {
+            let row = doc.append_element(
+                Some(group),
+                "tr",
+                Some("display:table-row;break-inside:avoid"),
+            );
+            for _ in 0..3 {
+                let cell =
+                    doc.append_element(Some(row), "td", Some("display:table-cell;padding:1px"));
+                doc.append_text(cell, "A");
+            }
+        }
+    });
+    assert!(pages > 1);
+    assert!(
+        PRECEDING_WALKS.get() < 48,
+        "walks: {}",
+        PRECEDING_WALKS.get()
+    );
+}
