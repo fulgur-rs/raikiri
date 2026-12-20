@@ -31,6 +31,9 @@ thread_local! {
     /// How many times the line loop asked the engine about a space whose
     /// start differed from the one it asked about before.
     pub(super) static ASKED_START_CHANGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Whether the line loop asks about every float in the space it narrows,
+    /// never holding the start of the space.
+    pub(super) static NO_HELD_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 use crate::layout::ifc::flow::FlowGeometry;
