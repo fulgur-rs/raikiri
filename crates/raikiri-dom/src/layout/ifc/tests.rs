@@ -881,3 +881,78 @@ fn a_percentage_max_height_against_an_indefinite_block_leaves_the_basis_alone() 
         (60.0, 30.0)
     );
 }
+
+fn line_measurements(doc: &Document) -> usize {
+    doc.ifc.as_ref().map_or(0, |state| state.line_measurements)
+}
+
+/// Twelve cards in a container of the kind `display`, each with a flex row of
+/// two paragraphs, a paragraph of inline-blocks and a paragraph.
+fn cards_with_cascade(display: &str) -> (Document, raikiri_style::CascadeResult, usize) {
+    ahem_paragraph_with(
+        &format!("display:{display};grid-template-columns:repeat(3,1fr);gap:10px"),
+        |doc, root| {
+            for _ in 0..12 {
+                let card =
+                    doc.append_element(Some(root), "div", Some("display:block;padding:10px"));
+                let head = doc.append_element(Some(card), "div", Some("display:flex;gap:8px"));
+                for text in ["AA BB", "CCC DD"] {
+                    let item = doc.append_element(Some(head), "div", Some("display:block"));
+                    doc.append_text(item, text);
+                }
+                let tags = doc.append_element(Some(card), "div", Some("display:block"));
+                for text in ["EE", "FFF", "GG"] {
+                    let tag = doc.append_element(
+                        Some(tags),
+                        "span",
+                        Some("display:inline-block;padding:1px 6px"),
+                    );
+                    doc.append_text(tag, text);
+                }
+                let text = doc.append_element(Some(card), "div", Some("display:block"));
+                doc.append_text(text, "HHHH IIII JJ KKK LLLL");
+            }
+        },
+    )
+}
+
+#[test]
+fn items_measured_for_their_widths_are_not_broken_into_lines() {
+    // A grid or a wrapping flex container asks every item for its min-content
+    // and max-content widths before it lays the item out, and a block asks the
+    // same of the blocks inside it. Those widths follow from the paragraphs'
+    // widths, and breaking each paragraph into lines for a height nobody read
+    // made the items cost several times what they cost in a block: 984 and 924
+    // paragraphs broken here against 228 in a block.
+    let mut counts = Vec::new();
+    for display in ["block", "grid", "flex;flex-wrap:wrap"] {
+        let (mut doc, cascade, root) = cards_with_cascade(display);
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).expect("layout");
+        counts.push((display, line_measurements(&doc)));
+        // The widths asked for alone must not leak a height into the layout:
+        // every part of a card keeps its lines, and the card wraps them.
+        let cards = doc.nodes[root].children.clone();
+        assert_eq!(cards.len(), 12, "{display}");
+        for card in cards {
+            let parts = doc.nodes[card].children.clone();
+            let mut content = 0.0;
+            for part in parts {
+                let height = doc.nodes[part].layout.size.height;
+                assert!(height > 0.0, "{display}: a card part has no height");
+                content += height;
+            }
+            assert_eq!(
+                doc.nodes[card].layout.size.height,
+                content + 20.0,
+                "{display}"
+            );
+        }
+    }
+    let block = counts[0].1;
+    for (display, count) in &counts[1..] {
+        assert!(
+            *count * 2 <= block * 3,
+            "{display}: {count} paragraphs broken into lines, {block} in a block"
+        );
+    }
+}

@@ -1001,7 +1001,60 @@ impl TaffyChildIter<'_> {
 /// the start each time costs less than building the list.
 const WALKED_CHILDREN_MIN: usize = 32;
 
+/// Whether the layout of the node `idx` is the same in every room along the
+/// height that is not a definite length, while the height is left to it.
+///
+/// A horizontal block container lays its content out down from its top edge
+/// and gives its children a room of their own, so the room along the height
+/// it is offered decides nothing unless a keyword of its own height reads it.
+/// A grid asks the height of an item under a min-content and a max-content
+/// room in turn, and the two would lay the item out twice.
+fn layout_ignores_open_height_room(tree: &LayoutSession<'_>, idx: usize) -> bool {
+    let node = &tree.nodes[idx];
+    if !matches!(
+        node.formatting_context,
+        FormattingContext::Block | FormattingContext::Inline
+    ) || node.multicol.is_some()
+        || node.used_writing_mode.is_vertical()
+        || node.size_containment.height
+        || node.children.is_empty()
+        || tree
+            .taffy_parent_of(idx)
+            .is_some_and(|parent| tree.nodes[parent].used_writing_mode.is_vertical())
+    {
+        return false;
+    }
+    use ExpandedDimension as E;
+    let style = tree.physical_style(idx);
+    !style.is_replaced()
+        && style.aspect_ratio().is_none()
+        && [
+            style.size().height,
+            style.min_size().height.into(),
+            style.max_size().height.into(),
+        ]
+        .into_iter()
+        .all(|h| {
+            let h = h.expand();
+            h == E::Auto || matches!(h, E::Length(_) | E::Percent(_) | E::Calc(_))
+        })
+}
+
 impl LayoutSession<'_> {
+    /// `inputs` as the cache of the node `idx` keys them: a room along the
+    /// height that decides nothing for the node is the same room as any
+    /// other (see [`layout_ignores_open_height_room`]).
+    fn cache_key_inputs(&self, idx: usize, inputs: &LayoutInput) -> LayoutInput {
+        let mut keyed = *inputs;
+        if keyed.known_dimensions.height.is_none()
+            && matches!(keyed.available_space.height, AvailableSpace::MinContent)
+            && layout_ignores_open_height_room(self, idx)
+        {
+            keyed.available_space.height = AvailableSpace::MaxContent;
+        }
+        keyed
+    }
+
     /// The cached result of the node for `inputs`, if it holds one that is
     /// valid in the current cache context.
     pub(crate) fn cache_get(
@@ -1012,10 +1065,11 @@ impl LayoutSession<'_> {
         self.sync_layout_cache_mutations();
         let idx = usize::from(node_id);
         let key = self.nodes.box_key(idx)?;
-        self.layout_cache_context
-            .can_read(key)
-            .then(|| self.nodes[idx].cache.get(inputs))
-            .flatten()
+        if !self.layout_cache_context.can_read(key) {
+            return None;
+        }
+        let inputs = self.cache_key_inputs(idx, inputs);
+        self.nodes[idx].cache.get(&inputs)
     }
 
     /// Store the result of the node for `inputs` in its cache.
@@ -1042,7 +1096,8 @@ impl LayoutSession<'_> {
         if !self.layout_cache_context.can_read(key) {
             self.nodes[idx].cache.clear();
         }
-        self.nodes[idx].cache.store(inputs, layout_output);
+        let inputs = self.cache_key_inputs(idx, inputs);
+        self.nodes[idx].cache.store(&inputs, layout_output);
         self.layout_cache_context.mark_stored(key);
     }
 
@@ -2285,8 +2340,20 @@ pub(crate) fn compute_ifc_root(
         }
         width_bounds.1 = width_bounds.1.max(width_bounds.0);
     }
+    // A request for the width alone of a horizontal paragraph is answered by
+    // its intrinsic widths; its lines are broken only for the height, which
+    // the request does not ask for. A ratio or the columns of a multicol
+    // container take the width from the height, and a box measured for its
+    // baselines needs its lines.
+    let width_only = inputs.run_mode == RunMode::ComputeSize
+        && inputs.axis == RequestedAxis::Horizontal
+        && !vertical_paragraph
+        && !multicol
+        && ratio.is_none()
+        && tree.context.baseline_measure_owners.last() != Some(&idx);
     let measure = IfcMeasure {
         run_mode: inputs.run_mode,
+        width_only,
         stretched_width,
         definite_width,
         margins_collapsible: inputs.vertical_margins_are_collapsible,
@@ -2887,6 +2954,9 @@ fn ifc_has_definite_height(style: &Style, parent_height: Option<f32>) -> bool {
 #[derive(Clone, Copy)]
 struct IfcMeasure {
     run_mode: RunMode,
+    /// The request asks for the width alone, which the paragraph's intrinsic
+    /// widths settle without breaking it into lines.
+    width_only: bool,
     /// The parent stretched or fixed the box's physical width.
     stretched_width: bool,
     /// The physical width does not depend on the content of the box: the parent
@@ -2962,7 +3032,10 @@ fn measure_ifc_root(
     mut block_ctx: Option<&mut BlockContext<'_>>,
 ) -> IfcMeasurement {
     use crate::layout::ifc::{flow, root::with_state};
-    let width_only = std::mem::take(&mut tree.context.ifc_width_probe);
+    // A table probes a cell's paragraph for its widths alone and reads what
+    // the paragraph would answer under both intrinsic constraints.
+    let table_probe = std::mem::take(&mut tree.context.ifc_width_probe);
+    let width_only = table_probe || measure.width_only;
     let Some((probe, writing_mode, fixed, direction)) = tree.nodes[idx].ifc.as_ref().map(|root| {
         (
             root.without_lines(),
@@ -3115,12 +3188,17 @@ fn measure_ifc_root(
     } else {
         width.min(inline_bounds.1).max(inline_bounds.0)
     };
-    // A width-only probe of a horizontal paragraph is answered here; its
-    // height is never read (the caller restores the node's layout cache).
+    // A width-only probe of a horizontal paragraph is answered here. Its
+    // height is not read: a table restores the node's layout cache after its
+    // probe, and the cache answers a request for the width alone only to
+    // another request for the width alone.
     if width_only && !vertical && measure.run_mode == RunMode::ComputeSize {
         // Under an intrinsic constraint the two widths differ in nothing but
         // which of the paragraph's widths is taken, so one probe has both.
-        if !inline_stretched && !matches!(inline_available, AvailableSpace::Definite(_)) {
+        if table_probe
+            && !inline_stretched
+            && !matches!(inline_available, AvailableSpace::Definite(_))
+        {
             let bounded = |width: f32| width.min(inline_bounds.1).max(inline_bounds.0);
             tree.context.ifc_probe_widths = Some(crate::layout::context::IfcProbeWidths {
                 min_content: bounded(min_content),
@@ -3133,6 +3211,8 @@ fn measure_ifc_root(
             ..IfcMeasurement::EMPTY
         };
     }
+    #[cfg(test)]
+    with_state(tree, |state| state.line_measurements += 1);
     // The content of a multicol container is broken at the column width and
     // split in its columns. Atomic inlines sit on the lines like text, and an
     // out-of-flow box goes with the line it sits on, so a paragraph that holds
