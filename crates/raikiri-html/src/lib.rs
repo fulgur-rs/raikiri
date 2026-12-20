@@ -19,6 +19,7 @@
 
 mod cascade;
 mod css_urls;
+mod data_blocks;
 mod document;
 mod document_layout;
 mod document_parse;

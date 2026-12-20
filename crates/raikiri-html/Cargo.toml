@@ -40,6 +40,8 @@ tempfile = { workspace = true }
 criterion = { workspace = true }
 bytes          = { workspace = true }
 moxcms         = { workspace = true }
+fulgur-chart   = { workspace = true }
+raikiri-net    = { workspace = true }
 
 [lints]
 workspace = true
