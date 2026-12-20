@@ -148,9 +148,10 @@ fn custom_class_methods_and_short_or_failing_compounds_keep_their_path() {
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(elem.calls.get(), c);
-        assert_eq!(elem.sources.get(), 0);
-        assert_eq!(elem.attributes.get(), c * 33);
+        // An opted-in value is read once and scanned in place.
+        assert_eq!(elem.calls.get(), 0);
+        assert_eq!(elem.sources.get(), 1);
+        assert_eq!(elem.attributes.get(), 33);
     }
     let elem = CountingClasses::new(128, 32, true);
     assert!(
@@ -164,8 +165,8 @@ fn custom_class_methods_and_short_or_failing_compounds_keep_their_path() {
         .unwrap()
         .is_none()
     );
-    assert_eq!(elem.calls.get(), 1);
-    assert_eq!(elem.sources.get(), 0);
+    assert_eq!(elem.calls.get(), 0);
+    assert_eq!(elem.sources.get(), 1);
     assert_eq!(elem.attributes.get(), 33);
 }
 
@@ -229,7 +230,10 @@ fn indexed_class_comparison_preserves_whitespace_and_quirks_and_mutations() {
 fn class_index_reservation_has_exact_and_rejected_bulk_work_boundaries() {
     let elem = CountingClasses::new(128, 0, true);
     let source = ".c127".repeat(16);
-    let expected = 16 + elem.attrs[0].1.len() as u64;
+    let len = elem.attrs[0].1.len();
+    // Three warmup checks and five whole-value scans, then the reservation.
+    let scans = 8 * class_index::scan_work(len);
+    let expected = 16 + scans + len as u64;
     assert_eq!(
         match_classes(&elem, &source, StyleQuirksMode::NoQuirks, Some(expected)).1,
         expected
@@ -245,11 +249,11 @@ fn class_index_reservation_has_exact_and_rejected_bulk_work_boundaries() {
         .is_err()
     );
     let elem = CountingClasses::new(128, 0, true);
-    let (result, used) = match_classes(&elem, &source, StyleQuirksMode::NoQuirks, Some(16));
+    let (result, used) = match_classes(&elem, &source, StyleQuirksMode::NoQuirks, Some(16 + scans));
     assert!(result.is_err());
-    assert_eq!(used, 9);
-    assert_eq!(elem.calls.get(), 3);
-    assert_eq!(elem.attributes.get(), 4);
+    assert_eq!(used, 9 + scans);
+    assert_eq!(elem.calls.get(), 0);
+    assert_eq!(elem.attributes.get(), 1);
     let elem = CountingClasses::new(128, 0, true);
     assert!(
         match_classes(&elem, &source, StyleQuirksMode::NoQuirks, Some(0))
@@ -270,7 +274,7 @@ fn byte_or_token_oversize_falls_back_without_missing_late_tokens() {
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(elem.calls.get(), 3);
+        assert_eq!(elem.calls.get(), 0);
     }
     for bytes in [63, 64, 65_536, 65_537] {
         let mut elem = CountingClasses::new(4, 0, true);
@@ -282,7 +286,7 @@ fn byte_or_token_oversize_falls_back_without_missing_late_tokens() {
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(elem.calls.get(), 3);
+        assert_eq!(elem.calls.get(), 0);
     }
 }
 
@@ -311,7 +315,7 @@ fn actual_class_operations_scale_with_tokens_instead_of_compound_squared() {
             if c >= 32 {
                 assert_eq!(tokens, c);
                 assert!(indexed.tokens.get() + raw_tokens + tokens + comparisons < c * 10);
-                assert_eq!(indexed.attributes.get(), 4 * (a + 1));
+                assert_eq!(indexed.attributes.get(), a + 1);
             } else {
                 assert_eq!(tokens, 0);
             }
@@ -335,10 +339,17 @@ fn adaptive_short_compounds_skip_unamortized_index() {
                 class_index::reset_stats();
                 let (result, work) = match_classes(&elem, &source, StyleQuirksMode::NoQuirks, None);
                 assert!(result.unwrap().is_some());
-                assert_eq!(work, required as u64);
+                // Only scans that reach the last token pay a whole value.
+                let full = class_index::scan_work(elem.attrs[a].1.len());
+                let full_scans = if source.starts_with(".c127") {
+                    required
+                } else {
+                    0
+                };
+                assert_eq!(work, required as u64 + full_scans as u64 * full);
                 assert_eq!(class_index::stats().0, 0);
-                assert_eq!(elem.calls.get(), 3);
-                assert_eq!(elem.attributes.get(), 4 * (a + 1));
+                assert_eq!(elem.calls.get(), 0);
+                assert_eq!(elem.attributes.get(), a + 1);
             }
         }
     }
@@ -374,8 +385,74 @@ fn adaptive_short_compounds_stay_unindexed_inside_long_chains() {
                 .is_some()
             );
             assert_eq!(class_index::stats().0, 0);
-            assert_eq!(elem.calls.get(), 3);
-            assert_eq!(elem.attributes.get(), 4 * 129);
+            assert_eq!(elem.calls.get(), 0);
+            assert_eq!(elem.attributes.get(), 129);
+        }
+    }
+}
+
+/// Writes the selector for one class token, and the mode to match it in.
+type SelectorForm = (fn(usize) -> String, StyleQuirksMode);
+
+#[test]
+fn every_rule_pays_for_the_class_value_bytes_it_compares() {
+    // A value large enough that each comparison is many units, within the
+    // index size (raw scans) and above it (scan-only).
+    for count in [4_096, 16_384] {
+        let elem = CountingClasses::new(count, 0, true);
+        let len = elem.attrs[0].1.len();
+        let rules = 64;
+        // One rule per class near the end of the value, so each comparison
+        // scans almost all of it.
+        let tokens = (count - rules..count).collect::<Vec<_>>();
+        let forms: [SelectorForm; 5] = [
+            // Five classes: three warmup scans, then two raw or scan-only
+            // scans, all before an index could pay for itself.
+            (
+                |i| (i - 4..=i).map(|i| format!(".c{i}")).collect(),
+                StyleQuirksMode::NoQuirks,
+            ),
+            (
+                |i| (i - 4..=i).map(|i| format!(".C{i}")).collect(),
+                StyleQuirksMode::Quirks,
+            ),
+            (|i| format!("[class~=c{i}]"), StyleQuirksMode::NoQuirks),
+            (|i| format!("[class~=C{i} i]"), StyleQuirksMode::NoQuirks),
+            (|i| format!("[class*=c{i}]"), StyleQuirksMode::NoQuirks),
+        ];
+        for (form, quirks) in forms {
+            let doc = TestDoc::new();
+            let lists = tokens
+                .iter()
+                .map(|&i| crate::parse_selector_list(&form(i)).unwrap())
+                .collect::<Vec<_>>();
+            let run = |limit: Option<u64>| {
+                let caches = MatchCaches::with_work_limit(limit);
+                for list in &lists {
+                    let ctx = MatchContext::new(&doc, quirks, None, false, &caches);
+                    if match_complex_selector_list(list, ctx, &elem, StyleNodeId::new(1), &[])?
+                        .is_none()
+                    {
+                        panic!("{} must match", form(count - 1));
+                    }
+                }
+                Ok::<_, CascadeError>(caches.work.count())
+            };
+            // Every class test or attribute comparison scans past all but
+            // the last few hundred bytes.
+            let scans = if form(count - 1).starts_with('.') {
+                5
+            } else {
+                1
+            };
+            let paid = class_index::scan_work(len - 1024) * scans * rules as u64;
+            let used = run(None).unwrap();
+            assert!(used >= paid, "{}: {used} < {paid}", form(count - 1));
+            assert!(
+                run(Some(paid / 2)).is_err(),
+                "{} ran past its selector work limit",
+                form(count - 1)
+            );
         }
     }
 }

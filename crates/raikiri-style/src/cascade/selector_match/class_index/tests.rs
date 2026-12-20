@@ -46,18 +46,17 @@ fn raw_tail_scans_promote_only_on_next_call_strictly_after_four_sources() {
     let elem = classes(128);
     let work = SelectorWork::new(None);
     let mut lookup = ClassLookup::default();
+    let full = scan_work(elem.0.len());
     reset_stats();
     for check in 1..=8 {
         assert!(lookup.matches(&elem, "c127", false, &work).unwrap());
         assert_eq!(stats().0, 0);
-        assert_eq!(work.count(), 0);
-        if check >= 3 {
-            assert_eq!(raw_stats().1, (check - 3) * elem.0.len());
-        }
+        assert_eq!(work.count(), check as u64 * full);
+        assert_eq!(raw_stats().1, check * elem.0.len());
     }
     assert!(lookup.matches(&elem, "c127", false, &work).unwrap());
     assert_eq!(stats().0, 128);
-    assert_eq!(work.count(), elem.0.len() as u64);
+    assert_eq!(work.count(), 8 * full + elem.0.len() as u64);
 }
 
 #[test]
@@ -73,7 +72,10 @@ fn raw_prefix_checks_and_final_misses_do_not_build_unused_indexes() {
         }
         assert!(!lookup.matches(&elem, "missing", false, &work).unwrap());
         assert_eq!(stats().0, 0);
-        assert_eq!(work.count(), 0);
+        // Every whole-value scan pays; prefix scans of "c0" stay below one
+        // unit.
+        let full_scans = if query == "c0" { 1 } else { 8 };
+        assert_eq!(work.count(), full_scans * scan_work(elem.0.len()));
     }
 }
 
@@ -104,7 +106,15 @@ fn byte_and_token_rejection_never_retry_or_expose_partial_indexes() {
         }
         let admitted = (64..=65_536).contains(&bytes);
         assert_eq!(stats().0, usize::from(admitted));
-        assert_eq!(work.count(), if admitted { bytes as u64 } else { 0 });
+        let full = scan_work(bytes);
+        assert_eq!(
+            work.count(),
+            if admitted {
+                8 * full + bytes as u64
+            } else {
+                16 * full
+            }
+        );
     }
     for count in [512, 513] {
         let elem = classes(count);
@@ -120,7 +130,13 @@ fn byte_and_token_rejection_never_retry_or_expose_partial_indexes() {
             assert!(lookup.matches(&elem, "c0", false, &work).unwrap());
         }
         assert_eq!(stats().0, count);
-        assert_eq!(work.count(), elem.0.len() as u64);
+        // Six whole-value scans precede the reservation; a rejected index
+        // leaves the remaining 26 scans of the last token to pay as they go.
+        let full_scans = if count == 512 { 6 } else { 32 };
+        assert_eq!(
+            work.count(),
+            full_scans * scan_work(elem.0.len()) + elem.0.len() as u64
+        );
     }
 }
 
@@ -141,7 +157,8 @@ fn empty_opted_in_source_and_empty_requested_classes_never_match() {
 #[test]
 fn rejected_promotion_reserves_before_construction_and_stays_terminal() {
     let elem = classes(128);
-    let work = SelectorWork::new(Some(8));
+    let scans = 8 * scan_work(elem.0.len());
+    let work = SelectorWork::new(Some(scans + 8));
     work.charge(7).unwrap();
     let mut lookup = ClassLookup::default();
     reset_stats();
@@ -149,7 +166,7 @@ fn rejected_promotion_reserves_before_construction_and_stays_terminal() {
         assert!(lookup.matches(&elem, "c127", false, &work).unwrap());
     }
     let first = lookup.matches(&elem, "c127", false, &work).unwrap_err();
-    assert_eq!(work.count(), 7);
+    assert_eq!(work.count(), scans + 7);
     assert_eq!(stats().0, 0);
     assert_eq!(
         lookup
@@ -158,7 +175,7 @@ fn rejected_promotion_reserves_before_construction_and_stays_terminal() {
             .to_string(),
         first.to_string()
     );
-    assert_eq!(work.count(), 7);
+    assert_eq!(work.count(), scans + 7);
     assert_eq!(stats().0, 0);
 }
 
