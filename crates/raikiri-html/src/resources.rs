@@ -401,9 +401,15 @@ impl<'a> RenderResources<'a> {
     /// The image keeps the block's `id`, `class`, `style`, `title`, `lang`,
     /// `dir`, `width`, `height` and `aria-label`, and takes its `alt` from
     /// `aria-label`, so selectors and the tagged-PDF alternative text apply
-    /// to the picture. A block the renderer fails on, or whose SVG is larger
-    /// than [`ResourceLimits::max_resource_bytes`], stays hidden and is
-    /// reported as a warning of the parsed document.
+    /// to the picture; `alt` falls back to `title`. The SVG is admitted as an
+    /// inline `data:` image is: within [`ResourceLimits`], the policy's image
+    /// byte cap and MIME types (`image/svg+xml`), and the DOM node budget. A
+    /// block the renderer fails on, or that is not admitted, stays hidden and
+    /// is reported as a warning of the parsed document.
+    ///
+    /// Only [`parse_html_with_resources`] and [`parse_xhtml_with_resources`]
+    /// draw data blocks; a [`StreamingLayout`](crate::StreamingLayout) leaves
+    /// them hidden.
     pub fn data_block_renderer(
         mut self,
         renderer: &'a dyn raikiri_traits::DataBlockRenderer,
@@ -1472,6 +1478,74 @@ impl<'a> RenderResources<'a> {
         Some(())
     }
 
+    /// Admit an image of `bytes` bytes of type `mime` that this crate made
+    /// itself (a drawn data block) as an inline `data:` image is admitted:
+    /// within the per-resource byte limit and the policy's image byte cap,
+    /// of a MIME type the policy allows, and within the aggregate budget,
+    /// which it is charged to.
+    pub(crate) fn admit_generated_image(
+        &self,
+        url: &Url,
+        mime: &str,
+        bytes: u64,
+    ) -> Result<(), Box<RenderWarning>> {
+        let limit = min_limit(
+            self.resource_limits.max_resource_bytes,
+            self.policy
+                .and_then(|policy| policy.max_fetch_bytes(ResourceKind::Image)),
+        );
+        if let Some(limit) = limit
+            && bytes > limit
+        {
+            return Err(Box::new(RenderWarning::new(
+                WarningKind::ResourceLimitExceeded {
+                    kind: ResourceKind::Image,
+                    limit,
+                    actual: bytes,
+                },
+                "generated image exceeded its byte limit".into(),
+            )));
+        }
+        if let Some(policy) = self.policy {
+            let allowed = policy.allowed_mime_types(ResourceKind::Image);
+            if !allowed.is_empty() && !allowed.iter().any(|a| a.eq_ignore_ascii_case(mime)) {
+                let violation = PolicyViolation::new(
+                    ResourceKind::Image,
+                    url.clone(),
+                    ViolationType::MimeNotAllowed {
+                        mime: mime.to_owned(),
+                    },
+                    "generated image MIME type denied by resource policy".to_owned(),
+                );
+                return Err(Box::new(RenderWarning::new(
+                    WarningKind::PolicyWarning {
+                        violation: sanitize_policy_violation(violation),
+                    },
+                    "generated image MIME type was denied by the resource policy".into(),
+                )));
+            }
+        }
+        let mut budget = self
+            .budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = budget.saturating_add(bytes);
+        if let Some(limit) = self.resource_limits.max_aggregate_resource_bytes
+            && total > limit
+        {
+            return Err(Box::new(RenderWarning::new(
+                WarningKind::ResourceLimitExceeded {
+                    kind: ResourceKind::Image,
+                    limit,
+                    actual: total,
+                },
+                "aggregate image bytes exceeded their limit".into(),
+            )));
+        }
+        *budget = total;
+        Ok(())
+    }
+
     /// Add the inline image to the aggregate image budget; `None` after a
     /// warning when that would exceed the aggregate byte limit.
     fn charge_inline_image_budget(
@@ -1866,11 +1940,7 @@ fn parse_cascaded_with_resources<R: Read>(
     let limits = resources.parse_limits();
     let mut uncascaded = parse(input, &options, &limits)?;
     if let Some(renderer) = resources.data_block_renderer {
-        crate::data_blocks::draw_data_blocks(
-            &mut uncascaded,
-            renderer,
-            resources.resource_limits.max_resource_bytes,
-        );
+        crate::data_blocks::draw_data_blocks(&mut uncascaded, renderer, resources, &limits);
     }
     crate::document_parse::assemble_document(
         uncascaded,

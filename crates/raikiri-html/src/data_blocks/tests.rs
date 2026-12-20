@@ -1,7 +1,10 @@
 use super::*;
+use crate::resources::ResourceLimits;
 use crate::types::ParseOptions;
 use raikiri_traits::DataBlockError;
+use raikiri_traits::ResourcePolicy;
 use std::sync::Mutex;
+use std::time::Duration;
 
 const CHART: &str = "application/vnd.test.chart+json";
 
@@ -51,10 +54,72 @@ fn elements(document: &UncascadedDocument, tag: &str) -> Vec<usize> {
 }
 
 fn draw(body: &str, max_bytes: Option<u64>) -> (UncascadedDocument, Charts) {
+    let resources =
+        RenderResources::new().resource_limits(ResourceLimits::new().max_resource_bytes(max_bytes));
+    draw_with(body, &resources, &RenderLimits::default())
+}
+
+fn draw_with(
+    body: &str,
+    resources: &RenderResources<'_>,
+    limits: &RenderLimits,
+) -> (UncascadedDocument, Charts) {
     let mut document = parse(body);
     let charts = Charts::default();
-    draw_data_blocks(&mut document, &charts, max_bytes);
+    draw_data_blocks(&mut document, &charts, resources, limits);
     (document, charts)
+}
+
+const BLOCK: &str = r#"<script type="application/vnd.test.chart+json">{}</script>"#;
+
+/// A policy that allows everything, with its own image MIME types.
+struct Policy {
+    image_mime_types: Vec<String>,
+}
+
+impl ResourcePolicy for Policy {
+    fn is_scheme_allowed(&self, _scheme: &str, _kind: ResourceKind) -> bool {
+        true
+    }
+    fn is_host_allowed(&self, _host: &str, _kind: ResourceKind) -> bool {
+        true
+    }
+    fn allow_redirect(&self, _from: &Url, _to: &Url, _hop: u32) -> bool {
+        true
+    }
+    fn max_redirect_hops(&self, _kind: ResourceKind) -> u32 {
+        10
+    }
+    fn max_fetch_bytes(&self, _kind: ResourceKind) -> Option<u64> {
+        None
+    }
+    fn max_decoded_bytes(&self, _kind: ResourceKind) -> Option<u64> {
+        None
+    }
+    fn fetch_timeout(&self, _kind: ResourceKind) -> Duration {
+        Duration::from_secs(10)
+    }
+    fn decode_timeout(&self, _kind: ResourceKind) -> Duration {
+        Duration::from_secs(10)
+    }
+    fn allowed_mime_types(&self, _kind: ResourceKind) -> Vec<String> {
+        self.image_mime_types.clone()
+    }
+    fn max_import_depth(&self) -> u32 {
+        10
+    }
+    fn max_svg_recursion_depth(&self) -> u32 {
+        10
+    }
+}
+
+fn only_warning(document: &UncascadedDocument) -> &RenderWarning {
+    assert_eq!(elements(document, "script").len(), 1, "the block stays");
+    assert!(elements(document, "img").is_empty());
+    let [warning] = &document.warnings[..] else {
+        panic!("one warning: {:?}", document.warnings)
+    };
+    warning
 }
 
 #[test]
@@ -135,15 +200,8 @@ fn a_failed_block_stays_hidden_and_is_reported() {
 
 #[test]
 fn an_svg_over_the_byte_limit_is_reported() {
-    let (document, _) = draw(
-        r#"<script type="application/vnd.test.chart+json">{}</script>"#,
-        Some(10),
-    );
-    assert_eq!(elements(&document, "script").len(), 1);
-    assert!(elements(&document, "img").is_empty());
-    let [warning] = &document.warnings[..] else {
-        panic!("one warning: {:?}", document.warnings)
-    };
+    let (document, _) = draw(BLOCK, Some(10));
+    let warning = only_warning(&document);
     assert!(matches!(
         warning.kind,
         WarningKind::ResourceLimitExceeded {
@@ -160,4 +218,88 @@ fn the_data_url_escapes_what_a_url_cannot_hold() {
         svg_data_url("<a b=\"#%\">é</a>"),
         "data:image/svg+xml,%3Ca%20b=%22%23%25%22%3E%C3%A9%3C/a%3E"
     );
+}
+
+#[test]
+fn the_title_names_the_image_without_an_aria_label() {
+    let (document, _) = draw(
+        r#"<script type="application/vnd.test.chart+json" title="Sales">{}</script>"#,
+        None,
+    );
+    let [image] = elements(&document, "img")[..] else {
+        panic!("one image")
+    };
+    assert_eq!(document.dom.element_attribute(image, "alt"), Some("Sales"));
+    assert_eq!(
+        document.dom.element_attribute(image, "title"),
+        Some("Sales")
+    );
+}
+
+#[test]
+fn a_policy_that_denies_svg_images_keeps_the_block() {
+    let policy = Policy {
+        image_mime_types: vec!["image/png".to_owned()],
+    };
+    let resources = RenderResources::new().network_policy(&policy);
+    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    assert!(matches!(
+        only_warning(&document).kind,
+        WarningKind::PolicyWarning { .. }
+    ));
+}
+
+#[test]
+fn a_policy_that_allows_svg_images_draws_the_block() {
+    let policy = Policy {
+        image_mime_types: vec!["IMAGE/SVG+XML".to_owned()],
+    };
+    let resources = RenderResources::new().network_policy(&policy);
+    let (document, _) = draw_with(BLOCK, &resources, &RenderLimits::default());
+    assert_eq!(elements(&document, "img").len(), 1);
+}
+
+#[test]
+fn blocks_share_the_aggregate_image_budget() {
+    let resources = RenderResources::new()
+        .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(150)));
+    let (document, _) = draw_with(
+        &format!("{BLOCK}{BLOCK}"),
+        &resources,
+        &RenderLimits::default(),
+    );
+    assert_eq!(elements(&document, "img").len(), 1);
+    assert_eq!(elements(&document, "script").len(), 1);
+    let [warning] = &document.warnings[..] else {
+        panic!("one warning: {:?}", document.warnings)
+    };
+    assert!(matches!(
+        warning.kind,
+        WarningKind::ResourceLimitExceeded { limit: 150, .. }
+    ));
+}
+
+#[test]
+fn a_full_dom_keeps_the_block() {
+    let document = parse(BLOCK);
+    let mut limits = RenderLimits::default();
+    limits.max_dom_nodes = Some(document.dom.node_count() as u64);
+    let (document, _) = draw_with(BLOCK, &RenderResources::new(), &limits);
+    assert!(matches!(
+        only_warning(&document).kind,
+        WarningKind::ResourceLimitExceeded { .. }
+    ));
+}
+
+#[test]
+fn warnings_stop_at_the_parse_warning_cap() {
+    let mut limits = RenderLimits::default();
+    limits.max_parse_warnings = Some(0);
+    let (document, _) = draw_with(
+        r#"<script type="application/vnd.test.chart+json">fail</script>"#,
+        &RenderResources::new(),
+        &limits,
+    );
+    assert_eq!(elements(&document, "script").len(), 1);
+    assert!(document.warnings.is_empty());
 }

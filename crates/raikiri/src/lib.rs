@@ -119,7 +119,7 @@ pub use raikiri_traits::{
     PaintClip,
     PaintColor, PaintInsets, PaintRect,
     // ── traits implemented by consumers ──
-    ReplacedResolver, ResourcePolicy,
+    ReplacedResolver, ResourcePolicy, DataBlock, DataBlockError, DataBlockRenderer,
 
     // ── strategy traits ──
     LookaheadPolicy, TargetResolver, ReflowPolicy,

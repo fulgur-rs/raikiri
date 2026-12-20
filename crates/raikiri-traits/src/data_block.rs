@@ -1,7 +1,7 @@
 //! Data blocks drawn as pictures.
 //!
-//! A `<script>` element whose `type` is not a JavaScript MIME type is a data
-//! block (HTML LS §4.12.1.2): the browser never runs it and never renders its
+//! A `<script>` element whose `type` is not a JavaScript MIME type, `module`
+//! or `importmap` is a data block (HTML LS §4.12.1): the browser never runs it and never renders its
 //! text. A consumer can draw such a block instead, for example a chart whose
 //! specification is written inline as JSON:
 //!
@@ -11,8 +11,10 @@
 //! </script>
 //! ```
 //!
-//! The text of a script element is raw text, so the JSON needs no escaping
-//! beyond `</script`.
+//! The text of a script element is raw text, so markup characters need no
+//! escaping, except that the text must not contain `</script` and should not
+//! contain `<!--` or `<script` (HTML LS §4.12.1.3). In JSON, write the `<` of
+//! such a sequence as `\u003c`.
 //!
 //! The renderer returns an SVG document; Raikiri places it where the block
 //! stands as an image (see `raikiri_html::RenderResources::data_block_renderer`).
