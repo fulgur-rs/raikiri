@@ -16,6 +16,10 @@ use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
+/// A bounded initial schedule for a stream that knows only its first
+/// remaining page. Longer runs still discover their actual page count.
+const INITIAL_RESUME_PAGES: usize = 32;
+
 /// The pages of a run, laid out.
 pub(super) struct LaidOut {
     pub(super) document: Document,
@@ -221,6 +225,13 @@ impl PageLayout<'_, '_> {
             })
             .collect();
         let mut page_geometries = self.page_geometries(&slices);
+        // The first schedule otherwise stops at the resume point. For a
+        // uniform page area, supply the known steps ahead of time so a
+        // short run can settle in one pass. No extra pages are emitted.
+        if !self.page_areas_can_differ() {
+            let first = resume.first_page as usize;
+            page_geometries.resize(first + INITIAL_RESUME_PAGES, page_geometries[first]);
+        }
         let resumed = continuation::resume_at(
             &continuation::ContinuationInputs {
                 pristine: &pristine,

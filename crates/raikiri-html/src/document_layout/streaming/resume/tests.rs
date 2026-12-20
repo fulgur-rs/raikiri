@@ -545,6 +545,66 @@ fn resumed_layout(
 }
 
 #[test]
+fn a_uniform_resume_reuses_measured_paragraphs_in_one_scheduled_pass() {
+    let html = format!("<!doctype html><body>{}</body>", paragraphs(40, 60));
+    let (document, point) = resume_point_of(&html, 1);
+    let passes = &crate::render::continuation::SCHEDULE_PASSES;
+    passes.set(0);
+    let Some(LayoutStatus::Completed(layout)) =
+        resumed_layout(&document, &point, LayoutConfig::default()).expect("layout")
+    else {
+        panic!("expected a resumed layout");
+    };
+    assert!(layout.page_count() > point.first_page + 1);
+    let (copy, _) = layout.out.layout_for_page(point.first_page);
+    assert_eq!(
+        copy.ifc_last_build(),
+        Some(raikiri_dom::IfcBuildMode::Retained)
+    );
+    assert_eq!(passes.get(), 1);
+}
+
+#[test]
+fn resumed_pages_follow_the_actual_heights_and_length_of_the_document() {
+    for css in [
+        "@page :left { margin-bottom: 5cm }",
+        "p { margin: 0; break-before: page }",
+        "p { page: report }",
+    ] {
+        let html = format!(
+            "<!doctype html><style>{css}</style><body>{}</body>",
+            paragraphs(40, 60)
+        );
+        let (expected, _) = batch(&html);
+        let (document, point) = resume_point_of(&html, 1);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, LayoutConfig::default()).expect("layout")
+        else {
+            panic!("expected a resumed layout for {css}");
+        };
+        assert_eq!(layout.page_count() as usize, expected.len());
+        let (copy, cascade) = layout.out.layout_for_page(point.first_page);
+        if cascade
+            .page_values
+            .iter()
+            .any(|value| matches!(value, raikiri_style::property::PageValue::Named(_)))
+        {
+            assert_ne!(
+                copy.ifc_last_build(),
+                Some(raikiri_dom::IfcBuildMode::Retained)
+            );
+        }
+        for page in layout.pages().skip(point.first_page as usize) {
+            assert!(
+                same(&digest(&page), &expected[page.index() as usize]),
+                "{css}, page {}",
+                page.index()
+            );
+        }
+    }
+}
+
+#[test]
 fn a_page_start_the_relayout_misses_is_not_resumed() {
     let html = format!("<!doctype html><body>{}</body>", paragraphs(40, 60));
     let (document, mut point) = resume_point_of(&html, 1);
