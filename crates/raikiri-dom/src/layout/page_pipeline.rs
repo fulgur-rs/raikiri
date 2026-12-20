@@ -18058,6 +18058,8 @@ fn any_level_before(
     node_id: usize,
     mut found: impl FnMut(usize, usize, &[usize]) -> bool,
 ) -> bool {
+    #[cfg(test)]
+    tests::PRECEDING_WALKS.with(|count| count.set(count.get() + 1));
     let mut node = node_id;
     let mut boxes = Vec::new();
     while node != body_id {
@@ -18356,6 +18358,11 @@ pub(super) fn generated_content_end_above(
     node_id: usize,
     y: f32,
 ) -> Option<(f32, f32)> {
+    // Without pseudo styles no sibling or ancestor can contribute generated
+    // content. Walking the preceding siblings for each block is quadratic.
+    if cascade.pseudo.is_empty() {
+        return None;
+    }
     let flow_y = |id| {
         current_abs_y(document, id) - accumulated_relative_offset_y(document, cascade, body_id, id)
     };
@@ -18460,6 +18467,9 @@ fn generated_content_lies_before(
     node_id: usize,
     accept: &dyn Fn(f32, f32) -> bool,
 ) -> bool {
+    if cascade.pseudo.is_empty() {
+        return false;
+    }
     let flow_y = |id| {
         current_abs_y(document, id) - accumulated_relative_offset_y(document, cascade, body_id, id)
     };
