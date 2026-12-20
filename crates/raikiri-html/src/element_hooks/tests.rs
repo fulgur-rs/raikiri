@@ -9,10 +9,13 @@ use std::time::Duration;
 /// Matches elements with a `data-test-hook` attribute and draws them as a
 /// fixed SVG, or fails when the text is `fail`. Records the name of every
 /// element it was offered, and the attributes and text of every one it drew.
+/// The attributes, text and markup of one drawn element.
+type Drawn = (Vec<(String, String)>, String, String);
+
 #[derive(Default)]
 struct Hook {
     offered: Mutex<Vec<String>>,
-    drawn: Mutex<Vec<(Vec<(String, String)>, String, String)>>,
+    drawn: Mutex<Vec<Drawn>>,
 }
 
 impl ElementHook for Hook {

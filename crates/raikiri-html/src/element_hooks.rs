@@ -22,6 +22,9 @@ const KEPT_ATTRIBUTES: [&str; 8] = [
     "id", "class", "style", "title", "lang", "dir", "width", "height",
 ];
 
+/// A matched element: its node, namespace URI, local name and attributes.
+type Matched = (usize, String, String, Vec<(String, String)>);
+
 /// Replaces every element in `document` that `hook` matches by an
 /// image of the SVG it draws. A matched element inside another matched
 /// element goes with its ancestor and is not drawn. The SVG is admitted like
@@ -36,7 +39,7 @@ pub(crate) fn replace_hooked_elements(
     limits: &RenderLimits,
 ) {
     let mut matched = HashSet::new();
-    let mut elements: Vec<(usize, String, String, Vec<(String, String)>)> = Vec::new();
+    let mut elements: Vec<Matched> = Vec::new();
     for node in 0..document.dom.node_count() {
         let Some((namespace, name)) = element_name(&document.dom, node) else {
             continue;
