@@ -165,9 +165,9 @@ fn is_javascript_mime_type(essence: &str) -> bool {
 /// Puts an `<img>` of `url` where the block `node` stands and detaches the
 /// block.
 fn replace_with_image(dom: &mut raikiri_dom::Document, node: usize, url: &str) {
-    let Some(parent) = dom.parent_of(node) else {
-        return;
-    };
+    let parent = dom
+        .parent_of(node)
+        .expect("a block in the document has a parent");
     let image = dom.append_element(None, "img", None::<&str>);
     let kept: Vec<(&str, String)> = KEPT_ATTRIBUTES
         .iter()
