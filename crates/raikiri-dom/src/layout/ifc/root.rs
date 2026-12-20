@@ -810,6 +810,10 @@ pub(crate) struct IfcState {
     /// widths.
     #[cfg(test)]
     pub(crate) intrinsic_measurements: usize,
+    /// How many times a paragraph was measured past its widths, which breaks
+    /// it into lines.
+    #[cfg(test)]
+    pub(crate) line_measurements: usize,
     /// Paragraphs are built on several threads when there are at least this
     /// many roots and `parallel_build` is set.
     pub(crate) parallel_threshold: usize,
@@ -881,6 +885,8 @@ impl IfcState {
             standalone_memo: super::standalone::StandaloneMemo::default(),
             #[cfg(test)]
             intrinsic_measurements: 0,
+            #[cfg(test)]
+            line_measurements: 0,
             parallel_threshold: DEFAULT_PARALLEL_THRESHOLD,
             parallel_build: true,
             last_build: None,
