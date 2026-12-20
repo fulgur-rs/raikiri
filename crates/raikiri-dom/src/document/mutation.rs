@@ -229,6 +229,27 @@ impl Document {
         }
     }
 
+    /// The attributes of element `id` as `(local name, value)`, borrowed,
+    /// in the order [`Self::element_attribute_names`] gives: the ordinary
+    /// attributes in source order, then `style`. Empty for any other kind
+    /// or an out-of-range `id`.
+    pub fn element_attributes(&self, id: usize) -> Vec<(&str, &str)> {
+        let Some(NodeData::Element(element)) = self.nodes.get(id).map(|node| &node.data) else {
+            return Vec::new();
+        };
+        element
+            .attributes
+            .iter()
+            .map(|attr| (attr.local.as_str(), attr.value.as_str()))
+            .chain(
+                element
+                    .inline_style
+                    .as_deref()
+                    .map(|style| ("style", style)),
+            )
+            .collect()
+    }
+
     /// Qualified names of an element's attributes, in attribute-list order,
     /// with `"style"` appended when the element has an inline style.
     ///

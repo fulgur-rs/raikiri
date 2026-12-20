@@ -50,12 +50,40 @@ impl<'a> HookedContent<'a> {
     }
 }
 
-/// One element as a hook sees it.
-#[derive(Debug, Clone, Copy)]
+/// Where a [`HookedElement`] reads its attributes from without copying
+/// them. Raikiri implements it over its DOM.
+#[doc(hidden)]
+pub trait AttributeSource {
+    /// The value of the attribute `name`, matched ASCII case-insensitively.
+    fn attribute(&self, name: &str) -> Option<&str>;
+    /// Every attribute as `(name, value)`.
+    fn attributes(&self) -> Vec<(&str, &str)>;
+}
+
+#[derive(Clone, Copy)]
+enum Attributes<'a> {
+    Pairs(&'a [(String, String)]),
+    Source(&'a dyn AttributeSource),
+}
+
+/// One element as a hook sees it. Its name and attributes are borrowed from
+/// the document, so offering an element the hook does not take copies
+/// nothing.
+#[derive(Clone, Copy)]
 pub struct HookedElement<'a> {
     namespace: &'a str,
     name: &'a str,
-    attributes: &'a [(String, String)],
+    attributes: Attributes<'a>,
+}
+
+impl std::fmt::Debug for HookedElement<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HookedElement")
+            .field("namespace", &self.namespace)
+            .field("name", &self.name)
+            .field("attributes", &self.attributes().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl<'a> HookedElement<'a> {
@@ -64,7 +92,17 @@ impl<'a> HookedElement<'a> {
         Self {
             namespace,
             name,
-            attributes,
+            attributes: Attributes::Pairs(attributes),
+        }
+    }
+
+    /// An element whose attributes are read from `source` when asked for.
+    #[doc(hidden)]
+    pub fn with_source(namespace: &'a str, name: &'a str, source: &'a dyn AttributeSource) -> Self {
+        Self {
+            namespace,
+            name,
+            attributes: Attributes::Source(source),
         }
     }
 
@@ -81,17 +119,25 @@ impl<'a> HookedElement<'a> {
 
     /// The value of the attribute `name`, matched ASCII case-insensitively.
     pub fn attribute(&self, name: &str) -> Option<&'a str> {
-        self.attributes
-            .iter()
-            .find(|(attribute, _)| attribute.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
+        match self.attributes {
+            Attributes::Pairs(pairs) => pairs
+                .iter()
+                .find(|(attribute, _)| attribute.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str()),
+            Attributes::Source(source) => source.attribute(name),
+        }
     }
 
     /// Every attribute as `(name, value)`.
     pub fn attributes(&self) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
-        self.attributes
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
+        match self.attributes {
+            Attributes::Pairs(pairs) => pairs
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect::<Vec<_>>(),
+            Attributes::Source(source) => source.attributes(),
+        }
+        .into_iter()
     }
 }
 

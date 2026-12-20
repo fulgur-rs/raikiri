@@ -416,3 +416,26 @@ fn a_registered_hook_runs_when_the_document_is_parsed() {
     assert_eq!(elements(&document, "img").len(), 1);
     assert_eq!(document.warnings.len(), 1);
 }
+
+#[test]
+fn siblings_are_replaced_in_place_in_one_pass() {
+    let (document, _) = draw(
+        r#"<p>a</p><i data-test-hook id=x></i><p>b</p><i data-test-hook id=y></i><i data-test-hook id=z></i>"#,
+        None,
+    );
+    let dom = &document.dom;
+    let body = elements(&document, "body")[0];
+    let siblings: Vec<String> = dom
+        .get_node(body)
+        .unwrap()
+        .children
+        .iter()
+        .map(|&child| {
+            let tag = dom.get_node(child).unwrap().tag_name().unwrap_or("#text");
+            let id = dom.element_attribute(child, "id").unwrap_or("");
+            format!("{tag}{id}")
+        })
+        .collect();
+    assert_eq!(siblings, ["p", "imgx", "p", "imgy", "imgz"]);
+    assert!(elements(&document, "i").is_empty());
+}

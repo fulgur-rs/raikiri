@@ -1149,6 +1149,59 @@ impl Document {
         removed
     }
 
+    /// Put each detached node `new` in place of the direct child `old` of
+    /// `parent`, for every `(old, new)` pair, and detach the `old` nodes. A
+    /// pair whose `old` is not a child of `parent`, or whose `new` has a
+    /// parent, is `parent` or one of its ancestors, or is not a valid index,
+    /// is ignored, as is a second pair for
+    /// the same `old` or `new`. Returns the number of replaced children.
+    ///
+    /// Unlike a [`Self::insert_child_before`] and
+    /// [`Self::detach_from_parent`] call per pair, this rewrites the child
+    /// list of `parent` once, so many replacements under one parent take
+    /// time proportional to that list.
+    pub fn replace_children(&mut self, parent: usize, replacements: &[(usize, usize)]) -> usize {
+        let ancestors: std::collections::BTreeSet<usize> =
+            std::iter::successors(Some(parent), |&node| self.parent_of(node)).collect();
+        let mut by_old = std::collections::BTreeMap::new();
+        let mut taken = std::collections::BTreeSet::new();
+        for &(old, new) in replacements {
+            let old_is_child = self.parent_of(old) == Some(parent);
+            // A detached `new` that is `parent` or one of its ancestors (the
+            // root has no parent either) would make a cycle.
+            let new_is_free = old != new
+                && !ancestors.contains(&new)
+                && self
+                    .nodes
+                    .get(new)
+                    .is_some_and(|node| node.parent.is_none());
+            if old_is_child && new_is_free && !by_old.contains_key(&old) && taken.insert(new) {
+                by_old.insert(old, new);
+            }
+        }
+        if by_old.is_empty() {
+            return 0;
+        }
+        self.reset_stylesheet_source(parent);
+        let mut children = std::mem::take(&mut self.nodes[parent].children);
+        for child in &mut children {
+            if let Some(&new) = by_old.get(child) {
+                *child = new;
+            }
+        }
+        self.nodes[parent].children = children;
+        for (&old, &new) in &by_old {
+            self.nodes[old].parent = None;
+            self.note_tree_change(old);
+            self.nodes[new].parent = Some(parent);
+            self.note_tree_change(new);
+        }
+        self.fix_up_focus();
+        self.invalidate_layout_cache();
+        self.flags_dirty = true;
+        by_old.len()
+    }
+
     /// Move all children of `from` to the end of `to`'s children, leaving
     /// `from` empty. Primitive for html5ever's `TreeSink::reparent_children`.
     pub fn reparent_children(&mut self, from: usize, to: usize) {

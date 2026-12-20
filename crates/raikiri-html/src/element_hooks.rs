@@ -2,9 +2,9 @@
 //! [`ElementHook`] matches is replaced by an `<img>` of the SVG the hook
 //! draws for it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use raikiri_traits::element_hook::HTML_NAMESPACE;
+use raikiri_traits::element_hook::{AttributeSource, HTML_NAMESPACE};
 use raikiri_traits::{
     ElementHook, ElementHookError, HookedContent, HookedElement, NodeId, RenderLimits,
     RenderWarning, ResourceKind, WarningKind,
@@ -22,8 +22,38 @@ const KEPT_ATTRIBUTES: [&str; 8] = [
     "id", "class", "style", "title", "lang", "dir", "width", "height",
 ];
 
-/// A matched element: its node, namespace URI, local name and attributes.
-type Matched = (usize, String, String, Vec<(String, String)>);
+/// The attributes of one DOM element, read in place.
+struct DomAttributes<'d> {
+    dom: &'d raikiri_dom::Document,
+    node: usize,
+}
+
+impl AttributeSource for DomAttributes<'_> {
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.dom.element_attribute(self.node, name)
+    }
+
+    fn attributes(&self) -> Vec<(&str, &str)> {
+        self.dom.element_attributes(self.node)
+    }
+}
+
+/// Calls `f` with `node` as a hook sees it, when `node` is an element in the
+/// document. Nothing is copied.
+fn with_element<R>(
+    dom: &raikiri_dom::Document,
+    node: usize,
+    f: impl FnOnce(&HookedElement<'_>) -> R,
+) -> Option<R> {
+    let element = dom.get_node(node)?;
+    let name = element.tag_name()?;
+    if !element.is_in_document() {
+        return None;
+    }
+    let namespace = dom.element_namespace_uri(node).unwrap_or(HTML_NAMESPACE);
+    let attributes = DomAttributes { dom, node };
+    Some(f(&HookedElement::with_source(namespace, name, &attributes)))
+}
 
 /// Replaces every element in `document` that `hook` matches by an
 /// image of the SVG it draws. A matched element inside another matched
@@ -32,39 +62,43 @@ type Matched = (usize, String, String, Vec<(String, String)>);
 /// budget of `resources`, and each image must fit `limits.max_dom_nodes`. An
 /// element that fails or is refused is left in place and reported in
 /// `document.warnings`, within `limits.max_parse_warnings`.
+///
+/// Offering an element copies nothing, and the images replace their
+/// elements in one pass over each parent's children.
 pub(crate) fn replace_hooked_elements(
     document: &mut UncascadedDocument,
     hook: &dyn ElementHook,
     resources: &RenderResources<'_>,
     limits: &RenderLimits,
 ) {
-    let mut matched = HashSet::new();
-    let mut elements: Vec<Matched> = Vec::new();
-    for node in 0..document.dom.node_count() {
-        let Some((namespace, name)) = element_name(&document.dom, node) else {
-            continue;
-        };
-        let attributes = attributes_of(&document.dom, node);
-        if !hook.matches(&HookedElement::new(&namespace, &name, &attributes)) {
-            continue;
-        }
-        matched.insert(node);
-        elements.push((node, namespace, name, attributes));
-    }
-    elements.retain(|(node, ..)| !has_matched_ancestor(&document.dom, *node, &matched));
-    let mut replaced = false;
-    for (node, namespace, name, attributes) in elements {
-        let element = HookedElement::new(&namespace, &name, &attributes);
-        let text = document.dom.element_text_content(node).unwrap_or_default();
-        let markup = document.dom.serialize_inner_html(node).unwrap_or_default();
-        let content = HookedContent::new(&text, &markup);
-        let refusal = match draw_element(document, hook, resources, limits, &element, &content) {
+    let mut elements: Vec<usize> = (0..document.dom.node_count())
+        .filter(|&node| {
+            with_element(&document.dom, node, |element| hook.matches(element)).unwrap_or(false)
+        })
+        .collect();
+    let matched: HashSet<usize> = elements.iter().copied().collect();
+    elements.retain(|&node| !has_matched_ancestor(&document.dom, node, &matched));
+    let mut replacements: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    for node in elements {
+        let drawn = with_element(&document.dom, node, |element| {
+            let text = document.dom.element_text_content(node).unwrap_or_default();
+            let markup = document.dom.serialize_inner_html(node).unwrap_or_default();
+            let content = HookedContent::new(&text, &markup);
+            draw_element(document, hook, resources, limits, element, &content)
+                .map_err(|refusal| (element.name().to_owned(), refusal))
+        })
+        .expect("a matched node is an element in the document");
+        let (name, refusal) = match drawn {
             Ok(url) => {
-                replace_with_image(&mut document.dom, node, &url);
-                replaced = true;
+                let parent = document
+                    .dom
+                    .parent_of(node)
+                    .expect("an element in the document has a parent");
+                let image = image_for(&mut document.dom, node, &url);
+                replacements.entry(parent).or_default().push((node, image));
                 continue;
             }
-            Err(refusal) => refusal,
+            Err(failure) => failure,
         };
         let warning = match refusal {
             Refusal::Failed(error) => RenderWarning::new(
@@ -87,7 +121,10 @@ pub(crate) fn replace_hooked_elements(
                 .push(warning.node_id(Some(NodeId(node as u64))));
         }
     }
-    if replaced {
+    for (parent, pairs) in &replacements {
+        document.dom.replace_children(*parent, pairs);
+    }
+    if !replacements.is_empty() {
         document.dom.mark_in_document_flags();
     }
 }
@@ -129,17 +166,6 @@ fn draw_element(
     Ok(url)
 }
 
-/// The namespace URI and local name of `node` when it is an element in the
-/// document.
-fn element_name(dom: &raikiri_dom::Document, node: usize) -> Option<(String, String)> {
-    let element = dom.get_node(node)?;
-    let name = element.tag_name()?;
-    element.is_in_document().then(|| {
-        let namespace = dom.element_namespace_uri(node).unwrap_or(HTML_NAMESPACE);
-        (namespace.to_owned(), name.to_owned())
-    })
-}
-
 /// Whether an ancestor of `node` is in `matched`.
 fn has_matched_ancestor(
     dom: &raikiri_dom::Document,
@@ -150,23 +176,9 @@ fn has_matched_ancestor(
         .any(|ancestor| matched.contains(&ancestor))
 }
 
-/// The attributes of `node`, as `(name, value)`.
-fn attributes_of(dom: &raikiri_dom::Document, node: usize) -> Vec<(String, String)> {
-    dom.element_attribute_names(node)
-        .into_iter()
-        .filter_map(|name| {
-            let value = dom.element_attribute(node, &name)?.to_owned();
-            Some((name, value))
-        })
-        .collect()
-}
-
-/// Puts an `<img>` of `url` where the element `node` stands and detaches
-/// the element.
-fn replace_with_image(dom: &mut raikiri_dom::Document, node: usize, url: &str) {
-    let parent = dom
-        .parent_of(node)
-        .expect("an element in the document has a parent");
+/// A detached `<img>` of `url` that takes over the kept attributes of
+/// `node`, to stand where `node` stands.
+fn image_for(dom: &mut raikiri_dom::Document, node: usize, url: &str) -> usize {
     let image = dom.append_element(None, "img", None::<&str>);
     let kept: Vec<(&str, String)> = KEPT_ATTRIBUTES
         .iter()
@@ -185,8 +197,7 @@ fn replace_with_image(dom: &mut raikiri_dom::Document, node: usize, url: &str) {
         set_attribute(dom, image, "alt", &alt);
     }
     set_attribute(dom, image, "src", url);
-    dom.insert_child_before(parent, node, image);
-    dom.detach_from_parent(node);
+    image
 }
 
 fn set_attribute(dom: &mut raikiri_dom::Document, element: usize, name: &str, value: &str) {

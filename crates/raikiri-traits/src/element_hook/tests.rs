@@ -32,3 +32,30 @@ fn content_exposes_its_text_and_markup() {
     assert_eq!(content.text(), "x");
     assert_eq!(content.markup(), "<mi>x</mi>");
 }
+
+struct Source;
+
+impl AttributeSource for Source {
+    fn attribute(&self, name: &str) -> Option<&str> {
+        (name == "type").then_some("text/x-test")
+    }
+
+    fn attributes(&self) -> Vec<(&str, &str)> {
+        vec![("type", "text/x-test")]
+    }
+}
+
+#[test]
+fn an_element_reads_its_attributes_from_a_source() {
+    let element = HookedElement::with_source(SVG_NAMESPACE, "g", &Source);
+    assert_eq!(element.attribute("type"), Some("text/x-test"));
+    assert_eq!(element.attribute("id"), None);
+    assert_eq!(
+        element.attributes().collect::<Vec<_>>(),
+        [("type", "text/x-test")]
+    );
+    assert_eq!(
+        format!("{element:?}"),
+        r#"HookedElement { namespace: "http://www.w3.org/2000/svg", name: "g", attributes: [("type", "text/x-test")] }"#
+    );
+}
