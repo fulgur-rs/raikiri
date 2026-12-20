@@ -144,6 +144,9 @@ raikiri_traits::ResolvedIntrinsic
 raikiri_traits::ResolverError
 raikiri_traits::ResolverRequest
 raikiri_traits::ResourceKind
+raikiri_traits::element_hook::HTML_NAMESPACE
+raikiri_traits::element_hook::MATHML_NAMESPACE
+raikiri_traits::element_hook::SVG_NAMESPACE
 raikiri_traits::net::Body
 raikiri_traits::net::FetchOutcome
 raikiri_traits::net::FetchedResource
