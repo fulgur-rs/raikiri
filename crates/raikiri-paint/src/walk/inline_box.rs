@@ -310,10 +310,21 @@ impl InlineBox<'_> {
             return;
         };
         let rect = self.piece_rect();
-        for (run, (pass, layers)) in super::text_clip_runs(self.cv.background_layers())
-            .into_iter()
-            .enumerate()
-        {
+        let all_layers = self.cv.background_layers();
+        let runs = super::text_clip_runs(all_layers);
+        // Painted in runs, the layers blend in one isolated group around
+        // them all (CSS Compositing and Blending 1 §3.4.3), as on a block.
+        let isolated = super::background_blends(all_layers);
+        if isolated {
+            scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &rect, None, None);
+            if let Some(warning) = super::text_clip_blend_warning(all_layers, &runs) {
+                let given = format!("{warning:?}");
+                if !warnings.iter().any(|w| format!("{w:?}") == given) {
+                    warnings.push(warning);
+                }
+            }
+        }
+        for (run, (pass, layers)) in runs.into_iter().enumerate() {
             let pass_env = BackgroundEnv {
                 text_clip: pass,
                 layers,
@@ -357,6 +368,9 @@ impl InlineBox<'_> {
             );
             scene.append_scene(mask.clone(), Affine::IDENTITY);
             scene.pop_layer();
+            scene.pop_layer();
+        }
+        if isolated {
             scene.pop_layer();
         }
     }

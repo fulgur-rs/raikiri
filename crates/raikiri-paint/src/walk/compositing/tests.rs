@@ -1163,3 +1163,34 @@ fn a_blending_text_clipped_layer_over_another_run_warns() {
     // The layer under the text-clipped run may blend: nothing is left out.
     assert_eq!(blend("normal, difference"), 0);
 }
+
+#[test]
+fn a_blending_inline_text_clipped_background_is_isolated() {
+    let shape_of = |modes: &str| {
+        let (scene, warnings) = painted(&format!(
+            "<p><span style=\"background:linear-gradient(red,red),linear-gradient(blue,blue) text;\
+             background-blend-mode:{modes};color:transparent\">a</span></p>"
+        ));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        shape(&scene)
+    };
+    // The blending layer blends with the layers under it, in a group around
+    // every run of the piece, not with the page under the element.
+    let blending = shape_of("difference, normal");
+    assert!(blending.starts_with("F[[cF]DG]][cF]]]"), "{blending}");
+    let plain = shape_of("normal, normal");
+    assert!(plain.starts_with("F[cF]DG]]cF]"), "{plain}");
+}
+
+#[test]
+fn a_blending_inline_text_clipped_layer_over_another_run_warns_once() {
+    let (_, warnings) = painted(
+        "<p><span style=\"background:linear-gradient(red,red) text,linear-gradient(yellow,yellow);\
+         background-blend-mode:difference, normal;color:transparent\">a<br>b</span></p>",
+    );
+    let blending = warnings
+        .iter()
+        .filter(|warning| warning.details.contains("background-blend-mode"))
+        .count();
+    assert_eq!(blending, 1, "{warnings:?}");
+}

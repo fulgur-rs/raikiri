@@ -23,7 +23,7 @@ use raikiri_style::property::{
 };
 use raikiri_style::resolve::ComputedLengthPercentageOrAuto;
 use raikiri_style::{ComputedBorder, ComputedValues, Sides};
-use raikiri_traits::{PaintInsets, PaintRect, RenderWarning, ResourceKind, WarningKind};
+use raikiri_traits::{PaintInsets, PaintRect};
 
 /// The geometry that the decorations of a box paint in: its own box, which
 /// for a table is its grid without the captions.
@@ -910,23 +910,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             );
             self.scene
                 .push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &group, None, None);
-            if passes.iter().enumerate().any(|(run, &(pass, range))| {
-                run > 0
-                    && pass == TextClipPass::Text
-                    && range.is_some_and(|(first, last)| {
-                        layers[first..=last].iter().any(super::layer_blends)
-                    })
-            }) {
-                self.warnings.push(RenderWarning::new(
-                    WarningKind::ResourceFallback {
-                        kind: ResourceKind::Image,
-                        url: None,
-                    },
-                    "background-blend-mode on a background-clip: text layer blends only with \
-                     the text-clipped layers next to it; the layers under them were left out"
-                        .into(),
-                ));
-            }
+            self.warnings
+                .extend(super::text_clip_blend_warning(layers, &passes));
         }
         for (run, &(pass, range)) in passes.iter().enumerate() {
             let env = BackgroundEnv {
