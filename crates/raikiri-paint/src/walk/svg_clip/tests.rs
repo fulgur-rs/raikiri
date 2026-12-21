@@ -41,7 +41,7 @@ fn reference<'a>(outlines: &'a SvgClipOutlines, url: &str) -> &'a Reference {
 fn every_box_size_takes_its_outline_from_the_probes() {
     let document = document(CLIPS);
     let mut outlines = SvgClipOutlines::default();
-    for (width, height) in [(100.0, 50.0), (37.0, 913.0), (1.5, 2.5)] {
+    for (width, height) in [(100.0, 50.0), (37.0, 913.0), (12.5, 1280.0)] {
         let user = outlines.outline(&document, "#u", width, height).unwrap();
         assert_bounds(&user, (10.0, 5.0, 30.0, 35.0));
         let object = outlines.outline(&document, "#o", width, height).unwrap();
@@ -103,6 +103,42 @@ fn a_clamp_of_small_boxes_is_not_fitted() {
     let reference = reference(&outlines, "#k");
     assert!(!reference.fitted.as_ref().unwrap().as_ref().unwrap().linear);
     assert_eq!(reference.per_size_parses, 1);
+}
+
+#[test]
+fn a_box_beyond_the_fitted_sizes_is_parsed_for_its_size() {
+    // The corner radius is capped at a quarter of the box at every size the
+    // fit was checked at, and no longer in a larger box.
+    let document = document(
+        "<svg width=0 height=0><clipPath id=k><rect width=50% height=50% rx=1000 /></clipPath></svg>",
+    );
+    let mut outlines = SvgClipOutlines::default();
+    outlines.outline(&document, "#k", 300.0, 300.0).unwrap();
+    outlines.outline(&document, "#k", 400.0, 400.0).unwrap();
+    let reference_fit = reference(&outlines, "#k");
+    assert!(
+        reference_fit
+            .fitted
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .linear
+    );
+    assert_eq!(reference_fit.per_size_parses, 0);
+    let large = outlines.outline(&document, "#k", 10000.0, 10000.0).unwrap();
+    assert_eq!(reference(&outlines, "#k").per_size_parses, 1);
+    // The top edge is straight between the corners, 1000 in from each side.
+    let top_edge_starts = large
+        .0
+        .elements()
+        .iter()
+        .filter_map(|element| match element {
+            PathEl::LineTo(point) | PathEl::MoveTo(point) => Some(*point),
+            _ => None,
+        })
+        .any(|point| point.y.abs() < 0.01 && (point.x - 1000.0).abs() < 0.5);
+    assert!(top_edge_starts, "{large:?}");
 }
 
 #[test]

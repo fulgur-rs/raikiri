@@ -7,10 +7,13 @@
 //! for, the outline is parsed at a few probe sizes, and the outline of any
 //! other size is worked out from them: the points of an outline in
 //! `objectBoundingBox` units scale with the box, those in `userSpaceOnUse`
-//! units stay put, and percentages of the box move them linearly. An outline
-//! that follows the box size in any other way (a circle radius in percent of
-//! the box diagonal) is parsed for each size, up to [`PER_SIZE_PARSES`] times
-//! per reference. All the parsing of one document is bounded by
+//! units stay put, and percentages of the box move them linearly. The fit is
+//! only trusted between the smallest and largest sizes it was checked at
+//! ([`FITTED_SIZES`]): a clamp (a corner radius capped at half the rectangle)
+//! may stop or start beyond them. An outline that follows the box size in any
+//! other way (a circle radius in percent of the box diagonal), and a box size
+//! outside that range, is parsed for each size, up to [`PER_SIZE_PARSES`]
+//! times per reference. All the parsing of one document is bounded by
 //! [`PARSE_BUDGET`] bytes of SVG.
 
 use super::compositing::ClipShape;
@@ -28,7 +31,10 @@ const PROBE: f64 = 256.0;
 /// Box sizes the linear fit of the probes is checked against: one larger
 /// than the probes, and one small enough that clamps (a corner radius capped
 /// at half the rectangle) take effect.
-const CHECKS: [(f64, f64); 2] = [(768.0, 1280.0), (12.0, 20.0)];
+const CHECKS: [(f64, f64); 2] = [(1280.0, 1024.0), (12.0, 20.0)];
+/// The widths and heights of the boxes whose outline the fit gives; the
+/// outline of a larger or smaller box is parsed for its size.
+const FITTED_SIZES: std::ops::RangeInclusive<f64> = 12.0..=1280.0;
 /// How many outlines of one reference that does not follow the box size
 /// linearly are parsed for one box size each. Past that, the fit of the
 /// probes stands in, so that a document cannot make painting parse its SVG
@@ -156,8 +162,9 @@ impl SvgClipOutlines {
                 .fitted
                 .get_or_insert_with(|| fit(budget, &reference.source, &reference.id));
             let parses_left = reference.per_size_parses < PER_SIZE_PARSES;
+            let in_range = FITTED_SIZES.contains(&width) && FITTED_SIZES.contains(&height);
             match fitted {
-                Some(fitted) if fitted.linear || !parses_left => {
+                Some(fitted) if (fitted.linear && in_range) || !parses_left => {
                     return Some(fitted.fit.at(width, height));
                 }
                 None if !parses_left => return None,
