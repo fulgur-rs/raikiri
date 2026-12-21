@@ -281,6 +281,9 @@ struct TextLines {
 pub(super) struct ChildOrders {
     generation: u64,
     parents: HashMap<usize, ChildOrder>,
+    /// The same for the in-flow blocks inside each paragraph's inline
+    /// content, by paragraph root.
+    paragraphs: HashMap<usize, ChildOrder>,
 }
 
 #[derive(Debug, Clone, Default)]
