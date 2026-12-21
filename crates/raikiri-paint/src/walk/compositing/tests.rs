@@ -524,6 +524,37 @@ fn an_inline_text_clipped_background_is_cut_to_the_glyphs_of_its_lines() {
 }
 
 #[test]
+fn a_translucent_element_inside_an_inline_text_clip_keeps_its_opacity_in_the_mask() {
+    // The glyphs of a translucent element inside the clipped one cut the
+    // background as they show: an invisible element leaves no hole, and a
+    // half-transparent one lets half of the background through. The clipped
+    // element's own opacity covers its background as a whole instead.
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text;color:transparent;opacity:0.5\">a\
+         <b style=\"opacity:0\">b</b><i style=\"opacity:0.5\"><u style=\"opacity:0.5\">c</u></i></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 8], "[FDGGG]]", "{shape}");
+    let brushes: Vec<_> = scene.commands[masked + 3..masked + 6]
+        .iter()
+        .map(|command| {
+            let RenderCommand::GlyphRun(glyphs) = command else {
+                unreachable!()
+            };
+            glyphs.brush.clone()
+        })
+        .collect();
+    assert_eq!(
+        brushes,
+        [1.0, 0.0, 0.25]
+            .map(|alpha| anyrender::Paint::Solid(peniko::Color::BLACK.with_alpha(alpha))),
+        "{shape}"
+    );
+}
+
+#[test]
 fn an_inline_box_paints_its_other_layers_apart_from_the_text_clipped_ones() {
     let (scene, warnings) = painted(
         "<p><span style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue),none;\

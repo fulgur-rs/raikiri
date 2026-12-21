@@ -101,9 +101,9 @@ impl<'a> LinePaint<'a, '_> {
             ));
             for run in &line.runs {
                 let owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
-                let owners: Vec<usize> = owners
+                let owners: Vec<(usize, f32)> = owners
                     .into_iter()
-                    .filter(|owner| clipped.contains(owner))
+                    .filter(|(owner, _)| clipped.contains(owner))
                     .collect();
                 let Some(font) = run.run.font_data().filter(|_| !owners.is_empty()) else {
                     continue;
@@ -117,7 +117,7 @@ impl<'a> LinePaint<'a, '_> {
                 );
                 let transform = line_transform
                     * Affine::translate((f64::from(run.offset.0), f64::from(run.offset.1)));
-                for owner in owners {
+                for (owner, alpha) in owners {
                     masks.entry((owner, line.index)).or_default().draw_glyphs(
                         &font,
                         font_size,
@@ -125,7 +125,7 @@ impl<'a> LinePaint<'a, '_> {
                         &coords,
                         synthetic_embolden(run.run.embolden(), font_size),
                         Fill::NonZero,
-                        peniko::Color::BLACK,
+                        peniko::Color::BLACK.with_alpha(alpha),
                         1.0,
                         transform,
                         glyph_transform,
@@ -395,25 +395,48 @@ impl TextClipMasks {
 
 /// The inline elements and pseudo-elements from `node` up to the paragraph
 /// root `root_id`, the root left out, whose background layers are clipped to
-/// the text. A pseudo-element's parent is its originating element.
+/// the text, each with the opacity its glyphs from `node` are drawn with in
+/// its mask: the product of the opacities of the boxes between `node` and
+/// it, `node` included and the clipped box left out, since its own opacity
+/// covers its background as a whole. A pseudo-element's parent is its
+/// originating element.
 fn text_clipped_ancestors(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
     root_id: usize,
     node: usize,
-) -> Vec<usize> {
+) -> Vec<(usize, f32)> {
     let mut clipped = Vec::new();
+    let mut alpha = 1.0;
     let mut current = Some(node);
     while let Some(id) = current.filter(|id| *id != root_id) {
         if text_clipped(cascade, id) {
-            clipped.push(id);
+            clipped.push((id, alpha));
         }
+        alpha *= box_opacity(document, cascade, id);
         current = match generated_origin(id) {
             Some((element, _)) => Some(element),
             None => document.parent_of(id),
         };
     }
     clipped
+}
+
+/// The opacity the box of `id` composites its content with: 1 for a text
+/// node, which makes no box of its own.
+fn box_opacity(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    id: usize,
+) -> f32 {
+    let makes_box = generated_origin(id).is_some()
+        || document
+            .get_node(id)
+            .is_some_and(|node| node.kind() == raikiri_dom::NodeKind::Element);
+    computed_for_id(cascade, id)
+        .filter(|_| makes_box)
+        .and_then(raikiri_dom::paint_rules::opacity_layer)
+        .unwrap_or(1.0)
 }
 
 /// Whether the background of the box `id`, an element or a pseudo-element
