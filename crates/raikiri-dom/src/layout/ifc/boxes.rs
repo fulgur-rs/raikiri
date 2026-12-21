@@ -1099,15 +1099,23 @@ fn run_boxes_segment(
         constraint.floats_placed_through = cursor;
         // The state is taken only for the engine call: measuring a float
         // below lays out another node, which may be an ifc root itself.
-        let result = with_state(tree, |state| {
-            root.line_paragraph.next_line(
-                &mut state.layout_cx,
-                token,
-                &line_options,
-                &constraint,
-                &atomics.sizes,
-            )
-        });
+        let result = tree
+            .context
+            .prebroken
+            .remove(&token)
+            .filter(|p| p.matches(&line_options, &constraint, &atomics.sizes))
+            .map(super::prebreak::Prepared::into_result)
+            .or_else(|| {
+                with_state(tree, |state| {
+                    root.line_paragraph.next_line(
+                        &mut state.layout_cx,
+                        token,
+                        &line_options,
+                        &constraint,
+                        &atomics.sizes,
+                    )
+                })
+            });
         let Some(result) = result else { break };
         // What the engine says from a held offset holds only for the floats
         // it meets.

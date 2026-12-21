@@ -46,6 +46,7 @@ pub(crate) type ItemLines = Vec<(usize, crate::layout::taffy_adapter::GridItemLi
 // The next task routes layout entrypoints through these types.
 #[derive(Debug, Default)]
 pub(crate) struct LayoutContext {
+    pub(super) prebroken: HashMap<shodo::BreakToken, super::ifc::prebreak::Prepared>,
     pub(crate) layout_warnings: Vec<LayoutWarn>,
     pub(crate) table_layout_error: Option<String>,
     pub(super) table_cache: super::table::cache::TableCache,
