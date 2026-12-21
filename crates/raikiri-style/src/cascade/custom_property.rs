@@ -526,7 +526,6 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::BackgroundPositionY => "background-position-y",
         PropertyKey::BackgroundSize => "background-size",
         PropertyKey::BackgroundClip => "background-clip",
-        PropertyKey::BackgroundBlendMode => "background-blend-mode",
         PropertyKey::BackgroundOrigin => "background-origin",
         _ => return None,
     })
