@@ -300,12 +300,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let viewport = (self.page_box.width, self.page_box.height);
         let (document, outlines) = (self.document, &mut self.clip_outlines);
         compositing::clip_path_shape(element.cv, &boxes, root, viewport, |url, width, height| {
-            // Fragments and pages of the same box ask for the same
-            // outline: find, serialize and parse the SVG once.
-            outlines
-                .entry((url.to_owned(), width.to_bits(), height.to_bits()))
-                .or_insert_with(|| compositing::svg_clip_outline(document, url, width, height))
-                .clone()
+            outlines.outline(document, url, width, height)
         })
     }
 

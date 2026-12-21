@@ -67,6 +67,7 @@ mod page_geometry;
 mod paint_walk;
 mod rounded_border;
 mod rounded_dashes;
+mod svg_clip;
 mod visit;
 mod visit_element;
 mod visit_text;
@@ -2331,7 +2332,7 @@ fn walk_document(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
-        clip_outlines: std::collections::HashMap::new(),
+        clip_outlines: svg_clip::SvgClipOutlines::default(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this

@@ -1,0 +1,325 @@
+//! The outlines of the SVG `clipPath` elements that `clip-path: url()`
+//! names (CSS Masking 1 §5.1), found once per reference.
+//!
+//! Finding an outline means serializing the `<svg>` that holds the clip path
+//! and parsing it again, which costs as much as the size of that SVG. Boxes
+//! of many sizes may name the same clip path, so the outline is parsed at a
+//! few probe sizes once, and the outline of any other size is worked out
+//! from them: the points of an outline in `objectBoundingBox` units scale
+//! with the box, those in `userSpaceOnUse` units stay put, and percentages
+//! of the box move them linearly. An outline that follows the box size in
+//! any other way (a circle radius in percent of the box diagonal) is parsed
+//! for each size, up to [`PER_SIZE_PARSES`] times per document.
+
+use super::compositing::ClipShape;
+use kurbo::{BezPath, PathEl, Point, Vec2};
+use peniko::Fill;
+use std::collections::HashMap;
+
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+
+/// The box size every outline is parsed at, and the sizes one step wider and
+/// one step taller (powers of two keep the steps exact).
+const PROBE: f64 = 256.0;
+/// A box size the linear fit of the probes is checked against.
+const CHECK: (f64, f64) = (768.0, 1280.0);
+/// How many outlines that do not follow the box size linearly are parsed for
+/// one box size each, over one document. Past that, the fit of the probes
+/// stands in, so that a document cannot make painting parse its SVG once per
+/// box.
+const PER_SIZE_PARSES: usize = 32;
+
+/// The outlines of the clip paths of one document, by reference.
+#[derive(Default)]
+pub(super) struct SvgClipOutlines {
+    /// The first element of the document with each `id`, in tree order.
+    ids: Option<HashMap<String, usize>>,
+    /// The fitted outline of each reference; `None` for a reference that
+    /// clips nothing.
+    fits: HashMap<String, Option<Fitted>>,
+    /// The outlines parsed for one box size each.
+    per_size: HashMap<(String, u64, u64), Option<ClipShape>>,
+    /// How many outlines were parsed for one box size each.
+    per_size_parses: usize,
+}
+
+/// What the probes found out about the outline of one clip path.
+struct Fitted {
+    /// The units of the clip path are `objectBoundingBox`.
+    object_bounding_box: bool,
+    /// The outline at any box size, worked out from the probes.
+    fit: Fit,
+    /// Whether the fit gives the outline of every box size; when not, the
+    /// outline is parsed for each size from `source`.
+    linear: bool,
+    /// The `<svg>` that holds the clip path, serialized.
+    source: String,
+    /// The `id` of the clip path.
+    id: String,
+}
+
+/// The outline of a clip path as a function of the box size.
+enum Fit {
+    /// The parser left the box out: everything is clipped away.
+    Empty,
+    /// Each point is `origin + width * per_width + height * per_height`.
+    Linear {
+        elements: Vec<PathEl>,
+        per_width: Vec<Vec2>,
+        per_height: Vec<Vec2>,
+        fill: Fill,
+    },
+}
+
+impl SvgClipOutlines {
+    /// The outline of the SVG `clipPath` element of `document` that the
+    /// `clip-path` reference `url` names, for a box of `width` by `height`
+    /// at the origin. Only a reference to an element of the same document is
+    /// followed; a reference to nothing, or to an element that is no
+    /// `clipPath`, clips nothing (CSS Masking 1 §5.1).
+    pub(super) fn outline(
+        &mut self,
+        document: &raikiri_dom::Document,
+        url: &str,
+        width: f64,
+        height: f64,
+    ) -> Option<ClipShape> {
+        if !self.fits.contains_key(url) {
+            let ids = self.ids.get_or_insert_with(|| element_ids(document));
+            let fitted = fit_clip_path(document, ids, url);
+            self.fits.insert(url.to_owned(), fitted);
+        }
+        let fitted = self.fits.get(url)?.as_ref()?;
+        // An empty box has no bounding box for `objectBoundingBox` units to
+        // map onto, and they clip everything away. Units of `userSpaceOnUse`
+        // do not depend on the size of the box: any size outlines them.
+        let (width, height) = if width > 0.0 && height > 0.0 {
+            (width, height)
+        } else if fitted.object_bounding_box {
+            return Some((BezPath::new(), Fill::NonZero));
+        } else {
+            (1.0, 1.0)
+        };
+        if fitted.linear || self.per_size_parses >= PER_SIZE_PARSES {
+            return Some(fitted.fit.at(width, height));
+        }
+        let key = (url.to_owned(), width.to_bits(), height.to_bits());
+        if let Some(outline) = self.per_size.get(&key) {
+            return outline.clone();
+        }
+        self.per_size_parses += 1;
+        let outline = parse_outline(&fitted.source, &fitted.id, width, height);
+        let shape =
+            outline.map(|outline| outline.unwrap_or_else(|| (BezPath::new(), Fill::NonZero)));
+        self.per_size.insert(key, shape.clone());
+        shape
+    }
+}
+
+impl Fit {
+    /// The outline for a box of `width` by `height`.
+    fn at(&self, width: f64, height: f64) -> ClipShape {
+        let Fit::Linear {
+            elements,
+            per_width,
+            per_height,
+            fill,
+        } = self
+        else {
+            return (BezPath::new(), Fill::NonZero);
+        };
+        let mut index = 0;
+        let mut point = |origin: Point| {
+            let moved = origin + per_width[index] * width + per_height[index] * height;
+            index += 1;
+            moved
+        };
+        let path = elements
+            .iter()
+            .map(|element| map_points(*element, &mut point))
+            .collect();
+        (BezPath::from_vec(path), *fill)
+    }
+}
+
+/// The first element of `document` with each `id`, in tree order.
+fn element_ids(document: &raikiri_dom::Document) -> HashMap<String, usize> {
+    let mut ids = HashMap::new();
+    let mut stack = vec![document.root_index()];
+    while let Some(node_id) = stack.pop() {
+        let Some(node) = document.get_node(node_id) else {
+            continue;
+        };
+        if let Some(id) = node.attribute("id") {
+            ids.entry(id.to_owned()).or_insert(node_id);
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    ids
+}
+
+/// Parse the clip path that `url` names at the probe sizes and fit its
+/// outline to the box size; `None` when the reference clips nothing.
+fn fit_clip_path(
+    document: &raikiri_dom::Document,
+    ids: &HashMap<String, usize>,
+    url: &str,
+) -> Option<Fitted> {
+    let id = url.strip_prefix('#')?;
+    let is_svg = |node_id: usize, tag: &str| {
+        document.get_node(node_id).is_some_and(|node| {
+            node.tag_name() == Some(tag) && node.namespace_uri() == Some(SVG_NS)
+        })
+    };
+    let clip = *ids.get(id)?;
+    if !is_svg(clip, "clipPath") {
+        return None;
+    }
+    let svg = document
+        .ancestors(clip)
+        .find(|&ancestor| is_svg(ancestor, "svg"))?;
+    let source = document.serialize_svg_subtree(svg).ok().flatten()?;
+    let object_bounding_box =
+        document.get_node(clip)?.attribute("clipPathUnits") == Some("objectBoundingBox");
+    let probe = |width, height| parse_outline(&source, id, width, height);
+    let origin = probe(PROBE, PROBE)?;
+    let wider = probe(2.0 * PROBE, PROBE)?;
+    let taller = probe(PROBE, 2.0 * PROBE)?;
+    let check = probe(CHECK.0, CHECK.1)?;
+    let fit = fit_probes(origin.as_ref(), wider.as_ref(), taller.as_ref());
+    let linear = fit
+        .as_ref()
+        .is_some_and(|fit| matches_outline(&fit.at(CHECK.0, CHECK.1), check.as_ref()));
+    // Probes that disagree on the shape of the outline leave the outline of
+    // the first one to stand in once the per-size parses run out.
+    let fit = fit
+        .or_else(|| fit_probes(origin.as_ref(), origin.as_ref(), origin.as_ref()))
+        .unwrap_or(Fit::Empty);
+    Some(Fitted {
+        object_bounding_box,
+        fit,
+        linear,
+        source,
+        id: id.to_owned(),
+    })
+}
+
+/// The outline of the clip path `id` of `source` for a box of `width` by
+/// `height`: `None` when the clip path cannot be parsed, `Some(None)` when
+/// the parser left the box out.
+fn parse_outline(source: &str, id: &str, width: f64, height: f64) -> Option<Option<ClipShape>> {
+    let outline = raikiri_svg::clip_path_outline(source, id, width as f32, height as f32).ok()?;
+    Some(outline.map(|outline| {
+        let fill = if outline.even_odd {
+            Fill::EvenOdd
+        } else {
+            Fill::NonZero
+        };
+        (outline.path, fill)
+    }))
+}
+
+/// The linear fit of three outlines parsed one step apart in width and in
+/// height, or `None` when they do not have the same shape.
+fn fit_probes(
+    origin: Option<&ClipShape>,
+    wider: Option<&ClipShape>,
+    taller: Option<&ClipShape>,
+) -> Option<Fit> {
+    let (Some(origin), Some(wider), Some(taller)) = (origin, wider, taller) else {
+        return (origin.is_none() && wider.is_none() && taller.is_none()).then_some(Fit::Empty);
+    };
+    let same = |other: &ClipShape| other.1 == origin.1 && same_kinds(&origin.0, &other.0);
+    if !same(wider) || !same(taller) {
+        return None;
+    }
+    let (origin_points, wider_points, taller_points) =
+        (points(&origin.0), points(&wider.0), points(&taller.0));
+    let per_width: Vec<Vec2> = wider_points
+        .iter()
+        .zip(&origin_points)
+        .map(|(wider, origin)| (*wider - *origin) / PROBE)
+        .collect();
+    let per_height: Vec<Vec2> = taller_points
+        .iter()
+        .zip(&origin_points)
+        .map(|(taller, origin)| (*taller - *origin) / PROBE)
+        .collect();
+    let mut index = 0;
+    let mut zero = |point: Point| {
+        let moved = point - per_width[index] * PROBE - per_height[index] * PROBE;
+        index += 1;
+        moved
+    };
+    let elements = origin
+        .0
+        .elements()
+        .iter()
+        .map(|element| map_points(*element, &mut zero))
+        .collect();
+    Some(Fit::Linear {
+        elements,
+        per_width,
+        per_height,
+        fill: origin.1,
+    })
+}
+
+/// Whether the fitted outline `fitted` is the parsed outline `parsed`, up to
+/// the precision of the parser.
+fn matches_outline(fitted: &ClipShape, parsed: Option<&ClipShape>) -> bool {
+    let Some(parsed) = parsed else {
+        return fitted.0.elements().is_empty();
+    };
+    fitted.1 == parsed.1
+        && same_kinds(&fitted.0, &parsed.0)
+        && points(&fitted.0)
+            .iter()
+            .zip(points(&parsed.0))
+            .all(|(fitted, parsed)| {
+                let tolerance = 0.01 + 1e-5 * parsed.x.abs().max(parsed.y.abs());
+                (fitted.x - parsed.x).abs() <= tolerance && (fitted.y - parsed.y).abs() <= tolerance
+            })
+}
+
+/// Whether `a` and `b` have the same elements, whatever their points.
+fn same_kinds(a: &BezPath, b: &BezPath) -> bool {
+    a.elements().len() == b.elements().len()
+        && a.elements()
+            .iter()
+            .zip(b.elements())
+            .all(|(a, b)| std::mem::discriminant(a) == std::mem::discriminant(b))
+}
+
+/// The points of `path`, in order.
+fn points(path: &BezPath) -> Vec<Point> {
+    let mut found = Vec::new();
+    for element in path.elements() {
+        map_points(*element, &mut |point| {
+            found.push(point);
+            point
+        });
+    }
+    found
+}
+
+/// `element` with each of its points mapped by `map`, in order.
+fn map_points(element: PathEl, map: &mut impl FnMut(Point) -> Point) -> PathEl {
+    match element {
+        PathEl::MoveTo(p) => PathEl::MoveTo(map(p)),
+        PathEl::LineTo(p) => PathEl::LineTo(map(p)),
+        PathEl::QuadTo(p1, p2) => {
+            let p1 = map(p1);
+            PathEl::QuadTo(p1, map(p2))
+        }
+        PathEl::CurveTo(p1, p2, p3) => {
+            let p1 = map(p1);
+            let p2 = map(p2);
+            PathEl::CurveTo(p1, p2, map(p3))
+        }
+        PathEl::ClosePath => PathEl::ClosePath,
+    }
+}
+
+#[cfg(test)]
+mod tests;
