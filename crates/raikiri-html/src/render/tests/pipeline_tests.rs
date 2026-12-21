@@ -2760,3 +2760,79 @@ fn too_many_selected_page_names_lay_out_as_pages_that_differ() {
     );
     assert_eq!(kept, Some(false));
 }
+
+/// One-table WOFF1 file stored uncompressed, enough for the decoder.
+fn tiny_woff1() -> Vec<u8> {
+    let table = b"ABCDEFGH";
+    let mut buf = Vec::new();
+    for word in [*b"wOFF", [0; 4], [0, 0, 0, 72], [0, 1, 0, 0], [0, 0, 0, 36]] {
+        buf.extend_from_slice(&word);
+    }
+    buf.extend_from_slice(&[0, 1, 0, 0]);
+    buf.extend_from_slice(&[0; 20]);
+    buf.extend_from_slice(b"TEST");
+    for value in [64u32, 8, 8, 0] {
+        buf.extend_from_slice(&value.to_be_bytes());
+    }
+    buf.extend_from_slice(table);
+    buf
+}
+
+#[test]
+fn renders_sharing_resources_decode_each_web_font_once() {
+    #[derive(Default)]
+    struct WoffProvider(std::sync::atomic::AtomicUsize);
+    impl raikiri_traits::NetworkProvider for WoffProvider {
+        fn fetch_one_hop(
+            &self,
+            request: raikiri_traits::Request,
+        ) -> Result<raikiri_traits::FetchOutcome, raikiri_traits::NetworkError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(raikiri_traits::FetchOutcome::Body(
+                raikiri_traits::FetchedResource::new(tiny_woff1().into(), request.url)
+                    .content_type(Some("font/woff".into())),
+            ))
+        }
+    }
+    let provider = WoffProvider::default();
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .fonts(super::ahem_fonts());
+    let render = || {
+        let doc = parse(
+            "<style>@font-face{font-family:Web;src:url('https://fonts.test/a.woff')}body{font-family:Web,Ahem}</style><body>XX</body>",
+        );
+        let result = run_pipeline(
+            &doc,
+            PageDefaults::default(),
+            &LayoutConfig::default(),
+            PipelineInputs {
+                resources: Some(&resources),
+                consumer_properties: &[],
+                property_observer: None,
+                preload_background_images: true,
+                resume: None,
+                shared_fetches: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(result, PipelineRun::Completed(_)));
+    };
+    render();
+    assert_eq!(resources.decoded_fonts().len(), 1);
+    assert_eq!(resources.decoded_fonts().hits(), 0);
+    render();
+    assert!(
+        resources.decoded_fonts().hits() >= 1,
+        "the second document skips the decode"
+    );
+    // Each document fetches the file again but finds it decoded.
+    assert!(provider.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(resources.decoded_fonts().len(), 1);
+
+    // Another provider is another security context: nothing is shared.
+    let other = WoffProvider::default();
+    let reconfigured = resources.clone().network_provider(&other);
+    assert!(reconfigured.decoded_fonts().is_empty());
+    assert_eq!(resources.decoded_fonts().len(), 1);
+}

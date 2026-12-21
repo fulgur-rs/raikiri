@@ -248,8 +248,13 @@ impl ResourceLimits {
 /// same set. A render that waits on a background fetch another render could
 /// not afford fetches the image itself under its own budget.
 ///
+/// Renders with the same set also share the decoded forms of `@font-face`
+/// WOFF and WOFF2 files, found by their encoded bytes, so a document reuses
+/// a font file an earlier render already decoded. Each document still
+/// fetches its sources.
+///
 /// Reconfiguring the provider, policy, replaced-resource source, or resource
-/// limits replaces the cache, aggregate budget, and in-flight map, preserving
+/// limits replaces the caches, aggregate budget, and in-flight map, preserving
 /// cache and policy isolation; the process-wide decode and retained budgets
 /// stay shared because they bound the process, not one security context.
 ///
@@ -281,6 +286,8 @@ pub struct RenderResources<'a> {
     budget: Arc<Mutex<u64>>,
     image_cache: Arc<Mutex<DecodedImageCache>>,
     background_inflight: Arc<Mutex<HashMap<Url, Arc<BackgroundInflight>>>>,
+    /// Decoded `@font-face` files shared by the renders of this set.
+    decoded_fonts: Arc<raikiri_dom::fonts::DecodedFontCache>,
     process_budget: Arc<ProcessImageBudget>,
 }
 
@@ -329,6 +336,7 @@ impl<'a> RenderResources<'a> {
                 &process_budget,
             )))),
             background_inflight: Arc::new(Mutex::new(HashMap::new())),
+            decoded_fonts: Arc::default(),
             process_budget,
         }
     }
@@ -339,6 +347,7 @@ impl<'a> RenderResources<'a> {
             &self.process_budget,
         ))));
         self.background_inflight = Arc::new(Mutex::new(HashMap::new()));
+        self.decoded_fonts = Arc::default();
     }
 
     #[cfg(test)]
@@ -554,6 +563,11 @@ impl<'a> RenderResources<'a> {
         let mut operation = self.clone();
         operation.budget = budget;
         operation
+    }
+
+    /// Decoded `@font-face` files kept across the renders of this set.
+    pub(crate) fn decoded_fonts(&self) -> Arc<raikiri_dom::fonts::DecodedFontCache> {
+        Arc::clone(&self.decoded_fonts)
     }
 
     pub(crate) fn network_adapter(&self) -> Option<ResourceNetworkProvider<'a>> {
