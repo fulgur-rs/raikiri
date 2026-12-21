@@ -397,6 +397,8 @@ impl<'a> LineContext<'a> {
         let mut markers = Vec::new();
         let mut content_images = Vec::new();
         let mut object_offsets = None;
+        let mut visible_font = None;
+        let ltr = line.used_direction() == shodo::geometry::Direction::Ltr;
         // The paragraph's first-letter and first-line values, which only its
         // first line takes.
         let ifc = self
@@ -499,24 +501,33 @@ impl<'a> LineContext<'a> {
                 continue;
             };
             let visible = style.visibility == Visibility::Visible;
-            if !visible || run.font_data().is_none() {
+            // Script changes split runs even when the face stays the same.
+            if !visible || (visible_font != Some(run.font()) && run.font_data().is_none()) {
                 continue;
             }
-            let glyphs: Vec<LineGlyph> = run
-                .glyphs()
-                .enumerate()
-                .filter_map(|(glyph_index, glyph)| {
-                    let (inline, block) = run.glyph_origin(glyph_index)?;
+            visible_font = Some(run.font());
+            let mut glyphs = Vec::with_capacity(run.glyphs().len());
+            let baseline = run.baseline();
+            for (glyph_index, glyph) in run.glyphs().enumerate() {
+                // In a left-to-right line the iterator already gives the
+                // inline origin. For RTL lines the origin can also depend
+                // on the unspaced advance, which only the engine knows.
+                let origin = if ltr {
+                    Some((glyph.inline_position, baseline + glyph.block_offset))
+                } else {
+                    run.glyph_origin(glyph_index)
+                };
+                if let Some((inline, block)) = origin {
                     let (x, y) = converter.point(inline, block + line.block_offset());
-                    Some(LineGlyph {
+                    glyphs.push(LineGlyph {
                         id: glyph.id,
                         x,
                         y,
                         advance: glyph.advance,
                         cluster: glyph.cluster,
-                    })
-                })
-                .collect();
+                    });
+                }
+            }
             // A run without glyphs draws nothing.
             if !glyphs.is_empty() {
                 runs.push(PositionedRun {

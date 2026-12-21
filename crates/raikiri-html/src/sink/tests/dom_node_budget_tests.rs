@@ -64,7 +64,7 @@ fn document_parser_stops_passing_input_once_the_budget_is_spent() {
     let mut parser =
         crate::open_elements::html_document_parser(RaikiriTreeSink::with_limits(None, Some(64)));
     parser.process(html.into());
-    let sink = &parser.parser().tokenizer.sink.sink;
+    let sink = &parser.parser().parser().tokenizer.sink.sink;
     assert!(sink.dom_node_limit_error().is_some());
     // Only the piece of input that spent the budget reaches the tree
     // builder: at most a kilobyte of `<p>x`, not the 90,000 elements of all

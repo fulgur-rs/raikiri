@@ -300,6 +300,8 @@ pub(super) struct LinePaint<'a, 'r> {
     /// The glyphs of the inline elements with `background-clip: text`, by
     /// element and line, which cut those layers of their boxes.
     pub(super) text_clip_masks: super::line_text::TextClipMasks,
+    /// Whether the text shadows are painted.
+    pub(super) text_shadows: bool,
 }
 
 impl<'a> LinePaint<'a, '_> {

@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 206;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 207;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5497,6 +5497,7 @@ property_key_samples! {
     ColumnSpan => PropertyValue::ColumnSpan(crate::property::ColumnSpanValue::All),
     ColumnHeight => PropertyValue::ColumnHeight(ColumnWidthValue::Length(Length::Em(2.0))),
     ColumnWrap => PropertyValue::ColumnWrap(crate::property::ColumnWrapValue::Wrap),
+    BackgroundBlendMode => PropertyValue::BackgroundBlendMode(Arc::from([MixBlendMode::Multiply])),
     AspectRatio => PropertyValue::AspectRatio(crate::property::AspectRatioValue::AUTO),
     BorderImageSource => PropertyValue::BorderImageSource(BackgroundImage::Url("frame.png".into())),
     BorderImageSlice => PropertyValue::BorderImageSlice(crate::property::BorderImageSlice::INITIAL),
@@ -6008,6 +6009,7 @@ property_value_variant_registry! {
     ColumnSpan,
     ColumnHeight,
     ColumnWrap,
+    BackgroundBlendMode,
     AspectRatio,
     BorderImageSource,
     BorderImageSlice,
@@ -6819,6 +6821,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             | PropertyValue::BackgroundAttachment(_)
             | PropertyValue::BackgroundClip(_)
             | PropertyValue::BackgroundOrigin(_)
+            | PropertyValue::BackgroundBlendMode(_)
 
             // `object-fit` (CSS Images Module Level 3 §5.1) carries no
             // length either — keyword-only payload, same shape as

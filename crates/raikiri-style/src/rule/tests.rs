@@ -656,6 +656,7 @@ fn comma_separated_lists_leave_important_alone() {
         ("background-attachment", "fixed, scroll"),
         ("background-clip", "padding-box, content-box"),
         ("background-origin", "content-box, border-box"),
+        ("background-blend-mode", "multiply, screen"),
         ("background-size", "5px, 10px 20px"),
         ("background-position", "10px 20px, 0 0"),
         ("background-position-x", "10px, right 5px"),

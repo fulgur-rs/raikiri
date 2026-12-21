@@ -204,6 +204,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             )
     }
 
+    /// Whether this walk paints text shadows: not when it records the glyph
+    /// masks of `background-clip: text`, which are the text alone. That walk
+    /// only records the masks and its paint is discarded, so no shadow on
+    /// the page is lost.
+    pub(super) fn paints_text_shadows(&self) -> bool {
+        !matches!(self.text_clip_masks, TextClipMasks::Record(_))
+    }
+
     /// Whether this walk records the glyph masks of the boxes with
     /// `background-clip: text`, and so records what `element` paints.
     pub(super) fn records_text_clip_mask(&self, element: &ElementBox<'w>) -> bool {
@@ -299,14 +307,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .unwrap_or(element.cv);
         let viewport = (self.page_box.width, self.page_box.height);
         let (document, outlines) = (self.document, &mut self.clip_outlines);
-        compositing::clip_path_shape(element.cv, &boxes, root, viewport, |url, width, height| {
-            // Fragments and pages of the same box ask for the same
-            // outline: find, serialize and parse the SVG once.
-            outlines
-                .entry((url.to_owned(), width.to_bits(), height.to_bits()))
-                .or_insert_with(|| compositing::svg_clip_outline(document, url, width, height))
-                .clone()
-        })
+        let shape = compositing::clip_path_shape(
+            element.cv,
+            &boxes,
+            root,
+            viewport,
+            |url, width, height| outlines.outline(document, url, width, height),
+        );
+        self.warnings.extend(self.clip_outlines.take_warning());
+        shape
     }
 
     /// Push the frames that close the clips of `element` after its subtree,

@@ -614,10 +614,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
             "Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-blend-mode.html",
-            "background-blend-mode is not implemented, so the layers clipped to the text are not blended (RAIKIRI-1937)",
-        ),
-        (
             "css/css-backgrounds/background-clip/clip-text-on-body-scroll.html",
             "The reference scrolls the window from script; printed as pages nothing scrolls",
         ),

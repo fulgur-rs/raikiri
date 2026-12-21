@@ -40,11 +40,25 @@ jobs:
       # instead of the stable toolchain pinned in rust-toolchain.toml.
       RUSTUP_TOOLCHAIN: nightly
       LSAN_OPTIONS: suppressions=${{ github.workspace }}/fuzz/lsan.supp
+      # cargo-fuzz builds for the target it was itself built for. The
+      # prebuilt binary install-action falls back to is a musl build, and
+      # AddressSanitizer does not work with a statically linked libc, so
+      # every cargo fuzz call names the glibc target.
+      FUZZ_TARGET: x86_64-unknown-linux-gnu
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      # The fuzz targets reach yeslogic-fontconfig-sys, whose build script
+      # needs the fontconfig development files (same step as in ci.yml).
+      - name: Install system dependencies
+        run: |
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          # Bound package acquisition and fail on incomplete index updates.
+          sudo timeout --kill-after=10s 180s apt-get "${apt_options[@]}" --error-on=any update
+          sudo timeout --kill-after=10s 180s apt-get "${apt_options[@]}" install -y libfontconfig1-dev pkg-config
 
       - name: Install nightly Rust
         run: rustup toolchain install nightly --profile minimal
@@ -70,14 +84,14 @@ jobs:
       - name: Build
         working-directory: fuzz
         run: |
-          cargo +nightly fuzz build -O "${{ matrix.target }}"
+          cargo +nightly fuzz build -O --target "$FUZZ_TARGET" "${{ matrix.target }}"
           # libFuzzer refuses a corpus directory that does not exist yet.
           mkdir -p "corpus/${{ matrix.target }}"
 
       - name: Fuzz
         working-directory: fuzz
         run: >-
-          cargo +nightly fuzz run -O "${{ matrix.target }}"
+          cargo +nightly fuzz run -O --target "$FUZZ_TARGET" "${{ matrix.target }}"
           "corpus/${{ matrix.target }}" seeds
           -- -max_total_time="$SECONDS_PER_TARGET"
           -timeout=30 -rss_limit_mb=4096 -max_len=16384
@@ -86,7 +100,7 @@ jobs:
         if: success()
         working-directory: fuzz
         run: >-
-          cargo +nightly fuzz cmin -O "${{ matrix.target }}"
+          cargo +nightly fuzz cmin -O --target "$FUZZ_TARGET" "${{ matrix.target }}"
           "corpus/${{ matrix.target }}"
           -- -timeout=30 -rss_limit_mb=4096
 

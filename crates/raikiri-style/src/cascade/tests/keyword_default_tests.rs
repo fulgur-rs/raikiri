@@ -383,6 +383,11 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["content-box", "border-box", "border-box, padding-box"],
     ),
     (
+        "background-blend-mode",
+        false,
+        &["multiply", "difference", "screen, normal"],
+    ),
+    (
         "background-position-x",
         false,
         &["10px", "30%", "right 5px, center"],
@@ -784,7 +789,8 @@ fn a_background_keyword_takes_the_whole_list_of_the_parent() {
                  background-position-y: 10%, 20%; \
                  background-size: 6px, 7px auto; \
                  background-clip: padding-box, content-box; \
-                 background-origin: content-box, border-box, padding-box, content-box";
+                 background-origin: content-box, border-box, padding-box, content-box; \
+                 background-blend-mode: multiply, normal, screen, difference";
     let parent = format!("background-image: url(a.png), url(b.png), url(c.png); {lists}");
     let images = "background-image: url(d.png), url(e.png), url(f.png), url(g.png), url(h.png)";
     let inherited = child(
@@ -793,7 +799,8 @@ fn a_background_keyword_takes_the_whole_list_of_the_parent() {
         &format!(
             "#target {{ {images}; background-repeat: inherit; background-attachment: inherit; \
              background-position-x: inherit; background-position-y: inherit; \
-             background-size: inherit; background-clip: inherit; background-origin: inherit }}"
+             background-size: inherit; background-clip: inherit; background-origin: inherit; \
+             background-blend-mode: inherit }}"
         ),
     );
     let authored = child("", &[], &format!("#target {{ {images}; {lists} }}"));

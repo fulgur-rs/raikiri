@@ -60,6 +60,10 @@ use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 ///   count parsing stopped at. A body tree deeper than 256 elements but
 ///   within this bound parses, and layout rejects it with
 ///   [`LayoutError::TreeDepthLimitExceeded`](raikiri_traits::LayoutError::TreeDepthLimitExceeded).
+/// - `RenderError::LimitExceeded { kind: LimitKind::AttributePairs, limit, actual }`:
+///   the pairs of attributes that share a tag, summed over the document,
+///   passed 2^30, which bounds the parser's duplicate-attribute checks.
+///   This bound is fixed and does not come from `limits`.
 /// - `RenderError::LimitExceeded { kind: LimitKind::Style*, .. }`: the
 ///   document's stylesheets passed one of [`RenderLimits::rule_tree_limits`].
 /// - `RenderError::LimitExceeded { kind: LimitKind::Cascade*, .. }`: the
@@ -140,6 +144,10 @@ pub fn parse_html<R: Read>(
 ///   of open elements and in its active formatting list. `actual` is the
 ///   count parsing stopped at. This bound is fixed and does not come from
 ///   `limits`.
+/// - `RenderError::LimitExceeded { kind: LimitKind::AttributePairs, limit, actual }`:
+///   the pairs of attributes that share a tag, summed over the document,
+///   passed 2^30, which bounds the parser's duplicate-attribute checks.
+///   This bound is fixed and does not come from `limits`.
 /// - `RenderError::LimitExceeded { kind: LimitKind::Style*, .. }`: the
 ///   document's stylesheets passed one of [`RenderLimits::rule_tree_limits`];
 ///   `actual` is the count parsing stopped at.

@@ -108,8 +108,9 @@ impl FrameRenderer {
     ///
     /// # Errors
     /// Returns `RenderError::Configuration` when `rgba` is not
-    /// [`Self::buffer_len`] bytes long, and any error painting the page
-    /// returns.
+    /// [`Self::buffer_len`] bytes long, `RenderError::LimitExceeded` with
+    /// `LimitKind::FilterWork` when the frame's filters ask for more work
+    /// than one frame runs, and any error painting the page returns.
     pub fn render(
         &mut self,
         scene: &PageScene,
@@ -173,7 +174,9 @@ impl FrameRenderer {
         }
         self.painter.reset();
         // Blurred shadows are drawn from cached images on raster output.
-        paint(&mut raikiri_paint::ShadowImageScene::new(&mut self.painter))?;
+        let mut scene = raikiri_paint::ShadowImageScene::new(&mut self.painter);
+        paint(&mut scene)?;
+        scene.check_filter_work()?;
         let painter = &mut self.painter;
         painter.render_ctx.flush();
         let width = painter.render_ctx.width();

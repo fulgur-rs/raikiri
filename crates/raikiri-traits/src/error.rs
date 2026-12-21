@@ -244,6 +244,10 @@ pub enum LimitKind {
     /// Exceeded the element nesting depth that the `raikiri_html` HTML and
     /// XHTML parsers accept.
     DomDepth,
+    /// Exceeded the pairs of attributes that share a tag, summed over a
+    /// document, in the `raikiri_html` HTML and XHTML parsers, whose
+    /// duplicate-attribute checks compare every such pair.
+    AttributePairs,
     /// Reserved classification for [`crate::RenderLimits::max_target_slots`].
     /// Built-in stages do not enforce that field or emit this kind.
     TargetSlots,
@@ -281,6 +285,9 @@ pub enum LimitKind {
     StyleSelectors,
     /// Exceeded `max_style_declarations`.
     StyleDeclarations,
+    /// Exceeded the work the filters of one raster page or frame may do, in
+    /// device pixels times weighted filter effects.
+    FilterWork,
 }
 
 /// Render completion summary (Finding #4 completion protocol).

@@ -54,6 +54,11 @@ pub(super) struct BudgetedFragmentParser {
 }
 
 impl BudgetedFragmentParser {
+    /// The sink's report for [`crate::attribute_limit::AttributeLimit`].
+    pub(super) fn tokenizer_progress(&self) -> (bool, u64) {
+        self.tokenizer.sink.0.sink.tokenizer_progress()
+    }
+
     pub(super) fn new(sink: RaikiriTreeSink, name: QualName, scripting: bool) -> Self {
         let context = markup5ever::interface::create_element(&sink, name, Vec::new());
         let builder = TreeBuilder::new_for_fragment(sink, context, None, Default::default());

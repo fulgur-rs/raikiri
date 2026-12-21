@@ -195,6 +195,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 .map(|lines| lines.translated(transform_y + paint_offset_y)),
             paint_transform,
             fixed_viewport,
+            self.paints_text_shadows(),
         );
     }
 
@@ -410,6 +411,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 .map(|lines| lines.translated(frame.translation_y)),
             frame.paint_transform,
             frame.fixed_viewport,
+            self.paints_text_shadows(),
         )
     }
 }

@@ -9,7 +9,7 @@ use super::records::{FlowAxis, PageFragment, ProjectedTextRoot};
 use crate::Document;
 use crate::generated_content::generated_origin;
 use crate::layout::dispatch::grid_baseline;
-use crate::layout::{PositionedLine, PositionedRun};
+use crate::layout::{LineGlyph, PositionedLine, PositionedRun};
 use crate::node::FormattingContext;
 use raikiri_layout_style::values::{Float, Position};
 use raikiri_style::property::{
@@ -1625,6 +1625,32 @@ fn glyph_text_ranges(clusters: &[u32], run_start: usize, run_end: usize) -> Vec<
 /// A glyph at `(x, y)` on the page, with its id, advance and text range.
 type PlacedGlyph = (f32, f32, u32, f32, Range<usize>);
 
+// Ordered clusters can be placed as a group without a separate vector
+// of cluster starts, a sorted copy, or a range for every glyph up front.
+fn place_text(glyphs: &[LineGlyph], text: Range<usize>, (dx, dy): (f32, f32)) -> Vec<PlacedGlyph> {
+    let place = |g: &LineGlyph, range| (dx + g.x, dy + g.y, g.id, g.advance, range);
+    if !glyphs.is_sorted_by_key(|g| g.cluster) {
+        let clusters: Vec<_> = glyphs.iter().map(|g| g.cluster).collect();
+        let ranges = glyph_text_ranges(&clusters, text.start, text.end);
+        return glyphs
+            .iter()
+            .zip(ranges)
+            .map(|(g, range)| place(g, range))
+            .collect();
+    }
+    let offset = |cluster: u32| (cluster as usize).clamp(text.start, text.end) - text.start;
+    let mut placed = Vec::with_capacity(glyphs.len());
+    let mut groups = glyphs.chunk_by(|a, b| a.cluster == b.cluster).peekable();
+    while let Some(group) = groups.next() {
+        let start = offset(group[0].cluster);
+        let end = groups
+            .peek()
+            .map_or(text.len(), |next| offset(next[0].cluster));
+        placed.extend(group.iter().map(|g| place(g, start..end)));
+    }
+    placed
+}
+
 /// Where a run is drawn: the fields of [`PositionedGlyphRun`] of the same
 /// names.
 struct PlacedRun {
@@ -1721,6 +1747,7 @@ fn glyph_run<'a>(
     (x, y): (f32, f32),
     line_id: TextLineId,
     single_run_line: bool,
+    last_font: &mut Option<(shodo::font::FontId, FontRef)>,
 ) -> Option<PositionedGlyphRun<'a>> {
     let run = &positioned.run;
     let ellipsis = run.is_ellipsis();
@@ -1730,12 +1757,26 @@ fn glyph_run<'a>(
         run_source(document, positioned.owner)?
     };
     let color = positioned.style.color;
-    let font = run.font_data()?;
-    let index = font.index;
-    let (bytes, blob) = font.data.into_raw_parts();
+    let font = if let Some((id, font)) = last_font
+        && *id == run.font()
+    {
+        font.clone()
+    } else {
+        let font = run.font_data()?;
+        let index = font.index;
+        let (bytes, blob) = font.data.into_raw_parts();
+        let font = FontRef {
+            id: FontId { blob, index },
+            data: FontBlob(bytes),
+            index,
+        };
+        *last_font = Some((run.font(), font.clone()));
+        font
+    };
     let text_range = run.text_range();
     let glyphs = &positioned.glyphs;
-    let (text, ranges) = if ellipsis {
+    let (dx, dy) = (x + positioned.offset.0, y + positioned.offset.1);
+    let (text, placed) = if ellipsis {
         // The periods of a fallback ellipsis are split into one run per font.
         let runs = line
             .line
@@ -1744,19 +1785,23 @@ fn glyph_run<'a>(
                 matches!(fragment, shodo::Fragment::GlyphRun(other) if other.is_ellipsis())
             })
             .count();
-        ellipsis_text(glyphs.len(), runs > 1)
+        let (text, ranges) = ellipsis_text(glyphs.len(), runs > 1);
+        let placed = glyphs
+            .iter()
+            .zip(ranges)
+            .map(|(g, range)| (dx + g.x, dy + g.y, g.id, g.advance, range))
+            .collect();
+        (text, placed)
     } else {
-        let clusters: Vec<u32> = glyphs.iter().map(|glyph| glyph.cluster).collect();
         // An annotation's text is in its own line.
         let text_line = positioned
             .annotation
             .map_or(line.line, |annotation| annotation.line);
         (
             text_line.text().get(text_range.clone()).unwrap_or_default(),
-            glyph_text_ranges(&clusters, text_range.start, text_range.end),
+            place_text(glyphs, text_range.clone(), (dx, dy)),
         )
     };
-    let (dx, dy) = (x + positioned.offset.0, y + positioned.offset.1);
     // A point of the run's baseline, from the line origin. An annotation's
     // baseline lies in its own line, which may be turned across the
     // paragraph's.
@@ -1776,11 +1821,6 @@ fn glyph_run<'a>(
     let turned = positioned
         .annotation
         .is_some_and(|annotation| annotation.turned);
-    let placed = glyphs
-        .iter()
-        .zip(ranges)
-        .map(|(glyph, range)| (dx + glyph.x, dy + glyph.y, glyph.id, glyph.advance, range))
-        .collect();
     let PlacedRun {
         origin,
         vertical,
@@ -1798,11 +1838,7 @@ fn glyph_run<'a>(
     Some(PositionedGlyphRun {
         line: line_id,
         source,
-        font: FontRef {
-            id: FontId { blob, index },
-            data: FontBlob(bytes),
-            index,
-        },
+        font,
         font_size: run.font_size(),
         variations: run.variations().iter().map(font_variation).collect(),
         normalized_coords: run
@@ -1879,6 +1915,7 @@ fn root_runs<'a>(
     let x = page.content_box.x + root.x + shift.0 + dx;
     let y = page.content_box.y + root.y + shift.1 + dy;
     let decoration_context = crate::text_decoration::context_for_root(document, cascade, root.node);
+    let mut last_font = None;
     for index in selection.indices(&positioned) {
         #[cfg(test)]
         super::work_tests::line_candidate();
@@ -1910,6 +1947,7 @@ fn root_runs<'a>(
                     index: line.index,
                 },
                 single_run_line,
+                &mut last_font,
             ) {
                 // Decoration segments are horizontal lines; the lines of
                 // vertical text are not described.

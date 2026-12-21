@@ -398,6 +398,7 @@ fn background_lists_heap(
         attachment,
         origin,
         clip,
+        blend_mode,
     } = &**lists;
     fn kept<T>(list: &Option<Arc<[T]>>) -> u64 {
         list.as_deref()
@@ -411,6 +412,7 @@ fn background_lists_heap(
         + kept(attachment)
         + kept(origin)
         + kept(clip)
+        + kept(blend_mode)
 }
 
 fn image(value: &BackgroundImage, parent: &BackgroundImage) -> u64 {

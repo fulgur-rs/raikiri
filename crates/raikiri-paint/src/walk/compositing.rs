@@ -147,46 +147,52 @@ pub(super) fn css_filter(
     let line_height = used_line_height_length(cv.line_height, cv.font_size);
     // Filter Effects 1 §6.1: amounts past 100% clamp to 1 for these.
     let unit = |amount: f32| amount.min(1.0);
-    let effects = cv
-        .filter
-        .iter()
-        .map(|function| {
-            Some(match function {
-                FilterFunction::Blur(length) => {
-                    let px =
-                        resolve_length_percentage(*length, cv.font_size, line_height, &context);
-                    #[rustfmt::skip]
-                    let ComputedLengthPercentage::Px(px) = px else { return None };
-                    FilterEffect::blur(px.max(0.0))
-                }
-                FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
-                FilterFunction::Contrast(amount) => FilterEffect::contrast(*amount),
-                FilterFunction::Grayscale(amount) => FilterEffect::grayscale(unit(*amount)),
-                FilterFunction::HueRotate(angle) => FilterEffect::hue_rotate(angle.0.to_radians()),
-                FilterFunction::Invert(amount) => FilterEffect::invert(unit(*amount)),
-                FilterFunction::Opacity(amount) => FilterEffect::opacity(unit(*amount)),
-                FilterFunction::Saturate(amount) => FilterEffect::saturate(*amount),
-                FilterFunction::Sepia(amount) => FilterEffect::sepia(unit(*amount)),
-                FilterFunction::DropShadow(shadow) => {
-                    // The third length is the standard deviation of the blur,
-                    // not a blur radius as for `box-shadow`.
-                    let shadow =
-                        resolve_text_shadow_item(*shadow, cv.font_size, line_height, &context);
-                    let color = match shadow.color {
-                        TextShadowColor::Resolved(color) => color,
-                        _ => cv.color,
-                    };
-                    FilterEffect::drop_shadow(
-                        shadow.offset_x.px(),
-                        shadow.offset_y.px(),
-                        shadow.blur_radius.px().max(0.0),
-                        peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
-                    )
-                }
-                _ => return None,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut effects: Vec<FilterEffect> = Vec::new();
+    // The square of the standard deviation of the blurs just before the
+    // current function: Gaussian blurs one after the other are one blur whose
+    // variance is the sum of theirs, which runs once over the image.
+    let mut variance: Option<f64> = None;
+    for function in cv.filter.iter() {
+        if let FilterFunction::Blur(length) = function {
+            let px = resolve_length_percentage(*length, cv.font_size, line_height, &context);
+            #[rustfmt::skip]
+            let ComputedLengthPercentage::Px(px) = px else { return None };
+            *variance.get_or_insert(0.0) += f64::from(px.max(0.0)).powi(2);
+            continue;
+        }
+        if let Some(variance) = variance.take() {
+            effects.push(FilterEffect::blur(variance.sqrt() as f32));
+        }
+        effects.push(match function {
+            FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
+            FilterFunction::Contrast(amount) => FilterEffect::contrast(*amount),
+            FilterFunction::Grayscale(amount) => FilterEffect::grayscale(unit(*amount)),
+            FilterFunction::HueRotate(angle) => FilterEffect::hue_rotate(angle.0.to_radians()),
+            FilterFunction::Invert(amount) => FilterEffect::invert(unit(*amount)),
+            FilterFunction::Opacity(amount) => FilterEffect::opacity(unit(*amount)),
+            FilterFunction::Saturate(amount) => FilterEffect::saturate(*amount),
+            FilterFunction::Sepia(amount) => FilterEffect::sepia(unit(*amount)),
+            FilterFunction::DropShadow(shadow) => {
+                // The third length is the standard deviation of the blur,
+                // not a blur radius as for `box-shadow`.
+                let shadow = resolve_text_shadow_item(*shadow, cv.font_size, line_height, &context);
+                let color = match shadow.color {
+                    TextShadowColor::Resolved(color) => color,
+                    _ => cv.color,
+                };
+                FilterEffect::drop_shadow(
+                    shadow.offset_x.px(),
+                    shadow.offset_y.px(),
+                    shadow.blur_radius.px().max(0.0),
+                    peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
+                )
+            }
+            _ => return None,
+        });
+    }
+    if let Some(variance) = variance {
+        effects.push(FilterEffect::blur(variance.sqrt() as f32));
+    }
     Some(Arc::new(Filter::linear_list(effects.into_iter())))
 }
 
@@ -406,87 +412,20 @@ pub(super) fn clip_path_shape(
     Some((path, fill(rule)))
 }
 
-/// The outline of the SVG `clipPath` element of `document` that the
-/// `clip-path` reference `url` names, for a box of `width` by `height` at the
-/// origin. Only a reference to an element of the same document is followed;
-/// a reference to nothing, or to an element that is no `clipPath`, clips
-/// nothing (CSS Masking 1 §5.1).
-pub(super) fn svg_clip_outline(
-    document: &raikiri_dom::Document,
-    url: &str,
-    width: f64,
-    height: f64,
-) -> Option<ClipShape> {
-    const SVG_NS: &str = "http://www.w3.org/2000/svg";
-    let id = url.strip_prefix('#')?;
-    let is_svg = |node: &raikiri_dom::Node, tag: &str| {
-        node.tag_name() == Some(tag) && node.namespace_uri() == Some(SVG_NS)
-    };
-    let mut stack = vec![document.root_index()];
-    let clip = std::iter::from_fn(|| {
-        let id = stack.pop()?;
-        if let Some(node) = document.get_node(id) {
-            stack.extend(node.children.iter().rev());
-        }
-        Some(id)
-    })
-    .find(|&node_id| {
-        document
-            .get_node(node_id)
-            .is_some_and(|node| node.attribute("id") == Some(id))
-    })?;
-    if !document
-        .get_node(clip)
-        .is_some_and(|node| is_svg(node, "clipPath"))
-    {
-        return None;
-    }
-    let svg = document.ancestors(clip).find(|&ancestor| {
-        document
-            .get_node(ancestor)
-            .is_some_and(|node| is_svg(node, "svg"))
-    })?;
-    let source = document.serialize_svg_subtree(svg).ok().flatten()?;
-    // An empty box has no bounding box for `objectBoundingBox` units to map
-    // onto, and they clip everything away. Units of `userSpaceOnUse` do not
-    // depend on the size of the box: any size outlines them.
-    let (width, height) = if width > 0.0 && height > 0.0 {
-        (width, height)
-    } else if document.get_node(clip)?.attribute("clipPathUnits") == Some("objectBoundingBox") {
-        return Some((BezPath::new(), Fill::NonZero));
-    } else {
-        (1.0, 1.0)
-    };
-    // The parser leaves out a box that a clip path without shapes clips:
-    // all of it is clipped away.
-    let outline = raikiri_svg::clip_path_outline(&source, id, width as f32, height as f32).ok()?;
-    Some(outline.map_or((BezPath::new(), Fill::NonZero), |outline| {
-        (
-            outline.path,
-            if outline.even_odd {
-                Fill::EvenOdd
-            } else {
-                Fill::NonZero
-            },
-        )
-    }))
-}
-
 #[cfg(test)]
 mod tests;
 
 /// The glyphs of `content` as a mask: its text runs in opaque black, under
-/// the clips and opacity groups they were painted in, and nothing else
-/// (blurred text shadows are left out). A
-/// `background-clip: text` layer shows only where the mask covers
+/// the clips and opacity groups they were painted in, and nothing else. The
+/// walk that records the content paints no text shadows (see
+/// `PaintWalk::paints_text_shadows`). A `background-clip: text` layer shows only where the mask covers
 /// (CSS Backgrounds 4 §2.6), whatever color the text is painted in.
 pub(super) fn glyph_mask(content: &Scene) -> Scene {
     let mut commands = Vec::new();
     // The depth inside a layer left out: the mask of a nested text-clipped
     // box, whose glyphs are already in the content that follows it, or a
-    // layer that only blurs, which holds the blurred shadow of text rather
-    // than the text itself (or an element blurred by its filter, whose
-    // glyphs blur away). The glyphs of an element under another filter are
+    // layer that only blurs: an element blurred by its filter, whose glyphs
+    // blur away. The glyphs of an element under another filter are
     // kept, unfiltered.
     let only_blurs = |filter: &anyrender::filters::Filter| matches!(filter.nodes(), [node] if matches!(node.effect, FilterEffect::GaussianBlur(_)));
     let mut nested_mask = 0usize;

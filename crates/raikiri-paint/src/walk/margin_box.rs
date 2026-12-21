@@ -1,15 +1,16 @@
 //! The painting of one laid-out page-margin box: its background color and
 //! images, borders, then its text, shadows and content images.
 
+use super::compositing::blend_mix;
 use super::{
     ImageBrushCache, clip_inset_rect, css_color, origin_inset_rect, paint_background_from_source,
     push_overflow_clip, redacted_image_url, warn_unpainted_background_layers,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
-use peniko::{Color, Fill};
+use peniko::{Color, Fill, Mix};
 use raikiri_dom::MarginBox;
-use raikiri_style::property::VisualBox;
+use raikiri_style::property::{MixBlendMode, VisualBox};
 use raikiri_traits::{
     ImagePixelSource, ImageRasterSize, PageBox, PaintRect, RenderWarning, ResourceKind, WarningKind,
 };
@@ -27,10 +28,30 @@ pub(super) fn paint_margin_box(
     let Some(painter) = MarginBoxPaint::new(margin_box) else {
         return;
     };
+    // A layer that blends does so with the layers and the color under it,
+    // in a group of its own (CSS Compositing and Blending 1 §3.4.3).
+    let blended = pixel_source.is_some()
+        && margin_box
+            .background_layers
+            .iter()
+            .any(|image| image.blend_mode != MixBlendMode::Normal);
+    if blended {
+        scene.push_layer(
+            Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &painter.rect,
+            None,
+            None,
+        );
+    }
     painter.paint_color(scene, warnings);
     // The layout already dropped the layers under the painted ones.
     warn_unpainted_background_layers(margin_box.background_layer_count, warnings);
     painter.paint_images(image_cache, scene, pixel_source, warnings);
+    if blended {
+        scene.pop_layer();
+    }
     painter.paint_borders(scene);
     // Text and its shadows overflow the box unless `overflow` clips them
     // (CSS Overflow 3 §3: the initial `visible` does not clip).
@@ -184,6 +205,17 @@ impl<'a> MarginBoxPaint<'a> {
                 match clip_inset_rect(rect, image.clip, border, padding) {
                     Some(painting) => {
                         if painting.x1 > painting.x0 && painting.y1 > painting.y0 {
+                            let blend = image.blend_mode != MixBlendMode::Normal;
+                            if blend {
+                                scene.push_layer(
+                                    blend_mix(image.blend_mode),
+                                    1.0,
+                                    Affine::IDENTITY,
+                                    &painting,
+                                    None,
+                                    None,
+                                );
+                            }
                             paint_background_from_source(
                                 image_cache,
                                 scene,
@@ -197,6 +229,9 @@ impl<'a> MarginBoxPaint<'a> {
                                 source,
                                 warnings,
                             );
+                            if blend {
+                                scene.pop_layer();
+                            }
                         }
                     }
                     None => {
