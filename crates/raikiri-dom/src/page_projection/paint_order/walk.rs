@@ -1045,15 +1045,32 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     /// layer.
     fn push_children(&mut self, node_id: usize, node: &Node, defers: bool) {
         let (document, cascade) = (self.document, self.cascade);
-        let mut children = if let Some(children) = document.anonymous_table_paint_sequence(node_id)
-        {
+        let sorted = |mut children: Vec<usize>| {
+            if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade)
+            {
+                paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+            }
             children
-        } else {
-            node.children.clone()
         };
-        if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade) {
-            paint_rules::sort_paint_children(&mut children, node.display(), cascade);
-        }
+        let children = if let Some(children) = document.anonymous_table_paint_sequence(node_id) {
+            sorted(children)
+        } else if let Some(entered) = &self.entered
+            && entered.len() < node.children.len()
+        {
+            let mut cache = document.page_projection.child_orders.borrow_mut();
+            let generation = cascade.element_generation();
+            if cache.generation != generation {
+                cache.parents.clear();
+                cache.generation = generation;
+            }
+            cache
+                .parents
+                .entry(node_id)
+                .or_insert_with(|| self.index_children(sorted(node.children.clone())))
+                .select(entered)
+        } else {
+            sorted(node.children.clone())
+        };
         self.stack.extend(
             children
                 .into_iter()
@@ -1063,5 +1080,26 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
                     frame => frame,
                 }),
         );
+    }
+
+    fn index_children(&self, children: Vec<usize>) -> super::ChildOrder {
+        let mut order = super::ChildOrder::default();
+        for (rank, child) in children.into_iter().enumerate() {
+            // These frames can affect other siblings before visit checks
+            // whether the child has anything on this page.
+            if paint_rules::closes_deferred_inline_content(self.document, self.cascade, child)
+                || paint_rules::defers_to_positioned_layer(
+                    self.document,
+                    self.cascade,
+                    child,
+                    &self.paragraphs,
+                )
+            {
+                order.required.push((rank, child));
+            } else {
+                order.positions.insert(child, rank);
+            }
+        }
+        order
     }
 }

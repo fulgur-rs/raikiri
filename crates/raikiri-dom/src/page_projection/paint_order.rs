@@ -275,6 +275,33 @@ struct TextLines {
     letters: HashMap<(usize, usize), Option<usize>>,
 }
 
+// Wide sibling lists share their sorted positions across pages. A child
+// that affects deferred painting must be visited even on pages it misses.
+#[derive(Debug, Default, Clone)]
+pub(super) struct ChildOrders {
+    generation: u64,
+    parents: HashMap<usize, ChildOrder>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ChildOrder {
+    positions: HashMap<usize, usize>,
+    required: Vec<(usize, usize)>,
+}
+
+impl ChildOrder {
+    fn select(&self, entered: &HashSet<usize>) -> Vec<usize> {
+        let mut selected = self.required.clone();
+        selected.extend(
+            entered
+                .iter()
+                .filter_map(|child| self.positions.get(child).map(|&rank| (rank, *child))),
+        );
+        selected.sort_unstable();
+        selected.into_iter().map(|(_, child)| child).collect()
+    }
+}
+
 mod event_clips;
 mod letters;
 mod paragraph;
