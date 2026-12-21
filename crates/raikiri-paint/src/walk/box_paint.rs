@@ -16,13 +16,14 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
+use peniko::Mix;
 use raikiri_style::property::{
     BackgroundImage, BorderCollapseValue, BorderColor, BorderStyle, DisplayValue, PositionValue,
     VisualBox,
 };
 use raikiri_style::resolve::ComputedLengthPercentageOrAuto;
 use raikiri_style::{ComputedBorder, ComputedValues, Sides};
-use raikiri_traits::{PaintInsets, PaintRect};
+use raikiri_traits::{PaintInsets, PaintRect, RenderWarning, ResourceKind, WarningKind};
 
 /// The geometry that the decorations of a box paint in: its own box, which
 /// for a table is its grid without the captions.
@@ -906,6 +907,39 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         } else {
             vec![(TextClipPass::Unsupported, None)]
         };
+        // Painted in runs, the layers blend in one isolated group around
+        // them all (CSS Compositing and Blending 1 §3.4.3). A text-clipped
+        // run paints in a group of its own that the glyph mask cuts, so its
+        // layers blend only with the layers of the run.
+        let isolated =
+            passes.iter().any(|(_, range)| range.is_some()) && super::background_blends(layers);
+        if isolated {
+            let group = Rect::new(
+                own.x.into(),
+                own.y.into(),
+                (own.x + own.width).into(),
+                (own.y + own.background_height).into(),
+            );
+            self.scene
+                .push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &group, None, None);
+            if passes.iter().enumerate().any(|(run, &(pass, range))| {
+                run > 0
+                    && pass == TextClipPass::Text
+                    && range.is_some_and(|(first, last)| {
+                        layers[first..=last].iter().any(super::layer_blends)
+                    })
+            }) {
+                self.warnings.push(RenderWarning::new(
+                    WarningKind::ResourceFallback {
+                        kind: ResourceKind::Image,
+                        url: None,
+                    },
+                    "background-blend-mode on a background-clip: text layer blends only with \
+                     the text-clipped layers next to it; the layers under them were left out"
+                        .into(),
+                ));
+            }
+        }
         for (run, &(pass, range)) in passes.iter().enumerate() {
             let env = BackgroundEnv {
                 text_clip: pass,
@@ -919,6 +953,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             } else {
                 self.paint_background_run(element, own, env, run == 0);
             }
+        }
+        if isolated {
+            self.scene.pop_layer();
         }
     }
 

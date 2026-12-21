@@ -24,9 +24,9 @@ use crate::{
 };
 use raikiri_style::property::{
     BackgroundRepeat, BorderColor, BorderStyle, ContentComponent, CounterStyle, CssColor,
-    FontFamilyName, ImageDensity, OverflowValue, OverflowXY, PropertyKey, PropertyValue,
-    StringFetchMode, TextAlign, TextShadowColor, VerticalAlign, VisualBox, WritingMode,
-    ZIndexValue,
+    FontFamilyName, ImageDensity, MixBlendMode, OverflowValue, OverflowXY, PropertyKey,
+    PropertyValue, StringFetchMode, TextAlign, TextShadowColor, VerticalAlign, VisualBox,
+    WritingMode, ZIndexValue,
 };
 use raikiri_style::resolve::ComputedOverflowClipMargin;
 use raikiri_style::{
@@ -126,6 +126,8 @@ pub struct MarginBoxBackgroundImage {
     pub origin: VisualBox,
     /// `background-clip`.
     pub clip: VisualBox,
+    /// `background-blend-mode`.
+    pub blend_mode: MixBlendMode,
 }
 
 /// The `url()` background layers of a margin box, top first. Only the top
@@ -146,6 +148,7 @@ fn margin_box_background_layers(style: &ComputedValues) -> Vec<MarginBoxBackgrou
                 repeat: layer.repeat,
                 origin: layer.origin,
                 clip: layer.clip,
+                blend_mode: layer.blend_mode,
             })
         })
         .collect()

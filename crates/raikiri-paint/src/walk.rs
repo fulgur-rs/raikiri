@@ -204,23 +204,25 @@ pub(crate) fn paint_canvas_background(
     };
     // The propagated layers blend with the canvas color under them, in a
     // group of their own (CSS Compositing and Blending 1 §3.4.3).
-    let blended = canvas_background_owner(document, cascade)
-        .and_then(|node_id| cascade.computed.get(node_id))
-        .is_some_and(|computed| background_blends(computed.background_layers()));
+    let insets = raikiri_dom::page_content_insets(cascade, page_box);
+    let page_area = page_area_rect(margins, insets, page_box);
+    let area = CanvasArea::new(canvas_rect, page_area, root);
+    let blended = area.transform.is_none_or(crate::transform::is_invertible)
+        && canvas_background_owner(document, cascade)
+            .and_then(|node_id| cascade.computed.get(node_id))
+            .is_some_and(|computed| background_blends(computed.background_layers()));
     if blended {
         scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &canvas_rect, None, None);
     }
     if let Some(color) = canvas_color {
         fill_rect(scene, color, canvas_rect);
     }
-    let insets = raikiri_dom::page_content_insets(cascade, page_box);
-    let page_area = page_area_rect(margins, insets, page_box);
     paint_canvas_background_image(
         image_cache,
         scene,
         document,
         cascade,
-        &CanvasArea::new(canvas_rect, page_area, root),
+        &area,
         pixel_source,
         warnings,
     );
@@ -922,6 +924,10 @@ fn paint_page_background_image(
     };
     let origins = page_background_origins(cascade);
     let attachments = page_background_attachments(cascade);
+    let blend_modes = match page_property(cascade, PropertyKey::BackgroundBlendMode) {
+        Some(PropertyValue::BackgroundBlendMode(modes)) => Some(&**modes),
+        _ => None,
+    };
     let border = page_border_widths(cascade, area);
     let padding = page_padding_widths(cascade, area);
     // The page context inherits `color` from the root element.
@@ -953,6 +959,21 @@ fn paint_page_background_image(
         layer.repeat = page_layer_item(repeats, index, initial_layer.repeat);
         layer.origin = page_layer_item(origins, index, initial_layer.origin);
         layer.attachment = page_layer_item(attachments, index, initial_layer.attachment);
+        layer.blend_mode = page_layer_item(blend_modes, index, initial_layer.blend_mode);
+        // The page background is at the bottom of the page, so a blending
+        // layer has only the page color and the layers under it to blend
+        // with (CSS Compositing and Blending 1 §3.4.3).
+        let blend = layer_blends(&layer);
+        if blend {
+            scene.push_layer(
+                compositing::blend_mix(layer.blend_mode),
+                1.0,
+                Affine::IDENTITY,
+                &areas.paper,
+                None,
+                None,
+            );
+        }
         paint_page_background_layer(
             image_cache,
             scene,
@@ -963,6 +984,9 @@ fn paint_page_background_image(
             pixel_source,
             warnings,
         );
+        if blend {
+            scene.pop_layer();
+        }
     }
 }
 
@@ -2864,6 +2888,8 @@ pub(crate) struct BackgroundEnv {
     pub text_clip: TextClipPass,
     /// The first and the last index of the layers this pass paints, when
     /// it paints only some of them. The color paints with the final layer.
+    /// The caller of such a pass isolates the background group that blended
+    /// layers need.
     pub layers: Option<(usize, usize)>,
 }
 
@@ -3007,10 +3033,22 @@ fn paint_element_background_layers(
         paint(scene, bg, layer, &layer.image, true, warnings);
         return;
     }
-    if let Some(group) = group.as_ref() {
+    // A caller that paints the layers in runs isolates the whole background
+    // itself, so the runs blend with one another.
+    let isolated = group.filter(|_| env.layers.is_none());
+    if let Some(group) = isolated.as_ref() {
         scene.push_layer(Mix::Normal, 1.0, Affine::IDENTITY, group, None, None);
     }
     if painted(layers.len() - 1) {
+        // A lone URL layer keeps the color derived from its image, as above;
+        // a gradient paints over the declared color.
+        let bg = match layers {
+            [layer] if layer.image.url().is_some() => {
+                background_color_with_image_source(bg, &layer.image, current_color, pixel_source)
+                    .unwrap_or(CssColor::TRANSPARENT)
+            }
+            _ => bg,
+        };
         paint(
             scene,
             bg,
@@ -3047,7 +3085,7 @@ fn paint_element_background_layers(
             }
         }
     }
-    if group.is_some() {
+    if isolated.is_some() {
         scene.pop_layer();
     }
 }
@@ -3055,14 +3093,14 @@ fn paint_element_background_layers(
 /// Whether a painted background layer of `layers` blends with what is under
 /// it (CSS Compositing and Blending 1 §3.4.3), so the background paints in an
 /// isolated group. A layer without an image paints nothing to blend.
-fn background_blends(layers: &[raikiri_style::ComputedBackgroundLayer]) -> bool {
+pub(super) fn background_blends(layers: &[raikiri_style::ComputedBackgroundLayer]) -> bool {
     layers[..layers.len().min(MAX_PAINTED_BACKGROUND_LAYERS)]
         .iter()
         .any(layer_blends)
 }
 
 /// Whether `layer` paints an image that blends with what is under it.
-fn layer_blends(layer: &raikiri_style::ComputedBackgroundLayer) -> bool {
+pub(super) fn layer_blends(layer: &raikiri_style::ComputedBackgroundLayer) -> bool {
     layer.blend_mode != MixBlendMode::Normal && !matches!(layer.image, BackgroundImage::None)
 }
 

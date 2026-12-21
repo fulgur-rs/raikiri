@@ -123,3 +123,36 @@ fn an_inline_box_background_blends_too() {
     ));
     assert_eq!(pixel(&pixels, 10, 10), LIME);
 }
+
+#[test]
+fn the_page_background_blends_with_the_page_color() {
+    let pixels = raster(&format!(
+        "<style>@page{{background:{RED_LAYER} #ff0;background-blend-mode:difference}}</style>\
+         <p>x</p>"
+    ));
+    assert_eq!(pixel(&pixels, 25, 45), LIME);
+}
+
+#[test]
+fn runs_split_by_a_text_clip_still_blend_with_one_another() {
+    // The top layer is not clipped to the text; under it, a text-clipped
+    // layer and then a yellow layer. Away from the glyphs, the top layer
+    // blends with the yellow one across the text-clipped run.
+    let pixels = raster(&format!(
+        "<div style='width:40px;height:40px;font:10px/10px Ahem;color:transparent;\
+         background:{RED_LAYER},linear-gradient(blue, blue) text,linear-gradient(#ff0, #ff0);\
+         background-blend-mode:difference, normal, normal'>X</div>"
+    ));
+    assert_eq!(pixel(&pixels, 30, 30), LIME);
+}
+
+#[test]
+fn runs_split_by_a_text_clip_stay_out_of_what_is_under_the_box() {
+    let pixels = raster(&format!(
+        "<div style='background:#ff0;padding:5px'><div style='width:30px;height:30px;\
+         font:10px/10px Ahem;color:transparent;\
+         background:{RED_LAYER},linear-gradient(blue, blue) text;\
+         background-blend-mode:difference, normal'>X</div></div>"
+    ));
+    assert_eq!(pixel(&pixels, 25, 25), RED);
+}

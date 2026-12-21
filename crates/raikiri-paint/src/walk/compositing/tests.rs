@@ -969,3 +969,20 @@ fn a_masked_element_is_filtered_before_its_mask() {
         .collect();
     assert!(filters.ends_with(&[false, true, false]), "{filters:?}");
 }
+
+#[test]
+fn a_blending_text_clipped_layer_over_another_run_warns() {
+    let blend = |modes: &str| {
+        painted(&format!(
+            "<div style=\"background:linear-gradient(red,red) text,linear-gradient(yellow,yellow);\
+             background-blend-mode:{modes};color:transparent\">a</div>"
+        ))
+        .1
+        .into_iter()
+        .filter(|warning| warning.details.contains("background-blend-mode"))
+        .count()
+    };
+    assert_eq!(blend("difference, normal"), 1);
+    // The layer under the text-clipped run may blend: nothing is left out.
+    assert_eq!(blend("normal, difference"), 0);
+}
