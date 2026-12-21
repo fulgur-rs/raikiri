@@ -874,28 +874,24 @@ impl WebFontSource {
             DecodeState::Invalid => return None,
             DecodeState::Pending => {}
         }
-        let cached = self.decoded_fonts.as_ref().and_then(|cache| cache.get(bytes));
-        let (data, size) = match cached {
-            Some(data) => {
-                let size = data.as_ref().len();
-                (data, size)
-            }
+        let cache = self.decoded_fonts.as_deref();
+        let cached = cache.and_then(|cache| cache.get(bytes));
+        let fresh = cached.is_none();
+        let data = match cached {
+            Some(data) => data,
             None => {
                 let Some(decoded) = decode_encoded(bytes) else {
                     *slot = DecodeState::Invalid;
                     return None;
                 };
-                let size = decoded.capacity();
-                let data = SharedFontBytes::from(decoded);
-                if let Some(cache) = &self.decoded_fonts {
-                    cache.insert(&self.bytes, &data);
-                }
-                (data, size)
+                // The shared form keeps only the length, not spare capacity.
+                SharedFontBytes::from(decoded)
             }
         };
         // Charge the allocation actually kept, never a length from the header.
         // Over-budget files remain usable for the current registration.
         const MAX_RETAINED: usize = 32 * 1024 * 1024;
+        let size = data.as_ref().len();
         if self
             .retained
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
@@ -904,20 +900,30 @@ impl WebFontSource {
             .is_ok()
         {
             *slot = DecodeState::Ready(data.clone());
+            // Only files the document may keep outlive it in the cache.
+            if let Some(cache) = cache.filter(|_| fresh) {
+                cache.insert(&self.bytes, &data);
+            }
         }
         Some(data)
     }
 }
 
 /// Decoded WOFF and WOFF2 files kept across documents, keyed by the encoded
-/// bytes, so documents that embed the same `@font-face` files decode each
-/// file once. Entries are found by content, never by URL, so a hit needs the
-/// exact same encoded file. The least recently used entries are dropped past
-/// [`DecodedFontCache::MAX_BYTES`] of encoded plus decoded bytes.
+/// bytes, so documents that embed the same `@font-face` files reuse a file
+/// another document already decoded. Entries are found by content, never by
+/// URL, so a hit needs the exact same encoded file. The least recently used
+/// entries are dropped past the byte or file limit. Every cache also charges
+/// its entries to one process-wide budget, so many caches together keep at
+/// most [`DecodedFontCache::MAX_PROCESS_BYTES`].
 #[doc(hidden)]
 pub struct DecodedFontCache {
     hasher: std::collections::hash_map::RandomState,
     entries: Mutex<DecodedFontEntries>,
+    max_bytes: usize,
+    max_entries: usize,
+    process: &'static AtomicUsize,
+    hits: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -939,6 +945,9 @@ impl DecodedFontEntry {
     }
 }
 
+/// Bytes kept by every [`DecodedFontCache`] of the process.
+static PROCESS_DECODED_FONT_BYTES: AtomicUsize = AtomicUsize::new(0);
+
 impl Default for DecodedFontCache {
     fn default() -> Self {
         Self::new()
@@ -946,15 +955,34 @@ impl Default for DecodedFontCache {
 }
 
 impl DecodedFontCache {
-    /// Encoded plus decoded bytes the cache keeps.
+    /// Encoded plus decoded bytes one cache keeps.
     pub const MAX_BYTES: usize = 64 * 1024 * 1024;
-    /// Files the cache keeps, so lookups stay short.
+    /// Files one cache keeps, so lookups stay short.
     pub const MAX_ENTRIES: usize = 64;
+    /// Encoded plus decoded bytes all caches of the process keep together.
+    pub const MAX_PROCESS_BYTES: usize = 256 * 1024 * 1024;
 
     pub fn new() -> Self {
+        Self::with_limits(Self::MAX_BYTES, Self::MAX_ENTRIES)
+    }
+
+    /// A cache with smaller limits, charged to the same process budget.
+    pub fn with_limits(max_bytes: usize, max_entries: usize) -> Self {
+        Self::with_process_budget(max_bytes, max_entries, &PROCESS_DECODED_FONT_BYTES)
+    }
+
+    fn with_process_budget(
+        max_bytes: usize,
+        max_entries: usize,
+        process: &'static AtomicUsize,
+    ) -> Self {
         Self {
             hasher: Default::default(),
             entries: Mutex::default(),
+            max_bytes: max_bytes.min(Self::MAX_BYTES),
+            max_entries,
+            process,
+            hits: AtomicUsize::new(0),
         }
     }
 
@@ -980,12 +1008,20 @@ impl DecodedFontCache {
         let entry = entries.list.remove(at);
         let decoded = entry.decoded.clone();
         entries.list.push(entry);
+        self.hits.fetch_add(1, Ordering::Relaxed);
         Some(decoded)
     }
 
+    /// Drops the entry at `at`, returning its bytes to the budgets.
+    fn evict(&self, entries: &mut DecodedFontEntries, at: usize) {
+        let size = entries.list.remove(at).bytes();
+        entries.bytes -= size;
+        self.process.fetch_sub(size, Ordering::Relaxed);
+    }
+
     /// Keeps `decoded` as the decoded form of `encoded`, dropping the least
-    /// recently used entries to make room. A file larger than the whole cache
-    /// is not kept.
+    /// recently used entries to make room. A file larger than the cache, or
+    /// than what is left of the process budget, is not kept.
     pub fn insert(&self, encoded: &SharedFontBytes, decoded: &SharedFontBytes) {
         let entry = DecodedFontEntry {
             hash: self.hash(encoded.as_ref()),
@@ -993,24 +1029,34 @@ impl DecodedFontCache {
             decoded: decoded.clone(),
         };
         let size = entry.bytes();
-        if size > Self::MAX_BYTES {
+        if size > self.max_bytes {
             return;
         }
-        let mut entries = self.lock();
-        let entries = &mut *entries;
-        if let Some(at) = entries.list.iter().position(|kept| {
+        let mut guard = self.lock();
+        let entries = &mut *guard;
+        let same = |kept: &DecodedFontEntry| {
             kept.hash == entry.hash && kept.encoded.as_ref() == entry.encoded.as_ref()
-        }) {
-            entries.bytes -= entries.list.remove(at).bytes();
+        };
+        if let Some(at) = entries.list.iter().position(same) {
+            self.evict(entries, at);
         }
-        while !entries.list.is_empty()
-            && (entries.bytes + size > Self::MAX_BYTES
-                || entries.list.len() >= Self::MAX_ENTRIES)
-        {
-            entries.bytes -= entries.list.remove(0).bytes();
+        while !entries.list.is_empty() && entries.bytes + size > self.max_bytes {
+            self.evict(entries, 0);
         }
-        entries.bytes += size;
-        entries.list.push(entry);
+        while !entries.list.is_empty() && entries.list.len() >= self.max_entries {
+            self.evict(entries, 0);
+        }
+        let charged = self
+            .process
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(size)
+                    .filter(|n| *n <= Self::MAX_PROCESS_BYTES)
+            })
+            .is_ok();
+        if charged {
+            entries.bytes += size;
+            entries.list.push(entry);
+        }
     }
 
     /// Files kept.
@@ -1021,6 +1067,18 @@ impl DecodedFontCache {
     /// Whether no file is kept.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Lookups that found a kept file.
+    pub fn hits(&self) -> usize {
+        self.hits.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for DecodedFontCache {
+    fn drop(&mut self) {
+        let entries = self.lock();
+        self.process.fetch_sub(entries.bytes, Ordering::Relaxed);
     }
 }
 

@@ -1686,7 +1686,10 @@ fn decoded_font_cache_finds_files_by_content() {
 fn decoded_font_cache_drops_the_least_recently_used_file() {
     let cache = DecodedFontCache::new();
     for index in 0..DecodedFontCache::MAX_ENTRIES {
-        cache.insert(&shared(format!("file-{index}").as_bytes()), &shared(b"sfnt"));
+        cache.insert(
+            &shared(format!("file-{index}").as_bytes()),
+            &shared(b"sfnt"),
+        );
     }
     // Reading the first file makes the second the least recently used.
     assert!(cache.get(b"file-0").is_some());
@@ -1699,18 +1702,37 @@ fn decoded_font_cache_drops_the_least_recently_used_file() {
 
 #[test]
 fn decoded_font_cache_keeps_within_its_byte_limit() {
-    let cache = DecodedFontCache::new();
-    let half = vec![0u8; DecodedFontCache::MAX_BYTES / 2];
-    cache.insert(&shared(b"big-a"), &SharedFontBytes::from(half.clone()));
-    cache.insert(&shared(b"big-b"), &SharedFontBytes::from(half.clone()));
-    assert_eq!(cache.len(), 1, "two halves plus their keys exceed the limit");
+    let cache = DecodedFontCache::with_limits(64, 8);
+    cache.insert(&shared(b"big-a"), &shared(&[0; 27]));
+    cache.insert(&shared(b"big-b"), &shared(&[0; 27]));
+    assert_eq!(cache.len(), 2);
+    cache.insert(&shared(b"big-c"), &shared(&[0; 27]));
+    assert_eq!(cache.len(), 2, "three entries exceed 64 bytes");
     assert!(cache.get(b"big-a").is_none());
-    assert!(cache.get(b"big-b").is_some());
+    assert!(cache.get(b"big-c").is_some());
     // A file larger than the whole cache is not kept and drops nothing.
-    let whole = vec![0u8; DecodedFontCache::MAX_BYTES];
-    cache.insert(&shared(b"huge"), &SharedFontBytes::from(whole));
+    cache.insert(&shared(b"huge"), &shared(&[0; 61]));
     assert!(cache.get(b"huge").is_none());
-    assert!(cache.get(b"big-b").is_some());
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn decoded_font_caches_share_one_process_budget() {
+    static PROCESS: AtomicUsize = AtomicUsize::new(0);
+    let first = DecodedFontCache::with_process_budget(usize::MAX, 8, &PROCESS);
+    let second = DecodedFontCache::with_process_budget(usize::MAX, 8, &PROCESS);
+    let near_cap = DecodedFontCache::MAX_PROCESS_BYTES - 10;
+    PROCESS.store(near_cap, Ordering::Relaxed);
+    first.insert(&shared(b"a"), &shared(b"1234"));
+    assert_eq!(first.len(), 1);
+    assert_eq!(PROCESS.load(Ordering::Relaxed), near_cap + 5);
+    // The other cache cannot go past what is left of the process budget.
+    second.insert(&shared(b"b"), &shared(b"123456789"));
+    assert!(second.is_empty());
+    drop(first);
+    assert_eq!(PROCESS.load(Ordering::Relaxed), near_cap);
+    second.insert(&shared(b"b"), &shared(b"123456789"));
+    assert_eq!(second.len(), 1);
 }
 
 #[test]
@@ -1730,6 +1752,24 @@ fn web_font_source_reads_the_decoded_form_from_the_cache() {
         WebFontSource::new(encoded, Default::default()).with_decoded_fonts(Arc::clone(&cache));
     assert_eq!(second.decode().expect("kept").as_ref(), b"kept");
     assert_eq!(second.decode().expect("kept").as_ref(), b"kept");
+    assert_eq!(
+        cache.hits(),
+        1,
+        "the second read uses the source's own copy"
+    );
+}
+
+#[test]
+fn web_font_source_does_not_keep_files_past_the_document_budget() {
+    let cache = Arc::new(DecodedFontCache::new());
+    let spent = Arc::new(AtomicUsize::new(32 * 1024 * 1024));
+    let source =
+        WebFontSource::new(build_woff1(b"ABCDEFGH"), spent).with_decoded_fonts(Arc::clone(&cache));
+    assert!(
+        source.decode().is_some(),
+        "still usable for this registration"
+    );
+    assert!(cache.is_empty());
 }
 
 #[test]
@@ -1737,7 +1777,8 @@ fn web_font_source_does_not_keep_files_that_fail_to_decode() {
     let cache = Arc::new(DecodedFontCache::new());
     let mut bytes = build_woff1(b"ABCDEFGH");
     bytes.truncate(20);
-    let source = WebFontSource::new(bytes, Default::default()).with_decoded_fonts(Arc::clone(&cache));
+    let source =
+        WebFontSource::new(bytes, Default::default()).with_decoded_fonts(Arc::clone(&cache));
     assert!(source.decode().is_none());
     assert!(cache.is_empty());
     // Plain sfnt files need no decoding and are not kept either.

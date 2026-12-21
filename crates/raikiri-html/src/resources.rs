@@ -249,8 +249,8 @@ impl ResourceLimits {
 /// not afford fetches the image itself under its own budget.
 ///
 /// Renders with the same set also share the decoded forms of `@font-face`
-/// WOFF and WOFF2 files, found by their encoded bytes, so documents that
-/// embed the same font files decode each file once. Each document still
+/// WOFF and WOFF2 files, found by their encoded bytes, so a document reuses
+/// a font file an earlier render already decoded. Each document still
 /// fetches its sources.
 ///
 /// Reconfiguring the provider, policy, replaced-resource source, or resource

@@ -2820,7 +2820,12 @@ fn renders_sharing_resources_decode_each_web_font_once() {
     };
     render();
     assert_eq!(resources.decoded_fonts().len(), 1);
+    assert_eq!(resources.decoded_fonts().hits(), 0);
     render();
+    assert!(
+        resources.decoded_fonts().hits() >= 1,
+        "the second document skips the decode"
+    );
     // Each document fetches the file again but finds it decoded.
     assert!(provider.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     assert_eq!(resources.decoded_fonts().len(), 1);
