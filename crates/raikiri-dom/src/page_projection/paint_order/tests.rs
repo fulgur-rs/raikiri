@@ -340,3 +340,54 @@ fn nodes_that_are_not_rendered_list_nothing_when_every_node_is_walked() {
 }
 
 mod paragraph_cache_tests;
+
+#[test]
+fn wide_sibling_lists_keep_deferred_boundaries_and_page_order() {
+    use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
+    let fixture = sheet_fixture("", "line-height:10px", |doc, root| {
+        for i in 0..100 {
+            let style = match i {
+                23 => "display:flex",
+                54 => "display:block;position:relative;z-index:1",
+                _ => "display:block",
+            };
+            let child = doc.append_element(Some(root), "div", Some(style));
+            doc.append_text(child, "X");
+        }
+    });
+    let (mut doc, cascade, root) = (fixture.doc, fixture.cascade, fixture.root);
+    doc.set_font_collection(ahem_fonts());
+    let mut page = PageBox::new();
+    page.width = 100.0;
+    page.height = 100.0;
+    let slices = layout_pages(&mut doc, &cascade, page).unwrap();
+    assert!(slices.len() >= 10);
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    for slice in slices.iter().rev() {
+        let index = slice.page_index;
+        let runs = doc.page_text_runs(&cascade, index);
+        let mut lines = TextLines::default();
+        for run in &runs {
+            lines
+                .paragraphs
+                .entry(run.line.root)
+                .or_default()
+                .push(run.line);
+        }
+        for supplied in [None, Some(&lines)] {
+            let full = doc.page_paint_order_impl(&cascade, index, supplied, false);
+            let sparse = doc.page_paint_order_impl(&cascade, index, supplied, true);
+            assert_eq!(format!("{sparse:?}"), format!("{full:?}"), "page {index}");
+        }
+    }
+    let cache = doc.page_projection.child_orders.borrow();
+    let order = &cache.parents[&root];
+    let children = &doc.get_node(root).unwrap().children;
+    assert_eq!(order.positions.len(), 98);
+    assert_eq!(order.select(&HashSet::new()), [children[23], children[54]]);
+    let entered = HashSet::from([children[80], children[23], children[3]]);
+    assert_eq!(
+        order.select(&entered),
+        [children[3], children[80], children[23], children[54]]
+    );
+}
