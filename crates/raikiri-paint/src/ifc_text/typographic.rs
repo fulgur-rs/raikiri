@@ -472,6 +472,18 @@ pub(super) struct TypographicPaint {
     /// The innermost group of a translucent inline element around each
     /// element that the shape does not know, the element included.
     later_element_groups: HashMap<usize, Option<usize>>,
+    /// The clip around the line being painted, and the scenes it has been
+    /// opened in so far.
+    line_clip: Option<(Rect, Vec<Target>)>,
+}
+
+/// A scene of [`TypographicPaint`] that a line paints into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Normal,
+    FirstLineBox,
+    Group(usize),
+    GroupBoxes(usize),
 }
 
 impl TypographicPaint {
@@ -492,6 +504,7 @@ impl TypographicPaint {
             groups: shape.groups.iter().map(Group::of).collect(),
             shape: Rc::clone(shape),
             later_element_groups: HashMap::new(),
+            line_clip: None,
         }
     }
 
@@ -507,9 +520,9 @@ impl TypographicPaint {
     /// of the paragraph's own paint.
     pub(super) fn first_line_box_target(&mut self) -> &mut Scene {
         if self.first_line_group {
-            &mut self.first_line_box
+            self.scene(Target::FirstLineBox)
         } else {
-            &mut self.normal
+            self.scene(Target::Normal)
         }
     }
 
@@ -560,7 +573,9 @@ impl TypographicPaint {
         piece: &InlineBoxPiece,
     ) -> &mut Scene {
         match group {
-            Some(index) if self.groups[index].owner == piece.node => &mut self.groups[index].boxes,
+            Some(index) if self.groups[index].owner == piece.node => {
+                self.scene(Target::GroupBoxes(index))
+            }
             _ => self.target(group),
         }
     }
@@ -626,9 +641,65 @@ impl TypographicPaint {
     }
 
     pub(super) fn target(&mut self, group: Option<usize>) -> &mut Scene {
-        match group {
-            Some(index) => &mut self.groups[index].scene,
-            None => &mut self.normal,
+        self.scene(group.map_or(Target::Normal, Target::Group))
+    }
+
+    /// Clip what the next line paints to `clip`, until
+    /// [`Self::end_line_clip`].
+    pub(super) fn begin_line_clip(&mut self, clip: Rect) {
+        self.line_clip = Some((clip, Vec::new()));
+    }
+
+    /// Close the clip of [`Self::begin_line_clip`] in every scene the line
+    /// painted into.
+    pub(super) fn end_line_clip(&mut self) {
+        if let Some((_, opened)) = self.line_clip.take() {
+            for target in opened {
+                self.raw_scene(target).pop_layer();
+            }
+        }
+    }
+
+    /// The scene `target`, with the clip of the current line opened in it.
+    fn scene(&mut self, target: Target) -> &mut Scene {
+        if let Some((clip, opened)) = self.line_clip.as_mut()
+            && !opened.contains(&target)
+        {
+            opened.push(target);
+            let clip = *clip;
+            // A turned group's scene is composited under its transform and
+            // those of the groups around it; undo them so that the clip
+            // stays on the paragraph's line.
+            let transform = match target {
+                // A group turned by a singular transform paints nothing.
+                Target::Group(index) | Target::GroupBoxes(index) => {
+                    self.group_transform(index).inverse()
+                }
+                Target::Normal | Target::FirstLineBox => Affine::IDENTITY,
+            };
+            self.raw_scene(target).push_clip_layer(transform, &clip);
+        }
+        self.raw_scene(target)
+    }
+
+    /// The transform that the paint of group `index` is composited under:
+    /// its own and those of the groups around it.
+    fn group_transform(&self, index: usize) -> Affine {
+        let mut transform = Affine::IDENTITY;
+        let mut group = Some(index);
+        while let Some(index) = group {
+            transform = self.groups[index].transform.unwrap_or(Affine::IDENTITY) * transform;
+            group = self.groups[index].parent;
+        }
+        transform
+    }
+
+    fn raw_scene(&mut self, target: Target) -> &mut Scene {
+        match target {
+            Target::Normal => &mut self.normal,
+            Target::FirstLineBox => &mut self.first_line_box,
+            Target::Group(index) => &mut self.groups[index].scene,
+            Target::GroupBoxes(index) => &mut self.groups[index].boxes,
         }
     }
 

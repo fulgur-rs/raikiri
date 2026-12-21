@@ -31,6 +31,11 @@ pub enum ClipKind {
     /// One cell area of a source table row or group. The clip encloses only
     /// the box event, preserving separated-border gaps for the table below.
     TableCell,
+    /// The area of the page: a line that reaches past an edge of the page's
+    /// slice of the flow, and so is listed on more than one page, shows on
+    /// each only inside its page area. Only the edges the line crosses cut,
+    /// and the clip does not cut along x.
+    PageArea,
 }
 
 /// One step of painting a page's body content, in paint order.

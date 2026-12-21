@@ -2101,6 +2101,10 @@ pub(crate) enum PageLines {
         /// How far paint moves the lines from the flow space: the page's
         /// offset and the translations around the paragraph.
         paint_shift: f32,
+        /// How far paint moves the page's slice of the flow: the page's
+        /// offset alone. The translations around a paragraph move its lines
+        /// but not the page area that cuts them.
+        page_shift: f32,
     },
 }
 
@@ -2123,10 +2127,12 @@ impl PageLines {
                 start,
                 end,
                 paint_shift,
+                page_shift,
             } => Self::AlongY {
                 start,
                 end,
                 paint_shift: paint_shift + shift,
+                page_shift,
             },
             along_x => along_x,
         }
@@ -2142,6 +2148,7 @@ impl PageLines {
                 start,
                 end,
                 paint_shift,
+                ..
             } => {
                 let (top, bottom) = (
                     rect.y0 - f64::from(paint_shift),
@@ -2158,6 +2165,41 @@ impl PageLines {
                             && center < f64::from(end) - CENTER_TOLERANCE)
             }
         }
+    }
+
+    /// The clip that cuts the line covering `rect`, before the transforms
+    /// around its paragraph, at the edges of the page's slice of the flow
+    /// that it crosses, or `None` when it stays inside. A line taller than a
+    /// page, or one a negative margin pulls back over a page break, paints
+    /// on each page it reaches only inside that page's area, not in the page
+    /// margins. Where layout put the line decides whether it crosses an
+    /// edge; the page area that cuts it stays where the page is, whatever
+    /// translations paint adds to the line. The top of the first page's
+    /// slice cuts nothing.
+    pub(crate) fn line_cut(self, rect: Rect) -> Option<Rect> {
+        const UNBOUNDED: f64 = 1.0e7;
+        let Self::AlongY {
+            start,
+            end,
+            paint_shift,
+            page_shift,
+        } = self
+        else {
+            return None;
+        };
+        let (start, end) = (f64::from(start), f64::from(end));
+        let moved = f64::from(paint_shift);
+        let top = rect.y0 - moved < start - FLOW_BAND_TOLERANCE;
+        let bottom = rect.y1 - moved > end + FLOW_BAND_TOLERANCE;
+        let page = f64::from(page_shift);
+        (top || bottom).then(|| {
+            Rect::new(
+                -UNBOUNDED,
+                if top { start + page } else { -UNBOUNDED },
+                UNBOUNDED,
+                if bottom { end + page } else { UNBOUNDED },
+            )
+        })
     }
 }
 

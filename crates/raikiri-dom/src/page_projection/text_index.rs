@@ -5,12 +5,13 @@ use super::flow_pages::FlowPages;
 use super::records::{FlowAxis, PageFragment, ProjectedTextRoot};
 use super::text_runs::{MarkerText, text_source};
 use crate::Document;
+use crate::TextLineId;
 use crate::layout::ProjectionWork;
 use crate::layout::ifc::positioned_runs::geometry::{
     PositionedLineGeometry, PreparedPositionedLines,
 };
 use raikiri_style::CascadeResult;
-use raikiri_traits::LayoutError;
+use raikiri_traits::{LayoutError, NodeId, PaintClip, PaintRect};
 use std::collections::BTreeMap;
 
 pub(super) type GeometryCache = HashMap<usize, Arc<PositionedLineGeometry>>;
@@ -44,6 +45,9 @@ pub(super) struct PageTextIndex {
     lines: Vec<HashMap<usize, PageLines>>,
     positions: HashMap<u32, Vec<usize>>,
     clip_placements: HashMap<usize, super::clip_index::PlacementRanges>,
+    /// By page position, the clip to the page area of each line that
+    /// reaches past an edge of the page's slice of the flow.
+    page_area_cuts: Vec<HashMap<TextLineId, PaintClip>>,
 }
 
 impl PageTextIndex {
@@ -83,6 +87,7 @@ impl PageTextIndex {
             }
         }
         let mut selected = vec![HashMap::new(); pages.len()];
+        let mut page_area_cuts = vec![HashMap::new(); pages.len()];
         let flow = FlowPages::new(pages);
         let axis = pages
             .first()
@@ -147,6 +152,14 @@ impl PageTextIndex {
                         work.charge(1)?;
                         if page.owns_line(root, top, bottom) {
                             push_line(&mut selected[position], placement, index);
+                            let (low, high) = page.flow_axis.line_extent(root, top, bottom);
+                            record_cut(
+                                &mut page_area_cuts[position],
+                                page,
+                                root,
+                                index,
+                                (low, high),
+                            );
                         }
                     }
                     continue;
@@ -174,6 +187,13 @@ impl PageTextIndex {
                         }
                         associations += 1;
                         push_line(&mut selected[position], placement, index);
+                        record_cut(
+                            &mut page_area_cuts[position],
+                            page,
+                            root,
+                            index,
+                            (low, high),
+                        );
                     }
                 }
             }
@@ -216,6 +236,7 @@ impl PageTextIndex {
                 lines: selected,
                 positions,
                 clip_placements,
+                page_area_cuts,
             },
             by_page,
         ))
@@ -250,8 +271,86 @@ impl PageTextIndex {
             .sum()
     }
 
+    /// The clip to the page area of `line` on the page at `position`, if
+    /// the line reaches past an edge of that page's slice of the flow.
+    pub(super) fn page_area_cut(&self, position: usize, line: TextLineId) -> Option<PaintClip> {
+        self.page_area_cuts.get(position)?.get(&line).copied()
+    }
+
     pub(super) fn positions(&self, page: u32) -> &[usize] {
         self.positions.get(&page).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The clip that cuts a line painted from `low` to `high` along the flow
+/// to the area of `page`, at the edges of the page's slice of the flow that
+/// it crosses, or `None` when it stays inside.
+///
+/// A line taller than a page area, or one that a negative margin pulls back
+/// over a page break, is listed on each page it reaches, and each page shows
+/// only its part inside the page area, not in the page margins. The top of
+/// the first slice cuts nothing, nor does a page whose flow runs along x or a
+/// line that a column already clips. The clip is in layout coordinates, as
+/// the line's runs are: it moves with the relative offset the painter adds.
+fn page_area_cut(
+    page: &PageFragment,
+    root: &ProjectedTextRoot,
+    low: f32,
+    high: f32,
+) -> Option<PaintClip> {
+    const TOLERANCE: f32 = 0.01;
+    if page.flow_axis != FlowAxis::Y || root.lines_along_x || root.fragment_clip.is_some() {
+        return None;
+    }
+    let (start, end) = page.flow_range?;
+    // Whether the line crosses an edge is decided where layout placed it,
+    // before the relative offset the painter adds: that offset does not
+    // move the line to another page, so it must not cut it either.
+    let (placed_low, placed_high) = (low - root.painted_shift, high - root.painted_shift);
+    let cuts_top = start > 0.0 && placed_low < start - TOLERANCE;
+    let cuts_bottom = placed_high > end + TOLERANCE;
+    if !cuts_top && !cuts_bottom {
+        return None;
+    }
+    // Where flow coordinate `flow` lies on the page, before the line's
+    // relative offset.
+    let on_page =
+        |flow: f32| page.content_box.y + flow - page.content_origin_y - root.painted_shift;
+    // An edge that does not cut lies well past the line and the page, yet
+    // near enough that `f32` keeps the cutting edge's fraction of a pixel.
+    let open = (high - low) + 4.0 * (page.page_box.height + (end - start));
+    let top = if cuts_top {
+        on_page(start)
+    } else {
+        on_page(low) - open
+    };
+    let bottom = if cuts_bottom {
+        on_page(end)
+    } else {
+        on_page(high) + open
+    };
+    let mut clip = PaintClip::new(PaintRect::new(0.0, top, 0.0, bottom - top));
+    clip.clip_x = false;
+    Some(clip)
+}
+
+/// Record in `cuts` the clip to the area of `page` of line `index` of
+/// `root`, painted from `low` to `high` along the flow, if it needs one.
+fn record_cut(
+    cuts: &mut HashMap<TextLineId, PaintClip>,
+    page: &PageFragment,
+    root: &ProjectedTextRoot,
+    index: usize,
+    (low, high): (f32, f32),
+) {
+    if let Some(cut) = page_area_cut(page, root, low, high) {
+        cuts.insert(
+            TextLineId {
+                root: NodeId::new(root.node as u64),
+                index,
+            },
+            cut,
+        );
     }
 }
 
