@@ -259,6 +259,11 @@ css/css-backgrounds/background-clip/clip-text-dynamic-2.html
 css/css-backgrounds/background-clip/clip-text-dynamic-text-change.html
 css/css-backgrounds/background-clip/clip-text-inline.html
 css/css-backgrounds/background-clip/clip-text-multiline-background-image.html
+# audit-vacuous-passes reports clip-text-multiline-linebreak VACUOUS-UNSTYLED: with the WPT
+# fonts every glyph fills its em box and line-height is 1, so the glyphs cover the inline's
+# background area and dropping background-clip still matches. It is kept as a guard: before
+# inline text clipping, the clipped layer was skipped and the test painted nothing.
+# clip-text-inline, clip-text-multiline-background-image and clip-text-scaled are KEEP.
 css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html
 css/css-backgrounds/background-clip/clip-text-scaled.html
 css/css-backgrounds/background-clip/clip-text-transform.html
