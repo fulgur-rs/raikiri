@@ -2847,6 +2847,28 @@ pub(crate) fn has_text_clip(cv: &ComputedValues) -> bool {
         .any(|layer| layer.clip == raikiri_style::property::VisualBox::Text)
 }
 
+/// The passes that paint the background `layers` of a box whose
+/// text-clipped layers are cut to its glyph mask: runs of consecutive layers
+/// clipped alike, from the bottom one up, each with the first and the last
+/// index of its layers.
+pub(crate) fn text_clip_runs(
+    layers: &[raikiri_style::ComputedBackgroundLayer],
+) -> Vec<(TextClipPass, Option<(usize, usize)>)> {
+    let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
+    for index in (0..layers.len()).rev() {
+        let pass = if layers[index].clip == raikiri_style::property::VisualBox::Text {
+            TextClipPass::Text
+        } else {
+            TextClipPass::Deferred
+        };
+        match runs.last_mut() {
+            Some((last, Some((first, _)))) if *last == pass => *first = index,
+            _ => runs.push((pass, Some((index, index)))),
+        }
+    }
+    runs
+}
+
 /// How a background pass treats the layers whose `background-clip` is
 /// `text`. Such a layer paints only where the box's glyphs are, so the
 /// painter paints it apart, in a group that the glyph mask of the box cuts.

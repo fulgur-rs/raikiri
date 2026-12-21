@@ -16,6 +16,7 @@ use kurbo::Affine;
 use peniko::Fill;
 use raikiri_dom::{DecorationLine, PositionedLine, PositionedRun};
 use shodo::geometry::PhysicalConverter;
+use std::collections::HashMap;
 
 /// Where a line paints.
 struct LineFrame<'l> {
@@ -73,6 +74,61 @@ impl<'a> LinePaint<'a, '_> {
                 paint_decorations(paint, segment, DecorationPhase::AfterGlyphs);
             }
         }
+    }
+
+    /// The glyph masks of the inline elements of the paragraph with
+    /// `background-clip: text`, by element: the glyphs of every run of
+    /// `lines` that the element or an inline element inside it holds, where
+    /// the lines paint them. Such a layer paints with the element's box,
+    /// before the text of its lines, so the masks are gathered first.
+    pub(super) fn text_clip_masks(
+        &self,
+        lines: impl Iterator<Item = PositionedLine<'a>>,
+    ) -> HashMap<usize, anyrender::Scene> {
+        let Paragraph {
+            document,
+            cascade,
+            root_id,
+        } = self.paragraph;
+        let mut masks: HashMap<usize, anyrender::Scene> = HashMap::new();
+        for line in lines {
+            let (column_x, column_y) = line.offset;
+            let line_transform = Affine::translate((
+                f64::from(self.base.x + column_x),
+                f64::from(self.base.y + column_y + self.base.shift_y),
+            ));
+            for run in &line.runs {
+                let clipped = text_clipped_ancestors(document, cascade, root_id, run.owner);
+                let Some(font) = run.run.font_data().filter(|_| !clipped.is_empty()) else {
+                    continue;
+                };
+                let font_size = run.run.font_size();
+                let coords = normalized_coords(&run.run);
+                let glyph_transform = physical_glyph_transform(
+                    &line.converter,
+                    run.glyph_transform(),
+                    run.run.skew(),
+                );
+                let transform = line_transform
+                    * Affine::translate((f64::from(run.offset.0), f64::from(run.offset.1)));
+                for node in clipped {
+                    masks.entry(node).or_default().draw_glyphs(
+                        &font,
+                        font_size,
+                        true,
+                        &coords,
+                        synthetic_embolden(run.run.embolden(), font_size),
+                        Fill::NonZero,
+                        peniko::Color::BLACK,
+                        1.0,
+                        transform,
+                        glyph_transform,
+                        run.glyphs.iter().map(anyrender_glyph),
+                    );
+                }
+            }
+        }
+        masks
     }
 
     /// The runs of a line with what each is drawn with, in line order.
@@ -304,6 +360,29 @@ fn paint_decorations(
     for draw in segment {
         draw_resolved_decoration_phase(paint.target(draw.group), &draw.decorations, phase);
     }
+}
+
+/// The inline elements from `node` up to the paragraph root `root_id`, the
+/// root left out, whose background layers are clipped to the text.
+fn text_clipped_ancestors(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    root_id: usize,
+    node: usize,
+) -> Vec<usize> {
+    let mut clipped = Vec::new();
+    let mut current = Some(node);
+    while let Some(id) = current.filter(|id| *id != root_id) {
+        if cascade
+            .computed
+            .get(id)
+            .is_some_and(crate::walk::has_text_clip)
+        {
+            clipped.push(id);
+        }
+        current = document.parent_of(id);
+    }
+    clipped
 }
 
 /// The runs of one box with their font data. Positioned lines list only the

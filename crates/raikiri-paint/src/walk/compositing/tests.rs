@@ -499,14 +499,46 @@ fn only_the_text_clipped_layers_wait_for_the_glyphs() {
             if fill.brush == anyrender::Paint::Solid(peniko::Color::from_rgba8(255, 255, 0, 255)))
     });
     assert_eq!(yellow, Some(1), "{shape}");
-    // An inline box paints its text with the lines of its paragraph, apart
-    // from its background, so its text-clipped layers are skipped with a
-    // warning.
-    let (scene, warnings) =
-        painted("<p><span style=\"background:red;background-clip:text\">a</span></p>");
+}
+
+#[test]
+fn an_inline_text_clipped_background_is_cut_to_the_glyphs_of_its_lines() {
+    // The inline box paints its background before the text of its line,
+    // cut to the glyphs of its own text and of the inline elements in it,
+    // gathered from the paragraph's lines first.
+    let (scene, warnings) = painted(
+        "<p>x<span style=\"background:red;background-clip:text;color:transparent\">a\
+         <b>b</b></span>y</p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 7], "[FDGG]]", "{shape}");
+    let RenderCommand::GlyphRun(glyphs) = &scene.commands[masked + 3] else {
+        unreachable!()
+    };
+    assert_eq!(glyphs.brush, anyrender::Paint::Solid(peniko::Color::BLACK));
+    // Text outside the element is not in its mask: the four runs of the
+    // line paint after the background, and only two are in the mask.
+    assert!(shape.ends_with("[FDGG]]GGGG"), "{shape}");
+}
+
+#[test]
+fn an_inline_box_paints_its_other_layers_apart_from_the_text_clipped_ones() {
+    let (scene, warnings) = painted(
+        "<p><span style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue),none;\
+         background-color:yellow;background-clip:text,border-area text,padding-box\">a</span></p>",
+    );
+    // The `border-area text` layer is not painted, and warned about once.
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let inline = self::shape(&scene);
-    assert!(!inline.contains('D'), "{inline}");
+    let shape = shape(&scene);
+    let yellow = scene.commands.iter().position(|command| {
+        matches!(command, RenderCommand::Fill(fill)
+            if fill.brush == anyrender::Paint::Solid(peniko::Color::from_rgba8(255, 255, 0, 255)))
+    });
+    let masked = shape.find('D').expect(&shape);
+    assert!(yellow.is_some_and(|at| at < masked), "{shape}");
+    assert!(shape.ends_with("DG]]G"), "{shape}");
 }
 
 #[test]

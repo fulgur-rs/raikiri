@@ -8167,6 +8167,7 @@ fn inline_border_image_tile_ends(
         &mut Vec::new(),
         Affine::IDENTITY,
         None,
+        None,
     );
     scene
         .commands

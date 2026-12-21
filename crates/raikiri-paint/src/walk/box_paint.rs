@@ -890,19 +890,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             TextClipMasks::Apply(_)
         ) && super::has_text_clip(cv)
         {
-            let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
-            for index in (0..layers.len()).rev() {
-                let pass = if layers[index].clip == VisualBox::Text {
-                    TextClipPass::Text
-                } else {
-                    TextClipPass::Deferred
-                };
-                match runs.last_mut() {
-                    Some((last, Some((first, _)))) if *last == pass => *first = index,
-                    _ => runs.push((pass, Some((index, index)))),
-                }
-            }
-            runs
+            super::text_clip_runs(layers)
         } else {
             vec![(TextClipPass::Unsupported, None)]
         };

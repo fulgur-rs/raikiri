@@ -297,6 +297,9 @@ pub(super) struct LinePaint<'a, 'r> {
     pub(super) fixed_viewport: Option<Rect>,
     pub(super) pixel_source: Option<&'r dyn raikiri_traits::ImagePixelSource>,
     pub(super) warnings: &'r mut Vec<raikiri_traits::RenderWarning>,
+    /// The glyphs of the inline elements with `background-clip: text`, by
+    /// element, which cut those layers of their boxes.
+    pub(super) text_clip_masks: std::collections::HashMap<usize, anyrender::Scene>,
 }
 
 impl<'a> LinePaint<'a, '_> {
@@ -413,6 +416,7 @@ impl<'a> LinePaint<'a, '_> {
                 self.warnings,
                 piece_transform,
                 piece_fixed_viewport(self.paragraph, cv, piece, self.fixed_viewport),
+                None,
             );
         }
     }
@@ -503,6 +507,7 @@ impl<'a> LinePaint<'a, '_> {
             self.warnings,
             self.paint_transform,
             piece_fixed_viewport(self.paragraph, cv, &piece, self.fixed_viewport),
+            None,
         );
     }
 
@@ -583,6 +588,7 @@ impl<'a> LinePaint<'a, '_> {
                 self.warnings,
                 piece_transform,
                 piece_fixed_viewport(self.paragraph, cv, piece, self.fixed_viewport),
+                self.text_clip_masks.get(&piece.node),
             );
         }
     }

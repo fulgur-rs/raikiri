@@ -9,6 +9,7 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
+use peniko::{BlendMode, Compose, Mix};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
     BackgroundImage, BorderImageOutsetSide, BorderImageWidthSide, BorderStyle, Sides,
@@ -28,6 +29,9 @@ use raikiri_traits::{ImagePixelSource, RenderWarning};
 /// another line there) has no border, padding or corner radius: the box is
 /// sliced (CSS Fragmentation 3 `box-decoration-break: slice`). The padding is
 /// what the piece leaves around its content box once the border is taken off.
+///
+/// `text_clip_mask` holds the glyphs of the element's text, which cut its
+/// `background-clip: text` layers; without it those layers are skipped.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_inline_box(
     image_cache: &ImageBrushCache,
@@ -43,6 +47,7 @@ pub(crate) fn paint_inline_box(
     warnings: &mut Vec<RenderWarning>,
     transform: Affine,
     fixed_viewport: Option<Rect>,
+    text_clip_mask: Option<&anyrender::Scene>,
 ) {
     let inline_box = InlineBox::new(
         cv,
@@ -57,6 +62,7 @@ pub(crate) fn paint_inline_box(
         pixel_source,
         transform,
         fixed_viewport,
+        text_clip_mask,
     };
     inline_box.paint_shadows(scene);
     inline_box.paint_background(scene, &env, warnings);
@@ -75,6 +81,8 @@ struct InlineBoxEnv<'a> {
     transform: Affine,
     /// The page area `fixed` background layers are positioned in.
     fixed_viewport: Option<Rect>,
+    /// The glyphs that cut the element's `background-clip: text` layers.
+    text_clip_mask: Option<&'a anyrender::Scene>,
 }
 
 /// One piece of an inline element: the edges it carries and where it lies on
@@ -287,22 +295,85 @@ impl InlineBox<'_> {
         }
     }
 
-    /// Paint the background layers of the piece.
+    /// Paint the background layers of the piece. With a glyph mask, the
+    /// layers clipped to the text paint in their own runs, cut to the mask
+    /// (CSS Backgrounds 4 §2.6); a warning the first run gave is not given
+    /// again.
     fn paint_background(
         &self,
         scene: &mut impl PaintScene,
         env: &InlineBoxEnv<'_>,
         warnings: &mut Vec<RenderWarning>,
     ) {
+        let Some(mask) = env.text_clip_mask.filter(|_| super::has_text_clip(self.cv)) else {
+            self.paint_background_run(scene, env, BackgroundEnv::default(), warnings);
+            return;
+        };
+        let rect = self.piece_rect();
+        for (run, (pass, layers)) in super::text_clip_runs(self.cv.background_layers())
+            .into_iter()
+            .enumerate()
+        {
+            let pass_env = BackgroundEnv {
+                text_clip: pass,
+                layers,
+                ..BackgroundEnv::default()
+            };
+            let mut later_warnings = Vec::new();
+            let run_warnings = if run == 0 {
+                &mut *warnings
+            } else {
+                &mut later_warnings
+            };
+            if pass != super::TextClipPass::Text {
+                self.paint_background_run(scene, env, pass_env, run_warnings);
+                continue;
+            }
+            scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &rect,
+                None,
+                None,
+            );
+            self.paint_background_run(scene, env, pass_env, run_warnings);
+            scene.push_layer(
+                BlendMode::new(Mix::Normal, Compose::DestIn),
+                1.0,
+                Affine::IDENTITY,
+                &rect,
+                None,
+                None,
+            );
+            scene.append_scene(mask.clone(), Affine::IDENTITY);
+            scene.pop_layer();
+            scene.pop_layer();
+        }
+    }
+
+    /// The border box of the piece on the page.
+    fn piece_rect(&self) -> Rect {
+        Rect::new(
+            f64::from(self.abs_x),
+            f64::from(self.abs_y),
+            f64::from(self.abs_x + self.outer.width),
+            f64::from(self.abs_y + self.outer.height),
+        )
+    }
+
+    /// Paint the background layers of the piece that `pass` picks.
+    fn paint_background_run(
+        &self,
+        scene: &mut impl PaintScene,
+        env: &InlineBoxEnv<'_>,
+        pass: BackgroundEnv,
+        warnings: &mut Vec<RenderWarning>,
+    ) {
         let cv = self.cv;
         let outer = self.outer;
         let progression = self.progression;
-        let piece_rect = Rect::new(
-            f64::from(self.abs_x),
-            f64::from(self.abs_y),
-            f64::from(self.abs_x + outer.width),
-            f64::from(self.abs_y + outer.height),
-        );
+        let piece_rect = self.piece_rect();
         // A typographic pseudo split across source owners has one background
         // positioning area. Slice that image before applying each owner's offset;
         // fragment sizes across the axis remain local when their inherited fonts
@@ -355,7 +426,7 @@ impl InlineBox<'_> {
             BackgroundEnv {
                 device_grid: env.image_cache.device_grid(env.transform),
                 fixed_viewport: env.fixed_viewport,
-                ..BackgroundEnv::default()
+                ..pass
             },
             env.pixel_source,
             warnings,

@@ -257,6 +257,10 @@ css/css-backgrounds/background-clip/clip-text-composited-descendant-with-bg-colo
 css/css-backgrounds/background-clip/clip-text-constrain-geometry.html
 css/css-backgrounds/background-clip/clip-text-dynamic-2.html
 css/css-backgrounds/background-clip/clip-text-dynamic-text-change.html
+css/css-backgrounds/background-clip/clip-text-inline.html
+css/css-backgrounds/background-clip/clip-text-multiline-background-image.html
+css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html
+css/css-backgrounds/background-clip/clip-text-scaled.html
 css/css-backgrounds/background-clip/clip-text-transform.html
 css/css-backgrounds/background-clip_padding-box.html
 css/css-backgrounds/background-color-body-propagation-001.html

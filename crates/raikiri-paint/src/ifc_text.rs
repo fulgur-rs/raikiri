@@ -503,7 +503,17 @@ pub(crate) fn hold_ifc_lines<'a>(
         fixed_viewport,
         pixel_source,
         warnings,
+        text_clip_masks: std::collections::HashMap::new(),
     };
+    let clips_inline_text = lines.pieces.pieces.iter().flatten().any(|piece| {
+        cascade
+            .computed
+            .get(piece.node)
+            .is_some_and(crate::walk::has_text_clip)
+    });
+    if clips_inline_text {
+        lines.text_clip_masks = lines.text_clip_masks(positioned.lines());
+    }
     lines.paint_block_pieces(&mut groups, &blocks);
     for positioned_line in positioned.lines() {
         let paint = groups.for_line(positioned_line.index);
