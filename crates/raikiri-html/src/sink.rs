@@ -77,6 +77,12 @@ pub struct RaikiriTreeSink {
     /// Intended to receive [`raikiri_traits::RenderLimits::max_parse_warnings`];
     /// see that field's documentation for the rationale.
     max_parse_warnings: Option<usize>,
+    /// Whether an HTML element whose start tag switches the tokenizer to
+    /// text (see [`crate::attribute_limit::switches_tokenizer_to_text`]) was
+    /// created and not popped yet: the tokenizer then reads its text.
+    text_element_open: Cell<bool>,
+    /// Comments created so far.
+    comments_created: Cell<u64>,
     /// Maximum number of DOM arena nodes, including the virtual document root.
     max_dom_nodes: Option<u64>,
     /// Number of DOM nodes already allocated, including the virtual root.
@@ -181,6 +187,8 @@ impl RaikiriTreeSink {
             parse_errors: Cell::new(0),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
             max_parse_warnings,
+            text_element_open: Cell::new(false),
+            comments_created: Cell::new(0),
             max_dom_nodes,
             allocated_dom_nodes: Cell::new(initial_node_count),
             dom_node_limit_exceeded: Rc::new(Cell::new(
@@ -287,6 +295,13 @@ impl RaikiriTreeSink {
         self.open_depth_limit_exceeded
             .get()
             .map(|actual| (u64::from(limit), actual))
+    }
+
+    /// Whether the tokenizer reads the text of an element whose start tag
+    /// switched it to text, and how many comments were created, for
+    /// [`crate::attribute_limit::AttributeLimit`].
+    pub(crate) fn tokenizer_progress(&self) -> (bool, u64) {
+        (self.text_element_open.get(), self.comments_created.get())
     }
 
     pub(crate) fn dom_node_limit_signal(&self) -> Rc<Cell<Option<u64>>> {
@@ -609,6 +624,9 @@ impl TreeSink for RaikiriTreeSink {
                 self.open_depth_limit_exceeded.set(Some(u64::from(depth)));
             }
         }
+        if crate::attribute_limit::switches_tokenizer_to_text(&name) {
+            self.text_element_open.set(true);
+        }
         let idx = self.make_element(name, attrs);
         if self.dom_node_limit_exceeded.get().is_some() {
             return idx;
@@ -632,6 +650,7 @@ impl TreeSink for RaikiriTreeSink {
     }
 
     fn create_comment(&self, text: StrTendril) -> usize {
+        self.comments_created.set(self.comments_created.get() + 1);
         // Persist as a NodeData::Comment variant
         // (previously a "#comment" pseudo-tag Element stripped in sink.finish).
         // Allocate detached (parent=None); html5ever later attaches it with
@@ -713,6 +732,14 @@ impl TreeSink for RaikiriTreeSink {
     }
 
     fn pop(&self, node: &usize) {
+        let text_element = self
+            .qual_names
+            .borrow()
+            .get(node)
+            .is_some_and(crate::attribute_limit::switches_tokenizer_to_text);
+        if text_element {
+            self.text_element_open.set(false);
+        }
         if let Some(capture) = self.row_capture.borrow().as_ref() {
             self.record_closed_table_row(*node, capture);
         }

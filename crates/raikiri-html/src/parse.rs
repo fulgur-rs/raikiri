@@ -20,6 +20,7 @@ use raikiri_traits::{
 };
 use url::Url;
 
+use crate::attribute_limit::{AttributeLimit, Dialect, attribute_limit_error};
 use crate::fetch::{
     get_request, network_error_summary, policy_violation_warning_kind, redacted_url, resolve_url,
 };
@@ -39,8 +40,11 @@ use crate::types::{ParseOptions, StylesheetSource, UncascadedDocument};
 /// about 512 levels, `<template>` contents included: once html5ever's tree
 /// builder holds more than 512 distinct elements on its stack of open
 /// elements and in its active formatting list, the parse stops with
-/// [`LimitKind::DomDepth`]. This is the current scope;
-/// encoding_rs support may be added later.
+/// [`LimitKind::DomDepth`]. Tags whose attributes
+/// make more than 2^30 pairs that share a tag, summed over the document,
+/// stop it with [`LimitKind::AttributePairs`]: the parser compares every
+/// such pair. This is the
+/// current scope; encoding_rs support may be added later.
 ///
 /// # Example
 ///
@@ -68,7 +72,10 @@ pub fn parse<R: Read>(
 ///
 /// Input reads use the default `max_input_bytes` cap, and elements nested
 /// past about 512 levels stop the parse with [`LimitKind::DomDepth`], as
-/// they stop [`parse`]. A caller-supplied sink
+/// they stop [`parse`], and so do tags with more than 2^30 attribute
+/// pairs, with [`LimitKind::AttributePairs`]. Script and other text may count
+/// as tags for that limit here, which [`parse`] rules out with its own
+/// sink. A caller-supplied sink
 /// owns its DOM allocation policy. The public `RaikiriTreeSink::new` is a raw
 /// sink without a node budget, so callers must supply another allocation
 /// boundary or use [`parse`] for the built-in sink with both default caps.
@@ -96,14 +103,18 @@ where
     R: Read,
     S: TreeSink<Handle = usize, Output = UncascadedDocument>,
 {
-    let parser = OpenElementLimit::new(parse_document(sink, ParseOpts::default()));
+    let parser = OpenElementLimit::with_attribute_limit(AttributeLimit::new(
+        parse_document(sink, ParseOpts::default()),
+        Dialect::Html,
+    ));
     let depth_signal = parser.signal();
+    let attribute_signal = parser.attribute_signal();
     parse_with_budgets_and_parser(
         input,
         parser,
         options,
         RenderLimits::default().max_input_bytes,
-        || open_element_error(&depth_signal),
+        || open_element_error(&depth_signal).or_else(|| attribute_limit_error(&attribute_signal)),
     )
 }
 
@@ -116,9 +127,11 @@ pub(crate) fn parse_with_budgets<R: Read>(
     let node_limit_signal = sink.dom_node_limit_signal();
     let parser = html_document_parser(sink);
     let depth_signal = parser.signal();
+    let attribute_signal = parser.attribute_signal();
     parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
         dom_node_budget_error(limits.max_dom_nodes, &node_limit_signal)
             .or_else(|| open_element_error(&depth_signal))
+            .or_else(|| attribute_limit_error(&attribute_signal))
     })
 }
 
@@ -196,8 +209,9 @@ pub fn parse_fragment<R: Read>(
 /// Arena allocation stops at the cap; tree building stops after the current
 /// token, and input processing stops by the next tag or bounded read chunk.
 /// This is a node-count bound, not a byte-memory bound. Elements nested past
-/// about 512 levels stop the parse with [`LimitKind::DomDepth`], as they
-/// stop [`parse`].
+/// about 512 levels stop the parse with [`LimitKind::DomDepth`], and tags
+/// with more than 2^30 attribute pairs with [`LimitKind::AttributePairs`],
+/// as they stop [`parse`].
 pub fn parse_fragment_with_limits<R: Read>(
     input: R,
     options: &ParseOptions<'_>,
@@ -223,12 +237,13 @@ pub fn parse_fragment_with_limits<R: Read>(
     };
     let sink = RaikiriTreeSink::with_limits(limits.max_parse_warnings, arena_limit);
     let node_limit_signal = sink.dom_node_limit_signal();
-    let parser = OpenElementLimit::new(fragment::BudgetedFragmentParser::new(
-        sink,
-        context_name,
-        context_element_allows_scripting,
+    let parser = OpenElementLimit::with_attribute_limit(AttributeLimit::fragment(
+        fragment::BudgetedFragmentParser::new(sink, context_name, context_element_allows_scripting),
+        context_local_name,
+        fragment::BudgetedFragmentParser::tokenizer_progress,
     ));
     let depth_signal = parser.signal();
+    let attribute_signal = parser.attribute_signal();
     let mut doc =
         parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
             node_limit_signal
@@ -239,6 +254,7 @@ pub fn parse_fragment_with_limits<R: Read>(
                     actual,
                 })
                 .or_else(|| open_element_error(&depth_signal))
+                .or_else(|| attribute_limit_error(&attribute_signal))
         })?;
     flatten_fragment_root(&mut doc.dom);
     Ok(doc)

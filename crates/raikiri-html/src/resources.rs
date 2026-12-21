@@ -1797,7 +1797,9 @@ pub fn parse_html_with_resources<R: Read>(
 /// read as [`crate::parse_xhtml`] reads it, so malformed markup is repaired
 /// and recorded as a parse warning, the DOCTYPE's internal subset is ignored,
 /// and elements nested deeper than 256 levels return
-/// [`LimitKind::DomDepth`](raikiri_traits::LimitKind::DomDepth). The input
+/// [`LimitKind::DomDepth`](raikiri_traits::LimitKind::DomDepth), and tags
+/// with more than 2^30 attribute pairs return
+/// [`LimitKind::AttributePairs`](raikiri_traits::LimitKind::AttributePairs). The input
 /// byte, DOM node and parse warning budgets, the extra stylesheets, the fonts
 /// and the border width device scale are those of `resources`, as they are
 /// for [`parse_html_with_resources`].
