@@ -5,6 +5,7 @@ use std::io::Read;
 use raikiri_traits::{LimitKind, ParseError, RenderLimits};
 use xml5ever::driver::{XmlParseOpts, XmlParser, parse_document};
 
+use crate::attribute_limit::{AttributeLimit, Dialect, attribute_limit_error};
 use crate::parse::{dom_node_budget_error, parse_with_budgets_and_parser};
 use crate::{ParseOptions, RaikiriTreeSink, UncascadedDocument};
 
@@ -20,7 +21,7 @@ const MAX_ELEMENT_DEPTH: u32 = 256;
 
 /// The parser behind [`parse_xhtml`]: xml5ever behind the filter that drops
 /// the DOCTYPE's internal subset.
-pub(crate) type XhtmlParser = SkipInternalSubset<XmlParser<RaikiriTreeSink>>;
+pub(crate) type XhtmlParser = SkipInternalSubset<AttributeLimit<XmlParser<RaikiriTreeSink>>>;
 
 /// The tree sink for an XHTML parse under `limits`, which also stops at
 /// elements nested deeper than [`MAX_ELEMENT_DEPTH`].
@@ -30,7 +31,10 @@ pub(crate) fn xhtml_sink(limits: &RenderLimits) -> RaikiriTreeSink {
 }
 
 pub(crate) fn xhtml_parser(sink: RaikiriTreeSink) -> XhtmlParser {
-    SkipInternalSubset::new(parse_document(sink, XmlParseOpts::default()))
+    SkipInternalSubset::new(AttributeLimit::new(
+        parse_document(sink, XmlParseOpts::default()),
+        Dialect::Xml,
+    ))
 }
 
 /// Parse UTF-8 XHTML with xml5ever, preserving self-closing elements,
@@ -41,7 +45,8 @@ pub(crate) fn xhtml_parser(sink: RaikiriTreeSink) -> XhtmlParser {
 /// is never held in one buffer. The default input-byte, DOM-node, and
 /// parse-warning budgets apply as they do for [`crate::parse()`], and
 /// elements nested deeper than 256 levels return
-/// [`LimitKind::DomDepth`]. A parse stops reading at the first chunk after
+/// [`LimitKind::DomDepth`]. Tags with more than 2^30 pairs of attributes
+/// that share a tag return [`LimitKind::AttributePairs`]. A parse stops reading at the first chunk after
 /// a budget is exceeded.
 ///
 /// xml5ever recovers from errors instead of rejecting the document, so
@@ -78,16 +83,19 @@ pub(crate) fn parse_with_limits(
     let node_limit_signal = sink.dom_node_limit_signal();
     let depth_limit_signal = sink.open_depth_limit_signal();
     let parser = xhtml_parser(sink);
+    let attribute_signal = parser.parser().signal();
     parse_with_budgets_and_parser(input, parser, options, limits.max_input_bytes, || {
-        dom_node_budget_error(limits.max_dom_nodes, &node_limit_signal).or_else(|| {
-            depth_limit_signal
-                .get()
-                .map(|actual| ParseError::LimitExceeded {
-                    kind: LimitKind::DomDepth,
-                    limit: u64::from(MAX_ELEMENT_DEPTH),
-                    actual,
-                })
-        })
+        dom_node_budget_error(limits.max_dom_nodes, &node_limit_signal)
+            .or_else(|| {
+                depth_limit_signal
+                    .get()
+                    .map(|actual| ParseError::LimitExceeded {
+                        kind: LimitKind::DomDepth,
+                        limit: u64::from(MAX_ELEMENT_DEPTH),
+                        actual,
+                    })
+            })
+            .or_else(|| attribute_limit_error(&attribute_signal))
     })
 }
 

@@ -34,6 +34,8 @@ use html5ever::tree_builder::{TreeBuilder, TreeSink};
 use markup5ever::interface::Tracer;
 use raikiri_traits::{LimitKind, ParseError};
 
+use crate::attribute_limit::{AttributeLimit, Dialect};
+
 /// Most distinct elements the HTML tree builder may hold, counting its stack
 /// of open elements, its active formatting elements, and its head and form
 /// element pointers.
@@ -114,8 +116,8 @@ pub(crate) struct OpenElementLimit<P> {
     parser: P,
     /// The first count over the limit, shared with the caller.
     exceeded: Rc<Cell<Option<u64>>>,
-    /// The sink's DOM-node budget signal, set once the budget is spent.
-    node_budget: Option<Rc<Cell<Option<u64>>>>,
+    /// Signals of other budgets, each set once its budget is spent.
+    budgets: Vec<Rc<Cell<Option<u64>>>>,
 }
 
 impl<P> OpenElementLimit<P> {
@@ -123,24 +125,20 @@ impl<P> OpenElementLimit<P> {
         Self {
             parser,
             exceeded: Rc::new(Cell::new(None)),
-            node_budget: None,
+            budgets: Vec::new(),
         }
     }
 
-    /// Also stop passing input on once `signal`, a sink's DOM-node budget
-    /// signal, reports the budget spent.
-    pub(crate) fn stopping_at_node_budget(mut self, signal: Rc<Cell<Option<u64>>>) -> Self {
-        self.node_budget = Some(signal);
+    /// Also stop passing input on once `signal`, such as a sink's DOM-node
+    /// budget signal, reports its budget spent.
+    pub(crate) fn stopping_at(mut self, signal: Rc<Cell<Option<u64>>>) -> Self {
+        self.budgets.push(signal);
         self
     }
 
     /// Whether a limit stopped the input.
     fn stopped(&self) -> bool {
-        self.exceeded.get().is_some()
-            || self
-                .node_budget
-                .as_ref()
-                .is_some_and(|signal| signal.get().is_some())
+        self.exceeded.get().is_some() || self.budgets.iter().any(|signal| signal.get().is_some())
     }
 
     /// The parser behind the limit.
@@ -163,15 +161,50 @@ impl<P> OpenElementLimit<P> {
 
 /// The HTML document parser for `sink`, stopping at the open-element limit
 /// and at the sink's DOM-node budget.
-pub(crate) fn html_document_parser(
-    sink: crate::RaikiriTreeSink,
-) -> OpenElementLimit<Parser<crate::RaikiriTreeSink>> {
+pub(crate) fn html_document_parser(sink: crate::RaikiriTreeSink) -> HtmlDocumentParser {
     let node_budget = sink.dom_node_limit_signal();
-    OpenElementLimit::new(html5ever::driver::parse_document(
-        sink,
-        html5ever::driver::ParseOpts::default(),
-    ))
-    .stopping_at_node_budget(node_budget)
+    OpenElementLimit::with_attribute_limit(
+        AttributeLimit::new(
+            html5ever::driver::parse_document(sink, html5ever::driver::ParseOpts::default()),
+            Dialect::Html,
+        )
+        .following(|parser| parser.tokenizer.sink.sink.tokenizer_progress()),
+    )
+    .stopping_at(node_budget)
+}
+
+/// The HTML document parser with its open-element, attribute, and node
+/// limits.
+pub(crate) type HtmlDocumentParser =
+    OpenElementLimit<AttributeLimit<Parser<crate::RaikiriTreeSink>>>;
+
+impl<P> OpenElementLimit<AttributeLimit<P>> {
+    /// The open-element limit in front of `parser`, which also stops once
+    /// the attribute limit does.
+    pub(crate) fn with_attribute_limit(parser: AttributeLimit<P>) -> Self {
+        let signal = parser.signal();
+        Self::new(parser).stopping_at(signal)
+    }
+
+    /// The first attribute pair count over
+    /// [`crate::attribute_limit::MAX_ATTRIBUTE_PAIRS`],
+    /// shared with the caller.
+    pub(crate) fn attribute_signal(&self) -> Rc<Cell<Option<u64>>> {
+        self.parser.signal()
+    }
+
+    /// The kind, limit, and count of the first parser limit exceeded: the
+    /// open-element limit or the attribute limit.
+    pub(crate) fn exceeded_limit(&self) -> Option<(LimitKind, u64, u64)> {
+        let depth = self
+            .limit_error()
+            .map(|(limit, actual)| (LimitKind::DomDepth, limit, actual));
+        depth.or_else(|| {
+            self.parser
+                .limit_error()
+                .map(|(limit, actual)| (LimitKind::AttributePairs, limit, actual))
+        })
+    }
 }
 
 /// The error for a parse whose tree builder held more elements than

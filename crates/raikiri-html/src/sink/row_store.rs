@@ -321,7 +321,9 @@ impl super::RaikiriTreeSink {
 // eligible. A fallback can then feed this prefix through ordinary checkpoints.
 pub(crate) struct TableInput {
     parser: crate::input::Utf8Feed<
-        crate::open_elements::OpenElementLimit<html5ever::Parser<compact::CompactSink>>,
+        crate::open_elements::OpenElementLimit<
+            crate::attribute_limit::AttributeLimit<html5ever::Parser<compact::CompactSink>>,
+        >,
     >,
     capture: std::rc::Rc<std::cell::RefCell<RowCapture>>,
     input: BufWriter<File>,
@@ -337,11 +339,14 @@ impl TableInput {
         let node_budget = sink.dom_node_limit_signal();
         Ok(Self {
             parser: crate::input::Utf8Feed::new(
-                crate::open_elements::OpenElementLimit::new(html5ever::parse_document(
-                    compact::CompactSink(sink),
-                    Default::default(),
-                ))
-                .stopping_at_node_budget(node_budget),
+                crate::open_elements::OpenElementLimit::with_attribute_limit(
+                    crate::attribute_limit::AttributeLimit::new(
+                        html5ever::parse_document(compact::CompactSink(sink), Default::default()),
+                        crate::attribute_limit::Dialect::Html,
+                    )
+                    .following(|parser| parser.tokenizer.sink.sink.0.tokenizer_progress()),
+                )
+                .stopping_at(node_budget),
             ),
             capture,
             input: BufWriter::new(tempfile::tempfile()?),
@@ -365,7 +370,7 @@ impl TableInput {
         self.input.write_all(bytes).map_err(ParseError::Io)?;
         for chunk in bytes.chunks(32 * 1024) {
             self.parser.feed(chunk)?;
-            let builder = &self.parser.parser().parser().tokenizer.sink;
+            let builder = &self.parser.parser().parser().parser().tokenizer.sink;
             if let Some((limit, actual)) = builder.sink.dom_node_limit_error() {
                 return Err(ParseError::LimitExceeded {
                     kind: LimitKind::DomNodes,
@@ -373,9 +378,9 @@ impl TableInput {
                     actual,
                 });
             }
-            if let Some((limit, actual)) = self.parser.parser().limit_error() {
+            if let Some((kind, limit, actual)) = self.parser.parser().exceeded_limit() {
                 return Err(ParseError::LimitExceeded {
-                    kind: LimitKind::DomDepth,
+                    kind,
                     limit,
                     actual,
                 });
@@ -402,7 +407,7 @@ impl TableInput {
         raikiri_traits::ParseError,
     > {
         use raikiri_traits::{LimitKind, ParseError};
-        let sink = &self.parser.parser().parser().tokenizer.sink.sink;
+        let sink = &self.parser.parser().parser().parser().tokenizer.sink.sink;
         let limit = sink.max_dom_nodes;
         let signal = sink.dom_node_limit_signal();
         let document = self.parser.finish()?;

@@ -18,7 +18,6 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
-use html5ever::driver::Parser;
 use raikiri_dom::generated_content::generated_origin;
 use raikiri_style::property::{DisplayValue, PositionValue};
 use raikiri_traits::{
@@ -35,7 +34,7 @@ use super::{
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
-use crate::open_elements::{OpenElementLimit, html_document_parser};
+use crate::open_elements::{HtmlDocumentParser, html_document_parser};
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
 use crate::sink::{collect_body_inline_stylesheet_ids, traced_handles, traced_xml_handles};
@@ -1036,7 +1035,7 @@ enum Failure {
 
 /// The parser a stream feeds, by document syntax.
 enum StreamInput {
-    Html(Utf8Feed<OpenElementLimit<Parser<RaikiriTreeSink>>>),
+    Html(Utf8Feed<HtmlDocumentParser>),
     Xhtml(Utf8Feed<XhtmlParser>),
 }
 
@@ -1051,8 +1050,8 @@ impl StreamInput {
     /// The sink the parser builds the document in.
     fn sink(&self) -> &RaikiriTreeSink {
         match self {
-            Self::Html(feed) => &feed.parser().parser().tokenizer.sink.sink,
-            Self::Xhtml(feed) => &feed.parser().parser().tokenizer.sink.sink,
+            Self::Html(feed) => &feed.parser().parser().parser().tokenizer.sink.sink,
+            Self::Xhtml(feed) => &feed.parser().parser().parser().tokenizer.sink.sink,
         }
     }
 
@@ -1062,17 +1061,24 @@ impl StreamInput {
         #[cfg(test)]
         self.sink().traced_handle_calls.update(|calls| calls + 1);
         match self {
-            Self::Html(feed) => traced_handles(&feed.parser().parser().tokenizer.sink),
-            Self::Xhtml(feed) => traced_xml_handles(&feed.parser().parser().tokenizer.sink),
+            Self::Html(feed) => traced_handles(&feed.parser().parser().parser().tokenizer.sink),
+            Self::Xhtml(feed) => {
+                traced_xml_handles(&feed.parser().parser().parser().tokenizer.sink)
+            }
         }
     }
 
-    /// The open-element limit and the count over it, once an HTML parse
-    /// went past it. An XHTML parse counts its depth in the sink instead.
-    fn open_element_error(&self) -> Option<(u64, u64)> {
+    /// The parser limit the parse went past, with its value and the count
+    /// over it: the HTML open-element limit or the attribute limit. An XHTML
+    /// parse counts its depth in the sink instead.
+    fn parser_limit_error(&self) -> Option<(LimitKind, u64, u64)> {
         match self {
-            Self::Html(feed) => feed.parser().limit_error(),
-            Self::Xhtml(_) => None,
+            Self::Html(feed) => feed.parser().exceeded_limit(),
+            Self::Xhtml(feed) => feed
+                .parser()
+                .parser()
+                .limit_error()
+                .map(|(limit, actual)| (LimitKind::AttributePairs, limit, actual)),
         }
     }
 
@@ -1108,9 +1114,10 @@ fn parse_limit_error(input: &StreamInput) -> Option<RenderError> {
         });
     }
     sink.open_depth_limit_error()
-        .or_else(|| input.open_element_error())
-        .map(|(limit, actual)| RenderError::LimitExceeded {
-            kind: LimitKind::DomDepth,
+        .map(|(limit, actual)| (LimitKind::DomDepth, limit, actual))
+        .or_else(|| input.parser_limit_error())
+        .map(|(kind, limit, actual)| RenderError::LimitExceeded {
+            kind,
             limit,
             actual,
         })
@@ -1121,8 +1128,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// and layout and delivers pages to `sink`.
     ///
     /// Elements nested past about 512 levels, `<template>` contents
-    /// included, stop the layout with [`LimitKind::DomDepth`], as they stop
-    /// [`crate::parse_html_with_resources`].
+    /// included, stop the layout with [`LimitKind::DomDepth`], and tags with
+    /// more than 2^30 attribute pairs with [`LimitKind::AttributePairs`], as
+    /// they stop [`crate::parse_html_with_resources`].
     pub fn new(
         resources: &'r RenderResources<'a>,
         defaults: PageDefaults,
@@ -1148,7 +1156,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// like. The input is read as [`crate::parse_xhtml`] reads it, so malformed
     /// markup is repaired and recorded as a parse warning, the DOCTYPE's
     /// internal subset is ignored, and elements nested deeper than 256 levels
-    /// stop the layout with [`LimitKind::DomDepth`]. Everything else about
+    /// stop the layout with [`LimitKind::DomDepth`], as tags with more than
+    /// 2^30 attribute pairs stop it with [`LimitKind::AttributePairs`].
+    /// Everything else about
     /// [`StreamingLayout`] holds for XHTML as it does for HTML, and the pages
     /// are those of a batch layout of the document parsed by
     /// [`crate::parse_xhtml`].
@@ -1270,9 +1280,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// - `RenderError::Parse(ParseError::Encoding)`: the input is not UTF-8.
     /// - `RenderError::LimitExceeded { kind: LimitKind::InputBytes, .. }`:
     ///   more input than the configured input byte cap.
-    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }` or
-    ///   `{ kind: LimitKind::DomDepth, .. }`: the parse went past the DOM
-    ///   node budget or nested elements past the parser's depth limit.
+    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }`,
+    ///   `{ kind: LimitKind::DomDepth, .. }`, or
+    ///   `{ kind: LimitKind::AttributePairs, .. }`: the parse went past the
+    ///   DOM node budget, nested elements past the parser's depth limit, or
+    ///   gave its tags more attribute pairs than the parser's limit.
     /// - The cascade and layout errors of [`layout`](super::layout) at a
     ///   checkpoint, and [`RenderError::Io`] when the sink fails.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), RenderError> {
