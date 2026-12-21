@@ -558,3 +558,40 @@ fn svg_root_lengths_are_read_as_single_css_tokens() {
         assert_eq!(parse_absolute_svg_length(value), expected, "{value:?}");
     }
 }
+
+#[test]
+fn a_later_pass_keeps_the_absolute_url_it_parsed_before() {
+    let mut doc = Document::new();
+    let root = doc.root_index();
+    let img = doc.append_element(Some(root), "img", None::<&str>);
+    doc.set_element_attributes(
+        img,
+        vec![("src".into(), "data:image/svg+xml,%3Csvg/%3E".into())],
+    );
+    resolve_images(&mut doc, &FixedSizeResolver(10.0, 20.0)).expect("resolve Ok");
+    let first = doc.resolved_image_urls[&img].1.as_str().as_ptr();
+    resolve_images(&mut doc, &FixedSizeResolver(10.0, 20.0)).expect("resolve Ok");
+    assert_eq!(doc.resolved_image_urls[&img].1.as_str().as_ptr(), first);
+    assert_eq!(doc.nodes[img].image_intrinsic_size(), Some((10.0, 20.0)));
+
+    // A new `src` is parsed again.
+    doc.set_element_attributes(img, vec![("src".into(), "file:///y.png".into())]);
+    resolve_images(&mut doc, &FixedSizeResolver(10.0, 20.0)).expect("resolve Ok");
+    assert_eq!(doc.resolved_image_urls[&img].1.as_str(), "file:///y.png");
+}
+
+#[test]
+fn a_relative_url_follows_a_new_base() {
+    let mut doc = Document::new();
+    let root = doc.root_index();
+    let img = doc.append_element(Some(root), "img", None::<&str>);
+    doc.set_element_attributes(img, vec![("src".into(), "image.png".into())]);
+    let first = Url::parse("https://a.test/").unwrap();
+    let second = Url::parse("https://b.test/").unwrap();
+    resolve_images_with_base(&mut doc, &FixedSizeResolver(1.0, 1.0), Some(&first)).unwrap();
+    resolve_images_with_base(&mut doc, &FixedSizeResolver(1.0, 1.0), Some(&second)).unwrap();
+    assert_eq!(
+        doc.resolved_image_urls[&img].1.as_str(),
+        "https://b.test/image.png"
+    );
+}

@@ -209,11 +209,14 @@ fn svg_data_url(svg: &str) -> String {
     const PREFIX: &str = "data:image/svg+xml,";
     let mut url = String::with_capacity(PREFIX.len() + svg.len());
     url.push_str(PREFIX);
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for byte in svg.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&byte) {
             url.push(char::from(byte));
         } else {
-            url.push_str(&format!("%{byte:02X}"));
+            url.push('%');
+            url.push(char::from(HEX[usize::from(byte >> 4)]));
+            url.push(char::from(HEX[usize::from(byte & 0x0F)]));
         }
     }
     url
