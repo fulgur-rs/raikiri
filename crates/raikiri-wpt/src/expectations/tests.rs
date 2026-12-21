@@ -618,22 +618,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
             "background-blend-mode is not implemented, so the layers clipped to the text are not blended (RAIKIRI-1937)",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-inline.html",
-            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-multiline-background-image.html",
-            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html",
-            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-text-scaled.html",
-            "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
-        ),
-        (
             "css/css-backgrounds/background-clip/clip-text-on-body-scroll.html",
             "The reference scrolls the window from script; printed as pages nothing scrolls",
         ),
