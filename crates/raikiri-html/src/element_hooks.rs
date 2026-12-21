@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use raikiri_traits::element_hook::{AttributeSource, HTML_NAMESPACE};
 use raikiri_traits::{
-    ElementHook, ElementHookError, HookedContent, HookedElement, NodeId, RenderLimits,
+    ElementHook, ElementHookError, ElementName, HookedContent, HookedElement, NodeId, RenderLimits,
     RenderWarning, ResourceKind, WarningKind,
 };
 use url::Url;
@@ -54,6 +54,17 @@ fn with_element<R>(
     Some(f(&HookedElement::with_source(namespace, name, &attributes)))
 }
 
+/// Whether `node` is an element with one of `names`: its local name is
+/// compared first, so another element costs one string comparison per name.
+fn has_one_of(dom: &raikiri_dom::Document, node: usize, names: &[ElementName]) -> bool {
+    let Some(local_name) = dom.get_node(node).and_then(|node| node.tag_name()) else {
+        return false;
+    };
+    names.iter().any(|name| {
+        name.local_name() == local_name && dom.element_namespace_uri(node) == Some(name.namespace())
+    })
+}
+
 /// Replaces every element in `document` that `hook` matches by an
 /// image of the SVG it draws. A matched element inside another matched
 /// element goes with its ancestor and is not drawn. The SVG is admitted like
@@ -70,9 +81,17 @@ pub(crate) fn replace_hooked_elements(
     resources: &RenderResources<'_>,
     limits: &RenderLimits,
 ) {
+    let names = hook.element_names();
+    if names.as_ref().is_some_and(Vec::is_empty) {
+        return;
+    }
     let mut elements: Vec<usize> = (0..document.dom.node_count())
         .filter(|&node| {
-            with_element(&document.dom, node, |element| hook.matches(element)).unwrap_or(false)
+            names
+                .as_deref()
+                .is_none_or(|names| has_one_of(&document.dom, node, names))
+                && with_element(&document.dom, node, |element| hook.matches(element))
+                    .unwrap_or(false)
         })
         .collect();
     let matched: HashSet<usize> = elements.iter().copied().collect();

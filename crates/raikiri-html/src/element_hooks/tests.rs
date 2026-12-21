@@ -14,11 +14,16 @@ type Drawn = (Vec<(String, String)>, String, String);
 
 #[derive(Default)]
 struct Hook {
+    names: Option<Vec<ElementName>>,
     offered: Mutex<Vec<String>>,
     drawn: Mutex<Vec<Drawn>>,
 }
 
 impl ElementHook for Hook {
+    fn element_names(&self) -> Option<Vec<ElementName>> {
+        self.names.clone()
+    }
+
     fn matches(&self, element: &HookedElement<'_>) -> bool {
         self.offered
             .lock()
@@ -452,4 +457,57 @@ fn template_contents_are_not_offered() {
             .iter()
             .any(|name| name.ends_with(" i"))
     );
+}
+
+fn offered_with_names(body: &str, names: Vec<ElementName>) -> (UncascadedDocument, Vec<String>) {
+    let mut document = parse(body);
+    let hook = Hook {
+        names: Some(names),
+        ..Hook::default()
+    };
+    replace_hooked_elements(
+        &mut document,
+        &hook,
+        &RenderResources::new(),
+        &RenderLimits::default(),
+    );
+    let offered = hook.offered.into_inner().unwrap();
+    (document, offered)
+}
+
+#[test]
+fn a_hook_that_names_its_elements_is_asked_only_about_those() {
+    let (document, offered) = offered_with_names(
+        &format!("<p>text</p>{SCRIPT}<div data-test-hook></div><math><mi>script</mi></math>"),
+        vec![
+            ElementName::html("script"),
+            ElementName::new(raikiri_traits::element_hook::MATHML_NAMESPACE, "mi"),
+        ],
+    );
+    assert_eq!(
+        offered,
+        [
+            format!("{HTML_NAMESPACE} script"),
+            format!("{} mi", raikiri_traits::element_hook::MATHML_NAMESPACE),
+        ]
+    );
+    // The script is drawn; the div with the attribute is never asked about.
+    assert!(elements(&document, "script").is_empty());
+    assert_eq!(elements(&document, "div").len(), 1);
+}
+
+#[test]
+fn a_name_in_another_namespace_is_not_offered() {
+    let (_, offered) = offered_with_names(
+        "<svg><script></script></svg>",
+        vec![ElementName::html("script")],
+    );
+    assert!(offered.is_empty());
+}
+
+#[test]
+fn a_hook_that_names_no_element_is_never_asked() {
+    let (document, offered) = offered_with_names(SCRIPT, Vec::new());
+    assert!(offered.is_empty());
+    assert_eq!(elements(&document, "script").len(), 1);
 }

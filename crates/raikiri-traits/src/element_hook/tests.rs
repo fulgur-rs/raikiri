@@ -59,3 +59,41 @@ fn an_element_reads_its_attributes_from_a_source() {
         r#"HookedElement { namespace: "http://www.w3.org/2000/svg", name: "g", attributes: [("type", "text/x-test")] }"#
     );
 }
+
+#[test]
+fn an_element_name_has_a_namespace_and_a_local_name() {
+    let script = ElementName::html("script");
+    assert_eq!(script.namespace(), HTML_NAMESPACE);
+    assert_eq!(script.local_name(), "script");
+    assert_eq!(
+        script,
+        ElementName::new(HTML_NAMESPACE, String::from("script"))
+    );
+    assert_ne!(script, ElementName::new(MATHML_NAMESPACE, "script"));
+}
+
+struct EveryElement;
+
+impl ElementHook for EveryElement {
+    fn matches(&self, _element: &HookedElement<'_>) -> bool {
+        false
+    }
+
+    fn render_svg(
+        &self,
+        _element: &HookedElement<'_>,
+        _content: &HookedContent<'_>,
+    ) -> Result<String, ElementHookError> {
+        Err(ElementHookError::new("never drawn"))
+    }
+}
+
+#[test]
+fn a_hook_is_offered_every_element_by_default() {
+    let hook = EveryElement;
+    assert_eq!(hook.element_names(), None);
+    assert!(!hook.matches(&HookedElement::new(HTML_NAMESPACE, "p", &[])));
+    let content = HookedContent::new("", "");
+    let element = HookedElement::new(HTML_NAMESPACE, "p", &[]);
+    assert!(hook.render_svg(&element, &content).is_err());
+}

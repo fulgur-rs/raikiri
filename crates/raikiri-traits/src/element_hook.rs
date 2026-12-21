@@ -167,10 +167,54 @@ impl std::fmt::Display for ElementHookError {
 
 impl std::error::Error for ElementHookError {}
 
+/// The qualified name of the elements a hook wants to see: a namespace URI
+/// and a local name, compared exactly as the document stores them (HTML
+/// element names are lowercase).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ElementName {
+    namespace: String,
+    local_name: String,
+}
+
+impl ElementName {
+    /// The element `local_name` in `namespace`.
+    pub fn new(namespace: impl Into<String>, local_name: impl Into<String>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            local_name: local_name.into(),
+        }
+    }
+
+    /// The HTML element `local_name`, such as `script`.
+    pub fn html(local_name: impl Into<String>) -> Self {
+        Self::new(HTML_NAMESPACE, local_name)
+    }
+
+    /// The namespace URI.
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    /// The local name.
+    pub fn local_name(&self) -> &str {
+        &self.local_name
+    }
+}
+
 /// A consumer callback on document elements.
 pub trait ElementHook: Send + Sync {
+    /// The names of the elements this hook may handle, asked once per
+    /// document. Raikiri compares each element's name with these before it
+    /// calls [`ElementHook::matches`], so an element with another name costs
+    /// one name comparison and no call into the hook. `None`, the default,
+    /// offers every element.
+    fn element_names(&self) -> Option<Vec<ElementName>> {
+        None
+    }
+
     /// Whether this hook handles `element`. Elements it does not handle are
-    /// left as they are.
+    /// left as they are. With [`ElementHook::element_names`], only elements
+    /// of those names are asked about.
     fn matches(&self, element: &HookedElement<'_>) -> bool;
 
     /// Draws one matched element, from its `content`, as a standalone SVG
