@@ -327,23 +327,29 @@ impl PageLayout<'_, '_> {
         self.project(&mut document, &slices, &geometries)?;
 
         let continuations = match pristine {
-            Some(pristine) => continuation::continue_at_page_widths(
-                &continuation::ContinuationInputs {
-                    pristine: &pristine,
-                    cascade_for_page: &cascade_for_page,
-                    page_geometries: &page_geometries_for,
-                    resolver: run.resolver,
-                    base_url: run.base_url,
-                    max_pages: run.config.limits.max_document_pages,
-                    abort_check: run.is_aborted,
-                    skipped: &[],
-                    warnings: Some(&**self.run.warnings),
-                },
-                &document,
-                self.first_cascade,
-                &mut slices,
-                &mut page_geometries,
-            )?,
+            Some(mut pristine) => {
+                // Every copy laid out below starts from `pristine`; with the
+                // URLs the first pass parsed, a long `data:` image URL is not
+                // parsed again for each of them.
+                pristine.reuse_image_urls_of(&document);
+                continuation::continue_at_page_widths(
+                    &continuation::ContinuationInputs {
+                        pristine: &pristine,
+                        cascade_for_page: &cascade_for_page,
+                        page_geometries: &page_geometries_for,
+                        resolver: run.resolver,
+                        base_url: run.base_url,
+                        max_pages: run.config.limits.max_document_pages,
+                        abort_check: run.is_aborted,
+                        skipped: &[],
+                        warnings: Some(&**self.run.warnings),
+                    },
+                    &document,
+                    self.first_cascade,
+                    &mut slices,
+                    &mut page_geometries,
+                )?
+            }
             None => {
                 debug_assert!(
                     page_geometries.windows(2).all(|pair| {

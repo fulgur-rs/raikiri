@@ -4030,4 +4030,16 @@ impl Document {
             .map(|(_, url)| url.clone())
             .or_else(|| url::Url::parse(raw).ok())
     }
+
+    /// Take over the image URLs that `laid_out` parsed while it was laid
+    /// out, so that laying this document out does not parse them again.
+    ///
+    /// Meant for a copy of `laid_out` made before its layout, whose nodes
+    /// have the same indices. A URL is used only for an element whose
+    /// `src` still reads the same, so a stale entry costs one parse and
+    /// changes nothing; image sizes are not copied and are resolved anew.
+    pub fn reuse_image_urls_of(&mut self, laid_out: &Document) {
+        self.resolved_image_urls
+            .clone_from(&laid_out.resolved_image_urls);
+    }
 }
