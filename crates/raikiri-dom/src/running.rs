@@ -98,6 +98,21 @@ impl RunningIndex {
         cascade: &CascadeResult,
         pages: impl IntoIterator<Item = (&'d Document, u32)>,
     ) -> Self {
+        Self::build_with_layouts(
+            document,
+            cascade,
+            pages.into_iter().map(|(doc, page)| (doc, cascade, page)),
+        )
+    }
+
+    /// Read each projection in its own node space and place assignments in
+    /// the original document. Table windows use their own document as source.
+    #[doc(hidden)]
+    pub fn build_with_layouts<'d, 'c>(
+        document: &Document,
+        cascade: &CascadeResult,
+        pages: impl IntoIterator<Item = (&'d Document, &'c CascadeResult, u32)>,
+    ) -> Self {
         if !has_placed_elements(cascade) {
             return Self::default();
         }
@@ -119,18 +134,23 @@ impl RunningIndex {
             .keys()
             .any(|(_, pseudo)| matches!(pseudo, PseudoElem::Before | PseudoElem::After));
         let mut excluded_by_layout = HashMap::new();
-        for (projected, page) in pages {
+        for (projected, local, page) in pages {
             let excluded = excluded_by_layout
                 .entry(std::ptr::from_ref(projected))
-                .or_insert_with(|| rendered_sources::excluded_contents(projected, cascade));
+                .or_insert_with(|| rendered_sources::excluded_contents(projected, local));
             for fragment in projected.page_fragments(page) {
                 if excluded.contains(&(fragment.node().0 as usize)) {
                     continue;
                 }
-                record(fragment.node().0 as usize, page);
+                let id = fragment.node().0 as usize;
+                if !projected.is_continuation_window() {
+                    record(id, page);
+                } else if let Some(source) = projected.source_node_index(id) {
+                    record(source, page);
+                }
             }
             if has_generated {
-                for pseudo in projected.page_generated_sources(cascade, page) {
+                for pseudo in projected.page_generated_sources(local, page) {
                     record(pseudo, page);
                 }
             }

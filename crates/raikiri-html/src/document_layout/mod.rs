@@ -394,12 +394,12 @@ impl DocumentCaches {
 /// Index the running elements and named string assignments by the pages the
 /// rendered content around them is on.
 fn build_running_index(out: &PipelineOutput) -> std::sync::Arc<raikiri_dom::RunningIndex> {
-    std::sync::Arc::new(raikiri_dom::RunningIndex::build(
+    std::sync::Arc::new(raikiri_dom::RunningIndex::build_with_layouts(
         &out.document,
         &out.cascade,
         out.slices.iter().map(|slice| {
-            let (document, _) = out.layout_for_page(slice.page_index);
-            (document, slice.page_index)
+            let (document, cascade) = out.layout_for_page(slice.page_index);
+            (document, cascade, slice.page_index)
         }),
     ))
 }

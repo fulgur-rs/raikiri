@@ -1158,9 +1158,15 @@ impl<'a> Page<'a> {
         if self.page_count_deferred {
             context = context.with_deferred_page_count();
         }
+        let (document, cascade) = match &self.running {
+            Some(source) if self.document.is_continuation_window() => {
+                (source.document, source.cascade)
+            }
+            _ => (self.document, self.cascade),
+        };
         raikiri_dom::page_margin_boxes_with_values(
-            self.document,
-            self.cascade,
+            document,
+            cascade,
             self.style,
             self.geometry.page_box,
             context,
