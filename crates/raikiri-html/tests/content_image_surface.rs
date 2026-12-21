@@ -731,3 +731,36 @@ fn image_set_content_chooses_one_option() {
     assert_eq!(images[0].rect, PaintRect::new(0.0, 14.0, 4.0, 2.0));
     assert_eq!(run(&runs, "x").origin.0, 4.0);
 }
+
+#[test]
+fn compact_pages_reject_image_owners_outside_the_window() {
+    let pixels = Pixels::new();
+    let body = "<section><div><ul><li>x</li></ul></div></section>".repeat(16);
+    let document = lay_out(
+        &body,
+        "@page :left{margin-right:50px}section{break-before:page}ul{margin:0}li{list-style-image:url(m.png)}li::before{content:url(i.png)}",
+        &pixels,
+    );
+    let page = document.page(12).unwrap();
+    let doc = page.paint_inputs().0;
+    assert!(doc.is_continuation_window());
+    let image = page
+        .paint_order()
+        .into_iter()
+        .find_map(|event| match event {
+            PaintEvent::GeneratedImage(image) => Some(image),
+            _ => None,
+        })
+        .unwrap();
+    let owner = image.owner;
+    assert!(page.raster_generated_image(image, &pixels).is_some());
+    assert!(page.raster_marker(owner, &pixels).is_some());
+    assert!(page.generated_image_text_position(image).is_some());
+    // The local number is also a valid source ID from outside this window.
+    let mut foreign = image;
+    foreign.owner = raikiri_traits::NodeId(doc.local_node_index(owner.0 as usize).unwrap() as u64);
+    assert!(doc.local_node_index(foreign.owner.0 as usize).is_none());
+    assert!(page.raster_generated_image(foreign, &pixels).is_none());
+    assert!(page.generated_image_text_position(foreign).is_none());
+    assert!(page.raster_marker(foreign.owner, &pixels).is_none());
+}

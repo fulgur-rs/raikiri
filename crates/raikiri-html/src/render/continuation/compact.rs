@@ -134,6 +134,37 @@ impl Groups {
         Some(groups)
     }
 
+    // A group beyond a potential guard must not paint on a page
+    // before that guard starts. Check the full projection once, then only
+    // the retained projections as their widths change.
+    fn paints_in_order(&self, doc: &Document, pages: &[PageSlice]) -> bool {
+        let mut painted = None;
+        for page in pages {
+            let previous = painted;
+            let group_of = |id| {
+                let owner = generated_origin(id).map_or(id, |(node, _)| node);
+                let source = doc.source_node_index(owner)?;
+                let group = self.group[source];
+                self.starts
+                    .get(group)
+                    .map(|&start| (group, self.nodes[start] == source && owner == id))
+            };
+            for fragment in doc.page_fragments(page.page_index) {
+                if let Some((group, root)) = group_of(fragment.node().0 as usize) {
+                    if root && fragment.is_first_fragment() == Some(true) && previous > Some(group)
+                    {
+                        return false;
+                    }
+                    painted = painted.max(Some(group));
+                }
+            }
+            for id in doc.page_text_roots(page.page_index) {
+                painted = painted.max(group_of(id).map(|(group, _)| group));
+            }
+        }
+        true
+    }
+
     fn window(&self, start: usize, end: usize) -> (Vec<usize>, Option<usize>) {
         let lo = self.starts[start];
         let hi = self.starts.get(end).copied().unwrap_or(self.nodes.len());
@@ -197,6 +228,7 @@ pub(in crate::render) fn attempt(
         require(!floats || doc.pages_beside_ended_floats(styles).is_empty())
     };
     check_floats(first, original)?;
+    require(groups.paints_in_order(first, slices))?;
     // A failed trial must not leave a truncated run for the full-size path.
     let mut trial = slices.clone();
     let mut sizes = geometries.clone();
@@ -286,6 +318,7 @@ pub(in crate::render) fn attempt(
             );
             let (copy, pages) = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
             check_floats(&copy.document, &copy.cascade)?;
+            require(groups.paints_in_order(&copy.document, &pages))?;
             let resolved = (inputs.page_geometries)(&pages);
             require(alternating(&resolved))?;
             if let Some(guard) = guard {

@@ -381,3 +381,30 @@ fn a_line_crossing_a_page_edge_marks_where_its_text_is_not() {
     );
     assert_eq!(text.matches("owns_text=false").count(), 1, "{text}");
 }
+
+#[test]
+fn compact_image_placements_use_the_owner_in_each_window() {
+    let items: String = (0..12)
+        .map(|i| format!("<section><ul><li class='item{i}'>x</li></ul></section>"))
+        .collect();
+    let rules: String = (0..12)
+        .map(|i| {
+            format!(
+                ".item{i}{{list-style-image:url(https://example.test/m{i}.png)}}\
+             .item{i}::before{{content:url(https://example.test/g{i}.png)}}"
+            )
+        })
+        .collect();
+    let text = text_of(&format!(
+        "<style>@page{{size:200px 100px;margin:0}}@page :left{{margin-right:50px}}\
+         body,ul{{margin:0;font:10px/10px Ahem}}section{{break-before:page}}{rules}</style><body>{items}"
+    ));
+    let pages: Vec<_> = text.split("\npage ").skip(1).collect();
+    assert_eq!(pages.len(), 12);
+    for (i, page) in pages.iter().enumerate() {
+        for kind in ["m", "g"] {
+            let expected = format!("placement=https://example.test/{kind}{i}.png [");
+            assert_eq!(page.matches(&expected).count(), 2, "{expected}");
+        }
+    }
+}

@@ -689,3 +689,59 @@ fn alternating_avoid_chains_follow_chrome_page_breaks() {
         }
     }
 }
+
+#[test]
+fn compact_alt_text_uses_the_source_even_when_an_id_is_reused() {
+    let blocks: String = (0..16)
+        .map(|i| format!("<p data-label='label{i}'><span>text</span></p>"))
+        .collect();
+    let layout = laid_out(&format!(
+        "{ALTERNATING}<style>p{{margin:0;break-before:page}}p::before{{content:'*' / attr(data-label)}}</style><body>{blocks}"
+    ));
+    let first = layout.page(0).unwrap();
+    let owner = first
+        .fragments()
+        .find(|f| first.dom().attr(f.node(), "data-label") == Some("label0"))
+        .unwrap()
+        .node();
+    let later = layout.page(10).unwrap();
+    assert!(later.document.is_continuation_window());
+    assert!(later.document.local_node_index(owner.0 as usize).is_none());
+    assert!(later.document.get_node(owner.0 as usize).is_some());
+    assert_eq!(
+        later
+            .generated_alt_text(owner, crate::GeneratedKind::Before)
+            .as_deref(),
+        Some("label0")
+    );
+}
+
+#[test]
+fn later_descendants_reaching_back_across_the_guard_match_chromium() {
+    let blocks = "<section style='break-before:page;height:60px'>normal</section>".repeat(12);
+    // One-based PDF page numbers from Chromium 152 with CSS page sizes.
+    for (parent, child, expected) in [
+        ("padding-top:1px", "margin-top:-900px", 3),
+        ("display:flex;align-items:flex-end", "height:900px", 4),
+    ] {
+        let html = format!(
+            "{ALTERNATING}<body>{blocks}<section style='height:50px;{parent}'><div style='{child}'>pulled</div></section>"
+        );
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        let painted: Vec<_> = layout
+            .pages()
+            .filter(|page| page.text_runs().iter().any(|r| r.text.contains("pulled")))
+            .map(|page| page.index() + 1)
+            .collect();
+        assert_eq!(painted, [expected], "{parent}");
+        assert_eq!(layout.page_count(), 13, "{parent}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window())
+        );
+    }
+}
