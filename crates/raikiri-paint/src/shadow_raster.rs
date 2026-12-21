@@ -485,6 +485,9 @@ pub struct ShadowImageScene<'a, S> {
     scene: &'a mut S,
     /// The filtered layer whose content is being recorded.
     filtered: Option<FilteredLayer>,
+    /// The filter work asked for so far, in pixels times weighted filter
+    /// effects, the filtered layers inside other filtered layers included.
+    filter_work: f64,
 }
 
 /// A layer pushed with a filter that this scene runs, and what is drawn into
@@ -504,12 +507,51 @@ struct FilteredLayer {
 /// passed on to the backend with its filter.
 const MAX_FILTER_IMAGE_PIXELS: f64 = (1u64 << 24) as f64;
 
+/// The most filter work one scene runs, in device pixels times weighted
+/// filter effects (see [`effect_work`]). Past it the scene runs no more
+/// filters and [`ShadowImageScene::check_filter_work`] reports the excess, so
+/// that a short list of filter functions on many or large elements cannot
+/// keep the renderer busy for minutes.
+const MAX_FILTER_WORK: f64 = (1u64 << 30) as f64;
+
+/// The passes over its image one filter effect makes: a blur runs three box
+/// blurs along each axis, or a kernel of up to a dozen taps for a small
+/// deviation, and a drop shadow blurs, moves and composites.
+fn effect_work(effect: &anyrender::filters::FilterEffect) -> f64 {
+    use anyrender::filters::FilterEffect;
+    match effect {
+        FilterEffect::GaussianBlur(_) => 6.0,
+        FilterEffect::DropShadow(_) => 8.0,
+        _ => 1.0,
+    }
+}
+
 impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
     /// Wrap `scene`, a scene that rasterizes what is drawn into it.
     pub fn new(scene: &'a mut S) -> Self {
+        Self::with_filter_work(scene, 0.0)
+    }
+
+    /// `Err` with [`raikiri_traits::LimitKind::FilterWork`] when the filters
+    /// drawn so far asked for more work than the scene runs: the layers past
+    /// the limit were left out of the picture.
+    pub fn check_filter_work(&self) -> Result<(), raikiri_traits::RenderError> {
+        if self.filter_work > MAX_FILTER_WORK {
+            return Err(raikiri_traits::RenderError::LimitExceeded {
+                kind: raikiri_traits::LimitKind::FilterWork,
+                limit: MAX_FILTER_WORK as u64,
+                actual: self.filter_work as u64,
+            });
+        }
+        Ok(())
+    }
+
+    /// Wrap `scene`, with `filter_work` of the scene's filter work spent.
+    fn with_filter_work(scene: &'a mut S, filter_work: f64) -> Self {
         Self {
             scene,
             filtered: None,
+            filter_work,
         }
     }
 
@@ -541,10 +583,22 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         if area.width() < 1.0 || area.height() < 1.0 {
             return;
         }
-        if area.width() > f64::from(u16::MAX)
+        let too_large = area.width() > f64::from(u16::MAX)
             || area.height() > f64::from(u16::MAX)
-            || area.area() > MAX_FILTER_IMAGE_PIXELS
-        {
+            || area.area() > MAX_FILTER_IMAGE_PIXELS;
+        // The backend runs the filter of a larger layer only within its
+        // canvas, which holds no more pixels than the largest image here.
+        let passes: f64 = filter
+            .nodes()
+            .iter()
+            .map(|node| effect_work(&node.effect))
+            .sum();
+        self.filter_work += area.area().min(MAX_FILTER_IMAGE_PIXELS) * passes;
+        if self.filter_work > MAX_FILTER_WORK {
+            // The picture is rejected: the layer is left out.
+            return;
+        }
+        if too_large {
             // Too large an image: the backend gets the layer with its filter.
             self.scene
                 .push_layer(blend, alpha, transform, &clip, Some(filter), None);
@@ -564,9 +618,11 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
             ),
             resources: vello_cpu::Resources::new(),
         };
-        // Filtered layers and shadows inside the content are drawn as here.
-        ShadowImageScene::new(&mut painter)
-            .append_scene(content, Affine::translate((-area.x0, -area.y0)) * to_space);
+        // Filtered layers and shadows inside the content are drawn as here,
+        // and their filters count toward the work of this scene.
+        let mut inner = ShadowImageScene::with_filter_work(&mut painter, self.filter_work);
+        inner.append_scene(content, Affine::translate((-area.x0, -area.y0)) * to_space);
+        self.filter_work = inner.filter_work;
         let pixmap = painter.finish();
         let mut image = crate::filter_raster::FilterImage::from_premultiplied(
             pixmap.data_as_u8_slice(),
@@ -751,6 +807,7 @@ impl<S: RenderContext> RenderContext for ShadowImageScene<'_, S> {
 impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
     fn reset(&mut self) {
         self.filtered = None;
+        self.filter_work = 0.0;
         self.scene.reset();
     }
     fn push_layer(

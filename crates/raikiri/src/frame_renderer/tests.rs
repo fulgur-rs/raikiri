@@ -148,3 +148,47 @@ fn page_boxes_past_the_raster_budget_are_rejected() {
         Some(RenderError::Configuration(_))
     ));
 }
+
+#[test]
+fn filters_past_the_work_budget_are_rejected() {
+    struct NoImages;
+    impl ImagePixelSource for NoImages {
+        fn get_decoded(&self, _: &url::Url) -> Option<Arc<DecodedImage>> {
+            None
+        }
+    }
+    // One element covering a large page with a long list of filters asks for
+    // more work than a page runs; the same element on a small page does not.
+    let filter = "blur(1px) brightness(1.1) ".repeat(20);
+    let html = format!(
+        "<style>body{{margin:0}}div{{position:absolute;inset:0;background:teal;filter:{filter}}}</style><div></div>"
+    );
+    let is_filter_work = |error: RenderError| {
+        matches!(
+            error,
+            RenderError::LimitExceeded {
+                kind: LimitKind::FilterWork,
+                ..
+            }
+        )
+    };
+    let large = page_box(3800.0, 3800.0);
+    let (dom, cascade) = laid_out(&html, large);
+    let scene = build_page_scene(&dom, &cascade, large);
+    let mut renderer = FrameRenderer::new(large, 0).expect("renderer");
+    let mut rgba = vec![0; renderer.buffer_len()];
+    let frame = renderer.render(&scene, &dom, &cascade, &mut rgba);
+    assert!(frame.is_err_and(is_filter_work));
+    let png = scene.rasterize(&dom, &cascade, large);
+    assert!(png.is_err_and(is_filter_work));
+    let png = scene.rasterize_with_images(&dom, &cascade, large, &NoImages);
+    assert!(png.is_err_and(is_filter_work));
+    let small = page_box(40.0, 40.0);
+    let (dom, cascade) = laid_out(&html, small);
+    let scene = build_page_scene(&dom, &cascade, small);
+    let mut renderer = FrameRenderer::new(small, 0).expect("renderer");
+    let mut rgba = vec![0; renderer.buffer_len()];
+    renderer
+        .render(&scene, &dom, &cascade, &mut rgba)
+        .expect("the small page renders");
+}

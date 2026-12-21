@@ -780,6 +780,21 @@ fn the_filter_functions_become_the_effects_of_the_group() {
 }
 
 #[test]
+fn blurs_one_after_the_other_are_one_blur() {
+    use anyrender::filters::FilterEffect;
+    let effects =
+        filters("<div style=\"filter:blur(3px) blur(4px) invert(1) blur(2px) blur(0px)\">a</div>");
+    assert_eq!(
+        effects,
+        vec![vec![
+            FilterEffect::blur(5.0),
+            FilterEffect::invert(1.0),
+            FilterEffect::blur(2.0),
+        ]]
+    );
+}
+
+#[test]
 fn a_filter_referencing_an_svg_filter_is_not_applied() {
     assert!(filters("<div style=\"filter:url(#f) invert(1)\">a</div>").is_empty());
     // The element still paints as a group.

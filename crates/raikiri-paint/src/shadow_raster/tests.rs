@@ -694,3 +694,89 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
     let across = pixel(&image, 86, 94)[3];
     assert!(along > 0 && across == 0, "along {along}, across {across}");
 }
+
+/// The commands of a scene with `layers` blurred layers past the largest
+/// image, and what the scene's check of its filter work says.
+fn blurred_layers(layers: usize) -> (Vec<RenderCommand>, Result<(), raikiri_traits::RenderError>) {
+    use anyrender::filters::FilterEffect;
+    let mut target = Scene::new();
+    let mut scene = ShadowImageScene::new(&mut target);
+    let page = Rect::new(0.0, 0.0, 8000.0, 8000.0);
+    for _ in 0..layers {
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            filter_of(vec![FilterEffect::blur(1.0)]),
+            None,
+        );
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::BLACK, None, &page);
+        scene.pop_layer();
+    }
+    let check = scene.check_filter_work();
+    (target.commands, check)
+}
+
+#[test]
+fn filters_past_the_work_budget_reject_the_picture() {
+    // Each layer is past the largest image, so its work counts as six
+    // passes over the largest image's pixels: ten stay within the budget.
+    let (commands, check) = blurred_layers(10);
+    assert!(check.is_ok(), "{check:?}");
+    assert_eq!(commands.len(), 30);
+    let (commands, check) = blurred_layers(11);
+    assert!(
+        matches!(
+            check,
+            Err(raikiri_traits::RenderError::LimitExceeded {
+                kind: raikiri_traits::LimitKind::FilterWork,
+                limit: 1_073_741_824,
+                actual: 1_107_296_256,
+            })
+        ),
+        "{check:?}"
+    );
+    // The layer past the budget is left out.
+    assert_eq!(commands.len(), 30);
+}
+
+#[test]
+fn nested_filtered_layers_count_toward_the_work_of_the_scene() {
+    use anyrender::filters::FilterEffect;
+    let mut target = Scene::new();
+    let mut scene = ShadowImageScene::new(&mut target);
+    let square = Rect::new(0.0, 0.0, 10.0, 10.0);
+    scene.push_layer(
+        BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &square,
+        filter_of(vec![FilterEffect::invert(1.0)]),
+        None,
+    );
+    scene.push_layer(
+        BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &square,
+        filter_of(vec![FilterEffect::invert(1.0), FilterEffect::opacity(0.5)]),
+        None,
+    );
+    scene.fill(Fill::NonZero, Affine::IDENTITY, Color::BLACK, None, &square);
+    scene.pop_layer();
+    scene.pop_layer();
+    // 100 pixels once for the outer layer, twice for the inner one.
+    assert_eq!(scene.filter_work, 300.0);
+    scene.reset();
+    assert_eq!(scene.filter_work, 0.0);
+}
+
+#[test]
+fn blurs_and_drop_shadows_weigh_more_than_color_effects() {
+    use anyrender::filters::FilterEffect;
+    let shadow = FilterEffect::drop_shadow(1.0, 1.0, 2.0, Color::BLACK);
+    assert_eq!(effect_work(&FilterEffect::blur(2.0)), 6.0);
+    assert_eq!(effect_work(&shadow), 8.0);
+    assert_eq!(effect_work(&FilterEffect::invert(1.0)), 1.0);
+}

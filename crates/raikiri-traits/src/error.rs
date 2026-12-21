@@ -281,6 +281,9 @@ pub enum LimitKind {
     StyleSelectors,
     /// Exceeded `max_style_declarations`.
     StyleDeclarations,
+    /// Exceeded the work the filters of one raster page or frame may do, in
+    /// device pixels times weighted filter effects.
+    FilterWork,
 }
 
 /// Render completion summary (Finding #4 completion protocol).
