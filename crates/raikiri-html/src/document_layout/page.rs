@@ -254,6 +254,9 @@ impl<'a> Page<'a> {
 
     fn map_run_ids(run: &mut PositionedGlyphRun<'_>, map: impl Fn(NodeId) -> NodeId) {
         run.line.root = map(run.line.root);
+        for decoration in &mut run.decorations {
+            decoration.origin = map(decoration.origin);
+        }
         match &mut run.source {
             crate::RunSource::Text(node)
             | crate::RunSource::Generated(node, _)
@@ -390,7 +393,12 @@ impl<'a> Page<'a> {
         source: &dyn raikiri_traits::ImagePixelSource,
     ) -> Option<Placement> {
         let node = usize::try_from(fragment.node().0).ok()?;
-        let url = self.document.resolved_image_url(node)?;
+        let local = if self.window_node_ids {
+            self.document.local_node_index(node)?
+        } else {
+            node
+        };
+        let url = self.document.resolved_image_url(local)?;
         let computed = self.computed(fragment.node())?;
         if computed.visibility != raikiri_style::property::Visibility::Visible {
             return None;
@@ -936,7 +944,16 @@ impl<'a> Page<'a> {
     /// Apply the clipping ancestors of each painted item in DOM order, or use
     /// the nested clip events in [`Self::paint_order`].
     pub fn overflow_clips(&self) -> impl Iterator<Item = OverflowClip> + 'a + use<'a> {
-        self.document.page_overflow_clips(self.slice.page_index)
+        let doc = self.document;
+        doc.page_overflow_clips(self.slice.page_index)
+            .map(move |mut clip| {
+                if doc.is_continuation_window()
+                    && let Some(id) = doc.source_node_index(clip.node.0 as usize)
+                {
+                    clip.node = NodeId(id as u64);
+                }
+                clip
+            })
     }
 
     /// Positioned glyph runs of the body text on this page, in document
@@ -1329,6 +1346,11 @@ impl<'a> Page<'a> {
 
     /// Structure and attributes of the document.
     pub fn dom(&self) -> DomView<'a> {
+        if self.document.is_continuation_window()
+            && let Some(source) = &self.running
+        {
+            return DomView::for_page(source.document, false);
+        }
         DomView::for_page(self.document, self.window_node_ids)
     }
 
@@ -1336,6 +1358,11 @@ impl<'a> Page<'a> {
     /// out-of-range node.
     pub fn computed(&self, node: NodeId) -> Option<&'a ComputedValues> {
         let index = usize::try_from(node.0).ok()?;
+        if self.document.is_continuation_window()
+            && let Some(source) = &self.running
+        {
+            return source.cascade.computed.get(index);
+        }
         let local = if self.window_node_ids {
             self.document.local_layout_index(index)?
         } else {
@@ -1357,11 +1384,20 @@ impl<'a> Page<'a> {
         self.document
             .page_links(self.slice.page_index)
             .zip(paint_quads)
-            .map(|((owner, target, quads), paint_quads)| super::Link {
-                owner,
-                target,
-                quads,
-                paint_quads,
+            .map({
+                let document = self.document;
+                move |((owner, target, quads), paint_quads)| super::Link {
+                    owner: if document.is_continuation_window() {
+                        document
+                            .source_node_index(owner.0 as usize)
+                            .map_or(owner, |id| NodeId(id as u64))
+                    } else {
+                        owner
+                    },
+                    target,
+                    quads,
+                    paint_quads,
+                }
             })
     }
 

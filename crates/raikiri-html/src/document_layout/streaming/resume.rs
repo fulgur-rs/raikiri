@@ -99,6 +99,11 @@ pub(super) fn resume_point(
         return None;
     }
     let (layout_document, layout_cascade) = out.layout_for_page(page);
+    // A checkpoint must refer to the parser arena, including earlier
+    // siblings. Replay if the page belongs to a compact projection.
+    if layout_document.is_continuation_window() {
+        return None;
+    }
     let start = layout_document.page_start(layout_cascade, page)?;
     // A relayout begins its first page at the page start's offset, which
     // cannot reproduce a line straddling the page's top edge.

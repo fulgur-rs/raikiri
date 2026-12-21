@@ -1,0 +1,301 @@
+//! Horizontal flows with alternating page widths. A group is one body
+//! child and all of its descendants. Never cut through a formatting context.
+//! Build the group boundaries once, then visit only the groups in a window.
+
+use super::*;
+use raikiri_style::property::{DisplayValue, OverflowValue, PositionValue, WritingMode};
+
+struct Groups {
+    shell: [usize; 3],
+    nodes: Vec<usize>,
+    starts: Vec<usize>,
+    group: Vec<usize>,
+}
+
+impl Groups {
+    fn collect(dom: &Document, cascade: &CascadeResult) -> Option<Self> {
+        let root = dom.document_element_index()?;
+        let body = raikiri_dom::paint_rules::find_paint_root(dom)?;
+        if dom.parent_of(body) != Some(root) || dom.get_node(body)?.tag_name() != Some("body") {
+            return None;
+        }
+        let children = &dom.get_node(body)?.children;
+        if children.len() < 3
+            || dom.has_window_ids()
+            || !left_out::may_extract_content(dom, cascade)
+            || left_out::layout_roots_paint_their_box(dom, cascade)
+            || left_out::holds_out_of_flow_boxes(dom, cascade, &[root], true)
+            || cascade
+                .page_values
+                .iter()
+                .any(|v| !matches!(v, PageValue::Auto))
+        {
+            return None;
+        }
+        let supported = |c: &raikiri_style::computed::ComputedValues| {
+            c.position == PositionValue::Static
+                && c.float == FloatValue::None
+                && c.transform.is_empty()
+                && !c.asks_for_columns()
+                && c.writing_mode == WritingMode::HorizontalTb
+                && matches!(
+                    c.display,
+                    DisplayValue::Block
+                        | DisplayValue::Inline
+                        | DisplayValue::None
+                        | DisplayValue::ListItem
+                        | DisplayValue::InlineBlock
+                        | DisplayValue::FlowRoot
+                )
+        };
+        if cascade.computed.iter().any(|style| !supported(style))
+            || cascade.pseudo.values().any(|style| !supported(style))
+        {
+            return None;
+        }
+        for id in [root, body] {
+            let style = &cascade.computed[id];
+            if style.display != DisplayValue::Block
+                || style.overflow.x != OverflowValue::Visible
+                || style.overflow.y != OverflowValue::Visible
+                || left_out::has_content_width(style)
+                || style.break_inside != raikiri_style::property::BreakInside::Auto
+            {
+                return None;
+            }
+        }
+        let mut groups = Self {
+            shell: [0, root, body],
+            nodes: Vec::new(),
+            starts: Vec::new(),
+            group: vec![usize::MAX; dom.node_count()],
+        };
+        let mut stack = Vec::new();
+        for &child in children {
+            let node = dom.get_node(child)?;
+            if cascade.computed[child].display == DisplayValue::None
+                || (cascade.computed[body].effective_white_space_collapse
+                    == raikiri_style::property::WhiteSpaceCollapse::Collapse
+                    && node.text_content().is_some_and(|text| {
+                        text.chars()
+                            .all(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+                    }))
+            {
+                continue;
+            }
+            if !matches!(
+                cascade.computed[child].display,
+                DisplayValue::Block
+                    | DisplayValue::FlowRoot
+                    | DisplayValue::ListItem
+                    | DisplayValue::None
+            ) {
+                return None;
+            }
+            let ordinal = groups.starts.len();
+            groups.starts.push(groups.nodes.len());
+            stack.push(child);
+            while let Some(id) = stack.pop() {
+                let n = dom.get_node(id)?;
+                if matches!(
+                    n.tag_name(),
+                    Some("svg" | "canvas" | "input" | "textarea" | "select" | "template" | "table")
+                ) {
+                    return None;
+                }
+                groups.group[id] = ordinal;
+                groups.nodes.push(id);
+                stack.extend(n.children.iter().rev().copied());
+            }
+        }
+        Some(groups)
+    }
+
+    fn window(&self, start: usize, end: usize) -> (Vec<usize>, Option<usize>) {
+        let lo = self.starts[start];
+        let hi = self.starts.get(end).copied().unwrap_or(self.nodes.len());
+        let mut ids = self.shell.to_vec();
+        ids.extend_from_slice(&self.nodes[lo..hi]);
+        let guard = (end < self.starts.len()).then(|| self.shell.len() + self.starts[end - 1] - lo);
+        (ids, guard)
+    }
+}
+
+fn translate(
+    token: PageStartToken,
+    map: impl FnOnce(usize) -> Option<usize>,
+) -> Option<PageStartToken> {
+    Some(match token {
+        PageStartToken::Line { text, offset } => PageStartToken::Line {
+            text: map(text)?,
+            offset,
+        },
+        PageStartToken::Node(id) => PageStartToken::Node(map(id)?),
+        _ => return None,
+    })
+}
+
+type WindowCascade<'a> = dyn Fn(&PageSlice, &[usize]) -> CascadeResult + 'a;
+
+pub(in crate::render) fn attempt(
+    inputs: &ContinuationInputs<'_>,
+    first: &Document,
+    original: &CascadeResult,
+    slices: &mut Vec<PageSlice>,
+    geometries: &mut Vec<ResolvedPageGeometry>,
+    cascade_for: &WindowCascade<'_>,
+) -> Result<Option<Vec<Continuation>>, LayoutError> {
+    #[cfg(test)]
+    if !LEAVE_CONTENT_OUT.with(std::cell::Cell::get) {
+        return Ok(None);
+    }
+    if slices.len() < 3 || !alternating(geometries) {
+        return Ok(None);
+    }
+    let Some(groups) = Groups::collect(inputs.pristine, original) else {
+        return Ok(None);
+    };
+    // A failed trial must not leave a truncated run for the full-size path.
+    let mut trial = slices.clone();
+    let mut sizes = geometries.clone();
+    let mut copies: Vec<Continuation> = Vec::new();
+    let mut page = 1;
+    let initial_count = (groups.starts.len() / slices.len())
+        .saturating_mul(3)
+        .max(4);
+    while page < trial.len() {
+        let (doc, styles) = copies
+            .last()
+            .map_or((first, original), |copy| (&copy.document, &copy.cascade));
+        let Some(mut start) = doc.page_start(styles, page as u32) else {
+            return Ok(None);
+        };
+        if !doc
+            .page_content_before(styles, page as u32, start.token)
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let Some(token) = translate(start.token, |id| doc.source_node_index(id)) else {
+            return Ok(None);
+        };
+        let group = groups.group[token.node()];
+        if group == usize::MAX {
+            return Ok(None);
+        }
+        // A tall descendant can paint beyond its group's block. Do not
+        // discard that group even if the break itself names the next one.
+        let crossing = doc.crossing_boxes(page as u32);
+        let omitted = |local: usize| {
+            let owner = generated_origin(local).map_or(local, |(owner, _)| owner);
+            doc.source_node_index(owner)
+                .is_none_or(|source| groups.group[source] < group)
+        };
+        if (page..trial.len()).any(|index| {
+            doc.page_fragments(index as u32).any(|fragment| {
+                let id = fragment.node();
+                if !omitted(id.0 as usize) {
+                    return false;
+                }
+                // Match the full path's exception for a crossing root
+                // of a skipped subtree. Its descendants are still checked.
+                let continued = index == page
+                    && doc.source_node_index(id.0 as usize).is_some_and(|source| {
+                        groups
+                            .starts
+                            .get(groups.group[source])
+                            .is_some_and(|&lo| groups.nodes[lo] == source)
+                    })
+                    && crossing.iter().any(|item| item.node == id);
+                !continued
+            }) || doc.page_text_roots(index as u32).any(omitted)
+        }) {
+            return Ok(None);
+        }
+
+        let mut count = initial_count;
+        let (copy, pages, sizes_here) = loop {
+            let end = group.saturating_add(count);
+            let (ids, guard) = groups.window(group, end);
+            let cascade = cascade_for(&trial[page], &ids);
+            let Some(mut document) = inputs.pristine.extract_continuation(ids) else {
+                return Ok(None);
+            };
+            document.inherit_continuation_counters(&cascade, first, original);
+            let Some(local) = translate(token, |id| document.local_node_index(id)) else {
+                return Ok(None);
+            };
+            start.token = local;
+            let earlier: Vec<_> = crossing
+                .iter()
+                .filter_map(|item| {
+                    let mut item = *item;
+                    let source = doc.source_node_index(item.node.0 as usize)?;
+                    item.node = NodeId(document.local_node_index(source)? as u64);
+                    Some(item)
+                })
+                .collect();
+            let resume = RelayoutStart {
+                page,
+                start,
+                earlier: Some(&earlier),
+                content_before: Some(&[]),
+                left_out: &[],
+            };
+            let layout = Relayout::prepared(
+                inputs,
+                PageAxis::Y,
+                &trial,
+                &sizes,
+                resume,
+                document,
+                cascade,
+            );
+            let Some((copy, pages)) = layout.run()? else {
+                return Ok(None);
+            };
+            let resolved = (inputs.page_geometries)(&pages);
+            if !alternating(&resolved) {
+                return Ok(None);
+            }
+            if let Some(guard) = guard {
+                // The next break must precede the last retained block. Its
+                // trailing margin and break-after can depend on a sibling.
+                let boundary = pages.iter().position(|slice| {
+                    copy.document
+                        .page_fragments(slice.page_index)
+                        .any(|f| f.node().0 as usize == guard)
+                });
+                if !matches!(boundary,Some(at) if at>=2) {
+                    count = count.saturating_mul(2);
+                    continue;
+                }
+            }
+            #[cfg(test)]
+            count_left_out(
+                if group > 0 {
+                    std::slice::from_ref(&group)
+                } else {
+                    &[]
+                },
+                guard.is_some(),
+            );
+            break (copy, pages, resolved);
+        };
+        trial.truncate(page);
+        trial.extend(pages);
+        sizes.truncate(page);
+        sizes.extend(sizes_here);
+        copies.push(copy);
+        page += 1;
+    }
+    *slices = trial;
+    *geometries = sizes;
+    Ok(Some(copies))
+}
+
+fn alternating(sizes: &[ResolvedPageGeometry]) -> bool {
+    sizes
+        .windows(2)
+        .all(|pair| (pair[0].content_box.width - pair[1].content_box.width).abs() > WIDTH_TOLERANCE)
+}

@@ -390,3 +390,76 @@ fn content_that_paints_away_from_its_place_keeps_the_pages_it_reaches() {
         same_pages(&format!("{ALTERNATING}{blocks}{moved}{blocks}"));
     }
 }
+
+#[test]
+fn alternating_windows_retain_bounded_source_nodes_and_link_owners() {
+    let blocks: String = (0..40)
+        .map(|i| {
+            format!(
+                "<p style='break-before:page;margin:0;line-height:20px'><a href='#target' id='p{i}'>row{i}</a></p>"
+            )
+        })
+        .collect();
+    let html = format!("{ALTERNATING}{blocks}<p id='target'>end</p>");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 40);
+    assert_eq!(layout.out.continuations.len(), 39);
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        assert!(copy.document.node_count() <= 20);
+    }
+    for i in 0..40 {
+        let page = layout.page(i).unwrap();
+        let link = page.links().next().unwrap();
+        let id = format!("p{i}");
+        assert_eq!(page.dom().attr(link.owner, "id"), Some(id.as_str()));
+        assert_eq!(layout.anchors().get(&id).unwrap().page_index, i);
+        assert!(layout.is_rendered(link.owner));
+    }
+}
+
+#[test]
+fn compact_headers_use_the_original_counter_and_heading() {
+    let chapters: String = (0..16)
+        .map(|i| format!("<h2>T{i}</h2><p>text</p>"))
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>@page {{margin-top:10px;@top-center{{content:string(title) counter(page)}}}}body{{counter-reset:ch}}h2{{margin:0;font:10px/10px serif;break-before:page;counter-increment:ch;string-set:title content(text)}} h2::before{{content:counter(ch) '. '}}h2::after{{content:'!'}}p{{margin:0}}</style>{chapters}"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .any(|copy| copy.document.is_continuation_window())
+    );
+    assert_eq!(layout.page(11).unwrap().margin_boxes()[0].content, "T1112");
+}
+
+#[test]
+fn compact_running_headers_retain_assignments_outside_the_window() {
+    let blocks: String = (0..16)
+        .map(|i| format!("<p style='margin:0;height:70px'>line{i}</p>"))
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>@page{{margin-top:10px;@top-center{{content:element(header)}}}}</style><div style='position:running(header)'>Book</div>{blocks}"
+    );
+    same_pages(&html);
+    let html = html.replace("height:70px", "height:70px;break-before:page");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    let heading = layout
+        .page(0)
+        .unwrap()
+        .running_element("header", raikiri_style::property::StringFetchMode::First)
+        .unwrap();
+    let last = layout.page(layout.page_count() - 1).unwrap();
+    assert!(last.document.is_continuation_window());
+    assert_eq!(
+        last.running_element("header", raikiri_style::property::StringFetchMode::First),
+        Some(heading)
+    );
+}

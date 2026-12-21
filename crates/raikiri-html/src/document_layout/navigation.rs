@@ -73,14 +73,22 @@ pub struct Link<'a> {
     pub paint_quads: Vec<[(f32, f32); 4]>,
 }
 
+pub(super) fn source_node(doc: &raikiri_dom::Document, id: NodeId) -> NodeId {
+    if doc.is_continuation_window()
+        && let Some(source) = doc.source_layout_index(id.0 as usize)
+    {
+        return NodeId(source as u64);
+    }
+    id
+}
+
 pub(crate) fn build_rendered(out: &PipelineOutput) -> HashSet<NodeId> {
     out.slices
         .iter()
         .flat_map(|slice| {
-            out.layout_for_page(slice.page_index)
-                .0
-                .page_fragments(slice.page_index)
-                .map(|fragment| fragment.node())
+            let doc = out.layout_for_page(slice.page_index).0;
+            doc.page_fragments(slice.page_index)
+                .map(move |fragment| source_node(doc, fragment.node()))
         })
         .collect()
 }
@@ -90,13 +98,15 @@ pub(crate) fn build_anchors(dom: DomView<'_>, out: &PipelineOutput) -> AnchorInd
     for slice in &out.slices {
         let document = out.layout_for_page(slice.page_index).0;
         for fragment in document.page_fragments(slice.page_index) {
-            first_fragment.entry(fragment.node()).or_insert_with(|| {
-                let rect = fragment.rect();
-                Anchor {
-                    page_index: slice.page_index,
-                    point: (rect.x, rect.y),
-                }
-            });
+            first_fragment
+                .entry(source_node(document, fragment.node()))
+                .or_insert_with(|| {
+                    let rect = fragment.rect();
+                    Anchor {
+                        page_index: slice.page_index,
+                        point: (rect.x, rect.y),
+                    }
+                });
         }
     }
     // Named nodes with a fragment, in document order.
@@ -131,7 +141,18 @@ pub(crate) fn build_anchors(dom: DomView<'_>, out: &PipelineOutput) -> AnchorInd
     }
     for (page_index, nodes) in by_page {
         let (document, cascade) = out.layout_for_page(page_index);
-        let transforms = document.page_paint_transforms(cascade, page_index, nodes.iter().copied());
+        let transforms = document.page_paint_transforms(
+            cascade,
+            page_index,
+            nodes.iter().copied().map(|node| {
+                if document.is_continuation_window()
+                    && let Some(local) = document.local_node_index(node.0 as usize)
+                {
+                    return NodeId(local as u64);
+                }
+                node
+            }),
+        );
         for (node, transform) in nodes.iter().zip(transforms) {
             if let (Some(anchor), Some(transform)) = (first_fragment.get_mut(node), transform) {
                 anchor.point = transform.apply(anchor.point);

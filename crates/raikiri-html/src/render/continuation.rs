@@ -29,6 +29,7 @@ use raikiri_dom::ResolvedPageGeometry;
 use raikiri_dom::generated_content::generated_origin;
 
 use super::left_out;
+pub(super) mod compact;
 
 /// Pages laid out again at their own content width.
 #[doc(hidden)]
@@ -1044,10 +1045,16 @@ pub fn root_fragments_after(
                         .map(move |page| (continuation, page as u32))
                 })
                 .filter(|(continuation, page)| {
-                    continuation
-                        .document
-                        .page_fragments(*page)
-                        .any(|fragment| fragment.node() == node)
+                    continuation.document.page_fragments(*page).any(|fragment| {
+                        if continuation.document.is_continuation_window() {
+                            continuation
+                                .document
+                                .source_node_index(fragment.node().0 as usize)
+                                == Some(root)
+                        } else {
+                            fragment.node() == node
+                        }
+                    })
                 })
                 .count();
             (node, count as u32)
@@ -1165,16 +1172,21 @@ fn relayout_from<'a>(
     geometries: &'a [ResolvedPageGeometry],
     resume: RelayoutStart<'a>,
 ) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
-    let mut relayout = Relayout::new(inputs, axis, slices, geometries, resume);
-    if let Some(y) = relayout.plain_block_y() {
-        return relayout.resume_at_token(y);
+    Relayout::new(inputs, axis, slices, geometries, resume).run()
+}
+
+impl Relayout<'_> {
+    fn run(mut self) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+        if let Some(y) = self.plain_block_y() {
+            return self.resume_at_token(y);
+        }
+        // The token was found on the earlier layout's page, and the copy lays out
+        // the same source before it, so one of the measuring pages holds it.
+        let Some(token_y) = self.measure_token_y()? else {
+            return Ok(None); // cov:ignore: defensive; the copy lays out the same source before the token
+        };
+        self.resume_at_token(token_y)
     }
-    // The token was found on the earlier layout's page, and the copy lays out
-    // the same source before it, so one of the measuring pages holds it.
-    let Some(token_y) = relayout.measure_token_y()? else {
-        return Ok(None); // cov:ignore: defensive; the copy lays out the same source before the token
-    };
-    relayout.resume_at_token(token_y)
 }
 
 impl<'a> Relayout<'a> {
@@ -1187,12 +1199,24 @@ impl<'a> Relayout<'a> {
         geometries: &'a [ResolvedPageGeometry],
         resume: RelayoutStart<'a>,
     ) -> Self {
-        #[cfg(test)]
-        RELAYOUTS.with(|count| count.set(count.get() + 1));
         let mut cascade = (inputs.cascade_for_page)(&slices[resume.page]);
         let mut document = inputs.pristine.clone();
         document.skip_layout(&mut cascade, inputs.skipped);
         document.skip_layout(&mut cascade, resume.left_out);
+        Self::prepared(inputs, axis, slices, geometries, resume, document, cascade)
+    }
+
+    fn prepared(
+        inputs: &'a ContinuationInputs<'a>,
+        axis: PageAxis,
+        slices: &'a [PageSlice],
+        geometries: &'a [ResolvedPageGeometry],
+        resume: RelayoutStart<'a>,
+        mut document: Document,
+        mut cascade: CascadeResult,
+    ) -> Self {
+        #[cfg(test)]
+        RELAYOUTS.with(|count| count.set(count.get() + 1));
         match resume.start.token {
             PageStartToken::Line { text, offset } => {
                 document.set_continuation_break(Some((text, offset)));
