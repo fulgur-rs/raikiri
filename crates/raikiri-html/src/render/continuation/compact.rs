@@ -24,7 +24,7 @@ impl Groups {
             || dom.has_window_ids()
             || !left_out::may_extract_content(dom, cascade)
             || left_out::layout_roots_paint_their_box(dom, cascade)
-            || left_out::holds_out_of_flow_boxes(dom, cascade, &[root], true)
+            || left_out::holds_out_of_flow_boxes(dom, cascade, &[root], false)
             || cascade
                 .page_values
                 .iter()
@@ -34,7 +34,6 @@ impl Groups {
         }
         let supported = |c: &raikiri_style::computed::ComputedValues| {
             c.position == PositionValue::Static
-                && c.float == FloatValue::None
                 && c.transform.is_empty()
                 && !c.asks_for_columns()
                 && c.writing_mode == WritingMode::HorizontalTb
@@ -44,18 +43,24 @@ impl Groups {
                         | DisplayValue::Inline
                         | DisplayValue::None
                         | DisplayValue::ListItem
+                        | DisplayValue::Grid
+                        | DisplayValue::Flex
                         | DisplayValue::InlineBlock
                         | DisplayValue::FlowRoot
                 )
         };
         if cascade.computed.iter().any(|style| !supported(style))
-            || cascade.pseudo.values().any(|style| !supported(style))
+            || cascade
+                .pseudo
+                .values()
+                .any(|style| !supported(style) || style.float != FloatValue::None)
         {
             return None;
         }
         for id in [root, body] {
             let style = &cascade.computed[id];
-            if style.display != DisplayValue::Block
+            if style.float != FloatValue::None
+                || style.display != DisplayValue::Block
                 || style.overflow.x != OverflowValue::Visible
                 || style.overflow.y != OverflowValue::Visible
                 || left_out::has_content_width(style)
@@ -88,14 +93,25 @@ impl Groups {
                 DisplayValue::Block
                     | DisplayValue::FlowRoot
                     | DisplayValue::ListItem
-                    | DisplayValue::None
+                    | DisplayValue::Grid
+                    | DisplayValue::Flex
             ) {
                 return None;
             }
+            // A float cannot intrude on another group when the group
+            // establishes its own formatting context. Keep its complete
+            // subtree, including hidden flex and grid items.
+            let isolated = matches!(
+                cascade.computed[child].display,
+                DisplayValue::FlowRoot | DisplayValue::Flex | DisplayValue::Grid
+            );
             let ordinal = groups.starts.len();
             groups.starts.push(groups.nodes.len());
             stack.push(child);
             while let Some(id) = stack.pop() {
+                if cascade.computed[id].float != FloatValue::None && (!isolated || id == child) {
+                    return None;
+                }
                 let n = dom.get_node(id)?;
                 if matches!(
                     n.tag_name(),
@@ -155,6 +171,13 @@ pub(in crate::render) fn attempt(
     let Some(groups) = Groups::collect(inputs.pristine, original) else {
         return Ok(None);
     };
+    let floats = original
+        .computed
+        .iter()
+        .any(|style| style.float != FloatValue::None);
+    if floats && !first.pages_beside_ended_floats(original).is_empty() {
+        return Ok(None);
+    }
     // A failed trial must not leave a truncated run for the full-size path.
     let mut trial = slices.clone();
     let mut sizes = geometries.clone();
@@ -254,6 +277,14 @@ pub(in crate::render) fn attempt(
             let Some((copy, pages)) = layout.run()? else {
                 return Ok(None);
             };
+            if floats
+                && !copy
+                    .document
+                    .pages_beside_ended_floats(&copy.cascade)
+                    .is_empty()
+            {
+                return Ok(None);
+            }
             let resolved = (inputs.page_geometries)(&pages);
             if !alternating(&resolved) {
                 return Ok(None);

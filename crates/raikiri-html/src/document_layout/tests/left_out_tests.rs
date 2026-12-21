@@ -463,3 +463,47 @@ fn compact_running_headers_retain_assignments_outside_the_window() {
         Some(heading)
     );
 }
+
+#[test]
+fn independent_float_flex_and_grid_groups_are_extracted_whole() {
+    for (container, child) in [
+        ("flow-root", "float:left;width:30px;height:20px"),
+        ("flex", "width:30px"),
+        ("grid", "grid-column:1"),
+    ] {
+        let blocks: String = (0..24)
+            .map(|i| {
+                format!(
+                    "<section style='display:{container};height:72px;break-before:page'>\
+                     <div style='{child}'>part{i}</div><span style='display:none'>omitted</span>\
+                     <div>rest</div></section>"
+                )
+            })
+            .collect();
+        let html = format!("{ALTERNATING}{blocks}");
+        same_pages(&html);
+        let layout = laid_out(&html);
+        assert!(layout.out.continuations.len() > 8);
+        for copy in &layout.out.continuations {
+            assert!(copy.document.is_continuation_window(), "{container}");
+            assert!(copy.document.node_count() < layout.out.document.node_count() / 2);
+        }
+    }
+}
+
+#[test]
+fn uncontained_floats_keep_the_full_document_path() {
+    let blocks = "<div style='height:60px'>b</div>".repeat(14);
+    let html =
+        format!("{ALTERNATING}<div style='float:left;width:20px;height:190px'>float</div>{blocks}");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(!layout.out.continuations.is_empty());
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| !copy.document.is_continuation_window())
+    );
+}
