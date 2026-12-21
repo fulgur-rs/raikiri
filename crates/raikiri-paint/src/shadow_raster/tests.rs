@@ -771,3 +771,12 @@ fn nested_filtered_layers_count_toward_the_work_of_the_scene() {
     scene.reset();
     assert_eq!(scene.filter_work, 0.0);
 }
+
+#[test]
+fn blurs_and_drop_shadows_weigh_more_than_color_effects() {
+    use anyrender::filters::FilterEffect;
+    let shadow = FilterEffect::drop_shadow(1.0, 1.0, 2.0, Color::BLACK);
+    assert_eq!(effect_work(&FilterEffect::blur(2.0)), 6.0);
+    assert_eq!(effect_work(&shadow), 8.0);
+    assert_eq!(effect_work(&FilterEffect::invert(1.0)), 1.0);
+}
