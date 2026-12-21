@@ -204,6 +204,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             )
     }
 
+    /// Whether this walk paints text shadows: not when it records the glyph
+    /// masks of `background-clip: text`, which are the text alone.
+    pub(super) fn paints_text_shadows(&self) -> bool {
+        !matches!(self.text_clip_masks, TextClipMasks::Record(_))
+    }
+
     /// Whether this walk records the glyph masks of the boxes with
     /// `background-clip: text`, and so records what `element` paints.
     pub(super) fn records_text_clip_mask(&self, element: &ElementBox<'w>) -> bool {

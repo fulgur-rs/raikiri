@@ -680,6 +680,26 @@ fn a_blurred_text_shadow_is_not_part_of_the_mask() {
 }
 
 #[test]
+fn an_unblurred_text_shadow_is_not_part_of_the_mask() {
+    let (scene, _) = painted(
+        "<div style=\"background:green;background-clip:text;color:transparent;\
+         text-shadow:2px 2px black, 0 0 red\"><span style=\"text-shadow:3px 0 blue\">a</span>b</div>",
+    );
+    let shape = shape(&scene);
+    // The mask holds the glyphs of the two runs only; the content then
+    // paints each run's shadows, drawn as glyphs of their own, and its text.
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDGG]]GGGGG", "{shape}");
+    let RenderCommand::GlyphRun(first_shadow) = &scene.commands[masked + 7] else {
+        unreachable!()
+    };
+    assert_eq!(
+        first_shadow.brush,
+        anyrender::Paint::Solid(peniko::Color::from_rgba8(0, 0, 255, 255))
+    );
+}
+
+#[test]
 fn a_text_clipped_block_still_defers_its_text() {
     // The text of a plain block paints after the backgrounds of the blocks
     // that follow it, as without the text clip.

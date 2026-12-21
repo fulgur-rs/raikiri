@@ -297,6 +297,8 @@ pub(super) struct LinePaint<'a, 'r> {
     pub(super) fixed_viewport: Option<Rect>,
     pub(super) pixel_source: Option<&'r dyn raikiri_traits::ImagePixelSource>,
     pub(super) warnings: &'r mut Vec<raikiri_traits::RenderWarning>,
+    /// Whether the text shadows are painted.
+    pub(super) text_shadows: bool,
 }
 
 impl<'a> LinePaint<'a, '_> {

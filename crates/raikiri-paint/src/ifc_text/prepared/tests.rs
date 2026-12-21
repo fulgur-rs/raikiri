@@ -369,6 +369,7 @@ fn draw(
         None,
         Affine::IDENTITY,
         None,
+        true,
     );
     format!("{:?}", scene.commands)
 }

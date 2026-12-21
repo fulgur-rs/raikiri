@@ -170,6 +170,7 @@ pub(crate) fn draw_ifc_lines_with_resources(
     page_lines: Option<crate::walk::PageLines>,
     paint_transform: Affine,
     fixed_viewport: Option<Rect>,
+    text_shadows: bool,
 ) {
     if let Some(lines) = hold_ifc_lines(
         image_cache,
@@ -186,6 +187,7 @@ pub(crate) fn draw_ifc_lines_with_resources(
         page_lines,
         paint_transform,
         fixed_viewport,
+        text_shadows,
     ) {
         lines.finish(scene);
     }
@@ -435,6 +437,10 @@ impl HeldLines<'_> {
 
 /// Paint the lines of `root_id` like [`draw_ifc_lines_with_resources`], but
 /// hold their groups open; `None` when the paragraph has no lines.
+///
+/// `text_shadows` is false where only the glyphs of the text matter, as for
+/// the glyph masks of `background-clip: text`, whose geometry is the text
+/// itself and not its shadows (CSS Backgrounds 4 §2.3).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hold_ifc_lines<'a>(
     image_cache: &crate::walk::ImageBrushCache,
@@ -451,6 +457,7 @@ pub(crate) fn hold_ifc_lines<'a>(
     page_lines: Option<crate::walk::PageLines>,
     paint_transform: Affine,
     fixed_viewport: Option<Rect>,
+    text_shadows: bool,
 ) -> Option<HeldLines<'a>> {
     let positioned = PositionedLines::new(document, cascade, root_id, fragmentainer)?;
     let writing_mode = positioned.writing_mode;
@@ -503,6 +510,7 @@ pub(crate) fn hold_ifc_lines<'a>(
         fixed_viewport,
         pixel_source,
         warnings,
+        text_shadows,
     };
     lines.paint_block_pieces(&mut groups, &blocks);
     for positioned_line in positioned.lines() {
@@ -554,6 +562,7 @@ pub(crate) fn draw_ifc_lines(
         None,
         Affine::IDENTITY,
         None,
+        true,
     );
 }
 
