@@ -288,12 +288,11 @@ fn element_ids(document: &raikiri_dom::Document) -> HashMap<String, usize> {
     let mut ids = HashMap::new();
     let mut stack = vec![document.root_index()];
     while let Some(node_id) = stack.pop() {
-        if let Some(node) = document.get_node(node_id) {
-            if let Some(id) = node.attribute("id") {
-                ids.entry(id.to_owned()).or_insert(node_id);
-            }
-            stack.extend(node.children.iter().rev());
+        let node = document.get_node(node_id);
+        if let Some(id) = node.and_then(|node| node.attribute("id")) {
+            ids.entry(id.to_owned()).or_insert(node_id);
         }
+        stack.extend(node.into_iter().flat_map(|node| node.children.iter().rev()));
     }
     ids
 }
