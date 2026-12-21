@@ -119,9 +119,9 @@ pub(super) struct PaintWalk<'w, S> {
     /// The stacking contexts that isolate an element that blends with
     /// their content (see [`raikiri_dom::paint_rules::blend_isolating_contexts`]).
     pub(super) blend_isolators: HashSet<usize>,
-    /// The outlines of the SVG clip paths that `clip-path: url()` names, by
-    /// reference and box size, found once.
-    pub(super) clip_outlines: HashMap<(String, u64, u64), Option<super::compositing::ClipShape>>,
+    /// The outlines of the SVG clip paths that `clip-path: url()` names,
+    /// found once per reference.
+    pub(super) clip_outlines: super::svg_clip::SvgClipOutlines,
     /// The glyph masks of the boxes with `background-clip: text`.
     pub(super) text_clip_masks: TextClipMasks,
     /// The elements whose paint is being recorded for their glyph mask,
