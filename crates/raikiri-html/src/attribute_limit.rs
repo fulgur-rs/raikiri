@@ -335,7 +335,7 @@ impl Scan {
     /// or in the end tag that may close it, or out of it.
     fn keep_text(&mut self, in_text: bool) {
         self.keep(|branch| {
-            let raw = matches!(branch.state, State::Raw { .. });
+            let raw = matches!(branch.state, State::Raw { .. } | State::Script(_));
             if in_text {
                 raw || branch.raw_exit
             } else {
@@ -375,10 +375,10 @@ impl Scan {
         // Every byte that can move a state on is ASCII.
         let mut wanted = 0u128;
         for branch in &self.branches {
-            let Some(byte) = branch.state.next_change() else {
+            let Some(bytes) = branch.state.next_change() else {
                 return 0;
             };
-            wanted |= 1 << byte;
+            wanted |= bytes;
         }
         bytes
             .iter()
@@ -388,16 +388,20 @@ impl Scan {
 }
 
 impl State {
-    /// The only byte that moves the tokenizer out of this state, for the
-    /// states with one.
-    fn next_change(self) -> Option<u8> {
+    /// The bytes that move the tokenizer out of this state, as a set of
+    /// ASCII bytes, for the states that most bytes leave as they are.
+    fn next_change(self) -> Option<u128> {
+        let byte = |byte: u8| Some(1 << byte);
         match self {
-            State::Data | State::Raw { at: 0, .. } => Some(b'<'),
-            State::ValueQuoted(quote) => Some(quote),
-            State::Comment => Some(b'-'),
-            State::BogusComment => Some(b'>'),
-            State::Cdata => Some(b']'),
-            State::PiData => Some(b'?'),
+            State::Data | State::Raw { at: 0, .. } | State::Script(ScriptState::Data) => byte(b'<'),
+            State::Script(ScriptState::Escaped | ScriptState::DoubleEscaped) => {
+                Some(1 << b'<' | 1 << b'-')
+            }
+            State::ValueQuoted(quote) => byte(quote),
+            State::Comment => byte(b'-'),
+            State::BogusComment => byte(b'>'),
+            State::Cdata => byte(b']'),
+            State::PiData => byte(b'?'),
             _ => None,
         }
     }
@@ -450,6 +454,14 @@ impl RawKind {
             RawKind::Noscript => b"noscript",
             RawKind::Script => b"script",
             RawKind::Plaintext => b"plaintext",
+        }
+    }
+
+    /// The tokenizer state at the start of the element's text.
+    fn text(self) -> State {
+        match self {
+            RawKind::Script => State::Script(ScriptState::Data),
+            kind => State::Raw { kind, at: 0 },
         }
     }
 
@@ -533,6 +545,50 @@ enum State {
         kind: RawKind,
         at: u8,
     },
+    /// HTML script text.
+    Script(ScriptState),
+}
+
+/// The HTML tokenizer's script data states, in which `<!--` and a nested
+/// `<script>` decide whether `</script>` ends the script.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScriptState {
+    Data,
+    LessThan,
+    EscapeStart,
+    EscapeStartDash,
+    Escaped,
+    EscapedDash,
+    EscapedDashDash,
+    EscapedLessThan,
+    /// After `</`, with the bytes of `script` matched so far (see
+    /// [`match_script`]), in escaped text or not.
+    EndTag {
+        escaped: bool,
+        matched: u8,
+    },
+    /// After `<` and a letter in escaped text, with `script` matched so far.
+    DoubleEscapeStart(u8),
+    DoubleEscaped,
+    DoubleEscapedDash,
+    DoubleEscapedDashDash,
+    DoubleEscapedLessThan,
+    /// After `</` in double-escaped text, with `script` matched so far.
+    DoubleEscapeEnd(u8),
+}
+
+/// The letters of a tag name matched against `script`: `matched` bytes
+/// matched so far, then `byte`. Past 6 the name is no longer `script`.
+fn match_script(matched: u8, byte: u8) -> u8 {
+    let fits = b"script"
+        .get(usize::from(matched))
+        .is_some_and(|&expected| expected == byte.to_ascii_lowercase());
+    if fits { matched + 1 } else { 7 }
+}
+
+/// Whether `byte` ends a tag name in the HTML tokenizer.
+fn ends_tag_name(byte: u8) -> bool {
+    html_space(byte) || byte == b'/' || byte == b'>'
 }
 
 /// HTML tokenizer whitespace; the tokenizer turns `\r` into `\n` first.
@@ -569,7 +625,7 @@ impl Branch {
     }
 
     fn raw(kind: RawKind) -> Self {
-        Self::new(State::Raw { kind, at: 0 })
+        Self::new(kind.text())
     }
 
     fn to(self, state: State) -> Self {
@@ -615,7 +671,7 @@ impl Branch {
     /// switches to it.
     fn emit_html(self, next: &mut Vec<Branch>) {
         if let Some(kind) = self.raw_kind() {
-            push(next, self.reset(State::Raw { kind, at: 0 }));
+            push(next, self.reset(kind.text()));
         }
         push(next, self.reset(State::Data));
     }
@@ -713,6 +769,7 @@ impl Branch {
                 self.markup_open(byte, cdata, matched, false, next);
             }
             State::Raw { kind, at } => self.step_raw(byte, kind, at, next),
+            State::Script(script) => self.step_script(byte, script, next),
             // XML-only states never occur in an HTML scan.
             _ => self.step_shared(byte, next),
         }
@@ -766,9 +823,81 @@ impl Branch {
         }
     }
 
+    /// HTML script text, which the tokenizer leaves at `</script` unless a
+    /// `<script>` inside `<!--` double-escaped it.
+    fn step_script(self, byte: u8, script: ScriptState, next: &mut Vec<Branch>) {
+        use ScriptState as S;
+        let reconsume = |script, next: &mut Vec<Branch>| {
+            self.to(State::Script(script)).step_html(byte, next);
+        };
+        let script = match (script, byte) {
+            (S::Data, b'<') => S::LessThan,
+            (S::Data, _) => S::Data,
+            (S::LessThan, b'/') => S::EndTag {
+                escaped: false,
+                matched: 0,
+            },
+            (S::LessThan, b'!') => S::EscapeStart,
+            (S::EscapeStart, b'-') => S::EscapeStartDash,
+            (S::EscapeStartDash | S::EscapedDash | S::EscapedDashDash, b'-') => S::EscapedDashDash,
+            (S::LessThan | S::EscapeStart | S::EscapeStartDash, _) => {
+                return reconsume(S::Data, next);
+            }
+            (S::Escaped, b'-') => S::EscapedDash,
+            (S::Escaped | S::EscapedDash | S::EscapedDashDash, b'<') => S::EscapedLessThan,
+            (S::EscapedDashDash, b'>') => S::Data,
+            (S::EscapedLessThan, b'/') => S::EndTag {
+                escaped: true,
+                matched: 0,
+            },
+            (S::EscapedLessThan, _) if byte.is_ascii_alphabetic() => {
+                return reconsume(S::DoubleEscapeStart(0), next);
+            }
+            (S::EscapedLessThan, _) => return reconsume(S::Escaped, next),
+            (S::EndTag { escaped, matched }, _) if byte.is_ascii_alphabetic() => S::EndTag {
+                escaped,
+                matched: match_script(matched, byte),
+            },
+            (S::EndTag { matched: 6, .. }, _) if ends_tag_name(byte) => {
+                return Branch {
+                    raw_exit: true,
+                    ..self.tag(true)
+                }
+                .step_html(byte, next);
+            }
+            (S::EndTag { escaped, .. }, _) => {
+                return reconsume(if escaped { S::Escaped } else { S::Data }, next);
+            }
+            (S::DoubleEscapeStart(matched), _) if byte.is_ascii_alphabetic() => {
+                S::DoubleEscapeStart(match_script(matched, byte))
+            }
+            (S::DoubleEscapeStart(6), _) if ends_tag_name(byte) => S::DoubleEscaped,
+            (S::DoubleEscapeStart(_), _) if ends_tag_name(byte) => S::Escaped,
+            (S::DoubleEscapeStart(_), _) => return reconsume(S::Escaped, next),
+            (S::DoubleEscaped, b'-') => S::DoubleEscapedDash,
+            (S::DoubleEscapedDash | S::DoubleEscapedDashDash, b'-') => S::DoubleEscapedDashDash,
+            (S::DoubleEscaped | S::DoubleEscapedDash | S::DoubleEscapedDashDash, b'<') => {
+                S::DoubleEscapedLessThan
+            }
+            (S::DoubleEscapedDashDash, b'>') => S::Data,
+            (S::DoubleEscapedLessThan, b'/') => S::DoubleEscapeEnd(0),
+            (S::DoubleEscapedLessThan, _) => return reconsume(S::DoubleEscaped, next),
+            (S::DoubleEscapeEnd(matched), _) if byte.is_ascii_alphabetic() => {
+                S::DoubleEscapeEnd(match_script(matched, byte))
+            }
+            (S::DoubleEscapeEnd(6), _) if ends_tag_name(byte) => S::Escaped,
+            (S::DoubleEscapeEnd(_), _) if ends_tag_name(byte) => S::DoubleEscaped,
+            (S::DoubleEscapeEnd(_), _) => return reconsume(S::DoubleEscaped, next),
+            (S::Escaped | S::EscapedDash | S::EscapedDashDash, _) => S::Escaped,
+            (S::DoubleEscaped | S::DoubleEscapedDash | S::DoubleEscapedDashDash, _) => {
+                S::DoubleEscaped
+            }
+        };
+        push(next, self.to(State::Script(script)));
+    }
+
     /// HTML text after the start tag of `kind`, which only the matching end
-    /// tag ends. Script text may not end there either (a `<script>` inside
-    /// `<!--` in it), so a script also stays in text.
+    /// tag ends.
     fn step_raw(self, byte: u8, kind: RawKind, at: u8, next: &mut Vec<Branch>) {
         let name = kind.name();
         let raw = |at| self.to(State::Raw { kind, at });
@@ -783,10 +912,7 @@ impl Branch {
             _ if at >= 2 && matched < name.len() && name[matched] == byte.to_ascii_lowercase() => {
                 push(next, raw(at + 1));
             }
-            _ if matched == name.len() && (html_space(byte) || byte == b'/' || byte == b'>') => {
-                if kind == RawKind::Script {
-                    push(next, raw(0));
-                }
+            _ if matched == name.len() && ends_tag_name(byte) => {
                 Branch {
                     raw_exit: true,
                     ..self.tag(true)

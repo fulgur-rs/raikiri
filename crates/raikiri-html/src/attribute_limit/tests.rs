@@ -53,6 +53,7 @@ fn html_counts_the_attributes_of_each_tag() {
     assert_eq!(html("</p a b>"), 2, "end tags take attributes");
     assert_eq!(html("<p a\tb\nc\x0Cd\re/ >"), 5);
     assert_eq!(html("<p a = 'x' b= y>"), 2);
+    assert_eq!(html("<p a=><p b c>"), 2);
     assert_eq!(html("<p\na/b>"), 2);
     // `<` not followed by a letter opens no tag.
     assert_eq!(html("a < b c d <1 e f </ g h> <? i j> <! k l>"), 0);
@@ -109,6 +110,14 @@ fn html_text_elements_are_followed_both_ways() {
     // text as one end tag `</xm` with three attributes before `a`.
     assert_eq!(html("<xmp></xm</xmpx</<x</xmp\ta>"), 4);
     assert_eq!(html("<plaintext></plaintext><p a b>"), 2);
+    // Script text follows the tokenizer's escape states: `</script` ends it
+    // unless a `<script>` inside `<!--` double-escaped it.
+    assert_eq!(html("<script><!--<script></script a b>--></script c>"), 1);
+    assert_eq!(html("<script><!-- x --></script a b>"), 2);
+    assert_eq!(html("<script><!--<scripts></script a b>"), 2);
+    assert_eq!(html("<script><!--<script>--></script a>"), 1);
+    assert_eq!(html("<script><!--<script></scripts></script a>"), 0);
+    assert_eq!(html("<script><!-<!--<x--></scriptx</script/a>"), 2);
     assert_eq!(html("<toolongname a><scripts b>"), 1);
 }
 
@@ -167,6 +176,7 @@ fn input_after_the_limit_is_dropped() {
 fn xml_counts_attributes_as_xml5ever_does() {
     let xml = |text: &str| most_attributes(Dialect::Xml, text);
     assert_eq!(xml("<a b ><a c d />"), 2);
+    assert_eq!(xml("<a b=><a c d>"), 2);
     assert_eq!(xml("<a b='1' c=\"2\"d=3 e f/>"), 5);
     // A `:` before a name is skipped, and after `/` the tokenizer reads a
     // value.
@@ -296,6 +306,24 @@ fn the_tree_builder_rules_out_text_read_as_tags() {
             == Some("ok")
     }));
     attribute_error(parse(cdata("div").as_bytes(), &ParseOptions::new()));
+    // In a script double-escaped by `<!--<script>`, `</script` stays in
+    // the script; after `-->` it ends the script again.
+    let escaped = |end: &str| {
+        format!(
+            "<script><!--<script></script {}>{end}</script><p id=ok>",
+            attributes(OVER)
+        )
+    };
+    let document = parse(escaped("-->").as_bytes(), &ParseOptions::new()).expect("parses");
+    assert!(document.dom.preorder(document.dom.root_index()).any(|id| {
+        document
+            .dom
+            .get_node(id)
+            .and_then(|node| node.attribute("id"))
+            == Some("ok")
+    }));
+    let single = format!("<script><!--</script {}>", attributes(OVER));
+    attribute_error(parse(single.as_bytes(), &ParseOptions::new()));
 }
 
 #[test]
@@ -512,7 +540,11 @@ fn scans_never_count_fewer_attributes_than_the_tokenizers() {
         "math",
         "DOCTYPE",
         "<!--",
+        "<!-",
         "-->",
+        "<!--<script>",
+        "</script ",
+        "</scr",
         "<script>",
         "</script>",
         "</style>",
