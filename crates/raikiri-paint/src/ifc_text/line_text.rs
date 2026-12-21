@@ -105,8 +105,15 @@ impl<'a> LinePaint<'a, '_> {
                 let mut owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
                 // A `::first-letter` run's text belongs to the DOM text
                 // node, but it paints with the letter's own box, which is
-                // not among the text's ancestors.
-                if !owners.iter().any(|(owner, _)| *owner == run.style_owner) {
+                // not among the text's ancestors: the letter is masked for
+                // that box, and its opacity weighs the masks around it.
+                let first_letter = generated_origin(run.style_owner)
+                    .is_some_and(|(_, pseudo)| pseudo == raikiri_style::PseudoElem::FirstLetter);
+                if first_letter {
+                    let opacity = box_opacity(document, cascade, run.style_owner);
+                    for (_, alpha) in &mut owners {
+                        *alpha *= opacity;
+                    }
                     owners.push((run.style_owner, 1.0));
                 }
                 let owners: Vec<(usize, f32)> = owners

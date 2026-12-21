@@ -1194,3 +1194,31 @@ fn a_blending_inline_text_clipped_layer_over_another_run_warns_once() {
         .count();
     assert_eq!(blending, 1, "{warnings:?}");
 }
+
+#[test]
+fn a_translucent_first_letter_keeps_its_opacity_in_the_mask_around_it() {
+    // The first letter's box is not among the ancestors of its text, but
+    // its opacity still weighs the glyphs it shows in the enclosing mask.
+    let (scene, warnings) = painted(
+        "<style>p::first-letter{opacity:0}</style>\
+         <p><span style=\"background:red;background-clip:text;color:transparent\">ab</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 7], "[FDGG]]", "{shape}");
+    let brushes: Vec<_> = scene.commands[masked + 3..masked + 5]
+        .iter()
+        .map(|command| {
+            let RenderCommand::GlyphRun(glyphs) = command else {
+                unreachable!()
+            };
+            glyphs.brush.clone()
+        })
+        .collect();
+    assert_eq!(
+        brushes,
+        [0.0, 1.0].map(|alpha| anyrender::Paint::Solid(peniko::Color::BLACK.with_alpha(alpha))),
+        "{shape}"
+    );
+}
