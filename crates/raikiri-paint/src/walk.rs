@@ -2101,6 +2101,10 @@ pub(crate) enum PageLines {
         /// How far paint moves the lines from the flow space: the page's
         /// offset and the translations around the paragraph.
         paint_shift: f32,
+        /// How far paint moves the page's slice of the flow: the page's
+        /// offset alone. The translations around a paragraph move its lines
+        /// but not the page area that cuts them.
+        page_shift: f32,
     },
 }
 
@@ -2123,10 +2127,12 @@ impl PageLines {
                 start,
                 end,
                 paint_shift,
+                page_shift,
             } => Self::AlongY {
                 start,
                 end,
                 paint_shift: paint_shift + shift,
+                page_shift,
             },
             along_x => along_x,
         }
@@ -2142,6 +2148,7 @@ impl PageLines {
                 start,
                 end,
                 paint_shift,
+                ..
             } => {
                 let (top, bottom) = (
                     rect.y0 - f64::from(paint_shift),
@@ -2171,14 +2178,15 @@ impl PageLines {
         let Self::AlongY {
             start,
             end,
-            paint_shift,
+            page_shift,
+            ..
         } = self
         else {
             return None;
         };
         let (start, end) = (
-            f64::from(start) + f64::from(paint_shift),
-            f64::from(end) + f64::from(paint_shift),
+            f64::from(start) + f64::from(page_shift),
+            f64::from(end) + f64::from(page_shift),
         );
         let top = rect.y0 < start - FLOW_BAND_TOLERANCE;
         let bottom = rect.y1 > end + FLOW_BAND_TOLERANCE;

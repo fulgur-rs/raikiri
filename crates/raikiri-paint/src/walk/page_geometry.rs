@@ -315,6 +315,7 @@ fn page_lines(
             },
             end: content_origin_y + content_height,
             paint_shift,
+            page_shift: paint_shift,
         },
         PageLines::AlongX,
     )

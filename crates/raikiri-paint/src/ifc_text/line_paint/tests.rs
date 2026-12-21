@@ -80,6 +80,7 @@ fn transformed_block_slices_keep_only_the_page_edges() {
             start,
             end,
             paint_shift: 5.0,
+            page_shift: 5.0,
         })
     };
     let middle = transformed_block_piece(original, page(120.0, 160.0), base).unwrap();

@@ -88,3 +88,18 @@ fn the_text_of_a_translucent_span_on_a_tall_line_is_cut_with_it() {
     // The 10px line below starts at the left.
     assert_eq!(ink_rows(&pages[1], 10, 80), Some((20, 39)));
 }
+
+#[test]
+fn a_relative_offset_moves_the_line_but_not_the_page_area_that_cuts_it() {
+    // The 80px line moves 10px down: the first page's area still ends at
+    // 80, and the next page's starts at 20, where the line goes on.
+    for position in ["", "float:left;"] {
+        let pages = page_buffers(&format!(
+            "<!DOCTYPE html><style>@page{{margin:20px 0}}body{{margin:0;background:white}}</style>\
+             <div style='{position}position:relative;top:10px;font:80px/80px Ahem'>a</div>\
+             <div style='clear:both;font:10px/10px Ahem'>a</div>"
+        ));
+        assert_eq!(ink_rows(&pages[0], 20, 80), Some((30, 79)), "{position}");
+        assert_eq!(ink_rows(&pages[1], 20, 80), Some((20, 49)), "{position}");
+    }
+}

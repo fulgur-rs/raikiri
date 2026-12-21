@@ -53,6 +53,7 @@ fn transformed_block_piece(
         start,
         end,
         paint_shift,
+        ..
     }) = page_lines
     else {
         return Some(piece);
