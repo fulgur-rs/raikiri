@@ -729,6 +729,10 @@ struct CandidateFrame<'name> {
     named_flex_context: Option<usize>,
     inside_float: bool,
     inside_out_of_flow: bool,
+    /// Whether a monolithic box, such as an inline-block, holds the node:
+    /// pagination breaks no page inside it, so its lines do not move to the
+    /// page after one they cross.
+    inside_monolithic: bool,
     /// The source-coordinate y at which the nearest ancestor that clips its
     /// block-axis overflow hides what its content paints, or infinity when no
     /// ancestor does. A text or box starting at or past it is never visible,
@@ -862,6 +866,7 @@ impl CandidateFrame<'_> {
             named_flex_context: None,
             inside_float: false,
             inside_out_of_flow: false,
+            inside_monolithic: false,
             clip_end: f32::INFINITY,
             fixed_clip_end: f32::INFINITY,
             absolute_clip_end: f32::INFINITY,
@@ -1322,6 +1327,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
             named_flex_context,
             inside_float,
             inside_out_of_flow,
+            inside_monolithic,
             ..
         } = frame;
         let body_id = roots.contents;
@@ -1429,7 +1435,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     // Past a clipping ancestor's edge the text paints nowhere
                     // and gives the flow no page; a text running over the edge
                     // occupies only the part above it.
-                    if raw_y < frame.clip_end {
+                    if raw_y < frame.clip_end && !inside_monolithic {
                         // Text ends the margin after the block before it.
                         if let Some(parent) = candidate_parent(document, node_id) {
                             self.pending_bottoms.remove(&parent);
@@ -3239,6 +3245,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                             },
                             inside_float: float_subtree || monolithic,
                             inside_out_of_flow: out_of_flow_subtree,
+                            inside_monolithic: inside_monolithic || monolithic,
                             clip_end,
                             fixed_clip_end,
                             absolute_clip_end,
