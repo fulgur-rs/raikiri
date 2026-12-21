@@ -106,6 +106,34 @@ fn a_clamp_of_small_boxes_is_not_fitted() {
 }
 
 #[test]
+fn a_clamp_of_boxes_much_taller_than_wide_is_not_fitted() {
+    // The vertical radius copies the horizontal one, the width, before each
+    // is capped at half its side: a quarter of the box at every size checked
+    // along the diagonal, but not in boxes much taller than wide.
+    let document = document(
+        "<svg width=0 height=0><clipPath id=k><rect width=50% height=50% rx=100% /></clipPath></svg>",
+    );
+    let mut outlines = SvgClipOutlines::default();
+    outlines.outline(&document, "#k", 300.0, 300.0).unwrap();
+    let tall = outlines.outline(&document, "#k", 12.0, 1280.0).unwrap();
+    let reference = reference(&outlines, "#k");
+    assert!(!reference.fitted.as_ref().unwrap().as_ref().unwrap().linear);
+    // The corners of the 6 by 640 rectangle are 3 wide and 12 tall (the fit
+    // of the probes would make them 320 tall): the left edge ends 12 below
+    // the top.
+    let left_edge_top = tall
+        .0
+        .elements()
+        .iter()
+        .filter_map(|element| match element {
+            PathEl::LineTo(point) if point.x.abs() < 1e-9 => Some(point.y),
+            _ => None,
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!((left_edge_top - 12.0).abs() < 1e-6, "{left_edge_top}");
+}
+
+#[test]
 fn a_box_beyond_the_fitted_sizes_is_parsed_for_its_size() {
     // The corner radius is capped at a quarter of the box at every size the
     // fit was checked at, and no longer in a larger box.

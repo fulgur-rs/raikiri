@@ -8,9 +8,10 @@
 //! other size is worked out from them: the points of an outline in
 //! `objectBoundingBox` units scale with the box, those in `userSpaceOnUse`
 //! units stay put, and percentages of the box move them linearly. The fit is
-//! only trusted between the smallest and largest sizes it was checked at
-//! ([`FITTED_SIZES`]): a clamp (a corner radius capped at half the rectangle)
-//! may stop or start beyond them. An outline that follows the box size in any
+//! checked at the corners of [`FITTED_SIZES`], the smallest and largest
+//! widths and heights in every combination, and only trusted between them:
+//! a clamp (a corner radius capped at half the rectangle) may stop or start
+//! beyond them. An outline that follows the box size in any
 //! other way (a circle radius in percent of the box diagonal), and a box size
 //! outside that range, is parsed for each size, up to [`PER_SIZE_PARSES`]
 //! times per reference. All the parsing of one document is bounded by
@@ -28,12 +29,21 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The box size the outline is fitted at, and the sizes one step wider and
 /// one step taller (powers of two keep the steps exact).
 const PROBE: f64 = 256.0;
-/// Box sizes the linear fit of the probes is checked against: one larger
-/// than the probes, and one small enough that clamps (a corner radius capped
-/// at half the rectangle) take effect.
-const CHECKS: [(f64, f64); 2] = [(1280.0, 1024.0), (12.0, 20.0)];
-/// The widths and heights of the boxes whose outline the fit gives; the
-/// outline of a larger or smaller box is parsed for its size.
+/// Box sizes the linear fit of the probes is checked against: the corners
+/// of [`FITTED_SIZES`]. A clamp (a corner radius capped at half the
+/// rectangle) takes effect at some of them, in small boxes or in boxes much
+/// wider than tall. An outline point built from such clamps that matches the
+/// fit at the probes inside and at every corner matches it everywhere
+/// between.
+const CHECKS: [(f64, f64); 4] = [
+    (12.0, 12.0),
+    (12.0, 1280.0),
+    (1280.0, 12.0),
+    (1280.0, 1280.0),
+];
+/// The widths and heights of the boxes whose outline the fit gives, in any
+/// combination; the outline of a larger or smaller box is parsed for its
+/// size.
 const FITTED_SIZES: std::ops::RangeInclusive<f64> = 12.0..=1280.0;
 /// How many outlines of one reference that does not follow the box size
 /// linearly are parsed for one box size each. Past that, the fit of the
