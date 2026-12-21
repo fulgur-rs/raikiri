@@ -242,13 +242,13 @@ impl Placement {
 impl<'a> Page<'a> {
     fn source_id(&self, node: NodeId) -> NodeId {
         self.document
-            .source_node_index(node.0 as usize)
+            .source_layout_index(node.0 as usize)
             .map_or(node, |id| NodeId(id as u64))
     }
 
     fn local_id(&self, node: NodeId) -> NodeId {
         self.document
-            .local_node_index(node.0 as usize)
+            .local_layout_index(node.0 as usize)
             .map_or(node, |id| NodeId(id as u64))
     }
 
@@ -342,7 +342,7 @@ impl<'a> Page<'a> {
             .page_fragments(self.slice.page_index)
             .map(move |fragment| {
                 if translate
-                    && let Some(source) = document.source_node_index(fragment.node().0 as usize)
+                    && let Some(source) = document.source_layout_index(fragment.node().0 as usize)
                 {
                     fragment.with_source_node(NodeId(source as u64))
                 } else {
@@ -1337,7 +1337,7 @@ impl<'a> Page<'a> {
     pub fn computed(&self, node: NodeId) -> Option<&'a ComputedValues> {
         let index = usize::try_from(node.0).ok()?;
         let local = if self.window_node_ids {
-            self.document.local_node_index(index)?
+            self.document.local_layout_index(index)?
         } else {
             index
         };
@@ -1383,7 +1383,7 @@ impl<'a> Page<'a> {
         let node = if self.window_node_ids {
             NodeId(
                 self.document
-                    .local_node_index(usize::try_from(node.0).ok()?)? as u64,
+                    .local_layout_index(usize::try_from(node.0).ok()?)? as u64,
             )
         } else {
             node

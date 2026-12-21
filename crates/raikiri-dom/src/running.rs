@@ -151,7 +151,11 @@ impl RunningIndex {
             }
             if has_generated {
                 for pseudo in projected.page_generated_sources(local, page) {
-                    record(pseudo, page);
+                    if !projected.is_continuation_window() {
+                        record(pseudo, page);
+                    } else if let Some(source) = projected.source_layout_index(pseudo) {
+                        record(source, page);
+                    }
                 }
             }
         }
