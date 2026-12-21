@@ -228,6 +228,10 @@ impl Clone for CanvasBitmapByteCount {
     }
 }
 
+// Key images within one element by pseudo side and content index.
+// Extraction shares the complete set for each retained element.
+type ElementImages = HashMap<(bool, usize), PreparedImage>;
+
 /// A decoded image retained before layout: an image marker or an image of
 /// generated content.
 #[derive(Debug, Clone)]
@@ -285,7 +289,7 @@ pub struct Document {
     /// Decoded images of `::before` and `::after` content, by element,
     /// whether the pseudo-element is `::after`, and the index of the image
     /// among the images of its `content` list.
-    content_images: std::collections::HashMap<(usize, bool, usize), PreparedImage>,
+    content_images: HashMap<usize, Arc<ElementImages>>,
     /// The natural dimensions of the images that page-margin boxes show with
     /// `content: url()`, by authored URL; see
     /// [`Document::prepare_margin_box_images`]. Margin boxes are laid out per
@@ -2229,13 +2233,7 @@ impl Document {
         // A focused element copied without its ancestors is detached.
         document.fix_up_focus();
         document.list_marker_images = remap_keys(list_marker_images, nodes);
-        document.content_images = content_images
-            .iter()
-            .filter_map(|(&(element, after, index), image)| {
-                let element = *new_of_old.get(&element)?;
-                Some(((element, after, index), image.clone()))
-            })
-            .collect();
+        document.content_images = remap_keys(content_images, nodes);
         document.margin_box_images = margin_box_images.clone();
         document.canvas_bitmap_bytes = CanvasBitmapByteCount(None);
         document.ifc = ifc.clone();
@@ -3649,8 +3647,8 @@ impl Document {
                 else {
                     continue;
                 };
-                self.content_images.insert(
-                    (element, after, index),
+                Arc::make_mut(self.content_images.entry(element).or_default()).insert(
+                    (after, index),
                     PreparedImage {
                         url,
                         pixels: image,
@@ -3758,7 +3756,7 @@ impl Document {
             raikiri_style::PseudoElem::After => true,
             _ => return None,
         };
-        self.content_images.get(&(element, after, index))
+        self.content_images.get(&element)?.get(&(after, index))
     }
 
     /// Pixels of a marker prepared by [`Self::prepare_list_marker_images`].

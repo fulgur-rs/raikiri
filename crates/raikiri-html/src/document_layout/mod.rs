@@ -459,7 +459,13 @@ impl DocumentLayout {
             running: Some(self.running_source()),
             svg_sources: &caches.svg_sources,
             svg: self.out.svg,
-            margin_values: &caches.margin_values,
+            // Compact pages resolve margin content on the source document.
+            // Share its lazy traversal and string assignments across windows.
+            margin_values: if document.is_continuation_window() {
+                &self.caches[0].margin_values
+            } else {
+                &caches.margin_values
+            },
         }
     }
 

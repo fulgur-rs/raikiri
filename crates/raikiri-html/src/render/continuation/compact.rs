@@ -3,7 +3,9 @@
 //! Build the group boundaries once, then visit only the groups in a window.
 
 use super::*;
-use raikiri_style::property::{DisplayValue, OverflowValue, PositionValue, WritingMode};
+use raikiri_style::property::{
+    BreakBetween, DisplayValue, OverflowValue, PositionValue, WritingMode,
+};
 
 struct Groups {
     shell: [usize; 3],
@@ -32,9 +34,14 @@ impl Groups {
         {
             return None;
         }
+        // A chain of avoided breaks can move the break on this page
+        // even when its last sibling lies beyond the lookahead window.
+        let avoids_page = |edge| matches!(edge, BreakBetween::Avoid | BreakBetween::AvoidPage);
         let supported = |c: &raikiri_style::computed::ComputedValues| {
             c.position == PositionValue::Static
                 && c.transform.is_empty()
+                && !avoids_page(c.break_before)
+                && !avoids_page(c.break_after)
                 && !c.asks_for_columns()
                 && c.writing_mode == WritingMode::HorizontalTb
                 && matches!(

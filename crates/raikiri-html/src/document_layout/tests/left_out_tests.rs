@@ -458,6 +458,10 @@ fn compact_running_headers_retain_assignments_outside_the_window() {
         .unwrap();
     let last = layout.page(layout.page_count() - 1).unwrap();
     assert!(last.document.is_continuation_window());
+    assert!(std::ptr::eq(
+        layout.page(0).unwrap().margin_values,
+        last.margin_values
+    ));
     assert_eq!(
         last.running_element("header", raikiri_style::property::StringFetchMode::First),
         Some(heading)
@@ -603,4 +607,85 @@ fn compact_falls_back_when_a_box_continues_past_its_float() {
             .iter()
             .all(|copy| !copy.document.is_continuation_window())
     );
+}
+
+#[test]
+fn alternating_avoid_chains_follow_chrome_page_breaks() {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Ahem",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../raikiri-dom/tests/data/text-autospace/Ahem.ttf"
+            ))
+            .to_vec(),
+        )
+        .build()
+        .unwrap();
+    let resources = crate::RenderResources::new().fonts(fonts);
+    // Chrome 151 print output at alternating widths of 200 and 150 CSS px.
+    // Each entry gives the number of words on one page in the source stream.
+    for (n, avoided, automatic) in [
+        (10, &[53, 38, 28, 38, 53][..], &[53, 38, 53, 47, 19][..]),
+        (12, &[53, 38, 28, 38, 28, 38, 41], &[53, 38, 53, 47, 59, 14]),
+        (
+            14,
+            &[53, 38, 28, 38, 28, 38, 27, 39, 9],
+            &[53, 38, 53, 47, 59, 39, 9],
+        ),
+        (
+            20,
+            &[53, 38, 28, 38, 28, 38, 27, 39, 27, 39, 27, 39, 9],
+            &[53, 38, 53, 47, 59, 39, 53, 47, 41],
+        ),
+    ] {
+        let paragraphs: Vec<_> = (0..n)
+            .map(|i| format!("Item {i} {}", "test words ".repeat(5 + i % 3 * 5)))
+            .collect();
+        let blocks = paragraphs.join("</p><p>");
+        let words: Vec<_> = paragraphs
+            .iter()
+            .flat_map(|p| p.split_whitespace())
+            .collect();
+        for (rule, counts) in [
+            ("break-after:avoid", avoided),
+            ("break-before:avoid", avoided),
+            ("break-after:avoid-page", avoided),
+            ("break-before:avoid-page", avoided),
+            ("break-after:auto", automatic),
+        ] {
+            let html = format!(
+                "{ALTERNATING}<style>p{{margin:0;font:4px/12px Ahem;{rule}}}</style><body><p>{blocks}</p>"
+            );
+            let parsed = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+            let layout = completed(
+                layout(
+                    &parsed,
+                    PageDefaults::default(),
+                    LayoutConfig::default(),
+                    LayoutOptions::new().resources(&resources),
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                layout.page_count() as usize,
+                counts.len(),
+                "{rule} with {n} paragraphs"
+            );
+            let mut start = 0;
+            for (page, &count) in layout.pages().zip(counts) {
+                let text = page.text_runs().iter().map(|r| r.text).collect::<String>();
+                let actual: Vec<_> = text.split_whitespace().collect();
+                assert_eq!(
+                    actual,
+                    &words[start..start + count],
+                    "{rule} page {}",
+                    page.index()
+                );
+                start += count;
+            }
+            assert_eq!(start, words.len());
+        }
+    }
 }
