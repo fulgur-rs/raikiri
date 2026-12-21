@@ -100,7 +100,13 @@ impl<'a> LinePaint<'a, '_> {
                 f64::from(self.base.y + column_y + self.base.shift_y),
             ));
             for run in &line.runs {
-                let owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
+                let mut owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
+                // A `::first-letter` run's text belongs to the DOM text
+                // node, but it paints with the letter's own box, which is
+                // not among the text's ancestors.
+                if !owners.iter().any(|(owner, _)| *owner == run.style_owner) {
+                    owners.push((run.style_owner, 1.0));
+                }
                 let owners: Vec<(usize, f32)> = owners
                     .into_iter()
                     .filter(|(owner, _)| clipped.contains(owner))
