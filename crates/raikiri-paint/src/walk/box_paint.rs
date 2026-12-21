@@ -23,7 +23,7 @@ use raikiri_style::property::{
 };
 use raikiri_style::resolve::ComputedLengthPercentageOrAuto;
 use raikiri_style::{ComputedBorder, ComputedValues, Sides};
-use raikiri_traits::{PaintInsets, PaintRect, RenderWarning, ResourceKind, WarningKind};
+use raikiri_traits::{PaintInsets, PaintRect};
 
 /// The geometry that the decorations of a box paint in: its own box, which
 /// for a table is its grid without the captions.
@@ -891,19 +891,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             TextClipMasks::Apply(_)
         ) && super::has_text_clip(cv)
         {
-            let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
-            for index in (0..layers.len()).rev() {
-                let pass = if layers[index].clip == VisualBox::Text {
-                    TextClipPass::Text
-                } else {
-                    TextClipPass::Deferred
-                };
-                match runs.last_mut() {
-                    Some((last, Some((first, _)))) if *last == pass => *first = index,
-                    _ => runs.push((pass, Some((index, index)))),
-                }
-            }
-            runs
+            super::text_clip_runs(layers)
         } else {
             vec![(TextClipPass::Unsupported, None)]
         };
@@ -922,23 +910,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             );
             self.scene
                 .push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &group, None, None);
-            if passes.iter().enumerate().any(|(run, &(pass, range))| {
-                run > 0
-                    && pass == TextClipPass::Text
-                    && range.is_some_and(|(first, last)| {
-                        layers[first..=last].iter().any(super::layer_blends)
-                    })
-            }) {
-                self.warnings.push(RenderWarning::new(
-                    WarningKind::ResourceFallback {
-                        kind: ResourceKind::Image,
-                        url: None,
-                    },
-                    "background-blend-mode on a background-clip: text layer blends only with \
-                     the text-clipped layers next to it; the layers under them were left out"
-                        .into(),
-                ));
-            }
+            self.warnings
+                .extend(super::text_clip_blend_warning(layers, &passes));
         }
         for (run, &(pass, range)) in passes.iter().enumerate() {
             let env = BackgroundEnv {
