@@ -64,7 +64,9 @@ impl<'a> LinePaint<'a, '_> {
         // Different boxes keep their tree order, so a later box's shadow
         // still covers an earlier box's text.
         for segment in runs.chunk_by(|a, b| a.paint_box == b.paint_box) {
-            self.paint_shadows(paint, segment, &frame);
+            if self.text_shadows {
+                self.paint_shadows(paint, segment, &frame);
+            }
             if !self.vertical {
                 paint_decorations(paint, segment, DecorationPhase::BeforeGlyphs);
             }

@@ -416,17 +416,16 @@ pub(super) fn clip_path_shape(
 mod tests;
 
 /// The glyphs of `content` as a mask: its text runs in opaque black, under
-/// the clips and opacity groups they were painted in, and nothing else
-/// (blurred text shadows are left out). A
-/// `background-clip: text` layer shows only where the mask covers
+/// the clips and opacity groups they were painted in, and nothing else. The
+/// walk that records the content paints no text shadows (see
+/// `PaintWalk::paints_text_shadows`). A `background-clip: text` layer shows only where the mask covers
 /// (CSS Backgrounds 4 §2.6), whatever color the text is painted in.
 pub(super) fn glyph_mask(content: &Scene) -> Scene {
     let mut commands = Vec::new();
     // The depth inside a layer left out: the mask of a nested text-clipped
     // box, whose glyphs are already in the content that follows it, or a
-    // layer that only blurs, which holds the blurred shadow of text rather
-    // than the text itself (or an element blurred by its filter, whose
-    // glyphs blur away). The glyphs of an element under another filter are
+    // layer that only blurs: an element blurred by its filter, whose glyphs
+    // blur away. The glyphs of an element under another filter are
     // kept, unfiltered.
     let only_blurs = |filter: &anyrender::filters::Filter| matches!(filter.nodes(), [node] if matches!(node.effect, FilterEffect::GaussianBlur(_)));
     let mut nested_mask = 0usize;
