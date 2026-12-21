@@ -226,7 +226,8 @@ impl PageScene {
     /// # Errors
     /// Returns `RenderError::Configuration` for non-finite or non-positive
     /// dimensions and `RenderError::LimitExceeded` when the page exceeds the
-    /// shared raster edge or byte budget.
+    /// shared raster edge or byte budget, or when its filters ask for more
+    /// work than one page runs (`LimitKind::FilterWork`).
     ///
     /// # Panics
     /// - The `anyrender_vello_cpu` output buffer length differs from
@@ -268,6 +269,7 @@ impl PageScene {
                     page_box,
                     self.content_origin_y,
                 )
+                .and_then(|()| scene.check_filter_work());
             },
             size.width(),
             size.height(),
@@ -308,6 +310,7 @@ impl PageScene {
                     page_box,
                     pixel_source,
                 )
+                .and_then(|()| scene.check_filter_work());
             },
             size.width(),
             size.height(),

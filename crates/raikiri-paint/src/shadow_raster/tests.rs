@@ -695,47 +695,50 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
     assert!(along > 0 && across == 0, "along {along}, across {across}");
 }
 
-#[test]
-fn filters_past_the_work_budget_are_dropped() {
+/// The commands of a scene with `layers` blurred layers past the largest
+/// image, and what the scene's check of its filter work says.
+fn blurred_layers(layers: usize) -> (Vec<RenderCommand>, Result<(), raikiri_traits::RenderError>) {
     use anyrender::filters::FilterEffect;
-    let commands = shadow_commands(|scene| {
-        // Each layer is past the largest image, so its work counts as the
-        // largest image's pixels: the sixteenth fills the budget.
-        for _ in 0..17 {
-            scene.push_layer(
-                BlendMode::default(),
-                1.0,
-                Affine::IDENTITY,
-                &Rect::new(0.0, 0.0, 8000.0, 8000.0),
-                filter_of(vec![FilterEffect::invert(1.0)]),
-                None,
-            );
-            scene.fill(
-                Fill::NonZero,
-                Affine::IDENTITY,
-                Color::BLACK,
-                None,
-                &Rect::new(0.0, 0.0, 8000.0, 8000.0),
-            );
-            scene.pop_layer();
-        }
-    });
-    let layers: Vec<bool> = commands
-        .iter()
-        .filter_map(|command| match command {
-            RenderCommand::PushLayer(layer) => Some(layer.filter.is_some()),
-            _ => None,
-        })
-        .collect();
-    let mut expected = vec![true; 16];
-    expected.push(false);
-    assert_eq!(layers, expected);
-    // The last layer still paints its content.
-    let fills = commands
-        .iter()
-        .filter(|command| matches!(command, RenderCommand::Fill(_)))
-        .count();
-    assert_eq!(fills, 17);
+    let mut target = Scene::new();
+    let mut scene = ShadowImageScene::new(&mut target);
+    let page = Rect::new(0.0, 0.0, 8000.0, 8000.0);
+    for _ in 0..layers {
+        scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &page,
+            filter_of(vec![FilterEffect::blur(1.0)]),
+            None,
+        );
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::BLACK, None, &page);
+        scene.pop_layer();
+    }
+    let check = scene.check_filter_work();
+    (target.commands, check)
+}
+
+#[test]
+fn filters_past_the_work_budget_reject_the_picture() {
+    // Each layer is past the largest image, so its work counts as six
+    // passes over the largest image's pixels: ten stay within the budget.
+    let (commands, check) = blurred_layers(10);
+    assert!(check.is_ok(), "{check:?}");
+    assert_eq!(commands.len(), 30);
+    let (commands, check) = blurred_layers(11);
+    assert!(
+        matches!(
+            check,
+            Err(raikiri_traits::RenderError::LimitExceeded {
+                kind: raikiri_traits::LimitKind::FilterWork,
+                limit: 1_073_741_824,
+                actual: 1_107_296_256,
+            })
+        ),
+        "{check:?}"
+    );
+    // The layer past the budget is left out.
+    assert_eq!(commands.len(), 30);
 }
 
 #[test]

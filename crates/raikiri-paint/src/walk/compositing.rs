@@ -151,17 +151,17 @@ pub(super) fn css_filter(
     // The square of the standard deviation of the blurs just before the
     // current function: Gaussian blurs one after the other are one blur whose
     // variance is the sum of theirs, which runs once over the image.
-    let mut variance: Option<f32> = None;
+    let mut variance: Option<f64> = None;
     for function in cv.filter.iter() {
         if let FilterFunction::Blur(length) = function {
             let px = resolve_length_percentage(*length, cv.font_size, line_height, &context);
             #[rustfmt::skip]
             let ComputedLengthPercentage::Px(px) = px else { return None };
-            *variance.get_or_insert(0.0) += px.max(0.0).powi(2);
+            *variance.get_or_insert(0.0) += f64::from(px.max(0.0)).powi(2);
             continue;
         }
         if let Some(variance) = variance.take() {
-            effects.push(FilterEffect::blur(variance.sqrt()));
+            effects.push(FilterEffect::blur(variance.sqrt() as f32));
         }
         effects.push(match function {
             FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
@@ -191,7 +191,7 @@ pub(super) fn css_filter(
         });
     }
     if let Some(variance) = variance {
-        effects.push(FilterEffect::blur(variance.sqrt()));
+        effects.push(FilterEffect::blur(variance.sqrt() as f32));
     }
     Some(Arc::new(Filter::linear_list(effects.into_iter())))
 }
