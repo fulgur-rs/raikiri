@@ -466,14 +466,16 @@ pub(super) fn paints_all_text_on_lines(
     };
     // The `::before` and `::after` of an element are laid out apart from
     // its DOM children, so each is checked with its element.
+    // A generated box has no `::before` or `::after` of its own.
     let generated_on_lines = |element: usize| {
-        [PseudoElem::Before, PseudoElem::After]
-            .into_iter()
-            .all(|pseudo| {
-                !is_laid_out_generated_content(cascade, element, pseudo)
-                    || computed_for_id(cascade, generated_node_id(element, pseudo))
-                        .is_none_or(on_lines)
-            })
+        generated_origin(element).is_some()
+            || [PseudoElem::Before, PseudoElem::After]
+                .into_iter()
+                .all(|pseudo| {
+                    !is_laid_out_generated_content(cascade, element, pseudo)
+                        || computed_for_id(cascade, generated_node_id(element, pseudo))
+                            .is_none_or(on_lines)
+                })
     };
     if !generated_on_lines(node) {
         return false;

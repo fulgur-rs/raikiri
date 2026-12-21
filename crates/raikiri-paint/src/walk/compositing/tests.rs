@@ -1079,6 +1079,12 @@ fn an_inline_box_with_text_painted_apart_from_its_lines_keeps_skipping_text_clip
         assert_eq!(warnings.len(), 1, "{style}: {warnings:?}");
         assert!(!self::shape(&scene).contains('D'), "{style}");
     }
+    // A generated inline clipped to its own text is masked like an element.
+    let (scene, warnings) = painted(
+        "<style>.c::before{content:'b';background:red;background-clip:text}</style><p><span class=c>a</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(self::shape(&scene).contains('D'));
     // Out-of-flow and hidden descendants leave the mask to the lines.
     let (scene, warnings) = painted(
         "<p><span style=\"background:red;background-clip:text\">a\
