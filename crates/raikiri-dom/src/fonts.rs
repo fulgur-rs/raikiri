@@ -915,7 +915,7 @@ impl WebFontSource {
 /// URL, so a hit needs the exact same encoded file. The least recently used
 /// entries are dropped past the byte or file limit. Every cache also charges
 /// its entries to one process-wide budget, so many caches together keep at
-/// most [`DecodedFontCache::MAX_PROCESS_BYTES`].
+/// most `DecodedFontCache::MAX_PROCESS_BYTES`.
 #[doc(hidden)]
 pub struct DecodedFontCache {
     hasher: std::collections::hash_map::RandomState,
@@ -945,7 +945,7 @@ impl DecodedFontEntry {
     }
 }
 
-/// Bytes kept by every [`DecodedFontCache`] of the process.
+/// Bytes kept by every `DecodedFontCache` of the process.
 static PROCESS_DECODED_FONT_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 impl Default for DecodedFontCache {
