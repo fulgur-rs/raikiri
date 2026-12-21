@@ -348,23 +348,25 @@ impl PageLayout<'_, '_> {
                     local.replace_page(PageCascadeResult::clone(&page));
                     local
                 };
-                match continuation::compact::attempt(
+                continuation::compact::attempt(
                     &inputs,
                     &document,
                     self.first_cascade,
                     &mut slices,
                     &mut page_geometries,
                     &window_cascade,
-                )? {
-                    Some(copies) => copies,
-                    None => continuation::continue_at_page_widths(
-                        &inputs,
-                        &document,
-                        self.first_cascade,
-                        &mut slices,
-                        &mut page_geometries,
-                    )?,
-                }
+                )
+                .or_else(|error| {
+                    error.recover(|| {
+                        continuation::continue_at_page_widths(
+                            &inputs,
+                            &document,
+                            self.first_cascade,
+                            &mut slices,
+                            &mut page_geometries,
+                        )
+                    })
+                })?
             }
             None => {
                 debug_assert!(

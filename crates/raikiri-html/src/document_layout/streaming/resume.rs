@@ -70,7 +70,14 @@ pub(super) fn resume_point(
     // began there: its start is the one the relayout resumed at, not one it
     // can name.
     let slot = out.layout_slot_for_page(page);
-    if slot > 0 && out.continuations[slot - 1].first_page == page {
+    // Compact continuations always begin a new run on each page.
+    // Never use an extracted arena as a parser checkpoint.
+    if slot > 0
+        && (out.continuations[slot - 1].first_page == page
+            || out.continuations[slot - 1]
+                .document
+                .is_continuation_window())
+    {
         return None;
     }
     // A run lays out a bounded number of pages again beside floats that
@@ -99,11 +106,6 @@ pub(super) fn resume_point(
         return None;
     }
     let (layout_document, layout_cascade) = out.layout_for_page(page);
-    // A checkpoint must refer to the parser arena, including earlier
-    // siblings. Replay if the page belongs to a compact projection.
-    if layout_document.is_continuation_window() {
-        return None;
-    }
     let start = layout_document.page_start(layout_cascade, page)?;
     // A relayout begins its first page at the page start's offset, which
     // cannot reproduce a line straddling the page's top edge.

@@ -66,6 +66,18 @@ pub enum PageStartToken {
 }
 
 impl PageStartToken {
+    /// Translate a page start between node arenas, preserving its line offset.
+    #[doc(hidden)]
+    pub fn map_node(self, map: impl FnOnce(usize) -> Option<usize>) -> Option<Self> {
+        Some(match self {
+            Self::Line { text, offset } => Self::Line {
+                text: map(text)?,
+                offset,
+            },
+            Self::Node(id) => Self::Node(map(id)?),
+        })
+    }
+
     /// The node the token belongs to.
     pub fn node(self) -> usize {
         match self {

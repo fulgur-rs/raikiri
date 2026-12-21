@@ -482,6 +482,7 @@ fn independent_float_flex_and_grid_groups_are_extracted_whole() {
             .collect();
         let html = format!("{ALTERNATING}{blocks}");
         same_pages(&html);
+        matches_existing_continuations(&html);
         let layout = laid_out(&html);
         assert!(layout.out.continuations.len() > 8);
         for copy in &layout.out.continuations {
@@ -499,6 +500,102 @@ fn uncontained_floats_keep_the_full_document_path() {
     same_pages(&html);
     let layout = laid_out(&html);
     assert!(!layout.out.continuations.is_empty());
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| !copy.document.is_continuation_window())
+    );
+}
+
+#[test]
+fn compact_clips_and_images_keep_their_original_owners() {
+    struct Missing;
+    impl raikiri_traits::ImagePixelSource for Missing {
+        fn get_decoded(
+            &self,
+            _: &url::Url,
+        ) -> Option<std::sync::Arc<raikiri_traits::DecodedImage>> {
+            None
+        }
+    }
+    let blocks: String = (0..12).map(|i| format!(
+        "<section id='box{i}' style='overflow:hidden;width:60px;height:20px;break-before:page'><img width='80' height='12' src='https://example.org/{i}.png'></section>\n"
+    )).collect();
+    let html = format!("{ALTERNATING}{blocks}");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    let page = layout.page(8).unwrap();
+    assert!(page.document.is_continuation_window());
+    let clip = page.overflow_clips().next().unwrap();
+    assert_eq!(page.dom().attr(clip.node, "id"), Some("box8"));
+    assert!(page.computed(clip.node).is_some());
+    let image = page
+        .fragments()
+        .find(|f| page.dom().local_name(f.node()) == Some("img"))
+        .unwrap();
+    assert_eq!(
+        page.dom().attr(image.node(), "src"),
+        Some("https://example.org/8.png")
+    );
+    assert!(page.placed_image(&image, &Missing).is_none());
+}
+
+// Disabling all omissions also disables the existing relayout after a
+// float. Compare against the production path with extraction alone off.
+fn matches_existing_continuations(html: &str) {
+    use crate::render::continuation::EXTRACT_WINDOWS;
+    EXTRACT_WINDOWS.set(false);
+    let reference = pages(html);
+    EXTRACT_WINDOWS.set(true);
+    assert_eq!(pages(html), reference);
+}
+
+#[test]
+fn compact_rejects_clipped_roots_anonymous_blocks_and_controls() {
+    let blocks = "<p style='break-before:page;margin:0'>paragraph</p>".repeat(10);
+    for (prefix, pages) in [
+        ("<body style='overflow:hidden'>", 10),
+        ("<span>inline</span>", 11),
+        ("<div><input></div>", 11),
+    ] {
+        let html = format!("{ALTERNATING}{prefix}{blocks}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), pages, "{prefix}");
+        assert!(!layout.out.continuations.is_empty(), "{prefix}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|copy| !copy.document.is_continuation_window()),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn compact_falls_back_when_a_box_continues_past_its_float() {
+    let lines = "line<br>".repeat(15);
+    let groups = format!(
+        "<section style='display:flow-root;break-before:page'>\
+         <div style='float:left;width:40px;height:30px'></div>\
+         <div style='overflow:hidden'>{lines}</div></section>"
+    )
+    .repeat(4);
+    let html = format!("{ALTERNATING}{groups}");
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .any(|copy| copy.beside_floats)
+    );
+    assert_eq!(layout.page(1).unwrap().text_runs()[0].origin.0, 0.0);
     assert!(
         layout
             .out

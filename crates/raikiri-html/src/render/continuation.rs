@@ -92,6 +92,8 @@ pub struct ContinuationInputs<'a> {
 thread_local! {
     /// Whether relayouts on this thread leave content out of their copies.
     pub(crate) static LEAVE_CONTENT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Disable only extraction, keeping the existing float and sibling handling.
+    pub(crate) static EXTRACT_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// How many windowed copies relayouts on this thread kept.
     pub(crate) static WINDOWED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many copies that leave the content before their start out
@@ -786,7 +788,7 @@ fn relayout_with_windows(
         let copy = relaid_out(copy, true);
         if reaches_the_next_run(axis, &copy, cut) {
             #[cfg(test)]
-            count_left_out(&before, true);
+            count_left_out(!before.is_empty(), true);
             return Ok(Some(copy));
         }
     }
@@ -794,7 +796,7 @@ fn relayout_with_windows(
         && let Some(copy) = relayout(&before, true)?
     {
         #[cfg(test)]
-        count_left_out(&before, false);
+        count_left_out(!before.is_empty(), false);
         return Ok(Some(relaid_out(copy, false)));
     }
     Ok(relayout(&[], false)?.map(|copy| relaid_out(copy, false)))
@@ -802,8 +804,8 @@ fn relayout_with_windows(
 
 /// Count a kept copy that leaves `before` out, and a window when `windowed`.
 #[cfg(test)]
-fn count_left_out(before: &[usize], windowed: bool) {
-    if !before.is_empty() {
+fn count_left_out(before: bool, windowed: bool) {
+    if before {
         LEFT_OUT_BEFORE.with(|count| count.set(count.get() + 1));
     }
     if windowed {

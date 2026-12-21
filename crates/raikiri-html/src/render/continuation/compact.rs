@@ -15,10 +15,10 @@ struct Groups {
 impl Groups {
     fn collect(dom: &Document, cascade: &CascadeResult) -> Option<Self> {
         let root = dom.document_element_index()?;
-        let body = raikiri_dom::paint_rules::find_paint_root(dom)?;
-        if dom.parent_of(body) != Some(root) || dom.get_node(body)?.tag_name() != Some("body") {
-            return None;
-        }
+        let body = raikiri_dom::paint_rules::find_paint_root(dom).filter(|&id| {
+            dom.parent_of(id) == Some(root)
+                && dom.get_node(id).and_then(|node| node.tag_name()) == Some("body")
+        })?;
         let children = &dom.get_node(body)?.children;
         if children.len() < 3
             || dom.has_window_ids()
@@ -137,18 +137,28 @@ impl Groups {
     }
 }
 
-fn translate(
-    token: PageStartToken,
-    map: impl FnOnce(usize) -> Option<usize>,
-) -> Option<PageStartToken> {
-    Some(match token {
-        PageStartToken::Line { text, offset } => PageStartToken::Line {
-            text: map(text)?,
-            offset,
-        },
-        PageStartToken::Node(id) => PageStartToken::Node(map(id)?),
-        _ => return None,
-    })
+// Keep cancellation and layout failures distinct from unsupported windows.
+pub(in crate::render) enum TrialError {
+    Fallback,
+    Layout(LayoutError),
+}
+
+use TrialError::Fallback;
+
+impl TrialError {
+    pub(in crate::render) fn recover(
+        self,
+        full: impl FnOnce() -> Result<Vec<Continuation>, LayoutError>,
+    ) -> Result<Vec<Continuation>, LayoutError> {
+        match self {
+            Self::Fallback => full(),
+            Self::Layout(error) => Err(error),
+        }
+    }
+}
+
+fn require(condition: bool) -> Result<(), TrialError> {
+    condition.then_some(()).ok_or(Fallback)
 }
 
 type WindowCascade<'a> = dyn Fn(&PageSlice, &[usize]) -> CascadeResult + 'a;
@@ -160,24 +170,26 @@ pub(in crate::render) fn attempt(
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
     cascade_for: &WindowCascade<'_>,
-) -> Result<Option<Vec<Continuation>>, LayoutError> {
+) -> Result<Vec<Continuation>, TrialError> {
     #[cfg(test)]
-    if !LEAVE_CONTENT_OUT.with(std::cell::Cell::get) {
-        return Ok(None);
+    if !LEAVE_CONTENT_OUT.with(std::cell::Cell::get) || !EXTRACT_WINDOWS.with(std::cell::Cell::get)
+    {
+        return Err(Fallback);
     }
     if slices.len() < 3 || !alternating(geometries) {
-        return Ok(None);
+        return Err(Fallback);
     }
     let Some(groups) = Groups::collect(inputs.pristine, original) else {
-        return Ok(None);
+        return Err(Fallback);
     };
     let floats = original
         .computed
         .iter()
         .any(|style| style.float != FloatValue::None);
-    if floats && !first.pages_beside_ended_floats(original).is_empty() {
-        return Ok(None);
-    }
+    let check_floats = |doc: &Document, styles: &CascadeResult| {
+        require(!floats || doc.pages_beside_ended_floats(styles).is_empty())
+    };
+    check_floats(first, original)?;
     // A failed trial must not leave a truncated run for the full-size path.
     let mut trial = slices.clone();
     let mut sizes = geometries.clone();
@@ -190,22 +202,16 @@ pub(in crate::render) fn attempt(
         let (doc, styles) = copies
             .last()
             .map_or((first, original), |copy| (&copy.document, &copy.cascade));
-        let Some(mut start) = doc.page_start(styles, page as u32) else {
-            return Ok(None);
-        };
-        if !doc
-            .page_content_before(styles, page as u32, start.token)
-            .is_empty()
-        {
-            return Ok(None);
-        }
-        let Some(token) = translate(start.token, |id| doc.source_node_index(id)) else {
-            return Ok(None);
-        };
-        let group = groups.group[token.node()];
-        if group == usize::MAX {
-            return Ok(None);
-        }
+        let mut start = doc.page_start(styles, page as u32).ok_or(Fallback)?;
+        let before = doc.page_content_before(styles, page as u32, start.token);
+        // A preceding sibling could be absent from the extracted group.
+        require(before.is_empty())?;
+        let token = start
+            .token
+            .map_node(|id| doc.source_node_index(id))
+            .ok_or(Fallback)?;
+        let group = *groups.group.get(token.node()).ok_or(Fallback)?;
+        require(group != usize::MAX)?;
         // A tall descendant can paint beyond its group's block. Do not
         // discard that group even if the break itself names the next one.
         let crossing = doc.crossing_boxes(page as u32);
@@ -233,7 +239,7 @@ pub(in crate::render) fn attempt(
                 !continued
             }) || doc.page_text_roots(index as u32).any(omitted)
         }) {
-            return Ok(None);
+            return Err(Fallback);
         }
 
         let mut count = initial_count;
@@ -241,14 +247,11 @@ pub(in crate::render) fn attempt(
             let end = group.saturating_add(count);
             let (ids, guard) = groups.window(group, end);
             let cascade = cascade_for(&trial[page], &ids);
-            let Some(mut document) = inputs.pristine.extract_continuation(ids) else {
-                return Ok(None);
-            };
+            let mut document = inputs.pristine.extract_continuation(ids).ok_or(Fallback)?;
             document.inherit_continuation_counters(&cascade, first, original);
-            let Some(local) = translate(token, |id| document.local_node_index(id)) else {
-                return Ok(None);
-            };
-            start.token = local;
+            start.token = token
+                .map_node(|id| document.local_node_index(id))
+                .ok_or(Fallback)?;
             let earlier: Vec<_> = crossing
                 .iter()
                 .filter_map(|item| {
@@ -262,7 +265,7 @@ pub(in crate::render) fn attempt(
                 page,
                 start,
                 earlier: Some(&earlier),
-                content_before: Some(&[]),
+                content_before: Some(&before),
                 left_out: &[],
             };
             let layout = Relayout::prepared(
@@ -274,21 +277,10 @@ pub(in crate::render) fn attempt(
                 document,
                 cascade,
             );
-            let Some((copy, pages)) = layout.run()? else {
-                return Ok(None);
-            };
-            if floats
-                && !copy
-                    .document
-                    .pages_beside_ended_floats(&copy.cascade)
-                    .is_empty()
-            {
-                return Ok(None);
-            }
+            let (copy, pages) = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
+            check_floats(&copy.document, &copy.cascade)?;
             let resolved = (inputs.page_geometries)(&pages);
-            if !alternating(&resolved) {
-                return Ok(None);
-            }
+            require(alternating(&resolved))?;
             if let Some(guard) = guard {
                 // The next break must precede the last retained block. Its
                 // trailing margin and break-after can depend on a sibling.
@@ -303,14 +295,7 @@ pub(in crate::render) fn attempt(
                 }
             }
             #[cfg(test)]
-            count_left_out(
-                if group > 0 {
-                    std::slice::from_ref(&group)
-                } else {
-                    &[]
-                },
-                guard.is_some(),
-            );
+            count_left_out(group > 0, guard.is_some());
             break (copy, pages, resolved);
         };
         trial.truncate(page);
@@ -322,7 +307,7 @@ pub(in crate::render) fn attempt(
     }
     *slices = trial;
     *geometries = sizes;
-    Ok(Some(copies))
+    Ok(copies)
 }
 
 fn alternating(sizes: &[ResolvedPageGeometry]) -> bool {
@@ -330,3 +315,6 @@ fn alternating(sizes: &[ResolvedPageGeometry]) -> bool {
         .windows(2)
         .all(|pair| (pair[0].content_box.width - pair[1].content_box.width).abs() > WIDTH_TOLERANCE)
 }
+
+#[cfg(test)]
+mod tests;
