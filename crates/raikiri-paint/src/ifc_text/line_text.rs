@@ -440,13 +440,14 @@ pub(super) fn paints_all_text_on_lines(
         .map(|node| node.children.clone())
         .unwrap_or_default();
     while let Some(id) = pending.pop() {
-        let Some(cv) = cascade.computed.get(id) else {
+        // Hidden and out-of-flow positioned descendants are left out.
+        let in_flow = |cv: &&raikiri_style::ComputedValues| {
+            cv.display != DisplayValue::None
+                && !matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed)
+        };
+        let Some(cv) = cascade.computed.get(id).filter(in_flow) else {
             continue;
         };
-        let out_of_flow = matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed);
-        if cv.display == DisplayValue::None || out_of_flow {
-            continue;
-        }
         if cv.float != FloatValue::None
             || !matches!(cv.display, DisplayValue::Inline | DisplayValue::Contents)
         {
