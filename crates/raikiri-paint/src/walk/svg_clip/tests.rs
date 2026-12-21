@@ -32,6 +32,11 @@ const CLIPS: &str = "<svg width=0 height=0>\
     <clipPath id=c><circle cx=50 cy=50 r=25% /></clipPath>\
     <clipPath id=e></clipPath><rect id=r width=1 height=1 /></svg>";
 
+/// The reference `url` once it was asked for.
+fn reference<'a>(outlines: &'a SvgClipOutlines, url: &str) -> &'a Reference {
+    outlines.references[url].as_ref().unwrap()
+}
+
 #[test]
 fn every_box_size_takes_its_outline_from_the_probes() {
     let document = document(CLIPS);
@@ -47,9 +52,18 @@ fn every_box_size_takes_its_outline_from_the_probes() {
         let empty = outlines.outline(&document, "#e", width, height).unwrap();
         assert!(empty.0.elements().is_empty(), "{empty:?}");
     }
-    // None of them was parsed for its own size.
-    assert_eq!(outlines.per_size_parses, 0);
-    assert!(outlines.per_size.is_empty());
+    for url in ["#u", "#o", "#p", "#e"] {
+        let reference = reference(&outlines, url);
+        // Only the first size was parsed as it is; the others took the fit.
+        assert_eq!(reference.sizes.len(), 1, "{url}");
+        assert_eq!(reference.per_size_parses, 0, "{url}");
+        assert!(
+            reference.fitted.as_ref().unwrap().as_ref().unwrap().linear,
+            "{url}"
+        );
+    }
+    // The clip paths of the one `<svg>` share its serialization.
+    assert_eq!(outlines.sources.len(), 1);
 }
 
 #[test]
@@ -65,13 +79,30 @@ fn a_reference_to_no_clip_path_clips_nothing() {
 }
 
 #[test]
-fn an_empty_box_clips_with_user_space_units_only() {
+fn an_empty_or_unbounded_box_clips_with_user_space_units_only() {
     let document = document(CLIPS);
     let mut outlines = SvgClipOutlines::default();
-    let user = outlines.outline(&document, "#u", 0.0, 10.0).unwrap();
-    assert_bounds(&user, (10.0, 5.0, 30.0, 35.0));
-    let object = outlines.outline(&document, "#o", 10.0, 0.0).unwrap();
-    assert!(object.0.elements().is_empty(), "{object:?}");
+    for (width, height) in [(0.0, 10.0), (f64::INFINITY, 10.0), (10.0, f64::NAN)] {
+        let user = outlines.outline(&document, "#u", width, height).unwrap();
+        assert_bounds(&user, (10.0, 5.0, 30.0, 35.0));
+        let object = outlines.outline(&document, "#o", width, height).unwrap();
+        assert!(object.0.elements().is_empty(), "{object:?}");
+    }
+}
+
+#[test]
+fn a_clamp_of_small_boxes_is_not_fitted() {
+    // The corner radius is capped at half the rectangle in small boxes only.
+    let document = document(
+        "<svg width=0 height=0><clipPath id=k><rect width=50% height=50% rx=20 /></clipPath></svg>",
+    );
+    let mut outlines = SvgClipOutlines::default();
+    outlines.outline(&document, "#k", 300.0, 300.0).unwrap();
+    let small = outlines.outline(&document, "#k", 30.0, 30.0).unwrap();
+    assert_bounds(&small, (0.0, 0.0, 15.0, 15.0));
+    let reference = reference(&outlines, "#k");
+    assert!(!reference.fitted.as_ref().unwrap().as_ref().unwrap().linear);
+    assert_eq!(reference.per_size_parses, 1);
 }
 
 #[test]
@@ -80,6 +111,7 @@ fn an_outline_that_does_not_follow_the_box_linearly_is_parsed_per_size_up_to_a_l
     let mut outlines = SvgClipOutlines::default();
     // The radius is a percentage of the box diagonal.
     let radius = |width: f64, height: f64| 0.25 * ((width * width + height * height) / 2.0).sqrt();
+    outlines.outline(&document, "#c", 7.0, 7.0).unwrap();
     let circle = outlines.outline(&document, "#c", 100.0, 300.0).unwrap();
     let r = radius(100.0, 300.0);
     let (x0, y0, x1, y1) = bounds(&circle);
@@ -92,17 +124,66 @@ fn an_outline_that_does_not_follow_the_box_linearly_is_parsed_per_size_up_to_a_l
     );
     // The same size again is cached.
     outlines.outline(&document, "#c", 100.0, 300.0).unwrap();
-    assert_eq!(outlines.per_size_parses, 1);
-    for size in 1..=PER_SIZE_PARSES {
+    assert_eq!(reference(&outlines, "#c").per_size_parses, 1);
+    for size in 2..=PER_SIZE_PARSES {
         outlines
             .outline(&document, "#c", size as f64, 10.0)
             .unwrap();
     }
-    assert_eq!(outlines.per_size_parses, PER_SIZE_PARSES);
-    // Past the limit the fit of the probes stands in.
+    assert_eq!(reference(&outlines, "#c").per_size_parses, PER_SIZE_PARSES);
+    // Past the limit the fit of the probes stands in, but a size parsed
+    // before keeps its outline.
     let fitted = outlines.outline(&document, "#c", 999.0, 10.0).unwrap();
     assert!(!fitted.0.elements().is_empty());
-    assert_eq!(outlines.per_size_parses, PER_SIZE_PARSES);
+    assert_eq!(
+        outlines.outline(&document, "#c", 100.0, 300.0),
+        Some(circle)
+    );
+    assert_eq!(reference(&outlines, "#c").per_size_parses, PER_SIZE_PARSES);
+    // The limit is per reference.
+    outlines.outline(&document, "#u", 1.0, 1.0).unwrap();
+    assert_eq!(reference(&outlines, "#u").sizes.len(), 1);
+}
+
+#[test]
+fn parsing_stops_at_the_budget_and_warns_once() {
+    let document = document(CLIPS);
+    let mut outlines = SvgClipOutlines::default();
+    assert!(outlines.take_warning().is_none());
+    outlines.outline(&document, "#u", 10.0, 10.0).unwrap();
+    // The first parse used up the budget: the probes cannot be parsed.
+    outlines.budget.limit = outlines.budget.parsed;
+    assert!(outlines.outline(&document, "#u", 20.0, 20.0).is_none());
+    assert!(
+        reference(&outlines, "#u")
+            .fitted
+            .as_ref()
+            .unwrap()
+            .is_none()
+    );
+    for size in 2..=PER_SIZE_PARSES {
+        assert!(
+            outlines
+                .outline(&document, "#u", size as f64, 1.0)
+                .is_none()
+        );
+    }
+    assert!(outlines.outline(&document, "#u", 999.0, 1.0).is_none());
+    assert_eq!(reference(&outlines, "#u").per_size_parses, PER_SIZE_PARSES);
+    let warning = outlines.take_warning().expect("a warning");
+    assert!(
+        matches!(
+            warning.kind,
+            WarningKind::ResourceLimitExceeded { kind: ResourceKind::Svg, limit, actual } if actual > limit
+        ),
+        "{warning:?}"
+    );
+    assert!(outlines.take_warning().is_none());
+    // The first size still keeps its outline.
+    assert_bounds(
+        &outlines.outline(&document, "#u", 10.0, 10.0).unwrap(),
+        (10.0, 5.0, 30.0, 35.0),
+    );
 }
 
 #[test]

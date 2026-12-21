@@ -3,59 +3,86 @@
 //!
 //! Finding an outline means serializing the `<svg>` that holds the clip path
 //! and parsing it again, which costs as much as the size of that SVG. Boxes
-//! of many sizes may name the same clip path, so the outline is parsed at a
-//! few probe sizes once, and the outline of any other size is worked out
-//! from them: the points of an outline in `objectBoundingBox` units scale
-//! with the box, those in `userSpaceOnUse` units stay put, and percentages
-//! of the box move them linearly. An outline that follows the box size in
-//! any other way (a circle radius in percent of the box diagonal) is parsed
-//! for each size, up to [`PER_SIZE_PARSES`] times per document.
+//! of many sizes may name the same clip path, so once a second size is asked
+//! for, the outline is parsed at a few probe sizes, and the outline of any
+//! other size is worked out from them: the points of an outline in
+//! `objectBoundingBox` units scale with the box, those in `userSpaceOnUse`
+//! units stay put, and percentages of the box move them linearly. An outline
+//! that follows the box size in any other way (a circle radius in percent of
+//! the box diagonal) is parsed for each size, up to [`PER_SIZE_PARSES`] times
+//! per reference. All the parsing of one document is bounded by
+//! [`PARSE_BUDGET`] bytes of SVG.
 
 use super::compositing::ClipShape;
 use kurbo::{BezPath, PathEl, Point, Vec2};
 use peniko::Fill;
+use raikiri_traits::{RenderWarning, ResourceKind, WarningKind};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-/// The box size every outline is parsed at, and the sizes one step wider and
+/// The box size the outline is fitted at, and the sizes one step wider and
 /// one step taller (powers of two keep the steps exact).
 const PROBE: f64 = 256.0;
-/// A box size the linear fit of the probes is checked against.
-const CHECK: (f64, f64) = (768.0, 1280.0);
-/// How many outlines that do not follow the box size linearly are parsed for
-/// one box size each, over one document. Past that, the fit of the probes
-/// stands in, so that a document cannot make painting parse its SVG once per
-/// box.
+/// Box sizes the linear fit of the probes is checked against: one larger
+/// than the probes, and one small enough that clamps (a corner radius capped
+/// at half the rectangle) take effect.
+const CHECKS: [(f64, f64); 2] = [(768.0, 1280.0), (12.0, 20.0)];
+/// How many outlines of one reference that does not follow the box size
+/// linearly are parsed for one box size each. Past that, the fit of the
+/// probes stands in, so that a document cannot make painting parse its SVG
+/// once per box.
 const PER_SIZE_PARSES: usize = 32;
+/// The bytes of SVG source that finding the outlines of one document may
+/// parse. Past that, the references left clip nothing.
+const PARSE_BUDGET: usize = 64 << 20;
 
 /// The outlines of the clip paths of one document, by reference.
-#[derive(Default)]
 pub(super) struct SvgClipOutlines {
     /// The first element of the document with each `id`, in tree order.
     ids: Option<HashMap<String, usize>>,
-    /// The fitted outline of each reference; `None` for a reference that
-    /// clips nothing.
-    fits: HashMap<String, Option<Fitted>>,
+    /// The serialization of each `<svg>` that holds a referenced clip path.
+    sources: HashMap<usize, Option<Arc<str>>>,
+    /// Each reference; `None` for a reference to no clip path.
+    references: HashMap<String, Option<Reference>>,
+    /// The bytes of SVG source parsed, and the most it may be.
+    budget: Budget,
+}
+
+/// How much SVG source finding the outlines has parsed.
+struct Budget {
+    parsed: usize,
+    limit: usize,
+    /// The bytes that parsing would have reached when the limit first
+    /// stopped it, until it is reported.
+    exceeded: Option<usize>,
+}
+
+/// One clip path that `clip-path: url()` names.
+struct Reference {
+    /// The units of the clip path are `objectBoundingBox`.
+    object_bounding_box: bool,
+    /// The `<svg>` that holds the clip path, serialized.
+    source: Arc<str>,
+    /// The `id` of the clip path.
+    id: String,
     /// The outlines parsed for one box size each.
-    per_size: HashMap<(String, u64, u64), Option<ClipShape>>,
-    /// How many outlines were parsed for one box size each.
+    sizes: HashMap<(u64, u64), Option<ClipShape>>,
+    /// The fit of the outline to the box size, once a second size is asked
+    /// for; `Some(None)` when the probes could not be parsed.
+    fitted: Option<Option<Fitted>>,
+    /// How many outlines were parsed for one box size each after the fit.
     per_size_parses: usize,
 }
 
 /// What the probes found out about the outline of one clip path.
 struct Fitted {
-    /// The units of the clip path are `objectBoundingBox`.
-    object_bounding_box: bool,
     /// The outline at any box size, worked out from the probes.
     fit: Fit,
     /// Whether the fit gives the outline of every box size; when not, the
-    /// outline is parsed for each size from `source`.
+    /// outline is parsed for each size.
     linear: bool,
-    /// The `<svg>` that holds the clip path, serialized.
-    source: String,
-    /// The `id` of the clip path.
-    id: String,
 }
 
 /// The outline of a clip path as a function of the box size.
@@ -71,6 +98,21 @@ enum Fit {
     },
 }
 
+impl Default for SvgClipOutlines {
+    fn default() -> Self {
+        Self {
+            ids: None,
+            sources: HashMap::new(),
+            references: HashMap::new(),
+            budget: Budget {
+                parsed: 0,
+                limit: PARSE_BUDGET,
+                exceeded: None,
+            },
+        }
+    }
+}
+
 impl SvgClipOutlines {
     /// The outline of the SVG `clipPath` element of `document` that the
     /// `clip-path` reference `url` names, for a box of `width` by `height`
@@ -84,35 +126,134 @@ impl SvgClipOutlines {
         width: f64,
         height: f64,
     ) -> Option<ClipShape> {
-        if !self.fits.contains_key(url) {
-            let ids = self.ids.get_or_insert_with(|| element_ids(document));
-            let fitted = fit_clip_path(document, ids, url);
-            self.fits.insert(url.to_owned(), fitted);
+        if !self.references.contains_key(url) {
+            let reference = self.reference(document, url);
+            self.references.insert(url.to_owned(), reference);
         }
-        let fitted = self.fits.get(url)?.as_ref()?;
+        let Self {
+            references, budget, ..
+        } = self;
+        let reference = references.get_mut(url)?.as_mut()?;
         // An empty box has no bounding box for `objectBoundingBox` units to
         // map onto, and they clip everything away. Units of `userSpaceOnUse`
         // do not depend on the size of the box: any size outlines them.
-        let (width, height) = if width > 0.0 && height > 0.0 {
+        let sized = |length: f64| length.is_finite() && length > 0.0;
+        let (width, height) = if sized(width) && sized(height) {
             (width, height)
-        } else if fitted.object_bounding_box {
+        } else if reference.object_bounding_box {
             return Some((BezPath::new(), Fill::NonZero));
         } else {
             (1.0, 1.0)
         };
-        if fitted.linear || self.per_size_parses >= PER_SIZE_PARSES {
-            return Some(fitted.fit.at(width, height));
-        }
-        let key = (url.to_owned(), width.to_bits(), height.to_bits());
-        if let Some(outline) = self.per_size.get(&key) {
+        let key = (width.to_bits(), height.to_bits());
+        if let Some(outline) = reference.sizes.get(&key) {
             return outline.clone();
         }
-        self.per_size_parses += 1;
-        let outline = parse_outline(&fitted.source, &fitted.id, width, height);
-        let shape =
-            outline.map(|outline| outline.unwrap_or_else(|| (BezPath::new(), Fill::NonZero)));
-        self.per_size.insert(key, shape.clone());
-        shape
+        // Most references are named by boxes of one size: the first size is
+        // parsed as it is, and the probes wait for a second one.
+        if !reference.sizes.is_empty() {
+            let fitted = reference
+                .fitted
+                .get_or_insert_with(|| fit(budget, &reference.source, &reference.id));
+            let parses_left = reference.per_size_parses < PER_SIZE_PARSES;
+            match fitted {
+                Some(fitted) if fitted.linear || !parses_left => {
+                    return Some(fitted.fit.at(width, height));
+                }
+                None if !parses_left => return None,
+                _ => reference.per_size_parses += 1,
+            }
+        }
+        let outline = budget
+            .parse(&reference.source, &reference.id, width, height)
+            .map(|outline| outline.unwrap_or_else(|| (BezPath::new(), Fill::NonZero)));
+        reference.sizes.insert(key, outline.clone());
+        outline
+    }
+
+    /// The warning that the parse budget ran out, once.
+    pub(super) fn take_warning(&mut self) -> Option<RenderWarning> {
+        let actual = self.budget.exceeded.take()?;
+        Some(RenderWarning::new(
+            WarningKind::ResourceLimitExceeded {
+                kind: ResourceKind::Svg,
+                limit: self.budget.limit as u64,
+                actual: actual as u64,
+            },
+            "clip-path: SVG clip paths past the parse budget clip nothing".to_owned(),
+        ))
+    }
+
+    /// The clip path that `url` names, or `None` when it names no
+    /// `clipPath` of `document`.
+    fn reference(&mut self, document: &raikiri_dom::Document, url: &str) -> Option<Reference> {
+        let id = url.strip_prefix('#')?;
+        let is_svg = |node_id: usize, tag: &str| {
+            document.get_node(node_id).is_some_and(|node| {
+                node.tag_name() == Some(tag) && node.namespace_uri() == Some(SVG_NS)
+            })
+        };
+        let clip = *self
+            .ids
+            .get_or_insert_with(|| element_ids(document))
+            .get(id)?;
+        if !is_svg(clip, "clipPath") {
+            return None;
+        }
+        let svg = document
+            .ancestors(clip)
+            .find(|&ancestor| is_svg(ancestor, "svg"))?;
+        // Clip paths of one `<svg>` share its serialization.
+        let source = self
+            .sources
+            .entry(svg)
+            .or_insert_with(|| {
+                document
+                    .serialize_svg_subtree(svg)
+                    .ok()
+                    .flatten()
+                    .map(Arc::from)
+            })
+            .clone()?;
+        Some(Reference {
+            object_bounding_box: document.get_node(clip)?.attribute("clipPathUnits")
+                == Some("objectBoundingBox"),
+            source,
+            id: id.to_owned(),
+            sizes: HashMap::new(),
+            fitted: None,
+            per_size_parses: 0,
+        })
+    }
+}
+
+impl Budget {
+    /// The outline of the clip path `id` of `source` for a box of `width` by
+    /// `height`: `None` when the clip path cannot be parsed or the budget
+    /// has run out, `Some(None)` when the parser left the box out.
+    fn parse(
+        &mut self,
+        source: &str,
+        id: &str,
+        width: f64,
+        height: f64,
+    ) -> Option<Option<ClipShape>> {
+        let parsed = self.parsed.saturating_add(source.len());
+        if parsed > self.limit {
+            self.exceeded.get_or_insert(parsed);
+            return None;
+        }
+        self.parsed = parsed;
+        let outline =
+            raikiri_svg::clip_path_outline(source, id, width as f32, height as f32).ok()?;
+        Some(outline.map(|outline| {
+            let fill = if outline.even_odd {
+                Fill::EvenOdd
+            } else {
+                Fill::NonZero
+            };
+            (outline.path, fill)
+        }))
     }
 }
 
@@ -158,65 +299,25 @@ fn element_ids(document: &raikiri_dom::Document) -> HashMap<String, usize> {
     ids
 }
 
-/// Parse the clip path that `url` names at the probe sizes and fit its
-/// outline to the box size; `None` when the reference clips nothing.
-fn fit_clip_path(
-    document: &raikiri_dom::Document,
-    ids: &HashMap<String, usize>,
-    url: &str,
-) -> Option<Fitted> {
-    let id = url.strip_prefix('#')?;
-    let is_svg = |node_id: usize, tag: &str| {
-        document.get_node(node_id).is_some_and(|node| {
-            node.tag_name() == Some(tag) && node.namespace_uri() == Some(SVG_NS)
-        })
-    };
-    let clip = *ids.get(id)?;
-    if !is_svg(clip, "clipPath") {
-        return None;
-    }
-    let svg = document
-        .ancestors(clip)
-        .find(|&ancestor| is_svg(ancestor, "svg"))?;
-    let source = document.serialize_svg_subtree(svg).ok().flatten()?;
-    let object_bounding_box =
-        document.get_node(clip)?.attribute("clipPathUnits") == Some("objectBoundingBox");
-    let probe = |width, height| parse_outline(&source, id, width, height);
-    let origin = probe(PROBE, PROBE)?;
-    let wider = probe(2.0 * PROBE, PROBE)?;
-    let taller = probe(PROBE, 2.0 * PROBE)?;
-    let check = probe(CHECK.0, CHECK.1)?;
+/// Parse the clip path `id` of `source` at the probe sizes and fit its
+/// outline to the box size; `None` when the probes cannot be parsed.
+fn fit(budget: &mut Budget, source: &str, id: &str) -> Option<Fitted> {
+    let origin = budget.parse(source, id, PROBE, PROBE)?;
+    let wider = budget.parse(source, id, 2.0 * PROBE, PROBE)?;
+    let taller = budget.parse(source, id, PROBE, 2.0 * PROBE)?;
     let fit = fit_probes(origin.as_ref(), wider.as_ref(), taller.as_ref());
-    let linear = fit
-        .as_ref()
-        .is_some_and(|fit| matches_outline(&fit.at(CHECK.0, CHECK.1), check.as_ref()));
+    let linear = fit.as_ref().is_some_and(|fit| {
+        CHECKS.iter().all(|&(width, height)| {
+            let parsed = budget.parse(source, id, width, height);
+            parsed.is_some_and(|parsed| matches_outline(&fit.at(width, height), parsed.as_ref()))
+        })
+    });
     // Probes that disagree on the shape of the outline leave the outline of
     // the first one to stand in once the per-size parses run out.
     let fit = fit
         .or_else(|| fit_probes(origin.as_ref(), origin.as_ref(), origin.as_ref()))
         .unwrap_or(Fit::Empty);
-    Some(Fitted {
-        object_bounding_box,
-        fit,
-        linear,
-        source,
-        id: id.to_owned(),
-    })
-}
-
-/// The outline of the clip path `id` of `source` for a box of `width` by
-/// `height`: `None` when the clip path cannot be parsed, `Some(None)` when
-/// the parser left the box out.
-fn parse_outline(source: &str, id: &str, width: f64, height: f64) -> Option<Option<ClipShape>> {
-    let outline = raikiri_svg::clip_path_outline(source, id, width as f32, height as f32).ok()?;
-    Some(outline.map(|outline| {
-        let fill = if outline.even_odd {
-            Fill::EvenOdd
-        } else {
-            Fill::NonZero
-        };
-        (outline.path, fill)
-    }))
+    Some(Fitted { fit, linear })
 }
 
 /// The linear fit of three outlines parsed one step apart in width and in

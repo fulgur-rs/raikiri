@@ -299,9 +299,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .unwrap_or(element.cv);
         let viewport = (self.page_box.width, self.page_box.height);
         let (document, outlines) = (self.document, &mut self.clip_outlines);
-        compositing::clip_path_shape(element.cv, &boxes, root, viewport, |url, width, height| {
-            outlines.outline(document, url, width, height)
-        })
+        let shape = compositing::clip_path_shape(
+            element.cv,
+            &boxes,
+            root,
+            viewport,
+            |url, width, height| outlines.outline(document, url, width, height),
+        );
+        self.warnings.extend(self.clip_outlines.take_warning());
+        shape
     }
 
     /// Push the frames that close the clips of `element` after its subtree,
