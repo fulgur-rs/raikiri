@@ -205,7 +205,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// Whether this walk paints text shadows: not when it records the glyph
-    /// masks of `background-clip: text`, which are the text alone.
+    /// masks of `background-clip: text`, which are the text alone. That walk
+    /// only records the masks and its paint is discarded, so no shadow on
+    /// the page is lost.
     pub(super) fn paints_text_shadows(&self) -> bool {
         !matches!(self.text_clip_masks, TextClipMasks::Record(_))
     }

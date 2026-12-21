@@ -440,7 +440,7 @@ impl HeldLines<'_> {
 ///
 /// `text_shadows` is false where only the glyphs of the text matter, as for
 /// the glyph masks of `background-clip: text`, whose geometry is the text
-/// itself and not its shadows (CSS Backgrounds 4 §2.3).
+/// itself and not its shadows (CSS Backgrounds 4 §2.6).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hold_ifc_lines<'a>(
     image_cache: &crate::walk::ImageBrushCache,
