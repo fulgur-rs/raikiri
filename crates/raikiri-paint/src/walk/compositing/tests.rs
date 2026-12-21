@@ -986,3 +986,71 @@ fn a_masked_element_is_filtered_before_its_mask() {
         .collect();
     assert!(filters.ends_with(&[false, true, false]), "{filters:?}");
 }
+
+#[test]
+fn each_piece_of_an_inline_text_clipped_background_is_cut_to_its_own_line() {
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text;color:transparent\">a<br>b</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    // One masked background per line, each cut to the glyphs of its line.
+    assert_eq!(shape.matches("[FDG]]").count(), 2, "{shape}");
+}
+
+#[test]
+fn generated_text_is_in_the_mask_of_its_text_clipped_element() {
+    let (scene, warnings) = painted(
+        "<style>span::before{content:'x'}</style>\
+         <p><span style=\"background:red;background-clip:text;color:transparent\">a</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    assert!(shape.contains("[FDGG]]"), "{shape}");
+}
+
+#[test]
+fn an_inline_text_clipped_background_without_glyphs_paints_nothing_without_warning() {
+    let (scene, warnings) = painted(
+        "<p>a<span style=\"background:red;background-clip:text;padding:0 4px\"></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    assert!(shape.contains("[FD]]"), "{shape}");
+}
+
+#[test]
+fn an_inline_box_with_text_painted_apart_from_its_lines_keeps_skipping_text_clip() {
+    // The text of an inline-block inside it paints apart from the lines, so
+    // its mask cannot be gathered from them: the layer is skipped and
+    // warned about, as before.
+    for inner in [
+        "<span style=\"display:inline-block\">b</span>",
+        "<span style=\"float:left\">b</span>",
+    ] {
+        let (scene, warnings) = painted(&format!(
+            "<p><span style=\"background:red;background-clip:text\">a{inner}\
+             <span style=\"position:absolute\">c</span><span style=\"display:none\">d</span></span></p>"
+        ));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(!self::shape(&scene).contains('D'));
+    }
+    // Out-of-flow and hidden descendants leave the mask to the lines.
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text\">a\
+         <span style=\"position:absolute\">c</span><span style=\"display:none\">d</span></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(self::shape(&scene).contains('D'));
+}
+
+#[test]
+fn a_later_background_run_of_an_inline_box_still_warns() {
+    // The bottom layer is clipped to the text and paints first; the
+    // unsupported `border-area text` layer is in the next run.
+    let (_, warnings) = painted(
+        "<p><span style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue);\
+         background-clip:border-area text,text\">a</span></p>",
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}

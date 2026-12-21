@@ -14,9 +14,10 @@ use crate::text::{
 use anyrender::PaintScene;
 use kurbo::Affine;
 use peniko::Fill;
+use raikiri_dom::generated_content::{computed_for_id, generated_origin};
 use raikiri_dom::{DecorationLine, PositionedLine, PositionedRun};
 use shodo::geometry::PhysicalConverter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where a line paints.
 struct LineFrame<'l> {
@@ -76,21 +77,22 @@ impl<'a> LinePaint<'a, '_> {
         }
     }
 
-    /// The glyph masks of the inline elements of the paragraph with
-    /// `background-clip: text`, by element: the glyphs of every run of
-    /// `lines` that the element or an inline element inside it holds, where
-    /// the lines paint them. Such a layer paints with the element's box,
-    /// before the text of its lines, so the masks are gathered first.
+    /// The glyph masks, line by line, of the inline elements `clipped` with
+    /// `background-clip: text`: on each line, the glyphs of the runs that
+    /// the element or an inline element inside it holds, where the line
+    /// paints them. Such a layer paints with the element's box, before the
+    /// text of its line, so the masks are gathered from `lines` first.
     pub(super) fn text_clip_masks(
         &self,
         lines: impl Iterator<Item = PositionedLine<'a>>,
-    ) -> HashMap<usize, anyrender::Scene> {
+        clipped: HashSet<usize>,
+    ) -> TextClipMasks {
         let Paragraph {
             document,
             cascade,
             root_id,
         } = self.paragraph;
-        let mut masks: HashMap<usize, anyrender::Scene> = HashMap::new();
+        let mut masks: HashMap<(usize, usize), anyrender::Scene> = HashMap::new();
         for line in lines {
             let (column_x, column_y) = line.offset;
             let line_transform = Affine::translate((
@@ -98,8 +100,12 @@ impl<'a> LinePaint<'a, '_> {
                 f64::from(self.base.y + column_y + self.base.shift_y),
             ));
             for run in &line.runs {
-                let clipped = text_clipped_ancestors(document, cascade, root_id, run.owner);
-                let Some(font) = run.run.font_data().filter(|_| !clipped.is_empty()) else {
+                let owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
+                let owners: Vec<usize> = owners
+                    .into_iter()
+                    .filter(|owner| clipped.contains(owner))
+                    .collect();
+                let Some(font) = run.run.font_data().filter(|_| !owners.is_empty()) else {
                     continue;
                 };
                 let font_size = run.run.font_size();
@@ -111,8 +117,8 @@ impl<'a> LinePaint<'a, '_> {
                 );
                 let transform = line_transform
                     * Affine::translate((f64::from(run.offset.0), f64::from(run.offset.1)));
-                for node in clipped {
-                    masks.entry(node).or_default().draw_glyphs(
+                for owner in owners {
+                    masks.entry((owner, line.index)).or_default().draw_glyphs(
                         &font,
                         font_size,
                         true,
@@ -128,7 +134,11 @@ impl<'a> LinePaint<'a, '_> {
                 }
             }
         }
-        masks
+        TextClipMasks {
+            clipped,
+            masks,
+            no_glyphs: anyrender::Scene::new(),
+        }
     }
 
     /// The runs of a line with what each is drawn with, in line order.
@@ -362,8 +372,30 @@ fn paint_decorations(
     }
 }
 
-/// The inline elements from `node` up to the paragraph root `root_id`, the
-/// root left out, whose background layers are clipped to the text.
+/// The glyph masks of the text-clipped inline elements of a paragraph, by
+/// element and line.
+#[derive(Default)]
+pub(super) struct TextClipMasks {
+    /// The elements whose text-clipped layers are cut to their glyphs.
+    clipped: HashSet<usize>,
+    masks: HashMap<(usize, usize), anyrender::Scene>,
+    /// The mask of a line where an element has no glyphs.
+    no_glyphs: anyrender::Scene,
+}
+
+impl TextClipMasks {
+    /// The mask that cuts the text-clipped layers of the piece of `node` on
+    /// line `line`; `None` when they cannot be cut.
+    pub(super) fn get(&self, node: usize, line: usize) -> Option<&anyrender::Scene> {
+        self.clipped
+            .contains(&node)
+            .then(|| self.masks.get(&(node, line)).unwrap_or(&self.no_glyphs))
+    }
+}
+
+/// The inline elements and pseudo-elements from `node` up to the paragraph
+/// root `root_id`, the root left out, whose background layers are clipped to
+/// the text. A pseudo-element's parent is its originating element.
 fn text_clipped_ancestors(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
@@ -373,16 +405,58 @@ fn text_clipped_ancestors(
     let mut clipped = Vec::new();
     let mut current = Some(node);
     while let Some(id) = current.filter(|id| *id != root_id) {
-        if cascade
-            .computed
-            .get(id)
-            .is_some_and(crate::walk::has_text_clip)
-        {
+        if text_clipped(cascade, id) {
             clipped.push(id);
         }
-        current = document.parent_of(id);
+        current = match generated_origin(id) {
+            Some((element, _)) => Some(element),
+            None => document.parent_of(id),
+        };
     }
     clipped
+}
+
+/// Whether the background of the box `id`, an element or a pseudo-element
+/// other than a marker, has layers clipped to the text.
+pub(super) fn text_clipped(cascade: &raikiri_style::CascadeResult, id: usize) -> bool {
+    generated_origin(id).is_none_or(|(_, pseudo)| pseudo != raikiri_style::PseudoElem::Marker)
+        && computed_for_id(cascade, id).is_some_and(crate::walk::has_text_clip)
+}
+
+/// Whether all the text of the inline element `node` paints on the lines of
+/// its paragraph, so its glyph mask can be gathered from them: none of its
+/// in-flow or floated descendants is a box of its own (an atomic inline, a
+/// float or a block inside the inline), whose text paints apart from the
+/// lines. Out-of-flow positioned descendants are not part of the mask.
+pub(super) fn paints_all_text_on_lines(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    node: usize,
+) -> bool {
+    use raikiri_style::DisplayValue;
+    use raikiri_style::property::{FloatValue, PositionValue};
+    let mut pending: Vec<usize> = document
+        .get_node(node)
+        .map(|node| node.children.clone())
+        .unwrap_or_default();
+    while let Some(id) = pending.pop() {
+        let Some(cv) = cascade.computed.get(id) else {
+            continue;
+        };
+        let out_of_flow = matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed);
+        if cv.display == DisplayValue::None || out_of_flow {
+            continue;
+        }
+        if cv.float != FloatValue::None
+            || !matches!(cv.display, DisplayValue::Inline | DisplayValue::Contents)
+        {
+            return false;
+        }
+        if let Some(child) = document.get_node(id) {
+            pending.extend(child.children.iter().copied());
+        }
+    }
+    true
 }
 
 /// The runs of one box with their font data. Positioned lines list only the

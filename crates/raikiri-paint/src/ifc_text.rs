@@ -503,16 +503,23 @@ pub(crate) fn hold_ifc_lines<'a>(
         fixed_viewport,
         pixel_source,
         warnings,
-        text_clip_masks: std::collections::HashMap::new(),
+        text_clip_masks: Default::default(),
     };
-    let clips_inline_text = lines.pieces.pieces.iter().flatten().any(|piece| {
-        cascade
-            .computed
-            .get(piece.node)
-            .is_some_and(crate::walk::has_text_clip)
-    });
-    if clips_inline_text {
-        lines.text_clip_masks = lines.text_clip_masks(positioned.lines());
+    // The inline elements whose text-clipped layers can be cut to the
+    // glyphs of their lines; the others keep skipping those layers.
+    let clipped: std::collections::HashSet<usize> = lines
+        .pieces
+        .pieces
+        .iter()
+        .flatten()
+        .map(|piece| piece.node)
+        .filter(|&node| {
+            line_text::text_clipped(cascade, node)
+                && line_text::paints_all_text_on_lines(document, cascade, node)
+        })
+        .collect();
+    if !clipped.is_empty() {
+        lines.text_clip_masks = lines.text_clip_masks(positioned.lines(), clipped);
     }
     lines.paint_block_pieces(&mut groups, &blocks);
     for positioned_line in positioned.lines() {

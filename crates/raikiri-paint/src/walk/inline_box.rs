@@ -319,25 +319,34 @@ impl InlineBox<'_> {
                 layers,
                 ..BackgroundEnv::default()
             };
-            let mut later_warnings = Vec::new();
-            let run_warnings = if run == 0 {
-                &mut *warnings
+            let text = pass == super::TextClipPass::Text;
+            if text {
+                scene.push_layer(
+                    BlendMode::default(),
+                    1.0,
+                    Affine::IDENTITY,
+                    &rect,
+                    None,
+                    None,
+                );
+            }
+            if run == 0 {
+                self.paint_background_run(scene, env, pass_env, warnings);
             } else {
-                &mut later_warnings
-            };
-            if pass != super::TextClipPass::Text {
-                self.paint_background_run(scene, env, pass_env, run_warnings);
+                // A later run repeats the warnings of the first one: keep
+                // only the new ones.
+                let mut run_warnings = Vec::new();
+                self.paint_background_run(scene, env, pass_env, &mut run_warnings);
+                let given: Vec<String> = warnings.iter().map(|w| format!("{w:?}")).collect();
+                warnings.extend(
+                    run_warnings
+                        .into_iter()
+                        .filter(|warning| !given.contains(&format!("{warning:?}"))),
+                );
+            }
+            if !text {
                 continue;
             }
-            scene.push_layer(
-                BlendMode::default(),
-                1.0,
-                Affine::IDENTITY,
-                &rect,
-                None,
-                None,
-            );
-            self.paint_background_run(scene, env, pass_env, run_warnings);
             scene.push_layer(
                 BlendMode::new(Mix::Normal, Compose::DestIn),
                 1.0,
