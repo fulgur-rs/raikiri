@@ -1511,11 +1511,11 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // A left or right float, as against a footnote body.
                 let side_float = is_float && super::is_side_float(document, cascade, node_id);
                 let float_subtree = inside_float || is_float;
-                let out_of_flow_subtree = inside_out_of_flow
-                    || matches!(
-                        document.nodes[node_id].position(),
-                        PositionValue::Absolute | PositionValue::Fixed
-                    );
+                let positioned_out_of_flow = matches!(
+                    document.nodes[node_id].position(),
+                    PositionValue::Absolute | PositionValue::Fixed
+                );
+                let out_of_flow_subtree = inside_out_of_flow || positioned_out_of_flow;
                 // An absolutely positioned box left at its static position
                 // still lays its in-flow descendants out where the page flow
                 // puts them, so their page names take part in pagination.
@@ -3245,7 +3245,10 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                             },
                             inside_float: float_subtree || monolithic,
                             inside_out_of_flow: out_of_flow_subtree,
-                            inside_monolithic: inside_monolithic || monolithic,
+                            // A positioned box leaves the flow of the box
+                            // around it, so its lines still move with pages.
+                            inside_monolithic: (inside_monolithic || monolithic)
+                                && !positioned_out_of_flow,
                             clip_end,
                             fixed_clip_end,
                             absolute_clip_end,
