@@ -1024,3 +1024,34 @@ fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
         }
     }
 }
+
+#[test]
+fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
+    // Use integral page steps to isolate scheduling from rounding at large origins.
+    let html = format!(
+        "<!doctype html><style>@page{{size:600px 800px;margin:40px}}\
+         p{{margin:0;break-before:page}}</style><body>{}</body>",
+        paragraphs(200, 1)
+    );
+    let (expected, _) = batch(&html);
+    let (document, point) = resume_point_of(&html, 160);
+    let passes = &crate::render::continuation::SCHEDULE_PASSES;
+    passes.set(0);
+    let Some(LayoutStatus::Completed(layout)) =
+        resumed_layout(&document, &point, LayoutConfig::default()).expect("layout")
+    else {
+        panic!("expected a resumed layout");
+    };
+    assert!(layout.page_count() > point.first_page + 32);
+    assert_eq!(layout.page_count() as usize, expected.len());
+    for page in layout.pages().skip(point.first_page as usize) {
+        assert!(
+            same(&digest(&page), &expected[page.index() as usize]),
+            "page {} actual {} expected {}",
+            page.index(),
+            digest(&page),
+            expected[page.index() as usize]
+        );
+    }
+    assert_eq!(passes.get(), 1);
+}

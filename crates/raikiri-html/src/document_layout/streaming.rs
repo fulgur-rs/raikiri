@@ -1582,8 +1582,8 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             &self.progress.page_names,
         ) {
             // Only combine intervals after a successful resume with a fresh
-            // start. Aim for 16 to 24 pages, leaving room in the initial
-            // 32-page schedule. Sparse streams keep their delivery cadence.
+            // start. Aim for 16 to 24 pages, leaving room in even the
+            // shortest initial schedule. Sparse streams keep their delivery cadence.
             let pages = u64::from(self.progress.delivered - from);
             let scaled = pages * CHECKPOINT_BYTES as u64;
             self.combine_checkpoints = self.settings.last_resumed.get()
