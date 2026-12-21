@@ -12632,6 +12632,12 @@ pub enum PropertyValue {
     /// text is `none` or `path()` of the quoted path data, which is not
     /// checked here; same shape as [`PropertyValue::SvgX`].
     SvgD(Box<str>),
+    /// `background-blend-mode` — **non-inherited**, initial:
+    /// [`MixBlendMode::Normal`] (CSS Compositing and Blending 1 §3.4.3; see
+    /// [`MixBlendMode`] for the `<blend-mode>` keywords). One item per layer,
+    /// repeated or cut to the number of background images like the other
+    /// per-layer lists. The `background` shorthand does not set it.
+    BackgroundBlendMode(Arc<[MixBlendMode]>),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13312,6 +13318,10 @@ pub enum PropertyKey {
     // existing key slots.
     ColumnHeight,
     ColumnWrap,
+    // `background-blend-mode` (CSS Compositing and Blending 1 §3.4.3,
+    // semantics on the matching PropertyValue variant); appended to preserve
+    // existing key slots.
+    BackgroundBlendMode,
 }
 
 impl PropertyValue {
@@ -13665,6 +13675,7 @@ impl PropertyValue {
             PropertyValue::ColumnSpan(_) => PropertyKey::ColumnSpan,
             PropertyValue::ColumnHeight(_) => PropertyKey::ColumnHeight,
             PropertyValue::ColumnWrap(_) => PropertyKey::ColumnWrap,
+            PropertyValue::BackgroundBlendMode(_) => PropertyKey::BackgroundBlendMode,
             PropertyValue::HyphenateCharacter(_) => PropertyKey::HyphenateCharacter,
             PropertyValue::HyphenateLimitChars(_) => PropertyKey::HyphenateLimitChars,
             PropertyValue::TextSpacingTrim(_) => PropertyKey::TextSpacingTrim,
@@ -14834,6 +14845,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "isolation" => PropertyKey::Isolation,
         "box-decoration-break" => PropertyKey::BoxDecorationBreak,
         "mix-blend-mode" => PropertyKey::MixBlendMode,
+        "background-blend-mode" => PropertyKey::BackgroundBlendMode,
         "contain" => PropertyKey::Contain,
         "container-type" => PropertyKey::ContainerType,
         "will-change" => PropertyKey::WillChange,

@@ -36,6 +36,7 @@ pub(crate) fn first_line_property_applies(key: PropertyKey) -> bool {
             | BackgroundRepeat
             | BackgroundAttachment
             | BackgroundClip
+            | BackgroundBlendMode
             | BackgroundOrigin
             | BackgroundSize
             | BackgroundPosition

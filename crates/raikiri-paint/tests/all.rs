@@ -15,6 +15,7 @@
 //! `tests/*.rs` file is in neither place.
 
 mod absolute_page_clip;
+mod background_blend_mode;
 mod background_tiling;
 mod border_image;
 mod canvas_contain_background;

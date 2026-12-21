@@ -633,6 +633,7 @@ fn non_initial_parent() -> ComputedValues {
             attachment: BackgroundAttachment::Fixed,
             clip: VisualBox::ContentBox,
             origin: VisualBox::ContentBox,
+            blend_mode: crate::property::MixBlendMode::Multiply,
             size: ComputedBackgroundSize::Cover,
             position: ComputedCssPosition {
                 horizontal: ComputedCssPositionOffset::End(ComputedLengthPercentage::Px(5.0)),

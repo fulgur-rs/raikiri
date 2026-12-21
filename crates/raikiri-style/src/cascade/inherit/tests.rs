@@ -6654,6 +6654,45 @@ fn background_repeat_attachment_clip_origin_wired_through_cascade_from_inline_st
 }
 
 #[test]
+fn background_blend_mode_repeats_over_the_image_layers_and_is_not_inherited() {
+    use crate::property::MixBlendMode;
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(
+        0,
+        "p",
+        Some(
+            "background-image: url(a.png), url(b.png), url(c.png); \
+                 background-blend-mode: difference, normal",
+        ),
+    );
+    let span = doc.push_element(p, "span", Some("background-blend-mode: inherit"));
+    let em = doc.push_element(p, "em", None);
+    let tree = build_rule_tree(&doc);
+    let r = cascade(&doc, &tree).expect("cascade Ok");
+    let modes = |node| {
+        r.computed[node]
+            .background_layers()
+            .iter()
+            .map(|layer| layer.blend_mode)
+            .collect::<Vec<_>>()
+    };
+    // CSS Backgrounds and Borders 3 §2.1: the list repeats over the layers.
+    assert_eq!(
+        modes(p),
+        [
+            MixBlendMode::Difference,
+            MixBlendMode::Normal,
+            MixBlendMode::Difference
+        ]
+    );
+    // `inherit` takes the parent's list whole, so a box with one image
+    // reads its first item.
+    assert_eq!(modes(span), [MixBlendMode::Difference]);
+    // CSS Compositing and Blending 1 §3.4.3 "Inherited: no".
+    assert_eq!(modes(em), [MixBlendMode::Normal]);
+}
+
+#[test]
 fn background_repeat_attachment_clip_origin_are_non_inherited() {
     use crate::property::{
         BackgroundAttachment, BackgroundRepeat, BackgroundRepeatKeyword, VisualBox,

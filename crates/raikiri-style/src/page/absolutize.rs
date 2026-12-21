@@ -622,6 +622,7 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::BackgroundRepeat(_)
         | PropertyValue::BackgroundAttachment(_)
         | PropertyValue::BackgroundClip(_)
+        | PropertyValue::BackgroundBlendMode(_)
         | PropertyValue::BackgroundOrigin(_)
 
         | PropertyValue::ObjectFit(_)
