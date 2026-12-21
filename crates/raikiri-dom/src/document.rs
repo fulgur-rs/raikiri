@@ -36,6 +36,7 @@ use crate::node::{
 
 #[derive(Debug)]
 struct WindowSourceIds {
+    continuation: bool,
     source: Vec<usize>,
     local: HashMap<usize, usize>,
 }
@@ -3147,13 +3148,45 @@ impl Document {
     /// Associate a restored window's arena entries with their original source nodes.
     #[doc(hidden)]
     pub fn set_window_source_ids(&mut self, source: Vec<usize>) {
+        self.install_window_ids(source, false);
+    }
+
+    /// Copy a subset in document order, keeping its indices in the original
+    /// layout. Table windows already have a separate external ID mapping.
+    #[doc(hidden)]
+    pub fn extract_continuation(&self, source: Vec<usize>) -> Option<Self> {
+        if self.has_window_ids() || source.first() != Some(&self.root) {
+            return None;
+        }
+        let mut copy = self.extract_nodes(&source);
+        copy.install_window_ids(source, true);
+        Some(copy)
+    }
+
+    #[doc(hidden)]
+    pub fn has_window_ids(&self) -> bool {
+        self.window_source_ids.is_some()
+    }
+
+    #[doc(hidden)]
+    pub fn is_continuation_window(&self) -> bool {
+        self.window_source_ids
+            .as_ref()
+            .is_some_and(|ids| ids.continuation)
+    }
+
+    fn install_window_ids(&mut self, source: Vec<usize>, continuation: bool) {
         assert_eq!(source.len(), self.node_count());
         let local = source
             .iter()
             .enumerate()
             .map(|(local, &id)| (id, local))
             .collect();
-        self.window_source_ids = Some(Arc::new(WindowSourceIds { source, local }));
+        self.window_source_ids = Some(Arc::new(WindowSourceIds {
+            source,
+            local,
+            continuation,
+        }));
     }
 
     /// Translate a window arena entry to its original source node.
