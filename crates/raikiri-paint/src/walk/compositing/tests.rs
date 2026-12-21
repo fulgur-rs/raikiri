@@ -1066,6 +1066,19 @@ fn an_inline_box_with_text_painted_apart_from_its_lines_keeps_skipping_text_clip
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(!self::shape(&scene).contains('D'));
     }
+    // So does the text of a generated inline-block or float, of the
+    // element or of an inline element inside it, which is laid out apart
+    // from the element's children.
+    for style in [
+        ".c::before{content:'b';display:inline-block}",
+        ".c b::after{content:'b';float:left}",
+    ] {
+        let (scene, warnings) = painted(&format!(
+            "<style>{style}</style><p><span class=c style=\"background:red;background-clip:text\">a<b>c</b></span></p>"
+        ));
+        assert_eq!(warnings.len(), 1, "{style}: {warnings:?}");
+        assert!(!self::shape(&scene).contains('D'), "{style}");
+    }
     // Out-of-flow and hidden descendants leave the mask to the lines.
     let (scene, warnings) = painted(
         "<p><span style=\"background:red;background-clip:text\">a\

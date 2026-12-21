@@ -448,16 +448,36 @@ pub(super) fn text_clipped(cascade: &raikiri_style::CascadeResult, id: usize) ->
 
 /// Whether all the text of the inline element `node` paints on the lines of
 /// its paragraph, so its glyph mask can be gathered from them: none of its
-/// in-flow or floated descendants is a box of its own (an atomic inline, a
-/// float or a block inside the inline), whose text paints apart from the
-/// lines. Out-of-flow positioned descendants are not part of the mask.
+/// in-flow or floated descendants, generated `::before` and `::after` boxes
+/// included, is a box of its own (an atomic inline, a float or a block inside
+/// the inline), whose text paints apart from the lines. Out-of-flow
+/// positioned descendants are not part of the mask.
 pub(super) fn paints_all_text_on_lines(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
     node: usize,
 ) -> bool {
-    use raikiri_style::DisplayValue;
+    use raikiri_dom::generated_content::{generated_node_id, is_laid_out_generated_content};
     use raikiri_style::property::{FloatValue, PositionValue};
+    use raikiri_style::{DisplayValue, PseudoElem};
+    let on_lines = |cv: &raikiri_style::ComputedValues| {
+        cv.float == FloatValue::None
+            && matches!(cv.display, DisplayValue::Inline | DisplayValue::Contents)
+    };
+    // The `::before` and `::after` of an element are laid out apart from
+    // its DOM children, so each is checked with its element.
+    let generated_on_lines = |element: usize| {
+        [PseudoElem::Before, PseudoElem::After]
+            .into_iter()
+            .all(|pseudo| {
+                !is_laid_out_generated_content(cascade, element, pseudo)
+                    || computed_for_id(cascade, generated_node_id(element, pseudo))
+                        .is_none_or(on_lines)
+            })
+    };
+    if !generated_on_lines(node) {
+        return false;
+    }
     let mut pending: Vec<usize> = document
         .get_node(node)
         .map(|node| node.children.clone())
@@ -471,9 +491,7 @@ pub(super) fn paints_all_text_on_lines(
         let Some(cv) = cascade.computed.get(id).filter(in_flow) else {
             continue;
         };
-        if cv.float != FloatValue::None
-            || !matches!(cv.display, DisplayValue::Inline | DisplayValue::Contents)
-        {
+        if !on_lines(cv) || !generated_on_lines(id) {
             return false;
         }
         if let Some(child) = document.get_node(id) {
