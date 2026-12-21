@@ -2159,6 +2159,38 @@ impl PageLines {
             }
         }
     }
+
+    /// The clip that cuts the line covering `rect`, before the transforms
+    /// around its paragraph, at the edges of the page's slice of the flow
+    /// that it crosses, or `None` when it stays inside. A line taller than a
+    /// page, or one a negative margin pulls back over a page break, paints
+    /// on each page it reaches only inside that page's area, not in the page
+    /// margins. The top of the first page's slice cuts nothing.
+    pub(crate) fn line_cut(self, rect: Rect) -> Option<Rect> {
+        const UNBOUNDED: f64 = 1.0e7;
+        let Self::AlongY {
+            start,
+            end,
+            paint_shift,
+        } = self
+        else {
+            return None;
+        };
+        let (start, end) = (
+            f64::from(start) + f64::from(paint_shift),
+            f64::from(end) + f64::from(paint_shift),
+        );
+        let top = rect.y0 < start - FLOW_BAND_TOLERANCE;
+        let bottom = rect.y1 > end + FLOW_BAND_TOLERANCE;
+        (top || bottom).then(|| {
+            Rect::new(
+                -UNBOUNDED,
+                if top { start } else { -UNBOUNDED },
+                UNBOUNDED,
+                if bottom { end } else { UNBOUNDED },
+            )
+        })
+    }
 }
 
 /// Walk source element boxes in DFS order, starting at the document element.

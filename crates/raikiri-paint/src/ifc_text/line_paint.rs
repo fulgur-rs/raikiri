@@ -327,6 +327,14 @@ impl<'a> LinePaint<'a, '_> {
         {
             return;
         }
+        // A line that reaches past the page's area is cut at its edge.
+        let cut = self
+            .page_lines
+            .filter(|_| self.paragraph_box.is_none())
+            .and_then(|page_lines| page_lines.line_cut(line_rect(&line, position)));
+        if let Some(cut) = cut {
+            paint.begin_line_clip(cut);
+        }
         self.paint_marker_images(paint, &line.markers, position);
         self.paint_first_line_background(paint, &line, position);
         self.paint_line_boxes(paint, line_index, position);
@@ -348,6 +356,7 @@ impl<'a> LinePaint<'a, '_> {
             );
         }
         self.paint_text(paint, line, position);
+        paint.end_line_clip();
     }
 
     /// Paint the boxes of `blocks` into `groups`.

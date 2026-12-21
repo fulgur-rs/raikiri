@@ -12,6 +12,7 @@ mod empty_clip_tests;
 mod gradient_tests;
 mod image_sharing_tests;
 mod marker_image_line_tests;
+mod page_area_line_cut_tests;
 mod page_named_string_tests;
 
 /// The conic gradient a computed `background-image` holds.

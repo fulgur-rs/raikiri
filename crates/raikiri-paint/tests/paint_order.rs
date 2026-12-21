@@ -3296,3 +3296,62 @@ fn boxes_painted_in_the_layer_of_a_clipping_block_leave_its_clip() {
         );
     }
 }
+
+/// The page-area clips around the text lines of each page, as the top and
+/// bottom of each.
+fn page_area_cuts(result: &DocumentLayout) -> Vec<Vec<(f32, f32)>> {
+    result
+        .pages()
+        .map(|page| {
+            let runs = page.text_runs();
+            let events = page.paint_order_for_text_runs(&runs);
+            events
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [
+                        PaintEvent::PushClip(clip, ClipKind::PageArea),
+                        PaintEvent::TextLine(_)
+                        | PaintEvent::GroupTextLine(..)
+                        | PaintEvent::GeneratedBox(_),
+                    ] => {
+                        assert!(!clip.clip_x);
+                        Some((clip.rect.y, clip.rect.y + clip.rect.height))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_taller_than_the_page_area_is_cut_to_it_on_each_page() {
+    // The page area is 160px tall; the 200px line reaches the next page.
+    let result = lay_out("<div style='font:200px/200px Ahem'>a</div><div>a</div>", "");
+    let cuts = page_area_cuts(&result);
+    assert!(cuts.len() >= 2, "{cuts:?}");
+    assert_eq!(cuts[0].len(), 1, "{cuts:?}");
+    assert!((cuts[0][0].1 - 180.0).abs() < 1e-3, "{cuts:?}");
+    assert!(cuts[0][0].0 < -200.0, "{cuts:?}");
+    assert_eq!(cuts[1].len(), 1, "{cuts:?}");
+    assert!((cuts[1][0].0 - 20.0).abs() < 1e-3, "{cuts:?}");
+    assert!(cuts[1][0].1 > 400.0, "{cuts:?}");
+}
+
+#[test]
+fn lines_inside_the_page_area_are_not_cut() {
+    let result = lay_out("<p>a</p><p>b</p>", "");
+    assert!(page_area_cuts(&result).iter().all(Vec::is_empty));
+}
+
+#[test]
+fn a_generated_box_on_a_line_taller_than_the_page_area_is_cut_with_it() {
+    let result = lay_out(
+        "<div id=tall style='font:200px/200px Ahem'>a</div><div>a</div>",
+        "#tall::before { content: 'b'; background: blue }",
+    );
+    let cuts = page_area_cuts(&result);
+    // The line's text and the pseudo-element's box, on each page.
+    assert_eq!(cuts[0].len(), 2, "{cuts:?}");
+    assert_eq!(cuts[1].len(), 2, "{cuts:?}");
+}
