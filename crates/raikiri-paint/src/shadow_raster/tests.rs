@@ -694,3 +694,77 @@ fn a_blur_keeps_its_direction_in_a_rotated_and_stretched_layer() {
     let across = pixel(&image, 86, 94)[3];
     assert!(along > 0 && across == 0, "along {along}, across {across}");
 }
+
+#[test]
+fn filters_past_the_work_budget_are_dropped() {
+    use anyrender::filters::FilterEffect;
+    let commands = shadow_commands(|scene| {
+        // Each layer is past the largest image, so its work counts as the
+        // largest image's pixels: the sixteenth fills the budget.
+        for _ in 0..17 {
+            scene.push_layer(
+                BlendMode::default(),
+                1.0,
+                Affine::IDENTITY,
+                &Rect::new(0.0, 0.0, 8000.0, 8000.0),
+                filter_of(vec![FilterEffect::invert(1.0)]),
+                None,
+            );
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                Color::BLACK,
+                None,
+                &Rect::new(0.0, 0.0, 8000.0, 8000.0),
+            );
+            scene.pop_layer();
+        }
+    });
+    let layers: Vec<bool> = commands
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => Some(layer.filter.is_some()),
+            _ => None,
+        })
+        .collect();
+    let mut expected = vec![true; 16];
+    expected.push(false);
+    assert_eq!(layers, expected);
+    // The last layer still paints its content.
+    let fills = commands
+        .iter()
+        .filter(|command| matches!(command, RenderCommand::Fill(_)))
+        .count();
+    assert_eq!(fills, 17);
+}
+
+#[test]
+fn nested_filtered_layers_count_toward_the_work_of_the_scene() {
+    use anyrender::filters::FilterEffect;
+    let mut target = Scene::new();
+    let mut scene = ShadowImageScene::new(&mut target);
+    let square = Rect::new(0.0, 0.0, 10.0, 10.0);
+    scene.push_layer(
+        BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &square,
+        filter_of(vec![FilterEffect::invert(1.0)]),
+        None,
+    );
+    scene.push_layer(
+        BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &square,
+        filter_of(vec![FilterEffect::invert(1.0), FilterEffect::opacity(0.5)]),
+        None,
+    );
+    scene.fill(Fill::NonZero, Affine::IDENTITY, Color::BLACK, None, &square);
+    scene.pop_layer();
+    scene.pop_layer();
+    // 100 pixels once for the outer layer, twice for the inner one.
+    assert_eq!(scene.filter_work, 300.0);
+    scene.reset();
+    assert_eq!(scene.filter_work, 0.0);
+}

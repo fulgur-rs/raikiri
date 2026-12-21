@@ -147,46 +147,52 @@ pub(super) fn css_filter(
     let line_height = used_line_height_length(cv.line_height, cv.font_size);
     // Filter Effects 1 §6.1: amounts past 100% clamp to 1 for these.
     let unit = |amount: f32| amount.min(1.0);
-    let effects = cv
-        .filter
-        .iter()
-        .map(|function| {
-            Some(match function {
-                FilterFunction::Blur(length) => {
-                    let px =
-                        resolve_length_percentage(*length, cv.font_size, line_height, &context);
-                    #[rustfmt::skip]
-                    let ComputedLengthPercentage::Px(px) = px else { return None };
-                    FilterEffect::blur(px.max(0.0))
-                }
-                FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
-                FilterFunction::Contrast(amount) => FilterEffect::contrast(*amount),
-                FilterFunction::Grayscale(amount) => FilterEffect::grayscale(unit(*amount)),
-                FilterFunction::HueRotate(angle) => FilterEffect::hue_rotate(angle.0.to_radians()),
-                FilterFunction::Invert(amount) => FilterEffect::invert(unit(*amount)),
-                FilterFunction::Opacity(amount) => FilterEffect::opacity(unit(*amount)),
-                FilterFunction::Saturate(amount) => FilterEffect::saturate(*amount),
-                FilterFunction::Sepia(amount) => FilterEffect::sepia(unit(*amount)),
-                FilterFunction::DropShadow(shadow) => {
-                    // The third length is the standard deviation of the blur,
-                    // not a blur radius as for `box-shadow`.
-                    let shadow =
-                        resolve_text_shadow_item(*shadow, cv.font_size, line_height, &context);
-                    let color = match shadow.color {
-                        TextShadowColor::Resolved(color) => color,
-                        _ => cv.color,
-                    };
-                    FilterEffect::drop_shadow(
-                        shadow.offset_x.px(),
-                        shadow.offset_y.px(),
-                        shadow.blur_radius.px().max(0.0),
-                        peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
-                    )
-                }
-                _ => return None,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut effects: Vec<FilterEffect> = Vec::new();
+    // The square of the standard deviation of the blurs just before the
+    // current function: Gaussian blurs one after the other are one blur whose
+    // variance is the sum of theirs, which runs once over the image.
+    let mut variance: Option<f32> = None;
+    for function in cv.filter.iter() {
+        if let FilterFunction::Blur(length) = function {
+            let px = resolve_length_percentage(*length, cv.font_size, line_height, &context);
+            #[rustfmt::skip]
+            let ComputedLengthPercentage::Px(px) = px else { return None };
+            *variance.get_or_insert(0.0) += px.max(0.0).powi(2);
+            continue;
+        }
+        if let Some(variance) = variance.take() {
+            effects.push(FilterEffect::blur(variance.sqrt()));
+        }
+        effects.push(match function {
+            FilterFunction::Brightness(amount) => FilterEffect::brightness(*amount),
+            FilterFunction::Contrast(amount) => FilterEffect::contrast(*amount),
+            FilterFunction::Grayscale(amount) => FilterEffect::grayscale(unit(*amount)),
+            FilterFunction::HueRotate(angle) => FilterEffect::hue_rotate(angle.0.to_radians()),
+            FilterFunction::Invert(amount) => FilterEffect::invert(unit(*amount)),
+            FilterFunction::Opacity(amount) => FilterEffect::opacity(unit(*amount)),
+            FilterFunction::Saturate(amount) => FilterEffect::saturate(*amount),
+            FilterFunction::Sepia(amount) => FilterEffect::sepia(unit(*amount)),
+            FilterFunction::DropShadow(shadow) => {
+                // The third length is the standard deviation of the blur,
+                // not a blur radius as for `box-shadow`.
+                let shadow = resolve_text_shadow_item(*shadow, cv.font_size, line_height, &context);
+                let color = match shadow.color {
+                    TextShadowColor::Resolved(color) => color,
+                    _ => cv.color,
+                };
+                FilterEffect::drop_shadow(
+                    shadow.offset_x.px(),
+                    shadow.offset_y.px(),
+                    shadow.blur_radius.px().max(0.0),
+                    peniko::Color::from_rgba8(color.r, color.g, color.b, color.a),
+                )
+            }
+            _ => return None,
+        });
+    }
+    if let Some(variance) = variance {
+        effects.push(FilterEffect::blur(variance.sqrt()));
+    }
     Some(Arc::new(Filter::linear_list(effects.into_iter())))
 }
 
