@@ -303,8 +303,12 @@ fn page_area_cut(
         return None;
     }
     let (start, end) = page.flow_range?;
-    let cuts_top = start > 0.0 && low < start - TOLERANCE;
-    let cuts_bottom = high > end + TOLERANCE;
+    // Whether the line crosses an edge is decided where layout placed it,
+    // before the relative offset the painter adds: that offset does not
+    // move the line to another page, so it must not cut it either.
+    let (placed_low, placed_high) = (low - root.painted_shift, high - root.painted_shift);
+    let cuts_top = start > 0.0 && placed_low < start - TOLERANCE;
+    let cuts_bottom = placed_high > end + TOLERANCE;
     if !cuts_top && !cuts_bottom {
         return None;
     }

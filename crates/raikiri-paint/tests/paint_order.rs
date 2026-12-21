@@ -3355,3 +3355,27 @@ fn a_generated_box_on_a_line_taller_than_the_page_area_is_cut_with_it() {
     assert_eq!(cuts[0].len(), 2, "{cuts:?}");
     assert_eq!(cuts[1].len(), 2, "{cuts:?}");
 }
+
+#[test]
+fn a_relative_offset_cuts_a_line_only_where_layout_moves_it() {
+    // A block's relative offset moves its 150px line, at 8px, to 28px in
+    // the flow, past the 160px page area: the line is cut at the page
+    // area's bottom edge and goes on at the top edge of the next page.
+    let result = lay_out(
+        "<div style='position:relative;top:20px;font:150px/150px Ahem'>a</div>",
+        "",
+    );
+    let cuts = page_area_cuts(&result);
+    assert!(cuts.len() >= 2, "{cuts:?}");
+    assert_eq!(cuts[0].len(), 1, "{cuts:?}");
+    assert!((cuts[0][0].1 - 180.0).abs() < 1e-3, "{cuts:?}");
+    assert_eq!(cuts[1].len(), 1, "{cuts:?}");
+    assert!((cuts[1][0].0 - 20.0).abs() < 1e-3, "{cuts:?}");
+    // A float's offset is only painted: its line stays on the first page
+    // where layout placed it, so no page area cuts it.
+    let result = lay_out(
+        "<div style='float:left;position:relative;top:20px;font:150px/150px Ahem'>a</div>",
+        "",
+    );
+    assert!(page_area_cuts(&result).iter().all(Vec::is_empty));
+}
