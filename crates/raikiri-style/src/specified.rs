@@ -642,6 +642,9 @@ pub struct SpecifiedValues {
     /// Specified `background-origin` list; `None` is the initial single
     /// `padding-box` layer. Computed-equivalent.
     pub background_origin: Option<Arc<[VisualBox]>>,
+    /// Specified `background-blend-mode` list; `None` is the initial single
+    /// `normal` layer. Computed-equivalent.
+    pub background_blend_mode: Option<Arc<[MixBlendMode]>>,
     /// **Specified** `background-size` list; `None` is the initial single
     /// `auto` layer. Phase 3 absolutizes `<length-percentage>` on each axis,
     /// as for `width` / `height`.
@@ -1189,6 +1192,7 @@ impl SpecifiedValues {
             background_attachment: None,
             background_clip: None,
             background_origin: None,
+            background_blend_mode: None,
             background_size: None,
             background_position_x: None,
             background_position_y: None,
@@ -1577,6 +1581,7 @@ impl SpecifiedValues {
             background_attachment: None,
             background_clip: None,
             background_origin: None,
+            background_blend_mode: None,
             background_size: None,
             background_position_x: None,
             background_position_y: None,
@@ -2404,6 +2409,7 @@ impl SpecifiedValues {
                 attachment: self.background_attachment.as_deref(),
                 origin: self.background_origin.as_deref(),
                 clip: self.background_clip.as_deref(),
+                blend_mode: self.background_blend_mode.as_deref(),
             },
             font_size,
             own_line_height,
@@ -3104,6 +3110,7 @@ pub(crate) struct BackgroundLists<'a> {
     pub(crate) attachment: Option<&'a [BackgroundAttachment]>,
     pub(crate) origin: Option<&'a [VisualBox]>,
     pub(crate) clip: Option<&'a [VisualBox]>,
+    pub(crate) blend_mode: Option<&'a [MixBlendMode]>,
 }
 
 /// Whether an element with the computed `display` and computed `parent` is
@@ -3154,6 +3161,7 @@ pub(crate) fn computed_background_layers(
         && lists.attachment.is_none()
         && lists.origin.is_none()
         && lists.clip.is_none()
+        && lists.blend_mode.is_none()
     {
         return (initial_background_layers(), None);
     }
@@ -3203,6 +3211,7 @@ pub(crate) fn computed_background_layers(
             layer.attachment = item(lists.attachment, index, initial.attachment);
             layer.origin = item(lists.origin, index, initial.origin);
             layer.clip = item(lists.clip, index, initial.clip);
+            layer.blend_mode = item(lists.blend_mode, index, MixBlendMode::Normal);
             layer
         })
         .collect();
@@ -3228,6 +3237,7 @@ pub(crate) fn computed_background_layers(
         attachment: whole(lists.attachment, count),
         origin: whole(lists.origin, count),
         clip: whole(lists.clip, count),
+        blend_mode: whole(lists.blend_mode, count),
     };
     let kept = (kept != ComputedBackgroundLists::default()).then(|| Arc::new(kept));
     let shared = initial_background_layers();

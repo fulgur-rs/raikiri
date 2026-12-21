@@ -970,6 +970,11 @@ fn background_layer_lists_serialize_canonically() {
             "content-box, border-box",
         ),
         (
+            "background-blend-mode",
+            "NORMAL, Luminosity, color-dodge",
+            "normal, luminosity, color-dodge",
+        ),
+        (
             "background-size",
             "auto auto, 10px, cover",
             "auto, 10px auto, cover",

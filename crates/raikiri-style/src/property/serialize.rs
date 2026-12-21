@@ -558,6 +558,9 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         PropertyValue::BackgroundSize(list) => {
             Some(serialize_layer_list(list, serialize_background_size))
         }
+        PropertyValue::BackgroundBlendMode(list) => Some(serialize_layer_list(list, |value| {
+            value.as_css_str().to_owned()
+        })),
 
         // Not canonically serialized yet: callers fall back to echoing the
         // raw input. A new variant must be added either to an arm above or

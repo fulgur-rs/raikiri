@@ -3947,6 +3947,7 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::BackgroundAttachment(_)
         | PropertyValue::BackgroundClip(_)
         | PropertyValue::BackgroundOrigin(_)
+        | PropertyValue::BackgroundBlendMode(_)
         | PropertyValue::BackgroundSize(_)
         | PropertyValue::BackgroundPosition(_)
         | PropertyValue::BackgroundPositionX(_)
@@ -4622,6 +4623,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::BackgroundAttachment(v) => target.background_attachment = Some(v),
         PropertyValue::BackgroundClip(v) => target.background_clip = Some(v),
         PropertyValue::BackgroundOrigin(v) => target.background_origin = Some(v),
+        PropertyValue::BackgroundBlendMode(v) => target.background_blend_mode = Some(v),
         PropertyValue::BackgroundSize(v) => target.background_size = Some(v),
         PropertyValue::BackgroundPosition(v) => {
             expand_background_position(&v, |v| apply_value(v, target))

@@ -2694,6 +2694,7 @@ fn background_longhands_accept_comma_separated_layer_lists() {
         ("background-size", "cover, contain"),
         ("background-position", "left top, right bottom"),
         ("background-image", "url(a.png), url(b.png)"),
+        ("background-blend-mode", "multiply, normal"),
     ];
     for (name, source) in cases {
         let len = match parse_entire(source, name) {
@@ -2705,6 +2706,7 @@ fn background_longhands_accept_comma_separated_layer_lists() {
             Some(PropertyValue::BackgroundSize(list)) => list.len(),
             Some(PropertyValue::BackgroundPosition(list)) => list.len(),
             Some(PropertyValue::BackgroundImage(list)) => list.len(),
+            Some(PropertyValue::BackgroundBlendMode(list)) => list.len(),
             other => panic!("{name}: {source:?} parsed to {other:?}"),
         };
         assert_eq!(len, 2, "{name}: {source:?}");
@@ -2722,6 +2724,9 @@ fn background_longhands_reject_empty_and_invalid_list_items() {
         ("background-size", "cover contain, auto"),
         ("background-position", "left top, middle"),
         ("background-image", "none, auto"),
+        ("background-blend-mode", "auto"),
+        ("background-blend-mode", "normal luminosity"),
+        ("background-blend-mode", "multiply,"),
     ];
     for (name, source) in cases {
         assert_eq!(parse_entire(source, name), None, "{name}: {source:?}");

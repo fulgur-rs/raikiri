@@ -614,10 +614,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
             "Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-blend-mode.html",
-            "background-blend-mode is not implemented, so the layers clipped to the text are not blended (RAIKIRI-1937)",
-        ),
-        (
             "css/css-backgrounds/background-clip/clip-text-inline.html",
             "background-clip:text on an inline box is not implemented: its text paints with the lines of its paragraph, apart from its background (RAIKIRI-1936)",
         ),
