@@ -6480,8 +6480,8 @@ fn note_fixed_static_page_origins(
                 && node.is_in_document()
                 && node.display() != DisplayValue::None
                 && node.position() == &PositionValue::Fixed
-                && inset_is_auto(&cascade.computed[id].top)
-                && inset_is_auto(&cascade.computed[id].bottom)
+                && inset_is_auto(&document.layout_key_computed(cascade, id).top)
+                && inset_is_auto(&document.layout_key_computed(cascade, id).bottom)
         })
         .filter_map(|id| {
             let origin =
@@ -9977,7 +9977,7 @@ fn has_explicit_block_axis_inset(
     if document.nodes[node_id].kind() != NodeKind::Element {
         return false;
     }
-    let computed = &cascade.computed[node_id];
+    let computed = document.layout_key_computed(cascade, node_id);
     matches!(
         document.nodes[node_id].position(),
         PositionValue::Absolute | PositionValue::Fixed
@@ -9994,7 +9994,7 @@ fn is_top_anchored_out_of_flow(
     node_id: usize,
 ) -> bool {
     has_explicit_block_axis_inset(document, cascade, node_id) && {
-        let computed = &cascade.computed[node_id];
+        let computed = document.layout_key_computed(cascade, node_id);
         // A percentage resolves against the height of the containing block,
         // which the moved lines can grow, and so can a `calc()` that has one.
         let top_is_a_length = matches!(&computed.top, ComputedLengthPercentageOrAuto::Px(_));

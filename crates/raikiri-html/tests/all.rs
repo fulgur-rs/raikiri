@@ -154,6 +154,7 @@ mod one_line_paragraph_closing_edges_page_break_surface;
 mod one_unplaced_line_closing_edges_page_break_surface;
 mod oof_ratio_box_inset_height_min_width_surface;
 mod orthogonal_percentage_surface;
+mod out_of_flow_generated_box_surface;
 mod outside_marker_font_leading_surface;
 mod overflow_clip_surface;
 mod overflowing_first_line_page_break_surface;

@@ -70,6 +70,20 @@ impl Document {
         self.layout_origin_of_at_depth(node, 0, &mut OriginWalk::default())
     }
 
+    /// Where the out-of-flow box `key` lies from the border box of `owner`,
+    /// the element whose child it paints as, when `key` is out of flow: its
+    /// location is measured from its containing block, which may be an
+    /// ancestor of `owner`.
+    #[doc(hidden)]
+    pub fn out_of_flow_offset(&self, owner: usize, key: usize) -> Option<Point<f32>> {
+        self.oof_coordinates.get(&key)?;
+        let (origin, owner_origin) = (self.layout_origin_of(key)?, self.layout_origin_of(owner)?);
+        Some(Point {
+            x: origin.x - owner_origin.x,
+            y: origin.y - owner_origin.y,
+        })
+    }
+
     pub(crate) fn begin_oof_layout(&mut self) {
         if self.layout_dirty {
             self.oof_coordinates.clear();

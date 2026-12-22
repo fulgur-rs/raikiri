@@ -1640,6 +1640,23 @@ pub enum PositionedFrame {
     Close,
 }
 
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines, such as an absolutely
+/// positioned one, that waits for the end of its layer with the positioned
+/// boxes of stack level zero or more (CSS 2.1 Appendix E steps 8 and 9).
+pub(crate) fn defers_generated_box(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && !matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
 /// The stack level a box that waits for the end of its layer paints at:
 /// its integer `z-index` when it is positioned or a flex or grid item, else
 /// zero (CSS 2.1 Appendix E steps 8 and 9).
@@ -1647,6 +1664,7 @@ fn positioned_layer_level(document: &Document, cascade: &CascadeResult, node_id:
     cascade
         .computed
         .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade))
         .map_or(0, |cv| match cv.z_index {
             ZIndexValue::Integer(level) if takes_stack_level(document, cascade, node_id, cv) => {
                 level

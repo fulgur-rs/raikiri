@@ -100,6 +100,10 @@ pub(crate) struct TableObjects {
     /// The layout keys of the atomic inline boxes of the `::before` and
     /// `::after` of each element that has them (see [`generated_atomics`]).
     generated_atomics: HashMap<usize, [Option<usize>; 2]>,
+    /// The layout keys of the boxes of out-of-flow `::before` and `::after`
+    /// boxes that were inline-level before they were blockified (see
+    /// [`generated_items`]).
+    inline_out_of_flow: HashSet<usize>,
     cell_by_content: HashMap<Content, usize>,
     content_by_owner: HashMap<usize, Vec<Content>>,
     overlay_contents_by_owner: HashMap<usize, Vec<usize>>,
@@ -242,14 +246,19 @@ fn children(
 }
 
 /// Give each in-flow `::before` and `::after` of a flex or grid container a
-/// layout-only box of its own among the container's items.
+/// layout-only box of its own among the container's items, each floated one
+/// of a block container one among its children, and each absolutely
+/// positioned or fixed one of either one among its children.
 ///
 /// The generated box of a flex or grid container is a child of the
 /// container like any other (CSS 2.1 §12.1), and so one of its items, which
 /// is blockified (CSS Flexbox 1 §4, CSS Grid 1 §6, CSS Display 3 §2.7). The
 /// layout-only box is the item: it takes the pseudo-element's item
 /// properties, and its paragraph holds the pseudo-element as a block-level
-/// box with the rest of its style (see `push_generated`).
+/// box with the rest of its style (see `push_generated`). The box of an
+/// out-of-flow pseudo-element likewise takes the properties that place it
+/// against its containing block (CSS 2.1 §10.3.7, §10.6.4), and is laid
+/// out like an absolutely positioned child of the element.
 fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
     let mut hidden = None;
     for owner in 0..doc.nodes.len() {
@@ -274,10 +283,13 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             .into_iter()
             .enumerate()
         {
+            let out_of_flow =
+                crate::generated_content::is_generated_out_of_flow(cascade, owner, pseudo);
             if !(if flex_or_grid {
-                crate::generated_content::is_generated_item(cascade, owner, pseudo)
+                crate::generated_content::is_generated_item(cascade, owner, pseudo) || out_of_flow
             } else {
-                crate::generated_content::is_generated_float(cascade, owner, pseudo)
+                (crate::generated_content::is_generated_float(cascade, owner, pseudo)
+                    || out_of_flow)
                     && !*in_columns.get_or_insert_with(|| inside_columns(doc, cascade, owner))
             }) {
                 continue;
@@ -290,8 +302,10 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
             // The contents of a `display: contents` pseudo-element form an
             // anonymous item with the initial `order`, and `order` places no
-            // float.
-            if flex_or_grid && cv.display != DisplayValue::Contents {
+            // float. An out-of-flow child of a flex or grid container is no
+            // item, and paints as if its `order` were zero (CSS Flexbox 1
+            // §4.1, CSS Grid 1 §9).
+            if flex_or_grid && cv.display != DisplayValue::Contents && !out_of_flow {
                 item.order = cv.order;
             }
             let index = objects.cells.len();
@@ -306,8 +320,18 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
                 item: Some(pseudo),
                 details_content: false,
             });
+            let key = doc.nodes.anonymous_cell_key(index);
+            if out_of_flow {
+                // The box is out of flow wherever it sits; its static
+                // position depends on the display it had before it was
+                // blockified (CSS 2.1 §10.3.7).
+                item.set_box_properties(DisplayValue::Block, cv.position.clone());
+                if cv.display.is_inline_level() {
+                    objects.inline_out_of_flow.insert(key);
+                }
+            }
             objects.cell_nodes.push(item);
-            keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
+            keys[slot] = Some(key);
         }
         if keys != [None, None] {
             objects.generated_items.insert(owner, keys);
@@ -460,8 +484,9 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
     )
 }
 
-/// Whether `owner` gives its floated `::before` and `::after` boxes of
-/// their own (see [`generated_items`]), as far as its style goes. It reads
+/// Whether `owner` gives its floated and out-of-flow `::before` and
+/// `::after` boxes of their own (see [`generated_items`]), as far as its
+/// style goes. It reads
 /// the computed `display`, as images are prepared before layout gives the
 /// boxes their used display.
 pub(crate) fn lays_out_generated_floats(
@@ -483,7 +508,8 @@ pub(crate) fn lays_out_generated_floats(
 
 /// Whether `owner` is a multi-column container or inside one. Columns place
 /// the block-level boxes of their content by the source tree, which has no
-/// box for a floated `::before` or `::after`, so these keep out of it.
+/// box for a floated or out-of-flow `::before` or `::after`, so these keep
+/// out of it.
 fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     std::iter::once(owner)
         .chain(doc.ancestors(owner))
@@ -1305,6 +1331,44 @@ impl Document {
         };
         let cell = &self.table_objects.cells[index];
         Some((cell.owner, cell.item?))
+    }
+
+    /// The computed values the box with layout key `key` is laid out with:
+    /// those of its source node, or the values a layout-only box takes from
+    /// what it stands for (see [`crate::layout::box_style_data::recipes`]).
+    pub(crate) fn layout_key_values<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        key: usize,
+    ) -> Option<&'a raikiri_style::ComputedValues> {
+        if let Some(values) = cascade.computed.get(key) {
+            return Some(values);
+        }
+        match &self.box_style_data.get(self.nodes.box_key(key)?)?.base {
+            crate::layout::box_style_data::LayoutBase::Synthetic(values) => Some(values),
+            &crate::layout::box_style_data::LayoutBase::Source(id) => cascade.computed.get(id),
+        }
+    }
+
+    /// Whether the out-of-flow box with layout key `key` takes the static
+    /// position of an inline-level box: it is one, or it is the box of an
+    /// out-of-flow `::before` or `::after` that was inline-level before it
+    /// was blockified (CSS 2.1 §10.3.7).
+    pub(crate) fn has_inline_static_position(&self, key: usize) -> bool {
+        self.nodes
+            .get(key)
+            .is_some_and(|node| node.display().is_inline_level())
+            || self.table_objects.inline_out_of_flow.contains(&key)
+    }
+
+    /// [`Self::layout_key_values`] of a key that names a box.
+    pub(crate) fn layout_key_computed<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        key: usize,
+    ) -> &'a raikiri_style::ComputedValues {
+        self.layout_key_values(cascade, key)
+            .unwrap_or_else(|| &cascade.computed[key])
     }
 
     /// The computed values of the `::before` or `::after` whose flex or grid

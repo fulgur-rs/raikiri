@@ -382,14 +382,18 @@ pub(super) struct GeneratedImages {
     /// The atomic inline boxes of `inline-block` `::before` and `::after`
     /// boxes with content in the paragraph, not yet among its boxes.
     atomic_boxes: Vec<usize>,
+    /// The boxes of absolutely positioned or fixed `::before` and `::after`
+    /// boxes in the paragraph, not yet among its boxes.
+    out_of_flow: Vec<usize>,
     /// The pseudo-element being pushed is a ruby base or annotation whose
     /// own box is the ruby box around the paragraph, so it opens no inline
     /// box in it.
     pub(super) ruby_part: bool,
 }
 
-/// Put the floats of floated `::before` and `::after` boxes that
-/// [`push_generated`] took into the paragraph among its boxes.
+/// Put the floats of floated `::before` and `::after` boxes, and the boxes
+/// of atomic and out-of-flow ones, that [`push_generated`] took into the
+/// paragraph among its boxes.
 fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) {
     boxes.extend(images.floats.drain(..).map(|node| IfcBox {
         node,
@@ -398,6 +402,10 @@ fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) 
     boxes.extend(images.atomic_boxes.drain(..).map(|node| IfcBox {
         node,
         kind: IfcBoxKind::Atomic,
+    }));
+    boxes.extend(images.out_of_flow.drain(..).map(|node| IfcBox {
+        node,
+        kind: IfcBoxKind::OutOfFlow,
     }));
 }
 
@@ -424,9 +432,10 @@ fn image_atomic_size(
 /// block box between the lines, marked by a start and an end token around its
 /// content (see [`super::generated_blocks`]); even an empty one keeps its
 /// height and edges. The float of a floated pseudo-element of a block
-/// container is a float of the paragraph (see [`take_generated_floats`]);
-/// other floated and out-of-flow pseudo-elements are not part of the
-/// paragraph, and the painter draws them as overlays.
+/// container is a float of the paragraph, and the box of an out-of-flow one
+/// an out-of-flow box of it (see [`take_generated_floats`]); other floated
+/// and out-of-flow pseudo-elements are not part of the paragraph, and the
+/// painter draws them as overlays.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_generated(
     builder: &mut ParagraphBuilder,
@@ -449,13 +458,24 @@ pub(super) fn push_generated(
     let item = doc.nodes[element].display().is_flex_or_grid_container() || images.float_box;
     // The paragraph of a block container that lays out lines holds the
     // float of its floated `::before` or `::after` as a float of its own.
+    // It holds the box of an absolutely positioned or fixed one as an
+    // out-of-flow box of its own, whose static position is where the
+    // pseudo-element would be on the lines (CSS 2.1 §10.3.7).
     if !item && let Some(float) = doc.generated_float(element, pseudo) {
-        builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
-        images.floats.push(float);
+        if crate::generated_content::is_generated_out_of_flow(cascade, element, pseudo) {
+            builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Absolute);
+            images.out_of_flow.push(float);
+        } else {
+            builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
+            images.floats.push(float);
+        }
         return Ok(());
     }
+    // The paragraph of the layout-only box of an out-of-flow pseudo-element
+    // holds the pseudo-element as its block-level box.
     if !(if item {
         crate::generated_content::is_generated_item(cascade, element, pseudo)
+            || crate::generated_content::is_generated_out_of_flow(cascade, element, pseudo)
     } else {
         is_in_flow_generated_text(cascade, element, pseudo)
     }) {
@@ -1436,6 +1456,7 @@ fn project_children_builder_as(
         }) && !root_node.display().is_flex_or_grid_container(),
         floats: Vec::new(),
         atomic_boxes: Vec::new(),
+        out_of_flow: Vec::new(),
         ruby_part: false,
     };
     let marker_atomic = if anonymous_children.is_some() {

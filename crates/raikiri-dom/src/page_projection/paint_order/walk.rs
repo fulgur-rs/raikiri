@@ -325,6 +325,18 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     /// layer, after the backgrounds of the blocks that follow it. It is put
     /// aside then.
     fn defers_box(&mut self, frame: Frame) -> bool {
+        // The box of a positioned `::before` or `::after` that is a child of
+        // its element, rather than a box of its lines, waits like a
+        // positioned element.
+        if let Frame::Paragraph(key) | Frame::DeferredParagraph(key) = frame
+            && let Some(layer) = self.layers.last_mut()
+            && layer.allowed
+            && !layer.flushing
+            && paint_rules::defers_generated_box(self.document, self.cascade, key)
+        {
+            layer.positioned.push(Frame::Paragraph(key));
+            return true;
+        }
         if let Frame::Visit(node_id) = frame
             && let Some(layer) = self.layers.last_mut()
             && layer.allowed
@@ -1057,9 +1069,25 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         let sorted = |mut children: Vec<usize>| {
             if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade)
             {
-                paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+                paint_rules::sort_document_paint_children(
+                    document,
+                    &mut children,
+                    node.display(),
+                    cascade,
+                );
             }
             children
+        };
+        // The boxes of a `::before` and an `::after` that are flex or grid
+        // items, floats or out-of-flow boxes of a container without lines of
+        // its own are its children too. Those of an inline element are
+        // boxes of its paragraph.
+        let own_children = || {
+            if node.in_ifc_subtree() {
+                node.children.clone()
+            } else {
+                document.with_generated_items(node_id, node.children.clone())
+            }
         };
         let children = if let Some(children) = document.anonymous_table_paint_sequence(node_id) {
             sorted(children)
@@ -1070,10 +1098,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             cache
                 .parents
                 .entry(node_id)
-                .or_insert_with(|| self.index_children(sorted(node.children.clone())))
+                .or_insert_with(|| self.index_children(sorted(own_children())))
                 .select(entered)
         } else {
-            sorted(node.children.clone())
+            sorted(own_children())
         };
         self.stack.extend(
             children
@@ -1127,7 +1155,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         for (rank, child) in children.into_iter().enumerate() {
             // These frames can affect other siblings before visit checks
             // whether the child has anything on this page.
+            // The box of a `::before` or `::after` is no node of the page's
+            // listing, which names its element, so it is always visited.
             if paint_rules::closes_deferred_inline_content(self.document, self.cascade, child)
+                || self.document.generated_box_origin(child).is_some()
                 || paint_rules::defers_to_positioned_layer(
                     self.document,
                     self.cascade,

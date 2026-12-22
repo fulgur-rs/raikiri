@@ -55,7 +55,6 @@ accname/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
 wai-aria/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
 # --- background-clip:text: the cases the glyph mask of a block box does not cover yet ---
 css/css-backgrounds/background-clip/clip-text-on-body-scroll.html | The reference scrolls the window from script; printed as pages nothing scrolls
-css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html | An absolutely positioned ::before with a negative z-index is not painted, with or without background-clip:text (RAIKIRI-1938)
 # --- background-clip Level 4 / multi-layer not yet implemented (2026-09-13) ---
 css/css-backgrounds/background-clip/clip-border-area-border-on-top.html | background-clip multi-layer (border-area, border-box) with background-image list not implemented (single-layer scope carving)
 css/css-backgrounds/background-clip/clip-border-area-multiple-backgrounds.html | background-clip multi-layer (border-area, border-box, content-box) with background-image list not implemented

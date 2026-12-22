@@ -490,6 +490,8 @@ impl<'a> SourceWalk<'a> {
             let root_layout = root_node.layout;
             let (root_x, root_y) = if root_id == placed.id {
                 (placed.area.x, placed.area.y)
+            } else if let Some(offset) = document.out_of_flow_offset(placed.id, root_id) {
+                (placed.area.x + offset.x, placed.area.y + offset.y)
             } else {
                 (
                     placed.area.x + offset_x + root_layout.location.x,

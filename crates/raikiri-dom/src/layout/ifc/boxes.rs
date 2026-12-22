@@ -998,9 +998,7 @@ fn run_boxes_segment(
     // The floats kept for the lines that the paragraph's inline-level
     // out-of-flow boxes may sit on alone.
     let mut float_views = if fragmentainer.is_none() {
-        FloatSnapshots::new(&root.boxes, |node| {
-            tree.nodes[node].display().is_inline_level()
-        })
+        FloatSnapshots::new(&root.boxes, |node| tree.has_inline_static_position(node))
     } else {
         None
     };
@@ -5662,11 +5660,7 @@ impl<'a> AnchorPlaces<'a> {
         let position = anchor.inline_position;
         let node = anchor.node.0 as usize;
         let inline_level = anchor.kind == shodo::node::OutOfFlowKind::Absolute
-            && self
-                .doc
-                .nodes
-                .get(node)
-                .is_some_and(|node| node.display().is_inline_level());
+            && self.doc.has_inline_static_position(node);
         if !inline_level {
             return (index, position, None);
         }
@@ -6971,7 +6965,7 @@ pub(crate) fn place_out_of_flow(
             || find_oof_anchor(tree, &lines, node),
             |anchors| anchors.get(&node).copied(),
         );
-        let inline_level = tree.nodes[node].display().is_inline_level();
+        let inline_level = tree.has_inline_static_position(node);
         // The box's static position along the root's block axis, from the
         // content box's block-start edge.
         // A box without an anchor is placed among the block-level boxes in

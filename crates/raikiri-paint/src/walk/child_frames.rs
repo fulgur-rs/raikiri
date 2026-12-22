@@ -515,7 +515,13 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(cell) = cell
                 && document.generated_atomic_id(child).is_none()
             {
-                child_frames.push(self.anonymous_cell_frame(child, cell, origin, plan.defers));
+                child_frames.push(self.anonymous_cell_frame(
+                    node_id,
+                    child,
+                    cell,
+                    origin,
+                    plan.defers,
+                ));
                 continue;
             }
             // A box beside held lines joins the groups of the
@@ -575,7 +581,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             frames.push(match cell {
                 // It paints in place, as an atomic inline does, not with the
                 // anonymous cells deferred to the end of the layer.
-                Some(cell) => self.anonymous_cell_frame(child, cell, origin, false),
+                Some(cell) => self.anonymous_cell_frame(node_id, child, cell, origin, false),
                 None => PaintFrame::Visit(self.child_visit(child, origin, offsets, plan)),
             });
             frames.extend(
@@ -600,20 +606,27 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The frame of the paragraph of `cell`, an anonymous table cell that is
-    /// the child `child` of an element, which waits for the end of the layer
-    /// when it `defers`.
+    /// the child `child` of element `parent`, which waits for the end of the
+    /// layer when it `defers`.
     fn anonymous_cell_frame(
         &self,
+        parent: usize,
         child: usize,
         cell: &'w Node,
         origin: &ChildOrigin<'_>,
         defers: bool,
     ) -> PaintFrame<'w> {
+        // The box of an out-of-flow `::before` or `::after` is placed against
+        // its containing block, which may be an ancestor of its element.
+        let location = self
+            .document
+            .out_of_flow_offset(parent, child)
+            .unwrap_or(cell.layout().location);
         PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
             key: child,
             cell,
-            x: origin.parent_x + cell.layout().location.x,
-            y: origin.parent_y + cell.layout().location.y,
+            x: origin.parent_x + location.x,
+            y: origin.parent_y + location.y,
             shift_y: origin.shift_y,
             transform_x: origin.transform_x,
             transform_y: origin.transform_y,

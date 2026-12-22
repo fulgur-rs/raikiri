@@ -6060,8 +6060,9 @@ fn the_text_after_a_generated_before_starts_after_its_advance() {
 #[test]
 fn a_generated_run_is_measured_with_the_document_font() {
     let (document, cascade, _, div) = generated_scene(
-        // Out-of-flow pseudo-elements stay overlays measured by the painter.
-        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        // Out-of-flow pseudo-elements of a multi-column container stay
+        // overlays measured by the painter.
+        r#"div { column-count: 2 } div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
         |doc, div| {
             doc.append_text(div, "x");
         },
@@ -6083,6 +6084,34 @@ fn a_generated_run_is_measured_with_the_document_font() {
     );
     assert_eq!(height, 10.0);
     assert_eq!(advance, 20.0);
+    // Elsewhere layout gives them boxes of their own, which paint their
+    // text, so the painter measures no overlay.
+    let (document, cascade, _, div) = generated_scene(
+        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        |doc, div| {
+            doc.append_text(div, "x");
+        },
+    );
+    assert_eq!(
+        generated_pseudo_text_height(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::Before,
+            &snapshots,
+        ),
+        0.0
+    );
+    assert_eq!(
+        generated_pseudo_text_advance(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::After,
+            &snapshots,
+        ),
+        0.0
+    );
 }
 
 fn list_fixture_with_engine() -> (Document, CascadeResult, usize) {
