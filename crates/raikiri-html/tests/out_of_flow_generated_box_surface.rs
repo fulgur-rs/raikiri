@@ -274,3 +274,39 @@ fn an_out_of_flow_pseudo_element_paints_among_children_on_other_pages() {
         [20.0, 10.0, 30.0, 40.0],
     )]);
 }
+
+/// A fixed `::before` whose containing block is the viewport repeats on
+/// every page (CSS 2.1 §9.6.1), at the same place on each.
+#[test]
+fn a_viewport_fixed_pseudo_element_repeats_on_every_page() {
+    for spacer in ["", "<div style='height:700px'></div>"] {
+        let document = lay_out(&format!(
+            "<style>.p::before{{content:'';position:fixed;top:10px;left:20px;\
+             width:30px;height:40px;background:red}}</style>\
+             {spacer}<div class=p style='height:1200px'></div>",
+        ));
+        let pages: Vec<_> = document
+            .pages()
+            .map(|page| {
+                let runs = page.text_runs();
+                page.paint_order_for_text_runs(&runs)
+                    .iter()
+                    .filter_map(|event| match event {
+                        PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE => {
+                            let rect = piece.rect;
+                            Some([rect.x, rect.y, rect.width, rect.height])
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let count = pages.len();
+        assert_eq!(
+            pages,
+            vec![vec![[20.0, 10.0, 30.0, 40.0]]; count],
+            "{spacer}"
+        );
+        assert!(count >= 2, "{spacer}");
+    }
+}

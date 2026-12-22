@@ -486,9 +486,8 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
 
 /// Whether `owner` gives its floated and out-of-flow `::before` and
 /// `::after` boxes of their own (see [`generated_items`]), as far as its
-/// style goes. It reads
-/// the computed `display`, as images are prepared before layout gives the
-/// boxes their used display.
+/// style goes. It reads the computed `display`, as images are prepared
+/// before layout gives the boxes their used display.
 pub(crate) fn lays_out_generated_floats(
     doc: &Document,
     cascade: &CascadeResult,

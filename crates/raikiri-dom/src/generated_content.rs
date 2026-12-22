@@ -296,9 +296,9 @@ fn content_is_empty_text(cv: &raikiri_style::ComputedValues) -> bool {
 }
 
 /// Whether layout lays out the content of the `pseudo` of `element`: as
-/// [`is_generated_item`] or [`is_generated_out_of_flow`] for a flex or grid
+/// [`is_generated_item`] or `is_generated_out_of_flow` for a flex or grid
 /// container, else as [`is_in_flow_generated_text`], [`is_generated_float`]
-/// or [`is_generated_out_of_flow`].
+/// or `is_generated_out_of_flow`.
 #[doc(hidden)]
 pub fn is_laid_out_generated_content(
     cascade: &CascadeResult,

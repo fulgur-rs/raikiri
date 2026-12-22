@@ -266,7 +266,9 @@ pub(super) fn positioned_frame(
     frame: &PaintFrame<'_>,
 ) -> raikiri_dom::paint_rules::PositionedFrame {
     match frame {
-        PaintFrame::Visit(VisitFrame { node_id, .. }) | PaintFrame::InlineGroup { node_id, .. } => {
+        PaintFrame::Visit(VisitFrame { node_id, .. })
+        | PaintFrame::InlineGroup { node_id, .. }
+        | PaintFrame::AnonymousParagraph(AnonymousParagraphFrame { key: node_id, .. }) => {
             raikiri_dom::paint_rules::PositionedFrame::Box(*node_id)
         }
         PaintFrame::PushClip { node_id, .. } => {
@@ -364,6 +366,17 @@ pub(super) fn set_aside<'a>(
         } else {
             layer.positioned.push(frame);
         }
+        return None;
+    }
+    // The box of a positioned `::before` or `::after` waits for the end of
+    // its layer as a positioned element does.
+    if let PaintFrame::AnonymousParagraph(AnonymousParagraphFrame { key, .. }) = &frame
+        && let Some(layer) = deferral_scopes.last_mut()
+        && layer.allowed
+        && !layer.flushing
+        && paint_rules::defers_generated_box(document, cascade, *key)
+    {
+        layer.positioned.push(frame);
         return None;
     }
     // The lines of an anonymous cell in a table part that defers wait

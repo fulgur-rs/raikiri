@@ -9028,3 +9028,34 @@ fn a_blending_url_layer_keeps_the_color_inferred_from_its_file_name() {
         scene.commands
     );
 }
+
+/// The box of a positioned `::before` waits for the end of its layer with
+/// the positioned elements, so it paints in stack-level order with them
+/// (CSS 2.1 Appendix E step 8, CSS 2.1 §9.9.1): a `z-index: 2` box paints
+/// over a later `z-index: 1` sibling.
+#[test]
+fn a_positioned_pseudo_element_box_paints_in_stack_level_order() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    let green = Color::from_rgba8(0, 128, 0, 255);
+    let order = |before_level: i32| {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';position:absolute;z-index:{before_level};top:0;left:0;\
+             width:50px;height:50px;background:red}}</style>\
+             <body><div style='position:relative'><div class=a></div>\
+             <div style='position:absolute;z-index:1;top:0;left:0;width:50px;height:50px;\
+             background:green'></div></div></body>"
+        );
+        paged_scene(&markup, None)
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                RenderCommand::Fill(fill) if fill.brush == red.into() => Some("red"),
+                RenderCommand::Fill(fill) if fill.brush == green.into() => Some("green"),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(2), ["green", "red"]);
+    assert_eq!(order(0), ["red", "green"]);
+}

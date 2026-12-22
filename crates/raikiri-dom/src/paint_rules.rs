@@ -1644,11 +1644,7 @@ pub enum PositionedFrame {
 /// `::after` laid out apart from its element's lines, such as an absolutely
 /// positioned one, that waits for the end of its layer with the positioned
 /// boxes of stack level zero or more (CSS 2.1 Appendix E steps 8 and 9).
-pub(crate) fn defers_generated_box(
-    document: &Document,
-    cascade: &CascadeResult,
-    key: usize,
-) -> bool {
+pub fn defers_generated_box(document: &Document, cascade: &CascadeResult, key: usize) -> bool {
     document
         .generated_item_values(key, cascade)
         .is_some_and(|cv| {
