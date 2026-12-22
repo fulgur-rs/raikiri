@@ -745,3 +745,88 @@ fn later_descendants_reaching_back_across_the_guard_match_chromium() {
         );
     }
 }
+
+#[test]
+fn short_avoid_chains_match_chromium_in_compact_windows() {
+    for edge in ["before", "after"] {
+        for value in ["avoid", "avoid-page"] {
+            let rule = format!("break-{edge}:{value}");
+            let blocks: String = (0..40)
+                .map(|i| {
+                    let keep = (i + if edge == "before" { 4 } else { 0 }) % 5 < 2;
+                    let class = if keep { "keep" } else { "" };
+                    format!("<p class='{class}'>item{i}</p>")
+                })
+                .collect();
+            let html = format!(
+                "{ALTERNATING}<style>p{{height:24px;margin:0}}.keep{{{rule}}}</style><body>{blocks}"
+            );
+            let layout = laid_out(&html);
+            // Chromium 152 prints four, four, then two paragraphs per page.
+            assert_eq!(layout.page_count(), 12, "{rule}");
+            let mut first = 0;
+            for (page, count) in layout.pages().zip([4, 4, 2].into_iter().cycle()) {
+                let text: String = page.text_runs().iter().map(|run| run.text).collect();
+                let expected: String = (first..first + count).map(|i| format!("item{i}")).collect();
+                assert_eq!(text, expected, "{rule} on page {}", page.index());
+                first += count;
+            }
+            same_pages(&html);
+            assert!(
+                layout
+                    .out
+                    .continuations
+                    .iter()
+                    .all(|c| c.document.is_continuation_window()),
+                "{rule}"
+            );
+        }
+    }
+}
+
+#[test]
+fn long_and_propagated_avoid_chains_keep_the_existing_paginator() {
+    let blocks = "<section><p>text</p></section>".repeat(24);
+    for rule in [
+        "section:nth-child(-n+4){break-after:avoid}",
+        "p{break-before:avoid-page}",
+        "section::after{content:'end';break-after:avoid}",
+    ] {
+        let html = format!(
+            "{ALTERNATING}<style>section{{height:30px}}p{{margin:0}}{rule}</style><body>{blocks}"
+        );
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert!(!layout.out.continuations.is_empty());
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window()),
+            "{rule}"
+        );
+    }
+}
+
+#[test]
+fn headings_stay_with_wrapping_paragraphs_in_bounded_windows() {
+    let blocks: String = (0..20)
+        .map(|i| {
+            format!(
+                "<h2>chapter{i}</h2><p>item{i}{}</p>",
+                " test words".repeat(1 + i % 7)
+            )
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>h2,p{{margin:0;font:10px/12px serif}}h2{{break-after:avoid}}</style><body>{blocks}"
+    );
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    assert!(!layout.out.continuations.is_empty());
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        assert!(copy.document.node_count() < layout.out.document.node_count());
+    }
+}
