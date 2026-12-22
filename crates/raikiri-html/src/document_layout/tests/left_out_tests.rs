@@ -1173,7 +1173,7 @@ fn compact_schedule_covers_the_next_window_in_one_pass() {
 }
 
 #[test]
-fn compact_schedule_rechecks_changed_heights_and_natural_breaks() {
+fn compact_schedule_predicts_alternating_heights_and_preserves_breaks() {
     use crate::render::continuation::SCHEDULE_PASSES;
     let css = "@page :left{margin-bottom:25px}";
     let html = compact_schedule_document(css);
@@ -1186,8 +1186,14 @@ fn compact_schedule_rechecks_changed_heights_and_natural_breaks() {
             .skip(1)
             .all(|p| p.document.is_continuation_window())
     );
-    assert!(SCHEDULE_PASSES.get() > 25);
+    assert_eq!(SCHEDULE_PASSES.get(), 25);
     same_pages(&html);
+
+    // Named pages use the fallback path and can interrupt the pattern.
+    same_pages(&compact_schedule_document(
+        "@page short{margin-bottom:25px} p:nth-child(3n){page:short}",
+    ));
+
     let rows: String = (0..65)
         .map(|i| format!("<p>Item {i} {}</p>", "word ".repeat(i % 9)))
         .collect();

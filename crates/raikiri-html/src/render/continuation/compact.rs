@@ -488,10 +488,14 @@ pub(in crate::render) fn attempt(
                 document,
                 cascade,
             );
-            let (copy, pages) = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
+            let RelaidOut {
+                continuation: copy,
+                pages,
+                geometries: resolved,
+                ..
+            } = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
             check_floats(&copy.document, &copy.cascade)?;
             require(groups.paints_in_order(&copy.document, &pages))?;
-            let resolved = (inputs.page_geometries)(&pages);
             require(alternating(&resolved))?;
             if let Some(guard) = guard {
                 // An ancestor starting below the content edge exposes
