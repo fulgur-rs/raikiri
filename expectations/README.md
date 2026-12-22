@@ -95,7 +95,8 @@ The 2026-12-22 sweep, at Raikiri `3ac0ed0`, audited 11,357 unregistered
 runnable reftests: 4,872 passed, of which 571 were blank, 2,829 unstyled, and
 174 mismatch-only. All 1,298 `KEEP` ids were `KEEP` again in a second run. Two
 of them pass only without local resources (the `run-baseline-report` detail
-column), so they stay out; the other 1,296 form the 2026-12-22 section. Check
+column), so they are recorded in `expected-failures.txt` instead, where such a
+PASS reports as `XFAIL`; the other 1,296 form the 2026-12-22 section. Check
 that detail column before promoting: the baseline accepts a PASS in either
 resource mode, so a weak PASS would hide a failure with resources.
 

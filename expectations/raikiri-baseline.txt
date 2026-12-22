@@ -5837,7 +5837,7 @@ css/compositing/background-blending/background-blend-mode-gradient-image.html
 css/css-backgrounds/background-clip/clip-text-blend-mode.html
 
 # --- Weekly-sweep KEEP promotion (WPT pin 97ea26e2, EXACT, Linux, 2026-12-22) ---
-# scripts/wpt/vacuity-sweep.sh at Raikiri 3ac0ed0 audited 11,357 unregistered runnable reftests: 4,872 passed, of which 571 were blank, 2,829 unstyled, and 174 mismatch-only. The 1,298 KEEP ids were KEEP again in a second audit run; the two whose run-baseline-report row says "passes only without local resources" (css-sizing/aspect-ratio/replaced-element-004 and -010) stay out.
+# scripts/wpt/vacuity-sweep.sh at Raikiri 3ac0ed0 audited 11,357 unregistered runnable reftests: 4,872 passed, of which 571 were blank, 2,829 unstyled, and 174 mismatch-only. The 1,298 KEEP ids were KEEP again in a second audit run; the two whose run-baseline-report row says "passes only without local resources" (css-sizing/aspect-ratio/replaced-element-004 and -010) are expected failures instead.
 css/CSS2/abspos/remove-block-between-inline-and-abspos.html
 css/CSS2/borders/border-conflict-style-107.html
 css/CSS2/cascade/inherit-computed-002.html
