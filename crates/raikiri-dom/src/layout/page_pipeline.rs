@@ -9399,14 +9399,18 @@ fn first_box_ancestor_at_start(
         .layout_ancestors(block)
         .take_while(|&id| id != body_id)
     {
-        // A float moves apart from the boxes around it.
-        if renders_before_child(document, parent, child)
+        // A resumed layout can start with thousands of hidden siblings.
+        // Check geometry first there. Otherwise a single sibling often
+        // rules out the move before any coordinates need to be read.
+        let contents = document.nodes[parent].display() == DisplayValue::Contents;
+        let defer_scan = !document.skipped_displays.is_empty() && !contents;
+        if (!defer_scan && renders_before_child(document, parent, child))
             || is_floating_box_for_pagination(document, cascade, child)
         {
             break;
         }
-        child = parent;
-        if document.nodes[parent].display() == DisplayValue::Contents {
+        if contents {
+            child = parent;
             continue;
         }
         // Flow candidates follow their layout parents; carry the current top
@@ -9424,14 +9428,6 @@ fn first_box_ancestor_at_start(
             child_top - document.pagination_local_y(box_child)
         };
         let child_start = child_top;
-        // Where the flow puts the child below the parent's edges, without the
-        // relative offset that only paints it elsewhere.
-        let child_flow_start =
-            child_start - layout_relative_offset_y(document, cascade, body_id, box_child);
-        // The margin above the child, with those that collapse up through it.
-        let child_margin = collapsed_margin_above(document, cascade, box_child).max(0.0);
-        box_child = parent;
-        child_top = parent_top;
         let layout = &document.nodes[parent].layout;
         let has_edges = layout.border.top != 0.0 || layout.padding.top != 0.0;
         // A box that establishes an independent formatting context keeps the
@@ -9445,6 +9441,9 @@ fn first_box_ancestor_at_start(
             // ancestor starts the page at its place in the normal flow. A
             // child that clearance put further down than its margin leaves a
             // gap after the edges, and the page breaks in that gap (Chromium).
+            let child_flow_start =
+                child_start - layout_relative_offset_y(document, cascade, body_id, box_child);
+            let child_margin = collapsed_margin_above(document, cascade, box_child).max(0.0);
             let content_top = parent_top + layout.border.top + layout.padding.top;
             is_plain_block_box(document, parent)
                 && child_flow_start - content_top <= child_margin + 0.01
@@ -9453,9 +9452,12 @@ fn first_box_ancestor_at_start(
         } else {
             (parent_top - child_start).abs() <= 0.01
         };
-        if !moves_with_block {
+        if !moves_with_block || (defer_scan && renders_before_child(document, parent, child)) {
             break;
         }
+        child_top = parent_top;
+        box_child = parent;
+        child = parent;
         moved = parent;
     }
     moved

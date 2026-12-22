@@ -100,9 +100,43 @@ pub(crate) struct PreparedBox<'a> {
     physical: OnceCell<Box<raikiri_layout_style::BoxStyle>>,
 }
 
+// Every preparation visits all source nodes in arena order. Only generated
+// boxes need a lookup by their separate, potentially sparse keys.
+#[derive(Default)]
+struct PreparedBoxes<'a> {
+    source: Vec<PreparedBox<'a>>,
+    generated: HashMap<BoxKey, PreparedBox<'a>>,
+}
+
+impl<'a> PreparedBoxes<'a> {
+    fn clear(&mut self) {
+        self.source.clear();
+        self.generated.clear();
+    }
+
+    fn get(&self, key: &BoxKey) -> Option<&PreparedBox<'a>> {
+        match key {
+            BoxKey::Source(index) => self.source.get(*index),
+            _ => self.generated.get(key),
+        }
+    }
+
+    fn get_mut(&mut self, key: &BoxKey) -> Option<&mut PreparedBox<'a>> {
+        match key {
+            BoxKey::Source(index) => self.source.get_mut(*index),
+            _ => self.generated.get_mut(key),
+        }
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &BoxKey) -> bool {
+        self.get(key).is_some()
+    }
+}
+
 pub(crate) struct StyleViews<'a> {
     cascade: &'a CascadeResult,
-    boxes: HashMap<BoxKey, PreparedBox<'a>>,
+    boxes: PreparedBoxes<'a>,
     // Primitives may retain snapshot handles after their frame has been popped.
     // Keep unique payloads across bridge replacement for the rest of the session.
     snapshot_calcs: HashMap<usize, Arc<raikiri_layout_style::AlignedCalc>>,
@@ -136,7 +170,7 @@ impl<'a> StyleViews<'a> {
     pub(crate) fn new(cascade: &'a CascadeResult) -> Self {
         Self {
             cascade,
-            boxes: HashMap::default(),
+            boxes: PreparedBoxes::default(),
             snapshot_calcs: HashMap::default(),
             prepared_publication: None,
             prepared_stamp: None,
@@ -147,18 +181,14 @@ impl<'a> StyleViews<'a> {
     }
 
     fn prepare(&mut self, doc: &mut Document, scoped: &ScopedOverrides) {
-        let keys = doc.nodes.layout_keys().collect();
-        self.prepare_keys(doc, keys, scoped);
-    }
-
-    fn prepare_keys(&mut self, doc: &mut Document, keys: Vec<usize>, scoped: &ScopedOverrides) {
         scoped.assert_inactive();
         doc.layout_cache_context.publish_metadata();
         doc.box_style_data.invalidate_metadata();
         self.prepared_stamp = None;
         self.prepare_foundations(doc);
-        let mut boxes = HashMap::with_capacity_and_hasher(keys.len(), Default::default());
-        for idx in keys {
+        self.boxes.clear();
+        self.boxes.source.reserve(doc.nodes.len());
+        for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).expect("prepared layout key exists");
             let record = doc
                 .box_style_data
@@ -177,16 +207,18 @@ impl<'a> StyleViews<'a> {
                 ),
             }
             .expect("foundation data is checked against the current computed values");
-            boxes.insert(
-                key,
-                PreparedBox {
-                    prepared,
-                    context: ViewContext::default(),
-                    physical: OnceCell::new(),
-                },
-            );
+            let entry = PreparedBox {
+                prepared,
+                context: ViewContext::default(),
+                physical: OnceCell::new(),
+            };
+            if let BoxKey::Source(index) = key {
+                debug_assert_eq!(index, self.boxes.source.len());
+                self.boxes.source.push(entry);
+            } else {
+                self.boxes.generated.insert(key, entry);
+            }
         }
-        self.boxes = boxes;
         let stamp = doc.box_style_data.stamp();
         assert!(
             doc.box_style_data.finish_publication(stamp),

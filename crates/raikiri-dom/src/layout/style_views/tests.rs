@@ -251,9 +251,8 @@ fn assert_neutral_getters(view: raikiri_layout_style::LayoutStyleView<'_>, expec
 
 // These recipe tests explicitly refresh the published all-key view set.
 fn prepare_for_inspection(tree: &mut LayoutSession<'_>) {
-    let keys = tree.document.nodes.layout_keys().collect();
     tree.style_views
-        .prepare_keys(tree.document, keys, &tree.scoped_overrides);
+        .prepare(tree.document, &tree.scoped_overrides);
 }
 
 #[test]
@@ -684,9 +683,8 @@ fn flex_grid_queries_preserve_legacy_claims_and_prepared_facts() {
 
 pub(crate) fn prepare_all_layout_views(tree: &mut LayoutSession<'_>) {
     tree.publish_layout_cache_mutations();
-    let keys = tree.nodes.layout_keys().collect();
     tree.style_views
-        .prepare_keys(tree.document, keys, &tree.scoped_overrides);
+        .prepare(tree.document, &tree.scoped_overrides);
 }
 
 mod block_view_tests;
