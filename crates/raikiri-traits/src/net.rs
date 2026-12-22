@@ -274,7 +274,9 @@ pub fn fetch_recorded(
             }
         }
     };
-    if fetched.final_url != request.url {
+    // HTTP response URIs omit fragments. Only a different resource
+    // counts as an implicit hop. Explicit redirects were checked above.
+    if fetched.final_url[..url::Position::AfterQuery] != request.url[..url::Position::AfterQuery] {
         if let Some(policy) = policy {
             check_destination(
                 kind,

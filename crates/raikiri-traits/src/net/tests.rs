@@ -666,3 +666,29 @@ fn recorded_destinations_include_intermediate_and_effective_urls() {
     let (_, record) = fetch_recorded(&Effective, request.clone(), None).unwrap();
     assert!(record.check(&request, &policy).is_err());
 }
+
+#[test]
+fn dropping_a_fragment_on_a_direct_response_does_not_spend_a_redirect() {
+    struct Direct;
+    impl NetworkProvider for Direct {
+        fn fetch_one_hop(&self, mut request: Request) -> Result<FetchOutcome, NetworkError> {
+            request.url.set_fragment(None);
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                Bytes::new(),
+                request.url,
+            )))
+        }
+    }
+    let request = image_request("https://example.test/image.png?v=1#icon");
+    let mut policy = TestPolicy::new(vec!["example.test"]);
+    policy.hops = 0;
+    let (_, record) = fetch_recorded(&Direct, request.clone(), Some(&policy)).unwrap();
+    record.check(&request, &policy).unwrap();
+    assert_eq!(record.extra_bytes(), 0);
+
+    let redirect = RedirectChain::new(vec![("https://example.test/image.png?v=1#other", 302)]);
+    assert_eq!(
+        violation(fetch_with_policy(&redirect, request, &policy).unwrap_err()).0,
+        "redirect denied"
+    );
+}
