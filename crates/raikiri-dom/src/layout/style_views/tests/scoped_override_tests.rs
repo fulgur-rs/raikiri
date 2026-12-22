@@ -347,6 +347,17 @@ fn scoped_override_production_reaches_all_generated_key_kinds() {
         session.nodes.anonymous_cell_key(0),
         icb,
     ];
+    // Source and generated indices can overlap. Each box must keep its
+    // own percentage basis even while all scopes are active.
+    let keys = [0, indices[0], indices[1], icb];
+    let saved = keys.map(|idx| session.begin_edge_recording(idx, 42.0));
+    for (idx, previous) in keys.into_iter().zip(saved) {
+        assert_eq!(
+            previous,
+            Some(raikiri_layout_style::PercentBasis::default())
+        );
+        session.end_edge_recording(idx, previous);
+    }
     let originals = indices.map(|idx| session.style_view(idx).size().width);
     let entries = indices
         .iter()
