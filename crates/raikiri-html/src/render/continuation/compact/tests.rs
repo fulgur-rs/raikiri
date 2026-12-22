@@ -12,13 +12,20 @@ fn lookahead_includes_the_rest_of_the_run_and_guards_its_head() {
     let groups = Groups {
         shell: [0, 1, 2],
         nodes: (3..11).collect(),
-        starts: (0..8).collect(),
-        run_head: vec![0, 1, 2, 3, 3, 3, 3, 7],
-        group: Vec::new(),
+        units: [0, 1, 2, 3, 3, 3, 3, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(i, run_head)| Group {
+                nodes: i..i + 1,
+                run_head,
+                keep_previous: false,
+            })
+            .collect(),
+        spans: Vec::new(),
     };
     // Skip the first sibling and request four. The final two siblings
     // of the connected run must also be present in the extracted arena.
-    let (ids, guard) = groups.window(1, 5);
+    let (ids, guard) = groups.window(1, 5, |_| None);
     assert_eq!(ids, [0, 1, 2, 4, 5, 6, 7, 8, 9]);
     assert_eq!(guard, Some(5));
 }
