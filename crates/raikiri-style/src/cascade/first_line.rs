@@ -178,10 +178,9 @@ pub fn cascade_with_first_line_options<D: StyleDom>(
     let limits = options.limits;
     let normal_line_height = options.normal_line_height_for(dom);
     let measurer = normal_line_height.as_ref().map(|source| &*source.0);
-    let viewport = options.viewport.unwrap_or((
-        media.viewport_width() as f32,
-        media.viewport_height() as f32,
-    ));
+    let viewport = options
+        .viewport
+        .unwrap_or((media.viewport_width_px(), media.viewport_height_px()));
     let mut outputs = walk(
         dom,
         rule_tree,
