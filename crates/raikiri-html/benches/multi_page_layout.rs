@@ -39,6 +39,7 @@ fn build_paged_html(n_pages: usize) -> String {
     s
 }
 
+// cov:ignore: workspace coverage does not build this standalone Criterion benchmark.
 fn bench_multi_page_layout(c: &mut Criterion) {
     let mut group = c.benchmark_group("multi_page_layout");
     let resources = RenderResources::new();
