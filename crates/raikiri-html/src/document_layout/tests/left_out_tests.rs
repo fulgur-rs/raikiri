@@ -830,3 +830,31 @@ fn headings_stay_with_wrapping_paragraphs_in_bounded_windows() {
         assert!(copy.document.node_count() < layout.out.document.node_count());
     }
 }
+
+#[test]
+fn mixed_avoid_edges_ignore_hidden_siblings_at_the_window_limit() {
+    let blocks: String = (0..12)
+        .map(|i| {
+            format!(
+                "<p class='next'>A{i}</p> <div style='display:none'>hidden</div>\
+             <p>B{i}</p> <p class='prev next'>C{i}</p><p>D{i}</p>"
+            )
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;height:20px}}.next{{break-after:avoid}}\
+         .prev{{break-before:avoid-page}}</style><body>{blocks}"
+    );
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    // Chromium 152 keeps each four-block run together despite room for a fifth block.
+    assert_eq!(layout.page_count(), 12);
+    assert_eq!(layout.out.continuations.len(), 11);
+    for (i, page) in layout.pages().enumerate() {
+        let text: String = page.text_runs().iter().map(|run| run.text).collect();
+        assert_eq!(text, format!("A{i}B{i}C{i}D{i}"));
+        if i > 0 {
+            assert!(page.document.is_continuation_window());
+        }
+    }
+}

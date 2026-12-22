@@ -40,10 +40,11 @@ impl Groups {
         // Only direct body children have indexed edges. Descendant and
         // pseudo-element constraints can propagate through their parents.
         let avoids_page = |edge| matches!(edge, BreakBetween::Avoid | BreakBetween::AvoidPage);
-        let supported = |c: &raikiri_style::computed::ComputedValues, direct: bool| {
+        let supported = |c: &raikiri_style::computed::ComputedValues, node: Option<usize>| {
             c.position == PositionValue::Static
                 && c.transform.is_empty()
-                && (direct || !(avoids_page(c.break_before) || avoids_page(c.break_after)))
+                && (!(avoids_page(c.break_before) || avoids_page(c.break_after))
+                    || node.and_then(|id| dom.parent_of(id)) == Some(body))
                 && !c.asks_for_columns()
                 && c.writing_mode == WritingMode::HorizontalTb
                 && matches!(
@@ -62,11 +63,11 @@ impl Groups {
             .computed
             .iter()
             .enumerate()
-            .any(|(id, style)| !supported(style, dom.parent_of(id) == Some(body)))
+            .any(|(id, style)| !supported(style, Some(id)))
             || cascade
                 .pseudo
                 .values()
-                .any(|style| !supported(style, false) || style.float != FloatValue::None)
+                .any(|style| !supported(style, None) || style.float != FloatValue::None)
         {
             return None;
         }
@@ -196,6 +197,8 @@ impl Groups {
         let hi = self.starts.get(end).copied().unwrap_or(self.nodes.len());
         let mut ids = self.shell.to_vec();
         ids.extend_from_slice(&self.nodes[lo..hi]);
+        // The request holds at least MIN_WINDOW groups and no run is
+        // longer, so the last run cannot start before the extracted range.
         let guard = (end < self.starts.len())
             .then(|| self.shell.len() + self.starts[self.run_head[end - 1]] - lo);
         (ids, guard)
