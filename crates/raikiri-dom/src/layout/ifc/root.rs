@@ -833,6 +833,13 @@ pub(crate) struct IfcState {
     /// The paragraphs of the last layout pass, before any line was broken,
     /// when [`Self::retain_paragraphs`] is set.
     pub(crate) retained: Option<RetainedParagraphs>,
+    // One-shot shaped text for matching local roots in the next window.
+    pub(crate) window_paragraphs: Option<WindowParagraphs>,
+}
+
+pub(crate) struct WindowParagraphs {
+    pub(crate) key: RetainedKey,
+    pub(crate) paragraphs: Vec<Option<Paragraph>>,
 }
 
 /// Paragraphs built by one layout pass, with what they were built from.
@@ -893,6 +900,7 @@ impl IfcState {
             page_width: None,
             retain_paragraphs: false,
             retained: None,
+            window_paragraphs: None,
         }
     }
 }
