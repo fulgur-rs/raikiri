@@ -1071,3 +1071,58 @@ fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
     );
     assert_streams_like_batch(&html);
 }
+
+#[test]
+fn alternating_paragraph_windows_resume_in_source_coordinates() {
+    let rows: String = (0..300)
+        .map(|i| format!("<p id=p{i}>Paragraph {i:08}</p>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 200px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{rows}</main>"
+    );
+    assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn nested_streamed_paragraphs_skip_measurement_and_repeated_scheduling() {
+    for side in ["", "@page :left{margin-right:50px}"] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px 100px;margin:0}}{side}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{}</main>",
+            "<p>Short</p>".repeat(450)
+        );
+        let (expected, _) = batch(&html);
+        let (document, point) = resume_point_of(&html, 46);
+        let measures = &crate::render::continuation::MEASURE_PASSES;
+        let passes = &crate::render::continuation::SCHEDULE_PASSES;
+        measures.set(0);
+        passes.set(0);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, LayoutConfig::default()).unwrap()
+        else {
+            panic!("expected resume")
+        };
+        assert_eq!(measures.get(), 0);
+        if side.is_empty() {
+            assert_eq!(passes.get(), 1);
+        }
+        assert_eq!(layout.page_count() as usize, expected.len());
+        for page in layout.pages().skip(point.first_page as usize) {
+            assert!(
+                same(&digest(&page), &expected[page.index() as usize]),
+                "page {}",
+                page.index()
+            );
+        }
+    }
+}
+
+#[test]
+fn alternating_windows_keep_wrapping_and_partial_paragraphs() {
+    for css in ["", "p::before{content:'prefix '}", "main{padding-top:5px}"] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px;margin-bottom:10px}}body,p{{margin:0;font:12px/20px serif}}{css}</style><body><main>{}</main>",
+            paragraphs(100, 10)
+        );
+        assert_streams_like_batch(&html);
+    }
+}

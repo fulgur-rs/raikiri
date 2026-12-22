@@ -16,11 +16,10 @@ use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
-// Long streams grow the input between checkpoints by an eighth of the
-// previous prefix. Allow twice that fraction in pages for uneven density
-// and pages held back at the frontier. Bound speculative geometry storage.
+// Early checkpoints can add as many pages as the entire preceding input.
+// Bound the speculative schedule even for very long streams.
 fn initial_resume_pages(delivered: usize) -> usize {
-    (delivered / 4).clamp(32, 256)
+    delivered.clamp(32, 256)
 }
 
 /// The pages of a run, laid out.
@@ -68,10 +67,7 @@ impl PageLayout<'_, '_> {
         // Pages whose content width differs from the first page's are laid out
         // again from a copy of the document as it is before any layout.
         match resume {
-            Some(resume) => {
-                let pristine = dom.clone();
-                self.lay_out_resumed(dom, pristine, resume)
-            }
+            Some(resume) => self.lay_out_resumed(dom, resume),
             None => {
                 let pristine =
                     (self.page_areas_can_differ() || self.has_floats()).then(|| dom.clone());
@@ -175,6 +171,13 @@ impl PageLayout<'_, '_> {
         cascade
     }
 
+    fn window_cascade(&self, slice: &PageSlice, ids: &[usize]) -> CascadeResult {
+        let mut local = self.first_cascade.extract(ids);
+        let page = self.page_cascader.page(&page_query_for_slice(slice));
+        local.replace_page(PageCascadeResult::clone(&page));
+        local
+    }
+
     /// The geometry of each page of `slices`.
     fn page_geometries(&self, slices: &[PageSlice]) -> Vec<ResolvedPageGeometry> {
         resolve_page_geometries(self.page_cascader, self.run.defaults, slices).0
@@ -208,12 +211,7 @@ impl PageLayout<'_, '_> {
     }
 
     /// Lay out the pages after the page `resume` names.
-    fn lay_out_resumed(
-        &self,
-        document: Document,
-        pristine: Document,
-        resume: &ResumePoint,
-    ) -> Result<LaidOut, Stop> {
+    fn lay_out_resumed(&self, document: Document, resume: &ResumePoint) -> Result<LaidOut, Stop> {
         let run = self.run;
         let cascade_for_page = |slice: &PageSlice| self.cascade_for_page(slice);
         let page_geometries_for = |slices: &[PageSlice]| self.relayout_page_geometries(slices);
@@ -229,15 +227,24 @@ impl PageLayout<'_, '_> {
             .collect();
         let mut page_geometries = self.page_geometries(&slices);
         // The first schedule otherwise stops at the resume point. For a
-        // uniform page area, supply the known steps ahead of time so a
-        // resumed run can settle in one pass. No extra pages are emitted.
-        if !self.page_areas_can_differ() {
+        // uniform block extent the steps are known even when the widths
+        // alternate. The next continuation resolves its own inline size.
+        let horizontal = raikiri_dom::pages_follow_x_axis(&document, self.first_cascade).is_none();
+        if self.page_geometries_of_the_run().is_some_and(|geometries| {
+            !differ(geometries.map(|g| {
+                if horizontal {
+                    g.content_box.height
+                } else {
+                    g.content_box.width
+                }
+            }))
+        }) {
             let first = resume.first_page as usize;
             page_geometries.resize(first + initial_resume_pages(first), page_geometries[first]);
         }
         let resumed = continuation::resume_at(
             &continuation::ContinuationInputs {
-                pristine: &pristine,
+                pristine: &document,
                 cascade_for_page: &cascade_for_page,
                 page_geometries: &page_geometries_for,
                 resolver: run.resolver,
@@ -251,11 +258,9 @@ impl PageLayout<'_, '_> {
             self.first_cascade,
             &mut slices,
             &mut page_geometries,
-            resume.first_page as usize,
-            resume.start,
-            &resume.earlier_fragments,
+            resume,
+            &|slice, ids| self.window_cascade(slice, ids),
         );
-        drop(pristine);
         let Some(continuations) = resumed? else {
             return Err(Stop::NotResumed);
         };
@@ -342,19 +347,14 @@ impl PageLayout<'_, '_> {
                     skipped: &[],
                     warnings: Some(&**self.run.warnings),
                 };
-                let window_cascade = |slice: &PageSlice, ids: &[usize]| {
-                    let mut local = self.first_cascade.extract(ids);
-                    let page = self.page_cascader.page(&page_query_for_slice(slice));
-                    local.replace_page(PageCascadeResult::clone(&page));
-                    local
-                };
                 continuation::compact::attempt(
                     &inputs,
                     &document,
+                    0,
                     self.first_cascade,
                     &mut slices,
                     &mut page_geometries,
-                    &window_cascade,
+                    &|slice, ids| self.window_cascade(slice, ids),
                 )
                 .or_else(|error| {
                     error.recover(|| {

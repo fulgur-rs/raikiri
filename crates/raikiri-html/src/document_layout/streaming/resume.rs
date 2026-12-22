@@ -70,14 +70,9 @@ pub(super) fn resume_point(
     // began there: its start is the one the relayout resumed at, not one it
     // can name.
     let slot = out.layout_slot_for_page(page);
-    // Compact continuations always begin a new run on each page.
-    // Never use an extracted arena as a parser checkpoint.
-    if slot > 0
-        && (out.continuations[slot - 1].first_page == page
-            || out.continuations[slot - 1]
-                .document
-                .is_continuation_window())
-    {
+    let (layout_document, layout_cascade) = out.layout_for_page(page);
+    let window = layout_document.is_continuation_window();
+    if slot > 0 && out.continuations[slot - 1].first_page == page && !window {
         return None;
     }
     // A run lays out a bounded number of pages again beside floats that
@@ -105,8 +100,13 @@ pub(super) fn resume_point(
     if (width(laid_out_at)? - width(page as usize)?).abs() > OFFSET_TOLERANCE {
         return None;
     }
-    let (layout_document, layout_cascade) = out.layout_for_page(page);
-    let start = layout_document.page_start(layout_cascade, page)?;
+    // The first page of an extracted window retains its original block
+    // boundary. A new search could mistake a crossing ancestor for the start.
+    let mut start = if window {
+        layout_document.window_block_start()?
+    } else {
+        layout_document.page_start(layout_cascade, page)?
+    };
     // A relayout begins its first page at the page start's offset, which
     // cannot reproduce a line straddling the page's top edge.
     let offset = layout_document.page_token_offset(page, start.token)?;
@@ -114,14 +114,34 @@ pub(super) fn resume_point(
         return None;
     }
     let dom = &document.uncascaded.dom;
+    // Crossing boxes and the start must use the same source coordinates.
+    let mut earlier_fragments = layout_document.crossing_boxes(page);
+    if window {
+        start.token = start
+            .token
+            .map_node(|id| layout_document.source_node_index(id))?;
+        let target = start.token.node();
+        if start.offset != 0.0
+            || !document.cascade.pseudo.is_empty()
+            || document.cascade.computed[target].display != DisplayValue::Block
+            || !matches!(dom.get_node(target)?.children.as_slice(), [text] if dom.get_node(*text)?.kind() == NodeKind::Text)
+        {
+            return None;
+        }
+        for item in &mut earlier_fragments {
+            let owner = layout_document.source_node_index(item.node.0 as usize)?;
+            if !dom.is_ancestor_or_self(owner, target) {
+                return None;
+            }
+            item.node = raikiri_traits::NodeId(owner as u64);
+        }
+    }
     let skipped = skipped_before(dom, layout_document, &document.cascade, start.token.node())?;
     if skipped.is_empty() {
         return None;
     }
     let inside = inside_subtrees(dom, &skipped);
     let node_count = dom.node_count();
-    // The boxes crossing the page start continue their fragments.
-    let earlier_fragments = layout_document.crossing_boxes(page);
     for index in page..laid_out.page_count() {
         for fragment in laid_out.page_at(index as usize).fragments() {
             let id = fragment.node().0 as usize;

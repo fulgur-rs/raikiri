@@ -227,9 +227,20 @@ impl Document {
         }
     }
 
+    /// The block boundary used to build a compact window, in local IDs.
+    /// This survives retirement without consulting discarded line indices.
+    #[doc(hidden)]
+    pub fn window_block_start(&self) -> Option<PageStart> {
+        let (node, offset) = self.continuation_margin?;
+        Some(PageStart {
+            token: PageStartToken::Node(node),
+            offset,
+        })
+    }
+
     /// Retire a compact window once the following page has resumed.
-    /// Only the first page may be read afterwards. The window must never
-    /// be used as a layout checkpoint or for another continuation query.
+    /// Only the first page and its saved block boundary may be read
+    /// afterwards. Do not search for another break in the retired window.
     #[doc(hidden)]
     pub fn finish_continuation_window(&mut self, page: u32, cascade: &CascadeResult) {
         self.page_projection.continuation_lines = None;

@@ -266,7 +266,7 @@ pub fn continue_at_page_widths(
     )
 }
 
-/// Lay the document out from page `page`, which begins at `start`, and
+/// Lay the document out from the page and start in `resume`, and
 /// relay out every later page run of another content width, as
 /// [`continue_at_page_widths`] does.
 ///
@@ -274,20 +274,19 @@ pub fn continue_at_page_widths(
 /// `page` are left as they are, without content. On success they describe
 /// every page and the continuations hold the content of the pages from
 /// `page` on. Extra geometries after the resumed page seed the first
-/// schedule only and are replaced by the actual pages. `earlier` holds the
+/// schedule only and are replaced by the actual pages. `resume` holds the
 /// boxes crossing `start` in the earlier layout, which the relayout continues.
 /// Returns `None` when the relayout does not reproduce the page start.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resume_at(
     inputs: &ContinuationInputs<'_>,
     document: &Document,
     cascade: &CascadeResult,
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
-    page: usize,
-    start: PageStart,
-    earlier: &[CrossingBox],
+    resume: &super::ResumePoint,
+    cascade_for: &compact::WindowCascade<'_>,
 ) -> Result<Option<Vec<Continuation>>, LayoutError> {
+    let page = resume.first_page as usize;
     let Some(copy) = relayout_from(
         inputs,
         PageAxis::of(document, cascade),
@@ -295,8 +294,8 @@ pub(super) fn resume_at(
         geometries,
         RelayoutStart {
             page,
-            start,
-            earlier: Some(earlier),
+            start: resume.start,
+            earlier: Some(&resume.earlier_fragments),
             content_before: None,
             left_out: &[],
         },
@@ -308,19 +307,36 @@ pub(super) fn resume_at(
     slices.extend(copy.pages);
     geometries.truncate(page);
     geometries.extend(copy.geometries);
-    // `document` is not laid out here, so it names no source position for
-    // a window of pages.
-    let left_out = LeftOut::new(inputs, document, cascade, 0);
-    continue_from(
+    // The first resumed run still has source IDs. Use its visible suffix
+    // to size later windows, leaving already delivered groups out.
+    match compact::attempt(
         inputs,
-        &left_out,
-        document,
-        cascade,
+        &copy.continuation.document,
+        page,
+        &copy.continuation.cascade,
         slices,
         geometries,
-        vec![copy.continuation],
-        page,
-    )
+        cascade_for,
+    ) {
+        Ok(mut windows) => {
+            windows.insert(0, copy.continuation);
+            Ok(windows)
+        }
+        Err(error) => error.recover(|| {
+            // The original document has no projection for choosing a window end.
+            let left_out = LeftOut::new(inputs, document, cascade, 0);
+            continue_from(
+                inputs,
+                &left_out,
+                document,
+                cascade,
+                slices,
+                geometries,
+                vec![copy.continuation],
+                page,
+            )
+        }),
+    }
     .map(Some)
 }
 
@@ -1301,31 +1317,44 @@ impl<'a> Relayout<'a> {
                 node = parent;
             }
         }
-        let body = dom.parent_of(id)?;
-        let parent = dom.get_node(body)?;
-        if [root, body, id].into_iter().any(needs_measurement) {
-            return None;
-        }
-        let omitted = |&child: &usize| {
-            dom.get_node(child).is_some_and(|node| {
-                if node.tag_name().is_some() {
-                    return styles[child].display == DisplayValue::None;
-                }
-                styles[body].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
-                    && node.text_content().is_some_and(|text| {
-                        text.bytes()
-                            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-                    })
-            })
+        // A stream can keep zero-inset wrappers around the first visible
+        // paragraph. Check each level, including preceding hidden siblings.
+        let mut child = id;
+        let body = loop {
+            let parent = dom.parent_of(child)?;
+            let node = dom.get_node(parent)?;
+            let omitted = |&child: &usize| {
+                dom.get_node(child).is_some_and(|node| {
+                    if node.tag_name().is_some() {
+                        return styles[child].display == DisplayValue::None;
+                    }
+                    styles[parent].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
+                        && node.text_content().is_some_and(|text| {
+                            text.bytes()
+                                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                        })
+                })
+            };
+            if needs_measurement(child)
+                || !node
+                    .children
+                    .iter()
+                    .take_while(|&&sibling| sibling != child)
+                    .all(omitted)
+            {
+                return None;
+            }
+            if dom.parent_of(parent) == Some(root) && node.tag_name() == Some("body") {
+                break parent;
+            }
+            if !matches!(styles[child].margin.top, Px(0.0))
+                || !matches!(styles[parent].margin.top, Px(0.0))
+            {
+                return None;
+            }
+            child = parent;
         };
-        if dom.parent_of(body) != Some(root)
-            || parent.tag_name() != Some("body")
-            || !parent
-                .children
-                .iter()
-                .take_while(|&&child| child != id)
-                .all(omitted)
-        {
+        if needs_measurement(root) || needs_measurement(body) {
             return None;
         }
         match (
