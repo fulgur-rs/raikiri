@@ -217,9 +217,30 @@ fn probe_stops_at_the_attribute_limit() {
 }
 
 #[test]
+fn released_rows_still_count_toward_the_default_node_limit() {
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    probe.feed(b"<table><tbody>").unwrap();
+    let result =
+        (0..13_000).try_for_each(|_| probe.feed(b"<tr><td>a<td>b<td>c</tr>\n").map(|_| ()));
+    assert!(matches!(
+        result,
+        Err(raikiri_traits::ParseError::LimitExceeded {
+            kind: raikiri_traits::LimitKind::DomNodes,
+            limit: 100_000,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
     for total in [4_000, 40_000] {
-        let mut probe = TableInput::new(&Default::default()).unwrap();
+        // The parser charges eight nodes per row even after releasing them.
+        // Allow the fixture plus the document shell while measuring live nodes.
+        let limits = raikiri_traits::RenderLimits::builder()
+            .max_dom_nodes(Some(8 * total as u64 + 16))
+            .build();
+        let mut probe = TableInput::new(&limits).unwrap();
         probe.feed(b"<table><tbody>").unwrap();
         let mut peak_nodes = 0;
         for i in 0..total {
