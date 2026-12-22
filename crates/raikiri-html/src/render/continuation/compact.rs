@@ -280,9 +280,15 @@ impl Groups {
     // A group beyond a potential guard must not paint on a page
     // before that guard starts. Check the full projection once, then only
     // the retained projections as their widths change.
-    fn paints_in_order(&self, doc: &Document, pages: &[PageSlice]) -> bool {
+    // Return the last group seen through page two to size the next window.
+    fn check_paint_order(
+        &self,
+        doc: &Document,
+        pages: &[PageSlice],
+    ) -> Result<Option<usize>, TrialError> {
+        let mut through_second = None;
         let mut painted = None;
-        for page in pages {
+        for (index, page) in pages.iter().enumerate() {
             let previous = painted;
             let group_of = |id| {
                 let owner = generated_origin(id).map_or(id, |(node, _)| node);
@@ -296,7 +302,7 @@ impl Groups {
                 if let Some((group, root)) = group_of(fragment.node().0 as usize) {
                     if root && fragment.is_first_fragment() == Some(true) && previous > Some(group)
                     {
-                        return false;
+                        return Err(Fallback);
                     }
                     painted = painted.max(Some(group));
                 }
@@ -304,8 +310,11 @@ impl Groups {
             for id in doc.page_text_roots(page.page_index) {
                 painted = painted.max(group_of(id).map(|(group, _)| group));
             }
+            if index == 1 {
+                through_second = painted;
+            }
         }
-        true
+        Ok(through_second)
     }
 
     fn window(
@@ -396,15 +405,16 @@ pub(in crate::render) fn attempt(
         require(!floats || doc.pages_beside_ended_floats(styles).is_empty())
     };
     check_floats(first, original)?;
-    require(groups.paints_in_order(first, slices))?;
+    groups.check_paint_order(first, slices)?;
     // A failed trial must not leave a truncated run for the full-size path.
     let mut trial = slices.clone();
     let mut sizes = geometries.clone();
     let mut copies: Vec<Continuation> = Vec::new();
     let mut page = 1;
-    let initial_count = (groups.units.len() / slices.len())
-        .saturating_mul(3)
-        .max(MIN_WINDOW);
+    // Two pages and one guard group suffice for uniform paragraphs.
+    // Keep separate estimates because a narrower side can wrap more lines.
+    let initial_count = (groups.units.len() * 2).div_ceil(slices.len()) + 1;
+    let mut recent = [[0; 2]; 2];
     while page < trial.len() {
         let (doc, styles) = copies
             .last()
@@ -449,7 +459,15 @@ pub(in crate::render) fn attempt(
             return Err(Fallback);
         }
 
-        let mut count = initial_count;
+        let history = &mut recent[page % 2];
+        // A short window costs a second layout. Allow some headroom
+        // when the number of groups fluctuates between successive windows.
+        let mut count = match *history {
+            [0, _] => initial_count,
+            [last, 0] => last,
+            [last, previous] => last.max(previous) + usize::from(last != previous),
+        }
+        .max(MIN_WINDOW);
         let (copy, pages, sizes_here) = loop {
             let end = group.saturating_add(count);
             let (ids, guard) = groups.window(
@@ -495,7 +513,7 @@ pub(in crate::render) fn attempt(
                 ..
             } = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
             check_floats(&copy.document, &copy.cascade)?;
-            require(groups.paints_in_order(&copy.document, &pages))?;
+            let through_second = groups.check_paint_order(&copy.document, &pages)?;
             require(alternating(&resolved))?;
             if let Some(guard) = guard {
                 // An ancestor starting below the content edge exposes
@@ -526,6 +544,11 @@ pub(in crate::render) fn attempt(
                     count = count.saturating_mul(2);
                     continue;
                 }
+            }
+            // This is only a hint. The guard check above still grows short
+            // windows and keeps avoidance runs intact.
+            if let Some(last) = through_second {
+                *history = [last.saturating_sub(group) + 2, history[0]];
             }
             #[cfg(test)]
             count_left_out(group > 0, guard.is_some());

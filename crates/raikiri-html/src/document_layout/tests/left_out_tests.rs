@@ -1154,6 +1154,43 @@ fn compact_schedule_document(css: &str) -> String {
 }
 
 #[test]
+fn uniform_paragraphs_need_only_two_pages_and_a_guard() {
+    use crate::render::continuation::SCHEDULE_PASSES;
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;line-height:10px}}</style><body><main>{}</main>",
+        "<p>Item</p>".repeat(200)
+    );
+    SCHEDULE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 20);
+    assert_eq!(SCHEDULE_PASSES.get(), 19);
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        // Ten paragraphs per page, two nodes per paragraph, plus the shell and main.
+        assert!(copy.document.node_count() <= 4 + 2 * 21);
+    }
+    same_pages(&html);
+}
+
+#[test]
+fn natural_breaks_learn_different_window_sizes_for_wrapping_inline_blocks() {
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;font:0px/10px serif}}span{{display:inline-block;width:85px;height:10px;vertical-align:top}}</style><body><main>{}</main>",
+        "<p><span></span> <span></span></p>".repeat(120)
+    );
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 16);
+    // Each narrow page wraps the pair onto two lines. Once both sides
+    // have been seen, only the wide pages need two full sets of ten.
+    for copy in layout.out.continuations.iter().skip(2) {
+        assert!(copy.document.is_continuation_window());
+        let paragraphs = if copy.first_page % 2 == 1 { 11 } else { 21 };
+        assert!(copy.document.node_count() <= 4 + 4 * paragraphs);
+    }
+    same_pages(&html);
+}
+
+#[test]
 fn compact_schedule_covers_the_next_window_in_one_pass() {
     use crate::render::continuation::{MEASURE_PASSES, SCHEDULE_PASSES};
     let html = compact_schedule_document("");

@@ -50,10 +50,18 @@ fn bench_multi_page_layout(c: &mut Criterion) {
          <body><header>intro</header><main><article>{}</article></main>",
         "<p>Item</p>".repeat(99)
     );
+    let natural = format!(
+        "<!doctype html><style>@page {{ size: 200px 200px; margin: 0 }}\
+         @page :left {{ margin-right: 50px }}\
+         body, p {{ margin: 0; font: 12px/20px serif }}</style>\
+         <body><main>{}</main>",
+        "<p>One short paragraph</p>".repeat(1_000)
+    );
     for (name, n_pages, html) in [
         ("multi_page_layout_10", 10usize, build_paged_html(10)),
         ("multi_page_layout_30", 30usize, build_paged_html(30)),
         ("alternating_heights_100", 100usize, alternating),
+        ("natural_breaks_100", 100usize, natural),
     ] {
         let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse sanity");
         let LayoutStatus::Completed(result) = layout(
