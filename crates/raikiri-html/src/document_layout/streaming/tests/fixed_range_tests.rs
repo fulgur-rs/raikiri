@@ -265,6 +265,26 @@ fn exercise_with_wrapping(
     ordinary: &str,
     wrapped: bool,
 ) -> (Vec<usize>, usize, u32) {
+    exercise_width(
+        page_height,
+        exceptions,
+        late_text,
+        validate,
+        ordinary,
+        wrapped,
+        "120px",
+    )
+}
+
+fn exercise_width(
+    page_height: usize,
+    exceptions: Exceptions,
+    late_text: Option<&str>,
+    validate: bool,
+    ordinary: &str,
+    wrapped: bool,
+    width: &str,
+) -> (Vec<usize>, usize, u32) {
     let rows: String = (0..1400)
         .map(|i| {
             let text = if matches!(
@@ -289,7 +309,7 @@ fn exercise_with_wrapping(
         })
         .collect();
     let html = format!(
-        "<!doctype html><style>@page{{size:300px {page_height}px;margin:0}}body{{margin:0;font-size:12px}}table{{width:120px;table-layout:fixed;border-spacing:0}}td{{height:16px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID<th>Value</thead><tbody>{rows}</tbody></table>",
+        "<!doctype html><style>@page{{size:300px {page_height}px;margin:0}}body{{margin:0;font-size:12px}}table{{width:{width};table-layout:fixed;border-spacing:0}}td{{height:16px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID<th>Value</thead><tbody>{rows}</tbody></table>",
         " ".repeat(55000)
     );
     let resources = if wrapped {
@@ -524,4 +544,10 @@ fn variable_staging_error_after_the_last_row_discards_output() {
         exercise_with_wrapping(300, Exceptions::VariableError, None, true, "aaa bbb", true),
         (vec![144], 0, 1)
     );
+}
+
+#[test]
+fn full_width_fixed_table_reuses_a_validated_range() {
+    let result = exercise_width(300, Exceptions::None, None, true, "ok", false, "100%");
+    assert_eq!(result, (vec![144], 1, 0));
 }
