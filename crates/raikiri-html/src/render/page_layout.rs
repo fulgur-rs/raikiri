@@ -229,16 +229,10 @@ impl PageLayout<'_, '_> {
         // The first schedule otherwise stops at the resume point. For a
         // uniform block extent the steps are known even when the widths
         // alternate. The next continuation resolves its own inline size.
-        let horizontal = raikiri_dom::pages_follow_x_axis(&document, self.first_cascade).is_none();
-        if self.page_geometries_of_the_run().is_some_and(|geometries| {
-            !differ(geometries.map(|g| {
-                if horizontal {
-                    g.content_box.height
-                } else {
-                    g.content_box.width
-                }
-            }))
-        }) {
+        if self
+            .page_geometries_of_the_run()
+            .is_some_and(|geometries| !differ(geometries.map(|g| g.content_box.height)))
+        {
             let first = resume.first_page as usize;
             page_geometries.resize(first + initial_resume_pages(first), page_geometries[first]);
         }

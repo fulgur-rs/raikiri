@@ -1126,3 +1126,62 @@ fn alternating_windows_keep_wrapping_and_partial_paragraphs() {
         assert_streams_like_batch(&html);
     }
 }
+
+#[test]
+fn window_resume_rejects_a_crossing_sibling_after_remapping() {
+    let mut source = raikiri_dom::Document::new();
+    let root = source.root_index();
+    source.append_element(Some(root), "header", None::<&str>);
+    let parent = source.append_element(Some(root), "main", None::<&str>);
+    let sibling = source.append_element(Some(parent), "div", None::<&str>);
+    let target = source.append_element(Some(parent), "p", None::<&str>);
+    let window = source
+        .extract_continuation(vec![root, parent, sibling, target])
+        .unwrap();
+    let owner = |node| {
+        super::crossing_owner(
+            &source,
+            &window,
+            target,
+            raikiri_traits::NodeId(window.local_node_index(node).unwrap() as u64),
+        )
+    };
+    assert_eq!(owner(parent), Some(raikiri_traits::NodeId(parent as u64)));
+    assert_eq!(owner(sibling), None);
+}
+
+#[test]
+fn vertical_streams_keep_the_full_projection_of_crossing_boxes() {
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 400px;margin:20px}} :root{{writing-mode:vertical-rl}} body,p{{margin:0}} p{{break-before:page}}</style><body>{}</body>",
+        paragraphs(120, 2)
+    );
+    let (expected, _) = batch(&html);
+    let resources = RenderResources::new();
+    let pages = Digests::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        pages.clone(),
+    )
+    .checkpoint_bytes(2048);
+    stream.feed(&html.as_bytes()[..2048]).unwrap();
+    let first = pages.0.borrow().len();
+    assert!(first > 0 && first < expected.len());
+    assert!(stream.progress.resume.is_none());
+    // The width of a vertical root grows while the parser is still feeding
+    // it. Compare the complete boxes on pages emitted after the last feed.
+    stream.feed(&html.as_bytes()[2048..]).unwrap();
+    let delivered = pages.0.borrow().len();
+    assert!(delivered < expected.len());
+    assert!(matches!(
+        stream.finish().unwrap(),
+        StreamStatus::Completed(_)
+    ));
+    let actual = pages.0.borrow();
+    assert_eq!(actual.len(), expected.len());
+    for index in delivered..expected.len() {
+        assert!(same(&actual[index], &expected[index]), "page {index}");
+    }
+}

@@ -71,6 +71,11 @@ pub(super) fn resume_point(
     // can name.
     let slot = out.layout_slot_for_page(page);
     let (layout_document, layout_cascade) = out.layout_for_page(page);
+    // Crossing boxes restore their top on the y axis. In a vertical flow
+    // that offset belongs on the x axis, so keep the full projection.
+    if raikiri_dom::pages_follow_x_axis(layout_document, layout_cascade).is_some() {
+        return None;
+    }
     let window = layout_document.is_continuation_window();
     if slot > 0 && out.continuations[slot - 1].first_page == page && !window {
         return None;
@@ -129,11 +134,7 @@ pub(super) fn resume_point(
             return None;
         }
         for item in &mut earlier_fragments {
-            let owner = layout_document.source_node_index(item.node.0 as usize)?;
-            if !dom.is_ancestor_or_self(owner, target) {
-                return None;
-            }
-            item.node = raikiri_traits::NodeId(owner as u64);
+            item.node = crossing_owner(dom, layout_document, target, item.node)?;
         }
     }
     let skipped = skipped_before(dom, layout_document, &document.cascade, start.token.node())?;
@@ -165,6 +166,21 @@ pub(super) fn resume_point(
         skipped,
         earlier_fragments,
     })
+}
+
+// A crossing sibling can still paint on the resumed page. Only ancestors
+// of the new start can safely carry their fragment counts across the cut.
+fn crossing_owner(
+    source: &raikiri_dom::Document,
+    window: &raikiri_dom::Document,
+    target: usize,
+    local: raikiri_traits::NodeId,
+) -> Option<raikiri_traits::NodeId> {
+    let owner = window.source_node_index(local.0 as usize)?;
+    if !source.is_ancestor_or_self(owner, target) {
+        return None;
+    }
+    Some(raikiri_traits::NodeId(owner as u64))
 }
 
 /// Whether a layout of `document` may resume at a point found by
