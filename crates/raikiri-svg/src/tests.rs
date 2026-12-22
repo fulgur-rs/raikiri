@@ -3375,6 +3375,24 @@ fn draw_ten_by_ten(body: &str) -> Result<raikiri_traits::DecodedImage, SvgError>
 }
 
 #[test]
+fn abort_builds_reject_backend_regions_before_parsing() {
+    for body in HUGE_BOX_FEATURES.iter().map(|entry| entry.1).chain([
+        "<rect filter='blur(1px)'/>",
+        "<rect style='filt&#101;r:blur(1px)'/>",
+        "<style>rect { filter: blur(1px) }</style>",
+    ]) {
+        let source = format!("<svg>{body}</svg>");
+        assert!(super::check_backend_regions(&source, true).is_err());
+    }
+    super::check_backend_regions(
+        "<svg><style>.filter { fill:red }</style><rect style='fill:red'/></svg>",
+        true,
+    )
+    .unwrap();
+    assert!(super::check_backend_regions("<", true).is_err());
+}
+
+#[test]
 fn huge_boxes_with_bounding_box_features_are_refused() {
     for (name, body) in HUGE_BOX_FEATURES {
         let Err(SvgError::InvalidDocument(message)) = draw_ten_by_ten(body) else {

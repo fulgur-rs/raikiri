@@ -130,7 +130,7 @@ fn lookahead_config_defaults() {
 fn render_limits_defaults() {
     let d = RenderLimits::default();
     assert_eq!(d.max_document_pages, Some(10_000));
-    assert_eq!(d.max_dom_nodes, Some(1_000_000));
+    assert_eq!(d.max_dom_nodes, Some(100_000));
     assert_eq!(d.max_target_slots, Some(100_000));
     assert_eq!(d.max_layout_buffer_entries, Some(10_000));
     assert_eq!(d.max_aggregate_bytes, Some(1_073_741_824));

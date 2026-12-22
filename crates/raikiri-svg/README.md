@@ -9,3 +9,14 @@ promise of API stability: any release may change the public API.
 
 - Repository: <https://github.com/fulgur-rs/raikiri>
 - License: MIT OR Apache-2.0
+
+## Rendering limits
+
+Rasterization allows 128 MiB of simultaneous drawing layers and tiles.
+Drawing and filtering each have a separate limit of 134,217,728 estimated
+pixel operations per picture. Callers should bound concurrent renders.
+
+With `panic = "abort"`, the backend cannot recover from invalid bounding
+box mappings. This build rejects SVG masks, patterns and filters, including
+unused definitions and CSS filter declarations. Use the default unwinding
+build for these features.
