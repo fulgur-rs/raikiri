@@ -165,6 +165,68 @@ impl Document {
         }
     }
 
+    /// Seed the next layout with plain paragraphs from the preceding window
+    /// of the same immutable document, font collection and element cascade.
+    /// Call after preparing the resume token and before laying out the window.
+    #[doc(hidden)]
+    pub fn inherit_continuation_paragraphs(
+        &mut self,
+        cascade: &CascadeResult,
+        previous: &Self,
+        old: &CascadeResult,
+    ) {
+        use crate::layout::ifc::projection::language_of;
+        use crate::layout::ifc::root::{RetainedKey, WindowParagraphs};
+        let plain = |styles: &CascadeResult| {
+            styles.pseudo.is_empty()
+                && !styles.has_first_line_styles()
+                && !styles.has_first_letter_styles()
+        };
+        if !plain(cascade) || !plain(old) {
+            return;
+        }
+        let mut shared = Vec::new();
+        for id in 0..self.node_count().min(previous.node_count()) {
+            let before = &previous.nodes[id];
+            let Some(root) = &before.ifc else { continue };
+            let [text] = before.children.as_slice() else {
+                continue;
+            };
+            let text = *text;
+            // Shodo stores the local text node and its byte offsets. Even
+            // identical words cannot be shared across different owner IDs.
+            if self.nodes[id].children != before.children
+                || previous.nodes[text].kind() != NodeKind::Text
+                || self.nodes[text].kind() != NodeKind::Text
+                || self.nodes[text].text_content() != previous.nodes[text].text_content()
+                || !std::ptr::eq(&cascade.computed[id], &old.computed[id])
+                || cascade.computed[id].display != DisplayValue::Block
+                || self
+                    .continuation_break
+                    .is_some_and(|(node, _)| node == text)
+                || previous
+                    .continuation_break
+                    .is_some_and(|(node, _)| node == text)
+                || !root.text_nowrap.contains_key(&(text as u64))
+                || language_of(self, id) != language_of(previous, id)
+                || root.paragraph.font_is_stale()
+            {
+                continue;
+            }
+            if shared.is_empty() {
+                shared.resize(self.node_count(), None);
+            }
+            shared[id] = Some(root.paragraph.clone());
+        }
+        let key = RetainedKey::new(self, cascade);
+        if let Some(state) = &mut self.ifc {
+            state.window_paragraphs = (!shared.is_empty()).then_some(WindowParagraphs {
+                key,
+                paragraphs: shared,
+            });
+        }
+    }
+
     /// Retire a compact window once the following page has resumed.
     /// Only the first page may be read afterwards. The window must never
     /// be used as a layout checkpoint or for another continuation query.

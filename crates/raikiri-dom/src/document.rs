@@ -604,6 +604,7 @@ impl Document {
     pub(crate) fn drop_retained_paragraphs(&mut self) {
         if let Some(state) = self.ifc.as_mut() {
             state.retained = None;
+            state.window_paragraphs = None;
         }
     }
 

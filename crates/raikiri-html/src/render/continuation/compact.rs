@@ -499,7 +499,7 @@ pub(in crate::render) fn attempt(
                 content_before: Some(&before),
                 left_out: &[],
             };
-            let layout = Relayout::prepared(
+            let mut layout = Relayout::prepared(
                 inputs,
                 PageAxis::Y,
                 &trial,
@@ -508,6 +508,13 @@ pub(in crate::render) fn attempt(
                 document,
                 cascade,
             );
+            if let Some(previous) = copies.last() {
+                layout.document.inherit_continuation_paragraphs(
+                    &layout.cascade,
+                    &previous.document,
+                    &previous.cascade,
+                );
+            }
             let RelaidOut {
                 continuation: mut copy,
                 pages,

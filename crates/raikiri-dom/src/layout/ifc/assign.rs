@@ -413,13 +413,13 @@ pub(crate) fn assign_ifc_roots(
     // The roots are rebuilt on every pass, so a cached layout would skip the
     // measure callback that fills their lines.
     doc.layout_dirty = true;
-    let key = RetainedKey {
-        element_generation: cascade.element_generation(),
-        node_count: doc.nodes.len(),
-        continuation_break: doc.continuation_break,
-        anonymous_cells: doc.table_objects.cells.len(),
-        anonymous_tables: doc.table_objects.tables.len(),
-    };
+    let key = RetainedKey::new(doc, cascade);
+    let shared = state
+        .window_paragraphs
+        .take()
+        .filter(|window| window.key == key)
+        .map(|window| window.paragraphs)
+        .unwrap_or_default();
     if state
         .retained
         .as_ref()
@@ -466,7 +466,7 @@ pub(crate) fn assign_ifc_roots(
             });
         }
         candidates.sort_by_key(|candidate| candidate.idx);
-        build_all(&mut state, candidates)
+        build_all(&mut state, candidates, &shared)
     });
     let roots = built.map(|built| {
         built
@@ -553,6 +553,7 @@ fn collect_candidates(
     let mut candidates = Vec::new();
     // Elements inside a `display: none` subtree generate no boxes, so their
     // paragraphs would be shaped for nothing.
+    let mut stack = Vec::new();
     let mut taken = inside_hidden_subtrees(doc);
     for idx in 0..doc.nodes.len() {
         let node = &doc.nodes[idx];
@@ -597,7 +598,7 @@ fn collect_candidates(
                 doc.box_with_table_parts(box_.node)
             })
             .collect::<HashSet<_>>();
-        let mut stack = doc.nodes[idx].children.clone();
+        stack.extend_from_slice(&node.children);
         while let Some(id) = stack.pop() {
             #[cfg(test)]
             crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS
@@ -814,6 +815,18 @@ fn collect_text_candidates(
     Ok(candidates)
 }
 
+impl RetainedKey {
+    pub(crate) fn new(doc: &Document, cascade: &CascadeResult) -> Self {
+        RetainedKey {
+            element_generation: cascade.element_generation(),
+            node_count: doc.nodes.len(),
+            continuation_break: doc.continuation_break,
+            anonymous_cells: doc.table_objects.cells.len(),
+            anonymous_tables: doc.table_objects.tables.len(),
+        }
+    }
+}
+
 /// Shape every candidate. A candidate over a limit of the engine fails the
 /// layout (the first such candidate in document order is reported).
 ///
@@ -824,7 +837,22 @@ fn collect_text_candidates(
 fn build_all(
     state: &mut IfcState,
     candidates: Vec<Candidate>,
+    shared: &[Option<shodo::Paragraph>],
 ) -> Result<Vec<(usize, ProjectedIfc)>, LayoutError> {
+    let fonts = &state.fonts;
+    let shape = |candidate: Candidate, cx: &mut LayoutContext| {
+        let projected = candidate.projected;
+        // Rebuild the local metadata and break lines at the new width.
+        // Only the width-independent paragraph can cross windows.
+        if let Some(Some(paragraph)) = shared.get(candidate.idx) {
+            return Ok(ProjectedIfc {
+                paragraph: paragraph.clone(),
+                meta: projected.meta,
+                block_intrinsics: None,
+            });
+        }
+        projected.build(cx, fonts)
+    };
     let built = |idx: usize, result: Result<ProjectedIfc, IfcError>| {
         result
             .map(|projected| (idx, projected))
@@ -834,24 +862,16 @@ fn build_all(
         state.last_build = Some(IfcBuildMode::Sequential);
         return candidates
             .into_iter()
-            .map(|candidate| {
-                built(
-                    candidate.idx,
-                    candidate
-                        .projected
-                        .build(&mut state.layout_cx, &state.fonts),
-                )
-            })
+            .map(|candidate| built(candidate.idx, shape(candidate, &mut state.layout_cx)))
             .collect();
     }
     state.last_build = Some(IfcBuildMode::Parallel);
-    let fonts = &state.fonts;
     // Collected in order, so the reported error is the first in document
     // order whichever thread met it first.
     candidates
         .into_par_iter()
         .map_init(LayoutContext::new, |cx, candidate| {
-            (candidate.idx, candidate.projected.build(cx, fonts))
+            (candidate.idx, shape(candidate, cx))
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -889,6 +909,7 @@ fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, I
             }
         }
     }
+    let mut stack = Vec::new();
     for (idx, mut paragraph) in built {
         paragraph.legend = super::projection::paragraph_legend(cascade, doc, idx);
         // Boxes are laid out and painted as nodes of their own, so neither
@@ -916,7 +937,7 @@ fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, I
             doc.table_objects.paragraph_owner[tail] = Some(idx);
         }
         let root = doc.table_layout_node_mut(idx);
-        let mut stack = root.children.clone();
+        stack.extend_from_slice(&root.children);
         while let Some(id) = stack.pop() {
             #[cfg(test)]
             crate::layout::test_support::IFC_ROOT_BOX_MEMBERSHIP_STEPS

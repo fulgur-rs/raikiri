@@ -2017,3 +2017,55 @@ fn a_clone_does_not_keep_the_paragraphs() {
     assign_ifc_roots(&mut clone, &fixture.cascade).expect("assign");
     assert_ne!(clone.ifc_last_build(), Some(IfcBuildMode::Retained));
 }
+
+#[test]
+fn continuation_paragraphs_share_only_matching_text_sources() {
+    let mut fixture = block_fixture("", |doc, root| {
+        doc.append_text(root, "aa bb cc");
+    });
+    enable(&mut fixture);
+    let ids = (0..fixture.doc.node_count()).collect::<Vec<_>>();
+    let mut first = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let cascade = fixture.cascade.extract(&ids);
+    crate::layout::apply_computed_to_style(&mut first, &cascade).unwrap();
+    let root = fixture.root;
+    let paragraph = |doc: &Document| doc.nodes[root].ifc.as_ref().unwrap().paragraph.id();
+    let mut next = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let next_style = fixture.cascade.extract(&ids);
+    next.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut next, &next_style).unwrap();
+    assert_eq!(paragraph(&first), paragraph(&next));
+
+    let mut rtl = fixture.cascade.extract(&ids);
+    rtl.computed[root].direction = raikiri_style::property::Direction::Rtl;
+    for seed in [&rtl, &next_style] {
+        let mut restyled = fixture.doc.extract_continuation(ids.clone()).unwrap();
+        restyled.inherit_continuation_paragraphs(seed, &first, &cascade);
+        crate::layout::apply_computed_to_style(&mut restyled, &rtl).unwrap();
+        assert_ne!(paragraph(&first), paragraph(&restyled));
+    }
+
+    let mut translated = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    translated
+        .set_element_attribute(root, "lang", "ja")
+        .unwrap();
+    translated.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut translated, &next_style).unwrap();
+    assert_ne!(paragraph(&first), paragraph(&translated));
+
+    let mut changed = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let text = changed.nodes[root].children[0];
+    changed.nodes[text].data = crate::node::Node::new_text("different".into()).data;
+    changed.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut changed, &next_style).unwrap();
+    assert_eq!(
+        changed.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+        "different"
+    );
+
+    let mut split = fixture.doc.extract_continuation(ids).unwrap();
+    split.set_continuation_break(Some((split.nodes[root].children[0], 3)));
+    split.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut split, &next_style).unwrap();
+    assert_ne!(paragraph(&first), paragraph(&split));
+}

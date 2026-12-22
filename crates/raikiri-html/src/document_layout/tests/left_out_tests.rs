@@ -1344,3 +1344,28 @@ fn compact_schedule_keeps_the_child_margin_inside_the_branch() {
         }
     }
 }
+
+#[test]
+fn repeated_paragraphs_rewrap_in_alternating_windows() {
+    let rows: String = (0..60)
+        .map(|i| match i % 10 {
+            0 => format!("<p>Heading {i}</p>"),
+            1 => "<p lang='fr'>One moderately long paragraph</p>".into(),
+            2 => "<p style='font-style:italic'>One moderately long paragraph</p>".into(),
+            _ => "<p>One moderately long paragraph</p>".into(),
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;font:12px/20px serif}}</style><main>{rows}</main>"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(layout.out.continuations.len() > 2);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| copy.document.is_continuation_window())
+    );
+}
