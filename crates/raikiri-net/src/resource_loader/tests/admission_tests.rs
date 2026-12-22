@@ -497,7 +497,7 @@ fn cache_hits_do_not_wait_for_a_decoder_holding_the_budget() {
             resolver.load_source_with(slow_url, |bytes, data, svg, available| {
                 entered.send(()).unwrap();
                 release_rx.recv().unwrap();
-                resolver.build_source(bytes, data, svg, available)
+                resolver.build_source(bytes, data, svg, available, None)
             })
         });
         let started = entered_rx.recv_timeout(DEADLINE);
@@ -714,7 +714,7 @@ fn fragment_alias_hits_do_not_wait_for_a_decoder_holding_the_budget() {
             resolver.load_source_with(slow_url, |bytes, data, svg, available| {
                 entered.send(()).unwrap();
                 release_rx.recv().unwrap();
-                resolver.build_source(bytes, data, svg, available)
+                resolver.build_source(bytes, data, svg, available, None)
             })
         });
         let started = entered_rx.recv_timeout(DEADLINE);
