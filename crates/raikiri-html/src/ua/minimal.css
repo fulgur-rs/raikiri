@@ -316,10 +316,13 @@ output, [dir=ltr i], [dir=rtl i], [dir=auto i] {
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
 textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext; }
 
-/* HTML Living Standard "Rendering" §lists (15.3.7) — list-related elements
- * are block-level. The full spec selector also lists dir/dd/dl/dt/menu,
- * which have no rule yet (out of scope for this rule set). */
-ol, ul { display: block; margin-block: 1em; padding-inline-start: 40px; }
+/* HTML Living Standard §15.3.7 Lists
+ * https://html.spec.whatwg.org/multipage/rendering.html#lists */
+dd, dl, dt, ol, ul { display: block; }
+dl, ol, ul { margin-block: 1em; }
+:is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-block: 0; }
+dd { margin-inline-start: 40px; }
+ol, ul { padding-inline-start: 40px; }
 ol { list-style-type: decimal; }
 /* The same section resets the list-item counter on each list, so nested
  * lists number their items from 1 again (CSS Lists 3 §4.6). */

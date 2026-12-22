@@ -1,0 +1,19 @@
+/* HTML Living Standard, Rendering, Tables (full quirks mode only).
+ * https://html.spec.whatwg.org/multipage/rendering.html#tables-2 */
+@namespace "http://www.w3.org/1999/xhtml";
+
+table {
+  font-weight: initial;
+  font-style: initial;
+  /* Expand font-variant into the longhands supported by raikiri-style. */
+  font-variant-ligatures: initial;
+  font-variant-position: initial;
+  font-variant-caps: initial;
+  font-variant-numeric: initial;
+  font-variant-east-asian: initial;
+  font-variant-emoji: initial;
+  font-size: initial;
+  line-height: initial;
+  white-space: initial;
+  text-align: initial;
+}
