@@ -104,6 +104,14 @@ pub(crate) fn skipped_before(
             {
                 return None;
             }
+            // Generated text after the cut uses the original offset
+            // of the text that precedes it inside this container.
+            if cascade
+                .pseudo
+                .contains_key(&(StyleNodeId::new(parent as u64), PseudoElem::After))
+            {
+                return None;
+            }
             let siblings = &dom.get_node(parent)?.children;
             for &sibling in siblings.iter().take_while(|&&sibling| sibling != child) {
                 if is_shown_element(dom, cascade, sibling) {
@@ -228,6 +236,9 @@ pub(crate) fn skipped_after(
                     || computed.overflow.y != OverflowValue::Visible
                     || computed.break_inside != BreakInside::Auto
                     || paints_images_over_its_box(computed)
+                    // Truncation can move generated content and shorten
+                    // a fragment that still intersects the resumed page.
+                    || generated_boxes(cascade, parent).next().is_some()
                 {
                     return None;
                 }
