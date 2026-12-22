@@ -309,4 +309,23 @@ fn a_viewport_fixed_pseudo_element_repeats_on_every_page() {
         );
         assert!(count >= 2, "{spacer}");
     }
+    // A transformed element contains its fixed descendants (CSS Transforms
+    // 1 §3), so the box stays with the element on its first page.
+    let document = lay_out(
+        "<style>.p::before{content:'';position:fixed;top:10px;left:20px;\
+         width:30px;height:40px;background:red}</style>\
+         <div class=p style='height:1200px;transform:translateX(0)'></div>",
+    );
+    let counts: Vec<_> = document
+        .pages()
+        .map(|page| {
+            let runs = page.text_runs();
+            page.paint_order_for_text_runs(&runs)
+                .iter()
+                .filter(|event| matches!(event, PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE))
+                .count()
+        })
+        .collect();
+    assert_eq!(counts[0], 1);
+    assert!(counts[1..].iter().all(|&count| count == 0), "{counts:?}");
 }
