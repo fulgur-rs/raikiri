@@ -1714,10 +1714,7 @@ pub struct ResolveContext {
 /// nominal print page box of [`crate::MediaContext::print`].
 const DEFAULT_VIEWPORT: (f32, f32) = {
     let media = crate::media::MediaContext::print();
-    (
-        media.viewport_width() as f32,
-        media.viewport_height() as f32,
-    )
+    (media.viewport_width_px(), media.viewport_height_px())
 };
 
 impl ResolveContext {

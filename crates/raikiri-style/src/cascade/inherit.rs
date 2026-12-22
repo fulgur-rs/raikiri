@@ -577,8 +577,8 @@ pub(crate) fn walk_from<D: StyleDom>(
         return Err(error);
     }
     let viewport = options.viewport.unwrap_or((
-        media_context.viewport_width() as f32,
-        media_context.viewport_height() as f32,
+        media_context.viewport_width_px(),
+        media_context.viewport_height_px(),
     ));
     let match_caches = MatchCaches::with_work_limit(options.limits.max_selector_work);
     let mut collector = Collector::new(
