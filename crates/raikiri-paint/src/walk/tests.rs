@@ -9059,3 +9059,34 @@ fn a_positioned_pseudo_element_box_paints_in_stack_level_order() {
     assert_eq!(order(2), ["green", "red"]);
     assert_eq!(order(0), ["red", "green"]);
 }
+
+/// The opacity of an out-of-flow `::before` composites its box as a group
+/// (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_paints_inside_its_opacity() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    for style in ["position:absolute", "position:fixed", "float:left"] {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';{style};opacity:0.5;width:50px;height:50px;\
+             background:red}}</style><body><div class=a></div></body>"
+        );
+        let scene = paged_scene(&markup, None);
+        let mut alphas = Vec::new();
+        let mut red_alphas = Vec::new();
+        for command in &scene.commands {
+            match command {
+                RenderCommand::PushLayer(layer) => alphas.push(layer.alpha),
+                RenderCommand::PushClipLayer(_) => alphas.push(1.0),
+                RenderCommand::PopLayer => {
+                    alphas.pop();
+                }
+                RenderCommand::Fill(fill) if fill.brush == red.into() => {
+                    red_alphas.push(alphas.iter().product::<f32>());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(red_alphas, [0.5], "{style}");
+    }
+}

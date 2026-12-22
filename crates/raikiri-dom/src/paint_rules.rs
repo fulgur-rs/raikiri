@@ -659,26 +659,25 @@ pub fn element_opacity_layer(document: &Document, id: usize, cv: &ComputedValues
 
 /// The group opacity a `::before`, `::after` or `::first-letter` laid out in
 /// its paragraph paints its boxes, images and text with, by the generated id
-/// of `generated_node_id`. Out-of-flow pseudo-elements are not in a
-/// paragraph and form no group there, nor does a floated `::first-letter`. A
-/// floated `::before` or `::after` is the block-level box in the paragraph
-/// of a float of its own, where it has one (see
-/// `generated_items` in [`crate::layout::table::anonymous`]).
+/// of `generated_node_id`. A floated or out-of-flow `::first-letter` is not
+/// in the paragraph and forms no group there. A floated or out-of-flow
+/// `::before` or `::after` is the block-level box in the paragraph of a box
+/// of its own, where it has one (see `generated_items` in
+/// [`crate::layout::table::anonymous`]), and composites there.
 pub fn pseudo_opacity_layer(cascade: &CascadeResult, id: usize) -> Option<f32> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
-    if !matches!(
-        pseudo,
-        PseudoElem::Before | PseudoElem::After | PseudoElem::FirstLetter
-    ) {
-        return None;
-    }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
-        cv.position,
-        PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && (matches!(cv.float, FloatValue::None) || pseudo != PseudoElem::FirstLetter))
-        .then(|| opacity_layer(cv))
-        .flatten()
+    let in_paragraph = match pseudo {
+        PseudoElem::Before | PseudoElem::After => true,
+        PseudoElem::FirstLetter => {
+            matches!(
+                cv.position,
+                PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
+            ) && matches!(cv.float, FloatValue::None)
+        }
+        _ => false,
+    };
+    in_paragraph.then(|| opacity_layer(cv)).flatten()
 }
 
 /// The style of a `::before` or `::after` laid out in its paragraph, by its

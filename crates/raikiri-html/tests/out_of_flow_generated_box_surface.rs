@@ -329,3 +329,29 @@ fn a_viewport_fixed_pseudo_element_repeats_on_every_page() {
     assert_eq!(counts[0], 1);
     assert!(counts[1..].iter().all(|&count| count == 0), "{counts:?}");
 }
+
+/// The opacity of an out-of-flow `::before` composites its box as a group
+/// (CSS Color 4 §3.3), as it does for a floated one.
+#[test]
+fn an_out_of_flow_pseudo_element_paints_inside_its_opacity() {
+    for style in ["position:absolute", "position:fixed", "float:left"] {
+        let document = lay_out(&format!(
+            "<style>.p::before{{content:'';{style};opacity:0.5;\
+             width:30px;height:40px;background:red}}</style>\
+             <div class=p style='position:relative'></div>"
+        ));
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let events: Vec<_> = page
+            .paint_order_for_text_runs(&runs)
+            .iter()
+            .filter_map(|event| match event {
+                PaintEvent::PushOpacity(alpha) => Some(format!("push {alpha}")),
+                PaintEvent::PopOpacity => Some("pop".into()),
+                PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE => Some("before".into()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events, ["push 0.5", "before", "pop"], "{style}");
+    }
+}
