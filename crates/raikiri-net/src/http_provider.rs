@@ -290,7 +290,7 @@ fn fetch_one_hop(
     if is_followable_redirect(status) {
         return redirect_outcome(&response, &request.url, status);
     }
-    read_body_outcome(response, request.kind)
+    read_body_outcome(response, request.kind, request.max_response_bytes)
 }
 
 /// Checks `request` before anything is sent for it.
@@ -401,13 +401,17 @@ fn redirect_outcome(
 fn read_body_outcome(
     mut response: ureq::http::Response<ureq::Body>,
     kind: ResourceKind,
+    limit: Option<u64>,
 ) -> Result<FetchOutcome, NetworkError> {
     let final_url = Url::parse(&response.get_uri().to_string())
         .map_err(|e| NetworkError::Other(format!("invalid final URL: {e}")))?;
     let content_type = response.body().mime_type().map(str::to_owned);
     let encoding = response.body().charset().map(str::to_owned);
-    let bytes = read_body_capped(response.body_mut(), MAX_RESPONSE_BYTES)
-        .map_err(|e| map_ureq_error(&final_url, kind, e))?;
+    let bytes = read_body_capped(
+        response.body_mut(),
+        limit.unwrap_or(MAX_RESPONSE_BYTES).min(MAX_RESPONSE_BYTES),
+    )
+    .map_err(|e| map_ureq_error(&final_url, kind, e))?;
 
     Ok(FetchOutcome::Body(
         FetchedResource::new(bytes.into(), final_url)

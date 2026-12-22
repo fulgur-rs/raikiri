@@ -21,14 +21,15 @@ use crate::resource_loader::{ResourceLoader, default_object_size};
 ///
 /// When the request carries a [`raikiri_traits::ResourcePolicy`]
 /// ([`ResolverRequest::with_policy`]), the fetch goes through
-/// `fetch_with_policy`: the URL and every redirect hop are
+/// the policy checks. The URL and every redirect hop are
 /// checked before they are requested, and the response's size and MIME type
 /// after; a `data:` URL meets the same scheme, host, size and MIME checks. A
 /// policy refusal is a [`ResolverError::Network`] holding a
 /// [`raikiri_traits::NetworkError::PolicyViolation`]. The cache below is
-/// shared by every request, whatever its policy: a source loaded under one
-/// policy, or none, is reused as it is by a later request under another, so
-/// give each policy its own resolver.
+/// shared, but each resolve checks cached destinations, MIME and byte
+/// counts against the requesting policy. Paint lookups require a successful
+/// resolve. Deferred SVG rasters honor the tightest decoded limit seen
+/// for that source. Use independent resolvers for independent SVG ceilings.
 ///
 /// Fetch + decode happen synchronously inside [`ReplacedResolver::resolve`];
 /// results are cached by URL so later metadata and paint lookups are cache hits.

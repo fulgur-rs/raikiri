@@ -1107,3 +1107,23 @@ fn redirect_with_unresolvable_location_is_a_protocol_error() {
         "expected an invalid-Location protocol error, got {err:?}"
     );
 }
+
+#[test]
+fn the_caller_can_lower_the_provider_body_ceiling() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        serve_one_response_capturing_request(stream)
+    });
+    let mut request = Request::new(
+        Url::parse(&format!("http://{address}/")).unwrap(),
+        ResourceKind::Image,
+    );
+    request.max_response_bytes = Some(1);
+    let error = SystemHttpProvider::default().fetch(request).unwrap_err();
+    server.join().unwrap();
+    assert!(
+        matches!(error, NetworkError::PolicyViolation(v) if matches!(v.violation_type, ViolationType::FetchTooLarge {limit:1,..}))
+    );
+}

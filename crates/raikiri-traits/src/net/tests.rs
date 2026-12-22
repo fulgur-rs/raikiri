@@ -629,3 +629,40 @@ fn fetch_with_policy_never_follows_more_redirects_than_fetch_does() {
         MAX_AUTO_REDIRECT_HOPS + 1
     );
 }
+
+#[test]
+fn recorded_destinations_include_intermediate_and_effective_urls() {
+    let chain = RedirectChain::new(vec![
+        ("https://via.test/b", 302),
+        ("https://end.test/c", 302),
+    ]);
+    let request = image_request("https://example.test/a");
+    let (_, record) = fetch_recorded(&chain, request.clone(), None).unwrap();
+    let mut policy = TestPolicy::new(vec!["example.test", "end.test"]);
+    assert_eq!(
+        violation(record.check(&request, &policy).unwrap_err()).1,
+        "https://via.test/b"
+    );
+    policy.hosts.push("via.test");
+    record.check(&request, &policy).unwrap();
+    policy.hops = 1;
+    assert_eq!(
+        violation(record.check(&request, &policy).unwrap_err()).0,
+        "redirect denied"
+    );
+    let endless = RedirectChain::new(vec![("https://example.test/a", 302); 20]);
+    assert!(fetch_recorded(&endless, request.clone(), None).is_err());
+
+    struct Effective;
+    impl NetworkProvider for Effective {
+        fn fetch_one_hop(&self, _: Request) -> Result<FetchOutcome, NetworkError> {
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                Bytes::new(),
+                Url::parse("https://other.test/").unwrap(),
+            )))
+        }
+    }
+    assert!(fetch_recorded(&Effective, request.clone(), Some(&policy)).is_err());
+    let (_, record) = fetch_recorded(&Effective, request.clone(), None).unwrap();
+    assert!(record.check(&request, &policy).is_err());
+}

@@ -14,12 +14,24 @@ use raikiri_traits::image::{convert_rgba8_to_srgb, png_with_repaired_crcs};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ImageDecoder;
 
+#[derive(Debug)]
+pub(crate) enum DecodeError {
+    Output(u64),
+    Invalid(String),
+}
+
+impl From<String> for DecodeError {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
 impl ImageDecoder {
     pub(crate) fn decode(
         &self,
         bytes: &[u8],
         max_output_bytes: u64,
-    ) -> Result<DecodedImage, String> {
+    ) -> Result<DecodedImage, DecodeError> {
         let mut limits = Limits::default();
         limits.max_alloc = Some(
             max_output_bytes
@@ -50,7 +62,7 @@ impl ImageDecoder {
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| "decoded image dimensions overflow byte count".to_owned())?;
         if width == 0 || height == 0 || output_bytes > max_output_bytes {
-            return Err("decoded image exceeds cache byte budget".to_owned());
+            return Err(DecodeError::Output(output_bytes));
         }
         let native_bytes = decoder.total_bytes();
         let working_bytes = decode_working_bytes(
@@ -64,7 +76,9 @@ impl ImageDecoder {
         // one copy of it, but not for a 16-bit native buffer next to its
         // RGBA8 conversion.
         if working_bytes > max_output_bytes.saturating_mul(2) {
-            return Err("decoding the image needs more than twice its byte budget".to_owned());
+            return Err("decoding the image needs more than twice its byte budget"
+                .to_owned()
+                .into());
         }
         let mut image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
         // Whichever of the native and RGBA8 buffers is smaller is the one
@@ -93,7 +107,8 @@ impl ImageDecoder {
             return Err(format!(
                 "decoded image pixel buffer size mismatch: expected {expected_len} bytes, got {}",
                 pixels.len()
-            ));
+            )
+            .into());
         }
         Ok(DecodedImage::new(width, height, pixels))
     }

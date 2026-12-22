@@ -20,7 +20,7 @@ fn rejects_invalid_image_bytes() {
     let error = ImageDecoder
         .decode(b"not an image", 32 * 1024 * 1024)
         .unwrap_err();
-    assert!(!error.is_empty());
+    assert!(matches!(error, super::DecodeError::Invalid(reason) if !reason.is_empty()));
 }
 
 #[test]
@@ -209,7 +209,9 @@ fn counts_a_wide_native_buffer_and_turns_it_after_converting() {
     // The 24-byte result fits a 35-byte budget, but 72 bytes are more than
     // twice that.
     let error = ImageDecoder.decode(&png, 35).unwrap_err();
-    assert!(error.contains("twice its byte budget"), "{error}");
+    assert!(
+        matches!(error, super::DecodeError::Invalid(reason) if reason.contains("twice its byte budget"))
+    );
 }
 
 #[test]
