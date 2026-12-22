@@ -9356,9 +9356,9 @@ fn sibling_renders(document: &Document, sibling: usize) -> bool {
     let node = &document.nodes[sibling];
     match node.kind() {
         NodeKind::Element => {
-            node.is_in_document()
+            node.display() != DisplayValue::None
+                && node.is_in_document()
                 && !node.is_unrendered_html_element()
-                && node.display() != DisplayValue::None
         }
         _ => node
             .text_content()
