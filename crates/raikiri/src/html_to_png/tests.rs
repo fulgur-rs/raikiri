@@ -140,6 +140,10 @@ fn resolver_backed_png_render_prepares_inside_marker_images() {
             "<style>p::before{content:url(https://images.test/marker.png)}</style><p style='display:flex'>body</p>",
             true,
         ),
+        (
+            "<style>p::before{content:url(https://images.test/marker.png);position:absolute}</style><p style='display:flex'>body</p>",
+            true,
+        ),
         // Columns lay out no generated float.
         (
             "<style>p::before{content:url(https://images.test/marker.png);float:left}</style><p style='columns:2'>body</p>",

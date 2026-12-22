@@ -1333,23 +1333,6 @@ impl Document {
         Some((cell.owner, cell.item?))
     }
 
-    /// The computed values the box with layout key `key` is laid out with:
-    /// those of its source node, or the values a layout-only box takes from
-    /// what it stands for (see [`crate::layout::box_style_data::recipes`]).
-    pub(crate) fn layout_key_values<'a>(
-        &'a self,
-        cascade: &'a CascadeResult,
-        key: usize,
-    ) -> Option<&'a raikiri_style::ComputedValues> {
-        if let Some(values) = cascade.computed.get(key) {
-            return Some(values);
-        }
-        match &self.box_style_data.get(self.nodes.box_key(key)?)?.base {
-            crate::layout::box_style_data::LayoutBase::Synthetic(values) => Some(values),
-            &crate::layout::box_style_data::LayoutBase::Source(id) => cascade.computed.get(id),
-        }
-    }
-
     /// Whether the out-of-flow box with layout key `key` takes the static
     /// position of an inline-level box: it is one, or it is the box of an
     /// out-of-flow `::before` or `::after` that was inline-level before it
@@ -1361,13 +1344,18 @@ impl Document {
             || self.table_objects.inline_out_of_flow.contains(&key)
     }
 
-    /// [`Self::layout_key_values`] of a key that names a box.
+    /// The computed values the box with layout key `key` is laid out with:
+    /// those of its source node, or of the `::before` or `::after` whose
+    /// layout-only box it is (see [`Self::generated_item_values`]).
     pub(crate) fn layout_key_computed<'a>(
         &'a self,
         cascade: &'a CascadeResult,
         key: usize,
     ) -> &'a raikiri_style::ComputedValues {
-        self.layout_key_values(cascade, key)
+        cascade
+            .computed
+            .get(key)
+            .or_else(|| self.generated_item_values(key, cascade))
             .unwrap_or_else(|| &cascade.computed[key])
     }
 

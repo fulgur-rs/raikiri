@@ -1080,15 +1080,8 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         };
         // The boxes of a `::before` and an `::after` that are flex or grid
         // items, floats or out-of-flow boxes of a container without lines of
-        // its own are its children too. Those of an inline element are
-        // boxes of its paragraph.
-        let own_children = || {
-            if node.in_ifc_subtree() {
-                node.children.clone()
-            } else {
-                document.with_generated_items(node_id, node.children.clone())
-            }
-        };
+        // its own are its children too.
+        let own_children = || document.with_generated_items(node_id, node.children.clone());
         let children = if let Some(children) = document.anonymous_table_paint_sequence(node_id) {
             sorted(children)
         } else if let Some(entered) = &self.entered
