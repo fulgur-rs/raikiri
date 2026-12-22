@@ -4362,7 +4362,7 @@ fn an_out_of_flow_pseudo_element_keeps_a_text_mask_on_the_lines() {
         let html = doc.append_element(Some(0), "html", Some("display:block"));
         let head = doc.append_element(Some(html), "head", Some("display:none"));
         let style = doc.append_element(Some(head), "style", None::<&str>);
-        doc.append_text(style, &format!("span::before{{content:'B';{pseudo}}}"));
+        doc.append_text(style, format!("span::before{{content:'B';{pseudo}}}"));
         let body = doc.append_element(Some(html), "body", Some("display:block"));
         let root = doc.append_element(
             Some(body),
