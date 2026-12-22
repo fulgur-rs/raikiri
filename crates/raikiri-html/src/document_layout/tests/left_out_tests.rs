@@ -1145,3 +1145,154 @@ fn aligned_branches_measure_all_descendant_lines_together() {
         }
     }
 }
+
+fn compact_schedule_document(css: &str) -> String {
+    let rows: String = (0..24).map(|i| format!("<p>Item {i}</p>")).collect();
+    format!(
+        "{ALTERNATING}<style>p,footer{{margin:0;break-before:page}}{css}</style><body><header>intro</header><main><article>{rows}</article></main><footer>end</footer>"
+    )
+}
+
+#[test]
+fn compact_schedule_covers_the_next_window_in_one_pass() {
+    use crate::render::continuation::{MEASURE_PASSES, SCHEDULE_PASSES};
+    let html = compact_schedule_document("");
+    SCHEDULE_PASSES.set(0);
+    MEASURE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    // The first resume names main. The rest name first-child text blocks.
+    assert_eq!((SCHEDULE_PASSES.get(), MEASURE_PASSES.get()), (25, 1));
+    same_pages(&html);
+}
+
+#[test]
+fn compact_schedule_rechecks_changed_heights_and_natural_breaks() {
+    use crate::render::continuation::SCHEDULE_PASSES;
+    let css = "@page :left{margin-bottom:25px}";
+    let html = compact_schedule_document(css);
+    SCHEDULE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    assert!(SCHEDULE_PASSES.get() > 25);
+    same_pages(&html);
+    let rows: String = (0..65)
+        .map(|i| format!("<p>Item {i} {}</p>", "word ".repeat(i % 9)))
+        .collect();
+    let natural = format!(
+        "{ALTERNATING}<style>{css}p{{margin:0;line-height:12px}}</style><body><main>{rows}</main>"
+    );
+    let layout = laid_out(&natural);
+    assert!(layout.page_count() > 6);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    same_pages(&natural);
+}
+
+#[test]
+fn compact_schedule_does_not_charge_the_lookahead_to_the_page_limit() {
+    let html = compact_schedule_document("");
+    let doc = dom(&html);
+    let limited = |limit| {
+        layout(
+            &doc,
+            PageDefaults::default(),
+            LayoutConfig::builder()
+                .limits(
+                    raikiri_traits::RenderLimits::builder()
+                        .max_document_pages(Some(limit))
+                        .build(),
+                )
+                .build(),
+            LayoutOptions::new(),
+        )
+    };
+    let result = completed(limited(26).unwrap());
+    assert_eq!(result.page_count(), 26);
+    assert!(result.page(25).unwrap().document.is_continuation_window());
+    assert!(matches!(
+        limited(25),
+        Err(RenderError::LimitExceeded {
+            kind: raikiri_traits::LimitKind::Pages,
+            limit: 25,
+            actual: 26
+        })
+    ));
+}
+
+#[test]
+fn compact_schedule_measures_insets_and_retained_predecessors() {
+    use crate::render::continuation::MEASURE_PASSES;
+    for css in ["main{padding-top:5px}", "p{padding-top:4px}"] {
+        let html = compact_schedule_document(css);
+        MEASURE_PASSES.set(0);
+        let layout = laid_out(&html);
+        assert!(
+            layout
+                .pages()
+                .skip(1)
+                .all(|p| p.document.is_continuation_window()),
+            "{css}"
+        );
+        assert!(
+            MEASURE_PASSES.get() >= 24,
+            "{css}: {}",
+            MEASURE_PASSES.get()
+        );
+        same_pages(&html);
+    }
+}
+
+#[test]
+fn compact_schedule_keeps_the_child_margin_inside_the_branch() {
+    let html = compact_schedule_document("p{margin-top:3px}");
+    LEAVE_CONTENT_OUT.set(false);
+    let full = laid_out(&html);
+    LEAVE_CONTENT_OUT.set(true);
+    let compact = laid_out(&html);
+    assert_eq!(compact.page_count(), full.page_count());
+    for (a, b) in compact.pages().zip(full.pages()).skip(1) {
+        assert!(a.document.is_continuation_window());
+        assert_eq!(a.fragments().count(), b.fragments().count());
+        for (f, g) in a.fragments().zip(b.fragments()) {
+            assert_eq!(f.node(), g.node());
+            // As in pages(), the unpainted layout roots size to the
+            // retained content. Check the geometry of every content box.
+            if matches!(a.dom().local_name(f.node()), Some("html" | "body")) {
+                continue;
+            }
+            let (r, s) = (f.rect(), g.rect());
+            // Translating the retained predecessor changes the rounding
+            // of the child edges. The parent must still start at zero.
+            assert!(
+                (r.y - s.y).abs() < 0.001 && (r.height - s.height).abs() < 0.001,
+                "page {} {:?}: {r:?} {s:?}",
+                a.index(),
+                f.node()
+            );
+            assert_eq!((r.x, r.width), (s.x, s.width));
+        }
+        assert_eq!(a.text_runs().len(), b.text_runs().len());
+        for (x, y) in a.text_runs().iter().zip(b.text_runs()) {
+            assert_eq!(x.text, y.text);
+            assert_eq!(x.origin.0, y.origin.0);
+            assert!((x.origin.1 - y.origin.1).abs() < 0.001);
+        }
+    }
+}
