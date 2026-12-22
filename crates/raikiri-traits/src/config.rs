@@ -12,7 +12,7 @@ use crate::page::TargetRegistry;
 /// Resource and cost limits accepted by all entry points (plan /
 /// render_streaming / render_batch; Finding #5 + round 4 review #1).
 ///
-/// Defaults include 10,000 pages and one million DOM nodes. Each field
+/// Defaults include 10,000 pages and 100,000 DOM nodes. Each field
 /// documents what it bounds and where it is enforced.
 ///
 /// [`Self::max_target_slots`], [`Self::max_layout_buffer_entries`] and
@@ -133,8 +133,7 @@ pub struct RenderLimits {
     /// before they are allocated, and the heap the values hold, counted once
     /// each node is resolved; see
     /// [`CascadeLimits::max_output_bytes`](raikiri_style::CascadeLimits::max_output_bytes),
-    /// whose default this takes and which admits [`Self::max_dom_nodes`]
-    /// nodes with two pseudo-element styles per element. Exceeding it yields
+    /// whose default this takes. Exceeding it yields
     /// `LimitExceeded { kind: CascadeOutputBytes }`.
     ///
     /// Each cascade run is bounded on its own. The heap the computed values
@@ -167,7 +166,7 @@ impl Default for RenderLimits {
         let rule_tree = RuleTreeLimits::default();
         Self {
             max_document_pages: Some(10_000),
-            max_dom_nodes: Some(1_000_000),
+            max_dom_nodes: Some(100_000),
             max_target_slots: Some(100_000),
             max_layout_buffer_entries: Some(10_000),
             max_aggregate_bytes: Some(1_073_741_824), // 1 GB

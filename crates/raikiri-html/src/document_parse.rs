@@ -42,7 +42,7 @@ use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 /// [`RenderLimits::default()`]. The existing `parse_html` API therefore
 /// enforces the default 32 MiB input cap
 /// (`RenderLimits::default().max_input_bytes = Some(32 * 1024 * 1024)`),
-/// the default 1,000,000-node DOM cap and the default cascade limits.
+/// the default 100,000-node DOM cap and the default cascade limits.
 ///
 /// # Errors
 ///

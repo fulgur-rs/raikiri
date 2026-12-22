@@ -1338,6 +1338,38 @@ fn parse_tree_with_resources(
     })
 }
 
+// The backend unwraps object bounding box mappings after applying transforms
+// and CSS. Until it supports checked mappings, fail closed on abort builds.
+// Inspect decoded XML in the final backend source, including CSS filter functions.
+fn check_backend_regions(source: &str, aborts: bool) -> Result<(), SvgError> {
+    if !aborts {
+        return Ok(());
+    }
+    let xml = roxmltree::Document::parse(source)
+        .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
+    for node in xml.descendants().filter(roxmltree::Node::is_element) {
+        if matches!(node.tag_name().name(), "filter" | "mask" | "pattern")
+            || node.attributes().any(|attr| {
+                attr.name() == "filter"
+                    || (attr.name() == "style"
+                        && simplecss::DeclarationTokenizer::from(attr.value())
+                            .any(|d| d.name == "filter"))
+            })
+            || (node.tag_name().name() == "style"
+                && simplecss::StyleSheet::parse(node.text().unwrap_or_default())
+                    .rules
+                    .iter()
+                    .flat_map(|rule| &rule.declarations)
+                    .any(|d| d.name == "filter"))
+        {
+            return Err(SvgError::InvalidDocument(
+                "SVG filters, masks and patterns require panic unwinding".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_tree_with(
     source: &str,
     font_resolver: usvg::FontResolver<'_>,
@@ -1349,15 +1381,8 @@ fn parse_tree_with(
     let linked_source = without_tref_links(&backend_source)?;
     let (backend_source, image_hrefs) = image_hrefs::take_out(&linked_source)?;
     let image_href_resolver = image_hrefs::resolver(image_hrefs, image_href_resolver);
-    // `usvg` maps an `objectBoundingBox` filter, mask or pattern region onto
-    // the box of its element in `f32` and unwraps the rectangle, so a box
-    // near the `f32` limit makes it panic. That box is only known once
-    // `usvg` has applied the geometry, the transforms and the cascade, so no
-    // check of the source can bound it. The parse is unwound instead, and
-    // the document refused. Nothing the parse built is kept, so no broken
-    // state survives the unwind. The panic hook still reports the panic, and
-    // a build with `panic = "abort"` still aborts here.
-    //
+    check_backend_regions(&backend_source, cfg!(panic = "abort"))?;
+    // With unwinding, discard the entire tree on a backend panic.
     // The resolvers call the caller's font and image sources. A panic there
     // is the caller's own, so it is marked on the way out and carried on.
     let caller_panicked = AtomicBool::new(false);
