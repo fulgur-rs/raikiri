@@ -1,69 +1,49 @@
 use super::*;
 
 #[test]
-fn bulk_replacement_puts_each_new_node_in_place_of_its_old_child() {
+fn an_element_rebuilt_in_place_keeps_its_index_and_place() {
     let mut doc = Document::new();
     let parent = doc.append_element(Some(0), "div", None::<&str>);
-    let first = doc.append_text(parent, "first");
-    let a = doc.append_element(Some(parent), "span", None::<&str>);
-    let middle = doc.append_text(parent, "middle");
-    let b = doc.append_element(Some(parent), "span", None::<&str>);
-    let x = doc.append_element(None, "img", None::<&str>);
-    let y = doc.append_element(None, "img", None::<&str>);
+    let before = doc.append_text(parent, "before");
+    let math = doc.append_element(
+        Some(parent),
+        "math",
+        Some("http://www.w3.org/1998/Math/MathML"),
+    );
+    doc.set_element_attribute(math, "display", "block").unwrap();
+    let child = doc.append_element(Some(math), "mi", Some("http://www.w3.org/1998/Math/MathML"));
+    let after = doc.append_text(parent, "after");
     doc.enable_tree_change_tracking();
     doc.layout_dirty = false;
-    assert_eq!(doc.replace_children(parent, &[(a, x), (b, y)]), 2);
-    assert_eq!(doc.nodes[parent].children, [first, x, middle, y]);
-    assert_eq!(doc.parent_of(x), Some(parent));
-    assert_eq!(doc.parent_of(y), Some(parent));
-    assert!(doc.parent_of(a).is_none() && doc.parent_of(b).is_none());
-    let mut changed = doc.take_tree_changes();
-    changed.sort_unstable();
-    assert_eq!(changed, [a, b, x, y]);
+
+    assert!(doc.rebuild_as_html_element(
+        math,
+        "img",
+        &[("src", "data:,x"), ("style", "width:1px"), ("alt", "x")]
+    ));
+    assert_eq!(doc.nodes[parent].children, [before, math, after]);
+    assert_eq!(doc.nodes[math].tag_name(), Some("img"));
+    assert_eq!(doc.element_namespace_uri(math), Some(XHTML_NAMESPACE_URI));
+    assert_eq!(doc.element_attribute(math, "display"), None);
+    assert_eq!(doc.element_attribute(math, "src"), Some("data:,x"));
+    assert_eq!(
+        doc.element_attributes(math),
+        [("src", "data:,x"), ("alt", "x"), ("style", "width:1px")]
+    );
+    assert!(doc.nodes[math].children.is_empty());
+    assert!(doc.parent_of(child).is_none());
+    assert!(doc.take_tree_changes().contains(&math));
     assert!(doc.layout_dirty);
 }
 
 #[test]
-fn bulk_replacement_ignores_pairs_it_cannot_apply() {
+fn only_an_element_with_valid_attribute_names_is_rebuilt() {
     let mut doc = Document::new();
     let parent = doc.append_element(Some(0), "div", None::<&str>);
-    let a = doc.append_element(Some(parent), "span", None::<&str>);
-    let b = doc.append_element(Some(parent), "span", None::<&str>);
-    let other = doc.append_element(Some(0), "section", None::<&str>);
-    let foreign = doc.append_element(Some(other), "span", None::<&str>);
-    let x = doc.append_element(None, "img", None::<&str>);
-    let y = doc.append_element(None, "img", None::<&str>);
-    let pairs = [
-        (foreign, y),    // not a child of parent
-        (a, foreign),    // new is attached
-        (a, a),          // same node
-        (a, 0),          // new is the root, an ancestor of parent
-        (a, usize::MAX), // invalid index
-        (a, x),          // applied
-        (a, y),          // second pair for the same old
-        (b, x),          // second pair for the same new
-    ];
-    assert_eq!(doc.replace_children(parent, &pairs), 1);
-    assert_eq!(doc.nodes[parent].children, [x, b]);
-    assert_eq!(doc.parent_of(foreign), Some(other));
-    assert!(doc.parent_of(y).is_none());
-    assert_eq!(doc.replace_children(parent, &[]), 0);
-    assert_eq!(doc.nodes[parent].children, [x, b]);
-}
-
-#[test]
-fn element_attributes_are_borrowed_with_style_last() {
-    let mut doc = Document::new();
-    let element = doc.append_element(Some(0), "div", None::<&str>);
-    doc.set_element_attribute(element, "style", "color: red")
-        .unwrap();
-    doc.set_element_attribute(element, "id", "a").unwrap();
-    doc.set_element_attribute(element, "data-x", "1").unwrap();
-    assert_eq!(
-        doc.element_attributes(element),
-        [("id", "a"), ("data-x", "1"), ("style", "color: red")]
-    );
-    let text = doc.append_text(element, "t");
-    assert!(doc.element_attributes(text).is_empty());
-    assert!(doc.element_attributes(usize::MAX).is_empty());
+    let text = doc.append_text(parent, "text");
+    assert!(!doc.rebuild_as_html_element(text, "img", &[]));
+    assert!(!doc.rebuild_as_html_element(parent, "img", &[("a b", "x")]));
+    assert!(!doc.rebuild_as_html_element(999, "img", &[]));
+    assert_eq!(doc.nodes[parent].tag_name(), Some("div"));
+    assert_eq!(doc.nodes[parent].children, [text]);
 }

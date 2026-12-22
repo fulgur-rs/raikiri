@@ -280,7 +280,7 @@ pub struct RenderResources<'a> {
     svg_faces: Arc<crate::svg_fonts::FaceCache>,
     resolver: Option<&'a (dyn ReplacedResolver + Send + Sync)>,
     image_pixel_source: Option<&'a (dyn ImagePixelSource + Send + Sync)>,
-    element_hook: Option<&'a dyn raikiri_traits::ElementHook>,
+    pub(crate) element_hook: Option<&'a dyn raikiri_traits::ElementHook>,
     render_limits: RenderLimits,
     resource_limits: ResourceLimits,
     border_width_device_scale: Option<f32>,
@@ -400,22 +400,25 @@ impl<'a> RenderResources<'a> {
         self
     }
 
-    /// Call `hook` on every HTML `<script>` element after parsing: each one
-    /// it matches is replaced, before the cascade, by an `<img>` showing the
-    /// SVG the hook draws for it. Raikiri gives the element's attributes and
-    /// text no meaning of its own; the hook decides.
+    /// Offer every element of the parsed document to `hook`, before the
+    /// cascade: each element it matches becomes an `<img>` showing the SVG
+    /// the hook draws for it, in the element's place. Raikiri gives the
+    /// element's attributes and content no meaning of its own; the hook
+    /// decides.
     ///
-    /// The image keeps the script's `id`, `class`, `style`, `title`, `lang`,
+    /// The image keeps the element's `id`, `class`, `style`, `title`, `lang`,
     /// `dir`, `width`, `height` and `aria-label`, and takes its `alt` from
     /// `aria-label`, so selectors and the tagged-PDF alternative text apply
     /// to the picture; `alt` falls back to `title`. The SVG is admitted as an
-    /// inline `data:` image is: within [`ResourceLimits`], the policy's image
-    /// byte cap and MIME types (`image/svg+xml`), and the DOM node budget. A
-    /// script the hook fails on, or whose picture is not admitted, stays
-    /// hidden and is reported as a warning of the parsed document.
+    /// inline `data:` image is: within [`ResourceLimits`] and the policy's
+    /// image byte cap and MIME types (`image/svg+xml`). An element the hook
+    /// fails on, or whose picture is not admitted, stays as it is and is
+    /// reported as a warning of the parsed document.
     ///
-    /// Only [`parse_html_with_resources`] and [`parse_xhtml_with_resources`]
-    /// call the hook; a [`StreamingLayout`](crate::StreamingLayout) does not.
+    /// [`parse_html_with_resources`], [`parse_xhtml_with_resources`] and a
+    /// [`StreamingLayout`](crate::StreamingLayout) call the hook. A stream
+    /// draws an element once its end tag has arrived, and holds the pages
+    /// from the element on until then.
     pub fn element_hook(mut self, hook: &'a dyn raikiri_traits::ElementHook) -> Self {
         self.element_hook = Some(hook);
         self

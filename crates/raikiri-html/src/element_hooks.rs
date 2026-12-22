@@ -2,7 +2,7 @@
 //! [`ElementHook`] matches is replaced by an `<img>` of the SVG the hook
 //! draws for it.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use raikiri_traits::element_hook::{AttributeSource, HTML_NAMESPACE};
 use raikiri_traits::{
@@ -65,25 +65,54 @@ fn has_one_of(dom: &raikiri_dom::Document, node: usize, names: &[ElementName]) -
     })
 }
 
+/// What the hook drew for each element of a growing document, by node
+/// index: the `data:` URL of its image, or the warning that left it in
+/// place. The copies a stream lays out number their nodes alike, so an
+/// element whose end tag has arrived is drawn once, not once per copy.
+#[derive(Default)]
+pub(crate) struct DrawnElements(HashMap<usize, Result<String, Box<RenderWarning>>>);
+
 /// Replaces every element in `document` that `hook` matches by an
 /// image of the SVG it draws. A matched element inside another matched
 /// element goes with its ancestor and is not drawn. The SVG is admitted like
 /// an inline data image under the byte limits, MIME policy and aggregate
-/// budget of `resources`, and each image must fit `limits.max_dom_nodes`. An
-/// element that fails or is refused is left in place and reported in
-/// `document.warnings`, within `limits.max_parse_warnings`.
+/// budget of `resources`. An element that fails or is refused is left in
+/// place and reported in `document.warnings`, within
+/// `limits.max_parse_warnings`.
 ///
-/// Offering an element copies nothing, and the images replace their
-/// elements in one pass over each parent's children.
+/// Offering an element copies nothing, and each image takes the node of
+/// the element it replaces.
 pub(crate) fn replace_hooked_elements(
     document: &mut UncascadedDocument,
     hook: &dyn ElementHook,
     resources: &RenderResources<'_>,
     limits: &RenderLimits,
 ) {
+    draw_hooked_elements(
+        document,
+        hook,
+        resources,
+        limits,
+        &HashSet::new(),
+        &mut DrawnElements::default(),
+    );
+}
+
+/// [`replace_hooked_elements`] for a copy of a document still being parsed:
+/// a matched element in `open`, whose end tag has not arrived, is left as it
+/// is, and `drawn` keeps what earlier copies drew. Returns whether an
+/// element was replaced.
+pub(crate) fn draw_hooked_elements(
+    document: &mut UncascadedDocument,
+    hook: &dyn ElementHook,
+    resources: &RenderResources<'_>,
+    limits: &RenderLimits,
+    open: &HashSet<usize>,
+    drawn: &mut DrawnElements,
+) -> bool {
     let names = hook.element_names();
     if names.as_ref().is_some_and(Vec::is_empty) {
-        return;
+        return false;
     }
     let mut elements: Vec<usize> = (0..document.dom.node_count())
         .filter(|&node| {
@@ -95,56 +124,48 @@ pub(crate) fn replace_hooked_elements(
         })
         .collect();
     let matched: HashSet<usize> = elements.iter().copied().collect();
-    elements.retain(|&node| !has_matched_ancestor(&document.dom, node, &matched));
-    let mut replacements: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    elements.retain(|&node| {
+        !open.contains(&node) && !has_matched_ancestor(&document.dom, node, &matched)
+    });
+    let mut replaced = false;
     for node in elements {
-        let drawn = with_element(&document.dom, node, |element| {
-            let text = document.dom.element_text_content(node).unwrap_or_default();
-            let markup = document.dom.serialize_inner_html(node).unwrap_or_default();
-            let content = HookedContent::new(&text, &markup);
-            draw_element(document, hook, resources, limits, element, &content)
-                .map_err(|refusal| (element.name().to_owned(), refusal))
-        })
-        .expect("a matched node is an element in the document");
-        let (name, refusal) = match drawn {
+        let outcome = drawn.0.entry(node).or_insert_with(|| {
+            with_element(&document.dom, node, |element| {
+                let text = document.dom.element_text_content(node).unwrap_or_default();
+                let markup = document.dom.serialize_inner_html(node).unwrap_or_default();
+                let content = HookedContent::new(&text, &markup);
+                draw_element(hook, resources, element, &content)
+                    .map_err(|refusal| Box::new(refusal.into_warning(element.name())))
+            })
+            .expect("a matched node is an element in the document")
+        });
+        match outcome {
             Ok(url) => {
-                let parent = document
+                let attributes = image_attributes(&document.dom, node, url);
+                let attributes: Vec<(&str, &str)> = attributes
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str()))
+                    .collect();
+                replaced |= document
                     .dom
-                    .parent_of(node)
-                    .expect("an element in the document has a parent");
-                let image = image_for(&mut document.dom, node, &url);
-                replacements.entry(parent).or_default().push((node, image));
-                continue;
+                    .rebuild_as_html_element(node, "img", &attributes);
             }
-            Err(failure) => failure,
-        };
-        let warning = match refusal {
-            Refusal::Failed(error) => RenderWarning::new(
-                WarningKind::ResourceFallback {
-                    kind: ResourceKind::Image,
-                    url: None,
-                },
-                format!("<{name}> was not drawn: {error}"),
-            ),
-            Refusal::Warning(warning) => {
-                RenderWarning::new(warning.kind, format!("<{name}>: {}", warning.details))
+            Err(warning) => {
+                if limits
+                    .max_parse_warnings
+                    .is_none_or(|cap| document.warnings.len() < cap)
+                {
+                    document
+                        .warnings
+                        .push((**warning).clone().node_id(Some(NodeId(node as u64))));
+                }
             }
-        };
-        if limits
-            .max_parse_warnings
-            .is_none_or(|cap| document.warnings.len() < cap)
-        {
-            document
-                .warnings
-                .push(warning.node_id(Some(NodeId(node as u64))));
         }
     }
-    for (parent, pairs) in &replacements {
-        document.dom.replace_children(*parent, pairs);
-    }
-    if !replacements.is_empty() {
+    if replaced {
         document.dom.mark_in_document_flags();
     }
+    replaced
 }
 
 /// Why an element was not drawn.
@@ -153,28 +174,32 @@ enum Refusal {
     Warning(Box<RenderWarning>),
 }
 
+impl Refusal {
+    /// The warning that reports the element `name` was not drawn.
+    fn into_warning(self, name: &str) -> RenderWarning {
+        match self {
+            Self::Failed(error) => RenderWarning::new(
+                WarningKind::ResourceFallback {
+                    kind: ResourceKind::Image,
+                    url: None,
+                },
+                format!("<{name}> was not drawn: {error}"),
+            ),
+            Self::Warning(warning) => {
+                RenderWarning::new(warning.kind, format!("<{name}>: {}", warning.details))
+            }
+        }
+    }
+}
+
 /// The `data:` URL of the SVG `hook` draws for one element, once the
-/// resource limits and the DOM node budget admit it.
+/// resource limits admit it.
 fn draw_element(
-    document: &UncascadedDocument,
     hook: &dyn ElementHook,
     resources: &RenderResources<'_>,
-    limits: &RenderLimits,
     element: &HookedElement<'_>,
     content: &HookedContent<'_>,
 ) -> Result<String, Refusal> {
-    if let Some(limit) = limits.max_dom_nodes
-        && document.dom.node_count() as u64 >= limit
-    {
-        return Err(Refusal::Warning(Box::new(RenderWarning::new(
-            WarningKind::ResourceLimitExceeded {
-                kind: ResourceKind::Image,
-                limit,
-                actual: limit.saturating_add(1),
-            },
-            "the image would exceed the DOM node limit".to_owned(),
-        ))));
-    }
     let svg = hook.render_svg(element, content).map_err(Refusal::Failed)?;
     let url = svg_data_url(&svg);
     let parsed = Url::parse(&url).expect("a percent-encoded data URL parses");
@@ -194,11 +219,14 @@ fn has_matched_ancestor(
         .any(|ancestor| matched.contains(&ancestor))
 }
 
-/// A detached `<img>` of `url` that takes over the kept attributes of
-/// `node`, to stand where `node` stands.
-fn image_for(dom: &mut raikiri_dom::Document, node: usize, url: &str) -> usize {
-    let image = dom.append_element(None, "img", None::<&str>);
-    let kept: Vec<(&str, String)> = KEPT_ATTRIBUTES
+/// The attributes of the image of `url` that stands in for `node`: the
+/// kept attributes of `node`, an `alt` from its accessible name, and `src`.
+fn image_attributes(
+    dom: &raikiri_dom::Document,
+    node: usize,
+    url: &str,
+) -> Vec<(&'static str, String)> {
+    let mut attributes: Vec<(&str, String)> = KEPT_ATTRIBUTES
         .iter()
         .chain(&["aria-label"])
         .filter_map(|&name| Some((name, dom.element_attribute(node, name)?.to_owned())))
@@ -206,21 +234,13 @@ fn image_for(dom: &mut raikiri_dom::Document, node: usize, url: &str) -> usize {
     // The accessible name: `aria-label`, else the advisory `title`.
     let alt = ["aria-label", "title"]
         .iter()
-        .find_map(|name| kept.iter().find(|(kept, _)| kept == name))
+        .find_map(|name| attributes.iter().find(|(kept, _)| kept == name))
         .map(|(_, value)| value.clone());
-    for (name, value) in kept {
-        set_attribute(dom, image, name, &value);
-    }
     if let Some(alt) = alt {
-        set_attribute(dom, image, "alt", &alt);
+        attributes.push(("alt", alt));
     }
-    set_attribute(dom, image, "src", url);
-    image
-}
-
-fn set_attribute(dom: &mut raikiri_dom::Document, element: usize, name: &str, value: &str) {
-    dom.set_element_attribute(element, name, value)
-        .expect("the kept attribute names are valid");
+    attributes.push(("src", url.to_owned()));
+    attributes
 }
 
 /// A percent-encoded `data:image/svg+xml` URL of `svg`.

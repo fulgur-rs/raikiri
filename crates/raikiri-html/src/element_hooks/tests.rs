@@ -359,15 +359,15 @@ fn scripts_share_the_aggregate_image_budget() {
 }
 
 #[test]
-fn a_full_dom_keeps_the_script() {
-    let document = parse(SCRIPT);
+fn the_image_takes_the_node_of_the_element_and_adds_none() {
+    let before = parse(SCRIPT);
+    let script = elements(&before, "script")[0];
     let mut limits = RenderLimits::default();
-    limits.max_dom_nodes = Some(document.dom.node_count() as u64);
+    limits.max_dom_nodes = Some(before.dom.node_count() as u64);
     let (document, _) = draw_with(SCRIPT, &RenderResources::new(), &limits);
-    assert!(matches!(
-        only_warning(&document).kind,
-        WarningKind::ResourceLimitExceeded { .. }
-    ));
+    assert!(document.warnings.is_empty());
+    assert_eq!(document.dom.node_count(), before.dom.node_count());
+    assert_eq!(elements(&document, "img"), [script]);
 }
 
 #[test]
@@ -510,4 +510,38 @@ fn a_hook_that_names_no_element_is_never_asked() {
     let (document, offered) = offered_with_names(SCRIPT, Vec::new());
     assert!(offered.is_empty());
     assert_eq!(elements(&document, "script").len(), 1);
+}
+
+#[test]
+fn an_open_element_waits_and_a_drawn_one_is_not_drawn_again() {
+    let hook = Hook::default();
+    let resources = RenderResources::new();
+    let limits = RenderLimits::default();
+    let mut drawn = DrawnElements::default();
+    let body = format!("{SCRIPT}<script type='application/x-test' data-test-hook>fail</script>");
+
+    let mut first = parse(&body);
+    let scripts = elements(&first, "script");
+    let open: HashSet<usize> = scripts.iter().copied().collect();
+    assert!(!draw_hooked_elements(
+        &mut first, &hook, &resources, &limits, &open, &mut drawn
+    ));
+    assert_eq!(elements(&first, "script"), scripts);
+    assert!(hook.drawn.lock().unwrap().is_empty());
+
+    for _ in 0..2 {
+        let mut copy = parse(&body);
+        let closed = HashSet::new();
+        assert!(draw_hooked_elements(
+            &mut copy, &hook, &resources, &limits, &closed, &mut drawn
+        ));
+        assert_eq!(elements(&copy, "img"), [scripts[0]]);
+        assert_eq!(elements(&copy, "script"), [scripts[1]]);
+        // The failure is reported by every copy, from what was kept.
+        let [warning] = &copy.warnings[..] else {
+            panic!("one warning: {:?}", copy.warnings)
+        };
+        assert_eq!(warning.node_id, Some(NodeId(scripts[1] as u64)));
+    }
+    assert_eq!(hook.drawn.lock().unwrap().len(), 2);
 }

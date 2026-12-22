@@ -1154,57 +1154,55 @@ impl Document {
         removed
     }
 
-    /// Put each detached node `new` in place of the direct child `old` of
-    /// `parent`, for every `(old, new)` pair, and detach the `old` nodes. A
-    /// pair whose `old` is not a child of `parent`, or whose `new` has a
-    /// parent, is `parent` or one of its ancestors, or is not a valid index,
-    /// is ignored, as is a second pair for
-    /// the same `old` or `new`. Returns the number of replaced children.
+    /// Turn the element `id` into an empty HTML element `local_name` with
+    /// `attributes`, in place: it keeps its node index and its place in the
+    /// tree, its children are detached, and its namespace, prefix, other
+    /// attributes and template contents are dropped. A `style` attribute
+    /// becomes its inline style. Returns `false`, changing nothing, when
+    /// `id` is not an element or an attribute name is invalid.
     ///
-    /// Unlike a [`Self::insert_child_before`] and
-    /// [`Self::detach_from_parent`] call per pair, this rewrites the child
-    /// list of `parent` once, so many replacements under one parent take
-    /// time proportional to that list.
-    pub fn replace_children(&mut self, parent: usize, replacements: &[(usize, usize)]) -> usize {
-        let ancestors: std::collections::BTreeSet<usize> =
-            std::iter::successors(Some(parent), |&node| self.parent_of(node)).collect();
-        let mut by_old = std::collections::BTreeMap::new();
-        let mut taken = std::collections::BTreeSet::new();
-        for &(old, new) in replacements {
-            let old_is_child = self.parent_of(old) == Some(parent);
-            // A detached `new` that is `parent` or one of its ancestors (the
-            // root has no parent either) would make a cycle.
-            let new_is_free = old != new
-                && !ancestors.contains(&new)
-                && self
-                    .nodes
-                    .get(new)
-                    .is_some_and(|node| node.parent.is_none());
-            if old_is_child && new_is_free && !by_old.contains_key(&old) && taken.insert(new) {
-                by_old.insert(old, new);
-            }
+    /// Keeping the index lets a copy of a growing document, whose later
+    /// copies number the same nodes the same way, stand an element in for
+    /// another without moving the nodes after it.
+    pub fn rebuild_as_html_element(
+        &mut self,
+        id: usize,
+        local_name: &str,
+        attributes: &[(&str, &str)],
+    ) -> bool {
+        if !self
+            .nodes
+            .get(id)
+            .is_some_and(|node| matches!(node.data, NodeData::Element(_)))
+            || !attributes
+                .iter()
+                .all(|(name, _)| is_valid_attribute_local_name(name))
+        {
+            return false;
         }
-        if by_old.is_empty() {
-            return 0;
+        let children = self.nodes[id].children.clone();
+        self.detach_children(id, children);
+        self.set_element_attributes(id, Vec::new());
+        {
+            let element = self.nodes[id]
+                .data
+                .as_element_mut()
+                .expect("checked to be an element above");
+            element.tag_name = local_name.into();
+            element.namespace = None;
+            element.prefix = None;
+            element.inline_style = None;
+            element.animation_style = None;
+            element.template_contents = None;
         }
-        self.reset_stylesheet_source(parent);
-        let mut children = std::mem::take(&mut self.nodes[parent].children);
-        for child in &mut children {
-            if let Some(&new) = by_old.get(child) {
-                *child = new;
-            }
+        for &(name, value) in attributes {
+            self.set_element_attribute(id, name, value)
+                .expect("checked to be a valid attribute name above");
         }
-        self.nodes[parent].children = children;
-        for (&old, &new) in &by_old {
-            self.nodes[old].parent = None;
-            self.note_tree_change(old);
-            self.nodes[new].parent = Some(parent);
-            self.note_tree_change(new);
-        }
-        self.fix_up_focus();
+        self.note_tree_change(id);
         self.invalidate_layout_cache();
         self.flags_dirty = true;
-        by_old.len()
+        true
     }
 
     /// Move all children of `from` to the end of `to`'s children, leaving
