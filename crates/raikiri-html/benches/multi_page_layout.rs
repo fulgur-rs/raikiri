@@ -39,14 +39,22 @@ fn build_paged_html(n_pages: usize) -> String {
     s
 }
 
+// cov:ignore: workspace coverage does not build this standalone Criterion benchmark.
 fn bench_multi_page_layout(c: &mut Criterion) {
     let mut group = c.benchmark_group("multi_page_layout");
     let resources = RenderResources::new();
-    for (name, n_pages) in [
-        ("multi_page_layout_10", 10usize),
-        ("multi_page_layout_30", 30usize),
+    let alternating = format!(
+        "<style>@page {{ size: 200px 100px; margin: 0 }}\
+         @page :left {{ margin-right: 50px; margin-bottom: 25px }}\
+         body, p {{ margin: 0; font: 10px/10px serif }} p {{ break-before: page }}</style>\
+         <body><header>intro</header><main><article>{}</article></main>",
+        "<p>Item</p>".repeat(99)
+    );
+    for (name, n_pages, html) in [
+        ("multi_page_layout_10", 10usize, build_paged_html(10)),
+        ("multi_page_layout_30", 30usize, build_paged_html(30)),
+        ("alternating_heights_100", 100usize, alternating),
     ] {
-        let html = build_paged_html(n_pages);
         let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse sanity");
         let LayoutStatus::Completed(result) = layout(
             &doc,

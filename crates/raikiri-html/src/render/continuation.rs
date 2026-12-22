@@ -288,7 +288,7 @@ pub(super) fn resume_at(
     start: PageStart,
     earlier: &[CrossingBox],
 ) -> Result<Option<Vec<Continuation>>, LayoutError> {
-    let Some((continuation, pages)) = relayout_from(
+    let Some(copy) = relayout_from(
         inputs,
         PageAxis::of(document, cascade),
         slices,
@@ -305,9 +305,9 @@ pub(super) fn resume_at(
         return Ok(None);
     };
     slices.truncate(page);
-    slices.extend(pages);
+    slices.extend(copy.pages);
     geometries.truncate(page);
-    geometries.extend((inputs.page_geometries)(&slices[page..]));
+    geometries.extend(copy.geometries);
     // `document` is not laid out here, so it names no source position for
     // a window of pages.
     let left_out = LeftOut::new(inputs, document, cascade, 0);
@@ -318,7 +318,7 @@ pub(super) fn resume_at(
         cascade,
         slices,
         geometries,
-        vec![continuation],
+        vec![copy.continuation],
         page,
     )
     .map(Some)
@@ -549,15 +549,10 @@ impl BesideFloats {
             left_out: &before,
         };
         let copy = relayout_from(inputs, PageAxis::Y, slices, geometries, start)?;
-        Ok(copy.map(|(mut continuation, pages)| {
+        Ok(copy.map(|mut copy| {
             self.laid_out += 1;
-            continuation.beside_floats = true;
-            RelaidOut {
-                geometries: (inputs.page_geometries)(&pages),
-                continuation,
-                pages,
-                windowed: false,
-            }
+            copy.continuation.beside_floats = true;
+            copy
         }))
     }
 
@@ -768,25 +763,16 @@ fn relayout_with_windows(
             },
         )
     };
-    let relaid_out = |(continuation, pages): (Continuation, Vec<PageSlice>), windowed| {
-        let geometries = (inputs.page_geometries)(&pages);
-        RelaidOut {
-            continuation,
-            pages,
-            geometries,
-            windowed,
-        }
-    };
     for &pages_ahead in windows {
         let Some((cut, after)) = left_out.after(token, pages_ahead) else {
             break;
         };
         let left: Vec<usize> = before.iter().chain(&after).copied().collect();
-        let Some(copy) = relayout(&left, !before.is_empty())? else {
+        let Some(mut copy) = relayout(&left, !before.is_empty())? else {
             break;
         };
-        let copy = relaid_out(copy, true);
         if reaches_the_next_run(axis, &copy, cut) {
+            copy.windowed = true;
             #[cfg(test)]
             count_left_out(!before.is_empty(), true);
             return Ok(Some(copy));
@@ -797,9 +783,9 @@ fn relayout_with_windows(
     {
         #[cfg(test)]
         count_left_out(!before.is_empty(), false);
-        return Ok(Some(relaid_out(copy, false)));
+        return Ok(Some(copy));
     }
-    Ok(relayout(&[], false)?.map(|copy| relaid_out(copy, false)))
+    relayout(&[], false)
 }
 
 /// Count a kept copy that leaves `before` out, and a window when `windowed`.
@@ -1173,12 +1159,12 @@ fn relayout_from<'a>(
     slices: &'a [PageSlice],
     geometries: &'a [ResolvedPageGeometry],
     resume: RelayoutStart<'a>,
-) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+) -> Result<Option<RelaidOut>, LayoutError> {
     Relayout::new(inputs, axis, slices, geometries, resume).run()
 }
 
 impl Relayout<'_> {
-    fn run(mut self) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+    fn run(mut self) -> Result<Option<RelaidOut>, LayoutError> {
         if let Some(y) = self.plain_block_y() {
             return self.resume_at_token(y);
         }
@@ -1465,10 +1451,7 @@ impl<'a> Relayout<'a> {
     /// first measuring page, until the pages it lays out give the schedule
     /// that it was laid out with. `None` when the copy does not reproduce the
     /// page start.
-    fn resume_at_token(
-        mut self,
-        token_y: f32,
-    ) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+    fn resume_at_token(mut self, token_y: f32) -> Result<Option<RelaidOut>, LayoutError> {
         let page = self.resume.page;
         let schedule = Schedule::new(token_y, self.resume.start.offset);
         let skipped = schedule.skipped();
@@ -1477,12 +1460,13 @@ impl<'a> Relayout<'a> {
         }
         let mut steps = schedule.steps(self.axis, &self.geometries[page..]);
         // Advancing a compact window usually reveals one more page.
-        // Predict its height from the last known page. The stability
-        // check below still compares every resolved height before use.
+        // Predict its height from the previous page on the same side,
+        // including when only one page remains after the resume point.
+        // The stability check still verifies every resolved step.
         if self.document.is_continuation_window()
-            && let Some(&last) = steps.last()
+            && let [.., same_side, _] = self.geometries
         {
-            steps.push(last);
+            steps.push(self.axis.block_size(*same_side));
         }
         let control = PageLayoutControl::new(self.inputs.max_pages.map(|limit| {
             limit
@@ -1516,7 +1500,7 @@ impl<'a> Relayout<'a> {
                 &projection,
                 &control,
             )?; // cov:ignore: only a cancellation landing in this pass fails it; the first projection already met the same work limits
-            return Ok(self.into_continuation(pages));
+            return Ok(self.into_continuation(pages, resumed));
         }
         // cov:ignore: no fixture keeps a page schedule changing through every pass
         Ok(None)
@@ -1594,17 +1578,21 @@ impl<'a> Relayout<'a> {
 
     /// The copy as a continuation with its `pages`, unless the resumed page
     /// does not begin as the earlier layout's did.
-    fn into_continuation(self, pages: Vec<PageSlice>) -> Option<(Continuation, Vec<PageSlice>)> {
-        (self.starts_at_the_token() && self.has_the_content_before_it()).then(|| {
-            (
-                Continuation {
-                    first_page: self.resume.page as u32,
-                    document: self.document,
-                    cascade: self.cascade,
-                    beside_floats: false,
-                },
-                pages,
-            )
+    fn into_continuation(
+        self,
+        pages: Vec<PageSlice>,
+        geometries: Vec<ResolvedPageGeometry>,
+    ) -> Option<RelaidOut> {
+        (self.starts_at_the_token() && self.has_the_content_before_it()).then(|| RelaidOut {
+            continuation: Continuation {
+                first_page: self.resume.page as u32,
+                document: self.document,
+                cascade: self.cascade,
+                beside_floats: false,
+            },
+            pages,
+            geometries,
+            windowed: false,
         })
     }
 
