@@ -1,4 +1,4 @@
-use super::inline_flow_offsets;
+use super::{by_child, generated_shift, inline_flow_offsets};
 
 #[test]
 fn a_child_starts_where_the_generated_text_before_it_ends() {
@@ -25,4 +25,16 @@ fn text_outside_the_generated_inlines_adds_no_space() {
     // last one.
     let advances = [(1, true, 0.0), (2, false, 10.0), (3, true, 0.0)];
     assert_eq!(inline_flow_offsets(&advances, 3.0), [(2, 0.0)]);
+}
+
+#[test]
+fn each_child_finds_its_own_shift_in_shifts_given_out_of_order() {
+    // A child listed twice keeps the shift given first, as it did when the
+    // pairs were searched in order.
+    let shifts = by_child(vec![(9, 4.0), (3, 1.0), (7, 2.0), (3, 8.0)]);
+    assert_eq!(shifts, [(3, 1.0), (7, 2.0), (9, 4.0)]);
+    assert_eq!(generated_shift(&shifts, 3), 1.0);
+    assert_eq!(generated_shift(&shifts, 9), 4.0);
+    assert_eq!(generated_shift(&shifts, 5), 0.0);
+    assert_eq!(generated_shift(&[], 5), 0.0);
 }

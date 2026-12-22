@@ -340,3 +340,171 @@ fn nodes_that_are_not_rendered_list_nothing_when_every_node_is_walked() {
 }
 
 mod paragraph_cache_tests;
+
+#[test]
+fn wide_sibling_lists_keep_deferred_boundaries_and_page_order() {
+    use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
+    let fixture = sheet_fixture("", "line-height:10px", |doc, root| {
+        for i in 0..100 {
+            let style = match i {
+                23 => "display:flex",
+                54 => "display:block;position:relative;z-index:1",
+                _ => "display:block",
+            };
+            let child = doc.append_element(Some(root), "div", Some(style));
+            doc.append_text(child, "X");
+        }
+    });
+    let (mut doc, cascade, root) = (fixture.doc, fixture.cascade, fixture.root);
+    doc.set_font_collection(ahem_fonts());
+    let mut page = PageBox::new();
+    page.width = 100.0;
+    page.height = 100.0;
+    let slices = layout_pages(&mut doc, &cascade, page).unwrap();
+    assert!(slices.len() >= 10);
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    for slice in slices.iter().rev() {
+        let index = slice.page_index;
+        let runs = doc.page_text_runs(&cascade, index);
+        let mut lines = TextLines::default();
+        for run in &runs {
+            lines
+                .paragraphs
+                .entry(run.line.root)
+                .or_default()
+                .push(run.line);
+        }
+        for supplied in [None, Some(&lines)] {
+            let full = doc.page_paint_order_impl(&cascade, index, supplied, false);
+            let sparse = doc.page_paint_order_impl(&cascade, index, supplied, true);
+            assert_eq!(format!("{sparse:?}"), format!("{full:?}"), "page {index}");
+        }
+    }
+    let cache = doc.page_projection.child_orders.borrow();
+    let order = &cache.parents[&root];
+    let children = &doc.get_node(root).unwrap().children;
+    assert_eq!(order.positions.len(), 98);
+    assert_eq!(order.select(&HashSet::new()), [children[23], children[54]]);
+    let entered = HashSet::from([children[80], children[23], children[3]]);
+    assert_eq!(
+        order.select(&entered),
+        [children[3], children[80], children[23], children[54]]
+    );
+}
+
+fn wide_document(children: usize, inline: bool) -> (Document, CascadeResult, Vec<PageSlice>) {
+    let mut document = Document::new();
+    let body = document.append_element(
+        Some(0),
+        "body",
+        Some("display:block;margin:0;font:10px/10px Ahem"),
+    );
+    for index in 0..children {
+        // The special blocks are all near the start, so that a longer
+        // document adds only plain blocks.
+        let style = match index {
+            1 | 51 => "display:block;position:relative;z-index:1;height:10px",
+            12 | 62 => "display:block;opacity:.5;height:10px",
+            23 | 73 => "display:block;position:relative;top:2px;height:10px",
+            34 | 84 => "float:left;width:10px;height:10px;background:red",
+            45 | 95 => "display:flex;position:relative;z-index:-1;height:10px",
+            2 => "position:absolute;top:0;z-index:2;width:10px;height:10px",
+            60 => "display:block;position:relative;overflow:hidden;height:10px",
+            97 => "position:absolute;top:0;z-index:1;width:10px;height:10px",
+            _ => "display:block;height:10px;background:green",
+        };
+        let child = document.append_element(Some(body), "div", Some(style));
+        document.append_text(child, "X");
+        if index == 60 {
+            let level = document.append_element(
+                Some(child),
+                "div",
+                Some("display:block;position:relative;z-index:5;height:5px"),
+            );
+            document.append_text(level, "X");
+        }
+        if inline && index == 3 {
+            let child = document.append_element(
+                Some(body),
+                "span",
+                Some("display:inline-block;width:10px;height:10px"),
+            );
+            document.append_text(child, "X");
+        }
+    }
+    let table = document.append_element(Some(body), "div", Some("display:table"));
+    for _ in 0..40 {
+        let row = document.append_element(Some(table), "div", Some("display:table-row"));
+        let cell = document.append_element(Some(row), "div", Some("display:table-cell"));
+        document.append_text(cell, "X");
+    }
+    document.mark_in_document_flags();
+    let fonts = crate::build_wpt_font_collection(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/text-autospace"
+    )))
+    .unwrap();
+    document.set_font_collection(fonts);
+    let cascade =
+        raikiri_style::cascade(&document, &raikiri_style::build_rule_tree(&document)).unwrap();
+    let mut page_box = PageBox::new();
+    page_box.width = 300.0;
+    page_box.height = 100.0;
+    let slices = layout_pages(&mut document, &cascade, page_box).unwrap();
+    document
+        .project_pages(&cascade, page_box, &slices, &[])
+        .unwrap();
+    (document, cascade, slices)
+}
+
+/// The walk of one page and the children it visited.
+fn visited_on_page(
+    document: &Document,
+    cascade: &CascadeResult,
+    page: u32,
+    skip_empty: bool,
+) -> (String, usize) {
+    walk::VISITS.with(|visits| visits.set(0));
+    let events = document.page_paint_order_impl(cascade, page, None, skip_empty);
+    (
+        format!("{events:?}"),
+        walk::VISITS.with(|visits| visits.get()),
+    )
+}
+
+#[test]
+fn children_of_a_wide_box_are_visited_only_where_they_are_on_the_page() {
+    for inline in [false, true] {
+        let (document, cascade, slices) = wide_document(200, inline);
+        assert!(slices.len() >= 20, "{} pages", slices.len());
+        let mut most = 0;
+        for slice in &slices {
+            let page = slice.page_index;
+            let (full, _) = visited_on_page(&document, &cascade, page, false);
+            let (pruned, visits) = visited_on_page(&document, &cascade, page, true);
+            assert_eq!(pruned, full, "page {page}, inline {inline}");
+            most = most.max(visits);
+        }
+        // Ten blocks share a page; the walk also visits the few children
+        // kept on every page and the boxes around the page's content. All
+        // 200 blocks and 40 rows would be far more.
+        assert!(most < 60, "{most} visits on one page, inline {inline}");
+    }
+}
+
+#[test]
+fn a_page_visits_as_many_children_in_a_long_document_as_in_a_short_one() {
+    for inline in [false, true] {
+        let visits = |children| {
+            let (document, cascade, _) = wide_document(children, inline);
+            visited_on_page(&document, &cascade, 1, true).1
+        };
+        let (short, long) = (visits(100), visits(1000));
+        // Both documents have the same blocks kept on every page; the walk of
+        // a page does not visit the other blocks of a longer document.
+        assert!(
+            long <= short + 2,
+            "{short} visits in the short document, {long} in the long one, inline {inline}"
+        );
+    }
+}

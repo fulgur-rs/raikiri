@@ -729,6 +729,9 @@ struct CandidateFrame<'name> {
     named_flex_context: Option<usize>,
     inside_float: bool,
     inside_out_of_flow: bool,
+    /// The outermost monolithic box, such as an inline-block, that holds the
+    /// node: pagination breaks no page inside it.
+    monolithic_box: Option<usize>,
     /// The source-coordinate y at which the nearest ancestor that clips its
     /// block-axis overflow hides what its content paints, or infinity when no
     /// ancestor does. A text or box starting at or past it is never visible,
@@ -862,6 +865,7 @@ impl CandidateFrame<'_> {
             named_flex_context: None,
             inside_float: false,
             inside_out_of_flow: false,
+            monolithic_box: None,
             clip_end: f32::INFINITY,
             fixed_clip_end: f32::INFINITY,
             absolute_clip_end: f32::INFINITY,
@@ -1074,6 +1078,8 @@ pub(super) struct CandidateCollector<'a, 'doc, 'c> {
     /// lines when no text places them (see
     /// [`super::leading_inline::textless_first_atoms`]).
     textless_first_atoms: HashMap<usize, HashSet<usize>>,
+    /// The monolithic boxes whose text stands for their line.
+    placed_monolithic_boxes: HashSet<usize>,
     /// Whether each flex container looked at holds a sole table that
     /// fragments as block flow does, so that its items are not scanned again
     /// for each of them.
@@ -1155,6 +1161,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
             control,
             named_page_subtree_cache: HashMap::new(),
             textless_first_atoms: HashMap::new(),
+            placed_monolithic_boxes: HashSet::new(),
             sole_table_holders: HashMap::new(),
             inner_tail_paths: HashMap::new(),
             run_breaks: HashMap::new(),
@@ -1322,6 +1329,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
             named_flex_context,
             inside_float,
             inside_out_of_flow,
+            monolithic_box,
             ..
         } = frame;
         let body_id = roots.contents;
@@ -1429,6 +1437,22 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     // Past a clipping ancestor's edge the text paints nowhere
                     // and gives the flow no page; a text running over the edge
                     // occupies only the part above it.
+                    // A monolithic box breaks no page among its own lines.
+                    // The text on a box of a single line still stands for
+                    // that line, the line of the box in the paragraph around
+                    // it, once for the box; no other text in it does.
+                    if let Some(owner) = monolithic_box {
+                        let single_line = ifc_root.is_none_or(|(root, _)| {
+                            document
+                                .ifc_layout_node(root)
+                                .and_then(|node| node.ifc.as_ref())
+                                .and_then(|ifc| ifc.lines.as_ref())
+                                .is_some_and(|lines| lines.lines.len() == 1)
+                        });
+                        if !single_line || !self.placed_monolithic_boxes.insert(owner) {
+                            return Ok(());
+                        }
+                    }
                     if raw_y < frame.clip_end {
                         // Text ends the margin after the block before it.
                         if let Some(parent) = candidate_parent(document, node_id) {
@@ -1505,11 +1529,11 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // A left or right float, as against a footnote body.
                 let side_float = is_float && super::is_side_float(document, cascade, node_id);
                 let float_subtree = inside_float || is_float;
-                let out_of_flow_subtree = inside_out_of_flow
-                    || matches!(
-                        document.nodes[node_id].position(),
-                        PositionValue::Absolute | PositionValue::Fixed
-                    );
+                let positioned_out_of_flow = matches!(
+                    document.nodes[node_id].position(),
+                    PositionValue::Absolute | PositionValue::Fixed
+                );
+                let out_of_flow_subtree = inside_out_of_flow || positioned_out_of_flow;
                 // An absolutely positioned box left at its static position
                 // still lays its in-flow descendants out where the page flow
                 // puts them, so their page names take part in pagination.
@@ -3239,6 +3263,12 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                             },
                             inside_float: float_subtree || monolithic,
                             inside_out_of_flow: out_of_flow_subtree,
+                            // A positioned box leaves the flow of the box
+                            // around it, so its lines still move with pages.
+                            monolithic_box: match monolithic_box {
+                                Some(outer) if !positioned_out_of_flow => Some(outer),
+                                _ => monolithic.then_some(node_id),
+                            },
                             clip_end,
                             fixed_clip_end,
                             absolute_clip_end,

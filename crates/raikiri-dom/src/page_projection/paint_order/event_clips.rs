@@ -18,6 +18,9 @@ struct LineClips {
     /// The placement overflow clip around each line, as an index into the
     /// placement overflow clips of the page projection.
     overflow_chains: HashMap<TextLineId, usize>,
+    /// The page's position among the page projection's pages, to find the
+    /// clips to the page area of the lines that reach past it.
+    page_position: Option<usize>,
 }
 
 impl LineClips {
@@ -31,6 +34,13 @@ impl LineClips {
         let mut line_clips = Self::default();
         let listed = listed_lines(items, events);
         let page = items.page;
+        let projection = &document.page_projection;
+        line_clips.page_position = projection
+            .text_index
+            .positions(page.page_index)
+            .iter()
+            .copied()
+            .find(|&position| std::ptr::eq(&projection.pages[position], page));
         let mut selected: HashMap<usize, Vec<usize>> = HashMap::new();
         for (&root, lines) in &listed {
             for &line in lines {
@@ -90,6 +100,28 @@ impl LineClips {
             }
         }
         line_clips
+    }
+
+    /// The clip to the page area of the line that `event` paints on, if the
+    /// line reaches past the page's slice of the flow: its text, and the
+    /// boxes and images on it.
+    fn page_area_cut(
+        &self,
+        document: &Document,
+        items: &PageItems<'_>,
+        event: PaintEvent<'_>,
+    ) -> Option<PaintClip> {
+        let line = match event {
+            PaintEvent::TextLine(line) | PaintEvent::GroupTextLine(line, _) => line,
+            PaintEvent::GeneratedBox(fragment) => fragment.line,
+            PaintEvent::LineBox(piece) => piece.line,
+            PaintEvent::GeneratedImage(image) => generated_image_line(items, image)?,
+            _ => return None,
+        };
+        document
+            .page_projection
+            .text_index
+            .page_area_cut(self.page_position?, line)
     }
 }
 
@@ -219,6 +251,10 @@ pub(super) fn clip_events<'a>(
         }
         if let Some(clip) = fragmentainer_clip(items, &lines, event) {
             clipped_events.push(PaintEvent::PushClip(clip, ClipKind::Fragmentainer));
+            clipped_events.push(event);
+            clipped_events.push(PaintEvent::PopClip);
+        } else if let Some(clip) = lines.page_area_cut(document, items, event) {
+            clipped_events.push(PaintEvent::PushClip(clip, ClipKind::PageArea));
             clipped_events.push(event);
             clipped_events.push(PaintEvent::PopClip);
         } else {

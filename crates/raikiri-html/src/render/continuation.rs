@@ -29,6 +29,7 @@ use raikiri_dom::ResolvedPageGeometry;
 use raikiri_dom::generated_content::generated_origin;
 
 use super::left_out;
+pub(super) mod compact;
 
 /// Pages laid out again at their own content width.
 #[doc(hidden)]
@@ -91,6 +92,8 @@ pub struct ContinuationInputs<'a> {
 thread_local! {
     /// Whether relayouts on this thread leave content out of their copies.
     pub(crate) static LEAVE_CONTENT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Disable only extraction, keeping the existing float and sibling handling.
+    pub(crate) static EXTRACT_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// How many windowed copies relayouts on this thread kept.
     pub(crate) static WINDOWED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many copies that leave the content before their start out
@@ -102,6 +105,7 @@ thread_local! {
 thread_local! {
     /// How many copies of the document relayouts on this thread made.
     pub(super) static RELAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEASURE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static SCHEDULE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -784,7 +788,7 @@ fn relayout_with_windows(
         let copy = relaid_out(copy, true);
         if reaches_the_next_run(axis, &copy, cut) {
             #[cfg(test)]
-            count_left_out(&before, true);
+            count_left_out(!before.is_empty(), true);
             return Ok(Some(copy));
         }
     }
@@ -792,7 +796,7 @@ fn relayout_with_windows(
         && let Some(copy) = relayout(&before, true)?
     {
         #[cfg(test)]
-        count_left_out(&before, false);
+        count_left_out(!before.is_empty(), false);
         return Ok(Some(relaid_out(copy, false)));
     }
     Ok(relayout(&[], false)?.map(|copy| relaid_out(copy, false)))
@@ -800,8 +804,8 @@ fn relayout_with_windows(
 
 /// Count a kept copy that leaves `before` out, and a window when `windowed`.
 #[cfg(test)]
-fn count_left_out(before: &[usize], windowed: bool) {
-    if !before.is_empty() {
+fn count_left_out(before: bool, windowed: bool) {
+    if before {
         LEFT_OUT_BEFORE.with(|count| count.set(count.get() + 1));
     }
     if windowed {
@@ -1043,10 +1047,16 @@ pub fn root_fragments_after(
                         .map(move |page| (continuation, page as u32))
                 })
                 .filter(|(continuation, page)| {
-                    continuation
-                        .document
-                        .page_fragments(*page)
-                        .any(|fragment| fragment.node() == node)
+                    continuation.document.page_fragments(*page).any(|fragment| {
+                        if continuation.document.is_continuation_window() {
+                            continuation
+                                .document
+                                .source_node_index(fragment.node().0 as usize)
+                                == Some(root)
+                        } else {
+                            fragment.node() == node
+                        }
+                    })
                 })
                 .count();
             (node, count as u32)
@@ -1164,13 +1174,21 @@ fn relayout_from<'a>(
     geometries: &'a [ResolvedPageGeometry],
     resume: RelayoutStart<'a>,
 ) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
-    let mut relayout = Relayout::new(inputs, axis, slices, geometries, resume);
-    // The token was found on the earlier layout's page, and the copy lays out
-    // the same source before it, so one of the measuring pages holds it.
-    let Some(token_y) = relayout.measure_token_y()? else {
-        return Ok(None); // cov:ignore: defensive; the copy lays out the same source before the token
-    };
-    relayout.resume_at_token(token_y)
+    Relayout::new(inputs, axis, slices, geometries, resume).run()
+}
+
+impl Relayout<'_> {
+    fn run(mut self) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+        if let Some(y) = self.plain_block_y() {
+            return self.resume_at_token(y);
+        }
+        // The token was found on the earlier layout's page, and the copy lays out
+        // the same source before it, so one of the measuring pages holds it.
+        let Some(token_y) = self.measure_token_y()? else {
+            return Ok(None); // cov:ignore: defensive; the copy lays out the same source before the token
+        };
+        self.resume_at_token(token_y)
+    }
 }
 
 impl<'a> Relayout<'a> {
@@ -1183,12 +1201,24 @@ impl<'a> Relayout<'a> {
         geometries: &'a [ResolvedPageGeometry],
         resume: RelayoutStart<'a>,
     ) -> Self {
-        #[cfg(test)]
-        RELAYOUTS.with(|count| count.set(count.get() + 1));
         let mut cascade = (inputs.cascade_for_page)(&slices[resume.page]);
         let mut document = inputs.pristine.clone();
         document.skip_layout(&mut cascade, inputs.skipped);
         document.skip_layout(&mut cascade, resume.left_out);
+        Self::prepared(inputs, axis, slices, geometries, resume, document, cascade)
+    }
+
+    fn prepared(
+        inputs: &'a ContinuationInputs<'a>,
+        axis: PageAxis,
+        slices: &'a [PageSlice],
+        geometries: &'a [ResolvedPageGeometry],
+        resume: RelayoutStart<'a>,
+        mut document: Document,
+        mut cascade: CascadeResult,
+    ) -> Self {
+        #[cfg(test)]
+        RELAYOUTS.with(|count| count.set(count.get() + 1));
         match resume.start.token {
             PageStartToken::Line { text, offset } => {
                 document.set_continuation_break(Some((text, offset)));
@@ -1211,6 +1241,97 @@ impl<'a> Relayout<'a> {
         }
     }
 
+    fn automatic_page_names(&self) -> bool {
+        self.cascade
+            .page_values
+            .iter()
+            .all(|v| matches!(v, PageValue::Auto))
+    }
+
+    // After skipping earlier blocks, a plain text block directly in the
+    // body starts at its collapsed top margin. Restrict this shortcut to
+    // cases where that margin dominates the body's and no intervening box
+    // can change it. The scheduled layout still verifies the page start.
+    fn plain_block_y(&self) -> Option<f32> {
+        use raikiri_style::property::{
+            Contain, DisplayValue, OverflowValue, PositionValue, WhiteSpaceCollapse, WritingMode,
+        };
+        use raikiri_style::{
+            ComputedLengthPercentageOrAuto::Px, ComputedLengthPercentageOrCalc, ComputedPadding,
+        };
+
+        let PageStartToken::Node(id) = self.resume.start.token else {
+            return None;
+        };
+        if self.inputs.skipped.is_empty()
+            || self.resume.earlier.is_none()
+            || self.resume.start.offset != 0.0
+            || !self.cascade.pseudo.is_empty()
+            || !self.automatic_page_names()
+        {
+            return None;
+        }
+        let dom = &self.document;
+        let body = dom.parent_of(id)?;
+        let root = dom.document_element_index()?;
+        let styles = &self.cascade.computed;
+        let parent = dom.get_node(body)?;
+        let omitted = |&child: &usize| {
+            dom.get_node(child).is_some_and(|node| {
+                if node.tag_name().is_some() {
+                    return styles[child].display == DisplayValue::None;
+                }
+                styles[body].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
+                    && node.text_content().is_some_and(|text| {
+                        text.bytes()
+                            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                    })
+            })
+        };
+        if dom.parent_of(body) != Some(root)
+            || parent.tag_name() != Some("body")
+            || !parent
+                .children
+                .iter()
+                .take_while(|&&child| child != id)
+                .all(omitted)
+        {
+            return None;
+        }
+        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
+            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
+        {
+            return None;
+        }
+        for node in [root, body, id] {
+            let style = &styles[node];
+            if style.display != DisplayValue::Block
+                || style.position != PositionValue::Static
+                || style.float != FloatValue::None
+                || style.writing_mode != WritingMode::HorizontalTb
+                || style.asks_for_columns()
+                || style.effective_containment() != Contain::NONE
+                || style.overflow.x != OverflowValue::Visible
+                || style.overflow.y != OverflowValue::Visible
+                || style.border.top.width().px() != 0.0
+                || !matches!(
+                    style.padding.top,
+                    ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
+                )
+            {
+                return None;
+            }
+        }
+        match (
+            &styles[root].margin.top,
+            &styles[body].margin.top,
+            &styles[id].margin.top,
+        ) {
+            (Px(0.0), Px(parent), Px(top)) if *parent >= 0.0 && top >= parent => Some(*top),
+            _ => None,
+        }
+    }
+
     /// Measure where the copy places the page start, on one page tall enough
     /// to hold everything before it. Page names would force a break before
     /// the token, such as the change to its own named page, and move it off
@@ -1218,18 +1339,15 @@ impl<'a> Relayout<'a> {
     /// page the measurement ends then starts at that break, which the later
     /// layout, with the names, places there again.
     fn measure_token_y(&mut self) -> Result<Option<f32>, LayoutError> {
+        #[cfg(test)]
+        MEASURE_PASSES.with(|passes| passes.set(passes.get() + 1));
         // The changes of named page still give the boxes after them clearance,
         // as in the later layout: preparing the cascade had the document keep
         // them.
         // Reuse the measured paragraphs when streaming resumes with the
         // same cascade. Named pages require a temporary change in place,
         // which paragraph retention cannot detect.
-        let page_values = if self
-            .cascade
-            .page_values
-            .iter()
-            .all(|v| matches!(v, PageValue::Auto))
-        {
+        let page_values = if self.automatic_page_names() {
             if !self.inputs.skipped.is_empty() {
                 self.document.set_ifc_retain_paragraphs(true);
             }

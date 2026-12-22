@@ -89,6 +89,11 @@ impl Scope {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'a, 'l> PaintWalk<'a, 'l> {
     /// A walk of the page of `items` that starts at the document element,
     /// `root`.
@@ -139,6 +144,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     }
 
     fn step(&mut self, frame: Frame) {
+        #[cfg(test)]
+        if let Frame::Visit(_) = frame {
+            VISITS.with(|visits| visits.set(visits.get() + 1));
+        }
         if self.defers_box(frame)
             || self.defers_inline_group(frame)
             || self.closes_deferred_content(frame)
@@ -505,8 +514,8 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             .paragraph_structure(cascade, node_id)
             .holds_negative
         {
-            frames.blocks = document
-                .paragraph_blocks(cascade, node_id)
+            frames.blocks = self
+                .page_blocks(node_id)
                 .into_iter()
                 .map(Frame::Visit)
                 .collect();
@@ -972,7 +981,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
                 .paragraph_structure(cascade, node_id)
                 .holds_negative
         {
-            document.paragraph_blocks(cascade, node_id)
+            self.page_blocks(node_id)
         } else {
             Vec::new()
         };
@@ -1045,15 +1054,27 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     /// layer.
     fn push_children(&mut self, node_id: usize, node: &Node, defers: bool) {
         let (document, cascade) = (self.document, self.cascade);
-        let mut children = if let Some(children) = document.anonymous_table_paint_sequence(node_id)
-        {
+        let sorted = |mut children: Vec<usize>| {
+            if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade)
+            {
+                paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+            }
             children
-        } else {
-            node.children.clone()
         };
-        if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade) {
-            paint_rules::sort_paint_children(&mut children, node.display(), cascade);
-        }
+        let children = if let Some(children) = document.anonymous_table_paint_sequence(node_id) {
+            sorted(children)
+        } else if let Some(entered) = &self.entered
+            && entered.len() < node.children.len()
+        {
+            let mut cache = self.child_orders();
+            cache
+                .parents
+                .entry(node_id)
+                .or_insert_with(|| self.index_children(sorted(node.children.clone())))
+                .select(entered)
+        } else {
+            sorted(node.children.clone())
+        };
         self.stack.extend(
             children
                 .into_iter()
@@ -1063,5 +1084,62 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
                     frame => frame,
                 }),
         );
+    }
+
+    /// The page's cache of child orders, emptied when the cascade changed.
+    fn child_orders(&self) -> std::cell::RefMut<'a, super::ChildOrders> {
+        let mut cache = self.document.page_projection.child_orders.borrow_mut();
+        let generation = self.cascade.element_generation();
+        if cache.generation != generation {
+            cache.parents.clear();
+            cache.paragraphs.clear();
+            cache.generation = generation;
+        }
+        cache
+    }
+
+    /// The in-flow blocks inside the inline content of paragraph `root`
+    /// that the walk visits on this page, in order. As for the children of
+    /// a box, a page whose walk enters fewer nodes than a paragraph with many
+    /// blocks has selects them by rank rather than visiting every one.
+    fn page_blocks(&self, root: usize) -> Vec<usize> {
+        /// Paragraphs with fewer blocks list them all.
+        const MANY: usize = 32;
+        let Some(entered) = &self.entered else {
+            return self.document.paragraph_blocks(self.cascade, root);
+        };
+        let mut cache = self.child_orders();
+        if let Some(order) = cache.paragraphs.get(&root) {
+            return order.select(entered);
+        }
+        let blocks = self.document.paragraph_blocks(self.cascade, root);
+        if blocks.len() < MANY {
+            return blocks;
+        }
+        let order = self.index_children(blocks);
+        let selected = order.select(entered);
+        cache.paragraphs.insert(root, order);
+        selected
+    }
+
+    fn index_children(&self, children: Vec<usize>) -> super::ChildOrder {
+        let mut order = super::ChildOrder::default();
+        for (rank, child) in children.into_iter().enumerate() {
+            // These frames can affect other siblings before visit checks
+            // whether the child has anything on this page.
+            if paint_rules::closes_deferred_inline_content(self.document, self.cascade, child)
+                || paint_rules::defers_to_positioned_layer(
+                    self.document,
+                    self.cascade,
+                    child,
+                    &self.paragraphs,
+                )
+            {
+                order.required.push((rank, child));
+            } else {
+                order.positions.insert(child, rank);
+            }
+        }
+        order
     }
 }

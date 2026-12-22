@@ -30,6 +30,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let (image_cache, pixel_source, custom_highlights) =
             (self.image_cache, self.pixel_source, self.custom_highlights);
         let geometry = self.geometry;
+        let text_shadows = self.paints_text_shadows();
         let scene = &mut *self.scene;
         let trace = &mut self.trace;
         let warnings = &mut *self.warnings;
@@ -89,6 +90,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                         self.root_transform,
                         inside_fixed_containing_block,
                     ),
+                    text_shadows,
                 );
             }
             // Any other text node lies outside every paragraph and

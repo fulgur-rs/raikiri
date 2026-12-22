@@ -44,12 +44,27 @@ pub struct OverflowClip {
 /// One placement of a source node on a page.
 ///
 /// Rectangles are in CSS px with the origin at the top-left of the page box.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Fragment<'a> {
     item: &'a PageFragmentItem,
     source: NodeId,
     origin: (f32, f32),
     overflow_clip: Option<PaintClip>,
+}
+
+// Debug output describes the public placement, including its source ID.
+// The backing item may be stored in a renumbered projection.
+impl std::fmt::Debug for Fragment<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut item = self.item.clone();
+        item.node_id = self.source;
+        f.debug_struct("Fragment")
+            .field("item", &item)
+            .field("source", &self.source)
+            .field("origin", &self.origin)
+            .field("overflow_clip", &self.overflow_clip)
+            .finish()
+    }
 }
 
 impl<'a> Fragment<'a> {

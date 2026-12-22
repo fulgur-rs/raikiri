@@ -156,12 +156,14 @@ fn inline_flow_offsets(
 }
 
 /// The shifts that generated text puts on the children of an element, as
-/// `(child, shift)` pairs.
+/// `(child, shift)` pairs sorted by child, so each child finds its own shift
+/// without walking its siblings'. Only [`PaintWalk::generated_offsets`]
+/// builds them, which keeps them sorted.
 pub(super) struct GeneratedOffsets {
     /// How far the generated text before a child pushes it along the line.
-    pub(super) inline: Vec<(usize, f32)>,
+    inline: Vec<(usize, f32)>,
     /// How far the generated text above a child pushes it down.
-    pub(super) vertical: Vec<(usize, f32)>,
+    vertical: Vec<(usize, f32)>,
 }
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
@@ -174,8 +176,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         children: &[usize],
     ) -> GeneratedOffsets {
         GeneratedOffsets {
-            inline: self.inline_generated_offsets(element, children),
-            vertical: self.vertical_generated_offsets(element, children),
+            inline: by_child(self.inline_generated_offsets(element, children)),
+            vertical: by_child(self.vertical_generated_offsets(element, children)),
         }
     }
 
@@ -869,13 +871,19 @@ pub(super) fn multicol_clip_height(
     )
 }
 
-/// How far the generated text shifts `child`, from `(child, shift)` pairs; no
-/// shift when the child has none.
+/// `shifts` sorted by child, keeping the first shift given for a child.
+fn by_child(mut shifts: Vec<(usize, f32)>) -> Vec<(usize, f32)> {
+    shifts.sort_by_key(|&(child, _)| child);
+    shifts.dedup_by_key(|&mut (child, _)| child);
+    shifts
+}
+
+/// How far the generated text shifts `child`, from `(child, shift)` pairs
+/// sorted by child; no shift when the child has none.
 fn generated_shift(shifts: &[(usize, f32)], child: usize) -> f32 {
     shifts
-        .iter()
-        .find_map(|(shifted, shift)| (*shifted == child).then_some(*shift))
-        .unwrap_or(0.0)
+        .binary_search_by_key(&child, |&(shifted, _)| shifted)
+        .map_or(0.0, |index| shifts[index].1)
 }
 
 #[cfg(test)]

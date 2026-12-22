@@ -288,8 +288,19 @@ pub(crate) fn layout_resumed<'r>(
     let mut omitted = OncePerNode::default();
     let mut approximated = OncePerNode::default();
     for (document, cascade) in layouts {
-        omitted.extend(document.omitted_text_run_roots(cascade));
-        approximated.extend(document.paint_order_approximations(cascade));
+        let project = |(node, reason)| (navigation::source_node(document, node), reason);
+        omitted.extend(
+            document
+                .omitted_text_run_roots(cascade)
+                .into_iter()
+                .map(project),
+        );
+        approximated.extend(
+            document
+                .paint_order_approximations(cascade)
+                .into_iter()
+                .map(project),
+        );
     }
     out.warnings
         .extend(omitted.entries.into_iter().map(|(node, reason)| {
@@ -394,12 +405,12 @@ impl DocumentCaches {
 /// Index the running elements and named string assignments by the pages the
 /// rendered content around them is on.
 fn build_running_index(out: &PipelineOutput) -> std::sync::Arc<raikiri_dom::RunningIndex> {
-    std::sync::Arc::new(raikiri_dom::RunningIndex::build(
+    std::sync::Arc::new(raikiri_dom::RunningIndex::build_with_layouts(
         &out.document,
         &out.cascade,
         out.slices.iter().map(|slice| {
-            let (document, _) = out.layout_for_page(slice.page_index);
-            (document, slice.page_index)
+            let (document, cascade) = out.layout_for_page(slice.page_index);
+            (document, cascade, slice.page_index)
         }),
     ))
 }
@@ -435,7 +446,7 @@ impl DocumentLayout {
             self.out.page_styles.get(i + 1).map(|style| &**style)
         };
         Page {
-            window_node_ids: false,
+            window_node_ids: document.is_continuation_window(),
             document_index: page_index,
             slice: &self.out.slices[i],
             geometry: &self.out.geometries[i],
@@ -448,7 +459,13 @@ impl DocumentLayout {
             running: Some(self.running_source()),
             svg_sources: &caches.svg_sources,
             svg: self.out.svg,
-            margin_values: &caches.margin_values,
+            // Compact pages resolve margin content on the source document.
+            // Share its lazy traversal and string assignments across windows.
+            margin_values: if document.is_continuation_window() {
+                &self.caches[0].margin_values
+            } else {
+                &caches.margin_values
+            },
         }
     }
 

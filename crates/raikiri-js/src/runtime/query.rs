@@ -76,7 +76,8 @@ fn bounded_ancestors(
 
 /// One native selector boundary. Flag refresh is dirty-gated semantic DOM
 /// maintenance, outside the logical query work count; it can scan the arena
-/// once after mutation. Selector parsing and string bytes are also excluded.
+/// once after mutation. Selector parsing and string bytes other than compared
+/// attribute values are also excluded.
 /// Charge the invocation first so zero or terminal budgets touch no DOM.
 fn with_selector_query<T>(
     context: &mut Context,

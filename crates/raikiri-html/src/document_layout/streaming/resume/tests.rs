@@ -546,7 +546,11 @@ fn resumed_layout(
 
 #[test]
 fn a_uniform_resume_reuses_measured_paragraphs_in_one_scheduled_pass() {
-    let html = format!("<!doctype html><body>{}</body>", paragraphs(40, 60));
+    // Body padding keeps the measuring pass necessary.
+    let html = format!(
+        "<!doctype html><body style='padding-top:4px'>{}</body>",
+        paragraphs(40, 60)
+    );
     let (document, point) = resume_point_of(&html, 1);
     let passes = &crate::render::continuation::SCHEDULE_PASSES;
     passes.set(0);
@@ -984,4 +988,86 @@ fn boxes_beside_ended_floats_stream_like_batch() {
         })
         .count();
     assert_eq!(limits, 1);
+}
+
+#[test]
+fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
+    let passes = &crate::render::continuation::MEASURE_PASSES;
+    for (css, paragraph, measured) in [
+        ("", "<p>Hello</p>", false),
+        ("", "<p>Hello</p>\n", false),
+        ("body { padding-top: 4px }", "<p>Hello</p>", true),
+        ("p { margin-top: 5% }", "<p>Hello</p>", true),
+        ("", "<p>Hello <em>world</em></p>", true),
+        ("", "<section><p>Hello</p></section>", true),
+    ] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:300px 250px;margin:20px}}body{{font-size:12px}}p{{line-height:18px}}{css}</style><body>{}</body>",
+            paragraph.repeat(60)
+        );
+        let (expected, _) = batch(&html);
+        let (document, point) = resume_point_of(&html, 1);
+        passes.set(0);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, LayoutConfig::default()).expect("layout")
+        else {
+            panic!("expected a resumed layout for {css}");
+        };
+        assert_eq!(passes.get(), usize::from(measured), "{css}");
+        assert_eq!(layout.page_count() as usize, expected.len());
+        for page in layout.pages().skip(point.first_page as usize) {
+            assert!(
+                same(&digest(&page), &expected[page.index() as usize]),
+                "{css}, page {}",
+                page.index()
+            );
+        }
+    }
+}
+
+#[test]
+fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
+    // Use integral page steps to isolate scheduling from rounding at large origins.
+    let html = format!(
+        "<!doctype html><style>@page{{size:600px 800px;margin:40px}}\
+         p{{margin:0;break-before:page}}</style><body>{}</body>",
+        paragraphs(200, 1)
+    );
+    let (expected, _) = batch(&html);
+    let (document, point) = resume_point_of(&html, 160);
+    let passes = &crate::render::continuation::SCHEDULE_PASSES;
+    passes.set(0);
+    let Some(LayoutStatus::Completed(layout)) =
+        resumed_layout(&document, &point, LayoutConfig::default()).expect("layout")
+    else {
+        panic!("expected a resumed layout");
+    };
+    assert!(layout.page_count() > point.first_page + 32);
+    assert_eq!(layout.page_count() as usize, expected.len());
+    for page in layout.pages().skip(point.first_page as usize) {
+        assert!(
+            same(&digest(&page), &expected[page.index() as usize]),
+            "page {} actual {} expected {}",
+            page.index(),
+            digest(&page),
+            expected[page.index() as usize]
+        );
+    }
+    assert_eq!(passes.get(), 1);
+}
+
+#[test]
+fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
+    let blocks: String = (0..40)
+        .map(|id| {
+            format!(
+                "<section><p id=p{id}>Group {id}</p>\
+                 <div>More text for the second cell.</div></section>"
+            )
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{size:320px 240px;margin:10px}} @page :left{{margin-right:40px}} section{{display:grid;grid-template-columns:1fr 1fr;break-before:page}} p{{margin:0}}</style><body>{blocks}</body>"
+    );
+    assert_streams_like_batch(&html);
 }

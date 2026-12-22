@@ -1332,3 +1332,32 @@ fn projected_cell_lines_match_general_runs_including_byte_ranges() {
         );
     }
 }
+
+#[test]
+fn placed_text_preserves_cluster_ranges_and_glyph_order() {
+    for clusters in [
+        &[][..],
+        &[4],
+        &[2, 2, 4, 6, 6, 11],
+        &[3, 4, 5, 5],
+        &[8, 4, 4, 6, 2],
+    ] {
+        let glyphs: Vec<_> = clusters
+            .iter()
+            .enumerate()
+            .map(|(i, &cluster)| LineGlyph {
+                id: i as u32,
+                x: i as f32,
+                y: -2.0,
+                advance: 1.5,
+                cluster,
+            })
+            .collect();
+        let expected: Vec<_> = glyph_text_ranges(clusters, 3, 9)
+            .into_iter()
+            .enumerate()
+            .map(|(i, range)| (10.0 + i as f32, 3.0, i as u32, 1.5, range))
+            .collect();
+        assert_eq!(place_text(&glyphs, 3..9, (10.0, 5.0)), expected);
+    }
+}

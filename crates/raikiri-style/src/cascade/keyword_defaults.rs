@@ -319,6 +319,9 @@ keyword_defaults! {
     BackgroundOrigin, false => PropertyValue::BackgroundOrigin(
         layer_items(source, |lists| lists.origin.as_ref(), |layer| layer.origin).into()
     );
+    BackgroundBlendMode, false => PropertyValue::BackgroundBlendMode(
+        layer_items(source, |lists| lists.blend_mode.as_ref(), |layer| layer.blend_mode).into()
+    );
     BackgroundPositionX, false => PropertyValue::BackgroundPositionX(
         layer_items(
             source,

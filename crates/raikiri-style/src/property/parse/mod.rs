@@ -1552,6 +1552,10 @@ pub(crate) fn parse_property_grammar(
         // <https://www.w3.org/TR/compositing-1/#mix-blend-mode>. Grammar:
         // `<blend-mode>` — see `MixBlendMode` doc for the 16-keyword list.
         "mix-blend-mode" => parse_mix_blend_mode(input).map(PropertyValue::MixBlendMode),
+        // CSS Compositing and Blending 1 §3.4.3: `<blend-mode>#`.
+        "background-blend-mode" => {
+            parse_layer_list(input, parse_mix_blend_mode).map(PropertyValue::BackgroundBlendMode)
+        }
         // CSS Containment 2 §2 <https://www.w3.org/TR/css-contain-2/#contain-property>.
         "contain" => parse_contain(input).map(PropertyValue::Contain),
         "container-type" => ContainerType::from_css_ident(input.expect_ident().ok()?)

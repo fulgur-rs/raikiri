@@ -170,6 +170,7 @@ pub(crate) fn draw_ifc_lines_with_resources(
     page_lines: Option<crate::walk::PageLines>,
     paint_transform: Affine,
     fixed_viewport: Option<Rect>,
+    text_shadows: bool,
 ) {
     if let Some(lines) = hold_ifc_lines(
         image_cache,
@@ -186,6 +187,7 @@ pub(crate) fn draw_ifc_lines_with_resources(
         page_lines,
         paint_transform,
         fixed_viewport,
+        text_shadows,
     ) {
         lines.finish(scene);
     }
@@ -435,6 +437,10 @@ impl HeldLines<'_> {
 
 /// Paint the lines of `root_id` like [`draw_ifc_lines_with_resources`], but
 /// hold their groups open; `None` when the paragraph has no lines.
+///
+/// `text_shadows` is false where only the glyphs of the text matter, as for
+/// the glyph masks of `background-clip: text`, whose geometry is the text
+/// itself and not its shadows (CSS Backgrounds 4 §2.6).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hold_ifc_lines<'a>(
     image_cache: &crate::walk::ImageBrushCache,
@@ -451,6 +457,7 @@ pub(crate) fn hold_ifc_lines<'a>(
     page_lines: Option<crate::walk::PageLines>,
     paint_transform: Affine,
     fixed_viewport: Option<Rect>,
+    text_shadows: bool,
 ) -> Option<HeldLines<'a>> {
     let positioned = PositionedLines::new(document, cascade, root_id, fragmentainer)?;
     let writing_mode = positioned.writing_mode;
@@ -503,7 +510,25 @@ pub(crate) fn hold_ifc_lines<'a>(
         fixed_viewport,
         pixel_source,
         warnings,
+        text_clip_masks: Default::default(),
+        text_shadows,
     };
+    // The inline elements whose text-clipped layers can be cut to the
+    // glyphs of their lines; the others keep skipping those layers.
+    let clipped: std::collections::HashSet<usize> = lines
+        .pieces
+        .pieces
+        .iter()
+        .flatten()
+        .map(|piece| piece.node)
+        .filter(|&node| {
+            line_text::text_clipped(cascade, node)
+                && line_text::paints_all_text_on_lines(document, cascade, node)
+        })
+        .collect();
+    if !clipped.is_empty() {
+        lines.text_clip_masks = lines.text_clip_masks(positioned.lines(), clipped);
+    }
     lines.paint_block_pieces(&mut groups, &blocks);
     for positioned_line in positioned.lines() {
         let paint = groups.for_line(positioned_line.index);
@@ -554,6 +579,7 @@ pub(crate) fn draw_ifc_lines(
         None,
         Affine::IDENTITY,
         None,
+        true,
     );
 }
 

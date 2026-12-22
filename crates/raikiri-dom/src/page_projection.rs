@@ -56,6 +56,7 @@ pub(crate) struct PageProjection {
     /// first read.
     letter_groups: paint_order::LetterGroupCache,
     paragraph_structure: paint_order::ParagraphStructureCache,
+    child_orders: std::cell::RefCell<paint_order::ChildOrders>,
     /// Whether any style can decorate the text of each paragraph, by root,
     /// found when first read.
     pub(crate) decorated_paragraphs: std::cell::RefCell<HashMap<usize, bool>>,
@@ -91,6 +92,7 @@ impl PageProjection {
         self.inline_boxes.clear();
         self.letter_groups.clear();
         self.paragraph_structure.clear();
+        self.child_orders = Default::default();
         self.decorated_paragraphs.get_mut().clear();
         self.later_line_membership.get_mut().clear();
         self.column_rules.clear();
@@ -485,6 +487,7 @@ impl Document {
             inline_boxes,
             letter_groups: Default::default(),
             paragraph_structure: Default::default(),
+            child_orders: Default::default(),
             decorated_paragraphs: Default::default(),
             later_line_membership: Default::default(),
             column_rules,

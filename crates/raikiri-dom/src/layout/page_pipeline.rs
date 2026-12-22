@@ -14309,8 +14309,11 @@ fn edges_beyond_broken_ancestor(
     let mut broken = false;
     let mut id = node_id;
     while let Some(parent) = document.layout_parent_of(id) {
+        // Only a box in the flow can be the last one in its parent's flow;
+        // asking the parent first would walk its children for every float.
         let ends_parent = document.nodes[id].display() == DisplayValue::TableFooterGroup
-            || last_flow_child(document, cascade, parent) == Some(id);
+            || (takes_part_in_flow(document, cascade, id)
+                && last_flow_child(document, cascade, parent) == Some(id));
         if !ends_parent {
             break;
         }
@@ -19415,6 +19418,11 @@ impl ParagraphLineFit {
         self.free_break == Some(self.lines_before_break)
     }
 
+    fn needs_block_move(&self) -> bool {
+        (self.starts_on_page || self.top_edges_end_page)
+            && (self.violates_line_constraints || self.lone_line_moves_with_edges)
+    }
+
     /// How to repair the break between the paragraph's lines on the page
     /// `current_page`. A block that can move whole moves whenever the break
     /// leaves too few orphans, as lines moved down inside it would leave
@@ -19440,9 +19448,7 @@ impl ParagraphLineFit {
         can_move_block: bool,
         can_move_lines: impl FnOnce() -> bool,
     ) -> LineBreakFix {
-        let move_block = can_move_block
-            && (self.starts_on_page || self.top_edges_end_page)
-            && (self.violates_line_constraints || self.lone_line_moves_with_edges);
+        let move_block = can_move_block && self.needs_block_move();
         let moves = if !(move_block && self.leaves_too_few_orphans())
             && self.starts_on_page
             && (self.lines_before_break < self.total_lines || self.tail_overflows)

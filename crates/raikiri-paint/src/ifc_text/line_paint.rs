@@ -53,6 +53,7 @@ fn transformed_block_piece(
         start,
         end,
         paint_shift,
+        ..
     }) = page_lines
     else {
         return Some(piece);
@@ -297,6 +298,11 @@ pub(super) struct LinePaint<'a, 'r> {
     pub(super) fixed_viewport: Option<Rect>,
     pub(super) pixel_source: Option<&'r dyn raikiri_traits::ImagePixelSource>,
     pub(super) warnings: &'r mut Vec<raikiri_traits::RenderWarning>,
+    /// The glyphs of the inline elements with `background-clip: text`, by
+    /// element and line, which cut those layers of their boxes.
+    pub(super) text_clip_masks: super::line_text::TextClipMasks,
+    /// Whether the text shadows are painted.
+    pub(super) text_shadows: bool,
 }
 
 impl<'a> LinePaint<'a, '_> {
@@ -322,6 +328,14 @@ impl<'a> LinePaint<'a, '_> {
         {
             return;
         }
+        // A line that reaches past the page's area is cut at its edge.
+        let cut = self
+            .page_lines
+            .filter(|_| self.paragraph_box.is_none())
+            .and_then(|page_lines| page_lines.line_cut(line_rect(&line, position)));
+        if let Some(cut) = cut {
+            paint.begin_line_clip(cut);
+        }
         self.paint_marker_images(paint, &line.markers, position);
         self.paint_first_line_background(paint, &line, position);
         self.paint_line_boxes(paint, line_index, position);
@@ -343,6 +357,7 @@ impl<'a> LinePaint<'a, '_> {
             );
         }
         self.paint_text(paint, line, position);
+        paint.end_line_clip();
     }
 
     /// Paint the boxes of `blocks` into `groups`.
@@ -413,6 +428,7 @@ impl<'a> LinePaint<'a, '_> {
                 self.warnings,
                 piece_transform,
                 piece_fixed_viewport(self.paragraph, cv, piece, self.fixed_viewport),
+                None,
             );
         }
     }
@@ -503,6 +519,7 @@ impl<'a> LinePaint<'a, '_> {
             self.warnings,
             self.paint_transform,
             piece_fixed_viewport(self.paragraph, cv, &piece, self.fixed_viewport),
+            None,
         );
     }
 
@@ -583,6 +600,7 @@ impl<'a> LinePaint<'a, '_> {
                 self.warnings,
                 piece_transform,
                 piece_fixed_viewport(self.paragraph, cv, piece, self.fixed_viewport),
+                self.text_clip_masks.get(piece.node, piece.line),
             );
         }
     }

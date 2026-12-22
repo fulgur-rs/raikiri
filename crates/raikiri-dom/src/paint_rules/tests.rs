@@ -11,12 +11,33 @@ fn cascaded(doc: &Document) -> CascadeResult {
 #[test]
 fn negative_levels_reject_missing_nodes_and_computed_values() {
     let mut doc = Document::new();
+    // Keep the full walk active even after truncating the last style.
+    doc.append_element(Some(doc.root_index()), "div", Some("z-index:-1"));
     let node = doc.append_element(Some(doc.root_index()), "div", Some("display:flex"));
     doc.mark_in_document_flags();
     let mut cascade = cascaded(&doc);
     assert!(NegativeLevels::new(&doc, &cascade, usize::MAX, true).is_empty());
     cascade.computed.truncate(node);
     assert!(NegativeLevels::new(&doc, &cascade, node, true).is_empty());
+}
+
+#[test]
+fn negative_levels_track_negative_items_after_style_changes() {
+    for display in ["display:flex", "display:grid"] {
+        let mut doc = Document::new();
+        let root = doc.append_element(Some(doc.root_index()), "div", Some(display));
+        let item = doc.append_element(Some(root), "div", Some("display:block;z-index:1"));
+        doc.mark_in_document_flags();
+        let mut cascade = cascaded(&doc);
+        assert!(NegativeLevels::new(&doc, &cascade, root, false).is_empty());
+        cascade.computed[item].z_index = ZIndexValue::Integer(-2);
+        let levels = NegativeLevels::new(&doc, &cascade, root, false);
+        assert!(levels.holds(root));
+        assert_eq!(
+            levels.box_key(item).map(|(owner, level, _)| (owner, level)),
+            Some((root, -2))
+        );
+    }
 }
 
 #[test]
@@ -573,6 +594,7 @@ fn generated_boxes_below_a_paragraph_hold_a_negative_stack_level() {
     let high = paragraph(&mut doc);
     doc.mark_in_document_flags();
     let cascade = cascaded(&doc);
+    assert!(NegativeLevels::new(&doc, &cascade, html, true).is_empty());
     assert!(holds_negative_stack_level(&doc, &cascade, low));
     assert!(!holds_negative_stack_level(&doc, &cascade, high));
 }

@@ -445,6 +445,7 @@ fn parent_fixture() -> ComputedValues {
             attachment: BackgroundAttachment::Fixed,
             clip: VisualBox::ContentBox,
             origin: VisualBox::ContentBox,
+            blend_mode: crate::property::MixBlendMode::Multiply,
             size: crate::resolve::ComputedBackgroundSize::Cover,
             position: crate::resolve::ComputedCssPosition {
                 horizontal: crate::resolve::ComputedCssPositionOffset::End(

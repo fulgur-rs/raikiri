@@ -16,6 +16,7 @@ use super::{
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
+use peniko::Mix;
 use raikiri_style::property::{
     BackgroundImage, BorderCollapseValue, BorderColor, BorderStyle, DisplayValue, PositionValue,
     VisualBox,
@@ -890,22 +891,28 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             TextClipMasks::Apply(_)
         ) && super::has_text_clip(cv)
         {
-            let mut runs: Vec<(TextClipPass, Option<(usize, usize)>)> = Vec::new();
-            for index in (0..layers.len()).rev() {
-                let pass = if layers[index].clip == VisualBox::Text {
-                    TextClipPass::Text
-                } else {
-                    TextClipPass::Deferred
-                };
-                match runs.last_mut() {
-                    Some((last, Some((first, _)))) if *last == pass => *first = index,
-                    _ => runs.push((pass, Some((index, index)))),
-                }
-            }
-            runs
+            super::text_clip_runs(layers)
         } else {
             vec![(TextClipPass::Unsupported, None)]
         };
+        // Painted in runs, the layers blend in one isolated group around
+        // them all (CSS Compositing and Blending 1 §3.4.3). A text-clipped
+        // run paints in a group of its own that the glyph mask cuts, so its
+        // layers blend only with the layers of the run.
+        let isolated =
+            passes.iter().any(|(_, range)| range.is_some()) && super::background_blends(layers);
+        if isolated {
+            let group = Rect::new(
+                own.x.into(),
+                own.y.into(),
+                (own.x + own.width).into(),
+                (own.y + own.background_height).into(),
+            );
+            self.scene
+                .push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &group, None, None);
+            self.warnings
+                .extend(super::text_clip_blend_warning(layers, &passes));
+        }
         for (run, &(pass, range)) in passes.iter().enumerate() {
             let env = BackgroundEnv {
                 text_clip: pass,
@@ -919,6 +926,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             } else {
                 self.paint_background_run(element, own, env, run == 0);
             }
+        }
+        if isolated {
+            self.scene.pop_layer();
         }
     }
 

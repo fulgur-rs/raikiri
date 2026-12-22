@@ -16,9 +16,12 @@ use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
-/// A bounded initial schedule for a stream that knows only its first
-/// remaining page. Longer runs still discover their actual page count.
-const INITIAL_RESUME_PAGES: usize = 32;
+// Long streams grow the input between checkpoints by an eighth of the
+// previous prefix. Allow twice that fraction in pages for uneven density
+// and pages held back at the frontier. Bound speculative geometry storage.
+fn initial_resume_pages(delivered: usize) -> usize {
+    (delivered / 4).clamp(32, 256)
+}
 
 /// The pages of a run, laid out.
 pub(super) struct LaidOut {
@@ -227,10 +230,10 @@ impl PageLayout<'_, '_> {
         let mut page_geometries = self.page_geometries(&slices);
         // The first schedule otherwise stops at the resume point. For a
         // uniform page area, supply the known steps ahead of time so a
-        // short run can settle in one pass. No extra pages are emitted.
+        // resumed run can settle in one pass. No extra pages are emitted.
         if !self.page_areas_can_differ() {
             let first = resume.first_page as usize;
-            page_geometries.resize(first + INITIAL_RESUME_PAGES, page_geometries[first]);
+            page_geometries.resize(first + initial_resume_pages(first), page_geometries[first]);
         }
         let resumed = continuation::resume_at(
             &continuation::ContinuationInputs {
@@ -332,23 +335,42 @@ impl PageLayout<'_, '_> {
                 // URLs the first pass parsed, a long `data:` image URL is not
                 // parsed again for each of them.
                 pristine.reuse_image_urls_of(&document);
-                continuation::continue_at_page_widths(
-                    &continuation::ContinuationInputs {
-                        pristine: &pristine,
-                        cascade_for_page: &cascade_for_page,
-                        page_geometries: &page_geometries_for,
-                        resolver: run.resolver,
-                        base_url: run.base_url,
-                        max_pages: run.config.limits.max_document_pages,
-                        abort_check: run.is_aborted,
-                        skipped: &[],
-                        warnings: Some(&**self.run.warnings),
-                    },
+                let inputs = continuation::ContinuationInputs {
+                    pristine: &pristine,
+                    cascade_for_page: &cascade_for_page,
+                    page_geometries: &page_geometries_for,
+                    resolver: run.resolver,
+                    base_url: run.base_url,
+                    max_pages: run.config.limits.max_document_pages,
+                    abort_check: run.is_aborted,
+                    skipped: &[],
+                    warnings: Some(&**self.run.warnings),
+                };
+                let window_cascade = |slice: &PageSlice, ids: &[usize]| {
+                    let mut local = self.first_cascade.extract(ids);
+                    let page = self.page_cascader.page(&page_query_for_slice(slice));
+                    local.replace_page(PageCascadeResult::clone(&page));
+                    local
+                };
+                continuation::compact::attempt(
+                    &inputs,
                     &document,
                     self.first_cascade,
                     &mut slices,
                     &mut page_geometries,
-                )?
+                    &window_cascade,
+                )
+                .or_else(|error| {
+                    error.recover(|| {
+                        continuation::continue_at_page_widths(
+                            &inputs,
+                            &document,
+                            self.first_cascade,
+                            &mut slices,
+                            &mut page_geometries,
+                        )
+                    })
+                })?
             }
             None => {
                 debug_assert!(

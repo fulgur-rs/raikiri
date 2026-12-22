@@ -4,6 +4,7 @@ use super::context::{BlockContext, BoxProbe};
 use super::{Metrics, child_inputs, child_style, commit, shares_context, shares_parent_context};
 use crate::layout::context::LayoutSession;
 use crate::layout::dispatch::content_limits;
+use crate::layout::ifc::prebreak;
 use crate::layout::protocol::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, Baselines, CollapsibleMarginSet,
     FloatDirection, LayoutInput, LayoutOutput, NodeId, OofCandidates, OofPosition, RunMode,
@@ -790,6 +791,9 @@ pub(super) fn layout(
     }
     let mut paragraph_cache = None;
     for (order, &child) in children.iter().enumerate() {
+        if inputs.run_mode == RunMode::PerformLayout && order % prebreak::BATCH == 1 {
+            prebreak::prepare(tree, children[order - 1], &children[order..]);
+        }
         if Some(child) == legend {
             continue;
         }

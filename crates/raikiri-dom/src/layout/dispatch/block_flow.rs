@@ -153,6 +153,9 @@ fn outer_width(
     };
     let mut inputs = child_inputs(parent_size, None, RunMode::ComputeSize);
     inputs.available_space.width = space;
+    // Only the width is read, so only the width is asked for: a child that
+    // can tell its width without laying its content out does so.
+    inputs.axis = RequestedAxis::Horizontal;
     let mut style = child_style(tree, child);
     let margins_collapse = shares_parent_context(tree, parent, child, &style);
     inputs.vertical_margins_are_collapsible = Line {
@@ -475,6 +478,22 @@ fn item_metrics(
     }
 }
 
+/// Whether `inputs` ask only for the width of the block container `node`,
+/// which follows from the widths of its content without laying it out.
+///
+/// The width of a box in a vertical writing mode is its block size, which
+/// takes its lines, and a multicol container sizes its columns from the
+/// height it lays them out in, so both are laid out for it. A box measured
+/// for its baseline needs its lines too.
+fn answers_width_alone(tree: &LayoutSession<'_>, node: NodeId, inputs: LayoutInput) -> bool {
+    let idx = usize::from(node);
+    inputs.run_mode == RunMode::ComputeSize
+        && inputs.axis == RequestedAxis::Horizontal
+        && !tree.nodes[idx].used_writing_mode.is_vertical()
+        && tree.nodes[idx].multicol.is_none()
+        && tree.context.baseline_measure_owners.last() != Some(&idx)
+}
+
 pub(crate) fn compute_block_flow(
     tree: &mut LayoutSession<'_>,
     node: NodeId,
@@ -591,6 +610,17 @@ pub(crate) fn compute_block_flow(
     } else {
         metrics
     };
+    // A probe for the width alone is answered by the width: the lines and the
+    // boxes inside are laid out only for the height, which the request does
+    // not ask for. A parent that sizes its children by their min-content and
+    // max-content widths, a grid or a flex container, asks this of every item
+    // and of the blocks inside it, and laying their content out at each of
+    // those widths made the probes cost as much as laying the items out.
+    // A shared block context would miss the floats and collapsed margins
+    // this box records in it, so only a box laid out on its own answers early.
+    if context.is_none() && answers_width_alone(tree, node, inputs) {
+        return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+    }
     let align = tree.nodes[usize::from(node)].text_group_align;
     let mut shared = context.filter(|_| shares_context(&style));
     let run = |tree: &mut LayoutSession<'_>, shared: Option<&mut BlockContext<'_>>| {

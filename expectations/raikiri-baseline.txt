@@ -257,6 +257,15 @@ css/css-backgrounds/background-clip/clip-text-composited-descendant-with-bg-colo
 css/css-backgrounds/background-clip/clip-text-constrain-geometry.html
 css/css-backgrounds/background-clip/clip-text-dynamic-2.html
 css/css-backgrounds/background-clip/clip-text-dynamic-text-change.html
+css/css-backgrounds/background-clip/clip-text-inline.html
+css/css-backgrounds/background-clip/clip-text-multiline-background-image.html
+# audit-vacuous-passes reports clip-text-multiline-linebreak VACUOUS-UNSTYLED: with the WPT
+# fonts every glyph fills its em box and line-height is 1, so the glyphs cover the inline's
+# background area and dropping background-clip still matches. It is kept as a guard: before
+# inline text clipping, the clipped layer was skipped and the test painted nothing.
+# clip-text-inline, clip-text-multiline-background-image and clip-text-scaled are KEEP.
+css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html
+css/css-backgrounds/background-clip/clip-text-scaled.html
 css/css-backgrounds/background-clip/clip-text-transform.html
 css/css-backgrounds/background-clip_padding-box.html
 css/css-backgrounds/background-color-body-propagation-001.html
@@ -406,6 +415,7 @@ css/css-backgrounds/table-cell-background-local.html
 
 # --- remaining 19 parsing categories 2026-09-14 (goal G, 79 files, 19 categories) ---
 css/compositing/parsing/background-blend-mode-invalid.html
+css/compositing/parsing/background-blend-mode-valid.html
 css/compositing/parsing/isolation-invalid.html
 css/compositing/parsing/isolation-valid.html
 css/compositing/parsing/mix-blend-mode-invalid.html
@@ -5820,3 +5830,8 @@ css/css-images/radial-gradient-line-height-relative-units-003.html
 css/css-images/radial-gradient-line-height-relative-units-004.html
 css/css-masking/mask-image/mask-image-2.html
 css/css-masking/mask-image/mask-image-4a.html
+
+# --- background-blend-mode (CSS Compositing and Blending 1 section 3.4.3, WPT pin 97ea26e2, EXACT, Linux, 2026-12-21) ---
+# Pass once each background layer blends with the layers and the color under it in an isolated group. KEEP in an audit-vacuous-passes run; background-blend-mode-plus-lighter is VACUOUS-BLANK (its boxes come from a module script) and stays out.
+css/compositing/background-blending/background-blend-mode-gradient-image.html
+css/css-backgrounds/background-clip/clip-text-blend-mode.html

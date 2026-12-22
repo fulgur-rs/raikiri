@@ -1,9 +1,8 @@
 //! Push-style layout: feed HTML or XHTML bytes as they are produced and
 //! receive the laid-out pages in order through a [`PageSink`].
 //!
-//! [`StreamingLayout`] parses each chunk as soon as it is fed. After every
-//! [`CHECKPOINT_BYTES`] of input (a growing share of the input in long
-//! streams, see [`CHECKPOINT_GROWTH_DIVISOR`]) it lays out the document
+//! [`StreamingLayout`] parses each chunk as soon as it is fed. At intervals
+//! starting at [`CHECKPOINT_BYTES`] it lays out the document
 //! parsed so far and hands the sink every page that no later input can
 //! change (see the `frontier` module for what makes a page final). The
 //! remaining pages arrive from [`StreamingLayout::finish`]. Content that
@@ -19,7 +18,6 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
-use html5ever::driver::Parser;
 use raikiri_dom::generated_content::generated_origin;
 use raikiri_style::property::{DisplayValue, PositionValue};
 use raikiri_traits::{
@@ -36,7 +34,7 @@ use super::{
 use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
-use crate::open_elements::{OpenElementLimit, html_document_parser};
+use crate::open_elements::{HtmlDocumentParser, html_document_parser};
 use crate::parse::finish_document;
 use crate::render::ResumePoint;
 use crate::sink::{collect_body_inline_stylesheet_ids, traced_handles, traced_xml_handles};
@@ -57,7 +55,7 @@ mod resume;
 #[cfg(feature = "streaming-diagnostics")]
 pub use diagnostics::StreamingDiagnostics;
 
-/// Input bytes between two layouts of the document parsed so far.
+/// Initial input bytes between layouts of the document parsed so far.
 const CHECKPOINT_BYTES: usize = 64 * 1024;
 const TABLE_WINDOW_ROWS: usize = 512;
 
@@ -406,11 +404,12 @@ pub enum StreamStatus<T> {
 /// [`PageSink`].
 ///
 /// Feed the document with [`StreamingLayout::feed`] or through
-/// [`std::io::Write`], then call [`StreamingLayout::finish`]. Every 64 KiB
-/// of input, the document parsed so far is laid out and the pages no later
-/// input can change are delivered. Past 512 KiB the interval grows to an
-/// eighth of the input, so that the total layout work stays proportional
-/// to the input, and style sheets with selectors that depend on later
+/// [`std::io::Write`], then call [`StreamingLayout::finish`]. Layout starts
+/// at intervals of 64 KiB and delivers pages no later input can change.
+/// After a successful resume delivering 8 to 12 pages per 64 KiB, the next
+/// interval grows to 128 KiB. In long streams the interval is always at
+/// least an eighth of the input last cascaded, keeping total cascade work
+/// proportional to input size. Style sheets with selectors that depend on later
 /// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
 /// usually resume after them, so the content of delivered pages takes no
 /// more layout time or layout memory; the parsed document itself is kept
@@ -485,6 +484,7 @@ pub struct StreamingLayout<'r, 'a, S> {
     /// Input bytes fed since the last checkpoint.
     unchecked_bytes: usize,
     checkpoint_bytes: usize,
+    combine_checkpoints: bool,
     /// Input bytes that have reached the parser; `input_bytes` also counts
     /// the rest of the chunk being fed.
     parsed_bytes: u64,
@@ -1035,7 +1035,7 @@ enum Failure {
 
 /// The parser a stream feeds, by document syntax.
 enum StreamInput {
-    Html(Utf8Feed<OpenElementLimit<Parser<RaikiriTreeSink>>>),
+    Html(Utf8Feed<HtmlDocumentParser>),
     Xhtml(Utf8Feed<XhtmlParser>),
 }
 
@@ -1050,8 +1050,8 @@ impl StreamInput {
     /// The sink the parser builds the document in.
     fn sink(&self) -> &RaikiriTreeSink {
         match self {
-            Self::Html(feed) => &feed.parser().parser().tokenizer.sink.sink,
-            Self::Xhtml(feed) => &feed.parser().parser().tokenizer.sink.sink,
+            Self::Html(feed) => &feed.parser().parser().parser().tokenizer.sink.sink,
+            Self::Xhtml(feed) => &feed.parser().parser().parser().tokenizer.sink.sink,
         }
     }
 
@@ -1061,17 +1061,24 @@ impl StreamInput {
         #[cfg(test)]
         self.sink().traced_handle_calls.update(|calls| calls + 1);
         match self {
-            Self::Html(feed) => traced_handles(&feed.parser().parser().tokenizer.sink),
-            Self::Xhtml(feed) => traced_xml_handles(&feed.parser().parser().tokenizer.sink),
+            Self::Html(feed) => traced_handles(&feed.parser().parser().parser().tokenizer.sink),
+            Self::Xhtml(feed) => {
+                traced_xml_handles(&feed.parser().parser().parser().tokenizer.sink)
+            }
         }
     }
 
-    /// The open-element limit and the count over it, once an HTML parse
-    /// went past it. An XHTML parse counts its depth in the sink instead.
-    fn open_element_error(&self) -> Option<(u64, u64)> {
+    /// The parser limit the parse went past, with its value and the count
+    /// over it: the HTML open-element limit or the attribute limit. An XHTML
+    /// parse counts its depth in the sink instead.
+    fn parser_limit_error(&self) -> Option<(LimitKind, u64, u64)> {
         match self {
-            Self::Html(feed) => feed.parser().limit_error(),
-            Self::Xhtml(_) => None,
+            Self::Html(feed) => feed.parser().exceeded_limit(),
+            Self::Xhtml(feed) => feed
+                .parser()
+                .parser()
+                .limit_error()
+                .map(|(limit, actual)| (LimitKind::AttributePairs, limit, actual)),
         }
     }
 
@@ -1107,9 +1114,10 @@ fn parse_limit_error(input: &StreamInput) -> Option<RenderError> {
         });
     }
     sink.open_depth_limit_error()
-        .or_else(|| input.open_element_error())
-        .map(|(limit, actual)| RenderError::LimitExceeded {
-            kind: LimitKind::DomDepth,
+        .map(|(limit, actual)| (LimitKind::DomDepth, limit, actual))
+        .or_else(|| input.parser_limit_error())
+        .map(|(kind, limit, actual)| RenderError::LimitExceeded {
+            kind,
             limit,
             actual,
         })
@@ -1120,8 +1128,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// and layout and delivers pages to `sink`.
     ///
     /// Elements nested past about 512 levels, `<template>` contents
-    /// included, stop the layout with [`LimitKind::DomDepth`], as they stop
-    /// [`crate::parse_html_with_resources`].
+    /// included, stop the layout with [`LimitKind::DomDepth`], and tags with
+    /// more than 2^30 attribute pairs with [`LimitKind::AttributePairs`], as
+    /// they stop [`crate::parse_html_with_resources`].
     pub fn new(
         resources: &'r RenderResources<'a>,
         defaults: PageDefaults,
@@ -1147,7 +1156,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// like. The input is read as [`crate::parse_xhtml`] reads it, so malformed
     /// markup is repaired and recorded as a parse warning, the DOCTYPE's
     /// internal subset is ignored, and elements nested deeper than 256 levels
-    /// stop the layout with [`LimitKind::DomDepth`]. Everything else about
+    /// stop the layout with [`LimitKind::DomDepth`], as tags with more than
+    /// 2^30 attribute pairs stop it with [`LimitKind::AttributePairs`].
+    /// Everything else about
     /// [`StreamingLayout`] holds for XHTML as it does for HTML, and the pages
     /// are those of a batch layout of the document parsed by
     /// [`crate::parse_xhtml`].
@@ -1197,6 +1208,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             input_bytes: 0,
             unchecked_bytes: 0,
             checkpoint_bytes: CHECKPOINT_BYTES,
+            combine_checkpoints: false,
             parsed_bytes: 0,
             cascaded_bytes: 0,
             no_final_pages: false,
@@ -1268,9 +1280,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// - `RenderError::Parse(ParseError::Encoding)`: the input is not UTF-8.
     /// - `RenderError::LimitExceeded { kind: LimitKind::InputBytes, .. }`:
     ///   more input than the configured input byte cap.
-    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }` or
-    ///   `{ kind: LimitKind::DomDepth, .. }`: the parse went past the DOM
-    ///   node budget or nested elements past the parser's depth limit.
+    /// - `RenderError::LimitExceeded { kind: LimitKind::DomNodes, .. }`,
+    ///   `{ kind: LimitKind::DomDepth, .. }`, or
+    ///   `{ kind: LimitKind::AttributePairs, .. }`: the parse went past the
+    ///   DOM node budget, nested elements past the parser's depth limit, or
+    ///   gave its tags more attribute pairs than the parser's limit.
     /// - The cascade and layout errors of [`layout`](super::layout) at a
     ///   checkpoint, and [`RenderError::Io`] when the sink fails.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), RenderError> {
@@ -1411,21 +1425,21 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         Ok(())
     }
 
-    /// Input bytes from one checkpoint to the next: the configured interval
-    /// until the input passes [`CHECKPOINT_GROWTH_DIVISOR`] of them, then a
-    /// fixed share of the input cascaded last (see there).
+    /// The delivery estimate can extend the interval but never shorten
+    /// the geometric growth required by [`CHECKPOINT_GROWTH_DIVISOR`].
     fn checkpoint_interval(&self) -> usize {
-        let base = self.checkpoint_bytes as u64;
-        let grown = if self.cascaded_bytes > base.saturating_mul(CHECKPOINT_GROWTH_DIVISOR) {
-            self.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR
+        let base = if self.combine_checkpoints {
+            self.checkpoint_bytes.saturating_mul(2)
         } else {
-            0
+            self.checkpoint_bytes
         };
-        usize::try_from(base.max(grown)).unwrap_or(usize::MAX)
+        let grown = self.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR;
+        base.max(usize::try_from(grown).unwrap_or(usize::MAX))
     }
 
     /// Lay out the document parsed so far and deliver its final pages.
     fn checkpoint(&mut self) -> Result<(), RenderError> {
+        self.combine_checkpoints = false;
         // A fired signal stops the stream before any more work, also when
         // this checkpoint would deliver nothing.
         if self
@@ -1481,6 +1495,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         });
         // The snapshot copies the whole document: space the next one out
         // as for a cascade.
+        let interval = self.parsed_bytes - self.cascaded_bytes;
         self.cascaded_bytes = self.parsed_bytes;
         // Layout needs a body to lay out. Until it starts, in a long head for
         // one, no page can be final.
@@ -1566,6 +1581,14 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             self.progress.delivered,
             &self.progress.page_names,
         ) {
+            // Only combine intervals after a successful resume with a fresh
+            // start. Aim for 16 to 24 pages, leaving room in even the
+            // shortest initial schedule. Sparse streams keep their delivery cadence.
+            let pages = u64::from(self.progress.delivered - from);
+            let scaled = pages * CHECKPOINT_BYTES as u64;
+            self.combine_checkpoints = self.settings.last_resumed.get()
+                && interval <= 2 * CHECKPOINT_BYTES as u64
+                && (8 * interval..=12 * interval).contains(&scaled);
             self.progress.resume = Some(point);
         }
         if self.progress.delivered > 0 && self.progress.late_nodes_from.is_none() {

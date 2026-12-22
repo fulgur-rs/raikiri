@@ -524,6 +524,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | Isolation
         | BoxDecorationBreak
         | MixBlendMode
+        | BackgroundBlendMode
         | Contain
         | ContainerType
         | WillChange
@@ -1126,6 +1127,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::Isolation(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)
+        | PropertyValue::BackgroundBlendMode(_)
         | PropertyValue::Contain(_)
         | PropertyValue::ContainerType(_)
         | PropertyValue::WillChange(_)

@@ -14,8 +14,10 @@ use crate::text::{
 use anyrender::PaintScene;
 use kurbo::Affine;
 use peniko::Fill;
+use raikiri_dom::generated_content::{computed_for_id, generated_origin};
 use raikiri_dom::{DecorationLine, PositionedLine, PositionedRun};
 use shodo::geometry::PhysicalConverter;
+use std::collections::{HashMap, HashSet};
 
 /// Where a line paints.
 struct LineFrame<'l> {
@@ -64,7 +66,9 @@ impl<'a> LinePaint<'a, '_> {
         // Different boxes keep their tree order, so a later box's shadow
         // still covers an earlier box's text.
         for segment in runs.chunk_by(|a, b| a.paint_box == b.paint_box) {
-            self.paint_shadows(paint, segment, &frame);
+            if self.text_shadows {
+                self.paint_shadows(paint, segment, &frame);
+            }
             if !self.vertical {
                 paint_decorations(paint, segment, DecorationPhase::BeforeGlyphs);
             }
@@ -72,6 +76,83 @@ impl<'a> LinePaint<'a, '_> {
             if !self.vertical {
                 paint_decorations(paint, segment, DecorationPhase::AfterGlyphs);
             }
+        }
+    }
+
+    /// The glyph masks, line by line, of the inline elements `clipped` with
+    /// `background-clip: text`: on each line, the glyphs of the runs that
+    /// the element or an inline element inside it holds, where the line
+    /// paints them. Such a layer paints with the element's box, before the
+    /// text of its line, so the masks are gathered from `lines` first.
+    pub(super) fn text_clip_masks(
+        &self,
+        lines: impl Iterator<Item = PositionedLine<'a>>,
+        clipped: HashSet<usize>,
+    ) -> TextClipMasks {
+        let Paragraph {
+            document,
+            cascade,
+            root_id,
+        } = self.paragraph;
+        let mut masks: HashMap<(usize, usize), anyrender::Scene> = HashMap::new();
+        for line in lines {
+            let (column_x, column_y) = line.offset;
+            let line_transform = Affine::translate((
+                f64::from(self.base.x + column_x),
+                f64::from(self.base.y + column_y + self.base.shift_y),
+            ));
+            for run in &line.runs {
+                let mut owners = text_clipped_ancestors(document, cascade, root_id, run.owner);
+                // A `::first-letter` run's text belongs to the DOM text
+                // node, but it paints with the letter's own box, which is
+                // not among the text's ancestors: the letter is masked for
+                // that box, and its opacity weighs the masks around it.
+                let first_letter = generated_origin(run.style_owner)
+                    .is_some_and(|(_, pseudo)| pseudo == raikiri_style::PseudoElem::FirstLetter);
+                if first_letter {
+                    let opacity = box_opacity(document, cascade, run.style_owner);
+                    for (_, alpha) in &mut owners {
+                        *alpha *= opacity;
+                    }
+                    owners.push((run.style_owner, 1.0));
+                }
+                let owners: Vec<(usize, f32)> = owners
+                    .into_iter()
+                    .filter(|(owner, _)| clipped.contains(owner))
+                    .collect();
+                let Some(font) = run.run.font_data().filter(|_| !owners.is_empty()) else {
+                    continue;
+                };
+                let font_size = run.run.font_size();
+                let coords = normalized_coords(&run.run);
+                let glyph_transform = physical_glyph_transform(
+                    &line.converter,
+                    run.glyph_transform(),
+                    run.run.skew(),
+                );
+                let transform = line_transform
+                    * Affine::translate((f64::from(run.offset.0), f64::from(run.offset.1)));
+                for (owner, alpha) in owners {
+                    masks.entry((owner, line.index)).or_default().draw_glyphs(
+                        &font,
+                        font_size,
+                        true,
+                        &coords,
+                        synthetic_embolden(run.run.embolden(), font_size),
+                        Fill::NonZero,
+                        peniko::Color::BLACK.with_alpha(alpha),
+                        1.0,
+                        transform,
+                        glyph_transform,
+                        run.glyphs.iter().map(anyrender_glyph),
+                    );
+                }
+            }
+        }
+        TextClipMasks {
+            clipped,
+            masks,
+            no_glyphs: anyrender::Scene::new(),
         }
     }
 
@@ -304,6 +385,137 @@ fn paint_decorations(
     for draw in segment {
         draw_resolved_decoration_phase(paint.target(draw.group), &draw.decorations, phase);
     }
+}
+
+/// The glyph masks of the text-clipped inline elements of a paragraph, by
+/// element and line.
+#[derive(Default)]
+pub(super) struct TextClipMasks {
+    /// The elements whose text-clipped layers are cut to their glyphs.
+    clipped: HashSet<usize>,
+    masks: HashMap<(usize, usize), anyrender::Scene>,
+    /// The mask of a line where an element has no glyphs.
+    no_glyphs: anyrender::Scene,
+}
+
+impl TextClipMasks {
+    /// The mask that cuts the text-clipped layers of the piece of `node` on
+    /// line `line`; `None` when they cannot be cut.
+    pub(super) fn get(&self, node: usize, line: usize) -> Option<&anyrender::Scene> {
+        self.clipped
+            .contains(&node)
+            .then(|| self.masks.get(&(node, line)).unwrap_or(&self.no_glyphs))
+    }
+}
+
+/// The inline elements and pseudo-elements from `node` up to the paragraph
+/// root `root_id`, the root left out, whose background layers are clipped to
+/// the text, each with the opacity its glyphs from `node` are drawn with in
+/// its mask: the product of the opacities of the boxes between `node` and
+/// it, `node` included and the clipped box left out, since its own opacity
+/// covers its background as a whole. A pseudo-element's parent is its
+/// originating element.
+fn text_clipped_ancestors(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    root_id: usize,
+    node: usize,
+) -> Vec<(usize, f32)> {
+    let mut clipped = Vec::new();
+    let mut alpha = 1.0;
+    let mut current = Some(node);
+    while let Some(id) = current.filter(|id| *id != root_id) {
+        if text_clipped(cascade, id) {
+            clipped.push((id, alpha));
+        }
+        alpha *= box_opacity(document, cascade, id);
+        current = match generated_origin(id) {
+            Some((element, _)) => Some(element),
+            None => document.parent_of(id),
+        };
+    }
+    clipped
+}
+
+/// The opacity the box of `id` composites its content with: 1 for a text
+/// node, which makes no box of its own.
+fn box_opacity(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    id: usize,
+) -> f32 {
+    let makes_box = generated_origin(id).is_some()
+        || document
+            .get_node(id)
+            .is_some_and(|node| node.kind() == raikiri_dom::NodeKind::Element);
+    computed_for_id(cascade, id)
+        .filter(|_| makes_box)
+        .and_then(raikiri_dom::paint_rules::opacity_layer)
+        .unwrap_or(1.0)
+}
+
+/// Whether the background of the box `id`, an element or a pseudo-element
+/// other than a marker, has layers clipped to the text.
+pub(super) fn text_clipped(cascade: &raikiri_style::CascadeResult, id: usize) -> bool {
+    generated_origin(id).is_none_or(|(_, pseudo)| pseudo != raikiri_style::PseudoElem::Marker)
+        && computed_for_id(cascade, id).is_some_and(crate::walk::has_text_clip)
+}
+
+/// Whether all the text of the inline element `node` paints on the lines of
+/// its paragraph, so its glyph mask can be gathered from them: none of its
+/// in-flow or floated descendants, generated `::before` and `::after` boxes
+/// included, is a box of its own (an atomic inline, a float or a block inside
+/// the inline), whose text paints apart from the lines. Out-of-flow
+/// positioned descendants are not part of the mask.
+pub(super) fn paints_all_text_on_lines(
+    document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
+    node: usize,
+) -> bool {
+    use raikiri_dom::generated_content::{generated_node_id, is_laid_out_generated_content};
+    use raikiri_style::property::{FloatValue, PositionValue};
+    use raikiri_style::{DisplayValue, PseudoElem};
+    let on_lines = |cv: &raikiri_style::ComputedValues| {
+        cv.float == FloatValue::None
+            && matches!(cv.display, DisplayValue::Inline | DisplayValue::Contents)
+    };
+    // The `::before` and `::after` of an element are laid out apart from
+    // its DOM children, so each is checked with its element.
+    // A generated box has no `::before` or `::after` of its own.
+    let generated_on_lines = |element: usize| {
+        generated_origin(element).is_some()
+            || [PseudoElem::Before, PseudoElem::After]
+                .into_iter()
+                .all(|pseudo| {
+                    !is_laid_out_generated_content(cascade, element, pseudo)
+                        || computed_for_id(cascade, generated_node_id(element, pseudo))
+                            .is_none_or(on_lines)
+                })
+    };
+    if !generated_on_lines(node) {
+        return false;
+    }
+    let mut pending: Vec<usize> = document
+        .get_node(node)
+        .map(|node| node.children.clone())
+        .unwrap_or_default();
+    while let Some(id) = pending.pop() {
+        // Hidden and out-of-flow positioned descendants are left out.
+        let in_flow = |cv: &&raikiri_style::ComputedValues| {
+            cv.display != DisplayValue::None
+                && !matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed)
+        };
+        let Some(cv) = cascade.computed.get(id).filter(in_flow) else {
+            continue;
+        };
+        if !on_lines(cv) || !generated_on_lines(id) {
+            return false;
+        }
+        if let Some(child) = document.get_node(id) {
+            pending.extend(child.children.iter().copied());
+        }
+    }
+    true
 }
 
 /// The runs of one box with their font data. Positioned lines list only the

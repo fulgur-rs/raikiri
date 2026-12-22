@@ -390,3 +390,471 @@ fn content_that_paints_away_from_its_place_keeps_the_pages_it_reaches() {
         same_pages(&format!("{ALTERNATING}{blocks}{moved}{blocks}"));
     }
 }
+
+#[test]
+fn alternating_windows_retain_bounded_source_nodes_and_link_owners() {
+    let blocks: String = (0..40)
+        .map(|i| {
+            format!(
+                "<p style='break-before:page;margin:0;line-height:20px'><a href='#target' id='p{i}'>row{i}</a></p>"
+            )
+        })
+        .collect();
+    let html = format!("{ALTERNATING}{blocks}<p id='target'>end</p>");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 40);
+    assert_eq!(layout.out.continuations.len(), 39);
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        assert!(copy.document.node_count() <= 20);
+    }
+    for i in 0..40 {
+        let page = layout.page(i).unwrap();
+        let link = page.links().next().unwrap();
+        let id = format!("p{i}");
+        assert_eq!(page.dom().attr(link.owner, "id"), Some(id.as_str()));
+        assert_eq!(layout.anchors().get(&id).unwrap().page_index, i);
+        assert!(layout.is_rendered(link.owner));
+    }
+}
+
+#[test]
+fn compact_headers_use_the_original_counter_and_heading() {
+    let chapters: String = (0..16)
+        .map(|i| format!("<h2>T{i}</h2><p>text</p>"))
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>@page {{margin-top:10px;@top-center{{content:string(title) counter(page)}}}}body{{counter-reset:ch}}h2{{margin:0;font:10px/10px serif;break-before:page;counter-increment:ch;string-set:title content(text)}} h2::before{{content:counter(ch) '. '}}h2::after{{content:'!'}}p{{margin:0}}</style>{chapters}"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .any(|copy| copy.document.is_continuation_window())
+    );
+    assert_eq!(layout.page(11).unwrap().margin_boxes()[0].content, "T1112");
+}
+
+#[test]
+fn compact_running_headers_retain_assignments_outside_the_window() {
+    let blocks: String = (0..16)
+        .map(|i| format!("<p style='margin:0;height:70px'>line{i}</p>"))
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>@page{{margin-top:10px;@top-center{{content:element(header)}}}}</style><div style='position:running(header)'>Book</div>{blocks}"
+    );
+    same_pages(&html);
+    let html = html.replace("height:70px", "height:70px;break-before:page");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    let heading = layout
+        .page(0)
+        .unwrap()
+        .running_element("header", raikiri_style::property::StringFetchMode::First)
+        .unwrap();
+    let last = layout.page(layout.page_count() - 1).unwrap();
+    assert!(last.document.is_continuation_window());
+    assert!(std::ptr::eq(
+        layout.page(0).unwrap().margin_values,
+        last.margin_values
+    ));
+    assert_eq!(
+        last.running_element("header", raikiri_style::property::StringFetchMode::First),
+        Some(heading)
+    );
+}
+
+#[test]
+fn independent_float_flex_and_grid_groups_are_extracted_whole() {
+    for (container, child) in [
+        ("flow-root", "float:left;width:30px;height:20px"),
+        ("flex", "width:30px"),
+        ("grid", "grid-column:1"),
+    ] {
+        let blocks: String = (0..24)
+            .map(|i| {
+                format!(
+                    "<section style='display:{container};height:72px;break-before:page'>\
+                     <div style='{child}'>part{i}</div><span style='display:none'>omitted</span>\
+                     <div>rest</div></section>"
+                )
+            })
+            .collect();
+        let html = format!("{ALTERNATING}{blocks}");
+        same_pages(&html);
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert!(layout.out.continuations.len() > 8);
+        for copy in &layout.out.continuations {
+            assert!(copy.document.is_continuation_window(), "{container}");
+            assert!(copy.document.node_count() < layout.out.document.node_count() / 2);
+        }
+    }
+}
+
+#[test]
+fn uncontained_floats_keep_the_full_document_path() {
+    let blocks = "<div style='height:60px'>b</div>".repeat(14);
+    let html =
+        format!("{ALTERNATING}<div style='float:left;width:20px;height:190px'>float</div>{blocks}");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(!layout.out.continuations.is_empty());
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| !copy.document.is_continuation_window())
+    );
+}
+
+#[test]
+fn compact_clips_and_images_keep_their_original_owners() {
+    struct Missing;
+    impl raikiri_traits::ImagePixelSource for Missing {
+        fn get_decoded(
+            &self,
+            _: &url::Url,
+        ) -> Option<std::sync::Arc<raikiri_traits::DecodedImage>> {
+            None
+        }
+    }
+    let blocks: String = (0..12).map(|i| format!(
+        "<section id='box{i}' style='overflow:hidden;width:60px;height:20px;break-before:page'><img width='80' height='12' src='https://example.org/{i}.png'></section>\n"
+    )).collect();
+    let html = format!("{ALTERNATING}{blocks}");
+    same_pages(&html);
+    let layout = laid_out(&html);
+    let page = layout.page(8).unwrap();
+    assert!(page.document.is_continuation_window());
+    let clip = page.overflow_clips().next().unwrap();
+    assert_eq!(page.dom().attr(clip.node, "id"), Some("box8"));
+    assert!(page.computed(clip.node).is_some());
+    let image = page
+        .fragments()
+        .find(|f| page.dom().local_name(f.node()) == Some("img"))
+        .unwrap();
+    assert_eq!(
+        page.dom().attr(image.node(), "src"),
+        Some("https://example.org/8.png")
+    );
+    assert!(page.placed_image(&image, &Missing).is_none());
+}
+
+// Disabling all omissions also disables the existing relayout after a
+// float. Compare against the production path with extraction alone off.
+fn matches_existing_continuations(html: &str) {
+    use crate::render::continuation::EXTRACT_WINDOWS;
+    EXTRACT_WINDOWS.set(false);
+    let reference = pages(html);
+    EXTRACT_WINDOWS.set(true);
+    assert_eq!(pages(html), reference);
+}
+
+#[test]
+fn compact_rejects_clipped_roots_anonymous_blocks_and_controls() {
+    let blocks = "<p style='break-before:page;margin:0'>paragraph</p>".repeat(10);
+    for (prefix, pages) in [
+        ("<body style='overflow:hidden'>", 10),
+        ("<span>inline</span>", 11),
+        ("<div><input></div>", 11),
+    ] {
+        let html = format!("{ALTERNATING}{prefix}{blocks}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), pages, "{prefix}");
+        assert!(!layout.out.continuations.is_empty(), "{prefix}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|copy| !copy.document.is_continuation_window()),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn compact_falls_back_when_a_box_continues_past_its_float() {
+    let lines = "line<br>".repeat(15);
+    let groups = format!(
+        "<section style='display:flow-root;break-before:page'>\
+         <div style='float:left;width:40px;height:30px'></div>\
+         <div style='overflow:hidden'>{lines}</div></section>"
+    )
+    .repeat(4);
+    let html = format!("{ALTERNATING}{groups}");
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .any(|copy| copy.beside_floats)
+    );
+    assert_eq!(layout.page(1).unwrap().text_runs()[0].origin.0, 0.0);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| !copy.document.is_continuation_window())
+    );
+}
+
+#[test]
+fn alternating_avoid_chains_follow_chrome_page_breaks() {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Ahem",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../raikiri-dom/tests/data/text-autospace/Ahem.ttf"
+            ))
+            .to_vec(),
+        )
+        .build()
+        .unwrap();
+    let resources = crate::RenderResources::new().fonts(fonts);
+    // Chrome 151 print output at alternating widths of 200 and 150 CSS px.
+    // Each entry gives the number of words on one page in the source stream.
+    for (n, avoided, automatic) in [
+        (10, &[53, 38, 28, 38, 53][..], &[53, 38, 53, 47, 19][..]),
+        (12, &[53, 38, 28, 38, 28, 38, 41], &[53, 38, 53, 47, 59, 14]),
+        (
+            14,
+            &[53, 38, 28, 38, 28, 38, 27, 39, 9],
+            &[53, 38, 53, 47, 59, 39, 9],
+        ),
+        (
+            20,
+            &[53, 38, 28, 38, 28, 38, 27, 39, 27, 39, 27, 39, 9],
+            &[53, 38, 53, 47, 59, 39, 53, 47, 41],
+        ),
+    ] {
+        let paragraphs: Vec<_> = (0..n)
+            .map(|i| format!("Item {i} {}", "test words ".repeat(5 + i % 3 * 5)))
+            .collect();
+        let blocks = paragraphs.join("</p><p>");
+        let words: Vec<_> = paragraphs
+            .iter()
+            .flat_map(|p| p.split_whitespace())
+            .collect();
+        for (rule, counts) in [
+            ("break-after:avoid", avoided),
+            ("break-before:avoid", avoided),
+            ("break-after:avoid-page", avoided),
+            ("break-before:avoid-page", avoided),
+            ("break-after:auto", automatic),
+        ] {
+            let html = format!(
+                "{ALTERNATING}<style>p{{margin:0;font:4px/12px Ahem;{rule}}}</style><body><p>{blocks}</p>"
+            );
+            let parsed = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+            let layout = completed(
+                layout(
+                    &parsed,
+                    PageDefaults::default(),
+                    LayoutConfig::default(),
+                    LayoutOptions::new().resources(&resources),
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                layout.page_count() as usize,
+                counts.len(),
+                "{rule} with {n} paragraphs"
+            );
+            let mut start = 0;
+            for (page, &count) in layout.pages().zip(counts) {
+                let text = page.text_runs().iter().map(|r| r.text).collect::<String>();
+                let actual: Vec<_> = text.split_whitespace().collect();
+                assert_eq!(
+                    actual,
+                    &words[start..start + count],
+                    "{rule} page {}",
+                    page.index()
+                );
+                start += count;
+            }
+            assert_eq!(start, words.len());
+        }
+    }
+}
+
+#[test]
+fn compact_alt_text_uses_the_source_even_when_an_id_is_reused() {
+    let blocks: String = (0..16)
+        .map(|i| format!("<p data-label='label{i}'><span>text</span></p>"))
+        .collect();
+    let layout = laid_out(&format!(
+        "{ALTERNATING}<style>p{{margin:0;break-before:page}}p::before{{content:'*' / attr(data-label)}}</style><body>{blocks}"
+    ));
+    let first = layout.page(0).unwrap();
+    let owner = first
+        .fragments()
+        .find(|f| first.dom().attr(f.node(), "data-label") == Some("label0"))
+        .unwrap()
+        .node();
+    let later = layout.page(10).unwrap();
+    assert!(later.document.is_continuation_window());
+    assert!(later.document.local_node_index(owner.0 as usize).is_none());
+    assert!(later.document.get_node(owner.0 as usize).is_some());
+    assert_eq!(
+        later
+            .generated_alt_text(owner, crate::GeneratedKind::Before)
+            .as_deref(),
+        Some("label0")
+    );
+}
+
+#[test]
+fn later_descendants_reaching_back_across_the_guard_match_chromium() {
+    let blocks = "<section style='break-before:page;height:60px'>normal</section>".repeat(12);
+    // One-based PDF page numbers from Chromium 152 with CSS page sizes.
+    for (parent, child, expected) in [
+        ("padding-top:1px", "margin-top:-900px", 3),
+        ("display:flex;align-items:flex-end", "height:900px", 4),
+    ] {
+        let html = format!(
+            "{ALTERNATING}<body>{blocks}<section style='height:50px;{parent}'><div style='{child}'>pulled</div></section>"
+        );
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        let painted: Vec<_> = layout
+            .pages()
+            .filter(|page| page.text_runs().iter().any(|r| r.text.contains("pulled")))
+            .map(|page| page.index() + 1)
+            .collect();
+        assert_eq!(painted, [expected], "{parent}");
+        assert_eq!(layout.page_count(), 13, "{parent}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window())
+        );
+    }
+}
+
+#[test]
+fn short_avoid_chains_match_chromium_in_compact_windows() {
+    for edge in ["before", "after"] {
+        for value in ["avoid", "avoid-page"] {
+            let rule = format!("break-{edge}:{value}");
+            let blocks: String = (0..40)
+                .map(|i| {
+                    let keep = (i + if edge == "before" { 4 } else { 0 }) % 5 < 2;
+                    let class = if keep { "keep" } else { "" };
+                    format!("<p class='{class}'>item{i}</p>")
+                })
+                .collect();
+            let html = format!(
+                "{ALTERNATING}<style>p{{height:24px;margin:0}}.keep{{{rule}}}</style><body>{blocks}"
+            );
+            let layout = laid_out(&html);
+            // Chromium 152 prints four, four, then two paragraphs per page.
+            assert_eq!(layout.page_count(), 12, "{rule}");
+            let mut first = 0;
+            for (page, count) in layout.pages().zip([4, 4, 2].into_iter().cycle()) {
+                let text: String = page.text_runs().iter().map(|run| run.text).collect();
+                let expected: String = (first..first + count).map(|i| format!("item{i}")).collect();
+                assert_eq!(text, expected, "{rule} on page {}", page.index());
+                first += count;
+            }
+            same_pages(&html);
+            assert!(
+                layout
+                    .out
+                    .continuations
+                    .iter()
+                    .all(|c| c.document.is_continuation_window()),
+                "{rule}"
+            );
+        }
+    }
+}
+
+#[test]
+fn long_and_propagated_avoid_chains_keep_the_existing_paginator() {
+    let blocks = "<section><p>text</p></section>".repeat(24);
+    for rule in [
+        "section:nth-child(-n+4){break-after:avoid}",
+        "p{break-before:avoid-page}",
+        "section::after{content:'end';break-after:avoid}",
+    ] {
+        let html = format!(
+            "{ALTERNATING}<style>section{{height:30px}}p{{margin:0}}{rule}</style><body>{blocks}"
+        );
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert!(!layout.out.continuations.is_empty());
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window()),
+            "{rule}"
+        );
+    }
+}
+
+#[test]
+fn headings_stay_with_wrapping_paragraphs_in_bounded_windows() {
+    let blocks: String = (0..20)
+        .map(|i| {
+            format!(
+                "<h2>chapter{i}</h2><p>item{i}{}</p>",
+                " test words".repeat(1 + i % 7)
+            )
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>h2,p{{margin:0;font:10px/12px serif}}h2{{break-after:avoid}}</style><body>{blocks}"
+    );
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    assert!(!layout.out.continuations.is_empty());
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        assert!(copy.document.node_count() < layout.out.document.node_count());
+    }
+}
+
+#[test]
+fn mixed_avoid_edges_ignore_hidden_siblings_at_the_window_limit() {
+    let blocks: String = (0..12)
+        .map(|i| {
+            format!(
+                "<p class='next'>A{i}</p> <div style='display:none'>hidden</div>\
+             <p>B{i}</p> <p class='prev next'>C{i}</p><p>D{i}</p>"
+            )
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;height:20px}}.next{{break-after:avoid}}\
+         .prev{{break-before:avoid-page}}</style><body>{blocks}"
+    );
+    matches_existing_continuations(&html);
+    let layout = laid_out(&html);
+    // Chromium 152 keeps each four-block run together despite room for a fifth block.
+    assert_eq!(layout.page_count(), 12);
+    assert_eq!(layout.out.continuations.len(), 11);
+    for (i, page) in layout.pages().enumerate() {
+        let text: String = page.text_runs().iter().map(|run| run.text).collect();
+        assert_eq!(text, format!("A{i}B{i}C{i}D{i}"));
+        if i > 0 {
+            assert!(page.document.is_continuation_window());
+        }
+    }
+}

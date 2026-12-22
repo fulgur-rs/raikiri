@@ -938,19 +938,24 @@ fn run_boxes_segment(
     // being laid out.
     let mut below = false;
     let mut moving_below = false;
-    // The floats met at the start of the line being laid out, one after the
-    // other. Each narrows the space of the line, and the engine keeps what it
-    // scanned of the line only for the space it scanned it in, so a line that
-    // starts with many floats would be scanned and indexed once for every one
-    // of them. Once more than `HELD_AFTER_START_FLOATS` of them have been met,
-    // the engine is asked about the space it was asked about before: the
-    // floats are met just the same, as nothing of the line comes before them.
-    // The space that decides where they go stays the real one, and the line is
-    // asked for again in the real space before it is taken.
-    let mut start_floats = 0;
-    let mut held_space: Option<LineSpace> = None;
+    // The floats met on the line being laid out, one after the other. Each
+    // float on the side the line starts from moves the offset of its start,
+    // and the engine keeps what it scanned of the line only for the offset
+    // it scanned it from, so a line with many floats would be scanned and
+    // indexed once for every one of them. Once more than `HELD_AFTER_FLOATS`
+    // of them have been met, the engine is asked about the real width of the
+    // space from the offset it was asked about before. The offset places the
+    // tab stops and moves the content, but without tabs it does not move
+    // where the line breaks, so the floats are met just the same: a float
+    // after content is taken from a held offset only then, and a float at the
+    // start of the line always, as nothing of the line comes before it. The
+    // space that decides where the floats go stays the real one, and the line
+    // is asked for again in the real space before it is taken.
+    let mut met_floats = 0;
+    let mut held_offset: Option<f32> = None;
+    let breaks_without_offset = !root.line_paragraph.text().contains('\t');
     #[cfg(test)]
-    let mut previous_start: Option<f32> = None;
+    let mut previous_offset: Option<f32> = None;
     // Top of the lowest float this paragraph has placed, from its content
     // box: a later float may not be placed above it (CSS 2.1 9.5.1 rule 5).
     let mut ceiling = f32::NEG_INFINITY;
@@ -1063,16 +1068,6 @@ fn run_boxes_segment(
             open_block.as_ref(),
             width,
         );
-        let asked = held_space.take().unwrap_or(space);
-        // The engine scans a line again when the start of the space it is
-        // asked about moves.
-        #[cfg(test)]
-        {
-            if previous_start.is_some_and(|start| start != asked.inline_start) {
-                tests::ASKED_START_CHANGES.with(|count| count.set(count.get() + 1));
-            }
-            previous_start = Some(asked.inline_start);
-        }
         // The lines of a generated block take its own alignment and indent.
         // Its content is part of the paragraph's text, so its lines keep the
         // paragraph's base direction.
@@ -1080,26 +1075,51 @@ fn run_boxes_segment(
             || (options, start.first && lines.is_empty()),
             |open| open.line_options(lines.len()),
         );
-        let mut constraint = line_constraint(root, width, asked, open_block.is_some());
+        let mut constraint = line_constraint(root, width, space, open_block.is_some());
+        let held = match held_offset.take() {
+            Some(offset) if offset != constraint.inline_start_offset => {
+                constraint.inline_start_offset = offset;
+                true
+            }
+            _ => false,
+        };
+        // The engine scans a line again when the offset it is asked about
+        // moves.
+        #[cfg(test)]
+        {
+            let offset = constraint.inline_start_offset;
+            if previous_offset.is_some_and(|previous| previous != offset) {
+                tests::ASKED_START_CHANGES.with(|count| count.set(count.get() + 1));
+            }
+            previous_offset = Some(offset);
+        }
         let line_options = with_group_align(line_options, &options);
         constraint.block_offset = line_y;
         constraint.block_start_leading = candidate_leading;
         constraint.floats_placed_through = cursor;
         // The state is taken only for the engine call: measuring a float
         // below lays out another node, which may be an ifc root itself.
-        let result = with_state(tree, |state| {
-            root.line_paragraph.next_line(
-                &mut state.layout_cx,
-                token,
-                &line_options,
-                &constraint,
-                &atomics.sizes,
-            )
-        });
+        let result = tree
+            .context
+            .prebroken
+            .remove(&token)
+            .filter(|p| p.matches(&line_options, &constraint, &atomics.sizes))
+            .map(super::prebreak::Prepared::into_result)
+            .or_else(|| {
+                with_state(tree, |state| {
+                    root.line_paragraph.next_line(
+                        &mut state.layout_cx,
+                        token,
+                        &line_options,
+                        &constraint,
+                        &atomics.sizes,
+                    )
+                })
+            });
         let Some(result) = result else { break };
-        // What the engine says about a space the floats have narrowed since
-        // holds only for a float at the start of the line.
-        if asked != space && !matches!(result, LineResult::FloatEncountered { .. }) {
+        // What the engine says from a held offset holds only for the floats
+        // it meets.
+        if held && !matches!(result, LineResult::FloatEncountered { .. }) {
             continue;
         }
         match result {
@@ -1112,7 +1132,7 @@ fn run_boxes_segment(
                 let node = node.0 as usize;
                 let indent = line_indent(&line_options, first_line, after_forced);
                 let starts_line = inline_position <= indent + 0.01;
-                if asked != space && !starts_line {
+                if held && !starts_line && !breaks_without_offset {
                     continue;
                 }
                 cursor = Some(float_cursor);
@@ -1208,14 +1228,18 @@ fn run_boxes_segment(
                     deferred.push(float);
                 } else {
                     tentative.push(float);
-                    start_floats = if starts_line { start_floats + 1 } else { 0 };
-                    if start_floats > HELD_AFTER_START_FLOATS {
-                        held_space = Some(asked);
+                    met_floats += 1;
+                    #[cfg(test)]
+                    if tests::NO_HELD_START.with(std::cell::Cell::get) {
+                        met_floats = 0;
+                    }
+                    if met_floats > HELD_AFTER_FLOATS {
+                        held_offset = Some(constraint.inline_start_offset);
                     }
                 }
             }
             LineResult::Line(line) => {
-                start_floats = 0;
+                met_floats = 0;
                 // Placing a float moved its anchor to a later line: take the
                 // last such float back and lay the line out again without it.
                 // A displaced float that already waits for the next line
@@ -2116,11 +2140,11 @@ pub(crate) fn positioned_inline_ancestor(
 /// where it is.
 const MAX_LINE_MOVES: usize = 64;
 
-/// How many floats at the start of a line are met in the space each one
-/// narrows, before the engine is asked about the same space for the floats
+/// How many floats of a line are met in the space each one narrows, before
+/// the engine is asked about the space from the same offset for the floats
 /// that follow: a few floats cost as many scans of the line, and many floats
 /// would cost a scan each.
-const HELD_AFTER_START_FLOATS: usize = 4;
+const HELD_AFTER_FLOATS: usize = 4;
 
 /// Whether a float with `clear` is moved below a float on the `side`.
 fn clears(clear: Clear, side: FloatDirection) -> bool {

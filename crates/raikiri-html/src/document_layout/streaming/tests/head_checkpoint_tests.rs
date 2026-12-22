@@ -316,6 +316,25 @@ fn html_nesting_past_the_open_element_limit_stops_streaming() {
 }
 
 #[test]
+fn html_tag_past_the_attribute_limit_stops_streaming() {
+    let resources = RenderResources::new();
+    let mut record = Record::default();
+    let mut stream = head_stream(false, &resources, &mut record);
+    let attributes = " a".repeat(50_000);
+    let error = stream
+        .feed(format!("<html><body><div{attributes}>").as_bytes())
+        .expect_err("attribute cap");
+    assert!(matches!(
+        error,
+        RenderError::LimitExceeded {
+            kind: LimitKind::AttributePairs,
+            limit: 1_073_741_824,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_detached_candidate_keeps_the_reachable_body_guard() {
     let resources = RenderResources::new();
     let mut record = Record::default();

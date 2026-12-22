@@ -511,6 +511,10 @@ pub struct ComputedBackgroundLayer {
     pub origin: VisualBox,
     /// `background-clip` (§2.7), initial `border-box`.
     pub clip: VisualBox,
+    /// `background-blend-mode` (CSS Compositing and Blending 1 §3.4.3),
+    /// initial `normal`: how the layer blends with the layers and the color
+    /// under it.
+    pub blend_mode: MixBlendMode,
 }
 
 impl ComputedBackgroundLayer {
@@ -535,6 +539,7 @@ impl ComputedBackgroundLayer {
             attachment: BackgroundAttachment::Scroll,
             origin: VisualBox::PaddingBox,
             clip: VisualBox::BorderBox,
+            blend_mode: MixBlendMode::Normal,
         }
     }
 }
@@ -568,6 +573,8 @@ pub(crate) struct ComputedBackgroundLists {
     pub(crate) origin: Option<Arc<[VisualBox]>>,
     /// `background-clip`.
     pub(crate) clip: Option<Arc<[VisualBox]>>,
+    /// `background-blend-mode`.
+    pub(crate) blend_mode: Option<Arc<[MixBlendMode]>>,
 }
 
 /// Computed `border-image-*` longhands (CSS Backgrounds 3 §6

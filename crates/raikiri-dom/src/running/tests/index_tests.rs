@@ -375,3 +375,47 @@ fn string_neighbor_work_is_counted_and_diagnostics_can_be_reset() {
         Default::default()
     );
 }
+
+#[test]
+fn window_placements_use_source_ids_and_the_original_assignments() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    doc.append_element(Some(body), "div", Some("display:none"));
+    let running = doc.append_element(Some(body), "div", Some("position:running(header)"));
+    let a = doc.append_element(
+        Some(body),
+        "h2",
+        Some("display:block;height:20px;string-set:t 'A'"),
+    );
+    let b = doc.append_element(
+        Some(body),
+        "h2",
+        Some("display:block;height:20px;break-before:page;string-set:t 'B'"),
+    );
+    doc.mark_in_document_flags();
+    let cascade = raikiri_style::cascade(&doc, &raikiri_style::build_rule_tree(&doc)).unwrap();
+    let ids = vec![0, html, body, a, b];
+    let local = cascade.extract(&ids);
+    let mut copy = doc.extract_continuation(ids).unwrap();
+    let page = PageBox::A4;
+    let slices = crate::layout_pages(&mut copy, &local, page).unwrap();
+    assert_eq!(slices.len(), 2);
+    let geometries = vec![(page, PageMargins::default(), PageContentInsets::default()); 2];
+    copy.project_pages(&local, page, &slices, &geometries)
+        .unwrap();
+    let index =
+        RunningIndex::build_with_layouts(&doc, &cascade, [(&copy, &local, 0), (&copy, &local, 1)]);
+    assert_eq!(
+        index.strings["t"]
+            .placements
+            .iter()
+            .map(|p| (p.node.0 as usize, p.page))
+            .collect::<Vec<_>>(),
+        vec![(a, 0), (b, 1)]
+    );
+    assert_eq!(
+        index.pools["header"].placements[0].node,
+        NodeId(running as u64)
+    );
+}

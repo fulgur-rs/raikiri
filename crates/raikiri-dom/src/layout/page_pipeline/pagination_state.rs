@@ -5547,10 +5547,15 @@ impl PaginationState {
                 // before it, unless those edges cross the page end
                 // themselves: the page breaks between the edges and the line
                 // instead (see `follows_box_on_page`).
-                let can_move_block = !(moved_whole
-                    || leading_page_lines
-                    || keep_first_fragment
-                    || breaks_after_block)
+                // Only a break before the first line or a possible whole-block
+                // move needs the preceding content walk. Doing it for every
+                // fitting cell revisits all earlier rows for each new row.
+                let can_move_block = (line_fit.lines_before_break == 0
+                    || line_fit.needs_block_move())
+                    && !(moved_whole
+                        || leading_page_lines
+                        || keep_first_fragment
+                        || breaks_after_block)
                     && (blocks.block.is_some() || cell_paragraph && lines_can_move)
                     && (block_fits_page_step(block_height, page_step)
                         || line_fit.top_edges_end_page

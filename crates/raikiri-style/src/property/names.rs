@@ -21,6 +21,7 @@ pub fn supported_property_names() -> &'static [&'static str] {
         "aspect-ratio",
         "background",
         "background-attachment",
+        "background-blend-mode",
         "background-clip",
         "background-color",
         "background-image",

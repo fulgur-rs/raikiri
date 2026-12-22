@@ -246,6 +246,30 @@ fn xhtml_linked_style_sheet_gives_the_batch_pages_when_streamed() {
 }
 
 #[test]
+fn xhtml_tag_over_the_attribute_limit_stops_streaming() {
+    let resources = RenderResources::new();
+    let mut record = Record::default();
+    let mut stream = StreamingLayout::new_xhtml(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    );
+    let attributes = " a=\"\"".repeat(50_000);
+    let error = stream
+        .feed(format!("<html xmlns=\"{NAMESPACE}\"><body{attributes}/>").as_bytes())
+        .expect_err("attribute cap");
+    assert!(matches!(
+        error,
+        RenderError::LimitExceeded {
+            kind: LimitKind::AttributePairs,
+            limit: 1_073_741_824,
+            actual: 1_073_767_311,
+        }
+    ));
+}
+
+#[test]
 fn xhtml_nesting_over_the_depth_limit_stops_streaming() {
     let resources = RenderResources::new();
     let mut record = Record::default();

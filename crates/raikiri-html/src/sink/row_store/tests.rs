@@ -200,6 +200,23 @@ fn probe_stops_at_the_open_element_limit() {
 }
 
 #[test]
+fn probe_stops_at_the_attribute_limit() {
+    use raikiri_traits::{LimitKind, ParseError};
+    let mut probe = TableInput::new(&Default::default()).unwrap();
+    // Duplicates are cheap to parse but count, as the scan cannot tell them.
+    let attributes = " a".repeat(50_000);
+    let html = format!("<table><tr><td{attributes}>");
+    assert!(matches!(
+        probe.feed(html.as_bytes()),
+        Err(ParseError::LimitExceeded {
+            kind: LimitKind::AttributePairs,
+            limit: 1_073_741_824,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
     for total in [4_000, 40_000] {
         let mut probe = TableInput::new(&Default::default()).unwrap();
@@ -213,6 +230,7 @@ fn closed_rows_leave_the_parser_arena_while_the_next_row_is_open() {
             );
             let arena = probe
                 .parser
+                .parser()
                 .parser()
                 .parser()
                 .tokenizer
@@ -259,6 +277,7 @@ fn comments_kept_beside_rows_do_not_make_every_chunk_recopy_them() {
     assert!((1..=8).contains(&passes), "{passes} compactions");
     let arena = probe
         .parser
+        .parser()
         .parser()
         .parser()
         .tokenizer
@@ -1307,6 +1326,42 @@ fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_column
         ),
         (
             "table{width:100%;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            true,
+        ),
+        (
+            "table{width:100%;table-layout:fixed}@page :left{margin-left:20px}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:100%;table-layout:fixed}body{width:240px}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:100%;table-layout:fixed}@media print{table{width:100%}}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:80%;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            true,
+        ),
+        (
+            "table{width:0%;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:calc(100% - 20px);table-layout:fixed}",
             "<thead><tr><th>x</thead>",
             "<tr><td>1",
             false,

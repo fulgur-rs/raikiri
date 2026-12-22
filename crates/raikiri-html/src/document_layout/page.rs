@@ -242,18 +242,34 @@ impl Placement {
 impl<'a> Page<'a> {
     fn source_id(&self, node: NodeId) -> NodeId {
         self.document
-            .source_node_index(node.0 as usize)
+            .source_layout_index(node.0 as usize)
             .map_or(node, |id| NodeId(id as u64))
     }
 
-    fn local_id(&self, node: NodeId) -> NodeId {
+    fn local_id(&self, node: NodeId) -> Option<NodeId> {
+        if !self.window_node_ids {
+            return Some(node);
+        }
+        let index = usize::try_from(node.0).ok()?;
         self.document
-            .local_node_index(node.0 as usize)
-            .map_or(node, |id| NodeId(id as u64))
+            .local_layout_index(index)
+            .map(|id| NodeId(id as u64))
+    }
+
+    fn source_context(&self) -> (&'a raikiri_dom::Document, &'a raikiri_style::CascadeResult) {
+        match &self.running {
+            Some(source) if self.document.is_continuation_window() => {
+                (source.document, source.cascade)
+            }
+            _ => (self.document, self.cascade),
+        }
     }
 
     fn map_run_ids(run: &mut PositionedGlyphRun<'_>, map: impl Fn(NodeId) -> NodeId) {
         run.line.root = map(run.line.root);
+        for decoration in &mut run.decorations {
+            decoration.origin = map(decoration.origin);
+        }
         match &mut run.source {
             crate::RunSource::Text(node)
             | crate::RunSource::Generated(node, _)
@@ -342,7 +358,7 @@ impl<'a> Page<'a> {
             .page_fragments(self.slice.page_index)
             .map(move |fragment| {
                 if translate
-                    && let Some(source) = document.source_node_index(fragment.node().0 as usize)
+                    && let Some(source) = document.source_layout_index(fragment.node().0 as usize)
                 {
                     fragment.with_source_node(NodeId(source as u64))
                 } else {
@@ -390,7 +406,12 @@ impl<'a> Page<'a> {
         source: &dyn raikiri_traits::ImagePixelSource,
     ) -> Option<Placement> {
         let node = usize::try_from(fragment.node().0).ok()?;
-        let url = self.document.resolved_image_url(node)?;
+        let local = if self.window_node_ids {
+            self.document.local_node_index(node)?
+        } else {
+            node
+        };
+        let url = self.document.resolved_image_url(local)?;
         let computed = self.computed(fragment.node())?;
         if computed.visibility != raikiri_style::property::Visibility::Visible {
             return None;
@@ -524,11 +545,7 @@ impl<'a> Page<'a> {
     }
 
     fn marker_placement(&self, owner: NodeId) -> Option<Placement> {
-        let local = if self.window_node_ids {
-            self.local_id(owner)
-        } else {
-            owner
-        };
+        let local = self.local_id(owner)?;
         let (url, rect) = self
             .document
             .page_marker_image(self.slice.page_index, local)?;
@@ -574,7 +591,7 @@ impl<'a> Page<'a> {
     ) -> Option<(TextLineId, Option<usize>)> {
         let (mut line, offset) = self.document.page_generated_image_text_position(
             self.slice.page_index,
-            self.local_generated_image(image),
+            self.local_generated_image(image)?,
         )?;
         if self.window_node_ids {
             line.root = self.source_id(line.root);
@@ -598,22 +615,16 @@ impl<'a> Page<'a> {
             crate::GeneratedKind::Marker => raikiri_style::PseudoElem::Marker,
             _ => return None,
         };
-        let owner = if self.window_node_ids {
-            self.local_id(owner)
-        } else {
+        let (document, cascade) = self.source_context();
+        let element = if self.document.is_continuation_window() {
             owner
+        } else {
+            self.local_id(owner)?
         };
-        let element = usize::try_from(owner.0).ok()?;
-        let snapshots = self
-            .document
-            .shared_compact_counter_snapshots(self.cascade)
-            .ok()?;
+        let element = usize::try_from(element.0).ok()?;
+        let snapshots = document.shared_compact_counter_snapshots(cascade).ok()?;
         raikiri_dom::generated_content::generated_alt_text_compact(
-            self.document,
-            self.cascade,
-            element,
-            pseudo,
-            &snapshots,
+            document, cascade, element, pseudo, &snapshots,
         )
     }
 
@@ -643,15 +654,13 @@ impl<'a> Page<'a> {
         self.place(placement, source)
     }
 
-    fn local_generated_image(&self, mut image: GeneratedImageId) -> GeneratedImageId {
-        if self.window_node_ids {
-            image.owner = self.local_id(image.owner);
-        }
-        image
+    fn local_generated_image(&self, mut image: GeneratedImageId) -> Option<GeneratedImageId> {
+        image.owner = self.local_id(image.owner)?;
+        Some(image)
     }
 
     fn generated_image_placement(&self, image: GeneratedImageId) -> Option<Placement> {
-        let local = self.local_generated_image(image);
+        let local = self.local_generated_image(image)?;
         let (url, content) = self
             .document
             .page_generated_image(self.slice.page_index, local)?;
@@ -936,7 +945,16 @@ impl<'a> Page<'a> {
     /// Apply the clipping ancestors of each painted item in DOM order, or use
     /// the nested clip events in [`Self::paint_order`].
     pub fn overflow_clips(&self) -> impl Iterator<Item = OverflowClip> + 'a + use<'a> {
-        self.document.page_overflow_clips(self.slice.page_index)
+        let doc = self.document;
+        doc.page_overflow_clips(self.slice.page_index)
+            .map(move |mut clip| {
+                if doc.is_continuation_window()
+                    && let Some(id) = doc.source_node_index(clip.node.0 as usize)
+                {
+                    clip.node = NodeId(id as u64);
+                }
+                clip
+            })
     }
 
     /// Positioned glyph runs of the body text on this page, in document
@@ -1158,9 +1176,10 @@ impl<'a> Page<'a> {
         if self.page_count_deferred {
             context = context.with_deferred_page_count();
         }
+        let (document, cascade) = self.source_context();
         raikiri_dom::page_margin_boxes_with_values(
-            self.document,
-            self.cascade,
+            document,
+            cascade,
             self.style,
             self.geometry.page_box,
             context,
@@ -1323,6 +1342,11 @@ impl<'a> Page<'a> {
 
     /// Structure and attributes of the document.
     pub fn dom(&self) -> DomView<'a> {
+        if self.document.is_continuation_window()
+            && let Some(source) = &self.running
+        {
+            return DomView::for_page(source.document, false);
+        }
         DomView::for_page(self.document, self.window_node_ids)
     }
 
@@ -1330,8 +1354,13 @@ impl<'a> Page<'a> {
     /// out-of-range node.
     pub fn computed(&self, node: NodeId) -> Option<&'a ComputedValues> {
         let index = usize::try_from(node.0).ok()?;
+        if self.document.is_continuation_window()
+            && let Some(source) = &self.running
+        {
+            return source.cascade.computed.get(index);
+        }
         let local = if self.window_node_ids {
-            self.document.local_node_index(index)?
+            self.document.local_layout_index(index)?
         } else {
             index
         };
@@ -1351,11 +1380,20 @@ impl<'a> Page<'a> {
         self.document
             .page_links(self.slice.page_index)
             .zip(paint_quads)
-            .map(|((owner, target, quads), paint_quads)| super::Link {
-                owner,
-                target,
-                quads,
-                paint_quads,
+            .map({
+                let document = self.document;
+                move |((owner, target, quads), paint_quads)| super::Link {
+                    owner: if document.is_continuation_window() {
+                        document
+                            .source_node_index(owner.0 as usize)
+                            .map_or(owner, |id| NodeId(id as u64))
+                    } else {
+                        owner
+                    },
+                    target,
+                    quads,
+                    paint_quads,
+                }
             })
     }
 
@@ -1377,7 +1415,7 @@ impl<'a> Page<'a> {
         let node = if self.window_node_ids {
             NodeId(
                 self.document
-                    .local_node_index(usize::try_from(node.0).ok()?)? as u64,
+                    .local_layout_index(usize::try_from(node.0).ok()?)? as u64,
             )
         } else {
             node

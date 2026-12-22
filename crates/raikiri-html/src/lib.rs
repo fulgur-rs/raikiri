@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+mod attribute_limit;
 mod cascade;
 mod css_urls;
 mod document;

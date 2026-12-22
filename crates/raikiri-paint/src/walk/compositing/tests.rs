@@ -499,14 +499,77 @@ fn only_the_text_clipped_layers_wait_for_the_glyphs() {
             if fill.brush == anyrender::Paint::Solid(peniko::Color::from_rgba8(255, 255, 0, 255)))
     });
     assert_eq!(yellow, Some(1), "{shape}");
-    // An inline box paints its text with the lines of its paragraph, apart
-    // from its background, so its text-clipped layers are skipped with a
-    // warning.
-    let (scene, warnings) =
-        painted("<p><span style=\"background:red;background-clip:text\">a</span></p>");
+}
+
+#[test]
+fn an_inline_text_clipped_background_is_cut_to_the_glyphs_of_its_lines() {
+    // The inline box paints its background before the text of its line,
+    // cut to the glyphs of its own text and of the inline elements in it,
+    // gathered from the paragraph's lines first.
+    let (scene, warnings) = painted(
+        "<p>x<span style=\"background:red;background-clip:text;color:transparent\">a\
+         <b>b</b></span>y</p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 7], "[FDGG]]", "{shape}");
+    let RenderCommand::GlyphRun(glyphs) = &scene.commands[masked + 3] else {
+        unreachable!()
+    };
+    assert_eq!(glyphs.brush, anyrender::Paint::Solid(peniko::Color::BLACK));
+    // Text outside the element is not in its mask: the four runs of the
+    // line paint after the background, and only two are in the mask.
+    assert!(shape.ends_with("[FDGG]]GGGG"), "{shape}");
+}
+
+#[test]
+fn a_translucent_element_inside_an_inline_text_clip_keeps_its_opacity_in_the_mask() {
+    // The glyphs of a translucent element inside the clipped one cut the
+    // background as they show: an invisible element leaves no hole, and a
+    // half-transparent one lets half of the background through. The clipped
+    // element's own opacity covers its background as a whole instead.
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text;color:transparent;opacity:0.5\">a\
+         <b style=\"opacity:0\">b</b><i style=\"opacity:0.5\"><u style=\"opacity:0.5\">c</u></i></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 8], "[FDGGG]]", "{shape}");
+    let brushes: Vec<_> = scene.commands[masked + 3..masked + 6]
+        .iter()
+        .map(|command| {
+            let RenderCommand::GlyphRun(glyphs) = command else {
+                unreachable!()
+            };
+            glyphs.brush.clone()
+        })
+        .collect();
+    assert_eq!(
+        brushes,
+        [1.0, 0.0, 0.25]
+            .map(|alpha| anyrender::Paint::Solid(peniko::Color::BLACK.with_alpha(alpha))),
+        "{shape}"
+    );
+}
+
+#[test]
+fn an_inline_box_paints_its_other_layers_apart_from_the_text_clipped_ones() {
+    let (scene, warnings) = painted(
+        "<p><span style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue),none;\
+         background-color:yellow;background-clip:text,border-area text,padding-box\">a</span></p>",
+    );
+    // The `border-area text` layer is not painted, and warned about once.
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let inline = self::shape(&scene);
-    assert!(!inline.contains('D'), "{inline}");
+    let shape = shape(&scene);
+    let yellow = scene.commands.iter().position(|command| {
+        matches!(command, RenderCommand::Fill(fill)
+            if fill.brush == anyrender::Paint::Solid(peniko::Color::from_rgba8(255, 255, 0, 255)))
+    });
+    let masked = shape.find('D').expect(&shape);
+    assert!(yellow.is_some_and(|at| at < masked), "{shape}");
+    assert!(shape.ends_with("DG]]G"), "{shape}");
 }
 
 #[test]
@@ -680,6 +743,26 @@ fn a_blurred_text_shadow_is_not_part_of_the_mask() {
 }
 
 #[test]
+fn an_unblurred_text_shadow_is_not_part_of_the_mask() {
+    let (scene, _) = painted(
+        "<div style=\"background:green;background-clip:text;color:transparent;\
+         text-shadow:2px 2px black, 0 0 red\"><span style=\"text-shadow:3px 0 blue\">a</span>b</div>",
+    );
+    let shape = shape(&scene);
+    // The mask holds the glyphs of the two runs only; the content then
+    // paints each run's shadows, drawn as glyphs of their own, and its text.
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..], "[FDGG]]GGGGG", "{shape}");
+    let RenderCommand::GlyphRun(first_shadow) = &scene.commands[masked + 7] else {
+        unreachable!()
+    };
+    assert_eq!(
+        first_shadow.brush,
+        anyrender::Paint::Solid(peniko::Color::from_rgba8(0, 0, 255, 255))
+    );
+}
+
+#[test]
 fn a_text_clipped_block_still_defers_its_text() {
     // The text of a plain block paints after the backgrounds of the blocks
     // that follow it, as without the text clip.
@@ -775,6 +858,21 @@ fn the_filter_functions_become_the_effects_of_the_group() {
             FilterEffect::sepia(1.0),
             FilterEffect::drop_shadow(1.0, 2.0, 3.0, peniko::Color::from_rgba8(0, 0, 255, 255)),
             FilterEffect::drop_shadow(1.0, 1.0, 0.0, red),
+        ]]
+    );
+}
+
+#[test]
+fn blurs_one_after_the_other_are_one_blur() {
+    use anyrender::filters::FilterEffect;
+    let effects =
+        filters("<div style=\"filter:blur(3px) blur(4px) invert(1) blur(2px) blur(0px)\">a</div>");
+    assert_eq!(
+        effects,
+        vec![vec![
+            FilterEffect::blur(5.0),
+            FilterEffect::invert(1.0),
+            FilterEffect::blur(2.0),
         ]]
     );
 }
@@ -953,4 +1051,174 @@ fn a_masked_element_is_filtered_before_its_mask() {
         })
         .collect();
     assert!(filters.ends_with(&[false, true, false]), "{filters:?}");
+}
+
+#[test]
+fn each_piece_of_an_inline_text_clipped_background_is_cut_to_its_own_line() {
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text;color:transparent\">a<br>b</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    // One masked background per line, each cut to the glyphs of its line.
+    assert_eq!(shape.matches("[FDG]]").count(), 2, "{shape}");
+}
+
+#[test]
+fn generated_text_is_in_the_mask_of_its_text_clipped_element() {
+    let (scene, warnings) = painted(
+        "<style>span::before{content:'x'}</style>\
+         <p><span style=\"background:red;background-clip:text;color:transparent\">a</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    assert!(shape.contains("[FDGG]]"), "{shape}");
+}
+
+#[test]
+fn an_inline_text_clipped_background_without_glyphs_paints_nothing_without_warning() {
+    let (scene, warnings) = painted(
+        "<p>a<span style=\"background:red;background-clip:text;padding:0 4px\"></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    assert!(shape.contains("[FD]]"), "{shape}");
+}
+
+#[test]
+fn an_inline_box_with_text_painted_apart_from_its_lines_keeps_skipping_text_clip() {
+    // The text of an inline-block inside it paints apart from the lines, so
+    // its mask cannot be gathered from them: the layer is skipped and
+    // warned about, as before.
+    for inner in [
+        "<span style=\"display:inline-block\">b</span>",
+        "<span style=\"float:left\">b</span>",
+    ] {
+        let (scene, warnings) = painted(&format!(
+            "<p><span style=\"background:red;background-clip:text\">a{inner}\
+             <span style=\"position:absolute\">c</span><span style=\"display:none\">d</span></span></p>"
+        ));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(!self::shape(&scene).contains('D'));
+    }
+    // So does the text of a generated inline-block or float, of the
+    // element or of an inline element inside it, which is laid out apart
+    // from the element's children.
+    for style in [
+        ".c::before{content:'b';display:inline-block}",
+        ".c b::after{content:'b';float:left}",
+    ] {
+        let (scene, warnings) = painted(&format!(
+            "<style>{style}</style><p><span class=c style=\"background:red;background-clip:text\">a<b>c</b></span></p>"
+        ));
+        assert_eq!(warnings.len(), 1, "{style}: {warnings:?}");
+        assert!(!self::shape(&scene).contains('D'), "{style}");
+    }
+    // A generated inline clipped to its own text is masked like an element.
+    let (scene, warnings) = painted(
+        "<style>.c::before{content:'b';background:red;background-clip:text}</style><p><span class=c>a</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(self::shape(&scene).contains('D'));
+    // So is a first letter, whose text belongs to the element's text node.
+    let (scene, warnings) = painted(
+        "<style>p::first-letter{background:red;background-clip:text;color:transparent}</style><p>ab</p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = self::shape(&scene);
+    assert!(shape.contains("[FDG]]"), "{shape}");
+    // Out-of-flow and hidden descendants leave the mask to the lines.
+    let (scene, warnings) = painted(
+        "<p><span style=\"background:red;background-clip:text\">a\
+         <span style=\"position:absolute\">c</span><span style=\"display:none\">d</span></span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(self::shape(&scene).contains('D'));
+}
+
+#[test]
+fn a_later_background_run_of_an_inline_box_still_warns() {
+    // The bottom layer is clipped to the text and paints first; the
+    // unsupported `border-area text` layer is in the next run.
+    let (_, warnings) = painted(
+        "<p><span style=\"background-image:linear-gradient(red,red),linear-gradient(blue,blue);\
+         background-clip:border-area text,text\">a</span></p>",
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}
+
+#[test]
+fn a_blending_text_clipped_layer_over_another_run_warns() {
+    let blend = |modes: &str| {
+        painted(&format!(
+            "<div style=\"background:linear-gradient(red,red) text,linear-gradient(yellow,yellow);\
+             background-blend-mode:{modes};color:transparent\">a</div>"
+        ))
+        .1
+        .into_iter()
+        .filter(|warning| warning.details.contains("background-blend-mode"))
+        .count()
+    };
+    assert_eq!(blend("difference, normal"), 1);
+    // The layer under the text-clipped run may blend: nothing is left out.
+    assert_eq!(blend("normal, difference"), 0);
+}
+
+#[test]
+fn a_blending_inline_text_clipped_background_is_isolated() {
+    let shape_of = |modes: &str| {
+        let (scene, warnings) = painted(&format!(
+            "<p><span style=\"background:linear-gradient(red,red),linear-gradient(blue,blue) text;\
+             background-blend-mode:{modes};color:transparent\">a</span></p>"
+        ));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        shape(&scene)
+    };
+    // The blending layer blends with the layers under it, in a group around
+    // every run of the piece, not with the page under the element.
+    let blending = shape_of("difference, normal");
+    assert!(blending.starts_with("F[[cF]DG]][cF]]]"), "{blending}");
+    let plain = shape_of("normal, normal");
+    assert!(plain.starts_with("F[cF]DG]]cF]"), "{plain}");
+}
+
+#[test]
+fn a_blending_inline_text_clipped_layer_over_another_run_warns_once() {
+    let (_, warnings) = painted(
+        "<p><span style=\"background:linear-gradient(red,red) text,linear-gradient(yellow,yellow);\
+         background-blend-mode:difference, normal;color:transparent\">a<br>b</span></p>",
+    );
+    let blending = warnings
+        .iter()
+        .filter(|warning| warning.details.contains("background-blend-mode"))
+        .count();
+    assert_eq!(blending, 1, "{warnings:?}");
+}
+
+#[test]
+fn a_translucent_first_letter_keeps_its_opacity_in_the_mask_around_it() {
+    // The first letter's box is not among the ancestors of its text, but
+    // its opacity still weighs the glyphs it shows in the enclosing mask.
+    let (scene, warnings) = painted(
+        "<style>p::first-letter{opacity:0}</style>\
+         <p><span style=\"background:red;background-clip:text;color:transparent\">ab</span></p>",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let shape = shape(&scene);
+    let masked = shape.find("[FD").expect(&shape);
+    assert_eq!(&shape[masked..masked + 7], "[FDGG]]", "{shape}");
+    let brushes: Vec<_> = scene.commands[masked + 3..masked + 5]
+        .iter()
+        .map(|command| {
+            let RenderCommand::GlyphRun(glyphs) = command else {
+                unreachable!()
+            };
+            glyphs.brush.clone()
+        })
+        .collect();
+    assert_eq!(
+        brushes,
+        [0.0, 1.0].map(|alpha| anyrender::Paint::Solid(peniko::Color::BLACK.with_alpha(alpha))),
+        "{shape}"
+    );
 }

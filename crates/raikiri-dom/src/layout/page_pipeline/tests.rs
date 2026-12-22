@@ -22384,3 +22384,102 @@ fn has_sibling_cell_needs_another_cell_in_the_row() {
         assert!(!has_sibling_cell(session, body));
     });
 }
+
+#[test]
+fn fitting_cell_lines_skip_preceding_content_walks() {
+    PRECEDING_WALKS.set(0);
+    let (_, pages) = paged_body_with_ifc(|doc, body| {
+        let table = doc.append_element(
+            Some(body),
+            "table",
+            Some("display:table;border-spacing:0;width:90px;font:10px/12px Ahem"),
+        );
+        let group = doc.append_element(Some(table), "tbody", Some("display:table-row-group"));
+        for _ in 0..48 {
+            let row = doc.append_element(
+                Some(group),
+                "tr",
+                Some("display:table-row;break-inside:avoid"),
+            );
+            for _ in 0..3 {
+                let cell =
+                    doc.append_element(Some(row), "td", Some("display:table-cell;padding:1px"));
+                doc.append_text(cell, "A");
+            }
+        }
+    });
+    assert!(pages > 1);
+    assert!(
+        PRECEDING_WALKS.get() < 48,
+        "walks: {}",
+        PRECEDING_WALKS.get()
+    );
+}
+
+#[test]
+fn prebreak_preserves_wrapping_and_pagination_at_mixed_widths() {
+    use crate::layout::ifc::prebreak::HITS;
+
+    let render = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut blocks = Vec::new();
+                let (doc, pages) = paged_body_with_ifc(|doc, body| {
+                    for i in 0..270 {
+                        let style = match i {
+                            1 => "display:block;font:10px/12px Ahem;width:30px",
+                            2 => "display:block;font:10px/12px Ahem;text-indent:20%",
+                            _ => "display:block;font:10px/12px Ahem",
+                        };
+                        let id = doc.append_element(Some(body), "p", Some(style));
+                        if i == 4 {
+                            let span = doc.append_element(Some(id), "span", None::<&str>);
+                            doc.append_text(span, "XX");
+                        } else {
+                            doc.append_text(id, "XX XX XX XX");
+                        }
+                        blocks.push(id);
+                    }
+                });
+                let geometry = blocks
+                    .into_iter()
+                    .map(|id| {
+                        let lines = doc.nodes[id].ifc.as_ref().unwrap().lines.as_ref().unwrap();
+                        (page_flow_y(&doc, id), lines.width, lines.lines.len())
+                    })
+                    .collect::<Vec<_>>();
+                (HITS.with(|hits| hits.get()), (pages, geometry))
+            })
+    };
+    let (serial, expected) = render(1);
+    let (parallel, actual) = render(2);
+    assert_eq!(serial, 0);
+    assert!(parallel > 200, "reused {parallel} lines");
+    assert!(expected.1[1].2 > expected.1[0].2);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn prebreak_skips_sparse_paragraphs() {
+    use crate::layout::ifc::prebreak::HITS;
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(|| {
+            for starts_with_text in [false, true] {
+                paged_body_with_ifc(|doc, body| {
+                    for i in 0..40 {
+                        let id = doc.append_element(Some(body), "div", Some("display:block"));
+                        if (i == 0 && starts_with_text) || i == 1 {
+                            doc.append_text(id, "XX");
+                        }
+                    }
+                });
+            }
+            assert_eq!(HITS.with(|hits| hits.get()), 0);
+        });
+}

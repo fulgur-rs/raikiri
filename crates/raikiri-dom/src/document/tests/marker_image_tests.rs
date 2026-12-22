@@ -525,6 +525,10 @@ fn extracted_documents_keep_the_content_images_of_listed_elements() {
         image,
         doc.content_image(p, before, 0).unwrap()
     ));
+    assert!(Arc::ptr_eq(
+        &doc.content_images[&p],
+        &copy.content_images[&3]
+    ));
     // The image of an element left out is not carried over.
     let without = doc.extract_nodes(&[0, html, body]);
     assert!(without.content_images.is_empty());

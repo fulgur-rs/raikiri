@@ -11,7 +11,9 @@ mod conic_budget_tests;
 mod empty_clip_tests;
 mod gradient_tests;
 mod image_sharing_tests;
+mod inline_block_page_lines_tests;
 mod marker_image_line_tests;
+mod page_area_line_cut_tests;
 mod page_named_string_tests;
 
 /// The conic gradient a computed `background-image` holds.
@@ -8167,6 +8169,7 @@ fn inline_border_image_tile_ends(
         &mut Vec::new(),
         Affine::IDENTITY,
         None,
+        None,
     );
     scene
         .commands
@@ -8917,4 +8920,82 @@ fn page_comparison_padding_resolves_against_the_area_edge() {
     assert_eq!(top, 0.0);
     assert_eq!(right, 20.0);
     assert_eq!(bottom, 0.0);
+}
+
+#[test]
+fn a_blending_margin_box_image_paints_in_an_isolated_group() {
+    let mut image =
+        margin_box_image(VisualBox::PaddingBox, VisualBox::BorderBox).expect("image layer");
+    image.blend_mode = MixBlendMode::Difference;
+    let mut margin_box = fixed_margin_box();
+    margin_box.background_layers = vec![image];
+    struct Red;
+    impl raikiri_traits::ImagePixelSource for Red {
+        fn get_decoded(
+            &self,
+            _: &url::Url,
+        ) -> Option<std::sync::Arc<raikiri_traits::DecodedImage>> {
+            Some(std::sync::Arc::new(raikiri_traits::DecodedImage::new(
+                1,
+                1,
+                vec![255, 0, 0, 255],
+            )))
+        }
+    }
+    let mut scene = Scene::new();
+    let mut warnings = Vec::new();
+    paint_margin_box(
+        &crate::walk::ImageBrushCache::default(),
+        &mut scene,
+        &margin_box,
+        &PageBox::new(),
+        Some(&Red),
+        &mut warnings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let blends: Vec<Mix> = scene
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => Some(layer.blend.mix),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blends, [Mix::Normal, Mix::Difference]);
+    // The color paints inside the isolated group, under the blended image.
+    let color = scene
+        .commands
+        .iter()
+        .position(|command| matches!(command, RenderCommand::Fill(_)))
+        .expect("the color fills");
+    let first_layer = scene
+        .commands
+        .iter()
+        .position(|command| matches!(command, RenderCommand::PushLayer(_)))
+        .unwrap();
+    assert!(first_layer < color);
+}
+
+#[test]
+fn a_blending_url_layer_keeps_the_color_inferred_from_its_file_name() {
+    let mut parsed = raikiri_html::parse(
+        "<body style='margin:0'><div style='width:10px;height:10px;\
+         background:url(https://example.test/blue.png);background-blend-mode:multiply'></div>"
+            .as_bytes(),
+        &raikiri_html::ParseOptions::new(),
+    )
+    .unwrap();
+    let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
+    raikiri_dom::layout_single_page(&mut parsed.dom, &cascade, PageBox::A4).unwrap();
+    let mut scene = Scene::new();
+    crate::paint_single_page(&mut scene, &parsed.dom, &cascade, PageBox::A4)
+        .expect("paint succeeds");
+    let blue = peniko::Color::from_rgb8(0, 0, 255);
+    assert!(
+        scene.commands.iter().any(|command| matches!(command,
+            RenderCommand::Fill(fill)
+                if matches!(fill.brush, anyrender::Paint::Solid(color) if color == blue))),
+        "{:?}",
+        scene.commands
+    );
 }

@@ -359,3 +359,38 @@ fn compact_factory_reports_budget_failure_during_final_scope_cleanup() {
     assert_eq!(error.actual, required);
     assert!(budget.estimated_bytes < required);
 }
+
+#[test]
+fn continuation_inherits_preceding_siblings_pseudo_counters_and_quotes() {
+    let mut doc = Document::new();
+    let style = doc.append_element(Some(0), "style", None::<&str>);
+    doc.append_text(
+        style,
+        "p::before {content:open-quote counter(ch);counter-increment:ch 2}",
+    );
+    let body = doc.append_element(Some(0), "body", Some("counter-reset:ch"));
+    doc.append_element(Some(body), "p", Some("counter-increment:ch"));
+    let last = doc.append_element(Some(body), "p", Some("counter-increment:ch"));
+    doc.mark_in_document_flags();
+    let original = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    let ids = vec![0, body, last];
+    let local = original.extract(&ids);
+    let mut copy = doc.extract_continuation(ids).unwrap();
+    copy.inherit_continuation_counters(&local, &doc, &original);
+    copy.mark_in_document_flags();
+    let counters = copy.shared_compact_counter_snapshots(&local).unwrap();
+    let values = |view: crate::generated_content::CounterSnapshotView<'_>| {
+        view.values_for("ch").iter().collect::<Vec<_>>()
+    };
+    assert_eq!(values(counters.get(2).unwrap()), vec![4]);
+    assert_eq!(
+        values(counters.pseudo(2, PseudoElem::Before).unwrap()),
+        vec![6]
+    );
+    assert_eq!(counters.quote_depth(2, PseudoElem::Before), 1);
+    assert!(counters.get(3).is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &counters.window.as_ref().unwrap().0,
+        &doc.shared_compact_counter_snapshots(&original).unwrap()
+    ));
+}

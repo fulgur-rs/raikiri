@@ -1299,6 +1299,33 @@ pub fn format_counter(value: i32, style: &CounterStyle, registry: &CounterStyleR
     raikiri_traits::page::format_counter_with_styles(value, style, registry)
 }
 
+// A generated ID packs its owner and a kind-specific payload. Only the
+// owner changes when extracting a subtree.
+fn map_layout_owner(id: usize, map: impl FnOnce(usize) -> Option<usize>) -> Option<usize> {
+    if let Some((owner, pseudo, index)) = generated_image_origin(id) {
+        return generated_image_node_id(map(owner)?, pseudo, index);
+    }
+    let Some((owner, pseudo)) = generated_origin(id) else {
+        return map(id);
+    };
+    let source = map(owner)?;
+    if pseudo == PseudoElem::FirstLetter && id & IMAGE_ID_BIT != 0 {
+        return first_letter_group_id(source, id & (MAX_LETTER_GROUPS - 1));
+    }
+    Some(generated_node_id(source, pseudo))
+}
+
+impl crate::Document {
+    #[doc(hidden)]
+    pub fn source_layout_index(&self, local: usize) -> Option<usize> {
+        map_layout_owner(local, |owner| self.source_node_index(owner))
+    }
+
+    #[doc(hidden)]
+    pub fn local_layout_index(&self, source: usize) -> Option<usize> {
+        map_layout_owner(source, |owner| self.local_node_index(owner))
+    }
+}
 #[cfg(test)]
 mod tests;
 

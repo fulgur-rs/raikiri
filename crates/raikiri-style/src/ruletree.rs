@@ -401,7 +401,10 @@ impl RuleTree {
     }
 
     /// Whether every applicable table has a definite fixed width across page windows.
-    /// Only unconditional type selectors may provide the fixed layout and pixel width.
+    /// Unconditional table rules may specify positive pixel or percentage widths.
+    /// The window shell places the table directly in the body. Uniform page
+    /// geometry and the absence of ancestor width overrides keep the basis
+    /// of the percentage the same for each window.
     /// Geometry that can depend on the height of the complete row group requires replay.
     pub fn permits_fixed_table_windows(&self) -> bool {
         use crate::property::{Length, LengthOrAuto, PropertyKey, PropertyValue, TableLayoutValue};
@@ -423,9 +426,9 @@ impl RuleTree {
                     return false;
                 }
                 match decl.value() {
-                    PropertyValue::Width(LengthOrAuto::Length(Length::Px(px))) if *px > 0.0 => {
-                        definite = true
-                    }
+                    PropertyValue::Width(LengthOrAuto::Length(
+                        Length::Px(value) | Length::Percent(value),
+                    )) if *value > 0.0 && value.is_finite() => definite = true,
                     PropertyValue::TableLayout(TableLayoutValue::Fixed) => fixed = true,
                     _ => return false,
                 }

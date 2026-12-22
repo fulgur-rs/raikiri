@@ -3116,6 +3116,17 @@ fn densely_wrapping_rows_and_page_limits_decline_range_staging() {
 
 #[test]
 fn fixed_table_windows_preserve_geometry_and_use_header_columns() {
+    for (width, expected) in [
+        ("220px", 220.0),
+        ("100%", 320.0),
+        ("62.5%", 200.0),
+        ("120%", 384.0),
+    ] {
+        check_fixed_table_windows(width, expected);
+    }
+}
+
+fn check_fixed_table_windows(width: &str, expected: f32) {
     let mut rows = String::new();
     for row in 0..650 {
         let text = if row == 520 {
@@ -3126,10 +3137,16 @@ fn fixed_table_windows_preserve_geometry_and_use_header_columns() {
         rows.push_str(&format!("<tr><td>{row}</td><td>{text}</td></tr>"));
     }
     let html = format!(
-        "<!doctype html><style>@page{{size:320px 420px;margin:0}}body{{margin:0}}table{{border-spacing:0;width:220px;table-layout:fixed}}td{{height:20px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID</th><th>Description</th></tr></thead><tbody>{rows}</tbody></table>",
+        "<!doctype html><style>@page{{size:320px 420px;margin:0}}body{{margin:0}}table{{border-spacing:0;width:{width};table-layout:fixed}}td{{height:20px}}tr{{break-inside:avoid}}</style><!--{}--><table><thead><tr><th>ID</th><th>Description</th></tr></thead><tbody>{rows}</tbody></table>",
         " ".repeat(55000)
     );
     let reference = batch_layout(&html);
+    let first = reference.page_at(0);
+    let table = first
+        .fragments()
+        .find(|f| first.dom().local_name(f.node()) == Some("table"))
+        .unwrap();
+    assert_eq!(table.rect().width, expected, "{width}");
     struct FixedSink<'a> {
         reference: &'a DocumentLayout,
         opt_in: bool,
@@ -3147,6 +3164,13 @@ fn fixed_table_windows_preserve_geometry_and_use_header_columns() {
                     .fragments()
                     .map(|f| (f.node(), f.rect()))
                     .eq(actual.fragments().map(|f| (f.node(), f.rect())))
+            );
+            assert!(
+                expected
+                    .text_runs()
+                    .iter()
+                    .map(|r| (r.text, r.origin))
+                    .eq(actual.text_runs().iter().map(|r| (r.text, r.origin)))
             );
             assert_eq!(painted_line_roots(expected), painted_line_roots(actual));
         }
