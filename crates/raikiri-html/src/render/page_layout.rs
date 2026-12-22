@@ -16,10 +16,12 @@ use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
-// Early checkpoints can add as many pages as the entire preceding input.
-// Bound the speculative schedule even for very long streams.
+// A similar-sized chunk can add slightly more pages than the first
+// checkpoint delivered: the header took space and trailing pages were
+// held back. Allow some headroom to avoid laying out the chunk twice.
+// The resolved steps are still checked before accepting the layout.
 fn initial_resume_pages(delivered: usize) -> usize {
-    delivered.clamp(32, 256)
+    delivered.saturating_add(delivered / 8).clamp(32, 512)
 }
 
 /// The pages of a run, laid out.

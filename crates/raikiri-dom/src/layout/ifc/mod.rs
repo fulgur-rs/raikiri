@@ -26,6 +26,12 @@ pub(crate) mod standalone;
 pub(crate) mod style;
 pub(crate) mod text_lines;
 
+// Reuse each layout context across short paragraphs. Aim for at least
+// four jobs per worker and cap the minimum so uneven work can still split.
+fn min_job_len(paragraphs: usize) -> usize {
+    (paragraphs / (rayon::current_num_threads() * 4)).clamp(1, 16)
+}
+
 #[cfg(test)]
 mod parity_tests;
 #[cfg(test)]

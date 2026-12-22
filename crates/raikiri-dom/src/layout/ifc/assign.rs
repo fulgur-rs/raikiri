@@ -868,8 +868,10 @@ fn build_all(
     state.last_build = Some(IfcBuildMode::Parallel);
     // Collected in order, so the reported error is the first in document
     // order whichever thread met it first.
+    let min_len = super::min_job_len(candidates.len());
     candidates
         .into_par_iter()
+        .with_min_len(min_len)
         .map_init(LayoutContext::new, |cx, candidate| {
             (candidate.idx, shape(candidate, cx))
         })

@@ -1031,10 +1031,10 @@ fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
     let html = format!(
         "<!doctype html><style>@page{{size:600px 800px;margin:40px}}\
          p{{margin:0;break-before:page}}</style><body>{}</body>",
-        paragraphs(200, 1)
+        paragraphs(530, 1)
     );
     let (expected, _) = batch(&html);
-    let (document, point) = resume_point_of(&html, 160);
+    let (document, point) = resume_point_of(&html, 260);
     let passes = &crate::render::continuation::SCHEDULE_PASSES;
     passes.set(0);
     let Some(LayoutStatus::Completed(layout)) =
@@ -1042,7 +1042,8 @@ fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
     else {
         panic!("expected a resumed layout");
     };
-    assert!(layout.page_count() > point.first_page + 32);
+    assert!(point.first_page >= 256);
+    assert!(layout.page_count() - point.first_page > point.first_page);
     assert_eq!(layout.page_count() as usize, expected.len());
     for page in layout.pages().skip(point.first_page as usize) {
         assert!(
