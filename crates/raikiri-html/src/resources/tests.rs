@@ -3435,3 +3435,104 @@ fn only_failures_that_repeat_are_kept_for_later_layouts() {
     ]));
     assert!(!lasting_failure(&[warning(request_limit_kind())]));
 }
+
+#[test]
+fn remaining_bytes_are_reserved_before_io_and_exhaustion_stops_new_requests() {
+    struct Probe(Mutex<Vec<Option<u64>>>);
+    impl NetworkProvider for Probe {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            self.0.lock().unwrap().push(request.max_response_bytes);
+            if request.url.path() == "/capped" {
+                return Err(NetworkError::PolicyViolation(Box::new(
+                    raikiri_traits::PolicyViolation::new(
+                        request.kind,
+                        request.url,
+                        raikiri_traits::ViolationType::FetchTooLarge {
+                            limit: 2,
+                            actual: 2,
+                        },
+                        String::new(),
+                    ),
+                )));
+            }
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                b"abc".as_slice().into(),
+                request.url,
+            )))
+        }
+    }
+    for (total, second) in [(5, "ignored"), (5, "capped"), (6, "exact")] {
+        let probe = Probe(Mutex::new(Vec::new()));
+        let resources = RenderResources::new()
+            .network_provider(&probe)
+            .resource_limits(
+                ResourceLimits::new()
+                    .max_resource_bytes(Some(4))
+                    .max_aggregate_resource_bytes(Some(total)),
+            );
+        let network = resources.network_adapter().unwrap();
+        let fetch = |name: &str| {
+            network.fetch(Request::new(
+                Url::parse(&format!("https://example.test/{name}")).unwrap(),
+                ResourceKind::Image,
+            ))
+        };
+        fetch("first").unwrap();
+        assert_eq!(fetch(second).is_ok(), total == 6);
+        assert!(fetch("third").is_err());
+        assert_eq!(*probe.0.lock().unwrap(), [Some(4), Some(total - 3)]);
+    }
+}
+
+#[test]
+fn an_inflight_request_reserves_capacity_and_refunds_the_unused_part() {
+    struct Buffered {
+        started: std::sync::mpsc::Sender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl NetworkProvider for Buffered {
+        fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+            if request.url.path() == "/first" {
+                assert_eq!(request.max_response_bytes, Some(4));
+                self.started.send(()).unwrap();
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            } else {
+                assert_eq!(request.max_response_bytes, Some(3));
+            }
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                b"x".as_slice().into(),
+                request.url,
+            )))
+        }
+    }
+
+    let (started, receiving) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let provider = Buffered {
+        started,
+        release: Mutex::new(wait),
+    };
+    let resources = RenderResources::new()
+        .network_provider(&provider)
+        .resource_limits(ResourceLimits::new().max_aggregate_resource_bytes(Some(4)));
+    let network = resources.network_adapter().unwrap();
+    let fetch = |name: &str| {
+        network.fetch(Request::new(
+            Url::parse(&format!("https://example.test/{name}")).unwrap(),
+            ResourceKind::Image,
+        ))
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| fetch("first"));
+        receiving.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(fetch("second").is_err());
+        release.send(()).unwrap();
+        first.join().unwrap().unwrap();
+    });
+    fetch("third").unwrap();
+}

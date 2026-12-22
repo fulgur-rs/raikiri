@@ -134,7 +134,7 @@ css/css-backgrounds/box-shadow-radius-000.html | Outer shadows paint; this pair 
 css/css-backgrounds/box-shadow-radius-001-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-radius-001.html | Outer shadows paint; this pair still differs (4400 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-radius-generated-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
-css/css-backgrounds/box-shadow-radius-generated.html | Dynamic harness requires the missing JavaScript URL API (measured ERROR) (0vv.99, 2026-10-08)
+css/css-backgrounds/box-shadow-radius-generated.html | The bare id gives the harness no query parameters, so both sides draw nothing (audit-vacuous-passes: VACUOUS-BLANK); the declared variants run as ids of their own (RAIKIRI-1985, 2026-12-22)
 css/css-backgrounds/box-shadow-table-border-collapse-001.html | Outer shadows paint; this pair still differs (46880 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-table-row-display-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-table-row-display.html | Outer shadows paint; this pair still differs (497664 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)

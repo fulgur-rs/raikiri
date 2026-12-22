@@ -66,8 +66,10 @@ pub(crate) fn prepare(tree: &mut LayoutSession<'_>, previous: NodeId, children: 
         return;
     }
     // Nested blocks can replace the batch. A miss only costs a normal line break.
+    let min_len = super::min_job_len(jobs.len());
     tree.context.prebroken = jobs
         .into_par_iter()
+        .with_min_len(min_len)
         .map_init(LayoutContext::new, |cx, (paragraph, options)| {
             let token = paragraph.start_token();
             let result = paragraph.next_line(
