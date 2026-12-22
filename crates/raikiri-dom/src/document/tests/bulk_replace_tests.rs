@@ -47,3 +47,11 @@ fn only_an_element_with_valid_attribute_names_is_rebuilt() {
     assert_eq!(doc.nodes[parent].tag_name(), Some("div"));
     assert_eq!(doc.nodes[parent].children, [text]);
 }
+
+#[test]
+fn a_node_that_is_not_an_element_has_no_attributes() {
+    let mut doc = Document::new();
+    let text = doc.append_text(0, "text");
+    assert!(doc.element_attributes(text).is_empty());
+    assert!(doc.element_attributes(999).is_empty());
+}
