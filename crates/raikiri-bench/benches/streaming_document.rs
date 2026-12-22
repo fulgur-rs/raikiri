@@ -177,6 +177,31 @@ fn bench_stream(c: &mut Criterion) {
                 }
             });
         }
+        if stage == "streaming_document" {
+            for (name, side) in [
+                ("uniform", ""),
+                ("alternating", "@page :left { margin-right: 50px }"),
+            ] {
+                let slot = OnceCell::new();
+                group.throughput(Throughput::Elements(400));
+                group.bench_function(format!("paragraphs_{name}"), |b| {
+                    let html = slot.get_or_init(|| {
+                        let rows: String = (0..4_000).map(|i| format!("<p>Paragraph {i:08}</p>")).collect();
+                        let html = format!(
+                            "<!doctype html><style>@page {{ size: 250px 200px; margin: 0 }}{side}\
+                             body, p {{ margin: 0; font: 10px/20px Ahem }}</style><body><main>{rows}</main>"
+                        );
+                        let result = stream(&html, &resources, true);
+                        result.check_incremental(html.len());
+                        assert_eq!(result.pages, 400);
+                        let expected: String = (0..4_000).map(|i| format!("Paragraph{i:08}")).collect();
+                        assert_eq!(result.text, expected.as_bytes());
+                        html
+                    });
+                    b.iter(|| black_box(stream(html, &resources, false)));
+                });
+            }
+        }
         group.finish();
     }
 }

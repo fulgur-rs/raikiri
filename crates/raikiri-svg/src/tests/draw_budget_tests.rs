@@ -76,9 +76,8 @@ fn red_pixels(image: &DecodedImage) -> usize {
 
 #[test]
 fn many_fills_over_the_whole_canvas_exceed_the_work_budget() {
-    // 1,100 fills of four million pixels ask for more than 2^32 pixel
-    // operations; resvg would take minutes over them.
-    let body = "<rect width='100%' height='100%' fill='red' fill-opacity='.5'/>".repeat(1100);
+    // 34 fills of four million pixels exceed the per-picture work limit.
+    let body = "<rect width='100%' height='100%' fill='red' fill-opacity='.5'/>".repeat(34);
     let svg = document(2000, 2000, &body);
     let started = Instant::now();
     assert_eq!(exceeded(rasterize(&svg, 2000, 2000)), SvgDrawBudget::Work);
@@ -127,7 +126,7 @@ fn nested_groups(levels: usize, attributes: &str) -> String {
 fn nested_opacity_groups_exceed_the_held_bytes_budget() {
     // Each layer is clamped to five canvases a side, 25 canvases of 1,000 by
     // 1,000 pixels, and all of them along the nesting are alive at once.
-    let svg = document(1000, 1000, &nested_groups(12, "opacity='.99'"));
+    let svg = document(1000, 1000, &nested_groups(2, "opacity='.99'"));
     assert_eq!(
         exceeded(rasterize(&svg, 1000, 1000)),
         SvgDrawBudget::HeldBytes

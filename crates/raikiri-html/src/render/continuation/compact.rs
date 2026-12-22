@@ -376,11 +376,12 @@ fn require(condition: bool) -> Result<(), TrialError> {
     condition.then_some(()).ok_or(Fallback)
 }
 
-type WindowCascade<'a> = dyn Fn(&PageSlice, &[usize]) -> CascadeResult + 'a;
+pub(in crate::render) type WindowCascade<'a> = dyn Fn(&PageSlice, &[usize]) -> CascadeResult + 'a;
 
 pub(in crate::render) fn attempt(
     inputs: &ContinuationInputs<'_>,
     first: &Document,
+    first_page: usize,
     original: &CascadeResult,
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
@@ -391,7 +392,7 @@ pub(in crate::render) fn attempt(
     {
         return Err(Fallback);
     }
-    if slices.len() < 3 || !alternating(geometries) {
+    if slices.len() - first_page < 3 || !alternating(&geometries[first_page..]) {
         return Err(Fallback);
     }
     let Some(groups) = Groups::collect(inputs.pristine, original) else {
@@ -405,15 +406,15 @@ pub(in crate::render) fn attempt(
         require(!floats || doc.pages_beside_ended_floats(styles).is_empty())
     };
     check_floats(first, original)?;
-    groups.check_paint_order(first, slices)?;
+    groups.check_paint_order(first, &slices[first_page..])?;
     // A failed trial must not leave a truncated run for the full-size path.
     let mut trial = slices.clone();
     let mut sizes = geometries.clone();
     let mut copies: Vec<Continuation> = Vec::new();
-    let mut page = 1;
+    let mut page = first_page + 1;
     // Two pages and one guard group suffice for uniform paragraphs.
     // Keep separate estimates because a narrower side can wrap more lines.
-    let initial_count = (groups.units.len() * 2).div_ceil(slices.len()) + 1;
+    let initial_count = (groups.units.len() * 2).div_ceil(slices.len() - first_page) + 1;
     let mut context = shodo::LayoutContext::new();
     let mut recent = [[0; 2]; 2];
     while page < trial.len() {

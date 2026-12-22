@@ -70,14 +70,14 @@ pub(super) fn resume_point(
     // began there: its start is the one the relayout resumed at, not one it
     // can name.
     let slot = out.layout_slot_for_page(page);
-    // Compact continuations always begin a new run on each page.
-    // Never use an extracted arena as a parser checkpoint.
-    if slot > 0
-        && (out.continuations[slot - 1].first_page == page
-            || out.continuations[slot - 1]
-                .document
-                .is_continuation_window())
-    {
+    let (layout_document, layout_cascade) = out.layout_for_page(page);
+    // Crossing boxes restore their top on the y axis. In a vertical flow
+    // that offset belongs on the x axis, so keep the full projection.
+    if raikiri_dom::pages_follow_x_axis(layout_document, layout_cascade).is_some() {
+        return None;
+    }
+    let window = layout_document.is_continuation_window();
+    if slot > 0 && out.continuations[slot - 1].first_page == page && !window {
         return None;
     }
     // A run lays out a bounded number of pages again beside floats that
@@ -105,8 +105,13 @@ pub(super) fn resume_point(
     if (width(laid_out_at)? - width(page as usize)?).abs() > OFFSET_TOLERANCE {
         return None;
     }
-    let (layout_document, layout_cascade) = out.layout_for_page(page);
-    let start = layout_document.page_start(layout_cascade, page)?;
+    // The first page of an extracted window retains its original block
+    // boundary. A new search could mistake a crossing ancestor for the start.
+    let mut start = if window {
+        layout_document.window_block_start()?
+    } else {
+        layout_document.page_start(layout_cascade, page)?
+    };
     // A relayout begins its first page at the page start's offset, which
     // cannot reproduce a line straddling the page's top edge.
     let offset = layout_document.page_token_offset(page, start.token)?;
@@ -114,14 +119,30 @@ pub(super) fn resume_point(
         return None;
     }
     let dom = &document.uncascaded.dom;
+    // Crossing boxes and the start must use the same source coordinates.
+    let mut earlier_fragments = layout_document.crossing_boxes(page);
+    if window {
+        start.token = start
+            .token
+            .map_node(|id| layout_document.source_node_index(id))?;
+        let target = start.token.node();
+        if start.offset != 0.0
+            || !document.cascade.pseudo.is_empty()
+            || document.cascade.computed[target].display != DisplayValue::Block
+            || !matches!(dom.get_node(target)?.children.as_slice(), [text] if dom.get_node(*text)?.kind() == NodeKind::Text)
+        {
+            return None;
+        }
+        for item in &mut earlier_fragments {
+            item.node = crossing_owner(dom, layout_document, target, item.node)?;
+        }
+    }
     let skipped = skipped_before(dom, layout_document, &document.cascade, start.token.node())?;
     if skipped.is_empty() {
         return None;
     }
     let inside = inside_subtrees(dom, &skipped);
     let node_count = dom.node_count();
-    // The boxes crossing the page start continue their fragments.
-    let earlier_fragments = layout_document.crossing_boxes(page);
     for index in page..laid_out.page_count() {
         for fragment in laid_out.page_at(index as usize).fragments() {
             let id = fragment.node().0 as usize;
@@ -145,6 +166,21 @@ pub(super) fn resume_point(
         skipped,
         earlier_fragments,
     })
+}
+
+// A crossing sibling can still paint on the resumed page. Only ancestors
+// of the new start can safely carry their fragment counts across the cut.
+fn crossing_owner(
+    source: &raikiri_dom::Document,
+    window: &raikiri_dom::Document,
+    target: usize,
+    local: raikiri_traits::NodeId,
+) -> Option<raikiri_traits::NodeId> {
+    let owner = window.source_node_index(local.0 as usize)?;
+    if !source.is_ancestor_or_self(owner, target) {
+        return None;
+    }
+    Some(raikiri_traits::NodeId(owner as u64))
 }
 
 /// Whether a layout of `document` may resume at a point found by
