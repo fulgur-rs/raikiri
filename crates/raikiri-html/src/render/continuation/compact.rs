@@ -414,6 +414,7 @@ pub(in crate::render) fn attempt(
     // Two pages and one guard group suffice for uniform paragraphs.
     // Keep separate estimates because a narrower side can wrap more lines.
     let initial_count = (groups.units.len() * 2).div_ceil(slices.len()) + 1;
+    let mut context = shodo::LayoutContext::new();
     let mut recent = [[0; 2]; 2];
     while page < trial.len() {
         let (doc, styles) = copies
@@ -477,6 +478,7 @@ pub(in crate::render) fn attempt(
             );
             let cascade = cascade_for(&trial[page], &ids);
             let mut document = inputs.pristine.extract_continuation(ids).ok_or(Fallback)?;
+            document.swap_continuation_context(&mut context);
             document.inherit_continuation_counters(&cascade, first, original);
             start.token = token
                 .map_node(|id| document.local_node_index(id))
@@ -507,11 +509,12 @@ pub(in crate::render) fn attempt(
                 cascade,
             );
             let RelaidOut {
-                continuation: copy,
+                continuation: mut copy,
                 pages,
                 geometries: resolved,
                 ..
             } = layout.run().map_err(TrialError::Layout)?.ok_or(Fallback)?;
+            copy.document.swap_continuation_context(&mut context);
             check_floats(&copy.document, &copy.cascade)?;
             let through_second = groups.check_paint_order(&copy.document, &pages)?;
             require(alternating(&resolved))?;
@@ -558,6 +561,13 @@ pub(in crate::render) fn attempt(
         trial.extend(pages);
         sizes.truncate(page);
         sizes.extend(sizes_here);
+        // The next break has been verified. Only the previous window's
+        // first page can be published now, even if later windows retry.
+        if let Some(previous) = copies.last_mut() {
+            previous
+                .document
+                .finish_continuation_window(previous.first_page, &previous.cascade);
+        }
         copies.push(copy);
         page += 1;
     }
