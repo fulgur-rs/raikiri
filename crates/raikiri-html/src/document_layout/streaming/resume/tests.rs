@@ -1071,3 +1071,117 @@ fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
     );
     assert_streams_like_batch(&html);
 }
+
+#[test]
+fn alternating_paragraph_windows_resume_in_source_coordinates() {
+    let rows: String = (0..300)
+        .map(|i| format!("<p id=p{i}>Paragraph {i:08}</p>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 200px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{rows}</main>"
+    );
+    assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn nested_streamed_paragraphs_skip_measurement_and_repeated_scheduling() {
+    for side in ["", "@page :left{margin-right:50px}"] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px 100px;margin:0}}{side}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{}</main>",
+            "<p>Short</p>".repeat(450)
+        );
+        let (expected, _) = batch(&html);
+        let (document, point) = resume_point_of(&html, 46);
+        let measures = &crate::render::continuation::MEASURE_PASSES;
+        let passes = &crate::render::continuation::SCHEDULE_PASSES;
+        measures.set(0);
+        passes.set(0);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, LayoutConfig::default()).unwrap()
+        else {
+            panic!("expected resume")
+        };
+        assert_eq!(measures.get(), 0);
+        if side.is_empty() {
+            assert_eq!(passes.get(), 1);
+        }
+        assert_eq!(layout.page_count() as usize, expected.len());
+        for page in layout.pages().skip(point.first_page as usize) {
+            assert!(
+                same(&digest(&page), &expected[page.index() as usize]),
+                "page {}",
+                page.index()
+            );
+        }
+    }
+}
+
+#[test]
+fn alternating_windows_keep_wrapping_and_partial_paragraphs() {
+    for css in ["", "p::before{content:'prefix '}", "main{padding-top:5px}"] {
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px;margin-bottom:10px}}body,p{{margin:0;font:12px/20px serif}}{css}</style><body><main>{}</main>",
+            paragraphs(100, 10)
+        );
+        assert_streams_like_batch(&html);
+    }
+}
+
+#[test]
+fn window_resume_rejects_a_crossing_sibling_after_remapping() {
+    let mut source = raikiri_dom::Document::new();
+    let root = source.root_index();
+    source.append_element(Some(root), "header", None::<&str>);
+    let parent = source.append_element(Some(root), "main", None::<&str>);
+    let sibling = source.append_element(Some(parent), "div", None::<&str>);
+    let target = source.append_element(Some(parent), "p", None::<&str>);
+    let window = source
+        .extract_continuation(vec![root, parent, sibling, target])
+        .unwrap();
+    let owner = |node| {
+        super::crossing_owner(
+            &source,
+            &window,
+            target,
+            raikiri_traits::NodeId(window.local_node_index(node).unwrap() as u64),
+        )
+    };
+    assert_eq!(owner(parent), Some(raikiri_traits::NodeId(parent as u64)));
+    assert_eq!(owner(sibling), None);
+}
+
+#[test]
+fn vertical_streams_keep_the_full_projection_of_crossing_boxes() {
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 400px;margin:20px}} :root{{writing-mode:vertical-rl}} body,p{{margin:0}} p{{break-before:page}}</style><body>{}</body>",
+        paragraphs(120, 2)
+    );
+    let (expected, _) = batch(&html);
+    let resources = RenderResources::new();
+    let pages = Digests::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        pages.clone(),
+    )
+    .checkpoint_bytes(2048);
+    stream.feed(&html.as_bytes()[..2048]).unwrap();
+    let first = pages.0.borrow().len();
+    assert!(first > 0 && first < expected.len());
+    assert!(stream.progress.resume.is_none());
+    // The width of a vertical root grows while the parser is still feeding
+    // it. Compare the complete boxes on pages emitted after the last feed.
+    stream.feed(&html.as_bytes()[2048..]).unwrap();
+    let delivered = pages.0.borrow().len();
+    assert!(delivered < expected.len());
+    assert!(matches!(
+        stream.finish().unwrap(),
+        StreamStatus::Completed(_)
+    ));
+    let actual = pages.0.borrow();
+    assert_eq!(actual.len(), expected.len());
+    for index in delivered..expected.len() {
+        assert!(same(&actual[index], &expected[index]), "page {index}");
+    }
+}

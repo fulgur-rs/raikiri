@@ -73,7 +73,7 @@ pub(crate) fn skipped_before(
     let mut child = target;
     for parent in dom.ancestors(target) {
         let inline_content = layout
-            .get_node(child)
+            .get_node(layout.local_node_index(child)?)
             .is_some_and(|node| node.in_ifc_subtree());
         if !inline_content {
             if dom.get_node(parent)?.kind() == NodeKind::Element
