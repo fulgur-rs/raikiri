@@ -245,11 +245,14 @@ impl Groups {
             if ordinal - head >= MIN_WINDOW {
                 return None;
             }
-            // Only a preceding sibling inside an offset ancestor
-            // can prevent the resumed child from becoming its first.
+            // A child promoted to first can collapse its own top margin
+            // through the parent or inherit an ancestor's top inset.
+            // Keep its predecessor only within the affected branch.
             let keep_previous = offsets
                 .first()
-                .is_some_and(|&id| groups.spans[id].start < ordinal);
+                .is_some_and(|&id| groups.spans[id].start < ordinal)
+                || (style.margin.top != initial.margin.top
+                    && groups.spans[dom.parent_of(child)?].start < ordinal);
             keep_next = avoids_page(style.break_after);
             let start = groups.nodes.len();
             stack.push(child);

@@ -1248,10 +1248,10 @@ impl<'a> Relayout<'a> {
             .all(|v| matches!(v, PageValue::Auto))
     }
 
-    // After skipping earlier blocks, a plain text block directly in the
-    // body starts at its collapsed top margin. Restrict this shortcut to
-    // cases where that margin dominates the body's and no intervening box
-    // can change it. The scheduled layout still verifies the page start.
+    // A first text block can start at a known top margin. Streaming
+    // keeps earlier siblings hidden. Compact windows remove them and
+    // may also restore a chain of ancestors. In either case the scheduled
+    // layout still verifies the token and its offset.
     fn plain_block_y(&self) -> Option<f32> {
         use raikiri_style::property::{
             Contain, DisplayValue, OverflowValue, PositionValue, WhiteSpaceCollapse, WritingMode,
@@ -1263,7 +1263,8 @@ impl<'a> Relayout<'a> {
         let PageStartToken::Node(id) = self.resume.start.token else {
             return None;
         };
-        if self.inputs.skipped.is_empty()
+        let compact = self.document.is_continuation_window();
+        if (!compact && self.inputs.skipped.is_empty())
             || self.resume.earlier.is_none()
             || self.resume.start.offset != 0.0
             || !self.cascade.pseudo.is_empty()
@@ -1272,10 +1273,53 @@ impl<'a> Relayout<'a> {
             return None;
         }
         let dom = &self.document;
-        let body = dom.parent_of(id)?;
         let root = dom.document_element_index()?;
         let styles = &self.cascade.computed;
+        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
+            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
+        {
+            return None;
+        }
+        let needs_measurement = |node: usize| {
+            let style = &styles[node];
+            style.display != DisplayValue::Block
+                || style.position != PositionValue::Static
+                || style.float != FloatValue::None
+                || style.writing_mode != WritingMode::HorizontalTb
+                || style.asks_for_columns()
+                || style.effective_containment() != Contain::NONE
+                || style.overflow.x != OverflowValue::Visible
+                || style.overflow.y != OverflowValue::Visible
+                || style.border.top.width().px() != 0.0
+                || !matches!(
+                    style.padding.top,
+                    ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
+                )
+        };
+        if compact {
+            // Only the first retained child of each zero-inset block
+            // can start at the page origin. A retained predecessor can
+            // still contribute a collapsed margin or a forced break.
+            let mut node = id;
+            loop {
+                if needs_measurement(node) || !matches!(styles[node].margin.top, Px(0.0)) {
+                    return None;
+                }
+                if node == root {
+                    return Some(0.0);
+                }
+                let parent = dom.parent_of(node)?;
+                if dom.get_node(parent)?.children.first() != Some(&node) {
+                    return None;
+                }
+                node = parent;
+            }
+        }
+        let body = dom.parent_of(id)?;
         let parent = dom.get_node(body)?;
+        if [root, body, id].into_iter().any(needs_measurement) {
+            return None;
+        }
         let omitted = |&child: &usize| {
             dom.get_node(child).is_some_and(|node| {
                 if node.tag_name().is_some() {
@@ -1297,30 +1341,6 @@ impl<'a> Relayout<'a> {
                 .all(omitted)
         {
             return None;
-        }
-        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
-            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
-        {
-            return None;
-        }
-        for node in [root, body, id] {
-            let style = &styles[node];
-            if style.display != DisplayValue::Block
-                || style.position != PositionValue::Static
-                || style.float != FloatValue::None
-                || style.writing_mode != WritingMode::HorizontalTb
-                || style.asks_for_columns()
-                || style.effective_containment() != Contain::NONE
-                || style.overflow.x != OverflowValue::Visible
-                || style.overflow.y != OverflowValue::Visible
-                || style.border.top.width().px() != 0.0
-                || !matches!(
-                    style.padding.top,
-                    ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
-                )
-            {
-                return None;
-            }
         }
         match (
             &styles[root].margin.top,
@@ -1456,6 +1476,14 @@ impl<'a> Relayout<'a> {
             self.document.continue_fragments(earlier.iter().copied());
         }
         let mut steps = schedule.steps(self.axis, &self.geometries[page..]);
+        // Advancing a compact window usually reveals one more page.
+        // Predict its height from the last known page. The stability
+        // check below still compares every resolved height before use.
+        if self.document.is_continuation_window()
+            && let Some(&last) = steps.last()
+        {
+            steps.push(last);
+        }
         let control = PageLayoutControl::new(self.inputs.max_pages.map(|limit| {
             limit
                 .saturating_sub(page as u32)
