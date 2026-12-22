@@ -70,6 +70,7 @@ fn plain_block(c: &ComputedValues, initial: &ComputedValues) -> bool {
         && c.mix_blend_mode == initial.mix_blend_mode
         && c.isolation == initial.isolation
         && c.align_content == initial.align_content
+        && c.text_group_align == initial.text_group_align
         && c.clear == initial.clear
 }
 
@@ -129,6 +130,7 @@ impl Groups {
             let style = &cascade.computed[id];
             if style.float != FloatValue::None
                 || style.display != DisplayValue::Block
+                || style.text_group_align != raikiri_style::property::TextGroupAlign::None
                 || style.overflow.x != OverflowValue::Visible
                 || style.overflow.y != OverflowValue::Visible
                 || left_out::has_content_width(style)

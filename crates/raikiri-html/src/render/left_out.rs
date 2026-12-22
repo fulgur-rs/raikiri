@@ -127,14 +127,16 @@ pub(crate) fn skipped_before(
 /// Whether an element with these computed values lays its children out as a
 /// block container in the normal flow.
 fn is_flow_block_container(computed: &ComputedValues) -> bool {
-    matches!(
-        (computed.display, computed.float, &computed.position),
-        (
-            DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem,
-            FloatValue::None,
-            PositionValue::Static | PositionValue::Relative,
+    // Alignment padding is shared by all lines under this ancestor.
+    computed.text_group_align == raikiri_style::property::TextGroupAlign::None
+        && matches!(
+            (computed.display, computed.float, &computed.position),
+            (
+                DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem,
+                FloatValue::None,
+                PositionValue::Static | PositionValue::Relative,
+            )
         )
-    )
 }
 
 /// Whether an element with these computed values takes the height of its

@@ -1112,3 +1112,36 @@ fn generated_wrapper_content_keeps_the_branch_whole() {
         same_pages(&html);
     }
 }
+
+#[test]
+fn aligned_branches_measure_all_descendant_lines_together() {
+    let rows = format!(
+        "<p>the longest line in the group</p>{}",
+        "<p>short</p>".repeat(12)
+    );
+    for (selector, align) in [
+        ("main", "end"),
+        ("main", "center"),
+        ("body", "end"),
+        ("html", "center"),
+    ] {
+        let html = format!(
+            "{ALTERNATING}<style>{selector}{{text-group-align:{align}}}p{{margin:0;break-before:page}}</style><body><header>intro</header><main>{rows}</main><footer>end</footer>"
+        );
+        same_pages(&html);
+        let layout = laid_out(&html);
+        let page = layout.page(9).unwrap();
+        if selector == "main" {
+            assert!(page.document.is_continuation_window());
+            assert_eq!(
+                page.fragments()
+                    .filter(|f| page.dom().local_name(f.node()) == Some("p"))
+                    .count(),
+                1
+            );
+            assert!(page.document.node_count() >= 29);
+        } else {
+            assert!(!page.document.is_continuation_window());
+        }
+    }
+}
