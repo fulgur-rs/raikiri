@@ -1352,6 +1352,18 @@ fn fixed_window_proof_requires_a_definite_width_and_a_header_covering_all_column
             "table{width:80%;table-layout:fixed}",
             "<thead><tr><th>x</thead>",
             "<tr><td>1",
+            true,
+        ),
+        (
+            "table{width:0%;table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
+            false,
+        ),
+        (
+            "table{width:calc(100% - 20px);table-layout:fixed}",
+            "<thead><tr><th>x</thead>",
+            "<tr><td>1",
             false,
         ),
         (

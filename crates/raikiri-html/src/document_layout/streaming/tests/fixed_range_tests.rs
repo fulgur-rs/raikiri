@@ -547,7 +547,9 @@ fn variable_staging_error_after_the_last_row_discards_output() {
 }
 
 #[test]
-fn full_width_fixed_table_reuses_a_validated_range() {
-    let result = exercise_width(300, Exceptions::None, None, true, "ok", false, "100%");
-    assert_eq!(result, (vec![144], 1, 0));
+fn percentage_width_fixed_table_reuses_a_validated_range() {
+    for width in ["100%", "50%", "120%"] {
+        let result = exercise_width(300, Exceptions::None, None, true, "ok", false, width);
+        assert_eq!(result, (vec![144], 1, 0), "{width}");
+    }
 }
