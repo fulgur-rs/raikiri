@@ -240,6 +240,7 @@ mod vertical_generated_block_forced_break_surface;
 mod vertical_percentage_block_size_surface;
 mod vertical_positioned_flex_inline_height_surface;
 mod vertical_row_flex_item_contribution_surface;
+mod vertical_upright_line_height_surface;
 mod wrapping_column_flex_content_height_surface;
 mod wrapping_column_flex_max_height_surface;
 mod wrapping_column_flex_min_content_height_surface;
