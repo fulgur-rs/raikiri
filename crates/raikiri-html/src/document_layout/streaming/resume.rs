@@ -70,7 +70,14 @@ pub(super) fn resume_point(
     // began there: its start is the one the relayout resumed at, not one it
     // can name.
     let slot = out.layout_slot_for_page(page);
-    if slot > 0 && out.continuations[slot - 1].first_page == page {
+    // Compact continuations always begin a new run on each page.
+    // Never use an extracted arena as a parser checkpoint.
+    if slot > 0
+        && (out.continuations[slot - 1].first_page == page
+            || out.continuations[slot - 1]
+                .document
+                .is_continuation_window())
+    {
         return None;
     }
     // A run lays out a bounded number of pages again beside floats that

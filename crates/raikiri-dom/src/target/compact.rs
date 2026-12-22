@@ -26,6 +26,9 @@ enum MapEntry {
 /// including obsolete arena entries, rather than allocator overhead or peak RSS.
 #[derive(Debug, Default)]
 pub struct CompactCounterSnapshots {
+    // A window borrows the source traversal, including assignments outside
+    // its bounds. Views point directly into that immutable arena.
+    window: Option<(std::sync::Arc<Self>, Box<[usize]>)>,
     nodes: Vec<usize>,
     pseudos: HashMap<(usize, PseudoElem), usize>,
     quote_starts: HashMap<(usize, PseudoElem), usize>,
@@ -38,6 +41,9 @@ pub struct CompactCounterSnapshots {
 impl CompactCounterSnapshots {
     /// Borrow the counters at an arena node without expanding its name map.
     pub fn get(&self, node: usize) -> Option<CounterSnapshotView<'_>> {
+        if let Some((source, ids)) = &self.window {
+            return source.get(*ids.get(node)?);
+        }
         self.nodes
             .get(node)
             .map(|&root| CounterSnapshotView::compact(self, root))
@@ -45,6 +51,9 @@ impl CompactCounterSnapshots {
 
     /// Borrow a counter-reading pseudo's snapshot after its own directives.
     pub fn pseudo(&self, node: usize, pseudo: PseudoElem) -> Option<CounterSnapshotView<'_>> {
+        if let Some((source, ids)) = &self.window {
+            return source.pseudo(*ids.get(node)?, pseudo);
+        }
         self.pseudos
             .get(&(node, pseudo))
             .map(|&root| CounterSnapshotView::compact(self, root))
@@ -56,6 +65,11 @@ impl CompactCounterSnapshots {
     }
 
     pub(crate) fn quote_depth(&self, node: usize, pseudo: PseudoElem) -> usize {
+        if let Some((source, ids)) = &self.window {
+            return ids
+                .get(node)
+                .map_or(0, |&id| source.quote_depth(id, pseudo));
+        }
         self.quote_starts
             .get(&(node, pseudo))
             .copied()
@@ -362,6 +376,33 @@ pub(crate) type SharedCompactCounterSnapshots =
     Result<std::sync::Arc<CompactCounterSnapshots>, CounterSnapshotLimitExceeded>;
 
 impl Document {
+    /// Bind a fresh continuation to the original traversal before layout.
+    /// Preserve failures so extraction cannot bypass the source budget.
+    #[doc(hidden)]
+    pub fn inherit_continuation_counters(
+        &mut self,
+        local: &CascadeResult,
+        original: &Document,
+        cascade: &CascadeResult,
+    ) {
+        assert!(self.is_continuation_window());
+        self.mark_in_document_flags();
+        let snapshots = original
+            .shared_compact_counter_snapshots(cascade)
+            .map(|source| {
+                let ids: Box<[_]> = (0..self.node_count())
+                    .map(|id| self.source_node_index(id).expect("continuation source"))
+                    .collect();
+                std::sync::Arc::new(CompactCounterSnapshots {
+                    estimated_bytes: std::mem::size_of_val(&*ids) as u64,
+                    window: Some((source, ids)),
+                    ..Default::default()
+                })
+            });
+        self.compact_counter_snapshot_cache =
+            std::sync::OnceLock::from((local.element_generation(), snapshots));
+    }
+
     /// Share compact snapshots for this element cascade across built-in rendering.
     /// Tree mutations and layout generation transitions invalidate this cache.
     /// The legacy owned snapshot cache remains a separately budgeted operation.

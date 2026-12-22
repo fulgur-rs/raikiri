@@ -576,3 +576,26 @@ fn preparing_text_only_pseudos_skips_image_visibility_walks() {
         .collect();
     assert_eq!(visits, [0, 0, 0]);
 }
+
+#[test]
+fn generated_window_indices_round_trip_without_losing_the_payload() {
+    let mut dom = crate::Document::new();
+    dom.append_element(Some(0), "p", None::<&str>);
+    dom.set_window_source_ids(vec![0, 43]);
+    let ids = |owner| {
+        [
+            owner,
+            generated_node_id(owner, PseudoElem::Before),
+            generated_node_id(owner, PseudoElem::After),
+            generated_node_id(owner, PseudoElem::Marker),
+            first_letter_group_id(owner, 0).unwrap(),
+            first_letter_group_id(owner, 3).unwrap(),
+            generated_image_node_id(owner, PseudoElem::After, 2).unwrap(),
+        ]
+    };
+    for (local, source) in ids(1).into_iter().zip(ids(43)) {
+        assert_eq!(dom.source_layout_index(local), Some(source));
+        assert_eq!(dom.local_layout_index(source), Some(local));
+        assert_eq!(dom.local_layout_index(local), None);
+    }
+}

@@ -1055,3 +1055,19 @@ fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
     }
     assert_eq!(passes.get(), 1);
 }
+
+#[test]
+fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
+    let blocks: String = (0..40)
+        .map(|id| {
+            format!(
+                "<section><p id=p{id}>Group {id}</p>\
+                 <div>More text for the second cell.</div></section>"
+            )
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{size:320px 240px;margin:10px}} @page :left{{margin-right:40px}} section{{display:grid;grid-template-columns:1fr 1fr;break-before:page}} p{{margin:0}}</style><body>{blocks}</body>"
+    );
+    assert_streams_like_batch(&html);
+}

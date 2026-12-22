@@ -330,8 +330,8 @@ impl PageLayout<'_, '_> {
         self.project(&mut document, &slices, &geometries)?;
 
         let continuations = match pristine {
-            Some(pristine) => continuation::continue_at_page_widths(
-                &continuation::ContinuationInputs {
+            Some(pristine) => {
+                let inputs = continuation::ContinuationInputs {
                     pristine: &pristine,
                     cascade_for_page: &cascade_for_page,
                     page_geometries: &page_geometries_for,
@@ -341,12 +341,33 @@ impl PageLayout<'_, '_> {
                     abort_check: run.is_aborted,
                     skipped: &[],
                     warnings: Some(&**self.run.warnings),
-                },
-                &document,
-                self.first_cascade,
-                &mut slices,
-                &mut page_geometries,
-            )?,
+                };
+                let window_cascade = |slice: &PageSlice, ids: &[usize]| {
+                    let mut local = self.first_cascade.extract(ids);
+                    let page = self.page_cascader.page(&page_query_for_slice(slice));
+                    local.replace_page(PageCascadeResult::clone(&page));
+                    local
+                };
+                continuation::compact::attempt(
+                    &inputs,
+                    &document,
+                    self.first_cascade,
+                    &mut slices,
+                    &mut page_geometries,
+                    &window_cascade,
+                )
+                .or_else(|error| {
+                    error.recover(|| {
+                        continuation::continue_at_page_widths(
+                            &inputs,
+                            &document,
+                            self.first_cascade,
+                            &mut slices,
+                            &mut page_geometries,
+                        )
+                    })
+                })?
+            }
             None => {
                 debug_assert!(
                     page_geometries.windows(2).all(|pair| {

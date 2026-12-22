@@ -148,3 +148,22 @@ fn window_node_index_translation_excludes_absent_source_nodes() {
     assert_eq!(doc.local_node_index(id), None);
     assert_eq!(doc.source_node_index(7), None);
 }
+
+#[test]
+fn continuation_indices_are_distinct_from_table_source_ids() {
+    let mut dom = Document::new();
+    let html = dom.append_element(Some(0), "html", None::<&str>);
+    let omitted = dom.append_element(Some(html), "p", None::<&str>);
+    let kept = dom.append_element(Some(html), "p", None::<&str>);
+    let ids = vec![0, html, kept];
+    assert!(dom.extract_continuation(vec![html]).is_none());
+    let window = dom.extract_continuation(ids.clone()).unwrap();
+    assert!(window.is_continuation_window());
+    assert_eq!(window.source_node_index(2), Some(kept));
+    assert_eq!(window.local_node_index(kept), Some(2));
+    assert_eq!(window.local_node_index(omitted), None);
+    assert!(window.extract_continuation(vec![0]).is_none());
+    dom.set_window_source_ids(vec![0, 1, 9, 10]);
+    assert!(!dom.is_continuation_window());
+    assert!(dom.extract_continuation(ids).is_none());
+}

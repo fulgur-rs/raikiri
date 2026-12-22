@@ -24,6 +24,16 @@ use raikiri_traits::NodeKind;
 /// no element is a running element or looks up the pages of other content
 /// with `target-counter()`, `target-counters()` or `target-text()`.
 pub(crate) fn may_leave_content_out(dom: &Document, cascade: &CascadeResult) -> bool {
+    may_extract_content(dom, cascade)
+        && !cascade
+            .computed
+            .iter()
+            .any(|computed| !computed.running_templates.is_empty())
+}
+
+// Compact continuations resolve running elements against the original
+// document. Other references to arbitrary nodes still require a full copy.
+pub(super) fn may_extract_content(dom: &Document, cascade: &CascadeResult) -> bool {
     if canvas_box_use(dom, cascade) != CanvasBoxUse::None {
         return false;
     }
@@ -37,10 +47,7 @@ pub(crate) fn may_leave_content_out(dom: &Document, cascade: &CascadeResult) -> 
             )
         })
     };
-    !(cascade
-        .computed
-        .iter()
-        .any(|computed| !computed.running_templates.is_empty() || looks_up_targets(computed))
+    !(cascade.computed.iter().any(looks_up_targets)
         || cascade
             .pseudo
             .values()
@@ -137,7 +144,7 @@ fn has_content_height(computed: &ComputedValues) -> bool {
 /// Whether an element with these computed values takes a width, or a bound
 /// on it, from its content (CSS Sizing 3 §3.1.1) rather than from its
 /// containing block.
-fn has_content_width(computed: &ComputedValues) -> bool {
+pub(super) fn has_content_width(computed: &ComputedValues) -> bool {
     computed.width.is_content_keyword()
         || computed.min_width.is_content_keyword()
         || computed.max_width.is_content_keyword()

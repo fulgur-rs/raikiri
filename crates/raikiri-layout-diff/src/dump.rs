@@ -268,6 +268,11 @@ fn placement(placed: Option<(&url::Url, PaintRect)>) -> String {
 
 fn paint_event(out: &mut String, event: &PaintEvent<'_>, page: &Page<'_>) {
     let document = page.paint_inputs().0;
+    // Events carry source IDs. Placement tables belong to the page arena.
+    let local = |owner: raikiri_traits::NodeId| {
+        let id = document.local_node_index(usize::try_from(owner.0).ok()?)?;
+        Some(raikiri_traits::NodeId(id as u64))
+    };
     match event {
         PaintEvent::Box(fragment) => self::fragment(out, "box", fragment),
         PaintEvent::OuterBoxShadow(fragment) => self::fragment(out, "outer_box_shadow", fragment),
@@ -307,7 +312,9 @@ fn paint_event(out: &mut String, event: &PaintEvent<'_>, page: &Page<'_>) {
                 out,
                 "  marker_image owner={} placement={}",
                 owner.0,
-                placement(document.page_marker_image(page.index(), *owner)),
+                placement(
+                    local(*owner).and_then(|id| document.page_marker_image(page.index(), id))
+                ),
             );
         }
         PaintEvent::GeneratedImage(image) => {
@@ -317,7 +324,11 @@ fn paint_event(out: &mut String, event: &PaintEvent<'_>, page: &Page<'_>) {
                 image.owner.0,
                 image.kind,
                 image.index,
-                placement(document.page_generated_image(page.index(), *image)),
+                placement(local(image.owner).and_then(|id| {
+                    let mut image = *image;
+                    image.owner = id;
+                    document.page_generated_image(page.index(), image)
+                })),
                 page.generated_image_text_position(*image),
             );
         }

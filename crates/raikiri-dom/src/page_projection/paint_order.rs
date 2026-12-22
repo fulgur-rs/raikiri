@@ -124,20 +124,23 @@ struct RunNodes {
 }
 
 impl RunNodes {
-    fn from_run(run: &PositionedGlyphRun<'_>, map: impl Fn(NodeId) -> NodeId) -> Self {
+    fn from_run<T: Into<Option<NodeId>>>(
+        run: &PositionedGlyphRun<'_>,
+        map: impl Fn(NodeId) -> T,
+    ) -> Option<Self> {
         let mut line = run.line;
-        line.root = map(line.root);
+        line.root = map(line.root).into()?;
         let source = match run.source {
-            RunSource::Text(node) => RunSource::Text(map(node)),
-            RunSource::Generated(node, kind) => RunSource::Generated(map(node), kind),
-            RunSource::Ellipsis(node) => RunSource::Ellipsis(map(node)),
+            RunSource::Text(node) => RunSource::Text(map(node).into()?),
+            RunSource::Generated(node, kind) => RunSource::Generated(map(node).into()?, kind),
+            RunSource::Ellipsis(node) => RunSource::Ellipsis(map(node).into()?),
             source @ RunSource::MarginBox(_) => source,
         };
-        Self {
+        Some(Self {
             line,
             source,
             letter_box: run.letter_box,
-        }
+        })
     }
 }
 
@@ -417,17 +420,19 @@ impl Document {
 
     /// Resolve run identifiers into the layout arena without copying glyph data.
     #[doc(hidden)]
-    pub fn page_paint_order_with_node_map<'a>(
+    pub fn page_paint_order_with_node_map<'a, T: Into<Option<NodeId>>>(
         &'a self,
         cascade: &'a CascadeResult,
         page_index: u32,
         runs: &[PositionedGlyphRun<'a>],
-        local: impl Fn(NodeId) -> NodeId,
+        local: impl Fn(NodeId) -> T,
     ) -> Vec<PaintEvent<'a>> {
         let mut lines = TextLines::default();
         let mut seen = HashSet::new();
-        for run in runs {
-            let run = RunNodes::from_run(run, &local);
+        for run in runs
+            .iter()
+            .filter_map(|run| RunNodes::from_run(run, &local))
+        {
             let group = self.run_opacity_group(cascade, run);
             // The letters of a `::first-letter` group, its own or that of an
             // ancestor block's first letter around them.
@@ -487,18 +492,18 @@ impl Document {
         cascade: &CascadeResult,
         run: &PositionedGlyphRun<'_>,
     ) -> Option<NodeId> {
-        self.run_opacity_group(cascade, RunNodes::from_run(run, |node| node))
+        self.run_opacity_group(cascade, RunNodes::from_run(run, |node| node)?)
     }
 
     /// Resolve source node identifiers before looking up a window run's opacity group.
     #[doc(hidden)]
-    pub fn text_run_group_with_node_map(
+    pub fn text_run_group_with_node_map<T: Into<Option<NodeId>>>(
         &self,
         cascade: &CascadeResult,
         run: &PositionedGlyphRun<'_>,
-        local: impl Fn(NodeId) -> NodeId,
+        local: impl Fn(NodeId) -> T,
     ) -> Option<NodeId> {
-        self.run_opacity_group(cascade, RunNodes::from_run(run, local))
+        self.run_opacity_group(cascade, RunNodes::from_run(run, local)?)
     }
 
     fn run_opacity_group(&self, cascade: &CascadeResult, run: RunNodes) -> Option<NodeId> {
