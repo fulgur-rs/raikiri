@@ -4070,6 +4070,46 @@ fn heading_ua_rules_set_weight_size_and_block_margins_per_level() {
 }
 
 #[test]
+fn description_list_ua_defaults_respect_nesting_and_author_styles() {
+    use raikiri_style::{ComputedLengthPercentageOrAuto::Px, DisplayValue, Origin};
+
+    for (html, block_margin, indent, display) in [
+        (
+            r#"<!doctype html><dl style="font-size:20px"><dt>Term</dt>
+               <dd>Definition<ul><li>Item</li></ul></dd></dl>"#,
+            20.0,
+            40.0,
+            DisplayValue::Block,
+        ),
+        (
+            r#"<!doctype html><ol><li><dl><dt>Term</dt>
+               <dd style="display:inline;margin-left:0"><ul><li>Item</li></ul></dd>
+               </dl></li></ol>"#,
+            0.0,
+            0.0,
+            DisplayValue::Inline,
+        ),
+    ] {
+        let doc = parse(html.as_bytes(), &empty_options()).unwrap();
+        let mut tree = raikiri_style::build_rule_tree(&doc.dom);
+        tree.add_stylesheet(MINIMAL_UA_CSS, Origin::UserAgent);
+        let cascade = raikiri_style::cascade(&doc.dom, &tree).unwrap();
+        let style = |tag: &str| {
+            let id = find_first_by_tag(&doc.dom, tag).unwrap();
+            &cascade.computed[id.0 as usize]
+        };
+        assert_eq!(style("dl").display, DisplayValue::Block);
+        assert_eq!(style("dt").display, DisplayValue::Block);
+        assert_eq!(style("dd").display, display);
+        assert_eq!(style("dl").margin.top, Px(block_margin));
+        assert_eq!(style("dl").margin.bottom, Px(block_margin));
+        assert_eq!(style("dd").margin.left, Px(indent));
+        assert_eq!(style("ul").margin.top, Px(0.0));
+        assert_eq!(style("ul").margin.bottom, Px(0.0));
+    }
+}
+
+#[test]
 fn ruby_elements_take_their_ua_display_types() {
     use raikiri_style::{DisplayValue, Origin};
 
