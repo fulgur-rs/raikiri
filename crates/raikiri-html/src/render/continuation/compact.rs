@@ -7,7 +7,10 @@ use raikiri_style::property::{
     BreakBetween, DisplayValue, OverflowValue, PositionValue, WritingMode,
 };
 
+const MIN_WINDOW: usize = 4;
+
 struct Groups {
+    run_head: Vec<usize>,
     shell: [usize; 3],
     nodes: Vec<usize>,
     starts: Vec<usize>,
@@ -34,14 +37,14 @@ impl Groups {
         {
             return None;
         }
-        // A chain of avoided breaks can move the break on this page
-        // even when its last sibling lies beyond the lookahead window.
+        // Only direct body children have indexed edges. Descendant and
+        // pseudo-element constraints can propagate through their parents.
         let avoids_page = |edge| matches!(edge, BreakBetween::Avoid | BreakBetween::AvoidPage);
-        let supported = |c: &raikiri_style::computed::ComputedValues| {
+        let supported = |c: &raikiri_style::computed::ComputedValues, node: Option<usize>| {
             c.position == PositionValue::Static
                 && c.transform.is_empty()
-                && !avoids_page(c.break_before)
-                && !avoids_page(c.break_after)
+                && (!(avoids_page(c.break_before) || avoids_page(c.break_after))
+                    || node.and_then(|id| dom.parent_of(id)) == Some(body))
                 && !c.asks_for_columns()
                 && c.writing_mode == WritingMode::HorizontalTb
                 && matches!(
@@ -56,11 +59,15 @@ impl Groups {
                         | DisplayValue::FlowRoot
                 )
         };
-        if cascade.computed.iter().any(|style| !supported(style))
+        if cascade
+            .computed
+            .iter()
+            .enumerate()
+            .any(|(id, style)| !supported(style, Some(id)))
             || cascade
                 .pseudo
                 .values()
-                .any(|style| !supported(style) || style.float != FloatValue::None)
+                .any(|style| !supported(style, None) || style.float != FloatValue::None)
         {
             return None;
         }
@@ -78,11 +85,13 @@ impl Groups {
         }
         let mut groups = Self {
             shell: [0, root, body],
+            run_head: Vec::new(),
             nodes: Vec::new(),
             starts: Vec::new(),
             group: vec![usize::MAX; dom.node_count()],
         };
         let mut stack = Vec::new();
+        let mut keep_next = false;
         for &child in children {
             let node = dom.get_node(child)?;
             if cascade.computed[child].display == DisplayValue::None
@@ -113,6 +122,19 @@ impl Groups {
                 DisplayValue::FlowRoot | DisplayValue::Flex | DisplayValue::Grid
             );
             let ordinal = groups.starts.len();
+            let style = &cascade.computed[child];
+            let head = if ordinal > 0 && (keep_next || avoids_page(style.break_before)) {
+                groups.run_head[ordinal - 1]
+            } else {
+                ordinal
+            };
+            // Bound the extra lookahead to less than one minimum window.
+            // Long runs can change how the paginator relaxes avoidance.
+            if ordinal - head >= MIN_WINDOW {
+                return None;
+            }
+            groups.run_head.push(head);
+            keep_next = avoids_page(style.break_after);
             groups.starts.push(groups.nodes.len());
             stack.push(child);
             while let Some(id) = stack.pop() {
@@ -165,12 +187,20 @@ impl Groups {
         true
     }
 
-    fn window(&self, start: usize, end: usize) -> (Vec<usize>, Option<usize>) {
+    fn window(&self, start: usize, mut end: usize) -> (Vec<usize>, Option<usize>) {
+        // Keep the final run intact. Its first box must be far enough
+        // away even if the entire run moves to the following page.
+        while end < self.starts.len() && self.run_head[end] < end {
+            end += 1;
+        }
         let lo = self.starts[start];
         let hi = self.starts.get(end).copied().unwrap_or(self.nodes.len());
         let mut ids = self.shell.to_vec();
         ids.extend_from_slice(&self.nodes[lo..hi]);
-        let guard = (end < self.starts.len()).then(|| self.shell.len() + self.starts[end - 1] - lo);
+        // The request holds at least MIN_WINDOW groups and no run is
+        // longer, so the last run cannot start before the extracted range.
+        let guard = (end < self.starts.len())
+            .then(|| self.shell.len() + self.starts[self.run_head[end - 1]] - lo);
         (ids, guard)
     }
 }
@@ -236,7 +266,7 @@ pub(in crate::render) fn attempt(
     let mut page = 1;
     let initial_count = (groups.starts.len() / slices.len())
         .saturating_mul(3)
-        .max(4);
+        .max(MIN_WINDOW);
     while page < trial.len() {
         let (doc, styles) = copies
             .last()
@@ -322,7 +352,7 @@ pub(in crate::render) fn attempt(
             let resolved = (inputs.page_geometries)(&pages);
             require(alternating(&resolved))?;
             if let Some(guard) = guard {
-                // The next break must precede the last retained block. Its
+                // The next break must precede the last retained run. Its
                 // trailing margin and break-after can depend on a sibling.
                 let boundary = pages.iter().position(|slice| {
                     copy.document
