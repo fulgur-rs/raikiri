@@ -1168,6 +1168,11 @@ fn uniform_paragraphs_need_only_two_pages_and_a_guard() {
         assert!(copy.document.is_continuation_window());
         // Ten paragraphs per page, two nodes per paragraph, plus the shell and main.
         assert!(copy.document.node_count() <= 4 + 2 * 21);
+        // Only this page's ten paragraphs still need their shaped lines.
+        let retained = (0..copy.document.node_count())
+            .filter_map(|id| copy.document.get_node(id)?.ifc_lines())
+            .count();
+        assert_eq!(retained, 10);
     }
     same_pages(&html);
 }

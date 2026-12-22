@@ -156,6 +156,46 @@ pub(crate) fn line_start(document: &Document, root: usize, line: usize) -> Optio
 }
 
 impl Document {
+    /// Carry shaping scratch space and font caches between windows of a
+    /// single layout. The shaped paragraphs stay with their original nodes.
+    #[doc(hidden)]
+    pub fn swap_continuation_context(&mut self, context: &mut shodo::LayoutContext) {
+        if let Some(state) = &mut self.ifc {
+            std::mem::swap(context, &mut state.layout_cx);
+        }
+    }
+
+    /// Retire a compact window once the following page has resumed.
+    /// Only the first page may be read afterwards. The window must never
+    /// be used as a layout checkpoint or for another continuation query.
+    #[doc(hidden)]
+    pub fn finish_continuation_window(&mut self, page: u32, cascade: &CascadeResult) {
+        self.page_projection.continuation_lines = None;
+        if !cascade.pseudo.is_empty() {
+            return;
+        }
+        // Local IDs follow preorder. Keep the prefix through the last
+        // placement, including text painting outside its box. A later
+        // plain paragraph has no inline descendants or generated content
+        // whose geometry could still be queried by the retained page.
+        let last = self
+            .page_fragments(page)
+            .map(|fragment| fragment.node().0 as usize)
+            .chain(self.page_text_roots(page))
+            .max()
+            .unwrap_or(0);
+        for id in last.saturating_add(1)..self.node_count() {
+            let node = &self.nodes[id];
+            if node.ifc.is_some()
+                && node.display() == DisplayValue::Block
+                && let [child] = node.children.as_slice()
+                && self.nodes[*child].kind() == NodeKind::Text
+            {
+                self.nodes[id].ifc = None;
+            }
+        }
+    }
+
     /// Where projected page `page_index` begins in source order.
     ///
     /// Reads the projection of the most recent
