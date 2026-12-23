@@ -58,7 +58,7 @@ impl<'a, 'b> ProjectionWork<'a, 'b> {
     }
 }
 
-pub(crate) type ParagraphCache = HashMap<usize, ParagraphProjection>;
+pub(crate) type ParagraphCache = rustc_hash::FxHashMap<usize, ParagraphProjection>;
 /// A line piece of a generated box, or of an inline element when the kind is
 /// `None`, with its owner, line offset, the line's shift along the block axis
 /// as a physical vector, and line top and height. A
@@ -106,6 +106,11 @@ pub(super) struct ColumnProjection {
 
 pub(crate) struct ParagraphProjection {
     pub(super) combined: Arc<ColumnProjection>,
+    pub(super) extras: Option<Box<ParagraphExtras>>,
+}
+
+// Most paragraphs have neither column placements nor generated content.
+pub(super) struct ParagraphExtras {
     pub(super) columns: HashMap<usize, Arc<ColumnProjection>>,
     pub(super) children: Option<HashMap<(usize, usize), Vec<usize>>>,
     pub(super) multicol: bool,
@@ -183,34 +188,48 @@ fn add_line(
 
 impl ParagraphProjection {
     pub(crate) fn generated(&self, column: Option<usize>) -> &[PreparedGeneratedPiece] {
-        if self.multicol
+        let Some(extras) = &self.extras else {
+            return &[];
+        };
+        if extras.multicol
             && let Some(column) = column
         {
-            self.generated_columns
+            extras
+                .generated_columns
                 .get(&column)
                 .map_or(&[], Vec::as_slice)
         } else {
-            &self.generated
+            &extras.generated
         }
     }
     pub(crate) fn markers(&self, column: Option<usize>) -> &[(f32, f32, crate::PositionedMarker)] {
-        if self.multicol
+        let Some(extras) = &self.extras else {
+            return &[];
+        };
+        if extras.multicol
             && let Some(column) = column
         {
-            self.marker_columns.get(&column).map_or(&[], Vec::as_slice)
-        } else {
-            &self.markers
-        }
-    }
-    pub(crate) fn content_images(&self, column: Option<usize>) -> &[PreparedContentImage] {
-        if self.multicol
-            && let Some(column) = column
-        {
-            self.content_image_columns
+            extras
+                .marker_columns
                 .get(&column)
                 .map_or(&[], Vec::as_slice)
         } else {
-            &self.content_images
+            &extras.markers
+        }
+    }
+    pub(crate) fn content_images(&self, column: Option<usize>) -> &[PreparedContentImage] {
+        let Some(extras) = &self.extras else {
+            return &[];
+        };
+        if extras.multicol
+            && let Some(column) = column
+        {
+            extras
+                .content_image_columns
+                .get(&column)
+                .map_or(&[], Vec::as_slice)
+        } else {
+            &extras.content_images
         }
     }
 
@@ -251,8 +270,8 @@ impl ParagraphProjectionBuilder {
                 let Some(PlacedLine { offset, shift, .. }) = lines.placement(raw.line) else {
                     continue;
                 };
-                let column = lines.columns.column[raw.line];
-                let origin = lines.columns.origin[raw.line];
+                let column = lines.columns.column(raw.line);
+                let origin = lines.columns.origin(raw.line);
                 let line = crate::IfcTextLine {
                     top: raw.top + offset.1 - shift,
                     bottom: raw.bottom + offset.1 - shift,
@@ -319,7 +338,7 @@ impl ParagraphProjectionBuilder {
                 let local = crate::PositionedMarker {
                     rect: raikiri_traits::PaintRect::new(
                         marker.rect.x,
-                        global.rect.y - columns.origin[line.index],
+                        global.rect.y - columns.origin(line.index),
                         global.rect.width,
                         global.rect.height,
                     ),
@@ -327,9 +346,9 @@ impl ParagraphProjectionBuilder {
                 };
                 self.markers.push((top, height, global));
                 self.marker_columns
-                    .entry(columns.column[line.index])
+                    .entry(columns.column(line.index))
                     .or_default()
-                    .push((top - columns.origin[line.index], height, local));
+                    .push((top - columns.origin(line.index), height, local));
             }
         }
         Ok(())
@@ -367,7 +386,7 @@ impl ParagraphProjectionBuilder {
                 let local = crate::PositionedContentImage {
                     rect: raikiri_traits::PaintRect::new(
                         image.rect.x,
-                        global.rect.y - columns.origin[line.index],
+                        global.rect.y - columns.origin(line.index),
                         global.rect.width,
                         global.rect.height,
                     ),
@@ -375,9 +394,9 @@ impl ParagraphProjectionBuilder {
                 };
                 self.content_images.push((top, height, line.index, global));
                 self.content_image_columns
-                    .entry(columns.column[line.index])
+                    .entry(columns.column(line.index))
                     .or_default()
-                    .push((top - columns.origin[line.index], height, line.index, local));
+                    .push((top - columns.origin(line.index), height, line.index, local));
             }
         }
         Ok(())
@@ -453,15 +472,24 @@ pub(super) fn charge_column_ranges(
 
 /// The column each line of a paragraph is in, and where that column starts.
 pub(super) struct LineColumns {
+    // No per-line storage is needed outside multicolumn layout.
+    fallback: usize,
     /// The column (fragmentainer) of each line.
-    pub(super) column: Vec<usize>,
+    column: Vec<usize>,
     /// The offset along the block axis at which the column of each line
     /// starts. Zero unless the column layout recorded where its fragments
     /// start.
-    pub(super) origin: Vec<f32>,
+    origin: Vec<f32>,
 }
 
 impl LineColumns {
+    pub(super) fn column(&self, i: usize) -> usize {
+        self.column.get(i).copied().unwrap_or(self.fallback)
+    }
+    pub(super) fn origin(&self, i: usize) -> f32 {
+        self.origin.get(i).copied().unwrap_or(0.0)
+    }
+
     /// The columns of `count` lines in the `ranges` a paragraph in columns is
     /// split into. A line that several ranges hold belongs to the first of
     /// them; a line that none holds, and every line of a paragraph that is
@@ -472,9 +500,16 @@ impl LineColumns {
         fallback_column: usize,
         origins_recorded: bool,
     ) -> Self {
+        let Some(ranges) = ranges else {
+            return Self {
+                fallback: fallback_column,
+                column: Vec::new(),
+                origin: Vec::new(),
+            };
+        };
         let mut line_columns = vec![fallback_column; count];
         let mut column_origins = vec![0.0; count];
-        if let Some(ranges) = ranges {
+        {
             let mut assigned = vec![false; count];
             for range in ranges {
                 for index in range.line_start.min(count)..range.line_end.min(count) {
@@ -489,6 +524,7 @@ impl LineColumns {
             }
         }
         Self {
+            fallback: fallback_column,
             column: line_columns,
             origin: column_origins,
         }
@@ -679,8 +715,8 @@ impl ParagraphProjectionBuilder {
             else {
                 continue;
             };
-            let column = lines.columns.column[piece.line];
-            let origin = lines.columns.origin[piece.line];
+            let column = lines.columns.column(piece.line);
+            let origin = lines.columns.origin(piece.line);
             // The piece and the line offset both carry the line's shift along
             // the block axis, which runs across the page in a vertical
             // paragraph.
@@ -862,21 +898,30 @@ impl ParagraphProjectionBuilder {
         Ok(result)
     }
     fn finish(self) -> ParagraphProjection {
+        let extras = (self.multicol
+            || !self.generated.is_empty()
+            || !self.markers.is_empty()
+            || !self.content_images.is_empty())
+        .then(|| {
+            Box::new(ParagraphExtras {
+                columns: self
+                    .columns
+                    .into_iter()
+                    .map(|(column, data)| (column, Arc::new(data)))
+                    .collect(),
+                children: self.children,
+                multicol: self.multicol,
+                generated: self.generated,
+                generated_columns: self.generated_columns,
+                markers: self.markers,
+                marker_columns: self.marker_columns,
+                content_images: self.content_images,
+                content_image_columns: self.content_image_columns,
+            })
+        });
         ParagraphProjection {
             combined: Arc::new(self.combined),
-            columns: self
-                .columns
-                .into_iter()
-                .map(|(column, data)| (column, Arc::new(data)))
-                .collect(),
-            children: self.children,
-            multicol: self.multicol,
-            generated: self.generated,
-            generated_columns: self.generated_columns,
-            markers: self.markers,
-            marker_columns: self.marker_columns,
-            content_images: self.content_images,
-            content_image_columns: self.content_image_columns,
+            extras,
         }
     }
 }

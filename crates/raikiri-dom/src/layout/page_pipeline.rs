@@ -3617,7 +3617,7 @@ pub(crate) fn project_slices_with_control(
             text_roots,
             BTreeMap::new(),
             Vec::new(),
-            ParagraphCache::new(),
+            ParagraphCache::default(),
             work.remaining(),
         ));
     };
