@@ -1153,6 +1153,29 @@ fn page_layout_control_accepts_a_page_height_box_after_fractional_forced_breaks(
 }
 
 #[test]
+fn fractional_line_at_a_late_page_start_keeps_the_next_forced_break() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    for _ in 0..300 {
+        let p = doc.append_element(
+            Some(body),
+            "p",
+            Some("display:block;margin:0;font:14px/1.4 Ahem;break-after:page"),
+        );
+        doc.append_text(p, "Hello");
+    }
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade");
+    let mut page = page_box_800x600();
+    page.height = 971.33887;
+    let pages = layout_pages(with_ahem(&mut doc), &cascade, page).expect("pagination");
+    assert_eq!(pages.len(), 300);
+}
+
+#[test]
 fn page_layout_discovery_returns_a_bounded_prefix() {
     use raikiri_style::{build_rule_tree, cascade};
 
