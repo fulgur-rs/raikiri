@@ -9582,12 +9582,14 @@ pub(super) fn cloned_block_insets(
     document
         .inclusive_ancestors(block)
         .filter(|&id| {
+            let node = &document.nodes[id];
+            if !node.clones_box_decorations || node.size_containment.height {
+                return false;
+            }
             let block_axis = document.block_axis(id);
             let min_height = block_axis.min_height();
-            document.nodes[id].clones_box_decorations
-                && block_axis.height().is_auto()
+            block_axis.height().is_auto()
                 && (min_height.is_auto() || style_dimension_length(min_height.into()) == Some(0.0))
-                && !document.nodes[id].size_containment.height
         })
         .fold((0.0, 0.0), |(top, bottom), id| {
             let layout = document.nodes[id].layout;
