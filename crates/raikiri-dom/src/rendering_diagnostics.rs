@@ -21,7 +21,7 @@ pub struct LayoutWork {
     pub paragraphs: u64,
     /// Unicode scalar values in those paragraphs after text processing.
     pub shaped_chars: u64,
-    /// Serial next-line calls in inline layout, including speculative calls.
+    /// Serial next-line calls, including speculative layout and table glyph capture.
     pub line_calls: u64,
     /// Parallel next-line jobs, including discarded results.
     pub prebreak_calls: u64,
