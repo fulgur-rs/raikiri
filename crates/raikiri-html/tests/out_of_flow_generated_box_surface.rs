@@ -414,3 +414,27 @@ fn a_negative_level_pseudo_element_box_paints_before_the_blocks() {
         ["box 300", "before", "text", "box 200", "box 100", "text"]
     );
 }
+
+/// The box of an out-of-flow `::before` of a translucent inline element
+/// paints inside that element's opacity (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_paints_inside_its_inline_element_opacity() {
+    let document = lay_out(
+        "<style>.p::before{content:'';position:absolute;top:0;left:0;\
+         width:30px;height:40px;background:red}</style>\
+         <div>a <span class=p style='opacity:0.5'>b</span></div>",
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let mut depth = 0;
+    let mut inside = Vec::new();
+    for event in page.paint_order_for_text_runs(&runs) {
+        match event {
+            PaintEvent::PushOpacity(_) => depth += 1,
+            PaintEvent::PopOpacity => depth -= 1,
+            PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE => inside.push(depth),
+            _ => {}
+        }
+    }
+    assert_eq!(inside, [1]);
+}

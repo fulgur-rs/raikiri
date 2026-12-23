@@ -517,11 +517,42 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             {
                 // A box with a negative stack level paints in its place,
                 // below the in-flow blocks it sorts before.
+                // The box of a `::before` or `::after` of an inline element
+                // paints inside the opacities of that element and the inline
+                // elements around it.
+                let inline_opacities = document
+                    .generated_box_origin(child)
+                    .filter(|&(owner, _)| owner != node_id && node.is_ifc_root())
+                    .map(|(owner, _)| {
+                        crate::ifc_text::inline_opacities_from(
+                            crate::ifc_text::Paragraph {
+                                document,
+                                cascade,
+                                root_id: node_id,
+                            },
+                            owner,
+                        )
+                    })
+                    .unwrap_or_default();
+                child_frames.extend(inline_opacities.iter().map(|_| PaintFrame::PopOpacity));
+                // Inside a translucent inline element, which is a stacking
+                // context, it paints in place inside the element's opacity.
+                let positioned = inline_opacities.is_empty()
+                    && raikiri_dom::paint_rules::defers_generated_box(document, cascade, child);
                 let defers = plan.defers
+                    && inline_opacities.is_empty()
                     && !raikiri_dom::paint_rules::generated_box_below_blocks(
                         document, cascade, child,
                     );
-                child_frames.push(self.anonymous_cell_frame(node_id, child, cell, origin, defers));
+                child_frames.push(
+                    self.anonymous_cell_frame(node_id, child, cell, origin, defers, positioned),
+                );
+                child_frames.extend(
+                    inline_opacities
+                        .iter()
+                        .rev()
+                        .map(|&(node_id, alpha)| PaintFrame::PushOpacity { node_id, alpha }),
+                );
                 continue;
             }
             // A box beside held lines joins the groups of the
@@ -581,7 +612,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             frames.push(match cell {
                 // It paints in place, as an atomic inline does, not with the
                 // anonymous cells deferred to the end of the layer.
-                Some(cell) => self.anonymous_cell_frame(node_id, child, cell, origin, false),
+                Some(cell) => self.anonymous_cell_frame(node_id, child, cell, origin, false, false),
                 None => PaintFrame::Visit(self.child_visit(child, origin, offsets, plan)),
             });
             frames.extend(
@@ -607,7 +638,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
 
     /// The frame of the paragraph of `cell`, an anonymous table cell that is
     /// the child `child` of element `parent`, which waits for the end of the
-    /// layer when it `defers`.
+    /// layer when it `defers`, or with the positioned boxes when it is
+    /// `positioned`.
     fn anonymous_cell_frame(
         &self,
         parent: usize,
@@ -615,6 +647,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         cell: &'w Node,
         origin: &ChildOrigin<'_>,
         defers: bool,
+        positioned: bool,
     ) -> PaintFrame<'w> {
         // The box of an out-of-flow `::before` or `::after` is placed against
         // its containing block, which may be an ancestor of its element.
@@ -650,6 +683,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 origin.inside_fixed_containing_block,
             ),
             defer: defers,
+            positioned,
         })
     }
 

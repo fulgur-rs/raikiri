@@ -1672,6 +1672,31 @@ pub fn generated_box_below_blocks(
         })
 }
 
+/// Whether the box with layout key `key` of a `::before` or `::after` laid
+/// out apart from its element's lines, such as an out-of-flow one, is inside
+/// a translucent inline element: its own element or an inline element around
+/// it. Such an element is a stacking context (CSS Color 4 §3.3), and the box
+/// paints in place in its group rather than waiting for the end of the layer.
+pub(crate) fn generated_box_in_translucent_inline(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_box_origin(key)
+        .filter(|_| document.nodes[key].display() != DisplayValue::InlineBlock)
+        .is_some_and(|(owner, _)| {
+            document
+                .inclusive_ancestors(owner)
+                .map_while(|id| {
+                    let cv = cascade.computed.get(id)?;
+                    (cv.display.is_inline_flow() || cv.display == DisplayValue::Contents)
+                        .then_some(cv)
+                })
+                .any(|cv| opacity_layer(cv).is_some())
+        })
+}
+
 /// The stack level a box that waits for the end of its layer paints at:
 /// its integer `z-index` when it is positioned or a flex or grid item, else
 /// zero (CSS 2.1 Appendix E steps 8 and 9).

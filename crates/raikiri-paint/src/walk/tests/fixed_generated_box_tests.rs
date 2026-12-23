@@ -120,3 +120,18 @@ fn a_negative_level_pseudo_element_box_paints_below_in_flow_blocks() {
         assert_eq!(red_bounds(&markup), [None], "{owner}");
     }
 }
+
+/// The box of an out-of-flow `::before` of a translucent inline element
+/// paints inside that element's opacity (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_paints_inside_its_inline_element_opacity() {
+    for (opacity, painted) in [("0", None), ("1", Some((0, 0, 29, 39)))] {
+        let markup = format!(
+            "<!DOCTYPE html><style>@page{{margin:0}}body{{margin:0}}\
+             .p::before{{content:'';position:absolute;top:0;left:0;\
+             width:30px;height:40px;background:red}}</style>\
+             <body><div>a <span class=p style='opacity:{opacity}'>b</span></div></body>"
+        );
+        assert_eq!(red_bounds(&markup), [painted], "opacity {opacity}");
+    }
+}

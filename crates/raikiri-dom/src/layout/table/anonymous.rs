@@ -1322,9 +1322,10 @@ impl Document {
     }
 
     /// The element and the `::before` or `::after` whose layout-only box is
-    /// the layout key `key`, if `key` is one (see [`generated_items`] and
+    /// the layout key `key`, if `key` is one (see `generated_items` and
     /// `generated_atomics`).
-    pub(crate) fn generated_box_origin(&self, key: usize) -> Option<(usize, PseudoElem)> {
+    #[doc(hidden)]
+    pub fn generated_box_origin(&self, key: usize) -> Option<(usize, PseudoElem)> {
         let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key) else {
             return None;
         };

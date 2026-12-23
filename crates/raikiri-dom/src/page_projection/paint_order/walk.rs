@@ -333,6 +333,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             && layer.allowed
             && !layer.flushing
             && paint_rules::defers_generated_box(self.document, self.cascade, key)
+            && !paint_rules::generated_box_in_translucent_inline(self.document, self.cascade, key)
         {
             layer.positioned.push(Frame::Paragraph(key));
             return true;
@@ -1103,7 +1104,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
                 .map(|key| match document.child_frame(key) {
                     Frame::Paragraph(key)
                         if defers
-                            && !paint_rules::generated_box_below_blocks(document, cascade, key) =>
+                            && !paint_rules::generated_box_below_blocks(document, cascade, key)
+                            && !paint_rules::generated_box_in_translucent_inline(
+                                document, cascade, key,
+                            ) =>
                     {
                         Frame::DeferredParagraph(key)
                     }

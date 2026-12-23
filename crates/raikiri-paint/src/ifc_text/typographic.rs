@@ -960,11 +960,17 @@ pub(super) fn in_fixed_containing_block(paragraph: Paragraph<'_>, piece: &Inline
 /// The opacities of the translucent inline elements of `paragraph` around
 /// `id`, a box laid out beside its lines, outermost first.
 pub(crate) fn enclosing_inline_opacities(paragraph: Paragraph<'_>, id: usize) -> Vec<(usize, f32)> {
-    let mut opacities: Vec<_> = paragraph
+    paragraph
         .document
         .parent_of(id)
-        .into_iter()
-        .flat_map(|parent| inline_ancestors(paragraph, parent))
+        .map(|parent| inline_opacities_from(paragraph, parent))
+        .unwrap_or_default()
+}
+
+/// The opacities of `element` and the inline elements around it in
+/// `paragraph`, outermost first, that a box inside `element` paints inside.
+pub(crate) fn inline_opacities_from(paragraph: Paragraph<'_>, element: usize) -> Vec<(usize, f32)> {
+    let mut opacities: Vec<_> = inline_ancestors(paragraph, element)
         .filter_map(|(id, opacity)| opacity.map(|opacity| (id, opacity)))
         .collect();
     opacities.reverse();
