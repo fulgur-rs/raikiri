@@ -515,6 +515,18 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(cell) = cell
                 && document.generated_atomic_id(child).is_none()
             {
+                // A fixed box at its static position is drawn from the page
+                // that holds that position on, not on the pages before it
+                // (Chromium).
+                if document
+                    .viewport_fixed_generated_values(cascade, child)
+                    .is_some()
+                    && document
+                        .fixed_static_page_origin(child)
+                        .is_some_and(|origin| origin > self.geometry.fixed_origin_y + 0.001)
+                {
+                    continue;
+                }
                 // The box of a `::before` or `::after` of an inline element
                 // paints inside the stacking contexts of that element and
                 // the inline elements around it, translucent ones or ones

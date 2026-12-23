@@ -474,3 +474,33 @@ fn an_out_of_flow_pseudo_element_paints_inside_its_inline_element_opacity() {
     }
     assert_eq!(inside, [1]);
 }
+
+/// The clip of an element that does not contain its out-of-flow `::before`
+/// leaves the pseudo-element's box alone (CSS Overflow 3 §3).
+#[test]
+fn an_out_of_flow_pseudo_element_escapes_its_elements_clip() {
+    for (position, content) in [
+        ("fixed", "<div>a</div>"),
+        ("absolute", "<div>a</div>"),
+        ("absolute", "a"),
+    ] {
+        let document = lay_out(&format!(
+            "<style>.p::before{{content:'';position:{position};top:50px;left:20px;\
+             width:30px;height:20px;background:red}}</style>\
+             <div class=p style='overflow:hidden;height:10px'>{content}</div>"
+        ));
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let mut depth = 0;
+        let mut inside = Vec::new();
+        for event in page.paint_order_for_text_runs(&runs) {
+            match event {
+                PaintEvent::PushClip(..) => depth += 1,
+                PaintEvent::PopClip => depth -= 1,
+                PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE => inside.push(depth),
+                _ => {}
+            }
+        }
+        assert_eq!(inside, [0], "{position} {content}");
+    }
+}

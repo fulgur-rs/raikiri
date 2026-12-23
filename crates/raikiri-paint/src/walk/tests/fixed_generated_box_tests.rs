@@ -213,3 +213,48 @@ fn an_out_of_flow_pseudo_element_box_paints_inside_its_inline_stacking_context()
     let pixel = &page[(30 * 100 + 30) * 4..][..3];
     assert!(pixel[2] > 200 && pixel[0] < 50, "{pixel:?}");
 }
+
+/// The clip of an element that does not contain its out-of-flow
+/// `::before` leaves the pseudo-element's box alone (CSS Overflow 3 §3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_escapes_its_elements_clip() {
+    for (position, content) in [
+        ("fixed", "a"),
+        ("absolute", "a"),
+        ("fixed", "<div>a</div>"),
+        ("absolute", "<div>a</div>"),
+        ("fixed", "<span style='position:relative'>a</span>"),
+        ("absolute", "<div style='position:relative'>a</div>"),
+    ] {
+        let markup = format!(
+            "<!DOCTYPE html><style>@page{{margin:0}}body{{margin:0}}\
+             .p::before{{content:'';position:{position};top:50px;left:20px;\
+             width:30px;height:20px;background:red}}</style>\
+             <body><div class=p style='overflow:hidden;height:10px'>{content}</div></body>"
+        );
+        assert_eq!(
+            red_bounds(&markup),
+            [Some((20, 50, 49, 69))],
+            "{position} {content}"
+        );
+    }
+}
+
+/// A fixed `::before` at its static position along the block axis is drawn
+/// from the page that holds that position on, not on the pages before it
+/// (Chromium).
+#[test]
+fn a_fixed_pseudo_element_box_at_its_static_position_skips_earlier_pages() {
+    let bounds = red_bounds(
+        "<!DOCTYPE html><style>@page{margin:0}body{margin:0}\
+         .p::before{content:'';position:fixed;left:20px;\
+         width:30px;height:20px;background:red}</style>\
+         <body><div style='height:150px'></div><div class=p>a</div>\
+         <div style='height:150px'></div></body>",
+    );
+    assert_eq!(bounds[0], None, "{bounds:?}");
+    assert!(
+        bounds[1].is_some() && bounds[1..].iter().all(|page| *page == bounds[1]),
+        "{bounds:?}"
+    );
+}

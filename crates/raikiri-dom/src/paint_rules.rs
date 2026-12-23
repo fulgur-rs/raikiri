@@ -1499,7 +1499,13 @@ pub fn escapes_overflow_clip(
     owner: usize,
     node_id: usize,
 ) -> bool {
-    let fixed = match cascade.computed.get(node_id).map(|cv| &cv.position) {
+    // The box of an out-of-flow `::before` or `::after` takes the style of
+    // its pseudo-element.
+    let computed = cascade
+        .computed
+        .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade));
+    let fixed = match computed.map(|cv| &cv.position) {
         Some(PositionValue::Absolute) => false,
         Some(PositionValue::Fixed) => true,
         _ => return false,
