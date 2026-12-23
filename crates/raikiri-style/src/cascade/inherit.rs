@@ -672,7 +672,13 @@ pub(crate) fn walk_from<D: StyleDom>(
     // Likewise for the candidates the pre-pass over an element's own
     // declarations looks at once `all` is spread over the properties.
     let mut declared_spread: Vec<Candidate> = Vec::new();
+    #[cfg(feature = "rendering-diagnostics")]
+    let mut visited = 0;
     while let Some(entry) = stack.pop() {
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            visited += 1;
+        }
         let WalkEntry {
             id,
             parent,
@@ -1266,6 +1272,14 @@ pub(crate) fn walk_from<D: StyleDom>(
     }
     collector.count_into(&mut out.counts);
     budget.count_into(&mut out.counts);
+    #[cfg(feature = "rendering-diagnostics")]
+    crate::rendering_diagnostics::record(|work| {
+        work.walks += 1;
+        work.nodes += visited;
+        work.selector_tests += out.counts.selector_tests;
+        work.selector_work += out.counts.selector_work;
+        work.declarations += out.counts.declarations_visited;
+    });
     Ok(out)
 }
 

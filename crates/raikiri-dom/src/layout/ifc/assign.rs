@@ -469,6 +469,27 @@ pub(crate) fn assign_ifc_roots(
         build_all(&mut state, candidates, &shared)
     });
     let roots = built.map(|built| {
+        // Both Rayon and sequential builds return in source order. Reused
+        // paragraphs did not invoke the shaper in this pass.
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| {
+            let mut count = |paragraph: &shodo::Paragraph| {
+                work.paragraphs += 1;
+                work.shaped_chars += paragraph.text().chars().count() as u64;
+            };
+            for (idx, projected) in &built {
+                if shared.get(*idx).is_some_and(Option::is_some) {
+                    continue;
+                }
+                count(&projected.paragraph);
+                if let Some(apart) = &projected.block_intrinsics {
+                    count(&apart.paragraph);
+                    for content in &apart.contents {
+                        count(&content.paragraph);
+                    }
+                }
+            }
+        });
         built
             .into_iter()
             .map(|(idx, projected)| (idx, IfcRoot::new(projected)))

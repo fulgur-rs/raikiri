@@ -960,3 +960,32 @@ fn relayouts_resolve_the_geometry_of_their_own_pages_only() {
         0
     );
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_distinguishes_geometry_and_measurement_retries() {
+    use crate::render::continuation::LEAVE_CONTENT_OUT;
+    // Keep the growing paragraph in the copy so it exceeds the measuring page limit.
+    let previous = LEAVE_CONTENT_OUT.replace(false);
+    let (out, work) =
+        crate::rendering_diagnostics::measure(|| run_with_page_limit(&growing_paragraph(120), 2));
+    LEAVE_CONTENT_OUT.set(previous);
+    assert_eq!(out.slices.len(), 2);
+    assert!(work.retries.geometry_changed > 0);
+    assert!(work.retries.measure_limit > 0);
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_a_float_moved_to_the_next_page() {
+    let (_, work) = crate::rendering_diagnostics::measure(|| {
+        run(
+            "<style>@page{size:200px 100px;margin:0} body{margin:0}</style>\
+            <div style='height:60px'></div>\
+            <div style='float:left;width:50px;height:60px;break-inside:avoid'></div>text",
+        )
+    });
+    assert!(work.layout.float_retries > 0);
+    assert_eq!(work.layout.pagination_retries, work.layout.float_retries);
+    assert_eq!(work.layout.column_retries, 0);
+}

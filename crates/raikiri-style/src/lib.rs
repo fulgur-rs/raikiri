@@ -672,3 +672,7 @@ pub use computed::custom_property_diagnostics::{
 #[cfg(any(test, feature = "grid-area-diagnostics"))]
 #[doc(hidden)]
 pub mod grid_area_diagnostics;
+
+#[cfg(feature = "rendering-diagnostics")]
+#[doc(hidden)]
+pub mod rendering_diagnostics;

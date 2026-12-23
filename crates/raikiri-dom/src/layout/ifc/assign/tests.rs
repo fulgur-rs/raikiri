@@ -2033,7 +2033,14 @@ fn continuation_paragraphs_share_only_matching_text_sources() {
     let mut next = fixture.doc.extract_continuation(ids.clone()).unwrap();
     let next_style = fixture.cascade.extract(&ids);
     next.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    #[cfg(feature = "rendering-diagnostics")]
+    let previous = crate::rendering_diagnostics::replace(Some(Default::default()));
     crate::layout::apply_computed_to_style(&mut next, &next_style).unwrap();
+    #[cfg(feature = "rendering-diagnostics")]
+    {
+        let work = crate::rendering_diagnostics::replace(previous).unwrap();
+        assert_eq!((work.paragraphs, work.shaped_chars), (0, 0));
+    }
     assert_eq!(paragraph(&first), paragraph(&next));
 
     let mut rtl = fixture.cascade.extract(&ids);
@@ -2068,4 +2075,58 @@ fn continuation_paragraphs_share_only_matching_text_sources() {
     split.inherit_continuation_paragraphs(&next_style, &first, &cascade);
     crate::layout::apply_computed_to_style(&mut split, &next_style).unwrap();
     assert_ne!(paragraph(&first), paragraph(&split));
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_each_parallel_paragraph_once() {
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+    let run = |parallel| {
+        let mut fixture = many_paragraphs(64);
+        enable(&mut fixture);
+        let previous = replace(Some(LayoutWork::default()));
+        let output = signature(fixture, parallel);
+        (output, replace(previous).unwrap())
+    };
+    let sequential = run(false);
+    let parallel = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| run(true));
+    assert_eq!(parallel, sequential);
+    assert_eq!(parallel.1.paragraphs, 64);
+    assert_eq!(parallel.1.shaped_chars, 17 * 64 + 9 * 2 + 54 * 3);
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_block_pseudo_intrinsic_paragraphs() {
+    use crate::layout::ifc::test_support::sheet_fixture;
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+
+    for parallel in [false, true] {
+        let mut fixture = sheet_fixture(
+            "div::before { display:block; content:'前' } div::after { display:block; content:'end' }",
+            "",
+            |doc, root| {
+                doc.append_text(root, "body");
+            },
+        );
+        enable(&mut fixture);
+        fixture.doc.set_ifc_parallel_build(parallel);
+        fixture.doc.set_ifc_parallel_threshold(0);
+        let previous = replace(Some(LayoutWork::default()));
+        assign(&mut fixture);
+        let work = replace(previous).unwrap();
+
+        let root = fixture.doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        let apart = root.block_intrinsics.as_ref().unwrap();
+        assert_eq!(apart.contents.len(), 2);
+        assert_eq!(work.paragraphs, 4);
+        let chars = root.paragraph.text().chars().count()
+            + apart.paragraph.text().chars().count()
+            + "前end".chars().count();
+        assert_eq!(work.shaped_chars, chars as u64);
+    }
 }

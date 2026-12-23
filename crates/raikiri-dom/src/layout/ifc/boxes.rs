@@ -1105,6 +1105,8 @@ fn run_boxes_segment(
             .map(super::prebreak::Prepared::into_result)
             .or_else(|| {
                 with_state(tree, |state| {
+                    #[cfg(feature = "rendering-diagnostics")]
+                    crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                     root.line_paragraph.next_line(
                         &mut state.layout_cx,
                         token,
@@ -1274,6 +1276,8 @@ fn run_boxes_segment(
                         return None;
                     }
                     let next = with_state(tree, |state| {
+                        #[cfg(feature = "rendering-diagnostics")]
+                        crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                         root.line_paragraph.next_line(
                             &mut state.layout_cx,
                             line.break_token(),
@@ -2244,6 +2248,8 @@ fn generated_block_lines_height(
             let (options, _) = open.line_options(count);
             let options = with_group_align(options, &root.options);
             let result = with_state(tree, |state| {
+                #[cfg(feature = "rendering-diagnostics")]
+                crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                 root.line_paragraph.next_line(
                     &mut state.layout_cx,
                     token,

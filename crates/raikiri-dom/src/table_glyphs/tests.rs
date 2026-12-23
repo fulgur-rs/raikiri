@@ -38,6 +38,50 @@ fn test_fonts() -> shodo::font::FontCollection {
     .unwrap()
 }
 
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_only_materialized_table_lines() {
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+    use shodo::node::{NodeId, TextSource};
+
+    let mut style = shodo::style::ParagraphStyle::default();
+    style.root.font_families = vec![shodo::style::FontFamily::Named("Ahem".into())];
+    let mut input = shodo::ParagraphBuilder::new(&style, &Default::default());
+    input.push_text(
+        TextSource::Dom {
+            node: NodeId(1),
+            offset: 0,
+        },
+        "123",
+    );
+    let paragraph = input
+        .build(&mut shodo::LayoutContext::new(), &test_fonts())
+        .unwrap();
+    let store = TestStore::default();
+    let mut cx = None;
+    let previous = replace(Some(LayoutWork::default()));
+    // The first request lacks shaping data. The last uses an existing record.
+    for shaping in [
+        None,
+        Some(TableGlyphStyle::default()),
+        Some(TableGlyphStyle::default()),
+    ] {
+        capture(
+            &store,
+            1,
+            "123",
+            &paragraph,
+            &Default::default(),
+            || shaping,
+            &mut cx,
+        );
+    }
+    let work = replace(previous).unwrap();
+    assert!(store.read(1, "123").is_some());
+    assert_eq!(work.line_calls, 1);
+    assert_eq!(work.prebreak_calls, 0);
+}
+
 #[test]
 fn measured_glyphs_match_projected_text_and_require_compatible_sample() {
     let mut document = crate::Document::new();

@@ -844,7 +844,11 @@ pub fn resolve_initial_page_context(
     }
 
     const MAX_INITIAL_PAGE_CONTEXT_PASSES: u32 = 3;
-    for _ in 0..MAX_INITIAL_PAGE_CONTEXT_PASSES {
+    for _pass in 0..MAX_INITIAL_PAGE_CONTEXT_PASSES {
+        #[cfg(feature = "rendering-diagnostics")]
+        if _pass > 0 {
+            crate::rendering_diagnostics::record(|work| work.initial_page_retries += 1);
+        }
         let mut probe_document = document.clone();
         // A page context changes no paragraph: every probe, and the caller's
         // first layout, breaks the lines of the first probe's paragraphs.

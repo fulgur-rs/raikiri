@@ -1227,6 +1227,8 @@ impl LayoutSession<'_> {
     ) -> LayoutOutput {
         self.assert_style_queries_allowed();
         let idx = usize::from(node_id);
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.node_visits += 1);
         if !self.context.recursion.enter(idx) {
             return LayoutOutput::HIDDEN;
         }

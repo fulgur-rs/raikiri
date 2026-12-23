@@ -2836,3 +2836,13 @@ fn renders_sharing_resources_decode_each_web_font_once() {
     assert!(reconfigured.decoded_fonts().is_empty());
     assert_eq!(resources.decoded_fonts().len(), 1);
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_strict_confirmation_of_a_truncated_schedule() {
+    let (_, work) = crate::rendering_diagnostics::measure(|| {
+        pipeline_error_under_page_limit("<p>first</p><p style='break-before:page'>second</p>", 1)
+    });
+    assert_eq!(work.retries.strict_page_limit, 1);
+    assert_eq!(work.retries.geometry_changed, 0);
+}
