@@ -415,6 +415,27 @@ fn a_negative_level_pseudo_element_box_paints_before_the_blocks() {
     );
 }
 
+/// The box of a `::before` with a negative stack level laid out beside the
+/// lines of a paragraph paints, with its own text, before those lines (CSS
+/// 2.1 Appendix E steps 3 and 7).
+#[test]
+fn a_negative_level_pseudo_element_box_paints_before_the_lines() {
+    for owner in ["div", "span"] {
+        let order = paint_order(&format!(
+            "<style>.p{{position:relative}}.p::before{{content:'x';position:absolute;\
+             z-index:-1;width:30px;height:40px;background:red}}</style>\
+             <div style='width:300px'><{owner} class=p>A</{owner}></div>"
+        ));
+        // The box of the `::before` and its text paint before the text of
+        // the paragraph.
+        let order: Vec<_> = order
+            .iter()
+            .filter(|event| !event.starts_with("box"))
+            .collect();
+        assert_eq!(order, ["before", "text", "text"], "{owner}");
+    }
+}
+
 /// The box of an out-of-flow `::before` of a translucent inline element
 /// paints inside that element's opacity (CSS Color 4 §3.3).
 #[test]

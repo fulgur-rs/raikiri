@@ -167,3 +167,28 @@ fn an_out_of_flow_pseudo_element_box_composites_with_its_inline_element() {
     assert_eq!(both, element);
     assert_eq!(pseudo, element);
 }
+
+/// The box of an out-of-flow `::before` with a negative stack level paints
+/// below the lines of its paragraph (CSS 2.1 Appendix E steps 3 and 7).
+#[test]
+fn a_negative_level_pseudo_element_box_paints_below_the_lines() {
+    for owner in ["div", "span"] {
+        let pages = render_pages(&format!(
+            "<!DOCTYPE html><style>@page{{margin:0}}body{{margin:0}}\
+             .p{{position:relative;font:40px/1 serif;color:blue}}\
+             .p::before{{content:'';position:absolute;top:0;left:0;\
+             z-index:-1;width:100px;height:60px;background:red}}</style>\
+             <body><div><{owner} class=p>MMM</{owner}></div></body>"
+        ));
+        let [page] = &pages[..] else {
+            panic!("one page");
+        };
+        let blue = (0..60 * 100)
+            .filter(|at| {
+                let pixel = &page[at * 4..][..3];
+                pixel[2] > 200 && pixel[0] < 50
+            })
+            .count();
+        assert!(blue > 100, "{owner}: {blue} blue pixels");
+    }
+}

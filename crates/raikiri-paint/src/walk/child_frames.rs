@@ -534,6 +534,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     Vec::new()
                 };
                 let in_place = !inline_opacities.is_empty();
+                // A box with a negative stack level paints in its place,
+                // below the in-flow blocks it sorts before and below the
+                // paragraph's lines (CSS 2.1 Appendix E steps 3 and 7).
+                let below =
+                    raikiri_dom::paint_rules::generated_box_below_blocks(document, cascade, child);
+                let frames = if below && node.is_ifc_root() {
+                    &mut below_lines_frames
+                } else {
+                    &mut child_frames
+                };
                 let captured = in_place && plan.hold_lines;
                 let wrapped = if captured {
                     &[][..]
@@ -541,36 +551,30 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     &inline_opacities[..]
                 };
                 if captured {
-                    child_frames.push(PaintFrame::EndBox {
+                    frames.push(PaintFrame::EndBox {
                         root: node_id,
                         node_id: child,
-                        early: false,
+                        early: below,
                     });
                 }
-                child_frames.extend(wrapped.iter().map(|_| PaintFrame::PopOpacity));
+                frames.extend(wrapped.iter().map(|_| PaintFrame::PopOpacity));
                 let positioned = !in_place
                     && raikiri_dom::paint_rules::defers_generated_box(document, cascade, child);
-                // A box with a negative stack level paints in its place,
-                // below the in-flow blocks it sorts before.
-                let defers = plan.defers
-                    && !in_place
-                    && !raikiri_dom::paint_rules::generated_box_below_blocks(
-                        document, cascade, child,
-                    );
-                child_frames.push(
+                let defers = plan.defers && !in_place && !below;
+                frames.push(
                     self.anonymous_cell_frame(node_id, child, cell, origin, defers, positioned),
                 );
-                child_frames.extend(
+                frames.extend(
                     wrapped
                         .iter()
                         .rev()
                         .map(|&(node_id, alpha)| PaintFrame::PushOpacity { node_id, alpha }),
                 );
                 if captured {
-                    child_frames.push(PaintFrame::BeginBox {
+                    frames.push(PaintFrame::BeginBox {
                         root: node_id,
                         node_id: child,
-                        early: false,
+                        early: below,
                     });
                 }
                 continue;
