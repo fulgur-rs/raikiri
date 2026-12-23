@@ -5410,6 +5410,8 @@ fn layout_pages_core(
     let mut break_top_nodes = HashSet::new();
     let mut break_top_growths = 0;
     let mut break_top_settled = None;
+    #[cfg(feature = "rendering-diagnostics")]
+    let mut retry_causes = (false, false);
     while attempts
         < 3 + page_filled_origins.len()
             + spanning_origins.len()
@@ -5420,6 +5422,15 @@ fn layout_pages_core(
             + line_extent_floats.len()
             + line_gap_growths.min(MAX_LINE_GAP_ATTEMPTS)
     {
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| {
+            work.pagination_attempts += 1;
+            if attempts != 0 {
+                work.pagination_retries += 1;
+                work.column_retries += u64::from(retry_causes.0);
+                work.float_retries += u64::from(retry_causes.1);
+            }
+        });
         attempts += 1;
         let mut next = layout_pages_attempt(
             document,
@@ -5472,6 +5483,16 @@ fn layout_pages_core(
             && next.page_filled_origins == page_filled_origins
             && next.spanner_growth == spanner_growth;
         flow_retries += usize::from(settled_apart_from_flows);
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            retry_causes = (
+                next.moved_columns
+                    || next.spanning_origins != spanning_origins
+                    || next.page_filled_origins != page_filled_origins
+                    || next.spanner_growth != spanner_growth,
+                next.resumptions != resumptions,
+            );
+        }
         unpaged_plain_columns |= next.moved_columns;
         resumptions = next.resumptions;
         spanning_origins = next.spanning_origins;

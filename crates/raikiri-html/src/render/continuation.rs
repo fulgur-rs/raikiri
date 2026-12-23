@@ -760,7 +760,13 @@ fn relayout_with_windows(
         before
     };
     // `continues` tells whether the content before the start is left out.
+    #[cfg(feature = "rendering-diagnostics")]
+    let tried = std::cell::Cell::new(false);
     let relayout = |left: &[usize], continues: bool| {
+        #[cfg(feature = "rendering-diagnostics")]
+        if tried.replace(true) {
+            crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
+        }
         relayout_from(
             inputs,
             axis,
@@ -1402,7 +1408,11 @@ impl<'a> Relayout<'a> {
         let control = PageLayoutControl::for_geometry_discovery(self.inputs.max_pages)
             .with_abort_check(self.inputs.abort_check);
         let mut token_y = None;
-        for _ in 0..MAX_MEASURE_PASSES {
+        for _pass in 0..MAX_MEASURE_PASSES {
+            #[cfg(feature = "rendering-diagnostics")]
+            if _pass > 0 {
+                crate::rendering_diagnostics::record(|work| work.retries.measure_limit += 1);
+            }
             let measured = self.lay_out_measuring_pages(measure_height, &control)?;
             // Content taller than one measuring page runs onto the next, so the
             // token's offset counts from the first measuring page.
@@ -1503,7 +1513,19 @@ impl<'a> Relayout<'a> {
                 .saturating_add(skipped as u32)
         }))
         .with_abort_check(self.inputs.abort_check);
-        for _ in 0..MAX_SCHEDULE_PASSES {
+        #[cfg(feature = "rendering-diagnostics")]
+        let mut changed = false;
+        for _pass in 0..MAX_SCHEDULE_PASSES {
+            #[cfg(feature = "rendering-diagnostics")]
+            if _pass > 0 {
+                crate::rendering_diagnostics::record(|work| {
+                    if changed {
+                        work.retries.height_changed += 1;
+                    } else {
+                        work.retries.schedule_short += 1;
+                    }
+                });
+            }
             #[cfg(test)]
             SCHEDULE_PASSES.with(|passes| passes.set(passes.get() + 1));
             let laid_out = self.lay_out_steps(&steps, skipped, &control)?;
@@ -1513,6 +1535,23 @@ impl<'a> Relayout<'a> {
             let pages = self.resumed_pages(&laid_out[skipped..]);
             let resumed = self.resumed_geometries(&pages);
             let next_steps = schedule.steps(self.axis, &resumed);
+            #[cfg(feature = "rendering-diagnostics")]
+            {
+                changed =
+                    !schedule_is_stable(&next_steps[..next_steps.len().min(steps.len())], &steps);
+                crate::rendering_diagnostics::record(|work| {
+                    work.schedules
+                        .push(crate::rendering_diagnostics::SchedulePass {
+                            first_page: page,
+                            pass: _pass,
+                            predicted: steps.len() - skipped,
+                            actual: pages.len(),
+                            height_changed: changed,
+                            input_bytes: None,
+                            shadow: None,
+                        })
+                });
+            }
             if !schedule_is_stable(&next_steps, &steps) {
                 steps = next_steps;
                 continue;

@@ -424,6 +424,14 @@ impl PageLayout<'_, '_> {
                 break;
             }
 
+            #[cfg(feature = "rendering-diagnostics")]
+            crate::rendering_diagnostics::record(|work| {
+                if geometry_varies || schedule_must_be_applied {
+                    work.retries.geometry_changed += 1;
+                } else {
+                    work.retries.strict_page_limit += 1;
+                }
+            });
             let schedule = page_geometry_schedule(&page_geometries, slices);
             // The first pagination pass establishes page count, names, and source
             // coordinates. If page selectors resolve different used geometry, rerun
@@ -461,6 +469,8 @@ impl PageLayout<'_, '_> {
                 // The soft pass confirmed the geometry schedule only for the
                 // configured prefix. Re-run it strictly before treating that
                 // prefix as a complete document.
+                #[cfg(feature = "rendering-diagnostics")]
+                crate::rendering_diagnostics::record(|work| work.retries.strict_page_limit += 1);
                 *slices = layout_pages_with_options(
                     document,
                     self.first_cascade,

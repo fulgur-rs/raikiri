@@ -541,6 +541,8 @@ pub(in crate::render) fn attempt(
                     .filter(|&last| last != usize::MAX && last > end)
                     .max();
                 if let Some(last) = needed {
+                    #[cfg(feature = "rendering-diagnostics")]
+                    crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
                     count = last - group;
                     continue;
                 }
@@ -552,6 +554,8 @@ pub(in crate::render) fn attempt(
                         .any(|f| f.node().0 as usize == guard)
                 });
                 if !matches!(boundary,Some(at) if at>=2) {
+                    #[cfg(feature = "rendering-diagnostics")]
+                    crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
                     count = count.saturating_mul(2);
                     continue;
                 }

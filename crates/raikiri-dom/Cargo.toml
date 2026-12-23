@@ -14,6 +14,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+rendering-diagnostics = []
 base-url-diagnostics = []
 insertion-diagnostics = []
 continuation-diagnostics = []

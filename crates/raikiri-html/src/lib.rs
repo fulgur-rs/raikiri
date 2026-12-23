@@ -154,3 +154,6 @@ mod running_cache_diagnostics;
 pub use running_cache_diagnostics::{
     RunningCacheWork, begin_running_cache_diagnostics, finish_running_cache_diagnostics,
 };
+
+#[cfg(feature = "rendering-diagnostics")]
+pub mod rendering_diagnostics;

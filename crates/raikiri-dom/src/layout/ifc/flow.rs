@@ -433,6 +433,8 @@ pub(crate) fn place_lines(
             );
             constraint.block_offset = top;
             constraint.block_start_leading = leading;
+            #[cfg(feature = "rendering-diagnostics")]
+            crate::rendering_diagnostics::record(|work| work.line_calls += 1);
             match paragraph.next_line(cx, token, options, &constraint, atomics) {
                 LineResult::Line(line) => {
                     let wanted = if lines.is_empty() {

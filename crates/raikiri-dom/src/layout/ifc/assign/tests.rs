@@ -2069,3 +2069,25 @@ fn continuation_paragraphs_share_only_matching_text_sources() {
     crate::layout::apply_computed_to_style(&mut split, &next_style).unwrap();
     assert_ne!(paragraph(&first), paragraph(&split));
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_each_parallel_paragraph_once() {
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+    let run = |parallel| {
+        let mut fixture = many_paragraphs(64);
+        enable(&mut fixture);
+        let previous = replace(Some(LayoutWork::default()));
+        let output = signature(fixture, parallel);
+        (output, replace(previous).unwrap())
+    };
+    let sequential = run(false);
+    let parallel = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| run(true));
+    assert_eq!(parallel, sequential);
+    assert_eq!(parallel.1.paragraphs, 64);
+    assert_eq!(parallel.1.shaped_chars, 17 * 64 + 9 * 2 + 54 * 3);
+}

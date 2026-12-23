@@ -198,3 +198,7 @@ mod base_url_diagnostics;
 pub use base_url_diagnostics::{
     BaseUrlWork, begin_base_url_diagnostics, finish_base_url_diagnostics,
 };
+
+#[cfg(feature = "rendering-diagnostics")]
+#[doc(hidden)]
+pub mod rendering_diagnostics;

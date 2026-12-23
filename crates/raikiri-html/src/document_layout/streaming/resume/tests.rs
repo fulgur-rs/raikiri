@@ -1204,3 +1204,49 @@ fn forced_breaks_and_floats_on_named_pages_resume_like_batch() {
     html.push_str("</body>");
     assert_resumes_like_batch(&html);
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_separates_schedule_shortage_from_height_changes() {
+    let html = format!(
+        "<style>p {{ margin:0;break-before:page }}</style><body>{}",
+        paragraphs(40, 2)
+    );
+    let (document, point) = resume_point_of(&html, 1);
+    let (status, work) = crate::rendering_diagnostics::measure(|| {
+        resumed_layout(&document, &point, LayoutConfig::default()).unwrap()
+    });
+    let Some(LayoutStatus::Completed(layout)) = status else {
+        panic!("resume failed")
+    };
+    let initial = &work.schedules[0];
+    assert_eq!(initial.predicted, 32);
+    assert_eq!(
+        initial.actual,
+        (layout.page_count() - point.first_page) as usize
+    );
+    assert!(initial.actual > initial.predicted);
+    assert_eq!(work.retries.schedule_short, 1);
+    assert_eq!(work.retries.height_changed, 0);
+    assert_eq!(work.schedules[1].predicted, initial.actual);
+    assert!(work.layout.pagination_attempts >= 2);
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_matches_stream_summary_and_leaves_pages_unchanged() {
+    let html = format!("<!doctype html><body>{}</body>", paragraphs(90, 60));
+    let (plain, _, _) = stream(&html, 2048);
+    let ((pages, summary, _), work) = crate::rendering_diagnostics::measure(|| stream(&html, 2048));
+    assert_eq!(plain, pages);
+    assert!(summary.diagnostics.resumed_layouts > 1);
+    let accuracy = work.resume_accuracy();
+    assert_eq!(accuracy.samples, summary.diagnostics.resumed_layouts);
+    assert!(work.schedules.iter().any(|pass| pass.shadow.is_some()));
+    assert_eq!(
+        work.retries.resume_rejected,
+        summary.diagnostics.resume_attempts - summary.diagnostics.resumed_layouts
+    );
+    assert!(work.layout.node_visits > 0);
+    assert!(work.cascade.walks > 2);
+}

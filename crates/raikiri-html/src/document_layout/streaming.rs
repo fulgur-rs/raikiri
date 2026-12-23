@@ -533,6 +533,8 @@ pub struct StreamingLayout<'r, 'a, S> {
 /// What the pages delivered so far fix for the later layouts of a stream.
 #[derive(Default)]
 struct Progress {
+    #[cfg(feature = "rendering-diagnostics")]
+    history: crate::rendering_diagnostics::StreamHistory,
     /// Pages already handed to the sink.
     delivered: u32,
     /// Node count of the document whose pages were delivered first. Fixed
@@ -569,6 +571,10 @@ impl Progress {
             .resume
             .as_ref()
             .filter(|_| can_resume(&document, self.late_nodes_from));
+        #[cfg(feature = "rendering-diagnostics")]
+        let mut start = 0;
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| start = work.schedules.len());
         let Some((document, laid_out, mut events)) = settings.layout_without_late_boxes(
             document,
             self.late_nodes_from,
@@ -579,6 +585,17 @@ impl Progress {
         else {
             return Ok(None);
         };
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| {
+            if resume.is_some()
+                && settings.last_resumed.get()
+                && let Some(pass) = work.schedules.get_mut(start)
+            {
+                self.history.observe(pass);
+            } else {
+                self.history.fresh();
+            }
+        });
         drop_delivered_events(&mut events, &self.delivered_nodes);
         let left_out = settings.left_out(&document, resume);
         self.earlier_warnings.record(&laid_out, &left_out);
@@ -956,6 +973,8 @@ impl Settings<'_, '_> {
             return Ok(Some((document, laid_out, events)));
         }
         drop(laid_out);
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.retries.late_boxes += 1);
         hidden.extend(&late);
         document = self.hide_elements(document, &late)?;
         document
@@ -994,6 +1013,10 @@ impl Settings<'_, '_> {
             #[cfg(test)]
             self.resumed.set(self.resumed.get() + 1);
             return Ok(completed(status, events));
+        }
+        #[cfg(feature = "rendering-diagnostics")]
+        if resume.is_some() {
+            crate::rendering_diagnostics::record(|work| work.retries.resume_rejected += 1);
         }
         self.last_resumed.set(false);
         let (status, events) = self
@@ -1561,6 +1584,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             }
             return Ok(());
         }
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            self.progress.history.bytes = self.parsed_bytes;
+        }
         let Some((document, laid_out, events)) = self.progress.lay_out(&self.settings, document)?
         else {
             self.aborted = true;
@@ -1714,6 +1741,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 }
             }
             self.replay_table(replay)?;
+        }
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            self.progress.history.bytes = self.parsed_bytes;
         }
         let Self {
             recycled_snapshot,
