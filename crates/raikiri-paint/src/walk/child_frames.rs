@@ -516,24 +516,25 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 && document.generated_atomic_id(child).is_none()
             {
                 // The box of a `::before` or `::after` of an inline element
-                // paints inside the opacities of that element and the inline
-                // elements around it. Each of them is a stacking context,
-                // inside which the box paints in place. Beside held lines
-                // the box joins the element's group, which composites it
-                // with the rest of the element's paint.
-                let inline_opacities = if node.is_ifc_root() {
-                    crate::ifc_text::enclosing_inline_opacities(
-                        crate::ifc_text::Paragraph {
-                            document,
-                            cascade,
-                            root_id: node_id,
-                        },
-                        child,
+                // paints inside the stacking contexts of that element and
+                // the inline elements around it, translucent ones or ones
+                // with a stack level, in place. Beside held lines the box
+                // joins the element's group, which composites it with the
+                // rest of the element's paint; beside other lines it paints
+                // inside the elements' opacities.
+                let paragraph = crate::ifc_text::Paragraph {
+                    document,
+                    cascade,
+                    root_id: node_id,
+                };
+                let (inline_opacities, in_place) = if node.is_ifc_root() {
+                    (
+                        crate::ifc_text::enclosing_inline_opacities(paragraph, child),
+                        crate::ifc_text::box_in_inline_group(paragraph, child),
                     )
                 } else {
-                    Vec::new()
+                    (Vec::new(), false)
                 };
-                let in_place = !inline_opacities.is_empty();
                 // A box with a negative stack level paints in its place,
                 // below the in-flow blocks it sorts before and below the
                 // paragraph's lines (CSS 2.1 Appendix E steps 3 and 7).

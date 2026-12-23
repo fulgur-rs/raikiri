@@ -192,3 +192,24 @@ fn a_negative_level_pseudo_element_box_paints_below_the_lines() {
         assert!(blue > 100, "{owner}: {blue} blue pixels");
     }
 }
+
+/// The box of an out-of-flow `::before` of a positioned inline element with
+/// a stack level paints inside that element's stacking context, at the
+/// element's level, whatever its own level (CSS 2.1 Appendix E step 8).
+#[test]
+fn an_out_of_flow_pseudo_element_box_paints_inside_its_inline_stacking_context() {
+    let pages = render_pages(
+        "<!DOCTYPE html><style>@page{margin:0}body{margin:0}\
+         .p{position:relative;z-index:0}\
+         .p::before{content:'';position:absolute;top:0;left:0;\
+         z-index:2;width:60px;height:60px;background:red}</style>\
+         <body><div><span class=p>M</span></div>\
+         <div style='position:absolute;z-index:1;top:0;left:0;\
+         width:60px;height:60px;background:blue'></div></body>",
+    );
+    let [page] = &pages[..] else {
+        panic!("one page");
+    };
+    let pixel = &page[(30 * 100 + 30) * 4..][..3];
+    assert!(pixel[2] > 200 && pixel[0] < 50, "{pixel:?}");
+}

@@ -421,26 +421,7 @@ fn element_group_in(
     // Allocate the outer groups first, in the order their elements are
     // first painted.
     for (id, opacity) in path.into_iter().rev() {
-        if opacity.is_some()
-            || raikiri_dom::paint_rules::negative_inline_group(
-                paragraph.document,
-                paragraph.cascade,
-                paragraph.root_id,
-                id,
-            )
-            || raikiri_dom::paint_rules::inline_stacking_group(
-                paragraph.document,
-                paragraph.cascade,
-                paragraph.root_id,
-                id,
-            )
-            || raikiri_dom::paint_rules::first_line_stacking_group(
-                paragraph.document,
-                paragraph.cascade,
-                paragraph.root_id,
-                id,
-            )
-        {
+        if forms_group(paragraph, id, opacity) {
             group = Some(groups.push(GroupSpec {
                 opacity,
                 level: element_stack_level(paragraph.cascade, id),
@@ -451,6 +432,25 @@ fn element_group_in(
         groups.record(id, group);
     }
     group
+}
+
+/// Whether inline element `id` of `paragraph`, of group opacity `opacity`,
+/// composites its paint as a group of its own.
+fn forms_group(paragraph: Paragraph<'_>, id: usize, opacity: Option<f32>) -> bool {
+    let (document, cascade, root) = (paragraph.document, paragraph.cascade, paragraph.root_id);
+    opacity.is_some()
+        || raikiri_dom::paint_rules::negative_inline_group(document, cascade, root, id)
+        || raikiri_dom::paint_rules::inline_stacking_group(document, cascade, root, id)
+        || raikiri_dom::paint_rules::first_line_stacking_group(document, cascade, root, id)
+}
+
+/// Whether `id`, a box laid out beside the lines of `paragraph`, is inside
+/// the group of an inline element: a translucent one or one that is a
+/// stacking context, inside which it paints.
+pub(crate) fn box_in_inline_group(paragraph: Paragraph<'_>, id: usize) -> bool {
+    box_parent(paragraph.document, id).is_some_and(|parent| {
+        inline_ancestors(paragraph, parent).any(|(id, opacity)| forms_group(paragraph, id, opacity))
+    })
 }
 
 pub(super) struct TypographicPaint {

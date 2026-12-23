@@ -436,6 +436,21 @@ fn a_negative_level_pseudo_element_box_paints_before_the_lines() {
     }
 }
 
+/// The box of an out-of-flow `::before` of a positioned inline element with
+/// a stack level paints inside that element's stacking context, at the
+/// element's level, whatever its own level (CSS 2.1 Appendix E step 8).
+#[test]
+fn an_out_of_flow_pseudo_element_paints_inside_its_inline_stacking_context() {
+    let order = paint_order(
+        "<style>.p{position:relative;z-index:0}.p::before{content:'';\
+         position:absolute;z-index:2;width:30px;height:40px;background:red}</style>\
+         <div><span class=p>A</span></div>\
+         <div style='position:absolute;z-index:1;width:60px;height:60px;background:blue'></div>",
+    );
+    let at = |name: &str| order.iter().position(|event| event == name).unwrap();
+    assert!(at("before") < at("box 60"), "{order:?}");
+}
+
 /// The box of an out-of-flow `::before` of a translucent inline element
 /// paints inside that element's opacity (CSS Color 4 §3.3).
 #[test]

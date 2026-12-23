@@ -32,7 +32,9 @@ use line_paint::{LinePaint, block_pieces, kept_whole_box};
 mod prepared;
 pub(crate) use prepared::ParagraphPreparations;
 mod typographic;
-pub(crate) use typographic::{BackgroundSlice, Paragraph, enclosing_inline_opacities};
+pub(crate) use typographic::{
+    BackgroundSlice, Paragraph, box_in_inline_group, enclosing_inline_opacities,
+};
 
 /// Content-box origin of an ifc root in page coordinates.
 #[derive(Clone, Copy, Debug)]
