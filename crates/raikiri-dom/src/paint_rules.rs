@@ -659,46 +659,47 @@ pub fn element_opacity_layer(document: &Document, id: usize, cv: &ComputedValues
 
 /// The group opacity a `::before`, `::after` or `::first-letter` laid out in
 /// its paragraph paints its boxes, images and text with, by the generated id
-/// of `generated_node_id`. Out-of-flow pseudo-elements are not in a
-/// paragraph and form no group there, nor does a floated `::first-letter`. A
-/// floated `::before` or `::after` is the block-level box in the paragraph
-/// of a float of its own, where it has one (see
-/// `generated_items` in [`crate::layout::table::anonymous`]).
+/// of `generated_node_id`. A floated or out-of-flow `::first-letter` is not
+/// in the paragraph and forms no group there. A floated or out-of-flow
+/// `::before` or `::after` is the block-level box in the paragraph of a box
+/// of its own, where it has one (see `generated_items` in
+/// [`crate::layout::table::anonymous`]), and composites there.
 pub fn pseudo_opacity_layer(cascade: &CascadeResult, id: usize) -> Option<f32> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
-    if !matches!(
-        pseudo,
-        PseudoElem::Before | PseudoElem::After | PseudoElem::FirstLetter
-    ) {
-        return None;
-    }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
-        cv.position,
-        PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && (matches!(cv.float, FloatValue::None) || pseudo != PseudoElem::FirstLetter))
-        .then(|| opacity_layer(cv))
-        .flatten()
+    let in_paragraph = match pseudo {
+        PseudoElem::Before | PseudoElem::After => true,
+        PseudoElem::FirstLetter => {
+            matches!(
+                cv.position,
+                PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
+            ) && matches!(cv.float, FloatValue::None)
+        }
+        _ => false,
+    };
+    in_paragraph.then(|| opacity_layer(cv)).flatten()
 }
 
-/// The style of a `::before` or `::after` laid out in its paragraph, by its
-/// generated id, when its box can take a `transform`. Only an atomic
-/// inline-level pseudo-element can, or one that an image alone in its
-/// `content` replaces (CSS Content 3 §2.1): a non-replaced inline box is not
-/// transformable (CSS Transforms 1 §3). Floated and out-of-flow
-/// pseudo-elements are not in the paragraph.
+/// The style of a `::before` or `::after`, by its generated id, when its box
+/// can take a `transform`. An atomic inline-level pseudo-element can, or one
+/// that an image alone in its `content` replaces (CSS Content 3 §2.1): a
+/// non-replaced inline box is not transformable (CSS Transforms 1 §3). A
+/// floated or out-of-flow one is block-level and can too; it is the box in
+/// the paragraph of a box of its own (see `generated_items` in
+/// [`crate::layout::table::anonymous`]).
 fn transformable_pseudo(cascade: &CascadeResult, id: usize) -> Option<&ComputedValues> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
     if !matches!(pseudo, PseudoElem::Before | PseudoElem::After) {
         return None;
     }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
+    let in_line = matches!(
         cv.position,
         PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && matches!(cv.float, FloatValue::None)
-        && (cv.display.is_atomic_inline_level()
-            || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }])))
+    ) && matches!(cv.float, FloatValue::None);
+    (!in_line
+        || cv.display.is_atomic_inline_level()
+        || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }]))
     .then_some(cv)
 }
 
@@ -1498,7 +1499,13 @@ pub fn escapes_overflow_clip(
     owner: usize,
     node_id: usize,
 ) -> bool {
-    let fixed = match cascade.computed.get(node_id).map(|cv| &cv.position) {
+    // The box of an out-of-flow `::before` or `::after` takes the style of
+    // its pseudo-element.
+    let computed = cascade
+        .computed
+        .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade));
+    let fixed = match computed.map(|cv| &cv.position) {
         Some(PositionValue::Absolute) => false,
         Some(PositionValue::Fixed) => true,
         _ => return false,
@@ -1640,6 +1647,62 @@ pub enum PositionedFrame {
     Close,
 }
 
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines, such as an absolutely
+/// positioned one, that waits for the end of its layer with the positioned
+/// boxes of stack level zero or more (CSS 2.1 Appendix E steps 8 and 9).
+pub fn defers_generated_box(document: &Document, cascade: &CascadeResult, key: usize) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && !matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines with a negative stack
+/// level. It paints in its place among the children it sorts before, below
+/// the in-flow blocks (CSS 2.1 Appendix E step 3), rather than with the
+/// deferred inline content of its layer.
+pub fn generated_box_below_blocks(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
+/// Whether the box with layout key `key` of a `::before` or `::after` laid
+/// out apart from its element's lines, such as an out-of-flow one, is inside
+/// a translucent inline element: its own element or an inline element around
+/// it. Such an element is a stacking context (CSS Color 4 §3.3), and the box
+/// paints in place in its group rather than waiting for the end of the layer.
+pub(crate) fn generated_box_in_translucent_inline(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_box_origin(key)
+        .filter(|_| document.nodes[key].display() != DisplayValue::InlineBlock)
+        .is_some_and(|(owner, _)| {
+            document
+                .inclusive_ancestors(owner)
+                .map_while(|id| {
+                    let cv = cascade.computed.get(id)?;
+                    (cv.display.is_inline_flow() || cv.display == DisplayValue::Contents)
+                        .then_some(cv)
+                })
+                .any(|cv| opacity_layer(cv).is_some())
+        })
+}
+
 /// The stack level a box that waits for the end of its layer paints at:
 /// its integer `z-index` when it is positioned or a flex or grid item, else
 /// zero (CSS 2.1 Appendix E steps 8 and 9).
@@ -1647,6 +1710,7 @@ fn positioned_layer_level(document: &Document, cascade: &CascadeResult, node_id:
     cascade
         .computed
         .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade))
         .map_or(0, |cv| match cv.z_index {
             ZIndexValue::Integer(level) if takes_stack_level(document, cascade, node_id, cv) => {
                 level

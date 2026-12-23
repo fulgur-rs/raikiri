@@ -9,6 +9,7 @@ use raikiri_traits::PaintRect;
 mod canvas_sharing_tests;
 mod conic_budget_tests;
 mod empty_clip_tests;
+mod fixed_generated_box_tests;
 mod gradient_tests;
 mod image_sharing_tests;
 mod inline_block_page_lines_tests;
@@ -6060,8 +6061,9 @@ fn the_text_after_a_generated_before_starts_after_its_advance() {
 #[test]
 fn a_generated_run_is_measured_with_the_document_font() {
     let (document, cascade, _, div) = generated_scene(
-        // Out-of-flow pseudo-elements stay overlays measured by the painter.
-        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        // Out-of-flow pseudo-elements of a multi-column container stay
+        // overlays measured by the painter.
+        r#"div { column-count: 2 } div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
         |doc, div| {
             doc.append_text(div, "x");
         },
@@ -6083,6 +6085,34 @@ fn a_generated_run_is_measured_with_the_document_font() {
     );
     assert_eq!(height, 10.0);
     assert_eq!(advance, 20.0);
+    // Elsewhere layout gives them boxes of their own, which paint their
+    // text, so the painter measures no overlay.
+    let (document, cascade, _, div) = generated_scene(
+        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        |doc, div| {
+            doc.append_text(div, "x");
+        },
+    );
+    assert_eq!(
+        generated_pseudo_text_height(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::Before,
+            &snapshots,
+        ),
+        0.0
+    );
+    assert_eq!(
+        generated_pseudo_text_advance(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::After,
+            &snapshots,
+        ),
+        0.0
+    );
 }
 
 fn list_fixture_with_engine() -> (Document, CascadeResult, usize) {
@@ -8998,4 +9028,66 @@ fn a_blending_url_layer_keeps_the_color_inferred_from_its_file_name() {
         "{:?}",
         scene.commands
     );
+}
+
+/// The box of a positioned `::before` waits for the end of its layer with
+/// the positioned elements, so it paints in stack-level order with them
+/// (CSS 2.1 Appendix E step 8, CSS 2.1 §9.9.1): a `z-index: 2` box paints
+/// over a later `z-index: 1` sibling.
+#[test]
+fn a_positioned_pseudo_element_box_paints_in_stack_level_order() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    let green = Color::from_rgba8(0, 128, 0, 255);
+    let order = |before_level: i32| {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';position:absolute;z-index:{before_level};top:0;left:0;\
+             width:50px;height:50px;background:red}}</style>\
+             <body><div style='position:relative'><div class=a></div>\
+             <div style='position:absolute;z-index:1;top:0;left:0;width:50px;height:50px;\
+             background:green'></div></div></body>"
+        );
+        paged_scene(&markup, None)
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                RenderCommand::Fill(fill) if fill.brush == red.into() => Some("red"),
+                RenderCommand::Fill(fill) if fill.brush == green.into() => Some("green"),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(2), ["green", "red"]);
+    assert_eq!(order(0), ["red", "green"]);
+}
+
+/// The opacity of an out-of-flow `::before` composites its box as a group
+/// (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_paints_inside_its_opacity() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    for style in ["position:absolute", "position:fixed", "float:left"] {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';{style};opacity:0.5;width:50px;height:50px;\
+             background:red}}</style><body><div class=a></div></body>"
+        );
+        let scene = paged_scene(&markup, None);
+        let mut alphas = Vec::new();
+        let mut red_alphas = Vec::new();
+        for command in &scene.commands {
+            match command {
+                RenderCommand::PushLayer(layer) => alphas.push(layer.alpha),
+                RenderCommand::PushClipLayer(_) => alphas.push(1.0),
+                RenderCommand::PopLayer => {
+                    alphas.pop();
+                }
+                RenderCommand::Fill(fill) if fill.brush == red.into() => {
+                    red_alphas.push(alphas.iter().product::<f32>());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(red_alphas, [0.5], "{style}");
+    }
 }

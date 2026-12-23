@@ -515,7 +515,81 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(cell) = cell
                 && document.generated_atomic_id(child).is_none()
             {
-                child_frames.push(self.anonymous_cell_frame(child, cell, origin, plan.defers));
+                // A fixed box at its static position is drawn from the page
+                // that holds that position on, not on the pages before it
+                // (Chromium).
+                if document
+                    .viewport_fixed_generated_values(cascade, child)
+                    .is_some()
+                    && document
+                        .fixed_static_page_origin(child)
+                        .is_some_and(|origin| origin > self.geometry.fixed_origin_y + 0.001)
+                {
+                    continue;
+                }
+                // The box of a `::before` or `::after` of an inline element
+                // paints inside the stacking contexts of that element and
+                // the inline elements around it, translucent ones or ones
+                // with a stack level, in place. Beside held lines the box
+                // joins the element's group, which composites it with the
+                // rest of the element's paint; beside other lines it paints
+                // inside the elements' opacities.
+                let paragraph = crate::ifc_text::Paragraph {
+                    document,
+                    cascade,
+                    root_id: node_id,
+                };
+                let (inline_opacities, in_place) = if node.is_ifc_root() {
+                    (
+                        crate::ifc_text::enclosing_inline_opacities(paragraph, child),
+                        crate::ifc_text::box_in_inline_group(paragraph, child),
+                    )
+                } else {
+                    (Vec::new(), false)
+                };
+                // A box with a negative stack level paints in its place,
+                // below the in-flow blocks it sorts before and below the
+                // paragraph's lines (CSS 2.1 Appendix E steps 3 and 7).
+                let below =
+                    raikiri_dom::paint_rules::generated_box_below_blocks(document, cascade, child);
+                let frames = if below && node.is_ifc_root() {
+                    &mut below_lines_frames
+                } else {
+                    &mut child_frames
+                };
+                let captured = in_place && plan.hold_lines;
+                let wrapped = if captured {
+                    &[][..]
+                } else {
+                    &inline_opacities[..]
+                };
+                if captured {
+                    frames.push(PaintFrame::EndBox {
+                        root: node_id,
+                        node_id: child,
+                        early: below,
+                    });
+                }
+                frames.extend(wrapped.iter().map(|_| PaintFrame::PopOpacity));
+                let positioned = !in_place
+                    && raikiri_dom::paint_rules::defers_generated_box(document, cascade, child);
+                let defers = plan.defers && !in_place && !below;
+                frames.push(
+                    self.anonymous_cell_frame(node_id, child, cell, origin, defers, positioned),
+                );
+                frames.extend(
+                    wrapped
+                        .iter()
+                        .rev()
+                        .map(|&(node_id, alpha)| PaintFrame::PushOpacity { node_id, alpha }),
+                );
+                if captured {
+                    frames.push(PaintFrame::BeginBox {
+                        root: node_id,
+                        node_id: child,
+                        early: below,
+                    });
+                }
                 continue;
             }
             // A box beside held lines joins the groups of the
@@ -575,7 +649,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             frames.push(match cell {
                 // It paints in place, as an atomic inline does, not with the
                 // anonymous cells deferred to the end of the layer.
-                Some(cell) => self.anonymous_cell_frame(child, cell, origin, false),
+                Some(cell) => self.anonymous_cell_frame(node_id, child, cell, origin, false, false),
                 None => PaintFrame::Visit(self.child_visit(child, origin, offsets, plan)),
             });
             frames.extend(
@@ -600,26 +674,45 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// The frame of the paragraph of `cell`, an anonymous table cell that is
-    /// the child `child` of an element, which waits for the end of the layer
-    /// when it `defers`.
+    /// the child `child` of element `parent`, which waits for the end of the
+    /// layer when it `defers`, or with the positioned boxes when it is
+    /// `positioned`.
     fn anonymous_cell_frame(
         &self,
+        parent: usize,
         child: usize,
         cell: &'w Node,
         origin: &ChildOrigin<'_>,
         defers: bool,
+        positioned: bool,
     ) -> PaintFrame<'w> {
+        // The box of an out-of-flow `::before` or `::after` is placed against
+        // its containing block, which may be an ancestor of its element.
+        let location = self
+            .document
+            .out_of_flow_offset(parent, child)
+            .unwrap_or(cell.layout().location);
+        let (mut x, mut y) = (origin.parent_x + location.x, origin.parent_y + location.y);
+        // The box of a `::before` or `::after` fixed to the viewport repeats
+        // on every page at its place on the page, as a fixed element does.
+        let fixed = self
+            .document
+            .viewport_fixed_generated_values(self.cascade, child);
+        if let Some(cv) = fixed {
+            let (dx, dy) = self.fixed_offset(child, cv, cell.layout(), (x, y));
+            (x, y) = (x + dx, y + dy);
+        }
         PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
             key: child,
             cell,
-            x: origin.parent_x + cell.layout().location.x,
-            y: origin.parent_y + cell.layout().location.y,
+            x,
+            y,
             shift_y: origin.shift_y,
             transform_x: origin.transform_x,
             transform_y: origin.transform_y,
             paint_offset_y: origin.paint_offset_y,
             fragmentainer: origin.fragmentainer,
-            inside_fixed: origin.inside_fixed,
+            inside_fixed: origin.inside_fixed || fixed.is_some(),
             decorations: origin.decorations.clone(),
             fixed_viewport: fixed_background_viewport(
                 self.geometry.page_area,
@@ -627,6 +720,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 origin.inside_fixed_containing_block,
             ),
             defer: defers,
+            positioned,
         })
     }
 

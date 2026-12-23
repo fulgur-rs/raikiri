@@ -488,8 +488,14 @@ impl<'a> SourceWalk<'a> {
         for (root_id, root_node, (offset_x, offset_y)) in roots.into_iter().chain(atomics) {
             let column = self.paragraph_column(root_node, visit);
             let root_layout = root_node.layout;
+            // The box of a `::before` or `::after` fixed to the viewport is
+            // painted in every page, as a fixed element is.
+            let is_repeat = placed.is_repeat
+                || crate::layout::fixed::is_generated_page_fixed(document, self.cascade, root_id);
             let (root_x, root_y) = if root_id == placed.id {
                 (placed.area.x, placed.area.y)
+            } else if let Some(offset) = document.out_of_flow_offset(placed.id, root_id) {
+                (placed.area.x + offset.x, placed.area.y + offset.y)
             } else {
                 (
                     placed.area.x + offset_x + root_layout.location.x,
@@ -506,7 +512,7 @@ impl<'a> SourceWalk<'a> {
                     y: origin.1,
                     width: root_layout.content_box_width(),
                     lines_along_x: self.paragraphs.vertical.contains_key(&root_id),
-                    is_repeat: placed.is_repeat,
+                    is_repeat,
                     fragmentainer: column,
                     fragment_clip: visit.fragment_clip,
                     overflow_chain,

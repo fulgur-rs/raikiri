@@ -228,7 +228,7 @@ struct Layer {
 /// How the queue of a layer's positioned boxes reads its frames.
 fn positioned_frame(frame: &Frame) -> paint_rules::PositionedFrame {
     match frame {
-        Frame::Visit(node_id) | Frame::InlineGroup(_, node_id, _) => {
+        Frame::Visit(node_id) | Frame::InlineGroup(_, node_id, _) | Frame::Paragraph(node_id) => {
             paint_rules::PositionedFrame::Box(*node_id)
         }
         Frame::PushClip(owner) => paint_rules::PositionedFrame::Open(*owner),

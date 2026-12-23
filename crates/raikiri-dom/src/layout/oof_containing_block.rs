@@ -46,8 +46,17 @@ pub(crate) fn select_fixed_containing_block_from_ancestors(
     cascade: &CascadeResult,
     id: usize,
 ) -> ContainingBlockSelection {
-    document
-        .ancestors(id)
+    select_fixed_containing_block_among(document, cascade, document.ancestors(id))
+}
+
+/// Select a fixed box's nearest containing-block target among `ancestors`,
+/// nearest first.
+pub(crate) fn select_fixed_containing_block_among(
+    document: &Document,
+    cascade: &CascadeResult,
+    mut ancestors: impl Iterator<Item = usize>,
+) -> ContainingBlockSelection {
+    ancestors
         .find_map(|ancestor| {
             cascade
                 .computed

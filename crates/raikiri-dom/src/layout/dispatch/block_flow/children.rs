@@ -812,7 +812,7 @@ pub(super) fn layout(
             if inputs.run_mode == RunMode::PerformLayout {
                 let static_y = flow.end + pending.resolve();
                 let child_index = usize::from(child);
-                let node_inline = tree.nodes[child_index].display().is_inline_level();
+                let node_inline = tree.has_inline_static_position(child_index);
                 let resolve_inline = node_inline && supports_inline_static_position(tree, node);
                 let static_position = if resolve_inline {
                     let paragraph = paragraph_cache

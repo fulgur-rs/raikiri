@@ -492,7 +492,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
 
     /// How far the viewport-fixed box `node_id`, laid out as `layout` at
     /// (`abs_x`, `abs_y`), moves to stand at its fixed position on the page.
-    fn fixed_offset(
+    pub(super) fn fixed_offset(
         &self,
         node_id: usize,
         cv: &ComputedValues,

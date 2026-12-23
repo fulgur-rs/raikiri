@@ -169,6 +169,47 @@ fn containable(
     ) && !generates_inline_box_with_properties(document, id, cv, properties)
 }
 
+/// Whether the box of the fixed `::before` or `::after` with layout key `key`
+/// uses the page area instead of an ancestor box. Its own element is the
+/// nearest box that may contain it.
+pub(super) fn is_generated_page_fixed(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| cv.position == PositionValue::Fixed)
+        && document
+            .generated_box_origin(key)
+            .is_some_and(|(owner, _)| {
+                matches!(
+                    super::oof_containing_block::select_fixed_containing_block_among(
+                        document,
+                        cascade,
+                        std::iter::once(owner).chain(document.ancestors(owner)),
+                    ),
+                    super::oof_containing_block::ContainingBlockSelection::Page
+                )
+            })
+}
+
+impl Document {
+    /// The style of the fixed `::before` or `::after` whose box is layout key
+    /// `key`, when that box uses the page area as its containing block and so
+    /// repeats on every page (see `Document::out_of_flow_offset`).
+    #[doc(hidden)]
+    pub fn viewport_fixed_generated_values<'a>(
+        &self,
+        cascade: &'a CascadeResult,
+        key: usize,
+    ) -> Option<&'a ComputedValues> {
+        is_generated_page_fixed(self, cascade, key)
+            .then(|| self.generated_item_values(key, cascade))
+            .flatten()
+    }
+}
+
 /// Whether this fixed box uses the page area instead of an ancestor box.
 pub(super) fn is_page_fixed(document: &Document, cascade: &CascadeResult, id: usize) -> bool {
     document.nodes[id].position() == &PositionValue::Fixed

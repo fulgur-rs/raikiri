@@ -995,12 +995,11 @@ fn compute_scroll_content_extents(
 /// singular transform reports nothing. Besides the paragraph of an element,
 /// the paragraphs of the boxes it owns that are not DOM nodes are read: its
 /// anonymous table cells, and the boxes of a `::before` or `::after` that is
-/// a flex or grid item or a float among block children. Each such box sits
-/// in the border box of the element. The floats of the `::before` and
-/// `::after` of inline elements in the paragraphs of the element sit in its
-/// border box as well. Absolutely positioned generated boxes,
-/// and the floats of an element whose own paragraph holds its lines, have no
-/// layout box to report.
+/// a flex or grid item, a float among block children, or absolutely
+/// positioned. Each such box sits in the border box of the element, and an
+/// absolutely positioned one where its containing block places it. The
+/// floats and absolutely positioned boxes of the `::before` and `::after` of
+/// inline elements in the paragraphs of the element are read as well.
 fn collect_generated_boxes(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
@@ -1018,8 +1017,10 @@ fn collect_generated_boxes(
         let items = document
             .anonymous_table_cells(index)
             .chain(document.generated_item_nodes(index))
-            .map(|(_, node)| {
-                let location = node.layout().location;
+            .map(|(key, node)| {
+                let location = document
+                    .out_of_flow_offset(index, key)
+                    .unwrap_or(node.layout().location);
                 let corner = (
                     owner_box.left + f64::from(location.x),
                     owner_box.top + f64::from(location.y),
@@ -1038,8 +1039,10 @@ fn collect_generated_boxes(
             .flat_map(|&(root, _)| {
                 document
                     .generated_inline_float_nodes(root)
-                    .map(move |(_, node)| {
-                        let location = node.layout().location;
+                    .map(move |(key, node)| {
+                        let location = document
+                            .out_of_flow_offset(index, key)
+                            .unwrap_or(node.layout().location);
                         (
                             node,
                             (

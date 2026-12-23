@@ -1455,6 +1455,33 @@ fn generated_floats_and_items_extend_the_scroll_size_and_area() {
 }
 
 #[test]
+fn absolutely_positioned_generated_boxes_extend_the_scroll_size_of_their_containing_block() {
+    // The box of an absolutely positioned `::after` is placed against its
+    // containing block: the scroller itself, or, for the pseudo-element of
+    // a child with block children or of an inline element, still the
+    // scroller. Chromium gives the scroller a scroll size of 330 by 2050.
+    for (owner, content) in [
+        ("#box", "<div>t</div>"),
+        (
+            "#inner",
+            "<div id='inner' style='margin:5px'><div>t</div></div>",
+        ),
+        ("#s", "t <span id='s'>A</span>"),
+    ] {
+        let (_dir, mut rt) = runtime(&format!(
+            "<style>body{{margin:0;line-height:20px}}\
+             {owner}::after{{content:'';position:absolute;top:50px;left:30px;width:300px;height:2000px}}</style>\
+             <div id='box' style='position:relative;width:100px;height:100px;overflow:hidden'>{content}</div>"
+        ));
+        let metrics = text(
+            &mut rt,
+            "var box = document.getElementById('box'); box.scrollWidth + ' ' + box.scrollHeight",
+        );
+        assert_eq!(metrics, "330 2050", "{owner}");
+    }
+}
+
+#[test]
 fn the_generated_float_of_an_inline_element_extends_the_scroll_size_from_its_paragraph() {
     // The float of the `::before` of the span is a float of the paragraph of
     // the box: too wide for the rest of the first line, it starts at the

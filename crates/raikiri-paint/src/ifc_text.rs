@@ -32,7 +32,9 @@ use line_paint::{LinePaint, block_pieces, kept_whole_box};
 mod prepared;
 pub(crate) use prepared::ParagraphPreparations;
 mod typographic;
-pub(crate) use typographic::{BackgroundSlice, Paragraph, enclosing_inline_opacities};
+pub(crate) use typographic::{
+    BackgroundSlice, Paragraph, box_in_inline_group, enclosing_inline_opacities,
+};
 
 /// Content-box origin of an ifc root in page coordinates.
 #[derive(Clone, Copy, Debug)]
@@ -245,13 +247,16 @@ impl HeldLines<'_> {
             Some((first, _)) if on_first_line => first,
             _ => &mut self.rest,
         };
-        let group = paragraph
-            .document
-            .parent_of(id)
+        let group = typographic::box_parent(paragraph.document, id)
             .and_then(|parent| paint.element_group(paragraph, parent));
-        // The box of an `inline-block` `::before` or `::after` takes the
-        // style and tree position of its pseudo-element.
-        let style_id = paragraph.document.generated_atomic_id(id).unwrap_or(id);
+        // The box of a `::before` or `::after` takes the style and tree
+        // position of its pseudo-element.
+        let style_id = paragraph
+            .document
+            .generated_box_origin(id)
+            .map_or(id, |(owner, pseudo)| {
+                raikiri_dom::generated_content::generated_node_id(owner, pseudo)
+            });
         // A translucent or transformed pseudo-element is a stacking context
         // at level zero even when it is not positioned.
         let positioned = computed_for_id(paragraph.cascade, style_id)
