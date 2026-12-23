@@ -1205,6 +1205,18 @@ fn forced_breaks_and_floats_on_named_pages_resume_like_batch() {
     assert_resumes_like_batch(&html);
 }
 
+#[test]
+fn viewport_lengths_in_later_content_use_the_page_area_on_resume() {
+    let html = format!(
+        "<!doctype html><style>@page {{ size: 300px 400px; margin: 20px }} \
+         body {{ --measure: 50vw }}</style><body>{}\
+         <p style='width:var(--measure)'>A paragraph with a viewport-dependent width.</p>{}</body>",
+        paragraphs(40, 20),
+        paragraphs(40, 20)
+    );
+    assert_resumes_like_batch(&html);
+}
+
 #[cfg(feature = "rendering-diagnostics")]
 #[test]
 fn rendering_diagnostics_separates_schedule_shortage_from_height_changes() {

@@ -79,7 +79,11 @@ impl Run<'_, '_> {
             enable_inline_engine(&mut dom, self.resources, self.font_faces, self.font_loader);
         let mut cascade_options = self.element_cascade_options(&dom, &first_query);
         let mut preloads = ImagePreloads::sharing(std::sync::Arc::clone(&self.image_requests));
-        let mut element_cascade = self.element_cascade(&cascade_options, &first_query)?;
+        let mut element_cascade = if self.doc.reuse_stream_cascade {
+            self.doc.cascade.clone()
+        } else {
+            self.element_cascade(&cascade_options, &first_query)?
+        };
         // The first class-A box can select a named page. Resolve that name
         // before the initial layout so a named `:first` page is not flattened
         // to the anonymous page geometry. Only the page context depends on the

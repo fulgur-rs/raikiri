@@ -10,6 +10,7 @@ fn hello_world_doc() -> HtmlDocument {
     let cascade = build_cascaded(&uncascaded).expect("the cascade succeeds");
     // Construct internal fields directly (pub(crate) fields are accessible in crate-internal tests).
     HtmlDocument {
+        reuse_stream_cascade: false,
         uncascaded,
         cascade,
         font_faces: raikiri_style::FontFaceRegistry::new(),

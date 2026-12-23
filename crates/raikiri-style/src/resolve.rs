@@ -1790,6 +1790,7 @@ impl ResolveContext {
             Length::Vmax(v) => (width.max(height), v),
             _ => return None,
         };
+        VIEWPORT_READS.set(VIEWPORT_READS.get().saturating_add(1));
         Some(basis * value / 100.0)
     }
 
@@ -4712,6 +4713,12 @@ pub fn lift_border_spacing(computed: ComputedBorderSpacing) -> BorderSpacingValu
         vertical: Length::Px(computed.vertical.px()),
         computed_lengths: Some([computed.horizontal.px(), computed.vertical.px()]),
     }
+}
+
+thread_local! {
+    // Element resolution is synchronous. A nested resolution can only
+    // conservatively disqualify its caller from viewport-independent reuse.
+    pub(crate) static VIEWPORT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

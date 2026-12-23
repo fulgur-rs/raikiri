@@ -14,6 +14,8 @@ use url::Url;
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct HtmlDocument {
+    // Only a stream that owns both passes can establish identical inputs.
+    pub(crate) reuse_stream_cascade: bool,
     pub(crate) uncascaded: UncascadedDocument,
     pub(crate) cascade: CascadeResult,
     pub(crate) font_faces: FontFaceRegistry,

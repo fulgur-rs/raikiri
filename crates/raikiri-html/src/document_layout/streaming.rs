@@ -875,6 +875,15 @@ impl Settings<'_, '_> {
             let all: Vec<usize> = late.iter().chain(hidden).copied().collect();
             document = self.hide_elements(document, &all)?;
         }
+        // Both passes see this exact snapshot, media context and device scale.
+        // Registered properties, font loading and tighter limits can change
+        // either the result or the error reported by the layout pass.
+        document.reuse_stream_cascade = self.consumer_properties.is_empty()
+            && document.font_faces.is_empty()
+            && self.config.media_context == raikiri_style::MediaContext::default()
+            && self.config.limits.cascade_limits() == limits.cascade_limits()
+            && self.config.limits.rule_tree_limits() == limits.rule_tree_limits()
+            && document.cascade.viewport_independent();
         Ok(Cascaded {
             document,
             forward_dependent,
