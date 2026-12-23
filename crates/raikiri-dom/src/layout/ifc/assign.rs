@@ -473,10 +473,20 @@ pub(crate) fn assign_ifc_roots(
         // paragraphs did not invoke the shaper in this pass.
         #[cfg(feature = "rendering-diagnostics")]
         crate::rendering_diagnostics::record(|work| {
+            let mut count = |paragraph: &shodo::Paragraph| {
+                work.paragraphs += 1;
+                work.shaped_chars += paragraph.text().chars().count() as u64;
+            };
             for (idx, projected) in &built {
-                if shared.get(*idx).is_none_or(Option::is_none) {
-                    work.paragraphs += 1;
-                    work.shaped_chars += projected.paragraph.text().chars().count() as u64;
+                if shared.get(*idx).is_some_and(Option::is_some) {
+                    continue;
+                }
+                count(&projected.paragraph);
+                if let Some(apart) = &projected.block_intrinsics {
+                    count(&apart.paragraph);
+                    for content in &apart.contents {
+                        count(&content.paragraph);
+                    }
                 }
             }
         });

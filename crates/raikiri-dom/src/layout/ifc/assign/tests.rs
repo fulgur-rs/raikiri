@@ -2091,3 +2091,35 @@ fn rendering_diagnostics_counts_each_parallel_paragraph_once() {
     assert_eq!(parallel.1.paragraphs, 64);
     assert_eq!(parallel.1.shaped_chars, 17 * 64 + 9 * 2 + 54 * 3);
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_block_pseudo_intrinsic_paragraphs() {
+    use crate::layout::ifc::test_support::sheet_fixture;
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+
+    for parallel in [false, true] {
+        let mut fixture = sheet_fixture(
+            "div::before { display:block; content:'前' } div::after { display:block; content:'end' }",
+            "",
+            |doc, root| {
+                doc.append_text(root, "body");
+            },
+        );
+        enable(&mut fixture);
+        fixture.doc.set_ifc_parallel_build(parallel);
+        fixture.doc.set_ifc_parallel_threshold(0);
+        let previous = replace(Some(LayoutWork::default()));
+        assign(&mut fixture);
+        let work = replace(previous).unwrap();
+
+        let root = fixture.doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        let apart = root.block_intrinsics.as_ref().unwrap();
+        assert_eq!(apart.contents.len(), 2);
+        assert_eq!(work.paragraphs, 4);
+        let chars = root.paragraph.text().chars().count()
+            + apart.paragraph.text().chars().count()
+            + "前end".chars().count();
+        assert_eq!(work.shaped_chars, chars as u64);
+    }
+}
