@@ -90,6 +90,7 @@ struct ShareContext {
 /// is boxed so that a share cache, of which a deep document has one per
 /// level, stays small and inputs move as pointers.
 struct ShareSource {
+    output_bytes: u64,
     context: ShareContext,
     id: StyleNodeId,
     input: Box<ElementInput>,
@@ -187,6 +188,7 @@ impl InputStore {
         id: StyleNodeId,
         input: Box<ElementInput>,
         context: ShareContext,
+        output_bytes: u64,
     ) {
         debug_assert_eq!(self.caches[depth].parent, Some(share_parent));
         let bytes = Self::cost(&input);
@@ -203,6 +205,7 @@ impl InputStore {
         let slot = cache.next;
         cache.next = (slot + 1) % SIBLING_SHARE_SLOTS;
         if let Some(evicted) = cache.sources[slot].replace(ShareSource {
+            output_bytes,
             id,
             input,
             bytes,
@@ -788,14 +791,21 @@ pub(crate) fn walk_from<D: StyleDom>(
                 .sources
                 .iter()
                 .flatten()
-                .find(|source| source.context == context && input.same_input(&source.input, shared))
-                .map(|source| source.id),
+                .find(|source| {
+                    // Only elements collect candidates. Matching kinds guarantee
+                    // two empty inputs for text and other non-element nodes.
+                    source.context == context
+                        && (!is_element || input.same_input(&source.input, shared))
+                })
+                .map(|source| (source.id, source.output_bytes)),
             _ => None,
         };
 
-        let (computed, custom_properties, child_ctx, children_share_parent) = if let Some(source) =
+        let output_bytes;
+        let (computed, custom_properties, child_ctx, children_share_parent) = if let Some(hit) =
             share_source
         {
+            let (source, bytes) = hit;
             out.shared_nodes += 1;
             let src = source.0 as usize;
             out.page_values[idx] = out.page_values[src].clone();
@@ -835,9 +845,11 @@ pub(crate) fn walk_from<D: StyleDom>(
             }
             // The node holds `source`'s values, not a copy of them.
             let computed = PseudoValueArc::clone(out.computed.shared(src));
-            // Counted as resolving the node would count it, so that the
-            // count does not depend on sharing.
-            budget.output(own_heap_bytes(&computed, parent_computed))?;
+            // Both parents share the same computed values, so the same
+            // allocations are inherited. Charge each node without walking
+            // the shared values again.
+            output_bytes = bytes;
+            budget.output(output_bytes)?;
             let custom_properties = computed.custom_properties.clone();
             // `source` was resolved by this walk (only freshly resolved
             // nodes are remembered), and this node now has exactly its
@@ -935,7 +947,8 @@ pub(crate) fn walk_from<D: StyleDom>(
             computed.local_custom_properties = local_custom_properties;
             // The heap is counted once it exists: one node's values can pass
             // the limit by what that node holds, a bounded amount.
-            budget.output(own_heap_bytes(&computed, parent_computed))?;
+            output_bytes = own_heap_bytes(&computed, parent_computed);
+            budget.output(output_bytes)?;
 
             // The rem/rlh context passed to children. Only after phases 2 + 2.5
             // for the root element are `root_font_size` / `root_line_height` known,
@@ -1118,7 +1131,7 @@ pub(crate) fn walk_from<D: StyleDom>(
         }
         match (share_parent, root_ctx) {
             (Some(parent), Some(_)) if options.sibling_sharing && share_source.is_none() => {
-                store.remember(depth, parent, id, input, context);
+                store.remember(depth, parent, id, input, context, output_bytes);
             }
             _ => store.give_back(input),
         }

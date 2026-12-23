@@ -827,3 +827,26 @@ fn custom_property_index_allocations_are_not_admitted_by_the_legacy_map_only_bud
     assert!(needed > limit);
     assert!(walk_within(&styled, &tree, output_limit(actual), false).is_ok());
 }
+
+#[test]
+fn shared_children_of_equivalent_parents_keep_their_output_charge() {
+    let (doc, tree) = small_doc(
+        "section { font-family: serif, sans-serif } p { box-shadow: 1px 2px red }",
+        |doc, body| {
+            for _ in 0..3 {
+                let section = doc.push_element(body, "section", None);
+                doc.push_element(section, "p", None);
+            }
+        },
+    );
+    let (expected, counts, _) = outputs_and_counts(&doc, &tree, unlimited(), false);
+    let (actual, shared_counts, shared) = outputs_and_counts(&doc, &tree, unlimited(), true);
+    assert!(shared >= 4);
+    assert_eq!(actual, expected);
+    assert_eq!(shared_counts.output_bytes, counts.output_bytes);
+    let limit = output_limit(counts.output_bytes - 1);
+    assert_eq!(
+        exceeded(walk_within(&doc, &tree, limit, true)),
+        exceeded(walk_within(&doc, &tree, limit, false))
+    );
+}
