@@ -125,6 +125,7 @@ fn continuation_cascade_drops_breaks_before_the_token() {
             blocks.push(doc.append_element(Some(root), "div", Some(style)));
         }
     });
+    let original_pages = cascade.page_values.clone();
     doc.prepare_continuation_cascade(&mut cascade, PageStartToken::Node(blocks[1]));
     let first = &cascade.computed[blocks[0]];
     assert_eq!(first.break_after, BreakBetween::Auto);
@@ -139,6 +140,34 @@ fn continuation_cascade_drops_breaks_before_the_token() {
     assert_eq!(cascade.computed[root].widows, 2);
     // A box after the token keeps its breaks.
     assert_eq!(cascade.computed[blocks[2]].break_before, BreakBetween::Page);
+
+    // Clearance restores only the original page names and edge breaks.
+    let clearance = doc.clearance_breaks.as_ref().unwrap().applied_to(&cascade);
+    assert_eq!(clearance.page_values, original_pages);
+    assert_eq!(
+        clearance.computed[blocks[0]].break_after,
+        BreakBetween::Page
+    );
+    assert_eq!(
+        clearance.computed[blocks[1]].break_before,
+        BreakBetween::Page
+    );
+    assert_eq!(
+        clearance.computed[blocks[1]].break_inside,
+        BreakInside::Auto
+    );
+    assert_eq!(first.break_after, BreakBetween::Auto);
+    assert_eq!(token.break_before, BreakBetween::Auto);
+    assert_eq!(cascade.page_values[blocks[0]], PageValue::Auto);
+    // Even a non-auto break needs no private copy if it has not changed.
+    assert!(std::ptr::eq(
+        &clearance.computed[blocks[2]],
+        &cascade.computed[blocks[2]],
+    ));
+    assert!(std::ptr::eq(
+        &clearance.computed[root],
+        &cascade.computed[root]
+    ));
 }
 
 #[test]

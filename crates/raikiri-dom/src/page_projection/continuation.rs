@@ -837,9 +837,15 @@ impl ClearanceBreaks {
     pub(crate) fn applied_to(&self, cascade: &CascadeResult) -> CascadeResult {
         let mut cascade = cascade.clone();
         cascade.page_values.clone_from(&self.page_values);
-        for (computed, &(before, after)) in cascade.computed.iter_mut().zip(&self.breaks) {
-            computed.break_before = before;
-            computed.break_after = after;
+        // Mutable access unshares a node's computed values. Most breaks
+        // already match, so check both edges before requesting a copy.
+        for (id, &(before, after)) in self.breaks.iter().take(cascade.computed.len()).enumerate() {
+            let computed = &cascade.computed[id];
+            if computed.break_before != before || computed.break_after != after {
+                let computed = &mut cascade.computed[id];
+                computed.break_before = before;
+                computed.break_after = after;
+            }
         }
         cascade
     }
