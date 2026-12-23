@@ -99,6 +99,7 @@ impl SvgStyleProperty {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CascadeResult {
+    viewport_independent: bool,
     generation: u64,
     /// Identity of the element cascade alone: [`Self::replace_page`] keeps it.
     element_generation: u64,
@@ -301,6 +302,12 @@ impl RootOwnFlow {
 }
 
 impl CascadeResult {
+    /// Whether the element walk can be reused with a different viewport basis.
+    #[doc(hidden)]
+    pub fn viewport_independent(&self) -> bool {
+        self.viewport_independent
+    }
+
     /// The device pixels per CSS pixel used for border widths and table spacing,
     /// `None` for an output-neutral or vector cascade, or for a scale that is
     /// not finite and positive, which the cascade ignores.
@@ -550,6 +557,7 @@ impl CascadeResult {
             page_values,
             pseudo,
             normal_line_height,
+            viewport_independent,
             border_width_device_scale,
         } = self;
         let new_of_old: HashMap<u64, u64> = old_of_new
@@ -599,6 +607,7 @@ impl CascadeResult {
             counter_styles: counter_styles.clone(),
             page_values: renumber(page_values, old_of_new),
             pseudo: extract::pseudo_map(pseudo, &new_of_old, ALL_PSEUDO_ELEMENTS.into_iter()),
+            viewport_independent: *viewport_independent,
             normal_line_height: normal_line_height.clone(),
             border_width_device_scale: *border_width_device_scale,
         }
@@ -818,6 +827,7 @@ pub fn cascade_with_options<D: StyleDom>(
 ) -> Result<CascadeResult, CascadeError> {
     let normal_line_height = options.normal_line_height_for(dom);
     let measurer = normal_line_height.as_ref().map(|source| &*source.0);
+    let before = crate::resolve::VIEWPORT_READS.get();
     let outputs = walk(
         dom,
         rule_tree,
@@ -839,6 +849,12 @@ pub fn cascade_with_options<D: StyleDom>(
         measurer,
         options.border_width_device_scale,
     );
+    // First-letter and first-line resolution keeps the original context
+    // for a later pass, even when this walk did not yet use viewport units.
+    result.viewport_independent = before != u64::MAX
+        && before == crate::resolve::VIEWPORT_READS.get()
+        && result.first_letter_inputs.is_empty()
+        && result.first_line_contexts.is_empty();
     result.normal_line_height = normal_line_height;
     Ok(result)
 }
@@ -897,6 +913,7 @@ fn finish<D: StyleDom>(
         counter_styles: rule_tree.counter_styles_for(media_context),
         page_values: outputs.page_values,
         pseudo: outputs.pseudo,
+        viewport_independent: false,
         normal_line_height: None,
         border_width_device_scale,
     }

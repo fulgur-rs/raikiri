@@ -232,6 +232,7 @@ pub(crate) fn assemble_with_rules(
         &cascade_options,
     )?;
     Ok(HtmlDocument {
+        reuse_stream_cascade: false,
         uncascaded,
         cascade,
         font_faces,
