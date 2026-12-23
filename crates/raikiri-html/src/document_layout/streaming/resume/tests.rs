@@ -1186,3 +1186,21 @@ fn vertical_streams_keep_the_full_projection_of_crossing_boxes() {
         assert!(same(&actual[index], &expected[index]), "page {index}");
     }
 }
+
+#[test]
+fn forced_breaks_and_floats_on_named_pages_resume_like_batch() {
+    let mut html = String::from(
+        "<!doctype html><style>@page { size: 320px 240px; margin: 10px } \
+         @page chapter { margin-top: 20px } section { page: chapter; break-before: page } \
+         aside { float: left; width: 50px; height: 30px } p { break-after: page } \
+         </style><body>",
+    );
+    for i in 0..40 {
+        html.push_str(&format!(
+            "<section><aside>Note</aside><p id=p{i}>Chapter {i} starts beside a float.</p>\
+             <div>Next page of chapter {i}.</div></section>"
+        ));
+    }
+    html.push_str("</body>");
+    assert_resumes_like_batch(&html);
+}
