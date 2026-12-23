@@ -355,6 +355,8 @@ impl Groups {
 // Keep cancellation and layout failures distinct from unsupported windows.
 pub(in crate::render) enum TrialError {
     Fallback,
+    #[cfg(feature = "rendering-diagnostics")]
+    FallbackAfterLayout,
     Layout(LayoutError),
 }
 
@@ -367,6 +369,11 @@ impl TrialError {
     ) -> Result<Vec<Continuation>, LayoutError> {
         match self {
             Self::Fallback => full(),
+            #[cfg(feature = "rendering-diagnostics")]
+            Self::FallbackAfterLayout => {
+                crate::rendering_diagnostics::record(|work| work.retries.compact_fallback += 1);
+                full()
+            }
             Self::Layout(error) => Err(error),
         }
     }
@@ -378,6 +385,12 @@ fn require(condition: bool) -> Result<(), TrialError> {
 
 pub(in crate::render) type WindowCascade<'a> = dyn Fn(&PageSlice, &[usize]) -> CascadeResult + 'a;
 
+#[cfg(not(feature = "rendering-diagnostics"))]
+pub(in crate::render) use try_windows as attempt;
+
+// Only an abandoned layout repeats work. Eligibility checks can also
+// return Fallback, and a layout error must propagate without a retry.
+#[cfg(feature = "rendering-diagnostics")]
 pub(in crate::render) fn attempt(
     inputs: &ContinuationInputs<'_>,
     first: &Document,
@@ -386,6 +399,33 @@ pub(in crate::render) fn attempt(
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
     cascade_for: &WindowCascade<'_>,
+) -> Result<Vec<Continuation>, TrialError> {
+    let mut started = false;
+    match try_windows(
+        inputs,
+        first,
+        first_page,
+        original,
+        slices,
+        geometries,
+        cascade_for,
+        &mut started,
+    ) {
+        Err(Fallback) if started => Err(TrialError::FallbackAfterLayout),
+        result => result,
+    }
+}
+
+#[cfg_attr(feature = "rendering-diagnostics", allow(clippy::too_many_arguments))]
+pub(in crate::render) fn try_windows(
+    inputs: &ContinuationInputs<'_>,
+    first: &Document,
+    first_page: usize,
+    original: &CascadeResult,
+    slices: &mut Vec<PageSlice>,
+    geometries: &mut Vec<ResolvedPageGeometry>,
+    cascade_for: &WindowCascade<'_>,
+    #[cfg(feature = "rendering-diagnostics")] started: &mut bool,
 ) -> Result<Vec<Continuation>, TrialError> {
     #[cfg(test)]
     if !LEAVE_CONTENT_OUT.with(std::cell::Cell::get) || !EXTRACT_WINDOWS.with(std::cell::Cell::get)
@@ -515,6 +555,10 @@ pub(in crate::render) fn attempt(
                     &previous.document,
                     &previous.cascade,
                 );
+            }
+            #[cfg(feature = "rendering-diagnostics")]
+            {
+                *started = true;
             }
             let RelaidOut {
                 continuation: mut copy,

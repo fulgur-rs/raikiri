@@ -37,6 +37,7 @@ impl RenderingDiagnostics {
             + r.resume_rejected
             + r.late_boxes
             + r.window_expansion
+            + r.compact_fallback
     }
 
     /// Compare initial estimates on successful streaming resumes only.
@@ -90,6 +91,8 @@ pub struct Retries {
     pub late_boxes: u64,
     /// A continuation tried a larger window or restored omitted content.
     pub window_expansion: u64,
+    /// Full continuation runs after an attempted compact window layout.
+    pub compact_fallback: u64,
 }
 
 /// Counts exclude the synthetic lead page. Short and mismatched schedules

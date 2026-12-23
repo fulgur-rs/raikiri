@@ -673,6 +673,8 @@ fn redo_window(
             content_before: &redo.content_before,
             segment: &segment,
         };
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
         let relaid_out =
             relayout_with_windows(inputs, left_out, axis, slices, geometries, &resume, &[])?;
         redone = relaid_out.map(|relaid_out| {
