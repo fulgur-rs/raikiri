@@ -170,25 +170,28 @@ fn containable(
 }
 
 /// Whether the box of the fixed `::before` or `::after` with layout key `key`
-/// of element `owner` uses the page area instead of an ancestor box. Its
-/// element is the nearest box that may contain it.
+/// uses the page area instead of an ancestor box. Its own element is the
+/// nearest box that may contain it.
 pub(super) fn is_generated_page_fixed(
     document: &Document,
     cascade: &CascadeResult,
-    owner: usize,
     key: usize,
 ) -> bool {
     document
         .generated_item_values(key, cascade)
         .is_some_and(|cv| cv.position == PositionValue::Fixed)
-        && matches!(
-            super::oof_containing_block::select_fixed_containing_block_among(
-                document,
-                cascade,
-                std::iter::once(owner).chain(document.ancestors(owner)),
-            ),
-            super::oof_containing_block::ContainingBlockSelection::Page
-        )
+        && document
+            .generated_box_origin(key)
+            .is_some_and(|(owner, _)| {
+                matches!(
+                    super::oof_containing_block::select_fixed_containing_block_among(
+                        document,
+                        cascade,
+                        std::iter::once(owner).chain(document.ancestors(owner)),
+                    ),
+                    super::oof_containing_block::ContainingBlockSelection::Page
+                )
+            })
 }
 
 /// Whether this fixed box uses the page area instead of an ancestor box.

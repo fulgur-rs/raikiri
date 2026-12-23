@@ -310,13 +310,17 @@ fn a_viewport_fixed_pseudo_element_repeats_on_every_page() {
         assert!(count >= 2, "{spacer}");
     }
     // A transformed element contains its fixed descendants (CSS Transforms
-    // 1 §3), so the box stays with the element on its first page.
-    let document = lay_out(
-        "<style>.p::before{content:'';position:fixed;top:10px;left:20px;\
-         width:30px;height:40px;background:red}</style>\
-         <div class=p style='height:1200px;transform:translateX(0)'></div>",
-    );
-    let counts: Vec<_> = document
+    // 1 §3), and so does a filtered inline element (CSS Filter Effects 1
+    // §3), so the box stays with the element on its first page.
+    for markup in [
+        "<div style='height:1200px'>a <span class=p style='filter:blur(0)'>b</span></div>",
+        "<div class=p style='height:1200px;transform:translateX(0)'></div>",
+    ] {
+        let document = lay_out(&format!(
+            "<style>.p::before{{content:'';position:fixed;top:10px;left:20px;\
+         width:30px;height:40px;background:red}}</style>{markup}",
+        ));
+        let counts: Vec<_> = document
         .pages()
         .map(|page| {
             let runs = page.text_runs();
@@ -326,8 +330,12 @@ fn a_viewport_fixed_pseudo_element_repeats_on_every_page() {
                 .count()
         })
         .collect();
-    assert_eq!(counts[0], 1);
-    assert!(counts[1..].iter().all(|&count| count == 0), "{counts:?}");
+        assert_eq!(counts[0], 1, "{markup}");
+        assert!(
+            counts[1..].iter().all(|&count| count == 0),
+            "{markup} {counts:?}"
+        );
+    }
 }
 
 /// The opacity of an out-of-flow `::before` composites its box as a group

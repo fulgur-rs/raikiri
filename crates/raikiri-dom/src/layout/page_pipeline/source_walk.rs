@@ -491,12 +491,7 @@ impl<'a> SourceWalk<'a> {
             // The box of a `::before` or `::after` fixed to the viewport is
             // painted in every page, as a fixed element is.
             let is_repeat = placed.is_repeat
-                || crate::layout::fixed::is_generated_page_fixed(
-                    document,
-                    self.cascade,
-                    placed.id,
-                    root_id,
-                );
+                || crate::layout::fixed::is_generated_page_fixed(document, self.cascade, root_id);
             let (root_x, root_y) = if root_id == placed.id {
                 (placed.area.x, placed.area.y)
             } else if let Some(offset) = document.out_of_flow_offset(placed.id, root_id) {
