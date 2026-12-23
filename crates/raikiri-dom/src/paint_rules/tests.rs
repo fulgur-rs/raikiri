@@ -542,11 +542,14 @@ fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups(
         style,
         "p::before{content:'a';opacity:.5} p::after{content:'b';opacity:.5;float:left} \
          p::marker{opacity:.5} q::before{content:'c';opacity:.5;position:absolute} \
-         q::first-letter{opacity:.5;float:left}",
+         q::first-letter{opacity:.5;float:left} \
+         s::first-letter{opacity:.5;position:absolute}",
     );
     let body = doc.append_element(Some(html), "body", Some("display:block"));
     let p = doc.append_element(Some(body), "p", Some("display:list-item"));
     let q = doc.append_element(Some(body), "q", Some("display:block"));
+    let s = doc.append_element(Some(body), "s", Some("display:block"));
+    doc.append_text(s, "x");
     doc.mark_in_document_flags();
     let cascade = cascaded(&doc);
     let id = |element, pseudo| crate::generated_content::generated_node_id(element, pseudo);
@@ -572,6 +575,10 @@ fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups(
     );
     assert_eq!(
         pseudo_opacity_layer(&cascade, id(q, PseudoElem::FirstLetter)),
+        None
+    );
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(s, PseudoElem::FirstLetter)),
         None
     );
 }
