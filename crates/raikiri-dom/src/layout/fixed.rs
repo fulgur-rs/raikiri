@@ -194,6 +194,22 @@ pub(super) fn is_generated_page_fixed(
             })
 }
 
+impl Document {
+    /// The style of the fixed `::before` or `::after` whose box is layout key
+    /// `key`, when that box uses the page area as its containing block and so
+    /// repeats on every page (see [`Document::out_of_flow_offset`]).
+    #[doc(hidden)]
+    pub fn viewport_fixed_generated_values<'a>(
+        &self,
+        cascade: &'a CascadeResult,
+        key: usize,
+    ) -> Option<&'a ComputedValues> {
+        is_generated_page_fixed(self, cascade, key)
+            .then(|| self.generated_item_values(key, cascade))
+            .flatten()
+    }
+}
+
 /// Whether this fixed box uses the page area instead of an ancestor box.
 pub(super) fn is_page_fixed(document: &Document, cascade: &CascadeResult, id: usize) -> bool {
     document.nodes[id].position() == &PositionValue::Fixed

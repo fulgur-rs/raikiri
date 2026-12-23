@@ -622,17 +622,27 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .document
             .out_of_flow_offset(parent, child)
             .unwrap_or(cell.layout().location);
+        let (mut x, mut y) = (origin.parent_x + location.x, origin.parent_y + location.y);
+        // The box of a `::before` or `::after` fixed to the viewport repeats
+        // on every page at its place on the page, as a fixed element does.
+        let fixed = self
+            .document
+            .viewport_fixed_generated_values(self.cascade, child);
+        if let Some(cv) = fixed {
+            let (dx, dy) = self.fixed_offset(child, cv, &cell.layout(), (x, y));
+            (x, y) = (x + dx, y + dy);
+        }
         PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
             key: child,
             cell,
-            x: origin.parent_x + location.x,
-            y: origin.parent_y + location.y,
+            x,
+            y,
             shift_y: origin.shift_y,
             transform_x: origin.transform_x,
             transform_y: origin.transform_y,
             paint_offset_y: origin.paint_offset_y,
             fragmentainer: origin.fragmentainer,
-            inside_fixed: origin.inside_fixed,
+            inside_fixed: origin.inside_fixed || fixed.is_some(),
             decorations: origin.decorations.clone(),
             fixed_viewport: fixed_background_viewport(
                 self.geometry.page_area,
