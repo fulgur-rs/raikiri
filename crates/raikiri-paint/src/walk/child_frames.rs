@@ -629,7 +629,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .document
             .viewport_fixed_generated_values(self.cascade, child);
         if let Some(cv) = fixed {
-            let (dx, dy) = self.fixed_offset(child, cv, &cell.layout(), (x, y));
+            let (dx, dy) = self.fixed_offset(child, cv, cell.layout(), (x, y));
             (x, y) = (x + dx, y + dy);
         }
         PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
