@@ -370,3 +370,11 @@ fn indexing_the_children_stops_when_the_work_runs_out() {
         Err(LayoutError::FragmentLimitExceeded { limit: 1 })
     ));
 }
+
+#[test]
+fn a_plain_paragraph_has_no_markers_in_any_column() {
+    let (_, _, projection) = prepared("", "width:200px", text_paragraph);
+    assert!(projection.extras.is_none());
+    assert!(projection.markers(None).is_empty());
+    assert!(projection.markers(Some(0)).is_empty());
+}
