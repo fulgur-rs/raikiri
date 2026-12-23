@@ -1,8 +1,7 @@
 use super::*;
 
-/// The red pixels `(x0, y0, x1, y1)` painted on each 100x100 page of
-/// `markup`, if any.
-fn red_bounds(markup: &str) -> Vec<Option<(usize, usize, usize, usize)>> {
+/// The RGBA pixels painted on each 100x100 page of `markup`.
+fn render_pages(markup: &str) -> Vec<Vec<u8>> {
     let mut parsed =
         raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
     let cascade = raikiri_html::build_cascaded(&parsed).expect("the cascade succeeds");
@@ -26,12 +25,21 @@ fn red_bounds(markup: &str) -> Vec<Option<(usize, usize, usize, usize)>> {
                 false,
             )
             .unwrap();
-            let buffer =
-                anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
-                    |renderer| renderer.append_scene(scene, Affine::IDENTITY),
-                    100,
-                    100,
-                );
+            anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+                |renderer| renderer.append_scene(scene, Affine::IDENTITY),
+                100,
+                100,
+            )
+        })
+        .collect()
+}
+
+/// The red pixels `(x0, y0, x1, y1)` painted on each 100x100 page of
+/// `markup`, if any.
+fn red_bounds(markup: &str) -> Vec<Option<(usize, usize, usize, usize)>> {
+    render_pages(markup)
+        .iter()
+        .map(|buffer| {
             let red = |x: usize, y: usize| {
                 let pixel = &buffer[(y * 100 + x) * 4..][..3];
                 pixel[0] > 200 && pixel[1] < 50 && pixel[2] < 50
@@ -134,4 +142,28 @@ fn an_out_of_flow_pseudo_element_box_paints_inside_its_inline_element_opacity() 
         );
         assert_eq!(red_bounds(&markup), [painted], "opacity {opacity}");
     }
+}
+
+/// The box of an out-of-flow `::before` of a translucent inline element
+/// composites in one group with the element's own paint, so where the two
+/// overlap the element's opacity applies once (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_composites_with_its_inline_element() {
+    let pages = render_pages(
+        "<!DOCTYPE html><style>@page{margin:0}body{margin:0}\
+         .p::before{content:'';position:absolute;top:0;left:0;\
+         width:10px;height:60px;background:red}</style>\
+         <body><div><span class=p style='opacity:.5;background:red;color:red'>\
+         bbbb</span></div></body>",
+    );
+    let [page] = &pages[..] else {
+        panic!("one page");
+    };
+    let pixel = |x: usize, y: usize| page[(y * 100 + x) * 4..][..3].to_vec();
+    // The element's background alone, both pieces together, and the box
+    // alone below the line.
+    let (element, both, pseudo) = (pixel(30, 4), pixel(4, 4), pixel(4, 50));
+    assert!(element[1] > 100 && element[1] < 160, "{element:?}");
+    assert_eq!(both, element);
+    assert_eq!(pseudo, element);
 }

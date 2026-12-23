@@ -515,32 +515,45 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(cell) = cell
                 && document.generated_atomic_id(child).is_none()
             {
-                // A box with a negative stack level paints in its place,
-                // below the in-flow blocks it sorts before.
                 // The box of a `::before` or `::after` of an inline element
                 // paints inside the opacities of that element and the inline
-                // elements around it.
-                let inline_opacities = document
-                    .generated_box_origin(child)
-                    .filter(|&(owner, _)| owner != node_id && node.is_ifc_root())
-                    .map(|(owner, _)| {
-                        crate::ifc_text::inline_opacities_from(
-                            crate::ifc_text::Paragraph {
-                                document,
-                                cascade,
-                                root_id: node_id,
-                            },
-                            owner,
-                        )
-                    })
-                    .unwrap_or_default();
-                child_frames.extend(inline_opacities.iter().map(|_| PaintFrame::PopOpacity));
-                // Inside a translucent inline element, which is a stacking
-                // context, it paints in place inside the element's opacity.
-                let positioned = inline_opacities.is_empty()
+                // elements around it. Each of them is a stacking context,
+                // inside which the box paints in place. Beside held lines
+                // the box joins the element's group, which composites it
+                // with the rest of the element's paint.
+                let inline_opacities = if node.is_ifc_root() {
+                    crate::ifc_text::enclosing_inline_opacities(
+                        crate::ifc_text::Paragraph {
+                            document,
+                            cascade,
+                            root_id: node_id,
+                        },
+                        child,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let in_place = !inline_opacities.is_empty();
+                let captured = in_place && plan.hold_lines;
+                let wrapped = if captured {
+                    &[][..]
+                } else {
+                    &inline_opacities[..]
+                };
+                if captured {
+                    child_frames.push(PaintFrame::EndBox {
+                        root: node_id,
+                        node_id: child,
+                        early: false,
+                    });
+                }
+                child_frames.extend(wrapped.iter().map(|_| PaintFrame::PopOpacity));
+                let positioned = !in_place
                     && raikiri_dom::paint_rules::defers_generated_box(document, cascade, child);
+                // A box with a negative stack level paints in its place,
+                // below the in-flow blocks it sorts before.
                 let defers = plan.defers
-                    && inline_opacities.is_empty()
+                    && !in_place
                     && !raikiri_dom::paint_rules::generated_box_below_blocks(
                         document, cascade, child,
                     );
@@ -548,11 +561,18 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     self.anonymous_cell_frame(node_id, child, cell, origin, defers, positioned),
                 );
                 child_frames.extend(
-                    inline_opacities
+                    wrapped
                         .iter()
                         .rev()
                         .map(|&(node_id, alpha)| PaintFrame::PushOpacity { node_id, alpha }),
                 );
+                if captured {
+                    child_frames.push(PaintFrame::BeginBox {
+                        root: node_id,
+                        node_id: child,
+                        early: false,
+                    });
+                }
                 continue;
             }
             // A box beside held lines joins the groups of the
