@@ -1262,3 +1262,23 @@ fn rendering_diagnostics_matches_stream_summary_and_leaves_pages_unchanged() {
     assert!(work.layout.node_visits > 0);
     assert!(work.cascade.walks > 2);
 }
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_fresh_layout_after_a_missed_resume() {
+    let html = format!("<!doctype html><body>{}</body>", paragraphs(40, 60));
+    let (document, mut point) = resume_point_of(&html, 1);
+    point.start.offset += 37.0;
+    let resources = RenderResources::new();
+    let stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        Digests::default(),
+    );
+    let (result, work) = crate::rendering_diagnostics::measure(|| {
+        stream.settings.run_layout(&document, Some(&point)).unwrap()
+    });
+    assert!(result.is_some());
+    assert_eq!(work.retries.resume_rejected, 1);
+}

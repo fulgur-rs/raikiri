@@ -2033,7 +2033,14 @@ fn continuation_paragraphs_share_only_matching_text_sources() {
     let mut next = fixture.doc.extract_continuation(ids.clone()).unwrap();
     let next_style = fixture.cascade.extract(&ids);
     next.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    #[cfg(feature = "rendering-diagnostics")]
+    let previous = crate::rendering_diagnostics::replace(Some(Default::default()));
     crate::layout::apply_computed_to_style(&mut next, &next_style).unwrap();
+    #[cfg(feature = "rendering-diagnostics")]
+    {
+        let work = crate::rendering_diagnostics::replace(previous).unwrap();
+        assert_eq!((work.paragraphs, work.shaped_chars), (0, 0));
+    }
     assert_eq!(paragraph(&first), paragraph(&next));
 
     let mut rtl = fixture.cascade.extract(&ids);

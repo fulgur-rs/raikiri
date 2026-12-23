@@ -99,6 +99,25 @@ fn rendering_diagnostics_counts_only_repeated_window_work() {
         assert_eq!(work.retry_count(), u64::from(started));
     }
 
+    // A supplied step can be wrong even when enough steps are available.
+    let mut sizes = out.geometries.clone();
+    for size in sizes.iter_mut().skip(1).step_by(2) {
+        size.content_box.width -= 50.0;
+    }
+    sizes[2].content_box.height -= 10.0;
+    let (_, work) = measure(|| {
+        let _ = attempt(
+            &inputs,
+            first,
+            0,
+            cascade,
+            &mut out.slices.clone(),
+            &mut sizes,
+            &|_, ids| cascade.extract(ids),
+        );
+    });
+    assert_eq!(work.retries.height_changed, 1);
+
     let start = first.page_start(cascade, 1).unwrap();
     let redo = Redo {
         page: 1,
