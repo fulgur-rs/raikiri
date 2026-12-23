@@ -454,17 +454,21 @@ impl<'a> SourceWalk<'a> {
         work: &mut ProjectionWork<'_, '_>,
     ) -> Result<(), LayoutError> {
         let document = self.document;
-        let mut roots = std::iter::once((placed.id, placed.node))
-            .filter(|(_, node)| node.is_ifc_root())
-            .chain(document.anonymous_table_cells(placed.id))
+        let first = placed
+            .node
+            .is_ifc_root()
+            .then_some((placed.id, placed.node, (0.0, 0.0)));
+        let mut roots = document
+            .anonymous_table_cells(placed.id)
             .chain(document.generated_item_nodes(placed.id))
             .map(|(id, node)| (id, node, (0.0, 0.0)))
             .collect::<Vec<_>>();
         // The float of a `::before` or `::after` of an inline element is
         // placed in the paragraph of the element's root, against the root,
         // so it is entered with the root rather than with the element.
-        let inline_floats = roots
+        let inline_floats = first
             .iter()
+            .chain(&roots)
             .filter(|(_, node, _)| node.is_ifc_root())
             .flat_map(|(_, node, _)| document.generated_inline_float_nodes(node))
             .map(|(id, node)| (id, node, (0.0, 0.0)))
@@ -472,8 +476,9 @@ impl<'a> SourceWalk<'a> {
         roots.extend(inline_floats);
         // The atomic box of an `inline-block` `::before` or `::after` sits in
         // the paragraph of its root, where its own paragraph is placed.
-        let atomics = roots
+        let atomics = first
             .iter()
+            .chain(&roots)
             .flat_map(|&(_, root, _)| {
                 let offset = if std::ptr::eq(root, placed.node) {
                     (0.0, 0.0)
@@ -485,7 +490,9 @@ impl<'a> SourceWalk<'a> {
                     .map(move |(id, node)| (id, node, offset))
             })
             .collect::<Vec<_>>();
-        for (root_id, root_node, (offset_x, offset_y)) in roots.into_iter().chain(atomics) {
+        for (root_id, root_node, (offset_x, offset_y)) in
+            first.into_iter().chain(roots).chain(atomics)
+        {
             let column = self.paragraph_column(root_node, visit);
             let root_layout = root_node.layout;
             // The box of a `::before` or `::after` fixed to the viewport is
@@ -640,7 +647,12 @@ impl<'a> SourceWalk<'a> {
                 self.paragraphs
                     .cache
                     .get(&node_id)
-                    .filter(|prepared| prepared.children.is_some())
+                    .filter(|prepared| {
+                        prepared
+                            .extras
+                            .as_ref()
+                            .is_some_and(|e| e.children.is_some())
+                    })
                     .map(|_| (node_id, column))
             })
         } else {
@@ -648,6 +660,9 @@ impl<'a> SourceWalk<'a> {
         };
         let children = paragraph_column.map_or(node.children.as_slice(), |(root, column)| {
             self.paragraphs.cache[&root]
+                .extras
+                .as_ref()
+                .unwrap()
                 .children
                 .as_ref()
                 .unwrap()
@@ -702,16 +717,16 @@ pub(super) struct Paragraphs {
     /// The content-box origin of each root. Its text nodes have no layout of
     /// their own, and their lines are measured from here. A root is visited
     /// before its text.
-    pub(super) origin: HashMap<usize, (f32, f32)>,
+    pub(super) origin: rustc_hash::FxHashMap<usize, (f32, f32)>,
     /// The content width of each root whose lines stack along x, and whether
     /// they stack from right to left.
     pub(super) vertical: HashMap<usize, (f32, bool)>,
     /// Each inline element's rectangle is the union of its pieces after
     /// pagination moves their lines.
-    selected: HashMap<usize, ActiveColumn>,
+    selected: rustc_hash::FxHashMap<usize, ActiveColumn>,
     fragmented_inline_nodes: HashSet<usize>,
     cache: ParagraphCache,
-    owner_roots: HashMap<usize, usize>,
+    owner_roots: rustc_hash::FxHashMap<usize, usize>,
 }
 
 impl Paragraphs {
@@ -778,6 +793,7 @@ impl Paragraphs {
             root_id,
             ActiveColumn {
                 view: selected,
+                single_consumed: false,
                 consumed: HashSet::new(),
             },
         );
@@ -838,16 +854,20 @@ impl Paragraphs {
             return None;
         }
         let root = *self.owner_roots.get(&node_id)?;
-        if let Some(active) = self.selected.get_mut(&root) {
-            let visible = active.consumed.insert(node_id);
-            if active.view.data.owners.contains_key(&node_id) {
-                return Some(TextGroupsView {
-                    data: Arc::clone(&active.view.data),
-                    owner: node_id,
-                    column_override: active.view.column_override,
-                    visible,
-                });
-            }
+        if let Some(active) = self.selected.get_mut(&root)
+            && active.view.data.owners.contains_key(&node_id)
+        {
+            let visible = if active.view.data.owners.len() == 1 {
+                !std::mem::replace(&mut active.single_consumed, true)
+            } else {
+                active.consumed.insert(node_id)
+            };
+            return Some(TextGroupsView {
+                data: Arc::clone(&active.view.data),
+                owner: node_id,
+                column_override: active.view.column_override,
+                visible,
+            });
         }
         let prepared = self.cache.get(&root)?;
         prepared
@@ -951,6 +971,7 @@ struct ColumnView {
 
 struct ActiveColumn {
     view: ColumnView,
+    single_consumed: bool,
     consumed: HashSet<usize>,
 }
 
@@ -975,10 +996,11 @@ fn column_data(
     repeated: bool,
     work: &mut ProjectionWork<'_, '_>,
 ) -> Result<ColumnView, LayoutError> {
-    if prepared.multicol
+    let multi = prepared.extras.as_ref().filter(|e| e.multicol);
+    if let Some(extra) = multi
         && let Some(column) = column
     {
-        let data = prepared.columns.get(&column).cloned().unwrap_or_default();
+        let data = extra.columns.get(&column).cloned().unwrap_or_default();
         work.charge(data.record_count)?;
         return Ok(ColumnView {
             data,
@@ -990,7 +1012,7 @@ fn column_data(
     }
     Ok(ColumnView {
         data: Arc::clone(&prepared.combined),
-        column_override: (!prepared.multicol).then_some(column.unwrap_or(0) as u32),
+        column_override: multi.is_none().then_some(column.unwrap_or(0) as u32),
     })
 }
 
