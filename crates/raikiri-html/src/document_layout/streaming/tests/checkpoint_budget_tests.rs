@@ -155,13 +155,48 @@ fn one_large_feed_spaces_checkpoints_by_the_parsed_input() {
     assert_eq!(whole.cascaded_bytes, pieces.cascaded_bytes);
 }
 
+fn block(pages: usize, bytes: usize) -> String {
+    let mut s = "<p>Text</p>".repeat(pages);
+    s.push_str(&format!("<!--{}-->", "x".repeat(bytes - s.len() - 7)));
+    s
+}
+
+#[test]
+fn dense_resumes_leave_room_in_the_initial_schedule() {
+    let base = CHECKPOINT_BYTES as u64;
+    let next = next_resume_interval(base, 260, base, 520);
+    assert!(next > CHECKPOINT_BYTES && next < 2 * CHECKPOINT_BYTES);
+    assert!(next * 260 / CHECKPOINT_BYTES < crate::render::initial_resume_pages(520));
+    assert_eq!(next_resume_interval(base, 100, base, 300), 0);
+    assert_eq!(next_resume_interval(base, 100, base, 100), 0);
+    assert_eq!(next_resume_interval(base, 100, 3 * base, 400), 0);
+}
+
+#[test]
+fn steady_dense_resumes_skip_a_cascade_and_match_batch_pages() {
+    let resources = RenderResources::new();
+    let base = CHECKPOINT_BYTES;
+    let mut html = String::from("<!doctype html><style>p{margin:0;break-after:page}</style><body>");
+    html.push_str(&block(64, base - html.len()));
+    html.push_str(&block(64, base));
+    html.push_str(&block(64, base));
+    let expected = batch_pages(&html);
+    for chunk in [html.len(), 1000] {
+        let stream = fed(&resources, &html, chunk, base, LayoutConfig::default());
+        assert_eq!(stream.cascades, 2);
+        assert_eq!(stream.checkpoint_interval(), 2 * base);
+        let shared = stream.sink.clone();
+        assert!(!shared.0.borrow().is_empty());
+        assert!(matches!(
+            stream.finish().unwrap(),
+            StreamStatus::Completed(_)
+        ));
+        assert_eq!(*shared.0.borrow(), expected);
+    }
+}
+
 #[test]
 fn only_steady_resumed_delivery_extends_the_next_interval() {
-    fn block(pages: usize, bytes: usize) -> String {
-        let mut s = "<p>Text</p>".repeat(pages);
-        s.push_str(&format!("<!--{}-->", "x".repeat(bytes - s.len() - 7)));
-        s
-    }
     let resources = RenderResources::new();
     let shared = Shared::default();
     let mut stream = StreamingLayout::new(

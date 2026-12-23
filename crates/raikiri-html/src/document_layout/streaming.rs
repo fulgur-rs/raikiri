@@ -67,6 +67,29 @@ const TABLE_WINDOW_ROWS: usize = 512;
 /// times the input.
 const CHECKPOINT_GROWTH_DIVISOR: u64 = 8;
 
+// Estimate how much more input fits the initial schedule after a fresh
+// resume. A longer interval saves whole-document cascades, but exceeding
+// the schedule can cost a second layout of the new pages.
+fn next_resume_interval(previous_bytes: u64, from: u32, bytes: u64, delivered: u32) -> usize {
+    let pages = u64::from(delivered - from);
+    let scaled = pages * CHECKPOINT_BYTES as u64;
+    if pages < 8 || bytes > 2 * CHECKPOINT_BYTES as u64 || scaled < 8 * bytes {
+        return 0;
+    }
+    // Up to 24 pages fit even the shortest schedule. For denser input,
+    // keep the usual interval if pages per byte rose by more than 25%
+    // over the preceding input.
+    if scaled > 12 * bytes
+        && u128::from(pages) * u128::from(previous_bytes) * 4
+            > u128::from(from) * u128::from(bytes) * 5
+    {
+        return 0;
+    }
+    let window = crate::render::initial_resume_pages(delivered as usize) as u64;
+    // Leave room for a partial page and small changes in page density.
+    ((window - window / 32) * bytes / pages) as usize
+}
+
 /// A plain body cell with its original document identities.
 #[non_exhaustive]
 pub struct TableTextCell {
@@ -406,8 +429,9 @@ pub enum StreamStatus<T> {
 /// Feed the document with [`StreamingLayout::feed`] or through
 /// [`std::io::Write`], then call [`StreamingLayout::finish`]. Layout starts
 /// at intervals of 64 KiB and delivers pages no later input can change.
-/// After a successful resume delivering 8 to 12 pages per 64 KiB, the next
-/// interval grows to 128 KiB. In long streams the interval is always at
+/// After a successful resume delivering at least 8 pages per 64 KiB, the next
+/// interval can grow to 128 KiB when the estimated pages fit the initial
+/// layout schedule. In long streams the interval is always at
 /// least an eighth of the input last cascaded, keeping total cascade work
 /// proportional to input size. Style sheets with selectors that depend on later
 /// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
@@ -484,7 +508,7 @@ pub struct StreamingLayout<'r, 'a, S> {
     /// Input bytes fed since the last checkpoint.
     unchecked_bytes: usize,
     checkpoint_bytes: usize,
-    combine_checkpoints: bool,
+    resume_interval: usize,
     /// Input bytes that have reached the parser; `input_bytes` also counts
     /// the rest of the chunk being fed.
     parsed_bytes: u64,
@@ -1208,7 +1232,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             input_bytes: 0,
             unchecked_bytes: 0,
             checkpoint_bytes: CHECKPOINT_BYTES,
-            combine_checkpoints: false,
+            resume_interval: 0,
             parsed_bytes: 0,
             cascaded_bytes: 0,
             no_final_pages: false,
@@ -1428,18 +1452,17 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// The delivery estimate can extend the interval but never shorten
     /// the geometric growth required by [`CHECKPOINT_GROWTH_DIVISOR`].
     fn checkpoint_interval(&self) -> usize {
-        let base = if self.combine_checkpoints {
-            self.checkpoint_bytes.saturating_mul(2)
-        } else {
-            self.checkpoint_bytes
-        };
+        let base = self.resume_interval.clamp(
+            self.checkpoint_bytes,
+            self.checkpoint_bytes.saturating_mul(2),
+        );
         let grown = self.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR;
         base.max(usize::try_from(grown).unwrap_or(usize::MAX))
     }
 
     /// Lay out the document parsed so far and deliver its final pages.
     fn checkpoint(&mut self) -> Result<(), RenderError> {
-        self.combine_checkpoints = false;
+        self.resume_interval = 0;
         // A fired signal stops the stream before any more work, also when
         // this checkpoint would deliver nothing.
         if self
@@ -1495,7 +1518,8 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         });
         // The snapshot copies the whole document: space the next one out
         // as for a cascade.
-        let interval = self.parsed_bytes - self.cascaded_bytes;
+        let previous_bytes = self.cascaded_bytes;
+        let interval = self.parsed_bytes - previous_bytes;
         self.cascaded_bytes = self.parsed_bytes;
         // Layout needs a body to lay out. Until it starts, in a long head for
         // one, no page can be final.
@@ -1581,14 +1605,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             self.progress.delivered,
             &self.progress.page_names,
         ) {
-            // Only combine intervals after a successful resume with a fresh
-            // start. Aim for 16 to 24 pages, leaving room in even the
-            // shortest initial schedule. Sparse streams keep their delivery cadence.
-            let pages = u64::from(self.progress.delivered - from);
-            let scaled = pages * CHECKPOINT_BYTES as u64;
-            self.combine_checkpoints = self.settings.last_resumed.get()
-                && interval <= 2 * CHECKPOINT_BYTES as u64
-                && (8 * interval..=12 * interval).contains(&scaled);
+            if self.settings.last_resumed.get() {
+                self.resume_interval =
+                    next_resume_interval(previous_bytes, from, interval, self.progress.delivered);
+            }
             self.progress.resume = Some(point);
         }
         if self.progress.delivered > 0 && self.progress.late_nodes_from.is_none() {

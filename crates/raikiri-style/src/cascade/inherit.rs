@@ -73,10 +73,24 @@ const NODE_OUTPUT_BYTES: usize = std::mem::size_of::<ComputedValues>()
     + std::mem::size_of::<crate::property::PageValue>()
     + 2 * std::mem::size_of::<bool>();
 
+// DOM-dependent inputs to sharing that are absent from the CSS candidates.
+// Save them when resolving a source so every later sibling can compare
+// against it without visiting the source or its parent again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ShareContext {
+    kind: StyleNodeKind,
+    is_svg: bool,
+    unboxes_to_none: bool,
+    hidden_by_details: bool,
+    default_summary: Option<DefaultSummary>,
+    is_legend_element: bool,
+}
+
 /// A node this walk resolved, with the input it was resolved from. The input
 /// is boxed so that a share cache, of which a deep document has one per
 /// level, stays small and inputs move as pointers.
 struct ShareSource {
+    context: ShareContext,
     id: StyleNodeId,
     input: Box<ElementInput>,
     bytes: usize,
@@ -172,6 +186,7 @@ impl InputStore {
         share_parent: StyleNodeId,
         id: StyleNodeId,
         input: Box<ElementInput>,
+        context: ShareContext,
     ) {
         debug_assert_eq!(self.caches[depth].parent, Some(share_parent));
         let bytes = Self::cost(&input);
@@ -187,7 +202,12 @@ impl InputStore {
         let cache = &mut self.caches[depth];
         let slot = cache.next;
         cache.next = (slot + 1) % SIBLING_SHARE_SLOTS;
-        if let Some(evicted) = cache.sources[slot].replace(ShareSource { id, input, bytes }) {
+        if let Some(evicted) = cache.sources[slot].replace(ShareSource {
+            id,
+            input,
+            bytes,
+            context,
+        }) {
             self.give_back(evicted.input);
         }
     }
@@ -533,7 +553,22 @@ fn first_summary<D: StyleDom>(
     })
 }
 
-/// The text of the summary a `<details>` element shows when it has no
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefaultSummary {
+    Open,
+    Closed,
+}
+
+impl DefaultSummary {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Open => "\u{25be} Details",
+            Self::Closed => "\u{25b8} Details",
+        }
+    }
+}
+
+/// The summary a `<details>` element shows when it has no
 /// `summary` child, or `None` for any other element.
 ///
 /// HTML Living Standard §4.11.1 "The details element": the summary of a
@@ -546,20 +581,20 @@ fn first_summary<D: StyleDom>(
 /// shadow tree Chromium uses: an author `::before` that generates content
 /// takes the place of the legend instead of preceding it, and the other
 /// declarations of an author `::before` but `display` style the legend.
-fn default_summary_text<D: StyleDom>(
+fn default_summary_for<D: StyleDom>(
     dom: &D,
     id: StyleNodeId,
     first_summaries: &mut HashMap<StyleNodeId, Option<StyleNodeId>>,
-) -> Option<&'static str> {
+) -> Option<DefaultSummary> {
     let node = dom.node(id)?;
     let element = node.as_element()?;
     if !is_html_element(&element, "details") || first_summary(dom, id, first_summaries).is_some() {
         return None;
     }
     Some(if element.attr("open").is_some() {
-        "\u{25be} Details"
+        DefaultSummary::Open
     } else {
-        "\u{25b8} Details"
+        DefaultSummary::Closed
     })
 }
 
@@ -659,7 +694,8 @@ pub(crate) fn walk_from<D: StyleDom>(
         let Some(node) = dom.node(id).filter(|n| n.is_in_document()) else {
             continue;
         };
-        let is_element = node.kind() == StyleNodeKind::Element;
+        let kind = node.kind();
+        let is_element = kind == StyleNodeKind::Element;
         let is_svg = node
             .as_element()
             .is_some_and(|element| element.namespace_uri() == Some("http://www.w3.org/2000/svg"));
@@ -682,7 +718,7 @@ pub(crate) fn walk_from<D: StyleDom>(
             parent.or_else(|| dom.parent_id(id)),
             &mut first_summaries,
         );
-        let default_summary = default_summary_text(dom, id, &mut first_summaries);
+        let default_summary = default_summary_for(dom, id, &mut first_summaries);
         let is_legend_element = node
             .as_element()
             .is_some_and(|element| is_html_legend(&element));
@@ -738,41 +774,21 @@ pub(crate) fn walk_from<D: StyleDom>(
         }
 
         let shared = collector.shared();
+        let context = ShareContext {
+            kind,
+            is_svg,
+            unboxes_to_none,
+            hidden_by_details,
+            default_summary,
+            is_legend_element,
+        };
         let share_source = match (share_parent, root_ctx) {
             (Some(parent), Some(_)) if options.sibling_sharing => store
                 .cache_for(depth, parent)
                 .sources
                 .iter()
                 .flatten()
-                .find(|source| {
-                    dom.node(source.id).is_some_and(|source_node| {
-                        source_node.kind() == node.kind()
-                            && source_node.as_element().is_some_and(|element| {
-                                element.namespace_uri() == Some("http://www.w3.org/2000/svg")
-                            }) == is_svg
-                            // A shared `display: none` computed from
-                            // `contents` must not reach an element that
-                            // unboxes, nor the reverse.
-                            && source_node.as_element().is_some_and(|element| {
-                                contents_computes_to_none(&element, parent_is_svg)
-                            }) == unboxes_to_none
-                    }) && input.same_input(&source.input, shared)
-                        // A child a closed `details` hides computes to
-                        // `display: none` whatever its candidates say.
-                        && hidden_by_closed_details(
-                            dom,
-                            source.id,
-                            dom.parent_id(source.id),
-                            &mut first_summaries,
-                        ) == hidden_by_details
-                        // The legend of a `details` without a summary is a
-                        // `::before` its candidates do not give.
-                        && default_summary_text(dom, source.id, &mut first_summaries) == default_summary
-                        // A `legend` blockifies the display its candidates give.
-                        && dom.node(source.id).is_some_and(|node| {
-                            node.as_element().is_some_and(|element| is_html_legend(&element))
-                        }) == is_legend_element
-                })
+                .find(|source| source.context == context && input.same_input(&source.input, shared))
                 .map(|source| source.id),
             _ => None,
         };
@@ -981,7 +997,9 @@ pub(crate) fn walk_from<D: StyleDom>(
             if is_element {
                 for pseudo in CASCADED_PSEUDO_ELEMENTS {
                     let (candidates, custom_candidates) = input.pseudo(pseudo, shared);
-                    let legend = default_summary.filter(|_| pseudo == PseudoElem::Before);
+                    let legend = default_summary
+                        .filter(|_| pseudo == PseudoElem::Before)
+                        .map(DefaultSummary::text);
                     if candidates.is_none() && custom_candidates.is_none() && legend.is_none() {
                         continue;
                     }
@@ -1100,7 +1118,7 @@ pub(crate) fn walk_from<D: StyleDom>(
         }
         match (share_parent, root_ctx) {
             (Some(parent), Some(_)) if options.sibling_sharing && share_source.is_none() => {
-                store.remember(depth, parent, id, input);
+                store.remember(depth, parent, id, input, context);
             }
             _ => store.give_back(input),
         }

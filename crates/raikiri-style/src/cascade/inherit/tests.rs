@@ -12098,6 +12098,30 @@ fn sibling_sharing_matches_the_unshared_walk() {
 }
 
 #[test]
+fn sibling_sharing_preserves_dom_dependent_styles_with_identical_candidates() {
+    let mut doc = TestDoc::new();
+    let body = doc.push_element(0, "body", None);
+    for _ in 0..2 {
+        let group = doc.push_element(body, "div", None);
+        for tag in ["span", "img", "span", "img"] {
+            doc.push_element(group, tag, Some("display: contents"));
+        }
+        doc.push_element_with_namespace(group, "svg", SVG_NAMESPACE, &[]);
+        doc.push_element(group, "legend", None);
+        doc.push_element(group, "span", None);
+
+        let disclosures = doc.push_element(body, "section", None);
+        doc.push_element(disclosures, "details", None);
+        doc.push_element_with_attrs(disclosures, "details", None, &[("open", "")]);
+        let closed = doc.push_element(disclosures, "details", None);
+        doc.push_element(closed, "summary", None);
+        doc.push_element(closed, "summary", None);
+        doc.push_element(disclosures, "details", None);
+    }
+    assert!(assert_sharing_is_transparent(&doc, &build_rule_tree(&doc)) > 0);
+}
+
+#[test]
 fn sibling_sharing_reuses_pseudo_values() {
     let mut doc = TestDoc::new();
     let style = doc.push_element(0, "style", None);
