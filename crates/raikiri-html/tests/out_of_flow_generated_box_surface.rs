@@ -214,8 +214,9 @@ fn paint_order(body: &str) -> Vec<String> {
 
 /// The `::before` of an element whose children are blocks is a box among
 /// those children: a float paints after the blocks' backgrounds and before
-/// their lines, a positioned box after the lines, and a flex item in its
-/// `order` among the other items (CSS 2.1 Appendix E, CSS Flexbox 1 §5.4).
+/// their lines, a positioned box after the lines, one with a negative stack
+/// level with its own text before the blocks, and a flex item in its `order`
+/// among the other items (CSS 2.1 Appendix E, CSS Flexbox 1 §5.4).
 #[test]
 fn the_pseudo_element_box_of_an_element_with_block_children_paints_in_order() {
     let body = |style: &str, owner: &str| {
@@ -236,6 +237,11 @@ fn the_pseudo_element_box_of_an_element_with_block_children_paints_in_order() {
             "position:absolute",
             "",
             &["box 300", "box 200", "box 100", "text", "before", "text"][..],
+        ),
+        (
+            "position:absolute;z-index:-1",
+            "",
+            &["box 300", "before", "text", "box 200", "box 100", "text"][..],
         ),
         (
             "position:absolute;z-index:2",
@@ -362,4 +368,49 @@ fn an_out_of_flow_pseudo_element_paints_inside_its_opacity() {
             .collect();
         assert_eq!(events, ["push 0.5", "before", "pop"], "{style}");
     }
+}
+
+/// The transform of an out-of-flow `::before` moves its box (CSS
+/// Transforms 1 §3), as it does for a floated one.
+#[test]
+fn an_out_of_flow_pseudo_element_paints_inside_its_transform() {
+    for style in ["position:absolute", "position:fixed", "float:left"] {
+        let document = lay_out(&format!(
+            "<style>.p::before{{content:'';{style};transform:translateX(50px);\
+             width:30px;height:40px;background:red}}</style>\
+             <div class=p style='position:relative'></div>"
+        ));
+        let page = document.page(0).unwrap();
+        let runs = page.text_runs();
+        let events: Vec<_> = page
+            .paint_order_for_text_runs(&runs)
+            .iter()
+            .filter_map(|event| match event {
+                PaintEvent::PushTransform(_) => Some("push"),
+                PaintEvent::PopTransform => Some("pop"),
+                PaintEvent::GeneratedBox(piece) if piece.kind == BEFORE => Some("before"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events, ["push", "before", "pop"], "{style}");
+    }
+}
+
+/// The box of a `::before` with a negative stack level paints, with its own
+/// text, before the in-flow blocks among the children of its element, also
+/// when the element is not positioned and its lines wait for the blocks'
+/// backgrounds (CSS 2.1 Appendix E step 3).
+#[test]
+fn a_negative_level_pseudo_element_box_paints_before_the_blocks() {
+    let order = paint_order(
+        "<style>.p::before{content:'x';position:absolute;z-index:-1;\
+         width:30px;height:40px;background:red}</style>\
+         <div class=p style='width:300px'>\
+         <div style='width:200px;background:blue'>A</div>\
+         <div style='width:100px;height:10px;background:green'></div></div>",
+    );
+    assert_eq!(
+        &order[2..],
+        ["box 300", "before", "text", "box 200", "box 100", "text"]
+    );
 }

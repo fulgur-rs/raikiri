@@ -197,7 +197,7 @@ pub(super) fn is_generated_page_fixed(
 impl Document {
     /// The style of the fixed `::before` or `::after` whose box is layout key
     /// `key`, when that box uses the page area as its containing block and so
-    /// repeats on every page (see [`Document::out_of_flow_offset`]).
+    /// repeats on every page (see `Document::out_of_flow_offset`).
     #[doc(hidden)]
     pub fn viewport_fixed_generated_values<'a>(
         &self,

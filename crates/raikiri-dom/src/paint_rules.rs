@@ -680,24 +680,26 @@ pub fn pseudo_opacity_layer(cascade: &CascadeResult, id: usize) -> Option<f32> {
     in_paragraph.then(|| opacity_layer(cv)).flatten()
 }
 
-/// The style of a `::before` or `::after` laid out in its paragraph, by its
-/// generated id, when its box can take a `transform`. Only an atomic
-/// inline-level pseudo-element can, or one that an image alone in its
-/// `content` replaces (CSS Content 3 §2.1): a non-replaced inline box is not
-/// transformable (CSS Transforms 1 §3). Floated and out-of-flow
-/// pseudo-elements are not in the paragraph.
+/// The style of a `::before` or `::after`, by its generated id, when its box
+/// can take a `transform`. An atomic inline-level pseudo-element can, or one
+/// that an image alone in its `content` replaces (CSS Content 3 §2.1): a
+/// non-replaced inline box is not transformable (CSS Transforms 1 §3). A
+/// floated or out-of-flow one is block-level and can too; it is the box in
+/// the paragraph of a box of its own (see `generated_items` in
+/// [`crate::layout::table::anonymous`]).
 fn transformable_pseudo(cascade: &CascadeResult, id: usize) -> Option<&ComputedValues> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
     if !matches!(pseudo, PseudoElem::Before | PseudoElem::After) {
         return None;
     }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
+    let in_line = matches!(
         cv.position,
         PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && matches!(cv.float, FloatValue::None)
-        && (cv.display.is_atomic_inline_level()
-            || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }])))
+    ) && matches!(cv.float, FloatValue::None);
+    (!in_line
+        || cv.display.is_atomic_inline_level()
+        || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }]))
     .then_some(cv)
 }
 
@@ -1649,6 +1651,24 @@ pub fn defers_generated_box(document: &Document, cascade: &CascadeResult, key: u
         .is_some_and(|cv| {
             !matches!(cv.position, PositionValue::Static)
                 && !matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines with a negative stack
+/// level. It paints in its place among the children it sorts before, below
+/// the in-flow blocks (CSS 2.1 Appendix E step 3), rather than with the
+/// deferred inline content of its layer.
+pub fn generated_box_below_blocks(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
         })
 }
 

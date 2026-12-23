@@ -515,13 +515,13 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(cell) = cell
                 && document.generated_atomic_id(child).is_none()
             {
-                child_frames.push(self.anonymous_cell_frame(
-                    node_id,
-                    child,
-                    cell,
-                    origin,
-                    plan.defers,
-                ));
+                // A box with a negative stack level paints in its place,
+                // below the in-flow blocks it sorts before.
+                let defers = plan.defers
+                    && !raikiri_dom::paint_rules::generated_box_below_blocks(
+                        document, cascade, child,
+                    );
+                child_frames.push(self.anonymous_cell_frame(node_id, child, cell, origin, defers));
                 continue;
             }
             // A box beside held lines joins the groups of the

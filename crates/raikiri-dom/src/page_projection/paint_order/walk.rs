@@ -1101,7 +1101,12 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
                 .into_iter()
                 .rev()
                 .map(|key| match document.child_frame(key) {
-                    Frame::Paragraph(key) if defers => Frame::DeferredParagraph(key),
+                    Frame::Paragraph(key)
+                        if defers
+                            && !paint_rules::generated_box_below_blocks(document, cascade, key) =>
+                    {
+                        Frame::DeferredParagraph(key)
+                    }
                     frame => frame,
                 }),
         );

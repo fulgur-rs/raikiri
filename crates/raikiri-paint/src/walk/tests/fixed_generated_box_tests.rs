@@ -72,3 +72,51 @@ fn a_viewport_fixed_pseudo_element_box_repeats_on_every_page() {
         [box_at, None, None]
     );
 }
+
+/// The transform of an out-of-flow or floated `::before` moves its box (CSS
+/// Transforms 1 §3), and `scale(0)` hides it.
+#[test]
+fn an_out_of_flow_pseudo_element_box_takes_its_transform() {
+    for style in [
+        "position:absolute;top:0;left:0",
+        "position:fixed;top:0;left:0",
+        "float:left",
+    ] {
+        let markup = |transform: &str| {
+            format!(
+                "<!DOCTYPE html><style>@page{{margin:0}}body{{margin:0}}\
+                 .p::before{{content:'';{style};transform:{transform};\
+                 width:30px;height:40px;background:red}}</style>\
+                 <body><div class=p style='position:relative'></div></body>"
+            )
+        };
+        assert_eq!(
+            red_bounds(&markup("translateX(50px)")),
+            [Some((50, 0, 79, 39))],
+            "{style}"
+        );
+        assert_eq!(red_bounds(&markup("scale(0)")), [None], "{style}");
+    }
+}
+
+/// A positioned `::before` with a negative `z-index` paints below the
+/// in-flow blocks of its stacking context (CSS 2.1 Appendix E step 3), as a
+/// positioned element does.
+#[test]
+fn a_negative_level_pseudo_element_box_paints_below_in_flow_blocks() {
+    for (style, owner) in [
+        (
+            ".p::before{content:'';position:absolute;z-index:-1;top:0;left:0;width:50px;height:50px;background:red}",
+            "<div class=p><div style='height:50px;background:blue'></div></div>",
+        ),
+        (
+            "",
+            "<div><div style='height:50px;background:blue'></div><div style='position:absolute;z-index:-1;top:0;left:0;width:50px;height:50px;background:red'></div></div>",
+        ),
+    ] {
+        let markup = format!(
+            "<!DOCTYPE html><style>@page{{margin:0}}body{{margin:0}}{style}</style><body>{owner}</body>"
+        );
+        assert_eq!(red_bounds(&markup), [None], "{owner}");
+    }
+}
