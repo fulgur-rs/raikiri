@@ -564,10 +564,11 @@ fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups(
         None
     );
     assert_eq!(pseudo_opacity_layer(&cascade, p), None);
-    // Positioned pseudo-elements and floated letters are not in a paragraph.
+    // An absolutely positioned `::before` is in the paragraph of its own
+    // box; a floated letter is not in a paragraph.
     assert_eq!(
         pseudo_opacity_layer(&cascade, id(q, PseudoElem::Before)),
-        None
+        Some(0.5)
     );
     assert_eq!(
         pseudo_opacity_layer(&cascade, id(q, PseudoElem::FirstLetter)),
