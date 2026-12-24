@@ -340,8 +340,10 @@ impl Document {
                 let mut copy = Node::new_element(element.tag_name.clone(), None);
                 if let NodeData::Element(copy_element) = &mut copy.data {
                     copy_element.inline_style = element.inline_style.clone();
-                    copy_element.namespace = element.namespace.clone();
-                    copy_element.prefix = element.prefix.clone();
+                    if element.namespace.is_some() || element.prefix.is_some() {
+                        copy_element.namespace = element.namespace.clone();
+                        copy_element.prefix = element.prefix.clone();
+                    }
                     copy_element.attributes = element.attributes.clone();
                 }
                 copy

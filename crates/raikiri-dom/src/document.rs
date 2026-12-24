@@ -2205,7 +2205,9 @@ impl Document {
                 let source = &arena.as_slice()[old];
                 let mut node = Node::new_document();
                 node.data = source.data.clone();
-                if let Some(element) = node.data.as_element_mut() {
+                if let Some(element) = node.data.as_element_mut()
+                    && element.template_contents.is_some()
+                {
                     element.template_contents = None;
                 }
                 node.flags = source.flags;
