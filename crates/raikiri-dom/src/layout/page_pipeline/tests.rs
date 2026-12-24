@@ -1153,6 +1153,29 @@ fn page_layout_control_accepts_a_page_height_box_after_fractional_forced_breaks(
 }
 
 #[test]
+fn a_lone_line_must_fit_with_its_bottom_padding_at_a_fractional_page_end() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    for (height, padding, expected_pages) in [(41.0, 0, 1), (40.75, 0, 2), (41.0, 1, 2)] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", Some("display:block"));
+        let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+        for bottom in [0, padding] {
+            let style =
+                format!("display:block;margin:0;font:10px/20.5px Ahem;padding-bottom:{bottom}px");
+            let p = doc.append_element(Some(body), "p", Some(&style));
+            doc.append_text(p, "a");
+        }
+        let rules = build_rule_tree(&doc);
+        let cascade = cascade(&doc, &rules).expect("cascade");
+        let mut page = page_box_800x600();
+        page.height = height;
+        let pages = layout_pages(with_ahem(&mut doc), &cascade, page).expect("pagination");
+        assert_eq!(pages.len(), expected_pages);
+    }
+}
+
+#[test]
 fn fractional_line_at_a_late_page_start_keeps_the_next_forced_break() {
     use raikiri_style::{build_rule_tree, cascade};
 
