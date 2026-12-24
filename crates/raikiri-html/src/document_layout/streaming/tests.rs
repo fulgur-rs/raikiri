@@ -1913,6 +1913,19 @@ fn compact_table_selects_windows_at_eof() {
     check_table_windows(TABLE_WINDOW_ROWS + 1, false);
 }
 
+#[test]
+fn hidden_subtree_does_not_place_a_bookmark_or_force_a_page() {
+    let html = "<div style='bookmark-level:1'>one</div>\
+                <section hidden><h2 style='bookmark-level:2;break-before:page'>two</h2></section>";
+    for chunk in [1, html.len()] {
+        let mut record = Record::default();
+        let summary = completed(stream(html, chunk, &mut record, LayoutConfig::default()).unwrap());
+        assert_eq!(summary.page_count, 1);
+        assert_eq!(record.events[0].len(), 1);
+        assert_eq!(summary.unplaced_events.len(), 1);
+    }
+}
+
 fn check_table_windows(rows: usize, selected_during_feed: bool) {
     let mut html = String::from(
         "<!doctype html><style>@page{size:320px 420px;margin:0}body{margin:0}table{border-spacing:0}td{height:20px}tr{break-inside:avoid}</style><table>",

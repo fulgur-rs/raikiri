@@ -167,3 +167,33 @@ fn hidden_elements_keep_hidden_without_an_author_display() {
         expect(body, pages, runs);
     }
 }
+
+#[test]
+fn hidden_attribute_suppresses_subtrees_unless_display_is_overridden() {
+    for attr in ["hidden", "HIDDEN='hidden'", "hidden=false", "hidden=''"] {
+        expect(
+            &format!("<section {attr}><div style='break-before:page'>X</div></section>Z"),
+            1,
+            &["Z@0:0"],
+        );
+    }
+    expect(
+        "<div hidden style='display:block'>X</div>Z",
+        1,
+        &["X@0:0", "Z@0:30"],
+    );
+    expect("<div hidden style='display:revert'>X</div>Z", 1, &["Z@0:0"]);
+}
+
+#[test]
+fn hidden_until_found_and_foreign_elements_keep_their_boxes() {
+    expect(
+        "<div hidden='Until-Found' style='height:30px'></div>Z",
+        1,
+        &["Z@0:30"],
+    );
+    assert_eq!(
+        lines("<svg hidden width='12' height='30'></svg>Z"),
+        lines("<svg width='12' height='30'></svg>Z"),
+    );
+}
