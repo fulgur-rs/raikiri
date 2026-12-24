@@ -1596,3 +1596,13 @@ fn a_deferred_placeholder_keeps_its_range_after_an_image_and_an_authored_replace
     assert_eq!(head.content_images.len(), 1);
     assert_deferred_glyphs_show_the_count(head);
 }
+
+#[test]
+fn single_page_count_margin_allocates_one_slot() {
+    let (doc, cascade) =
+        page_cascade_fixture("@page { margin: 40px; @bottom-center { content: counter(pages) } }");
+    let boxes = layout_page(&doc, &cascade, small_page());
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(boxes[0].content, "1");
+    assert_eq!(boxes.capacity(), boxes.len());
+}

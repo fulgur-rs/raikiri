@@ -2503,10 +2503,9 @@ pub fn page_margin_boxes_with_values(
     context: MarginBoxPageContext,
     values: &MarginBoxNamedValues,
 ) -> Vec<MarginBox> {
-    let mut out = Vec::new();
     let margins = page_margins_for_page(page, page_box);
     if margins.is_zero() || page.margin_boxes().is_empty() {
-        return out;
+        return Vec::new();
     }
     let mut specs = Vec::new();
     for slot in SLOTS {
@@ -2532,6 +2531,9 @@ pub fn page_margin_boxes_with_values(
         }
     }
 
+    // Each resolved slot produces at most one box. A streamed document
+    // can keep these vectors for every page with a deferred page count.
+    let mut out = Vec::with_capacity(specs.len());
     resolve_size_keywords(document, &mut specs, page_box, margins);
     layout_horizontal_margin_boxes(
         document,
