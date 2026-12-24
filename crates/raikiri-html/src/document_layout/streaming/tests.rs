@@ -1150,7 +1150,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
         panic!("aborted");
     };
     let pages = laid_out.page_count();
-    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None)
+    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None, |_, _| Ok(false))
         .expect("layout")
         .expect("not aborted");
     assert_eq!(rebuilt.len(), pages as usize);
@@ -1158,7 +1158,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
     let controller = AbortController::new();
     controller.abort();
     assert!(
-        page_count_margin_boxes(&laid_out, pages, Some(&controller.signal))
+        page_count_margin_boxes(&laid_out, pages, Some(&controller.signal), |_, _| Ok(false))
             .expect("layout")
             .is_none()
     );
@@ -1188,7 +1188,7 @@ fn rebuilt_running_layouts_are_shared_across_pages_and_boxes() {
     assert!(pages > 1);
     // The two boxes have one width, so every box of every page shares one
     // layout.
-    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None)
+    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None, |_, _| Ok(false))
         .expect("layout")
         .expect("not aborted");
     assert_eq!(running.len(), 2 * pages as usize);
@@ -3245,4 +3245,130 @@ fn check_fixed_table_windows(width: &str, expected: f32) {
             if opt_in { 650 } else { 0 }
         );
     }
+}
+
+#[test]
+fn final_margin_callback_consumes_selected_pages_and_stops_on_failure() {
+    #[derive(Default)]
+    struct Margins {
+        early: Vec<u32>,
+        seen: Vec<(u32, String)>,
+        fail: bool,
+        abort: Option<AbortController>,
+        finished: bool,
+    }
+
+    impl PageSink for &mut Margins {
+        type Output = StreamSummary;
+        fn page(
+            &mut self,
+            page: StreamPage<'_>,
+            _: Vec<ConsumerPropertyEvent>,
+        ) -> std::io::Result<()> {
+            if page
+                .page()
+                .margin_boxes()
+                .iter()
+                .any(|b| !b.deferred.is_empty())
+            {
+                self.early.push(page.index());
+            }
+            Ok(())
+        }
+
+        fn page_count_margins(
+            &mut self,
+            page: &Page<'_>,
+            boxes: &[MarginBox],
+        ) -> std::io::Result<bool> {
+            assert!(boxes.iter().all(|b| b.deferred.is_empty()));
+            let header = boxes.iter().find(|b| b.running.is_some()).expect("header");
+            let running = page
+                .margin_box_running_element(header)
+                .expect("layout")
+                .expect("running");
+            assert_eq!(
+                running.layout.width(),
+                header.running.as_ref().unwrap().content_box.width
+            );
+            let footer = boxes.iter().find(|b| b.running.is_none()).expect("footer");
+            self.seen.push((page.index(), footer.content.clone()));
+            if self.fail {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            if let Some(controller) = &self.abort {
+                controller.abort();
+            }
+            Ok(page.index().is_multiple_of(2))
+        }
+
+        fn finish(self, summary: StreamSummary) -> std::io::Result<StreamSummary> {
+            self.finished = true;
+            Ok(summary)
+        }
+    }
+
+    let html = format!(
+        "<style>h1 {{position:running(t)}} @page {{margin:40px; @top-left {{content:element(t)}} \
+        @bottom-center {{content:counter(page) '/' counter(pages)}} }}</style><h1>Title</h1>{}",
+        paragraphs(60)
+    );
+    let run = |sink: &mut Margins| {
+        let resources = RenderResources::new();
+        let config = LayoutConfig::builder()
+            .signal(sink.abort.as_ref().map(|c| c.signal.clone()))
+            .build();
+        let mut stream = StreamingLayout::new(&resources, PageDefaults::default(), config, sink)
+            .checkpoint_bytes(1000);
+        for piece in html.as_bytes().chunks(1000) {
+            stream.feed(piece).expect("feed");
+        }
+        stream.finish()
+    };
+    let mut sink = Margins::default();
+    let StreamStatus::Completed(summary) = run(&mut sink).expect("finish") else {
+        panic!("aborted")
+    };
+    assert!(sink.finished && sink.early.len() >= 2);
+    let expected: Vec<_> = sink
+        .early
+        .iter()
+        .map(|&i| (i, format!("{}/{}", i + 1, summary.page_count)))
+        .collect();
+    assert_eq!(sink.seen, expected);
+    let retained: Vec<_> = sink.early.into_iter().filter(|i| i % 2 == 1).collect();
+    assert_eq!(
+        summary
+            .page_count_margin_boxes
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        retained
+    );
+    assert_eq!(
+        summary
+            .page_count_running_elements
+            .iter()
+            .map(|p| p.page)
+            .collect::<Vec<_>>(),
+        retained
+    );
+    assert_eq!(summary.page_count_running_layouts.len(), 1);
+
+    let mut failed = Margins {
+        fail: true,
+        ..Default::default()
+    };
+    assert!(
+        matches!(run(&mut failed),Err(RenderError::Io(e)) if e.kind()==std::io::ErrorKind::BrokenPipe)
+    );
+    assert_eq!(failed.seen.len(), 1);
+    assert!(!failed.finished);
+    let mut cancelled = Margins {
+        abort: Some(AbortController::new()),
+        ..Default::default()
+    };
+    assert!(matches!(run(&mut cancelled), Ok(StreamStatus::Aborted)));
+    assert_eq!(cancelled.seen.len(), 1);
+    assert!(!cancelled.finished);
 }
