@@ -8010,6 +8010,16 @@ impl PaginationState {
         }
         let overflow = last_line.and_then(|(top, bottom)| {
             let page = page_origins.page_index_in_flow(top)?;
+            // Reconstructing the line top from its bottom can put it one
+            // ulp before the page it moved to. Counting it as overflow
+            // from the previous page would consume the next forced break.
+            let page = if page < self.current_page
+                && top.next_up() >= page_origins.origin(self.current_page)
+            {
+                self.current_page
+            } else {
+                page
+            };
             (bottom > page_origins.page_end(page) + 0.001).then_some(LineOverflow {
                 top,
                 bottom,
