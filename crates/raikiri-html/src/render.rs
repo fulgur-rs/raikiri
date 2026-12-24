@@ -308,18 +308,19 @@ fn parse_consumer_integer_or_none(raw: &str) -> Option<ConsumerPropertyValue> {
         .ok()
 }
 
-/// The text of `node_id` with ASCII white space collapsed, keeping at most
+/// The visible text of `node_id` with ASCII white space collapsed, keeping at most
 /// `limit` bytes, and whether the walk left text out because the text was
 /// full.
 fn element_text_value(
     document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
     node_id: usize,
     limit: usize,
 ) -> (String, bool) {
-    let mut pending = vec![node_id];
+    let mut pending = vec![(node_id, true)];
     let mut output = String::new();
     let mut pending_space = false;
-    while let Some(node_id) = pending.pop() {
+    while let Some((node_id, parent_visible)) = pending.pop() {
         let Some(node) = document.get_node(node_id) else {
             continue; // cov:ignore: DOM child indices are validated by the document arena
         };
@@ -330,6 +331,9 @@ fn element_text_value(
             continue;
         }
         if let Some(text) = node.text_content() {
+            if !parent_visible {
+                continue;
+            }
             for character in text.chars() {
                 if character.is_ascii_whitespace() {
                     pending_space = !output.is_empty();
@@ -347,7 +351,16 @@ fn element_text_value(
             }
             continue;
         }
-        pending.extend(node.children.iter().rev().copied());
+        let style = cascade.computed.get(node_id);
+        if style.is_some_and(|s| s.display == raikiri_style::property::DisplayValue::None) {
+            continue;
+        }
+        // A child can restore visibility. Hide only the direct text of
+        // an invisible element and still visit its element children.
+        let visible = style.map_or(parent_visible, |s| {
+            s.visibility == raikiri_style::property::Visibility::Visible
+        });
+        pending.extend(node.children.iter().rev().map(|&child| (child, visible)));
     }
     (output, false)
 }
@@ -500,7 +513,7 @@ impl<'a> ConsumerTextContext<'a> {
                         if string_set {
                             raikiri_dom::element_string_text(document, node_id)
                         } else {
-                            element_text_value(document, node_id, limit)
+                            element_text_value(document, self.cascade, node_id, limit)
                         }
                     });
                     push(&mut output, &mut full, value);
