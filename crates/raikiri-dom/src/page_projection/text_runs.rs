@@ -321,6 +321,8 @@ pub struct PositionedGlyphRun<'a> {
     /// vertical run is a vertical line: the central baseline for upright
     /// text.
     pub origin: (f32, f32),
+    // Keep the fragment edge relative to the movable first glyph origin.
+    inline_offset: f32,
     /// Whether the run lies in a vertical line, so that its pen moves down
     /// the page rather than to the right.
     pub vertical: bool,
@@ -428,6 +430,19 @@ pub(crate) fn text_shadows(style: &ComputedValues) -> Vec<TextShadow> {
 }
 
 impl PositionedGlyphRun<'_> {
+    /// Left edge of the horizontal run or top edge of the vertical run,
+    /// in CSS px before [`Self::transform`]. Add [`Self::advance`] for the
+    /// opposite edge. These are the fragment boundaries for hit testing.
+    /// The first glyph's [`Self::origin`] may be inset from this edge.
+    pub fn inline_min(&self) -> f32 {
+        let pen = if self.vertical {
+            self.origin.1
+        } else {
+            self.origin.0
+        };
+        pen + self.inline_offset
+    }
+
     pub(crate) fn table_glyph_style(&self) -> Option<crate::table_glyphs::TableGlyphStyle> {
         let inputs = self.table_glyph_inputs?;
         crate::table_glyphs::TableGlyphStyle::from_computed(inputs.style)?
@@ -1495,6 +1510,7 @@ pub(crate) fn standalone_runs<'a>(
                 .collect();
             let PlacedRun {
                 origin,
+                inline_offset,
                 vertical,
                 glyph_transform,
                 glyphs,
@@ -1503,7 +1519,12 @@ pub(crate) fn standalone_runs<'a>(
                 (false, run.glyph_transform()),
                 run.bidi_level() % 2 == 1,
                 (x, y),
-                converter.point(0.0, line.block_offset() + run.baseline()),
+                [run.inline_start(), run.inline_start() + run.inline_size()].map(|inline| {
+                    converter.point(
+                        inline + text.hang_shift(index),
+                        line.block_offset() + run.baseline(),
+                    )
+                }),
                 placed,
             );
             let metrics = run.metrics();
@@ -1538,6 +1559,7 @@ pub(crate) fn standalone_runs<'a>(
                     skew: run.skew(),
                 },
                 origin,
+                inline_offset,
                 vertical,
                 glyph_transform,
                 advance: run.inline_size(),
@@ -1655,6 +1677,7 @@ fn place_text(glyphs: &[LineGlyph], text: Range<usize>, (dx, dy): (f32, f32)) ->
 /// names.
 struct PlacedRun {
     origin: (f32, f32),
+    inline_offset: f32,
     vertical: bool,
     glyph_transform: Option<PaintTransform>,
     glyphs: Vec<Glyph>,
@@ -1667,13 +1690,13 @@ struct PlacedRun {
 /// The pen runs along the physical axis of the run's inline axis: the line's,
 /// or the paragraph's block axis for an annotation `turned` across it.
 /// `axes` are the run's glyph axes in the line's logical coordinates, and
-/// `baseline` is a point of its baseline, from the line origin `line_origin`.
+/// `baseline` holds the run's baseline endpoints relative to `line_origin`.
 fn place_glyphs(
     converter: &shodo::geometry::PhysicalConverter,
     (turned, axes): (bool, shodo::GlyphTransform),
     rtl: bool,
     line_origin: (f32, f32),
-    (baseline_x, baseline_y): (f32, f32),
+    baseline: [(f32, f32); 2],
     mut placed: Vec<PlacedGlyph>,
 ) -> PlacedRun {
     let (inline_x, inline_y) = if turned {
@@ -1702,6 +1725,12 @@ fn place_glyphs(
     let start = placed
         .first()
         .map_or((line_origin.0, line_origin.1), |first| (first.0, first.1));
+    let [(baseline_x, baseline_y), (end_x, end_y)] = baseline;
+    let inline_offset = if vertical {
+        line_origin.1 + baseline_y.min(end_y) - start.1
+    } else {
+        line_origin.0 + baseline_x.min(end_x) - start.0
+    };
     let origin = if vertical {
         (line_origin.0 + baseline_x, start.1)
     } else {
@@ -1732,6 +1761,7 @@ fn place_glyphs(
     let glyph_transform = (transform != PaintTransform::IDENTITY).then_some(transform);
     PlacedRun {
         origin,
+        inline_offset,
         vertical,
         glyph_transform,
         glyphs,
@@ -1802,27 +1832,28 @@ fn glyph_run<'a>(
             place_text(glyphs, text_range.clone(), (dx, dy)),
         )
     };
-    // A point of the run's baseline, from the line origin. An annotation's
+    // Both endpoints of the baseline, from the line origin. An annotation's
     // baseline lies in its own line, which may be turned across the
     // paragraph's.
-    let baseline = positioned.annotation.map_or_else(
-        || {
-            line.converter
-                .point(0.0, line.line.block_offset() + run.baseline())
-        },
-        |annotation| {
-            let (inline, block) = annotation.to_paragraph(
-                run.inline_start(),
-                annotation.line.block_offset() + run.baseline(),
-            );
-            line.converter.point(inline, block)
-        },
-    );
+    let baseline = [run.inline_start(), run.inline_start() + run.inline_size()].map(|inline| {
+        positioned.annotation.map_or_else(
+            || {
+                line.converter
+                    .point(inline, line.line.block_offset() + run.baseline())
+            },
+            |annotation| {
+                let (inline, block) = annotation
+                    .to_paragraph(inline, annotation.line.block_offset() + run.baseline());
+                line.converter.point(inline, block)
+            },
+        )
+    });
     let turned = positioned
         .annotation
         .is_some_and(|annotation| annotation.turned);
     let PlacedRun {
         origin,
+        inline_offset,
         vertical,
         glyph_transform,
         glyphs,
@@ -1851,6 +1882,7 @@ fn glyph_run<'a>(
             skew: run.skew(),
         },
         origin,
+        inline_offset,
         vertical,
         glyph_transform,
         advance: run.inline_size(),

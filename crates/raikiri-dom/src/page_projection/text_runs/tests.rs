@@ -1361,3 +1361,35 @@ fn placed_text_preserves_cluster_ranges_and_glyph_order() {
         assert_eq!(place_text(&glyphs, 3..9, (10.0, 5.0)), expected);
     }
 }
+
+#[test]
+fn inline_min_tracks_the_fragment_not_the_glyph_origin() {
+    for mode in ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-lr"] {
+        let mut document = Document::new();
+        let body = document.append_element(Some(0), "body", Some("display:block;margin:0"));
+        let block = document.append_element(Some(body), "div", Some(&format!(
+            "display:block;writing-mode:{mode};text-orientation:upright;height:100px;width:100px;font:10px/20px Ahem"
+        )));
+        document.append_text(block, "XX");
+        let link = document.append_element(Some(block), "a", Some("color:red"));
+        document.append_text(link, "YY");
+        document.append_text(block, "ZZ");
+        document.set_font_collection(
+            crate::build_wpt_font_collection(std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/data/text-autospace"
+            )))
+            .unwrap(),
+        );
+        let cascade =
+            raikiri_style::cascade(&document, &raikiri_style::build_rule_tree(&document)).unwrap();
+        crate::layout_single_page(&mut document, &cascade, raikiri_traits::PageBox::A4).unwrap();
+        project_at(&mut document, &cascade, &[0.0]);
+        let runs = document.page_text_runs(&cascade, 0);
+        let link = runs.iter().find(|r| r.text == "YY").expect("link text");
+        assert_eq!(link.vertical, mode != "horizontal-tb");
+        let expected = if mode == "sideways-lr" { 60.0 } else { 20.0 };
+        assert_eq!(link.inline_min(), expected, "{mode}: {link:?}");
+        assert_eq!(link.advance, 20.0);
+    }
+}
