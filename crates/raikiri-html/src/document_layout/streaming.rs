@@ -2408,7 +2408,7 @@ fn deliver_table_windows<S: PageSink>(
 fn deliver<S: PageSink>(
     sink: &mut S,
     laid_out: &DocumentLayout,
-    by_page: &mut [Vec<ConsumerPropertyEvent>],
+    by_page: &mut PageEvents,
     delivered: &mut u32,
     until: u32,
     page_count_placeholder: Option<u32>,
@@ -2427,7 +2427,11 @@ fn deliver<S: PageSink>(
             layout: laid_out,
             page: view,
         };
-        let events = std::mem::take(&mut by_page[index as usize]);
+        let events = if by_page.is_empty() {
+            Vec::new()
+        } else {
+            by_page.remove(&(index as usize)).unwrap_or_default()
+        };
         sink.page(page, events).map_err(RenderError::Io)?;
         *delivered += 1;
     }
@@ -2629,28 +2633,43 @@ fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &Ha
     events.retain(|event| !delivered.contains(&event.node_id));
 }
 
+// A checkpoint can cover thousands of pages without a single event.
+type PageEvents = FxHashMap<usize, Vec<ConsumerPropertyEvent>>;
+
 /// Bucket `events` by the page of each element's first fragment. Events of
 /// elements without fragments come back separately. Document order is kept
 /// within each bucket.
 fn events_by_first_page(
     laid_out: &DocumentLayout,
     events: Vec<ConsumerPropertyEvent>,
-) -> (Vec<Vec<ConsumerPropertyEvent>>, Vec<ConsumerPropertyEvent>) {
-    let page_count = laid_out.page_count() as usize;
-    let mut by_page = vec![Vec::new(); page_count];
+) -> (PageEvents, Vec<ConsumerPropertyEvent>) {
+    let mut by_page = PageEvents::default();
     let mut unplaced = Vec::new();
     if events.is_empty() {
         return (by_page, unplaced);
     }
-    let mut first_page = HashMap::<NodeId, usize>::new();
-    for index in 0..page_count {
-        for fragment in laid_out.page_at(index).fragments() {
-            first_page.entry(fragment.node()).or_insert(index);
+
+    // Index only nodes requested by consumers. A node can have several
+    // properties and fragments; all its events belong to its first page.
+    let mut first_page = FxHashMap::default();
+    for event in &events {
+        first_page.insert(event.node_id, None);
+    }
+    let mut remaining = first_page.len();
+    'pages: for (index, page) in laid_out.pages().enumerate() {
+        for fragment in page.fragments() {
+            if let Some(slot @ None) = first_page.get_mut(&fragment.node()) {
+                *slot = Some(index);
+                remaining -= 1;
+                if remaining == 0 {
+                    break 'pages;
+                }
+            }
         }
     }
     for event in events {
-        match first_page.get(&event.node_id) {
-            Some(&index) => by_page[index].push(event),
+        match first_page[&event.node_id] {
+            Some(index) => by_page.entry(index).or_default().push(event),
             None => unplaced.push(event),
         }
     }

@@ -294,6 +294,29 @@ fn streamed_pages_match_batch_layout_for_any_chunk_size() {
 }
 
 #[test]
+fn event_buckets_only_cover_pages_with_events() {
+    let layout = batch_layout(PAGED);
+    let (empty, _) = events_by_first_page(&layout, Vec::new());
+    assert!(empty.is_empty());
+
+    let root = layout.page_at(0).fragments().next().unwrap().node();
+    let event = |value| property_event(root.0 as usize, ConsumerPropertyValue::Integer(value));
+    let events = vec![
+        event(2),
+        property_event(999, ConsumerPropertyValue::Integer(0)),
+        event(1),
+    ];
+    let (buckets, unplaced) = events_by_first_page(&layout, events);
+    assert_eq!(buckets.len(), 1);
+    let placed = &buckets[&0];
+    assert_eq!(placed.len(), 2);
+    assert!(matches!(placed[0].value, ConsumerPropertyValue::Integer(2)));
+    assert!(matches!(placed[1].value, ConsumerPropertyValue::Integer(1)));
+    assert_eq!(unplaced.len(), 1);
+    assert_eq!(unplaced[0].node_id, NodeId(999));
+}
+
+#[test]
 fn events_arrive_with_the_page_of_the_first_fragment() {
     let mut record = Record::default();
     let summary =
