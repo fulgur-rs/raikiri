@@ -5290,6 +5290,23 @@ impl PaginationState {
             } else {
                 0.0
             };
+            let first_line_page =
+                page_origins.page_index_for_y(text.effective_y + line_metrics[0].0 + 0.001);
+            let cloned = super::cloned_block_insets(document, block_id);
+            // Forced breaks and closing ancestor edges have already been handled.
+            // A fitting lone line has no internal break to adjust. Cells still
+            // need to account for repeated headers and footers.
+            if !cell_paragraph
+                && own_closing_edges <= 0.0
+                && first_line_page == self.current_page
+                && let [(_, bottom)] = line_metrics.as_slice()
+            {
+                let page_end = page_origins.origin(first_line_page)
+                    + (page_origins.step_at(first_line_page) - cloned.1);
+                if text.effective_y + bottom <= page_end + 0.001 {
+                    return Ok(());
+                }
+            }
             // A paragraph whose `min-height` leaves room below its last line:
             // where its content box ends below its top, and the padding and
             // border below it. Once the lines move down past that end, the
@@ -5342,8 +5359,6 @@ impl PaginationState {
             // whole, which keeps its top where it is, and its first line need
             // not keep `orphans` with it, nor does `break-inside: avoid` take
             // the lines to the page after.
-            let first_line_page =
-                page_origins.page_index_for_y(text.effective_y + line_metrics[0].0 + 0.001);
             if lines_can_move
                 && float_lead > 0.0
                 && first_line_page > page_origins.page_index_for_y(content_top + 0.001)
@@ -5375,7 +5390,6 @@ impl PaginationState {
                 } else {
                     (0.0, 0.0)
                 };
-                let cloned = super::cloned_block_insets(document, block_id);
                 (cell.0 + cloned.0, cell.1 + cloned.1)
             };
             let cloned_bottom = super::cloned_own_insets(document, block_id).1;
