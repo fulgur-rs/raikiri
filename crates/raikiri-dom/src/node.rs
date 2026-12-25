@@ -177,6 +177,19 @@ pub struct ElementData {
     /// Elements). The Element trait contract exposes an empty `style=""` as
     /// `None`, but storage here retains the raw value without normalization.
     pub(crate) inline_style: Option<SmolStr>,
+    /// Attributes with their namespace / prefix (source order retained).
+    /// The `style` attribute is stored separately in
+    /// [`ElementData::inline_style`] and is not included here.
+    pub(crate) attributes: Vec<Attr>,
+    extra: Option<Box<ElementExtras>>,
+}
+
+/// State used by namespaced elements, sampled animations, templates and
+/// replaced content. Ordinary HTML elements read the empty state without
+/// allocating it, including in copies made for streaming page layout.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct ElementExtras {
     /// Sampled animation declarations, separate from the authored style attribute.
     pub(crate) animation_style: Option<SmolStr>,
     /// Element namespace URI (`Some` only for non-HTML; the HTML default uses
@@ -185,10 +198,6 @@ pub struct ElementData {
     pub(crate) namespace: Option<SmolStr>,
     /// Element prefix preserved from the parsed qualified name.
     pub(crate) prefix: Option<SmolStr>,
-    /// Attributes with their namespace / prefix (source order retained).
-    /// The `style` attribute is stored separately in
-    /// [`ElementData::inline_style`] and is not included here.
-    pub(crate) attributes: Vec<Attr>,
     /// Arena index of a `<template>` element's contents fragment root
     /// (represented by the `NodeData::DocumentFragment` variant).
     ///
@@ -227,6 +236,25 @@ pub struct ElementData {
     /// its resource limits prevent materialization. Stored here rather than
     /// as an attribute so `getAttribute` never observes it.
     pub(crate) canvas_bitmap: Option<CanvasBitmapStorage>,
+}
+
+impl std::ops::Deref for ElementData {
+    type Target = ElementExtras;
+
+    fn deref(&self) -> &ElementExtras {
+        static EMPTY: std::sync::LazyLock<ElementExtras> =
+            std::sync::LazyLock::new(ElementExtras::default);
+        match &self.extra {
+            Some(extra) => extra,
+            None => &EMPTY,
+        }
+    }
+}
+
+impl std::ops::DerefMut for ElementData {
+    fn deref_mut(&mut self) -> &mut ElementExtras {
+        self.extra.get_or_insert_with(Box::default)
+    }
 }
 
 impl ElementData {
@@ -1066,14 +1094,8 @@ impl Node {
         Self::with_data(NodeData::Element(Box::new(ElementData {
             tag_name: tag,
             inline_style,
-            animation_style: None,
-            namespace: None,
-            prefix: None,
             attributes: Vec::new(),
-            template_contents: None,
-            image_intrinsic_size: None,
-            text_control_line: None,
-            canvas_bitmap: None,
+            extra: None,
         })))
     }
 

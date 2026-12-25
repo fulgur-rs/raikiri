@@ -3284,9 +3284,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.59"
+version = "0.0.60"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6187592d814dd1426475f18fe4c14d8ade2ce913367c7fc5216756750f95a16c"
+checksum = "7aaf959cecc57b1a9eef0a772ffad5a09f44c1f15148184013dd4913c6d33f84"
 dependencies = [
  "foldhash",
  "fontique",
