@@ -208,3 +208,22 @@ fn text_the_element_walk_leaves_out_ends_a_consumer_value() {
         Some("aaa".to_owned())
     );
 }
+
+#[test]
+fn hidden_descendants_do_not_consume_a_bookmark_text_budget() {
+    let doc = crate::parse_html(
+        b"<h1>A<span hidden>omit</span><b style='display:none'>omit</b><i hidden style='display:inline'>B</i><span style='visibility:hidden'>omit<b style='visibility:visible'>C</b></span>D</h1>".as_slice(),
+        &crate::ParseOptions::default(),
+    ).expect("parse");
+    let dom = &doc.uncascaded.dom;
+    let heading = (0..dom.node_count())
+        .find(|&id| dom.get_node(id).and_then(|node| node.tag_name()) == Some("h1"))
+        .expect("heading");
+    let mut text = ConsumerTextContext::new(&doc.cascade);
+    text.budget = 4;
+    let value = raikiri_style::property::parse_consumer_text_value("content(text)").unwrap();
+    assert_eq!(
+        text.consumer_value(dom, heading, &value).as_deref(),
+        Some("ABCD")
+    );
+}

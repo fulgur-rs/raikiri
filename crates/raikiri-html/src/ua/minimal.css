@@ -284,7 +284,8 @@ details[open] > summary:first-of-type { list-style-type: disclosure-open; }
  * `script`, `style`, `title` and `noscript` (scripting counts as enabled),
  * and to no SVG element (see `push_hidden_element_display` in
  * raikiri-style), so an author `display` still wins over it as it does over
- * this rule. `[hidden]` is left out as well. */
+ * this rule. The same helper handles the HTML hidden attribute so it
+ * does not hide elements in other namespaces. */
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
 template { display: none; }
 
