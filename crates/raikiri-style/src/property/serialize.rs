@@ -687,6 +687,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::BorderImageSource(..)
         | PropertyValue::BorderImage(..)
         | PropertyValue::ObjectFit(..)
+        | PropertyValue::ImageRendering(..)
         | PropertyValue::ObjectPosition(..)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::Opacity(..)

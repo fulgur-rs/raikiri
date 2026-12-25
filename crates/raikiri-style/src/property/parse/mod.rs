@@ -1509,6 +1509,8 @@ pub(crate) fn parse_property_grammar(
         // CSS Images Module Level 3 §5.1
         // <https://www.w3.org/TR/css-images-3/#the-object-fit>.
         "object-fit" => parse_object_fit(input).map(PropertyValue::ObjectFit),
+        "image-rendering" => ImageRendering::from_css_ident(input.expect_ident().ok()?)
+            .map(PropertyValue::ImageRendering),
         // CSS Images Module Level 3 §5.2
         // <https://www.w3.org/TR/css-images-3/#the-object-position>. Value:
         // `<position>` (CSS Values 4 §8.3), not `<bg-position>` —

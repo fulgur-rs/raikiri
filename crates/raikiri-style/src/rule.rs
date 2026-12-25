@@ -519,6 +519,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | BackgroundPositionY
         | BackgroundImage
         | ObjectFit
+        | ImageRendering
         | ObjectPosition
         | Opacity
         | Isolation
@@ -1119,6 +1120,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // / opacity (CSS Color 4 §3.3): likewise have no expansion longhands
         // (standalone properties without shorthands).
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         | PropertyValue::ObjectPosition(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::Opacity(_)

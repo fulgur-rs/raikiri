@@ -25,18 +25,18 @@ use crate::property::{
     FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
     FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
     GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
-    HyphenateLimitChars, Hyphens, Isolation, LineBreak, ListStylePosition, ListStyleType,
-    MaskImage, MixBlendMode, ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
-    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue,
-    TextAlign, TextAlignLast, TextAutospace, TextCombineUpright, TextDecorationColor,
-    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
-    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextJustify, TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform,
-    TextUnderlinePosition, TextWrapMode, TextWrapStyle, UnicodeBidi, VerticalAlign, Visibility,
-    VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
-    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    initial_font_family,
+    HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, ListStylePosition,
+    ListStyleType, MaskImage, MixBlendMode, ObjectFit, OutlineColor, OutlineStyle, OverflowValue,
+    OverflowWrap, OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides,
+    TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
+    TextDecorationColor, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
+    TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
+    TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange,
+    WordBreak, WordSpaceTransform, WritingMode, ZIndexValue, empty_content_list,
+    empty_counter_entries, empty_counter_reset_entries, empty_filter_list, empty_quotes_entries,
+    empty_string_set_entries, initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -1929,6 +1929,8 @@ pub struct ComputedValues {
     /// contain | cover | none | scale-down`", "Inherited: no"). Computed
     /// value = specified keyword.
     pub object_fit: ObjectFit,
+    /// Inherited scaling hint for raster images. Defaults to [`ImageRendering::Auto`].
+    pub image_rendering: ImageRendering,
     /// `object-position`. **non-inherited**, initial: `50% 50%` (CSS Images
     /// Module Level 3 §5.2 "Positioning the replaced element: the
     /// object-position property"
@@ -2444,6 +2446,7 @@ impl ComputedValues {
             unicode_bidi: UnicodeBidi::Normal,
             // CSS Display 3 §4: initial visibility is `visible`.
             visibility: Visibility::Visible,
+            image_rendering: ImageRendering::Auto,
             // CSS2 §9.9.1: initial z-index is `auto`.
             z_index: ZIndexValue::Auto,
             // CSS Text 3 §5.1: initial word-break is `normal`.

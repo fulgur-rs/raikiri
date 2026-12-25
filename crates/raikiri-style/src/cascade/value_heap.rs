@@ -190,6 +190,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         background_lists,
         border_image,
         object_fit: _,
+        image_rendering: _,
         object_position: _,
         opacity: _,
         isolation: _,

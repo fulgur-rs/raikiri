@@ -5,6 +5,7 @@ use super::{
 };
 use crate::RenderError;
 use crate::SvgRendering;
+use crate::computed::ComputedImageRendering;
 use crate::svg_rendering::SvgSettings;
 use raikiri_style::property::StringFetchMode;
 use raikiri_style::{ComputedValues, PageCascadeResult};
@@ -201,6 +202,9 @@ pub struct PlacedImage {
     pub url: url::Url,
     /// What to draw: pixels, or a scene of the size of [`Self::rect`].
     pub content: ImageContent,
+    /// Computed CSS `image-rendering` of the box that owns this image,
+    /// including the pseudo-element for generated content.
+    pub image_rendering: ComputedImageRendering,
     /// Object rectangle, as for [`RasterImage::rect`].
     pub rect: PaintRect,
     /// Content-edge clip or marker rectangle, as for [`RasterImage::clip`].
@@ -223,6 +227,7 @@ struct Placement {
     /// not [`Self::node`]: the `::before` or `::after` pseudo-element whose
     /// `content` is the image. `None` leaves it to the element of `node`.
     rendering: Option<SvgRendering>,
+    image_rendering: Option<ComputedImageRendering>,
 }
 
 impl Placement {
@@ -442,6 +447,7 @@ impl<'a> Page<'a> {
             clip: raikiri_traits::PaintClip::new(clip),
             clip_owner: Some(fragment.node()),
             rendering: None,
+            image_rendering: Some(computed.image_rendering),
         })
     }
 
@@ -477,6 +483,10 @@ impl<'a> Page<'a> {
             node: placement.node,
             url: placement.url,
             content,
+            image_rendering: placement.image_rendering.unwrap_or_else(|| {
+                self.computed(placement.node)
+                    .map_or(ComputedImageRendering::Auto, |style| style.image_rendering)
+            }),
             rect: placement.rect,
             clip: placement.clip,
             clip_owner: placement.clip_owner,
@@ -572,6 +582,7 @@ impl<'a> Page<'a> {
             clip: raikiri_traits::PaintClip::new(rect),
             clip_owner,
             rendering: None,
+            image_rendering: None,
         })
     }
 
@@ -696,13 +707,11 @@ impl<'a> Page<'a> {
             .unwrap_or_else(|| raster_size(&rect));
         // The pseudo-element owns the image, so what it names itself wins
         // over what the element it was generated for names.
-        let rendering = owner
-            .and_then(|owner| {
-                self.cascade
-                    .pseudo
-                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
-            })
-            .and_then(|style| SvgRendering::declared_by(style.as_ref()));
+        let style = owner.and_then(|owner| {
+            self.cascade
+                .pseudo
+                .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
+        });
         Some(Placement {
             node: image.owner,
             url: url.clone(),
@@ -710,7 +719,8 @@ impl<'a> Page<'a> {
             rect,
             clip: raikiri_traits::PaintClip::new(content),
             clip_owner: Some(image.owner),
-            rendering,
+            rendering: style.and_then(|style| SvgRendering::declared_by(style.as_ref())),
+            image_rendering: style.map(|style| style.image_rendering),
         })
     }
 

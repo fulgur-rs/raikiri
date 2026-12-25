@@ -4981,3 +4981,13 @@ fn gradient_stops_too_far_outside_the_gamut_are_clipped_when_parsed() {
     };
     assert!((color.components[2] - 90.0).abs() < 1e-2);
 }
+
+#[test]
+fn image_rendering_accepts_exactly_one_scaling_keyword() {
+    for value in ["auto", "SmOoTh", "high-quality", "crisp-edges", "pixelated"] {
+        assert!(parse_entire(value, "image-rendering").is_some(), "{value}");
+    }
+    for value in ["", "smooth pixelated", "nearest", "1"] {
+        assert!(parse_entire(value, "image-rendering").is_none());
+    }
+}

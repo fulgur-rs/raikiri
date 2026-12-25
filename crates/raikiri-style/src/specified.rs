@@ -46,23 +46,23 @@ use crate::property::{
     FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
     FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
     GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
-    HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, Isolation, Length,
-    LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue, LineBreak,
-    LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit, Outline,
-    OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
-    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
-    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
-    TextDecorationColor, TextDecorationInset, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextIndentLength, TextJustify, TextOrientation, TextOverflowValue, TextShadowItem,
-    TextSpacingTrim, TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
-    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
-    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    empty_text_shadow_list, empty_transform_list, initial_font_family,
-    initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
+    HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
+    Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
+    LineBreak, LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit,
+    Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue,
+    PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
+    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
+    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformFunction, UnicodeBidi,
+    VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
+    WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list,
+    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
+    empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list, empty_transform_list,
+    initial_font_family, initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
     resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
@@ -680,6 +680,8 @@ pub struct SpecifiedValues {
     /// Staging value for [`ComputedValues::object_fit`]; computed-equivalent because `ObjectFit`
     /// carries no lengths.
     pub object_fit: ObjectFit,
+    /// Inherited scaling hint for raster images. Defaults to [`ImageRendering::Auto`].
+    pub image_rendering: ImageRendering,
     /// **Specified** `object-position`; phase 3 absolutizes `<length-percentage>` in each offset,
     /// as for `background_position`, reusing the [`CssPosition`] type.
     pub object_position: CssPosition,
@@ -1091,6 +1093,7 @@ impl SpecifiedValues {
             unicode_bidi: UnicodeBidi::Normal,
             // CSS Display 3 §4: visibility is initially `visible`.
             visibility: Visibility::Visible,
+            image_rendering: ImageRendering::Auto,
             // CSS2 §9.9.1: z-index is initially `auto`.
             z_index: ZIndexValue::Auto,
             // CSS Text 3 §5.1: word-break is initially `normal`.
@@ -1382,6 +1385,7 @@ impl SpecifiedValues {
             text_orientation: parent.text_orientation,
             // CSS Display 3 §4: visibility is inherited.
             visibility: parent.visibility,
+            image_rendering: parent.image_rendering,
             // CSS Text 3 §5.1: word-break is inherited.
             word_break: parent.word_break,
             // CSS Text 3 §5.3: line-break is inherited.
@@ -2730,6 +2734,7 @@ impl SpecifiedValues {
             // The computed value is the specified keyword (see Visibility docs); with no lengths,
             // no relative resolution is needed. Pass through this node's winner.
             visibility: self.visibility,
+            image_rendering: self.image_rendering,
             // The computed value is the specified value (see ZIndexValue docs); with no lengths,
             // no relative resolution is needed. Pass through this node's winner.
             z_index: self.z_index,

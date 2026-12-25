@@ -4032,6 +4032,7 @@ pub(crate) fn resolve_against_inherited(
         // keyword-only, same "nothing for phase 2 to resolve" shape as
         // `BackgroundRepeat` above.
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         // object-position (CSS Images Module Level 3 §5.2) — non-inherited,
         // reuses `CssPosition` (`background-position`'s type); its
         // `<length-percentage>` absolutization is phase 3's job, same as
@@ -4702,6 +4703,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         }
         PropertyValue::Font(shorthand) => expand_font(&shorthand, |v| apply_value(v, target)),
         PropertyValue::ObjectFit(v) => target.object_fit = v,
+        PropertyValue::ImageRendering(v) => target.image_rendering = v,
         PropertyValue::ObjectPosition(v) => target.object_position = v,
         PropertyValue::Opacity(v) => target.opacity = v,
         PropertyValue::Isolation(v) => target.isolation = v,

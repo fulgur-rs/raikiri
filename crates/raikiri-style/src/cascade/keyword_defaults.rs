@@ -215,6 +215,7 @@ keyword_defaults! {
     Widows, true => PropertyValue::Widows(dup(&source.widows));
     RubyPosition, true => PropertyValue::RubyPosition(dup(&source.ruby_position));
     ObjectFit, false => PropertyValue::ObjectFit(dup(&source.object_fit));
+    ImageRendering, true => PropertyValue::ImageRendering(dup(&source.image_rendering));
     Isolation, false => PropertyValue::Isolation(dup(&source.isolation));
     Contain, false => PropertyValue::Contain(dup(&source.contain));
     ContainerType, false => PropertyValue::ContainerType(dup(&source.container_type));
