@@ -288,6 +288,27 @@ pub trait PageSink {
     /// Undo all tentative table pages before ordinary delivery or replay.
     fn discard_staged_table_pages(&mut self) {}
 
+    /// Receive the final margin boxes of an earlier page that used
+    /// `counter(pages)`. Called during [`StreamingLayout::finish`] in page
+    /// order, before delivery of the remaining pages. Only the margins
+    /// are being supplied again. The layout may omit earlier body fragments.
+    ///
+    /// The boxes replace the entire set, since a wider count can move its
+    /// neighbours. Use [`Page::margin_box_running_element`] for running
+    /// content. The page and boxes are borrowed only for this call.
+    ///
+    /// Return `true` to consume this page's boxes and omit them and their
+    /// running elements from [`StreamSummary`]. The default returns `false`
+    /// to collect them for [`Self::finish`]. An error stops delivery and
+    /// is returned as [`RenderError::Io`] without calling [`Self::finish`].
+    fn page_count_margins(
+        &mut self,
+        _page: &Page<'_>,
+        _boxes: &[MarginBox],
+    ) -> std::io::Result<bool> {
+        Ok(false)
+    }
+
     /// Called once after the last page, with values known only at the end.
     ///
     /// Not called when the layout fails or is aborted.
@@ -318,7 +339,8 @@ impl<'a> StreamPage<'a> {
     /// longer, as `symbolic` styles do. Write
     /// [`crate::DeferredSlot::text`] of [`StreamSummary::page_count`] in its
     /// place once [`PageSink::finish`] runs, or draw the page's margin boxes
-    /// from [`StreamSummary::page_count_margin_boxes`] instead. Pages
+    /// in [`PageSink::page_count_margins`] or from
+    /// [`StreamSummary::page_count_margin_boxes`]. Pages
     /// delivered by [`StreamingLayout::finish`] show the real number.
     ///
     /// Nor does such a page know the whole height of a box that continues
@@ -383,6 +405,7 @@ pub struct StreamSummary {
     /// that was delivered with a page count placeholder in its margin boxes,
     /// in page order. The page count can change the size of a margin box and
     /// of its neighbours, so these replace all margin boxes of the page.
+    /// Pages consumed by [`PageSink::page_count_margins`] are omitted.
     pub page_count_margin_boxes: Vec<(u32, Vec<MarginBox>)>,
     /// The running elements that [`Self::page_count_margin_boxes`] show, in
     /// page and box order. Draw them in place of the boxes'
@@ -1826,7 +1849,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             page_count_margin_boxes,
             page_count_running_elements,
             page_count_running_layouts,
-        )) = page_count_margin_boxes(&laid_out, delivered, signal.as_ref())?
+        )) = page_count_margin_boxes(&laid_out, delivered, signal.as_ref(), |page, boxes| {
+            sink.page_count_margins(page, boxes)
+        })?
         else {
             return Ok(StreamStatus::Aborted);
         };
@@ -2479,6 +2504,7 @@ fn page_count_margin_boxes(
     laid_out: &DocumentLayout,
     delivered: u32,
     signal: Option<&raikiri_traits::AbortSignal>,
+    mut consume: impl FnMut(&Page<'_>, &[MarginBox]) -> std::io::Result<bool>,
 ) -> Result<Option<RebuiltMarginBoxes>, RenderError> {
     let mut boxes = Vec::new();
     let mut running = Vec::new();
@@ -2498,6 +2524,13 @@ fn page_count_margin_boxes(
             .any(|margin_box| !margin_box.deferred.is_empty());
         if deferred {
             let margin_boxes = page.margin_boxes();
+            let consumed = consume(&page, &margin_boxes).map_err(RenderError::Io)?;
+            if signal.is_some_and(|signal| signal.is_aborted()) {
+                return Ok(None);
+            }
+            if consumed {
+                continue;
+            }
             for (position, margin_box) in margin_boxes.iter().enumerate() {
                 if let Some(element) =
                     page.owned_margin_box_running_element(margin_box, &mut layouts)?
