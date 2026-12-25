@@ -56,6 +56,9 @@ pub type ComputedDisplay = property::DisplayValue;
 /// Computed `visibility` ([`ComputedValues::visibility`]).
 pub type ComputedVisibility = property::Visibility;
 
+/// Computed `image-rendering` ([`ComputedValues::image_rendering`]).
+pub type ComputedImageRendering = property::ImageRendering;
+
 /// Computed `direction` ([`ComputedValues::direction`]): the inline base
 /// direction property, not the `:dir()` directionality of [`crate::Direction`].
 pub type ComputedDirection = property::Direction;

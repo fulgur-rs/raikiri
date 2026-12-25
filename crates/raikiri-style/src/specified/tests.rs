@@ -338,6 +338,7 @@ fn parent_fixture() -> ComputedValues {
         text_orientation: TextOrientation::Sideways,
         unicode_bidi: UnicodeBidi::IsolateOverride,
         visibility: Visibility::Hidden,
+        image_rendering: ImageRendering::Pixelated,
         z_index: ZIndexValue::Integer(3),
         word_break: WordBreak::KeepAll,
         line_break: LineBreak::Auto,
@@ -683,6 +684,7 @@ fn inherit_from_copies_inherited_fields() {
     assert_eq!(child.text_orientation, TextOrientation::Sideways);
     // CSS Display 3 §4: visibility is inherited.
     assert_eq!(child.visibility, Visibility::Hidden);
+    assert_eq!(child.image_rendering, ImageRendering::Pixelated);
     // CSS Text 3 §8.1: text-indent is inherited. Lift it from computed to specified
     // (`lift_text_indent`).
     assert_eq!(child.text_indent, TextIndentLength::Length(Length::Px(9.0)),);

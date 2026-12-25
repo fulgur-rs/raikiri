@@ -626,6 +626,7 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::BackgroundOrigin(_)
 
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         | PropertyValue::Isolation(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)

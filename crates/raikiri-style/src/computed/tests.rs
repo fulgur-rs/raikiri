@@ -476,6 +476,7 @@ fn non_initial_parent() -> ComputedValues {
         // CSS Display 3 §4: `Hidden` differs from the initial `Visible`
         // (as required for every field of non_initial_parent).
         visibility: Visibility::Hidden,
+        image_rendering: ImageRendering::Pixelated,
         // CSS2 §9.9.1: `Integer(3)` differs from the initial `Auto`
         // (as required for every field of non_initial_parent).
         z_index: ZIndexValue::Integer(3),
@@ -817,6 +818,7 @@ fn inherit_from_copies_inherited_and_resets_non_inherited() {
     assert_eq!(child.unicode_bidi, UnicodeBidi::Normal);
     // CSS Display 3 §4: visibility is inherited.
     assert_eq!(child.visibility, parent.visibility);
+    assert_eq!(child.image_rendering, ImageRendering::Pixelated);
     // CSS Text 3 §8.1: text-indent is inherited.
     assert_eq!(child.text_indent, parent.text_indent);
     // CSS Text 3 §5.1: word-break is inherited.

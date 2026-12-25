@@ -14419,3 +14419,31 @@ fn inherited_comparison_paddings_keep_absolute_font_terms_and_defer_percentages(
     assert_eq!(value.resolve(1000.0), 50.0);
     assert_eq!(result.computed[reset].padding.left.resolve(1000.0), 0.0);
 }
+
+#[test]
+fn image_rendering_inherits_and_resets() {
+    use crate::property::ImageRendering;
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(
+        0,
+        "div",
+        Some("--mode:pixelated;image-rendering:var(--mode)"),
+    );
+    let child = doc.push_element(p, "img", None);
+    let reset = doc.push_element(p, "img", Some("image-rendering:initial"));
+    let sharp = doc.push_element(
+        p,
+        "img",
+        Some("image-rendering:crisp-edges;image-rendering:bad"),
+    );
+    let result = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert_eq!(
+        result.computed[child].image_rendering,
+        ImageRendering::Pixelated
+    );
+    assert_eq!(result.computed[reset].image_rendering, ImageRendering::Auto);
+    assert_eq!(
+        result.computed[sharp].image_rendering,
+        ImageRendering::CrispEdges
+    );
+}

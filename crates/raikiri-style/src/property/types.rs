@@ -9951,6 +9951,30 @@ css_keywords!(ObjectFit {
     ScaleDown => "scale-down",
 });
 
+/// Inherited raster scaling hint from [CSS Images 3](https://www.w3.org/TR/css-images-3/#the-image-rendering).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRendering {
+    /// Use the renderer's normal scaling policy.
+    Auto,
+    /// Prefer smooth interpolation.
+    Smooth,
+    /// Prefer smooth interpolation with higher quality when available.
+    HighQuality,
+    /// Preserve distinct pixel boundaries.
+    CrispEdges,
+    /// Preserve pixelation, allowing smoothing at non-integer scales.
+    Pixelated,
+}
+
+css_keywords!(ImageRendering {
+    Auto => "auto",
+    Smooth => "smooth",
+    HighQuality => "high-quality",
+    CrispEdges => "crisp-edges",
+    Pixelated => "pixelated",
+});
+
 /// Specified and computed value of `aspect-ratio`.
 ///
 /// CSS Box Sizing Module Level 4 §5.1
@@ -12220,6 +12244,8 @@ pub enum PropertyValue {
     /// Images 3 §5.1; see [`ObjectFit`]). Appended as a new 1:1 disjoint field
     /// under the placement rule in [`PropertyKey`].
     ObjectFit(ObjectFit),
+    /// Inherited `image-rendering` scaling hint.
+    ImageRendering(ImageRendering),
     /// `object-position` — **non-inherited**, initial: `50% 50%` (CSS Images
     /// 3 §5.2 "Initial: 50% 50%"; see [`CssPosition`]). It reuses the same
     /// [`CssPosition`] type as `background-position` (see the section about
@@ -13322,6 +13348,8 @@ pub enum PropertyKey {
     // semantics on the matching PropertyValue variant); appended to preserve
     // existing key slots.
     BackgroundBlendMode,
+    // Append new independent longhands to preserve the existing key slots.
+    ImageRendering,
 }
 
 impl PropertyValue {
@@ -13629,6 +13657,7 @@ impl PropertyValue {
             PropertyValue::BorderImageRepeat(_) => PropertyKey::BorderImageRepeat,
             PropertyValue::BorderImage(_) => PropertyKey::BorderImage,
             PropertyValue::ObjectFit(_) => PropertyKey::ObjectFit,
+            PropertyValue::ImageRendering(_) => PropertyKey::ImageRendering,
             PropertyValue::ObjectPosition(_) => PropertyKey::ObjectPosition,
             PropertyValue::Opacity(_) => PropertyKey::Opacity,
             PropertyValue::Isolation(_) => PropertyKey::Isolation,
@@ -14840,6 +14869,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "border-image-repeat" => PropertyKey::BorderImageRepeat,
         "border-image" => PropertyKey::BorderImage,
         "object-fit" => PropertyKey::ObjectFit,
+        "image-rendering" => PropertyKey::ImageRendering,
         "object-position" => PropertyKey::ObjectPosition,
         "opacity" => PropertyKey::Opacity,
         "isolation" => PropertyKey::Isolation,
