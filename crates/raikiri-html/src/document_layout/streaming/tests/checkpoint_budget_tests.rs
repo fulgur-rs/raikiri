@@ -183,7 +183,9 @@ fn steady_dense_resumes_skip_a_cascade_and_match_batch_pages() {
     let expected = batch_pages(&html);
     for chunk in [html.len(), 1000] {
         let stream = fed(&resources, &html, chunk, base, LayoutConfig::default());
-        assert_eq!(stream.cascades, 2);
+        // The 1 KiB preview is followed by two regular layouts.
+        // A steady resume still skips the third full-size checkpoint.
+        assert_eq!(stream.cascades, 3);
         assert_eq!(stream.checkpoint_interval(), 2 * base);
         let shared = stream.sink.clone();
         assert!(!shared.0.borrow().is_empty());
@@ -229,5 +231,57 @@ fn only_steady_resumed_delivery_extends_the_next_interval() {
         stream.finish().unwrap(),
         StreamStatus::Completed(_)
     ));
+    assert_eq!(*shared.0.borrow(), batch_pages(&html));
+}
+
+#[test]
+fn early_html_checkpoint_delivers_without_eof_and_keeps_the_regular_schedule() {
+    let resources = RenderResources::new();
+    let html = format!(
+        "{PAGED}<!--{}--><div>tail</div>",
+        "x".repeat(CHECKPOINT_BYTES)
+    );
+    for chunk in [1, 1024] {
+        let shared = Shared::default();
+        let mut stream = StreamingLayout::new(
+            &resources,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            shared.clone(),
+        );
+        let (prefix, tail) = html.as_bytes().split_at(1024);
+        for part in prefix.chunks(chunk) {
+            stream.feed(part).unwrap();
+        }
+        assert!(!shared.0.borrow().is_empty());
+        assert!(stream.table_prefix.is_none());
+        stream.feed(&tail[..CHECKPOINT_BYTES - 1024]).unwrap();
+        assert_eq!(stream.unchecked_bytes, 0);
+        stream.feed(&tail[CHECKPOINT_BYTES - 1024..]).unwrap();
+        completed(stream.finish().unwrap());
+        assert_eq!(*shared.0.borrow(), batch_pages(&html));
+    }
+}
+
+#[test]
+fn early_html_checkpoint_leaves_a_possible_table_for_the_regular_probe() {
+    let resources = RenderResources::new();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        Shared::default(),
+    );
+    let html = format!(
+        "{PAGED}<TaBlE><tr><td>{}</td></tr></table>",
+        "a".repeat(1024)
+    );
+    for part in html.as_bytes().chunks(37) {
+        stream.feed(part).unwrap();
+    }
+    assert_eq!(stream.cascades, 0);
+    assert_eq!(stream.table_prefix.as_deref(), Some(html.as_bytes()));
+    let shared = stream.sink.clone();
+    completed(stream.finish().unwrap());
     assert_eq!(*shared.0.borrow(), batch_pages(&html));
 }

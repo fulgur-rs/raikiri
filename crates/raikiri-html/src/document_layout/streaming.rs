@@ -2,7 +2,7 @@
 //! receive the laid-out pages in order through a [`PageSink`].
 //!
 //! [`StreamingLayout`] parses each chunk as soon as it is fed. At intervals
-//! starting at [`CHECKPOINT_BYTES`] it lays out the document
+//! based on [`CHECKPOINT_BYTES`] it lays out the document
 //! parsed so far and hands the sink every page that no later input can
 //! change (see the `frontier` module for what makes a page final). The
 //! remaining pages arrive from [`StreamingLayout::finish`]. Content that
@@ -57,6 +57,7 @@ pub use diagnostics::StreamingDiagnostics;
 
 /// Initial input bytes between layouts of the document parsed so far.
 const CHECKPOINT_BYTES: usize = 64 * 1024;
+const EARLY_HTML_BYTES: usize = 1024;
 const TABLE_WINDOW_ROWS: usize = 512;
 
 /// Every checkpoint cascades the whole document parsed so far, so a fixed
@@ -429,6 +430,9 @@ pub enum StreamStatus<T> {
 /// Feed the document with [`StreamingLayout::feed`] or through
 /// [`std::io::Write`], then call [`StreamingLayout::finish`]. Layout starts
 /// at intervals of 64 KiB and delivers pages no later input can change.
+/// HTML started with [`StreamingLayout::feed`] also checks for final pages
+/// at 1 KiB unless the prefix contains a potential table. This leaves the
+/// first regular checkpoint at 64 KiB.
 /// After a successful resume delivering at least 8 pages per 64 KiB, the next
 /// interval can grow to 128 KiB when the estimated pages fit the initial
 /// layout schedule. In long streams the interval is always at
@@ -1358,6 +1362,27 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     fn feed_selecting_table(&mut self, mut bytes: &[u8]) -> Result<(), RenderError> {
         if self.checkpoint_bytes != CHECKPOINT_BYTES {
             self.table_prefix = None;
+        }
+        // Split at the same byte even if a single feed spans both the
+        // initial layout and table selection. Keep the regular 64 KiB
+        // boundary by leaving unchecked_bytes intact.
+        if let Some(prefix) = &mut self.table_prefix
+            && prefix.len() < EARLY_HTML_BYTES
+            && bytes.len() >= EARLY_HTML_BYTES - prefix.len()
+        {
+            let (first, rest) = bytes.split_at(EARLY_HTML_BYTES - prefix.len());
+            prefix.extend_from_slice(first);
+            let table = prefix.windows(6).any(|w| w.eq_ignore_ascii_case(b"<table"));
+            self.feed_unchecked(first)?;
+            bytes = rest;
+            if !table {
+                self.checkpoint()?;
+                // Table selection replaces the parser. Never replay a
+                // prefix after the sink has received a final page.
+                if self.progress.delivered != 0 {
+                    self.table_prefix = None;
+                }
+            }
         }
         if let Some(prefix) = &mut self.table_prefix {
             let take = bytes.len().min(CHECKPOINT_BYTES - prefix.len());
