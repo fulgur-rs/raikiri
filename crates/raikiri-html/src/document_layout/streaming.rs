@@ -557,6 +557,27 @@ pub struct StreamingLayout<'r, 'a, S> {
     failure: Failure,
 }
 
+/// A fragment's node ID is usually a dense arena index. Keep one bit
+/// per ID, allocating words only where fragments actually occurred.
+#[derive(Default)]
+struct DeliveredNodes {
+    words: FxHashMap<u64, u64>,
+}
+
+impl DeliveredNodes {
+    fn extend(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        for NodeId(id) in nodes {
+            *self.words.entry(id / 64).or_default() |= 1 << (id % 64);
+        }
+    }
+
+    fn contains(&self, NodeId(id): NodeId) -> bool {
+        self.words
+            .get(&(id / 64))
+            .is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+}
+
 /// What the pages delivered so far fix for the later layouts of a stream.
 #[derive(Default)]
 struct Progress {
@@ -576,7 +597,7 @@ struct Progress {
     /// Names of the pages already delivered, in page order.
     page_names: Vec<Option<String>>,
     /// Nodes with a fragment on a page already delivered.
-    delivered_nodes: HashSet<NodeId>,
+    delivered_nodes: DeliveredNodes,
     /// Anchors on the pages already delivered.
     delivered_anchors: AnchorIndex,
     /// Layout-time warnings of earlier layouts, which a resumed layout
@@ -2687,8 +2708,8 @@ fn failed_earlier() -> RenderError {
 /// the page of their first fragment carried them. A resumed layout leaves
 /// out their fragments on those pages, so its first fragment of an element
 /// that continues past them is not the element's first.
-fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &HashSet<NodeId>) {
-    events.retain(|event| !delivered.contains(&event.node_id));
+fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &DeliveredNodes) {
+    events.retain(|event| !delivered.contains(event.node_id));
 }
 
 // A checkpoint can cover thousands of pages without a single event.

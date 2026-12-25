@@ -294,6 +294,20 @@ fn streamed_pages_match_batch_layout_for_any_chunk_size() {
 }
 
 #[test]
+fn delivered_nodes_share_words_without_filling_gaps_or_aliasing_ids() {
+    let mut nodes = DeliveredNodes::default();
+    let ids = [0, 1, 63, 64, 65, 127, 127, u64::MAX];
+    nodes.extend(ids.map(NodeId));
+    for id in ids {
+        assert!(nodes.contains(NodeId(id)));
+    }
+    for id in [2, 62, 66, 126, 128, u64::MAX - 1] {
+        assert!(!nodes.contains(NodeId(id)));
+    }
+    assert_eq!(nodes.words.len(), 3);
+}
+
+#[test]
 fn event_buckets_only_cover_pages_with_events() {
     let layout = batch_layout(PAGED);
     let (empty, _) = events_by_first_page(&layout, Vec::new());
