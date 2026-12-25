@@ -71,7 +71,9 @@ impl PageSink for Sink {
         if let Some(text) = &mut self.text {
             for run in page.page().text_runs() {
                 assert!(!run.glyphs.is_empty(), "streamed text run has no glyphs");
-                text.extend(run.text.bytes().filter(|byte| !byte.is_ascii_whitespace()));
+                if run.owns_text {
+                    text.extend(run.text.bytes().filter(|byte| !byte.is_ascii_whitespace()));
+                }
             }
         }
         Ok(())

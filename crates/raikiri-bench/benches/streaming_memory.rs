@@ -183,7 +183,12 @@ impl PageSink for Discard {
         }
         self.output.pages += 1;
         if self.verify {
-            for run in page.page().text_runs() {
+            for run in page
+                .page()
+                .text_runs()
+                .into_iter()
+                .filter(|run| run.owns_text)
+            {
                 self.output
                     .text
                     .extend(run.text.bytes().filter(|b| !b.is_ascii_whitespace()));
@@ -255,6 +260,7 @@ fn batch(html: &str, resources: &RenderResources<'_>, verify: bool) -> Output {
         laid_out
             .pages()
             .flat_map(|page| page.text_runs())
+            .filter(|run| run.owns_text)
             .flat_map(|run| {
                 run.text
                     .bytes()
@@ -312,6 +318,12 @@ fn main() {
         })
         .unwrap_or_else(|| vec![200, 400, 800, 1600]);
     let resources = common::workloads::resources();
+    // A line can paint on several pages while contributing text only once.
+    let split = "<style>@page{size:420px 60px;margin:0}body,p{margin:0;font:120px/140px Ahem}</style><p>AB</p>";
+    let sample = batch(split, &resources, true);
+    assert!(sample.pages > 1);
+    assert_eq!(sample.text, b"AB");
+    drop(sample);
     let _ = batch(&text_document(1), &resources, false);
     for sections in lengths {
         let html = text_document(sections);
