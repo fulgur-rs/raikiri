@@ -852,3 +852,29 @@ fn diagnostic_counters_separate_linear_construction_from_borrowed_queries() {
         );
     }
 }
+
+#[test]
+fn repeated_forced_breaks_stay_shared_when_removed_and_restored() {
+    let mut blocks = Vec::new();
+    let (mut doc, mut cascade, _) = ahem_paragraph_with("", |doc, root| {
+        for _ in 0..3 {
+            blocks.push(doc.append_element(Some(root), "div", Some("break-after:page")));
+        }
+    });
+    let [a, b, token] = blocks[..] else {
+        unreachable!()
+    };
+    let style = cascade.computed[a].clone();
+    let len = cascade.computed.len();
+    cascade.computed.truncate(a);
+    cascade.computed.resize(len, style);
+    doc.prepare_continuation_cascade(&mut cascade, PageStartToken::Node(token));
+    assert_eq!(cascade.computed[a].break_after, BreakBetween::Auto);
+    assert_eq!(cascade.computed[token].break_after, BreakBetween::Page);
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+
+    let restored = doc.clearance_breaks.as_ref().unwrap().applied_to(&cascade);
+    assert_eq!(restored.computed[a].break_after, BreakBetween::Page);
+    assert!(std::ptr::eq(&restored.computed[a], &restored.computed[b]));
+    assert_eq!(cascade.computed[b].break_after, BreakBetween::Auto);
+}
