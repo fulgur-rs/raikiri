@@ -784,31 +784,36 @@ impl Document {
         for id in self.inclusive_ancestors(target) {
             ancestors[id] = true;
         }
-        // Only the values that change are written: the others stay shared
-        // with every other cascade result they came from.
-        for id in 0..cascade.computed.len() {
-            let computed = &cascade.computed[id];
+        let mut preceding = Vec::new();
+        let mut path = Vec::new();
+        for (id, computed) in cascade.computed.iter().enumerate() {
             if ancestors[id] {
                 if computed.break_inside != BreakInside::Auto
                     || computed.break_before != BreakBetween::Auto
                 {
-                    let computed = &mut cascade.computed[id];
-                    computed.break_inside = BreakInside::Auto;
-                    computed.break_before = BreakBetween::Auto;
+                    path.push(id);
                 }
             } else if order[id] < target_order {
                 if computed.break_before != BreakBetween::Auto
                     || computed.break_after != BreakBetween::Auto
                 {
-                    let computed = &mut cascade.computed[id];
-                    computed.break_before = BreakBetween::Auto;
-                    computed.break_after = BreakBetween::Auto;
+                    preceding.push(id);
                 }
                 if let Some(page) = cascade.page_values.get_mut(id) {
                     *page = PageValue::Auto;
                 }
             }
         }
+        // Repeated paragraphs can share one computed style across thousands
+        // of pages. Keep that sharing within each kind of edit.
+        cascade.computed.change_each(path, |computed| {
+            computed.break_inside = BreakInside::Auto;
+            computed.break_before = BreakBetween::Auto;
+        });
+        cascade.computed.change_each(preceding, |computed| {
+            computed.break_before = BreakBetween::Auto;
+            computed.break_after = BreakBetween::Auto;
+        });
     }
 }
 
@@ -837,15 +842,25 @@ impl ClearanceBreaks {
     pub(crate) fn applied_to(&self, cascade: &CascadeResult) -> CascadeResult {
         let mut cascade = cascade.clone();
         cascade.page_values.clone_from(&self.page_values);
-        // Mutable access unshares a node's computed values. Most breaks
-        // already match, so check both edges before requesting a copy.
-        for (id, &(before, after)) in self.breaks.iter().take(cascade.computed.len()).enumerate() {
-            let computed = &cascade.computed[id];
-            if computed.break_before != before || computed.break_after != after {
-                let computed = &mut cascade.computed[id];
+        // Nodes may need different edges even if their current styles
+        // match. Group the edits by the original pair before sharing copies.
+        let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
+        for (id, (&edges, computed)) in self.breaks.iter().zip(cascade.computed.iter()).enumerate()
+        {
+            if edges == (computed.break_before, computed.break_after) {
+                continue;
+            }
+            if let Some((_, nodes)) = groups.iter_mut().find(|(pair, _)| *pair == edges) {
+                nodes.push(id);
+            } else {
+                groups.push((edges, vec![id]));
+            }
+        }
+        for ((before, after), nodes) in groups {
+            cascade.computed.change_each(nodes, |computed| {
                 computed.break_before = before;
                 computed.break_after = after;
-            }
+            });
         }
         cascade
     }
