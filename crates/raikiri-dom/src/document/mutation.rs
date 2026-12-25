@@ -340,8 +340,10 @@ impl Document {
                 let mut copy = Node::new_element(element.tag_name.clone(), None);
                 if let NodeData::Element(copy_element) = &mut copy.data {
                     copy_element.inline_style = element.inline_style.clone();
-                    copy_element.namespace = element.namespace.clone();
-                    copy_element.prefix = element.prefix.clone();
+                    if element.namespace.is_some() || element.prefix.is_some() {
+                        copy_element.namespace = element.namespace.clone();
+                        copy_element.prefix = element.prefix.clone();
+                    }
                     copy_element.attributes = element.attributes.clone();
                 }
                 copy
@@ -561,7 +563,7 @@ impl Document {
     ///
     /// A `<template>` element's contents fragment is one such host
     /// relationship: the fragment is that element's
-    /// [`crate::node::ElementData::template_contents`], not one of its
+    /// [`crate::node::ElementExtras::template_contents`], not one of its
     /// ordinary `children` (the template element's own `children` stays
     /// empty), so the walk below follows that slot too. Without it, this
     /// method would miss e.g. inserting a `<template>` element (or one of
