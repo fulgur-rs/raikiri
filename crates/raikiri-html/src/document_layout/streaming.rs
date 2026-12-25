@@ -1382,6 +1382,43 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         result
     }
 
+    /// Try to deliver final pages before waiting for more input.
+    ///
+    /// This does not end the input, close open elements or commit tentative
+    /// table pages. A possible streaming table keeps its regular selection
+    /// window. Only request this at producer pauses, since laying out a
+    /// growing document after every small write can be expensive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the layout and sink errors of [`Self::feed`]. After an error,
+    /// the stream cannot continue.
+    pub fn flush_pages(&mut self) -> Result<(), RenderError> {
+        if !matches!(self.failure, Failure::None) {
+            return Err(failed_earlier());
+        }
+        if self.aborted
+            || self.no_final_pages
+            || self.table_input.is_some()
+            || self.parsed_bytes == self.cascaded_bytes
+            || self
+                .table_prefix
+                .as_ref()
+                .is_some_and(|p| p.windows(6).any(|w| w.eq_ignore_ascii_case(b"<table")))
+        {
+            return Ok(());
+        }
+        let result = self.checkpoint();
+        if result.is_err() {
+            self.failure = Failure::Reported;
+        } else if self.progress.delivered != 0 {
+            // Table selection replaces the parser. Never replay a prefix
+            // after the sink has received a final page.
+            self.table_prefix = None;
+        }
+        result
+    }
+
     fn feed_selecting_table(&mut self, mut bytes: &[u8]) -> Result<(), RenderError> {
         if self.checkpoint_bytes != CHECKPOINT_BYTES {
             self.table_prefix = None;
@@ -1395,17 +1432,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         {
             let (first, rest) = bytes.split_at(EARLY_HTML_BYTES - prefix.len());
             prefix.extend_from_slice(first);
-            let table = prefix.windows(6).any(|w| w.eq_ignore_ascii_case(b"<table"));
             self.feed_unchecked(first)?;
             bytes = rest;
-            if !table {
-                self.checkpoint()?;
-                // Table selection replaces the parser. Never replay a
-                // prefix after the sink has received a final page.
-                if self.progress.delivered != 0 {
-                    self.table_prefix = None;
-                }
-            }
+            self.flush_pages()?;
         }
         if let Some(prefix) = &mut self.table_prefix {
             let take = bytes.len().min(CHECKPOINT_BYTES - prefix.len());

@@ -279,9 +279,58 @@ fn early_html_checkpoint_leaves_a_possible_table_for_the_regular_probe() {
     for part in html.as_bytes().chunks(37) {
         stream.feed(part).unwrap();
     }
+    stream.flush_pages().unwrap();
     assert_eq!(stream.cascades, 0);
     assert_eq!(stream.table_prefix.as_deref(), Some(html.as_bytes()));
     let shared = stream.sink.clone();
     completed(stream.finish().unwrap());
     assert_eq!(*shared.0.borrow(), batch_pages(&html));
+}
+
+#[test]
+fn explicit_flush_delivers_short_html_once_without_consuming_the_tail() {
+    let resources = RenderResources::new();
+    let shared = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        shared.clone(),
+    );
+    stream.flush_pages().unwrap();
+    assert!(PAGED.len() < EARLY_HTML_BYTES);
+    stream.feed(PAGED.as_bytes()).unwrap();
+    assert!(shared.0.borrow().is_empty());
+    stream.flush_pages().unwrap();
+    assert!(!shared.0.borrow().is_empty());
+    assert!(stream.table_prefix.is_none());
+    let calls = stream.cascades;
+    stream.flush_pages().unwrap();
+    assert_eq!(stream.cascades, calls);
+    assert_eq!(stream.unchecked_bytes, PAGED.len());
+    let tail = format!("<!--{}--><div>tail</div>", "x".repeat(CHECKPOINT_BYTES));
+    stream.feed(tail.as_bytes()).unwrap();
+    completed(stream.finish().unwrap());
+    assert_eq!(*shared.0.borrow(), batch_pages(&format!("{PAGED}{tail}")));
+}
+
+#[test]
+fn explicit_flush_reports_sink_failure() {
+    let resources = RenderResources::new();
+    let mut record = Record {
+        fail_on_page: Some(0),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut record,
+    );
+    stream.feed(PAGED.as_bytes()).unwrap();
+    assert!(matches!(stream.flush_pages(), Err(RenderError::Io(_))));
+    assert!(stream.flush_pages().is_err());
+    assert!(stream.feed(b"more").is_err());
+    assert!(stream.finish().is_err());
+    assert!(!record.finished);
 }

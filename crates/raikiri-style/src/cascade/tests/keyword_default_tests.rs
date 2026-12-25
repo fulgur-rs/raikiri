@@ -150,6 +150,11 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
     ("grid-column-start", false, &["2", "3", "span 2"]),
     ("grid-column-end", false, &["2", "3", "span 2"]),
     ("object-fit", false, &["cover", "contain", "none"]),
+    (
+        "image-rendering",
+        true,
+        &["pixelated", "smooth", "crisp-edges"],
+    ),
     ("isolation", false, &["isolate", "isolate", "auto"]),
     ("contain", false, &["layout", "paint", "strict"]),
     ("container-type", false, &["size", "inline-size", "normal"]),

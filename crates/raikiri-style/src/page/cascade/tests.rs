@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 207;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 208;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5358,6 +5358,7 @@ property_key_samples! {
     // initial, same reasoning as `BackgroundAttachment`'s `Fixed`
     // sample above).
     ObjectFit => PropertyValue::ObjectFit(ObjectFit::Contain),
+    ImageRendering => PropertyValue::ImageRendering(crate::property::ImageRendering::Smooth),
     // CSS Images Module Level 3 §5.2 — `Em`/`Rem` worst-case payload on
     // both `Start` and `End` (distinct edges), same convention as
     // `BackgroundPosition` above; type itself (`CssPosition`) is
@@ -5946,6 +5947,7 @@ property_value_variant_registry! {
     BackgroundImage,
     Background,
     ObjectFit,
+    ImageRendering,
     ObjectPosition,
     Opacity,
     Isolation,
@@ -6829,6 +6831,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `<length-percentage>` (reuses `CssPosition`) and gets its own
             // arm below, next to `BackgroundPosition`.
             | PropertyValue::ObjectFit(_)
+            | PropertyValue::ImageRendering(_)
             // `opacity` (CSS Color 4 §3.3) carries a bare `f32`, not a
             // `Length` — this detector only checks for *length* residue, so
             // it reports `None` unconditionally regardless of the value's

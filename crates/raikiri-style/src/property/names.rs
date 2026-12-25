@@ -184,6 +184,7 @@ pub fn supported_property_names() -> &'static [&'static str] {
         "hyphenate-character",
         "hyphenate-limit-chars",
         "hyphens",
+        "image-rendering",
         "inline-size",
         "inset",
         "inset-block",
