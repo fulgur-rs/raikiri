@@ -1659,7 +1659,8 @@ impl SpecifiedValues {
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
             webkit_box_orient: WebkitBoxOrient::Horizontal,
-            // Only table_layout and text_overflow belong in the non-inherited group. border_collapse is inherited
+            // table_layout, text_overflow, line_clamp and webkit_box_orient are the
+            // non-inherited members of this group. border_collapse is inherited
             // and was seeded in the inherited section above, like visibility.
         }
     }

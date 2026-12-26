@@ -494,3 +494,30 @@ fn line_clamp_ellipsis_follows_the_last_wrap_opportunity_that_leaves_room() {
     assert!(texts.iter().all(|range| range.end <= 3), "{texts:?}");
     assert!(line.inline_size() <= 50.0 + 0.01);
 }
+
+#[test]
+fn line_clamp_auto_clamps_at_a_definite_height_too() {
+    let clamped = |height: Option<f32>, cap: Option<f32>| {
+        let (mut root, mut cx) = root_of("line-clamp:auto", "aaaa bbbb cccc dddd");
+        root.definite_height = height;
+        let mut lines = break_lines(&root, &mut cx, 50.0);
+        clamp_lines(&root, &mut lines, &mut cx, 50.0, cap, true);
+        (lines.lines.len(), lines.height)
+    };
+    assert_eq!(clamped(Some(25.0), None), (2, 20.0));
+    // The smaller of the definite height and the maximum height wins.
+    assert_eq!(clamped(Some(35.0), Some(15.0)), (1, 10.0));
+    assert_eq!(clamped(Some(15.0), Some(35.0)), (1, 10.0));
+    assert_eq!(clamped(None, None), (4, 40.0));
+}
+
+#[test]
+fn line_clamp_keeps_the_breaks_of_lines_beside_floats() {
+    let (root, mut cx) = root_of("line-clamp:1", "aa bb cc dd");
+    let mut lines = break_lines(&root, &mut cx, 50.0);
+    lines.beside_floats = true;
+    let before = lines.lines[0].break_token();
+    assert!(clamp_lines(&root, &mut lines, &mut cx, 50.0, None, false));
+    // The line is not broken again with room for the ellipsis.
+    assert_eq!(lines.lines[0].break_token(), before);
+}

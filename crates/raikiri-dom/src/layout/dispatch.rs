@@ -3222,7 +3222,9 @@ fn measure_ifc_root(
     // paragraph with blocks is split around them where
     // `paragraph_spanners::supports` allows; one with floats or generated
     // blocks of its own is laid out in one column as wide as the container.
-    let nested_fragmentation = (!vertical)
+    // A paragraph with a `line-clamp` is not split: its lines are clamped as
+    // one run, which then moves through the fragmentainers whole.
+    let nested_fragmentation = (!vertical && !probe.line_clamp.is_clamped())
         .then(|| fragmentation_context_for_ifc(tree, idx, &probe))
         .flatten();
     let atomics_only = probe.holds_only_line_boxes();

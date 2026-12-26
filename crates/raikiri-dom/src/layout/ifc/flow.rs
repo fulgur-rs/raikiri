@@ -549,8 +549,9 @@ pub(crate) fn apply_text_overflow(
 /// §4.1, `continue: collapse`), and end the line before the clamp point in a
 /// block ellipsis when `perform` and `block-ellipsis` is `auto`. The content
 /// height then ends with the last kept line. A number clamps after that many
-/// lines; `auto` clamps after the last line that ends within `height_cap`,
-/// the root's maximum content height, keeping at least one line.
+/// lines; `auto` clamps after the last line that ends within the root's
+/// definite content height or `height_cap`, its maximum content height,
+/// whichever is smaller, keeping at least one line.
 ///
 /// Only a paragraph of lines alone is clamped: one with floats or block
 /// boxes among its lines, or in a vertical writing mode, keeps every line.
@@ -567,8 +568,12 @@ pub(crate) fn clamp_lines(
     let (keep, ellipsis) = match root.line_clamp {
         LineClamp::Lines { count, ellipsis } => (count as usize, ellipsis),
         LineClamp::Auto { ellipsis } => {
-            let Some(cap) = height_cap else {
-                return false;
+            let cap = match (root.definite_height, height_cap) {
+                (Some(height), Some(cap)) => height.min(cap),
+                (height, cap) => match height.or(cap) {
+                    Some(cap) => cap,
+                    None => return false,
+                },
             };
             let fit = lines
                 .lines
@@ -587,12 +592,21 @@ pub(crate) fn clamp_lines(
     {
         return false;
     }
+    // Lines narrowed by an outside float keep their breaks: the float
+    // context they were broken in is not at hand here.
+    let beside_floats = lines.beside_floats;
     let kept = std::sync::Arc::make_mut(&mut lines.lines);
     kept.truncate(keep);
-    if ellipsis {
+    if ellipsis && !beside_floats {
         rebreak_for_block_ellipsis(root, kept, cx, available);
     }
-    if let Some(last) = kept.last_mut() {
+    let kept_end = kept
+        .last()
+        .map(|last| last.block_offset() + last.block_size());
+    if let Some(end) = kept_end {
+        lines.flow_end = lines.flow_end.min(end);
+    }
+    if let Some(last) = std::sync::Arc::make_mut(&mut lines.lines).last_mut() {
         lines.height = last.block_offset() + last.block_size();
         if perform && ellipsis {
             last.truncate_with_block_ellipsis(cx, available);
@@ -784,6 +798,8 @@ pub(crate) fn rebreak_roots(
         }
         root.resolve_percent_edges(width, &mut state.layout_cx, &state.fonts);
         let mut lines = break_lines(root, &mut state.layout_cx, width);
+        // Style queries are closed once layout is done, so `line-clamp: auto`
+        // clamps here at the box's definite height alone.
         clamp_lines(root, &mut lines, &mut state.layout_cx, width, None, true);
         apply_text_overflow(root, &mut lines, &mut state.layout_cx, width);
         let ifc = root.without_lines();

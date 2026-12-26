@@ -7986,10 +7986,10 @@ pub enum LineClamp {
     },
     /// `-webkit-line-clamp: <integer>` (CSS Overflow 4 §4.3): like
     /// [`Self::Lines`] with an ellipsis, but `continue: -webkit-legacy`
-    /// makes it apply only to a `display: -webkit-box` container with
-    /// `-webkit-box-orient: vertical`, which this engine does not lay out,
-    /// so it clamps nothing. It shares the `line-clamp` cascade slot, so the
-    /// later of the two declarations wins.
+    /// makes it apply only to a `display: -webkit-box` (or
+    /// `-webkit-inline-box`) container with `-webkit-box-orient: vertical`,
+    /// where layout clamps it like [`Self::Lines`]. It shares the
+    /// `line-clamp` cascade slot, so the later of the two declarations wins.
     WebkitLegacy {
         /// The number of lines kept.
         count: u32,
