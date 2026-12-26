@@ -2036,7 +2036,22 @@ pub struct ComputedValues {
     /// box-size-relative resolution. Same split as
     /// `resolve_css_position` for
     /// `background-position`/`object-position`.
+    ///
+    /// This is the used list: it starts with one function for each of
+    /// [`Self::translate`], [`Self::rotate`] and [`Self::scale`] that is not
+    /// `none`, in that order (CSS Transforms Level 2 §6), so a renderer reads
+    /// one list. [`Self::own_transform`] is the `transform` property's own
+    /// computed value.
     pub transform: Arc<Vec<ComputedTransformFunction>>,
+    /// `translate` (CSS Transforms Level 2 §5.1). **non-inherited**, initial
+    /// `none` (`None`); a [`ComputedTransformFunction::Translate`] otherwise.
+    pub translate: Option<ComputedTransformFunction>,
+    /// `rotate` (CSS Transforms Level 2 §5.1). **non-inherited**, initial
+    /// `none` (`None`); a [`ComputedTransformFunction::Rotate`] otherwise.
+    pub rotate: Option<ComputedTransformFunction>,
+    /// `scale` (CSS Transforms Level 2 §5.1). **non-inherited**, initial
+    /// `none` (`None`); a [`ComputedTransformFunction::Scale`] otherwise.
+    pub scale: Option<ComputedTransformFunction>,
     /// Border-box origin with absolute lengths and symbolic percentages.
     pub transform_origin: ComputedCssPosition,
     /// Absolute Z origin (unused by 2D rendering).
@@ -2160,6 +2175,17 @@ pub struct ComputedValues {
 }
 
 impl ComputedValues {
+    /// The `transform` property's own computed value: [`Self::transform`]
+    /// without the leading functions that `translate`, `rotate` and `scale`
+    /// contribute.
+    pub fn own_transform(&self) -> &[ComputedTransformFunction] {
+        let individual = [self.translate, self.rotate, self.scale]
+            .iter()
+            .filter(|f| f.is_some())
+            .count();
+        self.transform.get(individual..).unwrap_or_default()
+    }
+
     /// Whether the column properties ask for columns: a column count, a
     /// column width or a column height (CSS Multi-column Layout 2 §3.2) that
     /// is not `auto`.
@@ -2585,6 +2611,9 @@ impl ComputedValues {
             clip_path: ClipPath::None,
             // CSS Transforms 1 §4: initial transform is `none` (empty list).
             transform: empty_computed_transform_list(),
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: ComputedCssPosition {
                 horizontal: ComputedCssPositionOffset::Start(ComputedLengthPercentage::Percent(
                     50.0,

@@ -532,6 +532,9 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | MaskImage
         | ClipPath
         | Transform
+        | Translate
+        | Rotate
+        | Scale
         | TransformOrigin
         | Filter
         | LineBreak
@@ -1141,6 +1144,9 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — same shape as mask-image/clip-path above.
         | PropertyValue::Transform(_)
+        | PropertyValue::Translate(_)
+        | PropertyValue::Rotate(_)
+        | PropertyValue::Scale(_)
         | PropertyValue::Filter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)

@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 208;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 210;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5411,6 +5411,13 @@ property_key_samples! {
     // CSS Filter Effects Level 1 §5 — non-initial (a `blur()` with an
     // `Em` payload), same rationale as `Transform` above.
     Filter => PropertyValue::Filter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
+    // CSS Transforms Level 2 §5.1 — non-initial values; `translate` holds an
+    // `Em` payload like `Transform` above.
+    Translate => PropertyValue::Translate(Some(TransformFunction::Translate(
+        LengthPercentageOrCalc::Length(Length::Em(2.0)),
+        LengthPercentageOrCalc::Length(Length::Percent(50.0))))),
+    Rotate => PropertyValue::Rotate(Some(TransformFunction::Rotate(crate::property::Angle(30.0)))),
+    Scale => PropertyValue::Scale(Some(TransformFunction::Scale(2.0, 3.0))),
     Top => PropertyValue::Top(LengthOrAuto::Auto),
     Right => PropertyValue::Right(LengthOrAuto::Auto),
     Bottom => PropertyValue::Bottom(LengthOrAuto::Auto),
@@ -5960,6 +5967,9 @@ property_value_variant_registry! {
     ClipPath,
     Transform,
     Filter,
+    Translate,
+    Rotate,
+    Scale,
     TableLayout,
     TextOverflow,
     BorderCollapse,
@@ -6871,6 +6881,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 | TransformFunction::SkewX(_)
                 | TransformFunction::SkewY(_) => None,
             }),
+            PropertyValue::Translate(Some(TransformFunction::Translate(tx, ty))) => {
+                length_percentage_or_calc(*tx).or_else(|| length_percentage_or_calc(*ty))
+            }
+            PropertyValue::Translate(_) | PropertyValue::Rotate(_) | PropertyValue::Scale(_) => None,
             | PropertyValue::Filter(_) => None,
             // `table-layout` (CSS Tables 3 §4) / `border-collapse` (CSS
             // Tables 3 §6) / `caption-side` (§7) / `empty-cells` (§8) carry

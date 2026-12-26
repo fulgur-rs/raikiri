@@ -1581,6 +1581,10 @@ pub(crate) fn parse_property_grammar(
                 PropertyValue::Transform(Arc::new(v))
             }
         }),
+        // CSS Transforms Level 2 §5.1 <https://www.w3.org/TR/css-transforms-2/#individual-transforms>.
+        "translate" => parse_translate(input).map(PropertyValue::Translate),
+        "rotate" => parse_rotate(input).map(PropertyValue::Rotate),
+        "scale" => parse_scale(input).map(PropertyValue::Scale),
         // CSS Filter Effects Level 1 §5 <https://www.w3.org/TR/filter-effects-1/#FilterProperty>.
         // Same empty-list-means-none convention as `transform` above.
         "filter" => parse_filter(input).map(|v| {

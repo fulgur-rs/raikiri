@@ -695,6 +695,15 @@ fn non_initial_parent() -> ComputedValues {
         transform: Arc::new(vec![ComputedTransformFunction::TranslateX(
             ComputedLengthPercentageOrCalc::Px(32.0),
         )]),
+        // CSS Transforms Level 2 §5.1: non-inherited; values other than `none`.
+        translate: Some(ComputedTransformFunction::Translate(
+            ComputedLengthPercentageOrCalc::Px(1.0),
+            ComputedLengthPercentageOrCalc::Px(2.0),
+        )),
+        rotate: Some(ComputedTransformFunction::Rotate(crate::property::Angle(
+            30.0,
+        ))),
+        scale: Some(ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
         // CSS Tables 3 §4: table-layout is non-inherited, so use a value
         // different from the initial `auto` (as required for non_initial_parent).

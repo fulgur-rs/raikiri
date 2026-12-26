@@ -2481,7 +2481,6 @@ css/css-flexbox/flexbox-overflow-padding-001.html
 css/css-flexbox/flexbox-overflow-padding-002.html
 css/css-flexbox/flexbox-safe-overflow-position-002.html
 css/css-flexbox/flexbox-safe-overflow-position-005.html
-css/css-flexbox/flexbox-safe-overflow-position-006.html
 css/css-flexbox/flexbox-single-line-clamp-1.html
 css/css-flexbox/flexbox-single-line-clamp-3.html
 css/css-flexbox/flexbox-sizing-horiz-002.xhtml
@@ -3873,6 +3872,12 @@ css/css-transforms/group/svg-transform-nested-025.html
 css/css-transforms/group/svg-transform-nested-026.html
 css/css-transforms/group/svg-transform-nested-027.html
 css/css-transforms/group/svg-transform-nested-028.html
+css/css-transforms/individual-transform/individual-transform-2a.html
+css/css-transforms/individual-transform/individual-transform-2b.html
+css/css-transforms/individual-transform/individual-transform-2c.html
+css/css-transforms/individual-transform/individual-transform-2d.html
+css/css-transforms/individual-transform/individual-transform-2e.html
+css/css-transforms/individual-transform/individual-transform-3.html
 css/css-transforms/individual-transform/stacking-context-002.html
 css/css-transforms/individual-transform/stacking-context-003.html
 css/css-transforms/individual-transform/stacking-context-004.html

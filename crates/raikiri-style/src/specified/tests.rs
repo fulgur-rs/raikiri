@@ -148,6 +148,52 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
     assert_eq!(computed.filter, filter);
 }
 
+/// CSS Transforms Level 2 §6: translate, rotate and scale apply, in that order, before the
+/// `transform` list, so the used list starts with them; `own_transform` is `transform` alone.
+#[test]
+fn individual_transforms_lead_the_used_transform_list() {
+    use crate::resolve::ComputedTransformFunction as F;
+    let specified = SpecifiedValues {
+        transform: Arc::new(vec![TransformFunction::SkewX(crate::property::Angle(10.0))]),
+        scale: Some(TransformFunction::Scale(2.0, 3.0)),
+        translate: Some(TransformFunction::Translate(
+            LengthPercentageOrCalc::Length(Length::Em(1.0)),
+            LengthPercentageOrCalc::Length(Length::Percent(50.0)),
+        )),
+        ..SpecifiedValues::initial()
+    };
+    let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
+    let translate = F::Translate(
+        ComputedLengthPercentageOrCalc::Px(16.0),
+        ComputedLengthPercentageOrCalc::Percent(50.0),
+    );
+    assert_eq!(computed.translate, Some(translate));
+    assert_eq!(computed.rotate, None);
+    assert_eq!(
+        computed.transform.as_slice(),
+        &[
+            translate,
+            F::Scale(2.0, 3.0),
+            F::SkewX(crate::property::Angle(10.0))
+        ]
+    );
+    assert_eq!(
+        computed.own_transform(),
+        &[F::SkewX(crate::property::Angle(10.0))]
+    );
+
+    let only_rotate = SpecifiedValues {
+        rotate: Some(TransformFunction::Rotate(crate::property::Angle(90.0))),
+        ..SpecifiedValues::initial()
+    }
+    .finalize(&ComputedValues::initial(), &ResolveContext::initial());
+    assert_eq!(
+        only_rotate.transform.as_slice(),
+        &[F::Rotate(crate::property::Angle(90.0))]
+    );
+    assert!(only_rotate.own_transform().is_empty());
+}
+
 // -----------------------------------------------------------------
 // inherit_from — inherited versus non-inherited properties
 // -----------------------------------------------------------------
@@ -510,6 +556,15 @@ fn parent_fixture() -> ComputedValues {
         transform: Arc::new(vec![crate::resolve::ComputedTransformFunction::TranslateX(
             crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
         )]),
+        // CSS Transforms Level 2 §5.1: non-inherited; set values other than `none`.
+        translate: Some(crate::resolve::ComputedTransformFunction::Translate(
+            crate::resolve::ComputedLengthPercentageOrCalc::Px(1.0),
+            crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0),
+        )),
+        rotate: Some(crate::resolve::ComputedTransformFunction::Rotate(
+            crate::property::Angle(30.0),
+        )),
+        scale: Some(crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
         // CSS Tables 3 §4: table-layout is non-inherited; set a value other than the initial `auto`.
         table_layout: TableLayoutValue::Fixed,
@@ -956,6 +1011,11 @@ fn inherit_from_leaves_non_inherited_fields_at_initial() {
     // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited.
     assert_eq!(child.transform, initial.transform);
     assert_eq!(child.filter, initial.filter);
+    // CSS Transforms Level 2 §5.1: the individual transforms are non-inherited.
+    assert_eq!(
+        (child.translate, child.rotate, child.scale),
+        (None, None, None)
+    );
 }
 
 /// When the parent declares `line-height: 150%`, its computed value is

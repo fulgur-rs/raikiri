@@ -1555,6 +1555,106 @@ pub(super) fn parse_transform(input: &mut Parser<'_, '_>) -> Option<Vec<Transfor
     (!functions.is_empty()).then_some(functions)
 }
 
+/// Parse `translate: none | <length-percentage> [<length-percentage> <length>?]?`
+/// (CSS Transforms Level 2 §5.1). A missing Y is `0`. A Z length is checked and
+/// then dropped (see [`PropertyValue::Translate`]).
+pub(super) fn parse_translate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_transform_length_percentage(input)?;
+    let Ok(y) = input.try_parse(|i| parse_transform_length_percentage(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Translate(
+            x,
+            LengthPercentageOrCalc::Length(Length::Px(0.0)),
+        )));
+    };
+    // The Z slot is a `<length>`, so a percentage there is left unconsumed and
+    // makes the declaration invalid.
+    let _z = input.try_parse(|i| parse_length_value(i, false).ok_or(()));
+    Some(Some(TransformFunction::Translate(x, y)))
+}
+
+/// Parse `rotate: none | <angle> | [x | y | z | <number>{3}] && <angle>`
+/// (CSS Transforms Level 2 §5.1). Only a rotation about the Z axis is kept:
+/// `z`, or an axis vector `0 0 n` (`n < 0` turns the other way). Other axes
+/// need three-dimensional rendering and are rejected like the 3D
+/// `transform` functions.
+pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let mut angle = None;
+    let mut axis: Option<[f32; 3]> = None;
+    // Try the axis first: an angle also accepts a unitless `0`, which would
+    // otherwise take the first number of a `<number>{3}` axis.
+    for _ in 0..2 {
+        if axis.is_none()
+            && let Ok(a) = input.try_parse(parse_rotate_axis)
+        {
+            axis = Some(a);
+        } else if angle.is_none()
+            && let Some(a) = parse_angle_reject_nan(input)
+        {
+            angle = Some(a);
+        } else {
+            break;
+        }
+    }
+    let angle = angle?;
+    match axis {
+        None => Some(Some(TransformFunction::Rotate(angle))),
+        Some([x, y, z]) if x == 0.0 && y == 0.0 && z != 0.0 => {
+            Some(Some(TransformFunction::Rotate(Angle(angle.0 * z.signum()))))
+        }
+        Some(_) => None,
+    }
+}
+
+fn parse_rotate_axis<'i>(input: &mut Parser<'i, '_>) -> Result<[f32; 3], ParseError<'i, ()>> {
+    if let Ok(ident) = input.try_parse(|i| i.expect_ident_cloned()) {
+        return match ident.as_ref().to_ascii_lowercase().as_str() {
+            "x" => Ok([1.0, 0.0, 0.0]),
+            "y" => Ok([0.0, 1.0, 0.0]),
+            "z" => Ok([0.0, 0.0, 1.0]),
+            _ => Err(input.new_custom_error(())),
+        };
+    }
+    let mut axis = [0.0; 3];
+    for slot in &mut axis {
+        *slot = parse_transform_number(input).ok_or_else(|| input.new_custom_error(()))?;
+    }
+    Ok(axis)
+}
+
+/// Parse `scale: none | [<number> | <percentage>]{1,3}` (CSS Transforms
+/// Level 2 §5.1). A missing Y copies X. A Z factor is checked and then
+/// dropped (see [`PropertyValue::Scale`]).
+pub(super) fn parse_scale(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_scale_factor(input)?;
+    let Ok(y) = input.try_parse(|i| parse_scale_factor(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Scale(x, x)));
+    };
+    // A Z factor of 0 still makes the matrix non-invertible, and an element
+    // with such a matrix is not rendered (CSS Transforms Level 1 §6); keep
+    // that by collapsing the 2D factors, which has the same effect here.
+    if input.try_parse(|i| parse_scale_factor(i).ok_or(())) == Ok(0.0) {
+        return Some(Some(TransformFunction::Scale(0.0, 0.0)));
+    }
+    Some(Some(TransformFunction::Scale(x, y)))
+}
+
+fn parse_scale_factor(input: &mut Parser<'_, '_>) -> Option<f32> {
+    let factor = match input.try_parse(|i| expect_percentage_stable(i)) {
+        Ok(fraction) => fraction,
+        Err(_) => expect_number_stable(input).ok()?,
+    };
+    (!factor.is_nan()).then_some(factor)
+}
+
 /// `<number-percentage>` for the 7 `filter` amount functions
 /// (`brightness()`/`contrast()`/`grayscale()`/`invert()`/`opacity()`/
 /// `saturate()`/`sepia()`, CSS Filter Effects Level 1 §6.1). Each states
