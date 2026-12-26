@@ -33,7 +33,7 @@ pub(crate) fn may_leave_content_out(dom: &Document, cascade: &CascadeResult) -> 
 
 // Compact continuations resolve running elements against the original
 // document. Other references to arbitrary nodes still require a full copy.
-pub(super) fn may_extract_content(dom: &Document, cascade: &CascadeResult) -> bool {
+pub(crate) fn may_extract_content(dom: &Document, cascade: &CascadeResult) -> bool {
     if canvas_box_use(dom, cascade) != CanvasBoxUse::None {
         return false;
     }

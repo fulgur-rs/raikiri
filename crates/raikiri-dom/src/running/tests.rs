@@ -760,3 +760,29 @@ fn text_the_element_walk_leaves_out_ends_a_string_set_value() {
     let value = string_set_value(&doc, h1, &components, &counters, &registry);
     assert_eq!(value, (long, true));
 }
+
+#[test]
+fn confirmed_placements_preserve_page_start_but_replay_the_boundary() {
+    let old = index(&[(1, 0, true), (2, 1, false), (3, 2, true)]);
+    let fresh = index(&[(1, 2, true), (2, 2, true), (3, 3, false), (4, 3, true)]);
+    let restored = fresh.with_confirmed_prefix(&old, 2).unwrap();
+    let expected = index(&[(1, 0, true), (2, 1, false), (3, 3, false), (4, 3, true)]);
+    for page in 0..5 {
+        assert_eq!(selections(&restored, page), selections(&expected, page));
+    }
+}
+
+#[test]
+fn changed_or_noncontiguous_history_requires_full_layout() {
+    let old = index(&[(1, 0, true), (2, 1, false)]);
+    for fresh in [
+        RunningIndex::default(),
+        index(&[(1, 2, true)]),
+        index(&[(2, 2, true), (1, 2, false)]),
+        index(&[(1, 2, true), (2, 2, false), (3, 1, false)]),
+    ] {
+        assert!(fresh.with_confirmed_prefix(&old, 2).is_none());
+    }
+    let disjoint = index(&[(1, 2, true), (2, 1, false)]);
+    assert!(old.with_confirmed_prefix(&disjoint, 2).is_none());
+}
