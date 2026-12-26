@@ -774,13 +774,19 @@ pub(crate) fn refresh(
         }
         RecipeKind::GeneratedItem { owner, pseudo } => {
             let facts = TableFacts::from_owner(document, cascade, index, owner);
+            // The float of a floated `::first-letter` takes the letter's
+            // style as its paragraph resolved it, where it has one.
+            let letter = document.floated_letter_values(index);
             // A pseudo-element that is gone leaves the item until the
             // layout-only boxes are built again.
             item_values = Some((
                 facts,
-                &**cascade
-                    .pseudo
-                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+                match letter {
+                    Some(letter) => letter,
+                    None => &**cascade
+                        .pseudo
+                        .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+                },
                 &cascade.computed[owner],
             ));
             (old_kind, facts.box_facts, None)

@@ -97,6 +97,7 @@ mod float_avoiding_controls;
 mod float_clear_one_side;
 mod float_inline_flex_grid;
 mod float_moves_with_its_line;
+mod floated_first_letter;
 mod floated_generated_boxes;
 mod forced_break_after_empty_box;
 mod forced_break_block_in_inline;

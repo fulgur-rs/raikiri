@@ -379,7 +379,7 @@ fn whitespace_only_prefix_keeps_normal_source_until_the_adjacent_letter() {
 }
 
 #[test]
-fn generated_before_propagates_the_floating_letter_error_through_projection() {
+fn generated_before_hands_its_floated_letter_to_the_float() {
     let fixture = sheet_fixture(
         "div::before{content:'A'} div::first-letter{float:left;font-size:40px}",
         "",
@@ -387,21 +387,41 @@ fn generated_before_propagates_the_floating_letter_error_through_projection() {
             doc.append_text(root, "B");
         },
     );
-    let result = super::super::projection::project_ifc(
+    let projected = super::super::projection::project_ifc(
         &fixture.doc,
         &fixture.cascade,
         fixture.root,
         &mut LayoutContext::new(),
         &ahem_fonts(),
         &Limits::default(),
+    )
+    .unwrap();
+    let letter = projected.floated_letter.expect("the letter floats");
+    assert_eq!(letter.text, "A");
+    assert_eq!(letter.styles.len(), 1);
+    assert_eq!(
+        fixture.doc.first_letter_float(fixture.root),
+        Some(letter.key)
     );
-    assert!(matches!(
-        result,
-        Err(IfcError::Unsupported {
-            node,
-            reason: "floating ::first-letter requires drop-cap box layout",
-        }) if node == fixture.root
-    ));
+    // The letter is laid out in the float, not in the paragraph's lines.
+    assert!(projected.meta.letter_styles.is_empty());
+}
+
+#[test]
+fn the_float_of_a_floated_letter_wraps_its_elements_first_letter() {
+    let fixture = sheet_fixture("div::first-letter{float:right}", "", |doc, root| {
+        doc.append_text(root, "Ab");
+    });
+    let key = fixture
+        .doc
+        .first_letter_float(fixture.root)
+        .expect("the letter has a float");
+    let content: Vec<_> = fixture
+        .doc
+        .anonymous_cell_content(key)
+        .expect("the float is a layout-only box")
+        .collect();
+    assert_eq!(content, [(fixture.root, Some(PseudoElem::FirstLetter))]);
 }
 
 #[test]

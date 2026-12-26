@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use shodo::{
     ParagraphBuilder,
     font::FontCollection,
-    node::{NodeId, TextSource},
+    node::{NodeId, OutOfFlowKind, TextSource},
 };
 use std::{collections::VecDeque, ops::Range};
 
@@ -59,6 +59,71 @@ pub(crate) struct FirstLetter {
     /// The `::first-line` styles that reach the paragraph's first line, if
     /// any.
     pub(crate) first_line: Option<FirstLine>,
+    /// The letter taken out of the lines into the float of a floated
+    /// `::first-letter`, once it is found (see [`FloatedLetter`]).
+    pub(crate) floated: Option<FloatedLetter>,
+}
+
+/// The letter of a paragraph whose `::first-letter` floats, laid out in a
+/// float of its own rather than on the paragraph's lines (CSS Pseudo 4
+/// §2.2.3). The paragraph holds the float where the letter was; the
+/// paragraph of the float holds the letter with its style.
+#[derive(Clone, Debug)]
+pub(crate) struct FloatedLetter {
+    /// The layout key of the float.
+    pub(crate) key: usize,
+    /// The text node, or the generated text, that holds the letter.
+    pub(crate) node: usize,
+    /// The byte offset of the letter in the text of `node`.
+    pub(crate) offset: u32,
+    /// The letter, with the punctuation around it.
+    pub(crate) text: String,
+    /// The element whose style the letter's text takes its font settings
+    /// and relative lengths from: the parent of `node`, or the element of
+    /// generated text.
+    pub(crate) context_node: usize,
+    /// The styles of the letter's boxes, outermost first; the last is that
+    /// of the floated `::first-letter`.
+    pub(crate) styles: Vec<LetterStyle>,
+}
+
+impl FloatedLetter {
+    /// Push the letter's text in the boxes of its `::first-letter` styles.
+    /// The float and the block box it holds take the edges of the floated
+    /// letter (see `push_floated_letter` in the projection), so its inline
+    /// box keeps none of its own.
+    pub(crate) fn push_into(
+        &self,
+        builder: &mut ParagraphBuilder,
+        doc: &Document,
+        cascade: &CascadeResult,
+        fonts: &FontCollection,
+    ) -> Result<(), IfcError> {
+        let last = self.styles.len().saturating_sub(1);
+        for (index, letter_style) in self.styles.iter().enumerate() {
+            let computed = &letter_style.computed;
+            let inline = styled(doc, cascade, computed, self.context_node, fonts)?;
+            let (mut edges, mut edge_percents) =
+                style::inline_edges(computed, self.context_node, fonts)?;
+            if index == last {
+                edges = Default::default();
+                edge_percents = Default::default();
+            }
+            builder.open_inline(NodeId(letter_style.box_id as u64), &inline, edges);
+            builder.set_inline_edge_percents(edge_percents);
+        }
+        builder.push_text(
+            TextSource::Dom {
+                node: NodeId(self.node as u64),
+                offset: self.offset,
+            },
+            &self.text,
+        );
+        for _ in &self.styles {
+            builder.close_inline();
+        }
+        builder.error().map(IfcError::Limit).map_or(Ok(()), Err)
+    }
 }
 
 impl FirstLetter {
@@ -108,6 +173,7 @@ impl FirstLetter {
             after_block_start: false,
             styles: Vec::new(),
             first_line,
+            floated: None,
         }
     }
 
@@ -150,6 +216,22 @@ impl FirstLetter {
         let result = push(self);
         self.pending = pending;
         result
+    }
+
+    /// Push `letter`, taken out of the lines of its paragraph, into the
+    /// paragraph of its float (see [`FloatedLetter::push_into`]).
+    pub(crate) fn push_floated(
+        &mut self,
+        builder: &mut ParagraphBuilder,
+        doc: &Document,
+        cascade: &CascadeResult,
+        letter: &FloatedLetter,
+        fonts: &FontCollection,
+    ) -> Result<(), IfcError> {
+        self.stop();
+        letter.push_into(builder, doc, cascade, fonts)?;
+        self.styles.extend(letter.styles.iter().cloned());
+        Ok(())
     }
 
     pub(crate) fn stop(&mut self) {
@@ -501,6 +583,68 @@ impl FirstLetter {
             let context_node = crate::generated_content::generated_origin(source_owner)
                 .map_or(source_owner, |(element, _)| element);
             let continuing_box = self.open_boxes > 0;
+            // The letter of a paragraph whose innermost `::first-letter`
+            // floats is taken out of the lines into the float made for it.
+            // As in Chromium, a letter whose punctuation and letter lie in
+            // different elements floats only its part in this text, and the
+            // rest stays ordinary text. A floated letter split across texts
+            // of one element stays on the line as an inline box.
+            if !self.started
+                && !continuing_box
+                && !self
+                    .continuation_containers
+                    .contains_key(&container_of(doc, source_owner))
+                && let Some(&letter_origin) = self.origins.last()
+                && let Some(key) = doc.first_letter_float(letter_origin)
+                && cascade
+                    .pseudo
+                    .get(&(
+                        StyleNodeId::new(letter_origin as u64),
+                        PseudoElem::FirstLetter,
+                    ))
+                    .is_some_and(|cv| matches!(cv.float, FloatValue::Left | FloatValue::Right))
+            {
+                self.stop();
+                let mut styles = Vec::with_capacity(self.origins.len());
+                let mut box_id = 0;
+                // Origins are kept only for blocks with `::first-letter`
+                // styles, so each of them resolves.
+                for &origin in &self.origins {
+                    if let Some(cv) = cascade
+                        .resolve_first_letter_style(StyleNodeId::new(origin as u64), &resolved)
+                    {
+                        let parent_box = (box_id != 0).then_some(box_id);
+                        box_id = generated_node_id(origin, PseudoElem::FirstLetter);
+                        styles.push(LetterStyle {
+                            box_id,
+                            parent_box,
+                            source_owner,
+                            source_container: None,
+                            source_range: Some(source_start..source_end),
+                            computed: cv.clone(),
+                        });
+                        resolved = cv;
+                    }
+                }
+                builder.push_out_of_flow(NodeId(key as u64), OutOfFlowKind::Float);
+                self.floated = Some(FloatedLetter {
+                    key,
+                    node: source_owner,
+                    offset: source_start,
+                    text: text[range.clone()].to_owned(),
+                    context_node,
+                    styles,
+                });
+                self.started = true;
+                builder.push_text(
+                    TextSource::Dom {
+                        node,
+                        offset: source_end,
+                    },
+                    &text[range.end..],
+                );
+                return Ok(());
+            }
             let mut box_id = 0;
             for &origin in &self.origins {
                 let Some(cv) =
@@ -508,12 +652,6 @@ impl FirstLetter {
                 else {
                     continue; // cov:ignore: origins are retained only for first-letter styles present in this immutable cascade.
                 };
-                if cv.float != FloatValue::None {
-                    return Err(IfcError::Unsupported {
-                        node: origin,
-                        reason: "floating ::first-letter requires drop-cap box layout",
-                    });
-                }
                 let parent_box = (box_id != 0).then_some(box_id);
                 box_id = generated_node_id(origin, PseudoElem::FirstLetter);
                 let inline = styled(doc, cascade, &cv, context_node, fonts)?;

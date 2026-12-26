@@ -1105,8 +1105,8 @@ fn image_marker_has_intrinsic_extents_and_uses_authored_style_in_vertical_and_rt
 }
 
 #[test]
-fn floated_first_letter_requires_a_drop_cap_box_instead_of_an_inline_approximation() {
-    for side in ["left", "right", "inline-start", "inline-end"] {
+fn floated_first_letter_is_taken_out_of_the_lines_into_its_float() {
+    for side in ["left", "right"] {
         let fixture = crate::layout::ifc::test_support::sheet_fixture(
             &format!("div::first-letter{{font-size:40px;float:{side}}}"),
             "font:10px/10px Ahem;white-space:pre",
@@ -1114,17 +1114,19 @@ fn floated_first_letter_requires_a_drop_cap_box_instead_of_an_inline_approximati
                 doc.append_text(root, "XX\nXX\nXX");
             },
         );
-        let error = match project(&fixture) {
-            Err(error) => error,
-            Ok(_) => panic!("a floated letter must not be drawn as an ordinary inline"),
-        };
-        assert!(matches!(
-            error,
-            IfcError::Unsupported {
-                reason: "floating ::first-letter requires drop-cap box layout",
-                ..
-            }
-        ));
+        let projected = project(&fixture).unwrap();
+        let letter = projected.floated_letter.expect("the letter floats");
+        assert_eq!(letter.text, "X", "{side}");
+        assert!(projected.meta.letter_styles.is_empty(), "{side}");
+        assert!(
+            projected
+                .meta
+                .boxes
+                .iter()
+                .any(|inline_box| inline_box.node == letter.key
+                    && inline_box.kind == IfcBoxKind::Float),
+            "{side}"
+        );
     }
 }
 
@@ -1227,6 +1229,7 @@ fn anonymous_contents_generated_tokens_preserve_projection_limits() {
                     &fixture.cascade,
                     cell.owner,
                     &cell.content,
+                    None,
                     &ahem_fonts(),
                     &limits,
                     &GeneratedCounters::default()

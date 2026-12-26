@@ -518,6 +518,7 @@ impl IfcRoot {
             paragraph,
             meta,
             block_intrinsics,
+            floated_letter: _,
         } = projected;
         let letter_style_index = LetterStyleIndex::shared(&meta.letter_styles);
         let offset_index = (!meta.offsets.is_empty()).then(|| {
