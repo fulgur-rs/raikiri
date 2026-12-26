@@ -1910,7 +1910,9 @@ fn text_width_floor(spec: &MarginBoxSpec) -> f32 {
         .content
         .chars()
         .any(|character| !character.is_whitespace() || character == '\u{a0}');
-    if non_collapsible_content {
+    // Keep the running slot addressable beside a nonempty neighbour
+    // even when first-except suppresses this page's flattened text.
+    if non_collapsible_content || spec.running.is_some() {
         spec.text_style.font_size.max(0.0)
     } else {
         0.0
