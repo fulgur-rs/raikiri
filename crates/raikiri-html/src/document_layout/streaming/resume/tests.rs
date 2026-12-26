@@ -1445,3 +1445,27 @@ fn preserved_inline_newline_can_fill_the_last_allowed_page() {
     let text: String = page.text_runs().iter().map(|run| run.text).collect();
     assert_eq!(text, "fivesixseveneight");
 }
+
+#[test]
+fn alternating_windows_resume_at_blocks_with_inline_spans() {
+    let rows: String = (0..130)
+        .map(|i| format!("<p id=p{i}>Item {i} <span style='color:red'>red</span> tail</p>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{rows}</main>"
+    );
+    assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn alternating_windows_can_replay_one_page_without_redelivering_it() {
+    let rows: String = (0..80)
+        .map(|i| format!("<p id=p{i}>Item {i} <span style='color:red'>red</span>\ntail</p>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif;white-space:pre-line;orphans:1;widows:1}}</style><body><main>{rows}</main>"
+    );
+    let (_, point) = resume_point_of(&html, 3);
+    assert_eq!(point.first_page, 2);
+    assert_resumes_like_batch(&html);
+}

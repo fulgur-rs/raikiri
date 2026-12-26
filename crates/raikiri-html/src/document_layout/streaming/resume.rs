@@ -41,6 +41,7 @@ use raikiri_traits::NodeKind;
 
 use crate::HtmlDocument;
 use crate::document_layout::DocumentLayout;
+use crate::render::continuation::is_text_or_span;
 use crate::render::left_out::may_leave_content_out;
 pub(super) use crate::render::left_out::{inside_subtrees, skipped_before};
 use crate::render::{ResumeLine, ResumePoint};
@@ -53,7 +54,8 @@ const OFFSET_TOLERANCE: f32 = 0.01;
 /// pages after it, from `laid_out`, a layout of `document`'s start whose
 /// page `page` begins where it will in every later layout. `names` holds
 /// the names of the pages before `page`. Returns `None` when the page start
-/// cannot be named or resuming there could change the pages.
+/// cannot be named or resuming there could change the pages. A compact
+/// window may resume one page earlier at a saved block boundary.
 pub(super) fn resume_point(
     document: &HtmlDocument,
     laid_out: &DocumentLayout,
@@ -61,10 +63,25 @@ pub(super) fn resume_point(
     names: &[Option<String>],
 ) -> Option<ResumePoint> {
     let out = &laid_out.out;
-    let slice = out.slices.get(page as usize)?;
-    if page == 0 || names.len() != page as usize {
+    if page == 0 || names.len() != page as usize || page as usize >= out.slices.len() {
         return None;
     }
+    let current = out.layout_for_page(page).0;
+    let page =
+        if page > 1 && current.is_continuation_window() && current.window_block_start().is_none() {
+            // A compact window starting inside a paragraph has no saved block
+            // boundary. Recompute at most one delivered page when its window
+            // has one. Delivery still starts at the first undelivered page.
+            let previous = out.layout_for_page(page - 1).0;
+            if !previous.is_continuation_window() || previous.window_block_start().is_none() {
+                return None;
+            }
+            page - 1
+        } else {
+            page
+        };
+    let slice = &out.slices[page as usize];
+    let names = &names[..page as usize];
     // A relayout lays the content before its first page out on a page it
     // drops, so on that first page the boxes begun before it look as if they
     // began there: its start is the one the relayout resumed at, not one it
@@ -127,10 +144,14 @@ pub(super) fn resume_point(
             .token
             .map_node(|id| layout_document.source_node_index(id))?;
         let target = start.token.node();
+        let (&first, rest) = dom.get_node(target)?.children.split_first()?;
         if start.offset != 0.0
             || !document.cascade.pseudo.is_empty()
             || document.cascade.computed[target].display != DisplayValue::Block
-            || !matches!(dom.get_node(target)?.children.as_slice(), [text] if dom.get_node(*text)?.kind() == NodeKind::Text)
+            || dom.get_node(first)?.kind() != NodeKind::Text
+            || !rest
+                .iter()
+                .all(|&id| is_text_or_span(dom, &document.cascade, id))
         {
             return None;
         }
