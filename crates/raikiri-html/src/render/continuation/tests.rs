@@ -25,3 +25,10 @@ fn subpixel_change_in_the_explicit_prefix_can_move_a_page_boundary() {
     assert!(!schedule_is_stable(&next, &used));
     assert!(!schedule_is_stable(&next[..2], &used));
 }
+
+#[test]
+fn implicit_tail_rejects_stalled_or_overflowing_boundaries() {
+    let big = 16_777_216.0;
+    assert!(!schedule_is_stable(&[big, 1.0, 1.0], &[big, 1.0]));
+    assert!(!schedule_is_stable(&[f32::MAX; 2], &[f32::MAX]));
+}

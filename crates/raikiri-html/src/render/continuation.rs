@@ -1179,10 +1179,18 @@ fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
         return false;
     };
     let tail = &next[common..];
-    tail.len() <= PageLayoutControl::MAX_CUMULATIVE_STEPS
-        && step.is_finite()
-        && step > 0.0
-        && tail.iter().all(|&size| size == step)
+    if tail.len() > PageLayoutControl::MAX_CUMULATIVE_STEPS || tail.iter().any(|&size| size != step)
+    {
+        return false;
+    }
+    // Require a finite, strictly increasing sequence before accepting an
+    // implicit tail. At very large origins a positive step can round away.
+    let mut origin = 0.0;
+    next.iter().all(|&size| {
+        let previous = origin;
+        origin += size;
+        origin.is_finite() && origin > previous
+    })
 }
 
 /// A copy of the document that is laid out again at the content width of a
