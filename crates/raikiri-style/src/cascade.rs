@@ -302,6 +302,15 @@ impl RootOwnFlow {
 }
 
 impl CascadeResult {
+    /// Whether any pseudo-element style belongs to this element.
+    #[doc(hidden)]
+    pub fn has_pseudo_style_on(&self, node: StyleNodeId) -> bool {
+        !self.pseudo.is_empty()
+            && ALL_PSEUDO_ELEMENTS
+                .iter()
+                .any(|&pseudo| self.pseudo.contains_key(&(node, pseudo)))
+    }
+
     /// Whether the element walk can be reused with a different viewport basis.
     #[doc(hidden)]
     pub fn viewport_independent(&self) -> bool {

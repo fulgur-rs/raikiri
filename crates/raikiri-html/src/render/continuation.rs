@@ -1277,7 +1277,8 @@ impl<'a> Relayout<'a> {
         if (!compact && self.inputs.skipped.is_empty())
             || self.resume.earlier.is_none()
             || self.resume.start.offset != 0.0
-            || !self.cascade.pseudo.is_empty()
+            // A compact window can omit the original owners.
+            || (compact && !self.cascade.pseudo.is_empty())
             || !self.automatic_page_names()
         {
             return None;
@@ -1290,9 +1291,13 @@ impl<'a> Relayout<'a> {
         {
             return None;
         }
+        // Earlier siblings are checked for omission below. Only the first
+        // visible block and its ancestors can generate content before its text.
         let needs_measurement = |node: usize| {
             let style = &styles[node];
-            style.display != DisplayValue::Block
+            self.cascade
+                .has_pseudo_style_on(raikiri_style::StyleNodeId::new(node as u64))
+                || style.display != DisplayValue::Block
                 || style.position != PositionValue::Static
                 || style.float != FloatValue::None
                 || style.writing_mode != WritingMode::HorizontalTb
