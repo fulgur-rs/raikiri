@@ -23,7 +23,9 @@ fn runs(body: &str) -> Vec<(String, f32, (f32, f32))> {
           p::first-line {{ font-size: 20px; line-height: 20px }}
           .e {{ margin-left: 1em; border-left: 0.5em solid green; padding-left: 1em }}
           #q::before, #m::before {{ content: \"XXX\"; display: block }}
-          #m {{ display: list-item; list-style: inside square }}
+          #m, #n {{ display: list-item; list-style: inside square }}
+          #n::before {{ content: \"XXX\"; display: block }}
+          #n::marker {{ content: none }}
           .k {{ margin-left: max(5px, 2px) }}
           #g::before {{ content: \"X\"; padding-left: 1em }}
         </style>{body}"
@@ -108,4 +110,11 @@ fn em_edges_of_an_inline_before_follow_the_first_line_font() {
     let runs = runs(r#"<p id="g"><span>B</span></p>"#);
     assert_eq!(x_of(&runs, "X"), 20.0, "{runs:?}");
     assert_eq!(x_of(&runs, "B"), 40.0, "{runs:?}");
+}
+
+#[test]
+fn a_suppressed_marker_leaves_the_first_line_to_a_block_before() {
+    let runs = runs(r#"<p id="n">body</p>"#);
+    let before = runs.iter().find(|(t, ..)| t == "XXX").expect("before run");
+    assert_eq!(before.1, 20.0, "{runs:?}");
 }
