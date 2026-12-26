@@ -380,20 +380,6 @@ enum Start {
     OwnBlockBox(PseudoElem),
 }
 
-/// Whether `content: none` suppresses the `::marker` of `root`. As in
-/// Chromium, a marker of empty strings still takes the first line.
-fn marker_suppressed(cascade: &CascadeResult, root: usize) -> bool {
-    cascade
-        .pseudo
-        .get(&(StyleNodeId::new(root as u64), PseudoElem::Marker))
-        .is_some_and(|marker| {
-            marker
-                .content
-                .iter()
-                .any(|component| matches!(component, ContentComponent::None))
-        })
-}
-
 /// What the first in-flow content of paragraph `root` is.
 fn first_content(doc: &Document, cascade: &CascadeResult, root: usize) -> Start {
     enum Visit {
@@ -410,10 +396,10 @@ fn first_content(doc: &Document, cascade: &CascadeResult, root: usize) -> Start 
     );
     stack.push(Visit::Pseudo(root, PseudoElem::Before));
     // An inside marker is inline content before the `::before` (CSS Lists 3
-    // §3.1), so its line comes first.
-    if is_in_flow_generated_text(cascade, root, PseudoElem::Marker)
-        && !marker_suppressed(cascade, root)
-    {
+    // §3.1), so its line comes first. A marker that `content: none`
+    // suppresses is not in flow; one of empty strings still takes the line,
+    // as in Chromium.
+    if is_in_flow_generated_text(cascade, root, PseudoElem::Marker) {
         return Start::Inline;
     }
     while let Some(visit) = stack.pop() {
