@@ -33,7 +33,7 @@ use crate::property::{
     TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition,
     TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation,
     TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace,
+    TextWrapStyle, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
     WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
     empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
     empty_quotes_entries, empty_string_set_entries, initial_font_family,
@@ -2088,6 +2088,9 @@ pub struct ComputedValues {
     /// (CSS Overflow 4 §4.1). Computed value = specified value. Inline
     /// layout reads it on block containers.
     pub line_clamp: LineClamp,
+    /// `-webkit-box-orient`. **non-inherited**, initial:
+    /// [`WebkitBoxOrient::Horizontal`]. Computed value = specified value.
+    pub webkit_box_orient: WebkitBoxOrient,
     /// `border-collapse`. **inherited**, initial:
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6 "Borders"
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>,
@@ -2634,6 +2637,7 @@ impl ComputedValues {
             // CSS Overflow 3 §5.1: initial text-overflow is `clip` (not inherited).
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
             // CSS Tables 3 §6: initial border-collapse is `separate`
             // (inherited; used to seed the root).
             border_collapse: BorderCollapseValue::Separate,

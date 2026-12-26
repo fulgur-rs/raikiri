@@ -417,15 +417,19 @@ pub(crate) fn is_computed_shorthand(name: &str) -> bool {
 }
 
 /// The computed `length`/`item` view (CSSOM §6.7): supported longhands only,
-/// lexicographic. [`raikiri_style::property::supported_property_names`] is
-/// already lowercase and sorted, so filtering out [`is_computed_shorthand`]
-/// preserves both properties.
+/// lexicographic, with the vendor-prefixed names after the others as in
+/// Chromium. [`raikiri_style::property::supported_property_names`] is already
+/// lowercase and sorted, so filtering out [`is_computed_shorthand`] and a
+/// stable sort on the prefix keep that order.
 pub(crate) fn computed_longhand_names() -> Vec<&'static str> {
-    raikiri_style::property::supported_property_names()
+    let mut names: Vec<&'static str> = raikiri_style::property::supported_property_names()
         .iter()
         .copied()
         .filter(|name| !is_computed_shorthand(name))
-        .collect()
+        .collect();
+    // Vendor-prefixed names follow the standard ones, as in Chromium.
+    names.sort_by_key(|name| name.starts_with('-'));
+    names
 }
 
 fn declaration_lookup_name(property: &str) -> Option<String> {

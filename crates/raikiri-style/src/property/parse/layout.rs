@@ -1622,6 +1622,19 @@ pub(super) fn parse_webkit_line_clamp(input: &mut Parser<'_, '_>) -> Option<Line
     (count >= 1).then_some(LineClamp::WebkitLegacy { count })
 }
 
+/// Parses `-webkit-box-orient: horizontal | vertical | inline-axis |
+/// block-axis`; see the [`WebkitBoxOrient`] docs.
+pub(super) fn parse_webkit_box_orient(input: &mut Parser<'_, '_>) -> Option<WebkitBoxOrient> {
+    let ident = input.expect_ident().ok()?;
+    if ident.eq_ignore_ascii_case("horizontal") || ident.eq_ignore_ascii_case("inline-axis") {
+        Some(WebkitBoxOrient::Horizontal)
+    } else if ident.eq_ignore_ascii_case("vertical") || ident.eq_ignore_ascii_case("block-axis") {
+        Some(WebkitBoxOrient::Vertical)
+    } else {
+        None
+    }
+}
+
 /// Parses `border-collapse: <ident>` (CSS Tables 3 §6
 /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>); see the
 /// [`BorderCollapseValue`] docs.
@@ -1677,7 +1690,18 @@ pub(super) fn parse_empty_cells(input: &mut Parser<'_, '_>) -> Option<EmptyCells
 }
 
 pub(super) fn parse_display(input: &mut Parser<'_, '_>) -> Option<DisplayValue> {
-    DisplayValue::from_css_ident(input.expect_ident().ok()?)
+    let ident = input.expect_ident().ok()?;
+    // The legacy `-webkit-box` / `-webkit-inline-box` boxes are not laid out
+    // as legacy flexboxes; they establish a block formatting context, which
+    // is how Chromium lays out the `-webkit-line-clamp` container they are
+    // used for (CSS Overflow 4 §4.3).
+    if ident.eq_ignore_ascii_case("-webkit-box") {
+        return Some(DisplayValue::FlowRoot);
+    }
+    if ident.eq_ignore_ascii_case("-webkit-inline-box") {
+        return Some(DisplayValue::InlineBlock);
+    }
+    DisplayValue::from_css_ident(ident)
 }
 
 /// Parse `list-style-image: <image> | none` for the images a marker can

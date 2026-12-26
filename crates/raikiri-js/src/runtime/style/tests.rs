@@ -494,12 +494,13 @@ fn computed_declaration_indexed_view_lists_longhands_only_lexicographic() {
          } \
          !found",
     );
-    // Lexicographic order (already sorted in the backing list).
+    // Lexicographic order, with the vendor-prefixed names after the others.
     ok(
         &mut rt,
-        "var sorted = true; \
-         for (var i = 1; i < cs.length; i++) { if (cs.item(i - 1) > cs.item(i)) { sorted = false; } } \
-         sorted",
+        "var key = function (name) { return (name.charAt(0) === '-' ? '1' : '0') + name; }; \
+         var sorted = true; \
+         for (var i = 1; i < cs.length; i++) { if (key(cs.item(i - 1)) > key(cs.item(i))) { sorted = false; } } \
+         sorted && cs.item(cs.length - 1) === '-webkit-line-clamp'",
     );
 }
 

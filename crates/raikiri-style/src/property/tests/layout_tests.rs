@@ -3539,6 +3539,45 @@ fn webkit_line_clamp_shares_the_line_clamp_slot() {
     );
 }
 
+#[test]
+fn webkit_box_orient_accepts_both_axis_spellings() {
+    for (css, want) in [
+        ("horizontal", WebkitBoxOrient::Horizontal),
+        ("inline-axis", WebkitBoxOrient::Horizontal),
+        ("VERTICAL", WebkitBoxOrient::Vertical),
+        ("block-axis", WebkitBoxOrient::Vertical),
+    ] {
+        assert_eq!(
+            parse_entire(css, "-webkit-box-orient"),
+            Some(PropertyValue::WebkitBoxOrient(want)),
+            "{css}"
+        );
+    }
+    for invalid in ["auto", "1", "vertical horizontal"] {
+        assert_eq!(
+            parse_entire(invalid, "-webkit-box-orient"),
+            None,
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        PropertyValue::WebkitBoxOrient(WebkitBoxOrient::Vertical).key(),
+        PropertyKey::WebkitBoxOrient
+    );
+}
+
+#[test]
+fn legacy_webkit_boxes_parse_as_block_formatting_roots() {
+    assert_eq!(
+        parse("-webkit-box", "display"),
+        Some(PropertyValue::Display(DisplayValue::FlowRoot))
+    );
+    assert_eq!(
+        parse("-WEBKIT-INLINE-BOX", "display"),
+        Some(PropertyValue::Display(DisplayValue::InlineBlock))
+    );
+}
+
 // ── border-collapse (CSS Tables 3 §6) ─────────────────────────────────
 //
 // Check the grammar (`collapse | separate`) in WPT

@@ -2253,7 +2253,7 @@ fn project_children_builder_as(
                     && super::super::fixed::is_page_fixed(doc, cascade, root),
                 ellipsis: anonymous_children.is_none() && style::ends_in_ellipsis(root_cv),
                 line_clamp: if anonymous_children.is_none() {
-                    root_cv.line_clamp
+                    style::effective_line_clamp(root_cv)
                 } else {
                     raikiri_style::property::LineClamp::None
                 },

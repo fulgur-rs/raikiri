@@ -254,6 +254,7 @@ keyword_defaults! {
     FontFeatureSettings, true => PropertyValue::FontFeatureSettings(dup(&source.font_feature_settings));
     TextOverflow, false => PropertyValue::TextOverflow(dup(&source.text_overflow));
     LineClamp, false => PropertyValue::LineClamp(dup(&source.line_clamp));
+    WebkitBoxOrient, false => PropertyValue::WebkitBoxOrient(dup(&source.webkit_box_orient));
     LineHeight, true => PropertyValue::LineHeight(lift_line_height(source.line_height));
     LetterSpacing, true => {
         PropertyValue::LetterSpacing(lift_letter_spacing(source.letter_spacing_computed))

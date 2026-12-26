@@ -1263,6 +1263,7 @@ pub(crate) fn parse_property_grammar(
         "line-clamp" => parse_line_clamp(input).map(PropertyValue::LineClamp),
         // CSS Overflow 4 §4.3 -webkit-line-clamp. grammar: `none | <integer [1,∞]>`.
         "-webkit-line-clamp" => parse_webkit_line_clamp(input).map(PropertyValue::LineClamp),
+        "-webkit-box-orient" => parse_webkit_box_orient(input).map(PropertyValue::WebkitBoxOrient),
         // CSS Tables 3 §6 border-collapse. grammar: `collapse | separate`
         // <https://www.w3.org/TR/css-tables-3/#border-collapse-property>
         // (initial `separate`, inherited). Uses the same matching rules

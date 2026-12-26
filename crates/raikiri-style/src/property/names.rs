@@ -14,6 +14,7 @@
 #[doc(hidden)]
 pub fn supported_property_names() -> &'static [&'static str] {
     &[
+        "-webkit-box-orient",
         "-webkit-line-clamp",
         "align-content",
         "align-items",

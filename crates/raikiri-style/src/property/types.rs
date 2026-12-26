@@ -7996,6 +7996,22 @@ pub enum LineClamp {
     },
 }
 
+/// The value of the legacy `-webkit-box-orient` property.
+///
+/// CSS Overflow 4 §4.3 <https://drafts.csswg.org/css-overflow-4/#webkit-line-clamp>
+/// names it as one of the conditions under which `-webkit-line-clamp` applies.
+/// Value: `horizontal | vertical | inline-axis | block-axis`; Initial:
+/// `horizontal`; Inherited: **no**. `inline-axis` computes like
+/// `horizontal` and `block-axis` like `vertical`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebkitBoxOrient {
+    /// `horizontal` or `inline-axis` — spec initial value.
+    Horizontal,
+    /// `vertical` or `block-axis`.
+    Vertical,
+}
+
 impl LineClamp {
     /// Whether the value clamps the lines of a block container: `none` and
     /// the legacy `-webkit-line-clamp` form do not.
@@ -12733,6 +12749,9 @@ pub enum PropertyValue {
     /// `line-clamp` — **non-inherited**, initial [`LineClamp::None`]
     /// (CSS Overflow 4 §4.1; see [`LineClamp`]).
     LineClamp(LineClamp),
+    /// `-webkit-box-orient` — **non-inherited**, initial
+    /// [`WebkitBoxOrient::Horizontal`] (see [`WebkitBoxOrient`]).
+    WebkitBoxOrient(WebkitBoxOrient),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13426,6 +13445,8 @@ pub enum PropertyKey {
     Scale,
     // CSS Overflow 4 `line-clamp`, kept as one value (see `LineClamp`).
     LineClamp,
+    // Legacy `-webkit-box-orient`, read with `-webkit-line-clamp`.
+    WebkitBoxOrient,
 }
 
 impl PropertyValue {
@@ -13808,6 +13829,7 @@ impl PropertyValue {
             PropertyValue::BlockSize(_) => PropertyKey::BlockSize,
             PropertyValue::TextOverflow(_) => PropertyKey::TextOverflow,
             PropertyValue::LineClamp(_) => PropertyKey::LineClamp,
+            PropertyValue::WebkitBoxOrient(_) => PropertyKey::WebkitBoxOrient,
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -14787,6 +14809,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "block-size" => PropertyKey::BlockSize,
         "text-overflow" => PropertyKey::TextOverflow,
         "line-clamp" | "-webkit-line-clamp" => PropertyKey::LineClamp,
+        "-webkit-box-orient" => PropertyKey::WebkitBoxOrient,
         "max-width" => PropertyKey::MaxWidth,
         "max-height" => PropertyKey::MaxHeight,
         "min-width" => PropertyKey::MinWidth,

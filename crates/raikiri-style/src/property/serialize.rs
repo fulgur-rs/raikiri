@@ -706,6 +706,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::TableLayout(..)
         | PropertyValue::TextOverflow(..)
         | PropertyValue::LineClamp(..)
+        | PropertyValue::WebkitBoxOrient(..)
         | PropertyValue::BorderCollapse(..)
         | PropertyValue::BorderSpacing(..)
         | PropertyValue::CaptionSide(..)
