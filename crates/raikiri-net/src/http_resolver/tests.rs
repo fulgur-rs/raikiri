@@ -13,6 +13,7 @@ fn some_timeout() -> NextTimeout {
     NextTimeout {
         after: Duration::from_secs(5),
         reason: Timeout::Resolve,
+        ..NextTimeout::default()
     }
 }
 

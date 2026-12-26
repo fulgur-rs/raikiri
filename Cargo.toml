@@ -94,17 +94,25 @@ url        = "2.5"
 # doc comment). A caret requirement here could silently pick up a breaking
 # change to that surface.
 #
-# `default-features = ["rustls", "gzip"]` is kept: `rustls` is required for
-# `https://` fetches (the overwhelming majority of real resource URLs) and
-# `gzip` for real-world compressed CSS/font/image responses. `rustls`'s
-# default crypto provider (`ring`) has a `[build-dependencies] cc` edge —
-# checked via `cargo tree -e normal,build` against this exact pin — so this
+# `rustls` is required for `https://` fetches (the overwhelming majority of
+# real resource URLs) and `gzip` for real-world compressed CSS/font/image
+# responses. ureq's own `rustls` feature bundles the `aws-lc-rs` crypto
+# provider, which builds a C library with CMake, so ureq takes
+# `rustls-no-provider` and raikiri-net hands its agents `ring`'s provider
+# (the `rustls` entry below). `ring` has a `[build-dependencies] cc` edge —
+# checked via `cargo tree -e normal,build` with these two entries — so this
 # is a real Non-Pure-Rust build-graph edge (walls.md wall 7's "add a Non-Pure-Rust
 # dependency" trigger category). It does not fire the wasm32 half of that
 # trigger ("no WASM support and no alternative") because this dependency is `optional
 # = true` behind raikiri-net's non-default `http-ureq` feature and is never
 # part of a wasm32-unknown-unknown build of this crate's default features.
-ureq = "=3.4.2"
+ureq = { version = "=3.6.0", default-features = false, features = [
+    "rustls-no-provider",
+    "rustls-webpki-roots",
+    "gzip",
+] }
+# The crypto provider of ureq's TLS connections (see `ureq` above).
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 
 # ── Image decode (Pure Rust) ────────────────────────────────────────────
 # raikiri-net's ImageResolver decodes fetched or data: <img> bytes to raw

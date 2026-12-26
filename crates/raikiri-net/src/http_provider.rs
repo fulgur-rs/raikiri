@@ -61,18 +61,13 @@ const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 /// explicitly enumerated, so an address embedded in one of those is not
 /// unwrapped and re-checked.
 ///
-/// `ureq` 3.4.2's own timeout accounting is correctly based on an absolute
-/// deadline, recomputed (correctly shrinking) each time a new logical
-/// operation starts — but its rustls transport adapter takes a snapshot of
-/// that value once per operation (once before the TLS handshake, once per
-/// logical response read) and reuses it unchanged for every raw socket read
-/// `rustls`'s own internal retry loop performs to service that one
-/// operation, so a server trickling bytes that each arrive inside that
-/// frozen window could otherwise hold one operation open far past the
-/// configured deadline. This crate's `deadline_transport` module replaces
-/// `ureq`'s own TCP transport with one that re-derives the real remaining
-/// time from elapsed wall-clock time on every raw read/write instead of
-/// trusting that snapshot, closing this gap without patching `ureq` itself.
+/// A server trickling bytes must not hold one operation open past the
+/// configured deadline. `ureq` before 3.5 reused one timeout snapshot for
+/// every raw socket read of an operation, which allowed exactly that; this
+/// crate's `deadline_transport` module replaces `ureq`'s own TCP transport
+/// with one that re-derives the real remaining time from elapsed
+/// wall-clock time on every raw read/write, so the deadline holds whatever
+/// `ureq`'s own accounting does.
 pub struct UreqHttpProvider {
     agent: ureq::Agent,
 }
@@ -204,10 +199,10 @@ fn map_ureq_error(url: &Url, kind: ResourceKind, err: ureq::Error) -> NetworkErr
 /// `ureq::Error::BodyExceedsLimit(cap)` if the *decoded* output is longer
 /// than `cap` bytes.
 ///
-/// `ureq`'s own `Body::read_to_vec` limit counts bytes read off the wire,
-/// underneath the gzip decoder, so a small compressed body can still
-/// decompress to an arbitrarily large `Vec` (a decompression bomb). This
-/// instead bounds the decoder's output: reading at most `cap + 1` bytes
+/// This bounds the decoder's output, so a small compressed body cannot
+/// decompress to an arbitrarily large `Vec` (a decompression bomb), and the
+/// limit and its error stay this crate's own whatever `ureq`'s
+/// `Body::read_to_vec` limit counts. Reading at most `cap + 1` bytes
 /// tells an over-long body apart from one that is exactly `cap` bytes long,
 /// without ever buffering more than that. The wire side is not separately
 /// capped here; for an unencoded body the output cap bounds it too, and
@@ -264,11 +259,31 @@ fn agent_config_with_timeouts(global: Duration, connect: Duration) -> ureq::conf
     // instead of trusting a single value to stay fresh across however many
     // raw reads one logical `ureq` operation performs — see that module's
     // doc for why `ureq`'s own accounting needs this.
+    //
+    // TLS uses `ring`'s crypto provider (see `ring_provider`), set here
+    // rather than taken from ureq's features or the process-wide default.
     ureq::config::Config::builder()
         .proxy(None)
         .timeout_global(Some(global))
         .timeout_connect(Some(connect))
+        .tls_config(tls_config())
         .build()
+}
+
+/// The TLS configuration of every agent: `ring`'s crypto provider.
+fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(ring_provider()))
+        .build()
+}
+
+/// The crypto provider of the agents' TLS connections: `ring`'s, as the root
+/// Cargo.toml's `ureq` entry explains. rustls deprecates it because it
+/// offers no post-quantum key exchange; the provider that does,
+/// `aws-lc-rs`, builds a C library with CMake.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 /// Redirect status codes that carry a `Location` to follow. Excludes 300
