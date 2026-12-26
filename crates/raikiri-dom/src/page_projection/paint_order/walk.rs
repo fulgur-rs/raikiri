@@ -9,7 +9,7 @@ use crate::page_projection::paint_transform::{self, Motion, MotionCache};
 use crate::page_projection::records::{PageFragmentItem, PageFragmentKind};
 use crate::{Document, Fragment, Node, paint_rules};
 use raikiri_style::property::DisplayValue;
-use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
+use raikiri_style::{CascadeResult, ComputedValues, PseudoElem, StyleNodeId};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
 use std::collections::HashSet;
 
@@ -502,14 +502,9 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     }
 
     // A single text child has no inline groups, boxes or ordering decisions.
-    // An ancestor's first letter can also affect the paragraph, so keep the
-    // general walk for cascades with pseudo-elements.
     fn plain_text_child(&self, root: usize) -> Option<usize> {
         #[cfg(test)]
         if self.items.full_paragraph_listing {
-            return None;
-        }
-        if !self.cascade.pseudo.is_empty() {
             return None;
         }
         let node = self.document.get_node(root)?;
@@ -517,10 +512,21 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             return None;
         };
         let text = self.document.get_node(*child)?;
+        let ifc = node.ifc.as_ref()?;
+        // The IFC records first letters contributed by ancestor blocks too.
+        let pseudo = &self.cascade.pseudo;
+        let owner = StyleNodeId::new(root as u64);
+        if !pseudo.is_empty()
+            && (!ifc.letter_styles.is_empty()
+                || pseudo.contains_key(&(owner, PseudoElem::Before))
+                || pseudo.contains_key(&(owner, PseudoElem::After)))
+        {
+            return None;
+        }
         (node.kind() == NodeKind::Element
             && node.display() == DisplayValue::Block
             && node.is_ifc_root()
-            && node.ifc.as_ref()?.boxes.is_empty()
+            && ifc.boxes.is_empty()
             && text.kind() == NodeKind::Text
             && text.is_in_document()
             && !text.is_unrendered_html_element())
