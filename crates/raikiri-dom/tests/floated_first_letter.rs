@@ -291,3 +291,29 @@ fn an_element_without_a_letter_lays_out_no_float() {
         &[("x", [0.0, 8.0])],
     )]);
 }
+
+#[test]
+fn the_float_takes_the_font_size_of_the_letters_parent() {
+    assert_rows(&[
+        (
+            "<style>#d::first-letter{float:left;margin-right:1em;padding-left:0.5em}</style>\
+             <div id=d style='width:200px'><span style='font-size:20px'>ab</span> cd ef</div>\
+             <div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 200.0, 13.0]),
+                ("n", [0.0, 13.0, 800.0, 10.0]),
+            ],
+            &[("a", [10.0, 11.0]), ("b", [50.0, 11.0])],
+        ),
+        (
+            "<style>#d::first-letter{float:left;margin-right:1em} \
+             #d::first-line{font-size:20px}</style>\
+             <div id=d style='width:200px'>ab cd</div><div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 200.0, 10.0]),
+                ("n", [0.0, 10.0, 800.0, 10.0]),
+            ],
+            &[("a", [0.0, 11.0]), ("b cd", [40.0, 11.0])],
+        ),
+    ]);
+}

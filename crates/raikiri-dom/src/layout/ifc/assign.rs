@@ -960,6 +960,9 @@ fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, I
                 doc.box_with_table_parts(box_.node)
             })
             .collect::<HashSet<_>>();
+        if let Some(letter) = paragraph.letter_styles.last() {
+            doc.place_floated_letter(cascade, idx, &letter.computed);
+        }
         let root = doc.table_layout_node_mut(idx);
         root.flags.insert(NodeFlags::IS_IFC_ROOT);
         let run_tail = paragraph.run_tail.clone();

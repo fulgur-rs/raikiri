@@ -106,6 +106,10 @@ pub(crate) struct TableObjects {
     /// The layout key of the float of the floated `::first-letter` of each
     /// element that has one (see [`first_letter_floats`]).
     first_letter_floats: HashMap<usize, usize>,
+    /// The style of the letter each float of a floated `::first-letter`
+    /// holds, by its layout key, as its paragraph resolved it (see
+    /// [`Document::place_floated_letter`]).
+    floated_letter_values: HashMap<usize, raikiri_style::ComputedValues>,
     /// The layout keys of the boxes of out-of-flow `::before` and `::after`
     /// boxes that were inline-level before they were blockified (see
     /// [`generated_items`]).
@@ -1268,6 +1272,46 @@ impl Document {
             PseudoElem::After => after,
             _ => None,
         }
+    }
+
+    /// Place the float `key` of a floated `::first-letter`, if it is one,
+    /// with `letter`, the letter's style as its paragraph resolved it: its
+    /// margins and sizes take the font size of the letter's actual parent,
+    /// which the style of the element's `::first-letter` does not know.
+    pub(crate) fn place_floated_letter(
+        &mut self,
+        cascade: &CascadeResult,
+        key: usize,
+        letter: &raikiri_style::ComputedValues,
+    ) {
+        if let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key)
+            && let [Content::FirstLetter(owner)] = self.table_objects.cells[index].content[..]
+        {
+            let facts = crate::layout::box_style_data::recipes::TableFacts::from_owner(
+                self, cascade, key, owner,
+            );
+            let recipe = crate::layout::box_style_data::recipes::generated_item(
+                facts,
+                PseudoElem::FirstLetter,
+                letter,
+                &cascade.computed[owner],
+            );
+            self.box_style_data
+                .publish_recipe(BoxKey::AnonymousCell(index), recipe);
+            self.table_objects
+                .floated_letter_values
+                .insert(key, letter.clone());
+        }
+    }
+
+    /// The style of the letter that the float of a floated `::first-letter`,
+    /// the layout key `key`, holds, once its paragraph has placed it (see
+    /// [`Self::place_floated_letter`]).
+    pub(crate) fn floated_letter_values(
+        &self,
+        key: usize,
+    ) -> Option<&raikiri_style::ComputedValues> {
+        self.table_objects.floated_letter_values.get(&key)
     }
 
     /// The layout key of the float of the floated `::first-letter` of
