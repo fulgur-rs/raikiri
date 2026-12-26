@@ -1,4 +1,16 @@
 use super::*;
+use crate::page_projection::paint_order::TextLines;
+
+fn paragraph_lines(doc: &Document, cascade: &CascadeResult, page: u32) -> TextLines {
+    let mut lines = TextLines::default();
+    for run in doc.page_text_runs(cascade, page) {
+        let ids = lines.paragraphs.entry(run.line.root).or_default();
+        if !ids.contains(&run.line) {
+            ids.push(run.line);
+        }
+    }
+    lines
+}
 
 #[test]
 fn foreign_group_seeds_do_not_create_an_unrelated_subtree() {
@@ -30,7 +42,7 @@ fn a_missing_paragraph_has_no_slots_or_box_membership() {
 #[test]
 fn plain_text_paints_like_full_listing_without_caching_structure() {
     use crate::layout::ifc::test_support::block_fixture_with_ahem;
-    use crate::page_projection::paint_order::{PaintEvent, TextLines};
+    use crate::page_projection::paint_order::PaintEvent;
     let fixture =
         block_fixture_with_ahem("width:30px;line-height:10px;opacity:.75", |doc, root| {
             doc.append_text(root, "X X ".repeat(80));
@@ -45,14 +57,7 @@ fn plain_text_paints_like_full_listing_without_caching_structure() {
     let cache = &doc.page_projection.paragraph_structure.0;
     for slice in slices.iter().rev() {
         let index = slice.page_index;
-        let runs = doc.page_text_runs(&cascade, index);
-        let mut lines = TextLines::default();
-        for run in &runs {
-            let ids = lines.paragraphs.entry(run.line.root).or_default();
-            if !ids.contains(&run.line) {
-                ids.push(run.line);
-            }
-        }
+        let lines = paragraph_lines(&doc, &cascade, index);
         let empty = TextLines::default();
         for supplied in [None, Some(&lines), Some(&empty)] {
             cache.borrow_mut().1.clear();
@@ -99,4 +104,44 @@ fn generated_box_before_a_single_text_child_keeps_its_paint_order() {
         .position(|event| matches!(event, PaintEvent::TextLine(_)))
         .unwrap();
     assert!(generated < text);
+}
+
+#[test]
+fn paragraph_shortcut_respects_local_generated_content_and_ancestor_letters() {
+    use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
+    let mut paragraphs = Vec::new();
+    let fixture = sheet_fixture(
+        "div::first-letter{background:red} h2::after{content:'!';background:blue}",
+        "width:100px",
+        |doc, root| {
+            for tag in ["p", "h2", "p"] {
+                let id = doc.append_element(Some(root), tag, Some("display:block;margin:0"));
+                doc.append_text(id, "Text");
+                paragraphs.push(id);
+            }
+        },
+    );
+    let (mut doc, cascade) = (fixture.doc, fixture.cascade);
+    doc.set_font_collection(ahem_fonts());
+    let page = crate::layout::test_support::page_box_800x600();
+    let slices = crate::layout_pages(&mut doc, &cascade, page).unwrap();
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    assert!(
+        doc.nodes[paragraphs[0]]
+            .ifc_letter_fragments()
+            .next()
+            .is_some()
+    );
+    let lines = paragraph_lines(&doc, &cascade, 0);
+    let cache = &doc.page_projection.paragraph_structure.0;
+    for supplied in [None, Some(&lines)] {
+        cache.borrow_mut().1.clear();
+        let actual = doc.page_paint_order_impl(&cascade, 0, supplied, true);
+        for &id in &paragraphs[..2] {
+            assert!(cache.borrow().1.contains_key(&(id, false)));
+        }
+        assert!(!cache.borrow().1.contains_key(&(paragraphs[2], false)));
+        let full = doc.page_paint_order_impl(&cascade, 0, supplied, false);
+        assert_eq!(format!("{actual:?}"), format!("{full:?}"));
+    }
 }
