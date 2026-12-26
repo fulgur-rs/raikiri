@@ -50,7 +50,9 @@
 
 use raikiri_dom::{CanvasBoxUse, Document, canvas_box_use};
 use raikiri_style::computed::ComputedValues;
-use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, FloatValue, PositionValue};
+use raikiri_style::property::{
+    BreakBetween, BreakInside, ContentComponent, DisplayValue, FloatValue, PositionValue,
+};
 use raikiri_style::{CascadeResult, ComputedLengthPercentageOrAuto, ComputedTransformFunction};
 use raikiri_traits::NodeKind;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -121,7 +123,18 @@ pub(crate) fn stable_frontier(
             }
             continue;
         }
-        if has_auto_direction(document, id) {
+        // Placement can be stable while the assigned string still grows.
+        // The string evaluator currently reads descendants for every
+        // content() variant, including before, after and first-letter.
+        let reads_descendants = computed(cascade, id).is_some_and(|values| {
+            !matches!(values.display, DisplayValue::None | DisplayValue::Contents)
+                && values.string_set.iter().any(|(_, parts)| {
+                    parts
+                        .iter()
+                        .any(|part| matches!(part, ContentComponent::Content { .. }))
+                })
+        });
+        if has_auto_direction(document, id) || reads_descendants {
             held.push(id);
         }
         if awaits_summary(document, id) {
