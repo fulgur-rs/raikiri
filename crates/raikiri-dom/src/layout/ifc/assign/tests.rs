@@ -2200,3 +2200,37 @@ fn continuation_spans_require_the_complete_original_inline_input() {
     let mut truncated = first.extract_continuation(partial.clone()).unwrap();
     assert!(seed(&mut truncated, &original.extract(&partial)).is_none());
 }
+
+#[test]
+fn continuation_spans_require_a_window_and_a_mapped_block() {
+    let append_block = |doc: &mut Document, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "before ");
+        let child = span(doc, block, "color:red");
+        doc.append_text(child, "word");
+        block
+    };
+    let mut mapped = 0;
+    let mut omitted = 0;
+    let mut fixture = block_fixture("", |doc, root| {
+        mapped = append_block(doc, root);
+        omitted = append_block(doc, root);
+    });
+    enable(&mut fixture);
+    assign(&mut fixture);
+    let first = &fixture.doc;
+    let styles = &fixture.cascade;
+    let mut copy = first.extract_nodes(&(0..first.node_count()).collect::<Vec<_>>());
+    copy.inherit_continuation_spans(styles, first, styles);
+    assert!(copy.ifc.as_ref().unwrap().window_paragraphs.is_none());
+
+    // Recreating the omitted block at the same index gives it no source mapping.
+    let mut window = first.extract_continuation((0..omitted).collect()).unwrap();
+    let added = append_block(&mut window, fixture.root);
+    assert_eq!(added, omitted);
+    window.inherit_continuation_spans(styles, first, styles);
+    let state = window.ifc.as_ref().unwrap();
+    let shared = &state.window_paragraphs.as_ref().unwrap().paragraphs;
+    assert!(shared[mapped].is_some());
+    assert!(shared[added].is_none());
+}
