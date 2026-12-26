@@ -3467,6 +3467,78 @@ fn text_overflow_rejects_strings_and_two_values() {
     assert_eq!(parse("fade", "text-overflow"), None);
 }
 
+// ── line-clamp / -webkit-line-clamp (CSS Overflow 4 §4.1, §4.3) ───────
+
+#[test]
+fn line_clamp_accepts_none_auto_counts_and_block_ellipsis() {
+    let clamp = |source: &str| match parse_entire(source, "line-clamp") {
+        Some(PropertyValue::LineClamp(value)) => Some(value),
+        _ => None,
+    };
+    assert_eq!(clamp("none"), Some(LineClamp::None));
+    assert_eq!(clamp("auto"), Some(LineClamp::Auto { ellipsis: true }));
+    assert_eq!(
+        clamp("no-ellipsis"),
+        Some(LineClamp::Auto { ellipsis: false })
+    );
+    assert_eq!(
+        clamp("3"),
+        Some(LineClamp::Lines {
+            count: 3,
+            ellipsis: true
+        })
+    );
+    assert_eq!(
+        clamp("no-ellipsis 2"),
+        Some(LineClamp::Lines {
+            count: 2,
+            ellipsis: false
+        })
+    );
+    assert_eq!(
+        clamp("2 auto"),
+        Some(LineClamp::Lines {
+            count: 2,
+            ellipsis: true
+        })
+    );
+    for invalid in ["0", "-1", "\"…\"", "2 3", "auto auto", "none 2", "fade"] {
+        assert_eq!(clamp(invalid), None, "{invalid}");
+    }
+    assert!(clamp("2").is_some_and(LineClamp::is_clamped));
+    assert!(!LineClamp::None.is_clamped());
+}
+
+#[test]
+fn webkit_line_clamp_shares_the_line_clamp_slot() {
+    assert_eq!(
+        parse_entire("4", "-webkit-line-clamp"),
+        Some(PropertyValue::LineClamp(LineClamp::WebkitLegacy {
+            count: 4
+        }))
+    );
+    assert_eq!(
+        parse_entire("none", "-webkit-line-clamp"),
+        Some(PropertyValue::LineClamp(LineClamp::None))
+    );
+    for invalid in ["0", "auto", "2 auto"] {
+        assert_eq!(
+            parse_entire(invalid, "-webkit-line-clamp"),
+            None,
+            "{invalid}"
+        );
+    }
+    assert!(!LineClamp::WebkitLegacy { count: 4 }.is_clamped());
+    assert_eq!(
+        property_key_for_name("-webkit-line-clamp"),
+        property_key_for_name("line-clamp")
+    );
+    assert_eq!(
+        PropertyValue::LineClamp(LineClamp::None).key(),
+        PropertyKey::LineClamp
+    );
+}
+
 // ── border-collapse (CSS Tables 3 §6) ─────────────────────────────────
 //
 // Check the grammar (`collapse | separate`) in WPT

@@ -354,23 +354,7 @@ impl LineFloats {
 }
 
 pub(crate) fn break_lines(root: &IfcRoot, cx: &mut LayoutContext, width: f32) -> IfcLines {
-    let mut options = root.options;
-    options.text_indent.length = resolve_indent(root.indent, width);
-    let mut atomics = AtomicSizes::new();
-    for &(id, size) in root.marker_atomic.iter().chain(&root.generated_atomics) {
-        atomics.insert(id, size);
-    }
-    let containing = if root.writing_mode == WritingMode::HorizontalTb {
-        (Some(width), root.definite_height)
-    } else {
-        (root.vertical_width, Some(width))
-    };
-    for generated in root.generated_boxes.iter() {
-        atomics.insert(
-            shodo::node::NodeId(generated.id),
-            generated.size(Some(width), containing, root.writing_mode, root.rtl),
-        );
-    }
+    let (options, atomics) = line_inputs(root, width);
     let mut placed = place_lines(
         &root.line_paragraph,
         &options,
@@ -561,6 +545,128 @@ pub(crate) fn apply_text_overflow(
     truncate_lines(root, &mut lines.lines, cx, available);
 }
 
+/// Drop the lines of `root` past its `line-clamp` clamp point (CSS Overflow 4
+/// §4.1, `continue: collapse`), and end the line before the clamp point in a
+/// block ellipsis when `perform` and `block-ellipsis` is `auto`. The content
+/// height then ends with the last kept line. A number clamps after that many
+/// lines; `auto` clamps after the last line that ends within `height_cap`,
+/// the root's maximum content height, keeping at least one line.
+///
+/// Only a paragraph of lines alone is clamped: one with floats or block
+/// boxes among its lines, or in a vertical writing mode, keeps every line.
+/// Returns whether lines were dropped.
+pub(crate) fn clamp_lines(
+    root: &IfcRoot,
+    lines: &mut IfcLines,
+    cx: &mut LayoutContext,
+    available: f32,
+    height_cap: Option<f32>,
+    perform: bool,
+) -> bool {
+    use raikiri_style::property::LineClamp;
+    let (keep, ellipsis) = match root.line_clamp {
+        LineClamp::Lines { count, ellipsis } => (count as usize, ellipsis),
+        LineClamp::Auto { ellipsis } => {
+            let Some(cap) = height_cap else {
+                return false;
+            };
+            let fit = lines
+                .lines
+                .iter()
+                .take_while(|line| line.block_offset() + line.block_size() <= cap + 0.01)
+                .count();
+            (fit.max(1), ellipsis)
+        }
+        _ => return false,
+    };
+    if lines.lines.len() <= keep
+        || root.writing_mode != WritingMode::HorizontalTb
+        || !lines.block_line_starts.is_empty()
+        || !lines.generated_block_lines.is_empty()
+        || root.boxes.iter().any(|b| b.kind == IfcBoxKind::Float)
+    {
+        return false;
+    }
+    let kept = std::sync::Arc::make_mut(&mut lines.lines);
+    kept.truncate(keep);
+    if ellipsis {
+        rebreak_for_block_ellipsis(root, kept, cx, available);
+    }
+    if let Some(last) = kept.last_mut() {
+        lines.height = last.block_offset() + last.block_size();
+        if perform && ellipsis {
+            last.truncate_with_block_ellipsis(cx, available);
+        }
+    }
+    true
+}
+
+/// Break the last of `lines` again with room for the block ellipsis at its
+/// inline end, so that the ellipsis follows the last soft wrap opportunity
+/// that leaves room for it (CSS Overflow 4 §4.2), as Chromium places it.
+/// Only a paragraph without atomic inlines, floats or blocks among its
+/// lines, and without an outside marker on its first line, is broken
+/// again; the others keep the line, and the ellipsis hides what it covers.
+fn rebreak_for_block_ellipsis(
+    root: &IfcRoot,
+    lines: &mut [shodo::Line],
+    cx: &mut LayoutContext,
+    available: f32,
+) {
+    let Some(last_index) = lines.len().checked_sub(1) else {
+        return;
+    };
+    if root.boxes.iter().any(|b| b.kind != IfcBoxKind::OutOfFlow)
+        || (last_index == 0 && root.outside_marker_height.is_some())
+    {
+        return;
+    }
+    // The ellipsis's advance, as the line's own style shapes it.
+    let mut probe = lines[last_index].clone();
+    let Some(ellipsis) = probe.truncate_with_block_ellipsis(cx, f32::MAX / 4.0) else {
+        return;
+    };
+    let token = match last_index {
+        0 => root.line_paragraph.start_token(),
+        _ => lines[last_index - 1].break_token(),
+    };
+    let (options, atomics) = line_inputs(root, available);
+    let last = &lines[last_index];
+    // The room is cut at the inline end, whichever side that is.
+    let mut constraint = LineConstraint::new((available - ellipsis.inline_size).max(0.0));
+    constraint.block_offset = last.block_offset();
+    constraint.block_start_leading = last.block_start_leading();
+    if let LineResult::Line(line) =
+        root.line_paragraph
+            .next_line(cx, token, &options, &constraint, &atomics)
+    {
+        lines[last_index] = line;
+    }
+}
+
+/// The line options of `root` with its text indent resolved against `width`,
+/// and the sizes of the atomic inlines the paragraph makes itself.
+fn line_inputs(root: &IfcRoot, width: f32) -> (LineOptions, AtomicSizes) {
+    let mut options = root.options;
+    options.text_indent.length = resolve_indent(root.indent, width);
+    let mut atomics = AtomicSizes::new();
+    for &(id, size) in root.marker_atomic.iter().chain(&root.generated_atomics) {
+        atomics.insert(id, size);
+    }
+    let containing = if root.writing_mode == WritingMode::HorizontalTb {
+        (Some(width), root.definite_height)
+    } else {
+        (root.vertical_width, Some(width))
+    };
+    for generated in root.generated_boxes.iter() {
+        atomics.insert(
+            shodo::node::NodeId(generated.id),
+            generated.size(Some(width), containing, root.writing_mode, root.rtl),
+        );
+    }
+    (options, atomics)
+}
+
 /// [`apply_text_overflow`] on a shared line list. A line already truncated
 /// is left as it is.
 pub(crate) fn truncate_lines(
@@ -678,6 +784,7 @@ pub(crate) fn rebreak_roots(
         }
         root.resolve_percent_edges(width, &mut state.layout_cx, &state.fonts);
         let mut lines = break_lines(root, &mut state.layout_cx, width);
+        clamp_lines(root, &mut lines, &mut state.layout_cx, width, None, true);
         apply_text_overflow(root, &mut lines, &mut state.layout_cx, width);
         let ifc = root.without_lines();
         root.lines = Some(lines);

@@ -7955,6 +7955,55 @@ css_keywords!(TextOverflowValue {
     Ellipsis => "ellipsis",
 });
 
+/// The value of the `line-clamp` shorthand.
+///
+/// CSS Overflow 4 §4.1 "Limiting Visible Lines: the line-clamp shorthand"
+/// <https://drafts.csswg.org/css-overflow-4/#line-clamp>.
+/// Value: `none | auto | <integer [1,∞]> || <'block-ellipsis'>`;
+/// Initial: `none`; Applies to: block containers; Inherited: **no**.
+///
+/// The shorthand is kept as one value instead of its `max-lines`,
+/// `block-ellipsis` and `continue` longhands: a number sets `max-lines` to it
+/// and `auto` leaves `max-lines: none` so that the box's maximum block size
+/// places the clamp point, and both set `continue: collapse`. The `<string>`
+/// form of `block-ellipsis` is rejected at parse time.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineClamp {
+    /// `none` — spec initial value: no clamping.
+    None,
+    /// `auto` — clamp where the next line would pass the maximum block size.
+    Auto {
+        /// `block-ellipsis: auto` (`true`) or `no-ellipsis` (`false`).
+        ellipsis: bool,
+    },
+    /// `<integer>` — clamp after this many lines (at least one).
+    Lines {
+        /// The number of lines kept.
+        count: u32,
+        /// `block-ellipsis: auto` (`true`) or `no-ellipsis` (`false`).
+        ellipsis: bool,
+    },
+    /// `-webkit-line-clamp: <integer>` (CSS Overflow 4 §4.3): like
+    /// [`Self::Lines`] with an ellipsis, but `continue: -webkit-legacy`
+    /// makes it apply only to a `display: -webkit-box` container with
+    /// `-webkit-box-orient: vertical`, which this engine does not lay out,
+    /// so it clamps nothing. It shares the `line-clamp` cascade slot, so the
+    /// later of the two declarations wins.
+    WebkitLegacy {
+        /// The number of lines kept.
+        count: u32,
+    },
+}
+
+impl LineClamp {
+    /// Whether the value clamps the lines of a block container: `none` and
+    /// the legacy `-webkit-line-clamp` form do not.
+    pub fn is_clamped(self) -> bool {
+        matches!(self, Self::Auto { .. } | Self::Lines { .. })
+    }
+}
+
 /// The value of the `border-collapse` property.
 ///
 /// CSS Tables 3 §6 "Borders"
@@ -12681,6 +12730,9 @@ pub enum PropertyValue {
     /// repeated or cut to the number of background images like the other
     /// per-layer lists. The `background` shorthand does not set it.
     BackgroundBlendMode(Arc<[MixBlendMode]>),
+    /// `line-clamp` — **non-inherited**, initial [`LineClamp::None`]
+    /// (CSS Overflow 4 §4.1; see [`LineClamp`]).
+    LineClamp(LineClamp),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13372,6 +13424,8 @@ pub enum PropertyKey {
     Translate,
     Rotate,
     Scale,
+    // CSS Overflow 4 `line-clamp`, kept as one value (see `LineClamp`).
+    LineClamp,
 }
 
 impl PropertyValue {
@@ -13753,6 +13807,7 @@ impl PropertyValue {
             PropertyValue::InlineSize(_) => PropertyKey::InlineSize,
             PropertyValue::BlockSize(_) => PropertyKey::BlockSize,
             PropertyValue::TextOverflow(_) => PropertyKey::TextOverflow,
+            PropertyValue::LineClamp(_) => PropertyKey::LineClamp,
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -14731,6 +14786,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "inline-size" => PropertyKey::InlineSize,
         "block-size" => PropertyKey::BlockSize,
         "text-overflow" => PropertyKey::TextOverflow,
+        "line-clamp" | "-webkit-line-clamp" => PropertyKey::LineClamp,
         "max-width" => PropertyKey::MaxWidth,
         "max-height" => PropertyKey::MaxHeight,
         "min-width" => PropertyKey::MinWidth,

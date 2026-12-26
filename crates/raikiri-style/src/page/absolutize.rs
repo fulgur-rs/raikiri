@@ -642,6 +642,7 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::Filter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
+        | PropertyValue::LineClamp(_)
         | PropertyValue::BorderCollapse(_)
         | PropertyValue::CaptionSide(_)
         | PropertyValue::EmptyCells(_)) => v,

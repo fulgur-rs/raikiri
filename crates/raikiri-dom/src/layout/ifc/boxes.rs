@@ -804,6 +804,18 @@ fn run_boxes(
         None,
         LineStart::PARAGRAPH,
     );
+    if root.line_clamp.is_clamped() {
+        with_state(tree, |state| {
+            super::flow::clamp_lines(
+                root,
+                &mut outcome.lines,
+                &mut state.layout_cx,
+                geometry.width,
+                geometry.height_cap,
+                perform,
+            );
+        });
+    }
     if perform {
         truncate_for_text_overflow(tree, root, &mut outcome.lines.lines, geometry.width);
         let mut atomic_candidates = place_atomics(

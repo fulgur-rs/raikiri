@@ -420,3 +420,77 @@ fn break_lines_shares_the_leading_around_ruby_annotations() {
     );
     assert_eq!(lines.height, 63.0);
 }
+
+#[test]
+fn line_clamp_drops_the_lines_past_the_clamp_point() {
+    let clamped = |css: &str, cap: Option<f32>, perform: bool| {
+        let (root, mut cx) = root_of(css, "aaaa bbbb cccc dddd");
+        let mut lines = break_lines(&root, &mut cx, 50.0);
+        let dropped = clamp_lines(&root, &mut lines, &mut cx, 50.0, cap, perform);
+        let ellipsis = lines
+            .lines
+            .iter()
+            .map(|line| {
+                line.fragments().any(|fragment| {
+                    matches!(fragment, shodo::Fragment::GlyphRun(run) if run.is_ellipsis())
+                })
+            })
+            .collect::<Vec<_>>();
+        (dropped, lines.height, ellipsis)
+    };
+    // Two lines are kept; the last of them ends in the block ellipsis.
+    assert_eq!(
+        clamped("line-clamp:2", None, true),
+        (true, 20.0, vec![false, true])
+    );
+    // Measuring drops the lines but places no ellipsis.
+    assert_eq!(
+        clamped("line-clamp:2", None, false),
+        (true, 20.0, vec![false, false])
+    );
+    assert_eq!(
+        clamped("line-clamp:3 no-ellipsis", None, true),
+        (true, 30.0, vec![false, false, false])
+    );
+    // `auto` keeps the lines that end within the maximum height, at least one.
+    assert_eq!(
+        clamped("line-clamp:auto", Some(25.0), true),
+        (true, 20.0, vec![false, true])
+    );
+    assert_eq!(
+        clamped("line-clamp:auto", Some(5.0), true),
+        (true, 10.0, vec![true])
+    );
+    // Without a maximum height `auto` keeps every line, as do fewer lines than
+    // the count, `none` and the legacy `-webkit-line-clamp` without a box.
+    for (css, cap) in [
+        ("line-clamp:auto", None),
+        ("line-clamp:4", None),
+        ("line-clamp:none", None),
+        ("-webkit-line-clamp:2", None),
+    ] {
+        assert_eq!(
+            clamped(css, cap, true),
+            (false, 40.0, vec![false; 4]),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn line_clamp_ellipsis_follows_the_last_wrap_opportunity_that_leaves_room() {
+    let (root, mut cx) = root_of("line-clamp:1", "aa bb cc dd");
+    // "aa bb" fills the first line; with the ellipsis it breaks after "aa".
+    let mut lines = break_lines(&root, &mut cx, 50.0);
+    assert!(clamp_lines(&root, &mut lines, &mut cx, 50.0, None, true));
+    let line = &lines.lines[0];
+    let texts = line
+        .fragments()
+        .filter_map(|fragment| match fragment {
+            shodo::Fragment::GlyphRun(run) if !run.is_ellipsis() => Some(run.text_range()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(texts.iter().all(|range| range.end <= 3), "{texts:?}");
+    assert!(line.inline_size() <= 50.0 + 0.01);
+}

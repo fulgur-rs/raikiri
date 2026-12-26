@@ -210,6 +210,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         filter,
         table_layout: _,
         text_overflow: _,
+        line_clamp: _,
         border_collapse: _,
         border_spacing: _,
         caption_side: _,

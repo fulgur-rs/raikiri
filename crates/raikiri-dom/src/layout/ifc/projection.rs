@@ -153,6 +153,8 @@ pub(crate) struct ProjectedMeta {
     pub(crate) fixed: bool,
     /// The root's lines end in an ellipsis where they overflow it.
     pub(crate) ellipsis: bool,
+    /// The root's `line-clamp`.
+    pub(crate) line_clamp: raikiri_style::property::LineClamp,
     /// The root's text does not wrap (`text-wrap-mode: nowrap`). It decides
     /// for lines without recorded content.
     pub(crate) nowrap: bool,
@@ -1307,6 +1309,7 @@ pub(crate) fn project_ifc_text_run_builder(
             fixed: false,
             // An anonymous flex or grid item has no overflow of its own.
             ellipsis: false,
+            line_clamp: raikiri_style::property::LineClamp::None,
             nowrap: cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
             text_nowrap: Arc::new(text_nowrap),
             letter_styles: Vec::new(),
@@ -2249,6 +2252,11 @@ fn project_children_builder_as(
                 fixed: anonymous_children.is_none()
                     && super::super::fixed::is_page_fixed(doc, cascade, root),
                 ellipsis: anonymous_children.is_none() && style::ends_in_ellipsis(root_cv),
+                line_clamp: if anonymous_children.is_none() {
+                    root_cv.line_clamp
+                } else {
+                    raikiri_style::property::LineClamp::None
+                },
                 nowrap: root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 text_nowrap: Arc::new(text_nowrap),
                 letter_styles: first_letter.styles,

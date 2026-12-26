@@ -253,6 +253,7 @@ keyword_defaults! {
     ColumnFill, false => PropertyValue::ColumnFill(dup(&source.column_fill));
     FontFeatureSettings, true => PropertyValue::FontFeatureSettings(dup(&source.font_feature_settings));
     TextOverflow, false => PropertyValue::TextOverflow(dup(&source.text_overflow));
+    LineClamp, false => PropertyValue::LineClamp(dup(&source.line_clamp));
     LineHeight, true => PropertyValue::LineHeight(lift_line_height(source.line_height));
     LetterSpacing, true => {
         PropertyValue::LetterSpacing(lift_letter_spacing(source.letter_spacing_computed))
