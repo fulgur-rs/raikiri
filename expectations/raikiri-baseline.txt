@@ -7048,6 +7048,9 @@ css/css-text/white-space/break-spaces-with-ideographic-space-001.html
 css/css-text/white-space/eol-spaces-bidi-004.html
 css/css-text/white-space/hanging-whitespace-001.tentative.html
 css/css-text/white-space/pre-wrap-011.html
+css/css-text/white-space/trailing-ideographic-space-001.html
+css/css-text/white-space/trailing-ideographic-space-002.html
+css/css-text/white-space/trailing-ogham-001.html
 css/css-text/white-space/white-space-intrinsic-size-001.html
 css/css-text/white-space/white-space-intrinsic-size-015.html
 css/css-text/white-space/white-space-intrinsic-size-016.html
