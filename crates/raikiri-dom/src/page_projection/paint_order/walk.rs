@@ -539,10 +539,8 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         } else {
             LinePart::All
         };
+        // List items with inside markers take the general path below.
         if !first_line && let Some(child) = self.plain_text_child(node_id) {
-            if let Some(marker) = self.inline_marker_image(node_id) {
-                self.events.push(marker);
-            }
             if let Some(lines) = lines {
                 lines.push_paragraph_lines(&mut self.events, node_id, LinePart::All);
             } else {
