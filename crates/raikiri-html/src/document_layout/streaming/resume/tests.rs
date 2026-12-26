@@ -995,6 +995,18 @@ fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
     let passes = &crate::render::continuation::MEASURE_PASSES;
     for (css, paragraph, measured) in [
         ("", "<p>Hello</p>", false),
+        (
+            "p:first-child::after { content: '!' }",
+            "<p>Hello</p>",
+            false,
+        ),
+        (
+            "p:last-child::before { content: '!' }",
+            "<p>Hello</p>",
+            false,
+        ),
+        ("p::after { content: '!' }", "<p>Hello</p>", true),
+        ("body::before { content: '!' }", "<p>Hello</p>", true),
         ("", "<p>Hello</p>\n", false),
         ("body { padding-top: 4px }", "<p>Hello</p>", true),
         ("p { margin-top: 5% }", "<p>Hello</p>", true),
