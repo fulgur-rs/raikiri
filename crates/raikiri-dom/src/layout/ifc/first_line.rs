@@ -23,10 +23,7 @@ pub(crate) struct FirstLine {
     root_values: ComputedValues,
     /// The block-level `::before` or `::after` of the paragraph itself whose
     /// first line is the first line, when it holds it among the paragraph's
-    /// lines. shodo gives its first-line styles only to the line that starts
-    /// the paragraph, and the line of a block box starts after the box's start
-    /// token: values that shape or size the line cannot reach it, and only
-    /// those looked up when it is painted do.
+    /// lines. The paragraph's own content is then on later lines.
     own_block: Option<PseudoElem>,
     styles: FirstLineStyles,
 }

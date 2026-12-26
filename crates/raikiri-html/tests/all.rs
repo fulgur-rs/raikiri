@@ -46,6 +46,7 @@ mod display_contents_surface;
 mod edges_next_page_surface;
 mod first_box_closing_edges_surface;
 mod first_child_break_surface;
+mod first_line_box_lengths_surface;
 mod flex_item_margin_page_end_surface;
 mod flex_line_forced_break_surface;
 mod flex_ratio_item_carried_minimum_surface;

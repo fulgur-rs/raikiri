@@ -940,9 +940,10 @@ impl OpenBlock {
     pub(crate) fn line_options(&self, lines: usize) -> (LineOptions, bool) {
         let mut options = self.own_options;
         let first = lines == self.lines_before && !self.continues;
-        // The engine starts the line after the box's start token as one after
-        // a forced break, not as a first line: its `text-indent` is the
-        // box's first-line indent only when it applies to such lines too.
+        // Unless the box holds the paragraph's first line, the engine starts
+        // the line after the box's start token as one after a forced break,
+        // not as a first line: its `text-indent` is the box's first-line
+        // indent only when it applies to such lines too.
         if first {
             options.text_indent.each_line = true;
         }
