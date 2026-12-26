@@ -27,6 +27,7 @@ mod text_append_tests;
 mod tree_changes_tests;
 
 mod bulk_detach_tests;
+mod bulk_replace_tests;
 
 thread_local! {
     pub(super) static BULK_CHILD_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

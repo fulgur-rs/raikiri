@@ -331,7 +331,11 @@ impl PageLayout<'_, '_> {
         self.project(&mut document, &slices, &geometries)?;
 
         let continuations = match pristine {
-            Some(pristine) => {
+            Some(mut pristine) => {
+                // Every copy laid out below starts from `pristine`; with the
+                // URLs the first pass parsed, a long `data:` image URL is not
+                // parsed again for each of them.
+                pristine.reuse_image_urls_of(&document);
                 let inputs = continuation::ContinuationInputs {
                     pristine: &pristine,
                     cascade_for_page: &cascade_for_page,

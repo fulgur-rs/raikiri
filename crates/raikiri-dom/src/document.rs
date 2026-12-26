@@ -1155,6 +1155,57 @@ impl Document {
         removed
     }
 
+    /// Turn the element `id` into an empty HTML element `local_name` with
+    /// `attributes`, in place: it keeps its node index and its place in the
+    /// tree, its children are detached, and its namespace, prefix, other
+    /// attributes and template contents are dropped. A `style` attribute
+    /// becomes its inline style. Returns `false`, changing nothing, when
+    /// `id` is not an element or an attribute name is invalid.
+    ///
+    /// Keeping the index lets a copy of a growing document, whose later
+    /// copies number the same nodes the same way, stand an element in for
+    /// another without moving the nodes after it.
+    pub fn rebuild_as_html_element(
+        &mut self,
+        id: usize,
+        local_name: &str,
+        attributes: &[(&str, &str)],
+    ) -> bool {
+        if !self
+            .nodes
+            .get(id)
+            .is_some_and(|node| matches!(node.data, NodeData::Element(_)))
+            || !attributes
+                .iter()
+                .all(|(name, _)| is_valid_attribute_local_name(name))
+        {
+            return false;
+        }
+        let children = self.nodes[id].children.clone();
+        self.detach_children(id, children);
+        self.set_element_attributes(id, Vec::new());
+        {
+            let element = self.nodes[id]
+                .data
+                .as_element_mut()
+                .expect("checked to be an element above");
+            element.tag_name = local_name.into();
+            element.namespace = None;
+            element.prefix = None;
+            element.inline_style = None;
+            element.animation_style = None;
+            element.template_contents = None;
+        }
+        for &(name, value) in attributes {
+            self.set_element_attribute(id, name, value)
+                .expect("checked to be a valid attribute name above");
+        }
+        self.note_tree_change(id);
+        self.invalidate_layout_cache();
+        self.flags_dirty = true;
+        true
+    }
+
     /// Move all children of `from` to the end of `to`'s children, leaving
     /// `from` empty. Primitive for html5ever's `TreeSink::reparent_children`.
     pub fn reparent_children(&mut self, from: usize, to: usize) {
@@ -4010,5 +4061,17 @@ impl Document {
             .filter(|(source, _)| source == raw)
             .map(|(_, url)| url.clone())
             .or_else(|| url::Url::parse(raw).ok())
+    }
+
+    /// Take over the image URLs that `laid_out` parsed while it was laid
+    /// out, so that laying this document out does not parse them again.
+    ///
+    /// Meant for a copy of `laid_out` made before its layout, whose nodes
+    /// have the same indices. A URL is used only for an element whose
+    /// `src` still reads the same, so a stale entry costs one parse and
+    /// changes nothing; image sizes are not copied and are resolved anew.
+    pub fn reuse_image_urls_of(&mut self, laid_out: &Document) {
+        self.resolved_image_urls
+            .clone_from(&laid_out.resolved_image_urls);
     }
 }
