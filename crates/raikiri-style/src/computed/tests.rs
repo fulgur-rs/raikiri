@@ -692,9 +692,16 @@ fn non_initial_parent() -> ComputedValues {
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5:
         // transform and filter are non-inherited, so use values different
         // from their initial `none` (empty lists) in non_initial_parent.
-        transform: Arc::new(vec![ComputedTransformFunction::TranslateX(
-            ComputedLengthPercentageOrCalc::Px(32.0),
-        )]),
+        // The used list leads with the individual transforms below.
+        transform: Arc::new(vec![
+            ComputedTransformFunction::Translate(
+                ComputedLengthPercentageOrCalc::Px(1.0),
+                ComputedLengthPercentageOrCalc::Px(2.0),
+            ),
+            ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
+            ComputedTransformFunction::Scale(2.0, 3.0),
+            ComputedTransformFunction::TranslateX(ComputedLengthPercentageOrCalc::Px(32.0)),
+        ]),
         // CSS Transforms Level 2 §5.1: non-inherited; values other than `none`.
         translate: Some(ComputedTransformFunction::Translate(
             ComputedLengthPercentageOrCalc::Px(1.0),

@@ -115,6 +115,10 @@ fn paints_alike(old: &ComputedValues, new: &ComputedValues, has_multicol: bool) 
     let mut new = new.clone();
     new.transform = old.transform.clone();
     new.transform_origin = old.transform_origin;
+    // `transform` is the used list, which already folds these in.
+    new.translate = old.translate;
+    new.rotate = old.rotate;
+    new.scale = old.scale;
     new.opacity = old.opacity;
     *old == new
 }

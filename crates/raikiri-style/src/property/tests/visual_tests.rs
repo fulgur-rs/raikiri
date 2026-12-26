@@ -5058,12 +5058,34 @@ fn rotate_keeps_rotations_about_the_z_axis() {
 }
 
 #[test]
-fn rotate_rejects_other_axes_and_a_missing_angle() {
+fn rotate_flattens_rotations_about_other_axes() {
+    let matrix = |source| match parse(source, "rotate") {
+        Some(PropertyValue::Rotate(Some(TransformFunction::Matrix(m)))) => m,
+        other => panic!("{source}: {other:?}"),
+    };
+    // About X, the flattened element only shrinks vertically by cos(60deg).
+    let [a, b, c, d, e, f] = matrix("x 60deg");
+    for (got, want) in [(a, 1.0), (b, 0.0), (c, 0.0), (d, 0.5), (e, 0.0), (f, 0.0)] {
+        assert!((got - want).abs() < 1e-6, "{got} {want}");
+    }
+    let [a, _, _, d, ..] = matrix("0 2 0 60deg");
+    assert!((a - 0.5).abs() < 1e-6 && (d - 1.0).abs() < 1e-6, "{a} {d}");
+    let [a, b, c, d, ..] = matrix("y 180deg");
+    assert!((a + 1.0).abs() < 1e-6 && b.abs() < 1e-6 && c.abs() < 1e-6 && (d - 1.0).abs() < 1e-6);
+    // A zero axis vector is the identity.
+    assert_eq!(
+        parse("0 0 0 45deg", "rotate"),
+        Some(PropertyValue::Rotate(Some(TransformFunction::Rotate(
+            Angle(0.0)
+        ))))
+    );
+}
+
+#[test]
+fn rotate_rejects_a_unitless_angle_and_a_missing_angle() {
     for source in [
-        "x 45deg",
-        "y 45deg",
-        "0 1 0 45deg",
-        "0 0 0 45deg",
+        "0",
+        "z 0",
         "w 45deg",
         "z",
         "0 0 1",

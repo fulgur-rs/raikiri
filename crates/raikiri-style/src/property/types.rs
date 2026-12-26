@@ -12324,8 +12324,9 @@ pub enum PropertyValue {
     Translate(Option<TransformFunction>),
     /// `rotate` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 2 §5.1). `None` is `none`; otherwise a
-    /// [`TransformFunction::Rotate`]. Only rotations about the Z axis parse,
-    /// since other axes need three-dimensional rendering.
+    /// [`TransformFunction::Rotate`] for a rotation about the Z axis, or a
+    /// [`TransformFunction::Matrix`] holding the flattened 2D part of a
+    /// rotation about another axis.
     Rotate(Option<TransformFunction>),
     /// `scale` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 2 §5.1). `None` is `none`; otherwise a

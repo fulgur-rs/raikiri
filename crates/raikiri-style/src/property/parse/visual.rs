@@ -1576,25 +1576,25 @@ pub(super) fn parse_translate(input: &mut Parser<'_, '_>) -> Option<Option<Trans
 }
 
 /// Parse `rotate: none | <angle> | [x | y | z | <number>{3}] && <angle>`
-/// (CSS Transforms Level 2 §5.1). Only a rotation about the Z axis is kept:
-/// `z`, or an axis vector `0 0 n` (`n < 0` turns the other way). Other axes
-/// need three-dimensional rendering and are rejected like the 3D
-/// `transform` functions.
+/// (CSS Transforms Level 2 §5.1). A rotation about the Z axis (`z`, or an
+/// axis vector `0 0 n`, where `n < 0` turns the other way) is a 2D
+/// [`TransformFunction::Rotate`]. Rendering is two-dimensional with no
+/// perspective, so a rotation about another axis is kept as the 2D part of
+/// its 3D matrix, which is how the flat element looks when the depth is
+/// flattened; a zero axis vector is the identity.
 pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return Some(None);
     }
     let mut angle = None;
     let mut axis: Option<[f32; 3]> = None;
-    // Try the axis first: an angle also accepts a unitless `0`, which would
-    // otherwise take the first number of a `<number>{3}` axis.
     for _ in 0..2 {
         if axis.is_none()
             && let Ok(a) = input.try_parse(parse_rotate_axis)
         {
             axis = Some(a);
         } else if angle.is_none()
-            && let Some(a) = parse_angle_reject_nan(input)
+            && let Ok(a) = input.try_parse(parse_rotate_angle)
         {
             angle = Some(a);
         } else {
@@ -1602,13 +1602,47 @@ pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<Transfor
         }
     }
     let angle = angle?;
-    match axis {
-        None => Some(Some(TransformFunction::Rotate(angle))),
-        Some([x, y, z]) if x == 0.0 && y == 0.0 && z != 0.0 => {
-            Some(Some(TransformFunction::Rotate(Angle(angle.0 * z.signum()))))
-        }
-        Some(_) => None,
+    let [x, y, z] = axis.unwrap_or([0.0, 0.0, 1.0]);
+    if x == 0.0 && y == 0.0 {
+        // A zero vector has no direction: the rotation is the identity.
+        let turn = if z == 0.0 { 0.0 } else { angle.0 * z.signum() };
+        return Some(Some(TransformFunction::Rotate(Angle(turn))));
     }
+    Some(Some(TransformFunction::Matrix(flattened_rotation(
+        [x, y, z],
+        angle,
+    ))))
+}
+
+/// The `<angle>` of `rotate`. Unlike the `rotate()` function, the property
+/// takes no unitless zero.
+fn parse_rotate_angle<'i>(input: &mut Parser<'i, '_>) -> Result<Angle, ParseError<'i, ()>> {
+    let start = input.state();
+    if matches!(input.next(), Ok(Token::Number { .. })) {
+        return Err(input.new_custom_error(()));
+    }
+    input.reset(&start);
+    parse_angle_reject_nan(input).ok_or_else(|| input.new_custom_error(()))
+}
+
+/// The X/Y part of the `rotate3d()` matrix (CSS Transforms Level 2 §13.1)
+/// for a non-zero axis, as `matrix()` coefficients with no translation.
+fn flattened_rotation(axis: [f32; 3], angle: Angle) -> [f32; 6] {
+    let [x, y, z] = axis.map(f64::from);
+    let length = (x * x + y * y + z * z).sqrt();
+    let (x, y, z) = (x / length, y / length, z / length);
+    let half = f64::from(angle.0).to_radians() / 2.0;
+    let sc = half.sin() * half.cos();
+    let sq = half.sin() * half.sin();
+    [
+        1.0 - 2.0 * (y * y + z * z) * sq,
+        2.0 * (x * y * sq + z * sc),
+        2.0 * (x * y * sq - z * sc),
+        1.0 - 2.0 * (x * x + z * z) * sq,
+        0.0,
+        0.0,
+    ]
+    .map(|v| v as f32)
 }
 
 fn parse_rotate_axis<'i>(input: &mut Parser<'i, '_>) -> Result<[f32; 3], ParseError<'i, ()>> {

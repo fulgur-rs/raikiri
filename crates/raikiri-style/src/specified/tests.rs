@@ -553,9 +553,18 @@ fn parent_fixture() -> ComputedValues {
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
-        transform: Arc::new(vec![crate::resolve::ComputedTransformFunction::TranslateX(
-            crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
-        )]),
+        // The used list leads with the individual transforms below.
+        transform: Arc::new(vec![
+            crate::resolve::ComputedTransformFunction::Translate(
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(1.0),
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0),
+            ),
+            crate::resolve::ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
+            crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0),
+            crate::resolve::ComputedTransformFunction::TranslateX(
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
+            ),
+        ]),
         // CSS Transforms Level 2 §5.1: non-inherited; set values other than `none`.
         translate: Some(crate::resolve::ComputedTransformFunction::Translate(
             crate::resolve::ComputedLengthPercentageOrCalc::Px(1.0),
