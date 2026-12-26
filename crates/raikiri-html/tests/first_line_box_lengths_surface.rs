@@ -22,7 +22,9 @@ fn runs(body: &str) -> Vec<(String, f32, (f32, f32))> {
           p {{ margin: 0; width: max-content; text-align: right }}
           p::first-line {{ font-size: 20px; line-height: 20px }}
           .e {{ margin-left: 1em; border-left: 0.5em solid green; padding-left: 1em }}
-          #q::before {{ content: \"XXX\"; display: block }}
+          #q::before, #m::before {{ content: \"XXX\"; display: block }}
+          #m {{ display: list-item; list-style: inside square }}
+          .k {{ margin-left: max(5px, 2px) }}
         </style>{body}"
     );
     let fonts = FontCollectionBuilder::new()
@@ -80,4 +82,22 @@ fn the_line_of_a_leading_block_before_takes_the_first_line_font() {
     // width is the first line's 60px.
     assert_eq!(before.2, (0.0, 16.0), "{runs:?}");
     assert_eq!(body.2, (20.0, 28.0), "{runs:?}");
+}
+
+#[test]
+fn edges_with_comparison_functions_apply_on_the_first_line() {
+    let runs = runs(r#"<p><span class="k">A</span>B</p>"#);
+    assert_eq!(x_of(&runs, "A"), 5.0, "{runs:?}");
+    assert_eq!(x_of(&runs, "B"), 25.0, "{runs:?}");
+}
+
+#[test]
+fn an_inside_marker_keeps_the_first_line_from_a_block_before() {
+    // The marker's line is the first formatted line, so the block `::before`
+    // after it is on a later line.
+    let runs = runs(r#"<p id="m">body</p>"#);
+    let before = runs.iter().find(|(t, ..)| t == "XXX").expect("before run");
+    assert_eq!(before.1, 10.0, "{runs:?}");
+    // Below the marker's 20px line.
+    assert_eq!(before.2.1, 28.0, "{runs:?}");
 }

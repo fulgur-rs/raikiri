@@ -707,9 +707,8 @@ impl FirstLetter {
                     normal.text_emphasis = ordinary.text_emphasis;
                     normal.paint = ordinary.paint;
                     // After a generated block's start token, the letter is on
-                    // the first formatted line (CSS Pseudo 4 §2.4) but not on
-                    // what the engine takes for the paragraph's first line, so
-                    // it keeps its own style on every line.
+                    // the first formatted line (CSS Pseudo 4 §2.4), and its box
+                    // keeps its own style on every line it reaches.
                     if self.after_block_start {
                         normal = inline.clone();
                     }

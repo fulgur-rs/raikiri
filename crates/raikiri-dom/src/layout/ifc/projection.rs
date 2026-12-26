@@ -797,10 +797,18 @@ pub(super) fn push_generated(
             None
         };
         // An inline box's lengths relative to its font, such as `em` edges,
-        // follow its font on the first line.
+        // follow its font on the first line. A box without edges has none
+        // there either, and edges with comparison functions keep their
+        // ordinary values, since their resolver is built from those.
         let first_edges = match &first_line {
-            Some(values) => Some(style::inline_edges(values, id.0 as usize, fonts)?.0),
-            None => None,
+            Some(values)
+                if pseudo != PseudoElem::Marker
+                    && cv.display != DisplayValue::Contents
+                    && comparison.is_none() =>
+            {
+                Some(style::inline_edges(values, id.0 as usize, fonts)?.0)
+            }
+            _ => None,
         };
         if let Some(first_line) = first_letter.first_line.as_mut() {
             let noted = first_edges.as_ref().unwrap_or(&edges);
@@ -2082,9 +2090,13 @@ fn project_children_builder_as(
                         .first_line
                         .as_ref()
                         .and_then(|first_line| first_line.element(doc, cascade, id));
+                    // Edges with comparison functions keep their ordinary
+                    // values, since their resolver is built from those.
                     let first_edges = match &first_values {
-                        Some(values) => Some(style::inline_edges(values, id, fonts)?.0),
-                        None => None,
+                        Some(values) if comparison.is_none() => {
+                            Some(style::inline_edges(values, id, fonts)?.0)
+                        }
+                        _ => None,
                     };
                     if let Some(first_line) = first_letter.first_line.as_mut() {
                         let noted = first_edges.as_ref().unwrap_or(&edges);

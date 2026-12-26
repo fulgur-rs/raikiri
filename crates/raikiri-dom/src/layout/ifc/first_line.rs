@@ -395,6 +395,11 @@ fn first_content(doc: &Document, cascade: &CascadeResult, root: usize) -> Start 
             .map(|&child| Visit::Enter(child)),
     );
     stack.push(Visit::Pseudo(root, PseudoElem::Before));
+    // An inside marker is inline content before the `::before` (CSS Lists 3
+    // §3.1), so its line comes first.
+    if is_in_flow_generated_text(cascade, root, PseudoElem::Marker) {
+        return Start::Inline;
+    }
     while let Some(visit) = stack.pop() {
         match visit {
             Visit::Pseudo(id, pseudo) => {
