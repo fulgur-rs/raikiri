@@ -14,6 +14,48 @@ use raikiri_traits::{NodeId, NodeKind, PaintRect};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+impl<'a> PageItems<'a> {
+    /// List the fragments of `node_id` of the given kind.
+    pub(super) fn push_kind(
+        &self,
+        events: &mut Vec<PaintEvent<'a>>,
+        node_id: usize,
+        kind: PageFragmentKind,
+    ) {
+        events.extend(
+            self.of(node_id)
+                .iter()
+                .filter(|item| item.kind == kind)
+                .map(|&item| {
+                    let fragment = self.fragment(item);
+                    match kind {
+                        PageFragmentKind::Text => PaintEvent::Text(fragment),
+                        _ => PaintEvent::Box(fragment),
+                    }
+                }),
+        );
+    }
+}
+
+impl TextLines {
+    pub(super) fn push_paragraph_lines(
+        &self,
+        events: &mut Vec<PaintEvent<'_>>,
+        root: usize,
+        part: LinePart,
+    ) {
+        events.extend(
+            self.paragraphs
+                .get(&NodeId::new(root as u64))
+                .into_iter()
+                .flatten()
+                .filter(|line| part.admits(line.index))
+                .copied()
+                .map(PaintEvent::TextLine),
+        );
+    }
+}
+
 /// Lists a paragraph's inline element boxes, then its text, in document order.
 ///
 /// The painter draws a paragraph from its lines: the backgrounds of inline
@@ -149,7 +191,8 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
             if self.lines.is_some() {
                 self.push_lines(events);
             } else {
-                self.push_kind(events, self.root, PageFragmentKind::Text);
+                self.items
+                    .push_kind(events, self.root, PageFragmentKind::Text);
             }
             return Vec::new();
         }
@@ -232,7 +275,8 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
             for position in positions {
                 #[cfg(test)]
                 crate::page_projection::work_tests::paragraph_node();
-                self.push_kind(events, content.texts[position], PageFragmentKind::Text);
+                self.items
+                    .push_kind(events, content.texts[position], PageFragmentKind::Text);
             }
         }
         nested
@@ -280,7 +324,7 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
         if let Some(pieces) = self.line_pieces(node_id) {
             self.push_line_boxes(events, node_id, pieces);
         } else if self.admits_box(node_id) {
-            self.push_kind(events, node_id, PageFragmentKind::Box);
+            self.items.push_kind(events, node_id, PageFragmentKind::Box);
         }
     }
 
@@ -531,23 +575,6 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
         }
     }
 
-    /// List the fragments of `node_id` of the given kind.
-    fn push_kind(&self, events: &mut Vec<PaintEvent<'a>>, node_id: usize, kind: PageFragmentKind) {
-        events.extend(
-            self.items
-                .of(node_id)
-                .iter()
-                .filter(|item| item.kind == kind)
-                .map(|&item| {
-                    let fragment = self.items.fragment(item);
-                    match kind {
-                        PageFragmentKind::Text => PaintEvent::Text(fragment),
-                        _ => PaintEvent::Box(fragment),
-                    }
-                }),
-        );
-    }
-
     /// List the supplied lines of the paragraph, or of the inline opacity
     /// group, that the listing covers.
     fn push_lines(&self, events: &mut Vec<PaintEvent<'a>>) {
@@ -566,16 +593,7 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
                         .map(|&line| PaintEvent::GroupTextLine(line, owner)),
                 );
             }
-            None => events.extend(
-                lines
-                    .paragraphs
-                    .get(&NodeId::new(root as u64))
-                    .into_iter()
-                    .flatten()
-                    .filter(|line| part.admits(line.index))
-                    .copied()
-                    .map(PaintEvent::TextLine),
-            ),
+            None => lines.push_paragraph_lines(events, root, part),
         }
     }
 
