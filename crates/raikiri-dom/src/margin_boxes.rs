@@ -997,23 +997,20 @@ fn margin_counter_value(
     base.saturating_add(increment.unwrap_or(0))
 }
 
-/// The document-wide values that page-margin `element()` and `string()`
-/// references show, keyed by name.
+/// Lazy values for page-margin `element()` and `string()` references.
+/// Keep one cache per `(document, cascade)` pair.
 ///
-/// The values do not depend on the page, so one table serves every page of
-/// a laid-out document. It is built on first use, with a single pass over
-/// the cascade, so documents whose margin boxes reference neither function
-/// never pay for it. Keep one per `(document, cascade)` pair.
-///
-/// A table made with [`Self::with_page_index`] also knows where the running
-/// elements and `string-set` assignments sit in the page sequence, so
-/// `string()` shows the value of the page it is on. Without that index every
-/// page shows the last `string-set` value of the document.
+/// With [`Self::with_page_index`] each page selects its own assignments.
+/// The text of a selected source can be reused across pages. Without a
+/// page index, every page uses the last assignment of each name in the
+/// document.
 #[derive(Debug, Default)]
 #[doc(hidden)]
 pub struct MarginBoxNamedValues {
     table: std::sync::OnceLock<NamedValues>,
     pages: Option<Arc<crate::RunningIndex>>,
+    /// Flattened running text, selected by the same source ID as the box.
+    running: std::sync::Mutex<std::collections::HashMap<usize, NamedString>>,
     /// The values of the `string-set` assignments that the page index has
     /// chosen so far, by element and name: every margin box of every page
     /// that shows one would otherwise rebuild it.
@@ -1038,12 +1035,12 @@ impl MarginBoxNamedValues {
         Self::default()
     }
 
-    /// An empty table whose `string()` values follow the pages of `index`.
+    /// An empty table whose `element()` and `string()` values follow the pages of `index`.
     pub fn with_page_index(index: Arc<crate::RunningIndex>) -> Self {
         Self {
             table: std::sync::OnceLock::new(),
             pages: Some(index),
-            assigned: std::sync::Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -1131,19 +1128,41 @@ impl NamedValues {
     }
 }
 
-/// The text of the last element in document order whose running template
-/// is named `name`, and whether its walk left text out.
+/// Select the same source as the running box, including for the flattened
+/// text used for measuring it. Without page data retain the document fallback.
 fn running_element_value<'v>(
     document: &Document,
     cascade: &CascadeResult,
     values: &'v MarginBoxNamedValues,
     name: &str,
-) -> (&'v str, bool) {
+    fetch: StringFetchMode,
+    page: u32,
+) -> (NamedText<'v>, bool) {
+    if let Some(index) = &values.pages {
+        let Some(node) = index.select(name, fetch, page) else {
+            return (NamedText::Borrowed(""), false);
+        };
+        let id = node.0 as usize;
+        let lock = || {
+            values
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some((value, cut)) = lock().get(&id) {
+            return (NamedText::Shared(Arc::clone(value)), *cut);
+        }
+        let (text, cut) = element_string_text(document, id);
+        let (value, cut) = lock().entry(id).or_insert((text.into(), cut)).clone();
+        return (NamedText::Shared(value), cut);
+    }
     values
         .table(document, cascade)
         .elements
         .get(name)
-        .map_or(("", false), |(text, cut)| (text.as_str(), *cut))
+        .map_or((NamedText::Borrowed(""), false), |(text, cut)| {
+            (NamedText::Borrowed(text), *cut)
+        })
 }
 
 /// The value a page-margin `string(<name>, <fetch>)` reference shows on page
@@ -1278,10 +1297,17 @@ fn resolved_margin_content(
                 let _ = separator;
                 push_counter(&mut text, name.as_str(), style)
             }
-            ContentComponent::Element { name, .. } if !full => {
-                let (value, cut) = running_element_value(document, cascade, values, name.as_str());
+            ContentComponent::Element { name, fetch } if !full => {
+                let (value, cut) = running_element_value(
+                    document,
+                    cascade,
+                    values,
+                    name.as_str(),
+                    *fetch,
+                    context.page_index,
+                );
                 // Text the walk left out ends the text, so it stays a prefix.
-                push(&mut text, value) && !cut
+                push(&mut text, value.as_str()) && !cut
             }
             ContentComponent::String { name, fetch } if !full => {
                 let (value, value_full) = named_string_value(
