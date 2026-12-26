@@ -25,6 +25,7 @@ fn runs(body: &str) -> Vec<(String, f32, (f32, f32))> {
           #q::before, #m::before {{ content: \"XXX\"; display: block }}
           #m {{ display: list-item; list-style: inside square }}
           .k {{ margin-left: max(5px, 2px) }}
+          #g::before {{ content: \"X\"; padding-left: 1em }}
         </style>{body}"
     );
     let fonts = FontCollectionBuilder::new()
@@ -100,4 +101,11 @@ fn an_inside_marker_keeps_the_first_line_from_a_block_before() {
     assert_eq!(before.1, 10.0, "{runs:?}");
     // Below the marker's 20px line.
     assert_eq!(before.2.1, 28.0, "{runs:?}");
+}
+
+#[test]
+fn em_edges_of_an_inline_before_follow_the_first_line_font() {
+    let runs = runs(r#"<p id="g"><span>B</span></p>"#);
+    assert_eq!(x_of(&runs, "X"), 20.0, "{runs:?}");
+    assert_eq!(x_of(&runs, "B"), 40.0, "{runs:?}");
 }
