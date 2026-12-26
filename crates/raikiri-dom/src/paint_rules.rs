@@ -15,7 +15,9 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 mod negative_levels;
-pub use crate::page_projection::paint_transform::transform_reference_insets;
+pub use crate::page_projection::paint_transform::{
+    layout_reference_insets, transform_reference_insets,
+};
 pub use negative_levels::NegativeLevels;
 
 /// The side of a collapsed-border table cell that paints one corner of its

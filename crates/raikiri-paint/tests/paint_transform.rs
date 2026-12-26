@@ -320,6 +320,44 @@ fn content_box_reference_resolves_translation_percentages() {
 }
 
 #[test]
+fn a_table_cell_content_box_reference_keeps_the_alignment_room() {
+    // The room that `vertical-align` leaves around a cell's content is part
+    // of the cell's content box: with no border or padding of its own, the
+    // cell's content box is its border box.
+    let painted_y = |transform_box: &str| {
+        let body = format!(
+            "<table style=\"border-spacing: 0\"><tr><td class=\"b\" style=\"height: 100px; \
+             padding: 0; vertical-align: middle; background: rgb(0, 0, 255); \
+             translate: 0 50%; transform-box: {transform_box}\">\
+             <div style=\"width: 30px; height: 20px\"></div></td></tr></table>"
+        );
+        assert!(assert_matches_paint(&body, "") > 0, "{body}");
+        let result = lay_out(&body, "");
+        let page = result.pages().next().expect("page");
+        let dom = page.dom();
+        let mut transforms = vec![PaintTransform::IDENTITY];
+        for event in page.paint_order() {
+            let transform = *transforms.last().unwrap();
+            match event {
+                PaintEvent::PushTransform(own) => transforms.push(transform * own),
+                PaintEvent::PopTransform => {
+                    transforms.pop();
+                }
+                PaintEvent::Box(fragment) if dom.attr(fragment.node(), "class") == Some("b") => {
+                    let rect = fragment.paint_rect();
+                    return transform.apply((rect.x, rect.y)).1;
+                }
+                _ => {}
+            }
+        }
+        panic!("{transform_box}: no box");
+    };
+    let content = painted_y("content-box");
+    let border = painted_y("border-box");
+    assert!((border - content).abs() < 1e-3, "{content} {border}");
+}
+
+#[test]
 fn transformed_pseudo_elements_match_paint() {
     for (body, css) in [
         (

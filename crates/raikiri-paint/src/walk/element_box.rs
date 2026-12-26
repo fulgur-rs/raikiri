@@ -1048,14 +1048,7 @@ fn separated_table_part(
 
 /// How far the reference box of `cv`'s transform lies inside the border box
 /// laid out as `layout` (see
-/// [`raikiri_dom::paint_rules::transform_reference_insets`]).
+/// [`raikiri_dom::paint_rules::layout_reference_insets`]).
 fn reference_insets(cv: &ComputedValues, layout: BoxLayout) -> raikiri_traits::PaintInsets {
-    let insets = |edges: raikiri_layout_geometry::Edges<f32>| {
-        raikiri_traits::PaintInsets::new(edges.top, edges.right, edges.bottom, edges.left)
-    };
-    raikiri_dom::paint_rules::transform_reference_insets(
-        cv,
-        insets(layout.border),
-        insets(layout.padding),
-    )
+    raikiri_dom::paint_rules::layout_reference_insets(cv, &layout)
 }

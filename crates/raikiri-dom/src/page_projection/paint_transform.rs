@@ -224,14 +224,30 @@ pub fn transform_reference_insets(
 }
 
 /// [`transform_reference_insets`] for a box laid out as `layout`.
-pub(crate) fn layout_reference_insets(
+///
+/// A table cell's laid-out padding also holds the room that
+/// `vertical-align` leaves above and below its content; that room belongs
+/// to the cell's content box, so only the cell's own padding is inset.
+pub fn layout_reference_insets(
     cv: &ComputedValues,
     layout: &raikiri_layout_geometry::BoxLayout,
 ) -> PaintInsets {
     let insets = |edges: raikiri_layout_geometry::Edges<f32>| {
         PaintInsets::new(edges.top, edges.right, edges.bottom, edges.left)
     };
-    transform_reference_insets(cv, insets(layout.border), insets(layout.padding))
+    let mut padding = layout.padding;
+    if cv.display == raikiri_style::DisplayValue::TableCell {
+        let own = |value: &raikiri_style::ComputedPadding, used: f32| {
+            value.resolve(layout.size.width).min(used)
+        };
+        padding = raikiri_layout_geometry::Edges {
+            top: own(&cv.padding.top, padding.top),
+            right: own(&cv.padding.right, padding.right),
+            bottom: own(&cv.padding.bottom, padding.bottom),
+            left: own(&cv.padding.left, padding.left),
+        };
+    }
+    transform_reference_insets(cv, insets(layout.border), insets(padding))
 }
 
 /// Whether `cv`'s transform maps its box to a degenerate shape, so that
