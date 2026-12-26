@@ -358,7 +358,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let transformable =
             node_id != root_id && raikiri_dom::is_transformable(document, node_id, cv);
         let (own_transform_x, own_transform_y) = if transformable {
-            transform_translation(cv, layout.size.width, layout.size.height)
+            // Percentages resolve against the reference box (CSS Transforms
+            // 1 §6).
+            let insets = reference_insets(cv, layout);
+            transform_translation(
+                cv,
+                (layout.size.width - insets.left - insets.right).max(0.0),
+                (layout.size.height - insets.top - insets.bottom).max(0.0),
+            )
         } else {
             (0.0, 0.0)
         };
@@ -538,7 +545,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         paint_x: f32,
         paint_y: f32,
     ) -> bool {
-        let matrix = element_transform(cv, paint_x, paint_y, layout.size.width, layout.size.height);
+        let matrix = element_transform(
+            cv,
+            paint_x,
+            paint_y,
+            layout.size.width,
+            layout.size.height,
+            reference_insets(cv, layout),
+        );
         // spec: https://www.w3.org/TR/css-transforms-1/#transform-function-lists
         // A singular matrix hides the element and its subtree.
         if matrix.determinant() == 0.0 || !matrix.as_coeffs().iter().all(|value| value.is_finite())
@@ -1030,4 +1044,18 @@ fn separated_table_part(
     });
     let values = table.map_or(cv, |id| &cascade.computed[id]);
     matches!(values.border_collapse, BorderCollapseValue::Separate)
+}
+
+/// How far the reference box of `cv`'s transform lies inside the border box
+/// laid out as `layout` (see
+/// [`raikiri_dom::paint_rules::transform_reference_insets`]).
+fn reference_insets(cv: &ComputedValues, layout: BoxLayout) -> raikiri_traits::PaintInsets {
+    let insets = |edges: raikiri_layout_geometry::Edges<f32>| {
+        raikiri_traits::PaintInsets::new(edges.top, edges.right, edges.bottom, edges.left)
+    };
+    raikiri_dom::paint_rules::transform_reference_insets(
+        cv,
+        insets(layout.border),
+        insets(layout.padding),
+    )
 }

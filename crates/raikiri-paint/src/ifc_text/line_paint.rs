@@ -401,6 +401,7 @@ impl<'a> LinePaint<'a, '_> {
                     y + outer.y,
                     outer.width,
                     outer.height,
+                    piece_reference_insets(turned, outer, piece.content_box),
                 );
                 piece_transform *= turn;
                 paint.turn(group, piece, turn);
@@ -571,6 +572,7 @@ impl<'a> LinePaint<'a, '_> {
                     position.y + position.shift_y + dy - line_shift + outer.y,
                     outer.width,
                     outer.height,
+                    piece_reference_insets(turned, outer, piece.content_box),
                 );
                 piece_transform *= turn;
                 paint.turn(group, piece, turn);
@@ -834,4 +836,19 @@ fn first_line_box(
         width: rect.width,
         height: rect.height,
     })
+}
+
+/// How far the reference box of `cv`'s transform lies inside a piece with
+/// border box `outer` and content box `content`, as
+/// [`raikiri_dom::paint_rules::transform_reference_insets`] gives it.
+fn piece_reference_insets(
+    cv: &raikiri_style::ComputedValues,
+    outer: raikiri_dom::BoxRect,
+    content: raikiri_dom::BoxRect,
+) -> raikiri_traits::PaintInsets {
+    raikiri_dom::paint_rules::transform_reference_insets(
+        cv,
+        outer.insets_to(content),
+        raikiri_traits::PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+    )
 }

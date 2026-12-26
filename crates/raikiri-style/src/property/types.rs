@@ -10075,6 +10075,48 @@ css_keywords!(Isolation {
     Isolate => "isolate",
 });
 
+/// Specified and computed value of `transform-box`.
+///
+/// CSS Transforms 1 §6 "The transform-box property"
+/// <https://www.w3.org/TR/css-transforms-1/#transform-box>. Grammar:
+/// `content-box | border-box | fill-box | stroke-box | view-box`.
+/// **Non-inherited**, initial `view-box`. It names the reference box that
+/// `transform-origin` and the percentages of `transform` and `translate`
+/// resolve against. An element with a CSS layout box uses its content box
+/// for `content-box` and `fill-box` and its border box for the other three
+/// (see [`Self::uses_content_box`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransformBox {
+    /// `content-box`: the content box.
+    ContentBox,
+    /// `border-box`: the border box.
+    BorderBox,
+    /// `fill-box`: the object bounding box.
+    FillBox,
+    /// `stroke-box`: the stroke bounding box.
+    StrokeBox,
+    /// `view-box`: the nearest SVG viewport — the initial value.
+    ViewBox,
+}
+
+css_keywords!(TransformBox {
+    ContentBox => "content-box",
+    BorderBox => "border-box",
+    FillBox => "fill-box",
+    StrokeBox => "stroke-box",
+    ViewBox => "view-box",
+});
+
+impl TransformBox {
+    /// Whether an element with a CSS layout box takes its content box as the
+    /// reference box: for `content-box`, and for `fill-box`, which stands for
+    /// it (CSS Transforms 1 §6). Every other value takes the border box.
+    pub const fn uses_content_box(self) -> bool {
+        matches!(self, TransformBox::ContentBox | TransformBox::FillBox)
+    }
+}
+
 /// Specified value of `box-decoration-break`.
 ///
 /// CSS Fragmentation 3 §5.4 "Fragmented Borders and Backgrounds: the
@@ -12334,6 +12376,9 @@ pub enum PropertyValue {
     /// for `translate`, except that a Z factor of 0 collapses the X and Y
     /// factors to 0 too, so the element still is not rendered.
     Scale(Option<TransformFunction>),
+    /// `transform-box` — **non-inherited**, initial:
+    /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
+    TransformBox(TransformBox),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -13372,6 +13417,9 @@ pub enum PropertyKey {
     Translate,
     Rotate,
     Scale,
+    // transform-box (CSS Transforms 1 §6, semantics on the matching
+    // PropertyValue variant); a disjoint one-to-one field.
+    TransformBox,
 }
 
 impl PropertyValue {
@@ -13696,6 +13744,7 @@ impl PropertyValue {
             PropertyValue::Translate(_) => PropertyKey::Translate,
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
+            PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -14912,6 +14961,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "translate" => PropertyKey::Translate,
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
+        "transform-box" => PropertyKey::TransformBox,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

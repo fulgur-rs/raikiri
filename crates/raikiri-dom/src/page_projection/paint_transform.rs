@@ -11,7 +11,7 @@ use crate::Document;
 use crate::image_geometry::position_offset;
 use raikiri_style::resolve::ComputedTransformFunction;
 use raikiri_style::{CascadeResult, ComputedValues};
-use raikiri_traits::PaintTransform;
+use raikiri_traits::{PaintInsets, PaintTransform};
 use std::collections::HashMap;
 
 /// Where the border box of an element with a transform that does more than
@@ -176,6 +176,64 @@ pub(crate) fn function_matrix(cv: &ComputedValues, width: f64, height: f64) -> A
     matrix
 }
 
+/// The reference box of `cv`'s transform, as `(x, y, width, height)`, for
+/// a box whose border box the painter puts at `x`, `y` with size `width` by
+/// `height` (CSS Transforms 1 §6). `insets` are the border box's border and
+/// padding widths, which [`transform_reference_insets`] gives only when
+/// `transform-box` names the content box.
+pub(crate) fn reference_box(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    insets: PaintInsets,
+) -> (f64, f64, f64, f64) {
+    let (top, right, bottom, left) = (
+        f64::from(insets.top),
+        f64::from(insets.right),
+        f64::from(insets.bottom),
+        f64::from(insets.left),
+    );
+    (
+        x + left,
+        y + top,
+        (width - left - right).max(0.0),
+        (height - top - bottom).max(0.0),
+    )
+}
+
+/// How far the reference box of `cv`'s transform lies inside a border box
+/// with the given `border` and `padding` widths (CSS Transforms 1 §6): their
+/// sum for `transform-box: content-box` and `fill-box`, which stands for the
+/// content box of a CSS box, and nothing for the values that name the border
+/// box.
+pub fn transform_reference_insets(
+    cv: &ComputedValues,
+    border: PaintInsets,
+    padding: PaintInsets,
+) -> PaintInsets {
+    if !cv.transform_box.uses_content_box() {
+        return PaintInsets::new(0.0, 0.0, 0.0, 0.0);
+    }
+    PaintInsets::new(
+        border.top + padding.top,
+        border.right + padding.right,
+        border.bottom + padding.bottom,
+        border.left + padding.left,
+    )
+}
+
+/// [`transform_reference_insets`] for a box laid out as `layout`.
+pub(crate) fn layout_reference_insets(
+    cv: &ComputedValues,
+    layout: &raikiri_layout_geometry::BoxLayout,
+) -> PaintInsets {
+    let insets = |edges: raikiri_layout_geometry::Edges<f32>| {
+        PaintInsets::new(edges.top, edges.right, edges.bottom, edges.left)
+    };
+    transform_reference_insets(cv, insets(layout.border), insets(layout.padding))
+}
+
 /// Whether `cv`'s transform maps its box to a degenerate shape, so that
 /// nothing of the element is painted (CSS Transforms 1 §5).
 pub(crate) fn is_singular(cv: &ComputedValues) -> bool {
@@ -185,18 +243,25 @@ pub(crate) fn is_singular(cv: &ComputedValues) -> bool {
 }
 
 /// The transform of a box painted at `rect`, which carries `cv`'s
-/// `transform`: the matrix turned about the box's transform origin, in the
-/// coordinates `rect` is in. Like [`element_transform`], it works on the box
+/// `transform`: the matrix turned about the transform origin of the box's
+/// reference box, in the coordinates `rect` is in. `edges` are the box's
+/// border and padding widths. Like [`element_transform`], it works on the box
 /// snapped to whole pixels, as the painter does.
 pub(crate) fn box_transform(
     cv: &ComputedValues,
     rect: raikiri_traits::PaintRect,
+    edges: PaintInsets,
 ) -> PaintTransform {
     // spec: https://www.w3.org/TR/css-transforms-1/#transform-rendering
     let paint_x = f64::from(rect.x).round();
     let paint_y = f64::from(rect.y).round();
-    let width = f64::from(rect.x + rect.width).round() - paint_x;
-    let height = f64::from(rect.y + rect.height).round() - paint_y;
+    let (paint_x, paint_y, width, height) = reference_box(
+        paint_x,
+        paint_y,
+        f64::from(rect.x + rect.width).round() - paint_x,
+        f64::from(rect.y + rect.height).round() - paint_y,
+        transform_reference_insets(cv, edges, PaintInsets::new(0.0, 0.0, 0.0, 0.0)),
+    );
     let origin = (
         paint_x + position_offset(cv.transform_origin.horizontal, width),
         paint_y + position_offset(cv.transform_origin.vertical, height),
@@ -255,8 +320,13 @@ pub(super) fn element_transform(
     let y = page.content_box.y + placed.y + ancestors.1 + offset.1 + dy;
     let paint_x = f64::from(x).round();
     let paint_y = f64::from(y).round();
-    let width = f64::from(x + size.width).round() - paint_x;
-    let height = f64::from(y + size.height).round() - paint_y;
+    let (paint_x, paint_y, width, height) = reference_box(
+        paint_x,
+        paint_y,
+        f64::from(x + size.width).round() - paint_x,
+        f64::from(y + size.height).round() - paint_y,
+        layout_reference_insets(cv, &node.layout),
+    );
     let origin = (
         paint_x + position_offset(cv.transform_origin.horizontal, width),
         paint_y + position_offset(cv.transform_origin.vertical, height),

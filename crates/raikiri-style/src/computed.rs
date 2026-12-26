@@ -33,10 +33,10 @@ use crate::property::{
     TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
     TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
     TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
-    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange,
-    WordBreak, WordSpaceTransform, WritingMode, ZIndexValue, empty_content_list,
-    empty_counter_entries, empty_counter_reset_entries, empty_filter_list, empty_quotes_entries,
-    empty_string_set_entries, initial_font_family,
+    TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
+    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
+    empty_quotes_entries, empty_string_set_entries, initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -2056,6 +2056,10 @@ pub struct ComputedValues {
     pub transform_origin: ComputedCssPosition,
     /// Absolute Z origin (unused by 2D rendering).
     pub transform_origin_z: ComputedLength,
+    /// `transform-box` (CSS Transforms 1 §6). **non-inherited**, initial
+    /// `view-box`. Names the reference box of `transform-origin` and of the
+    /// percentages in the transform.
+    pub transform_box: TransformBox,
     /// `filter`. **non-inherited**, initial: `none` (empty list,
     /// [`empty_filter_list`]) (CSS Filter Effects Level 1 §5 "The filter
     /// property" <https://www.w3.org/TR/filter-effects-1/#FilterProperty>,
@@ -2621,6 +2625,7 @@ impl ComputedValues {
                 vertical: ComputedCssPositionOffset::Start(ComputedLengthPercentage::Percent(50.0)),
             },
             transform_origin_z: ComputedLength(0.0),
+            transform_box: TransformBox::ViewBox,
             // CSS Filter Effects Level 1 §5: initial filter is `none`
             // (an empty list).
             filter: empty_filter_list(),

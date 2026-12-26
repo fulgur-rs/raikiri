@@ -5130,20 +5130,27 @@ fn translation_only(cv: &ComputedValues) -> bool {
 
 // spec: https://www.w3.org/TR/css-transforms-1/#transform-rendering
 // Commands already carry page coordinates. Conjugate the local matrix around
-// the border-box origin in that same coordinate space, then compose with the
-// ancestor context. This also keeps transforms out of layout geometry.
+// the reference box's origin in that same coordinate space, then compose with
+// the ancestor context. This also keeps transforms out of layout geometry.
+// `insets` move the reference box in from the border box (see
+// `raikiri_dom::paint_rules::transform_reference_insets`).
 pub(crate) fn element_transform(
     cv: &ComputedValues,
     x: f32,
     y: f32,
     width: f32,
     height: f32,
+    insets: PaintInsets,
 ) -> Affine {
     // Border backgrounds and borders use this same snapped paint box.
-    let paint_x = (x as f64).round();
-    let paint_y = (y as f64).round();
-    let paint_width = ((x + width) as f64).round() - paint_x;
-    let paint_height = ((y + height) as f64).round() - paint_y;
+    let border_x = (x as f64).round();
+    let border_y = (y as f64).round();
+    let paint_x = border_x + f64::from(insets.left);
+    let paint_y = border_y + f64::from(insets.top);
+    let paint_width =
+        (((x + width) as f64).round() - border_x - f64::from(insets.left + insets.right)).max(0.0);
+    let paint_height =
+        (((y + height) as f64).round() - border_y - f64::from(insets.top + insets.bottom)).max(0.0);
     let origin = (
         paint_x + position_offset(cv.transform_origin.horizontal, paint_width),
         paint_y + position_offset(cv.transform_origin.vertical, paint_height),

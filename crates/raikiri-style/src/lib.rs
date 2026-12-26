@@ -59,7 +59,7 @@ pub use property::{
     ListStylePosition, ListStyleType, ObjectFit, Outline, OutlineColor, OutlineStyle, PathShape,
     PolygonShape, PropertyKey, PropertyValue, ShapeRadius, Sides, TextDecorationSkipInk,
     TextDecorationSkipSpaces, TextOrientation, TextShadowColor, TextShadowItem, TextShadowLength,
-    TextSpacingTrim, TextUnderlineOffset, ViewportSize, ViewportUnit, VisualBox,
+    TextSpacingTrim, TextUnderlineOffset, TransformBox, ViewportSize, ViewportUnit, VisualBox,
     WordSpaceTransform, WordSpacingValue,
 };
 

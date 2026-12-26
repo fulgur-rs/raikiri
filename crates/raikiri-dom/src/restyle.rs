@@ -104,8 +104,10 @@ fn has_first_line_or_letter(cascade: &CascadeResult) -> bool {
 /// Whether `new` differs from `old` only in properties layout does not read,
 /// as [`Document::keep_layout_for_restyle`] lists them.
 fn paints_alike(old: &ComputedValues, new: &ComputedValues, has_multicol: bool) -> bool {
-    let transform_kept =
-        old.transform == new.transform && old.transform_origin == new.transform_origin;
+    // `transform-box` only matters to an element with a transform.
+    let transform_kept = old.transform == new.transform
+        && old.transform_origin == new.transform_origin
+        && (old.transform_box == new.transform_box || new.transform.is_empty());
     if !transform_kept && (has_multicol || old.transform.is_empty() || new.transform.is_empty()) {
         return false;
     }
@@ -115,6 +117,7 @@ fn paints_alike(old: &ComputedValues, new: &ComputedValues, has_multicol: bool) 
     let mut new = new.clone();
     new.transform = old.transform.clone();
     new.transform_origin = old.transform_origin;
+    new.transform_box = old.transform_box;
     // `transform` is the used list, which already folds these in.
     new.translate = old.translate;
     new.rotate = old.rotate;

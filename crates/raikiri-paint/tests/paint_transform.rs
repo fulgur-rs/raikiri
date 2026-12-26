@@ -224,12 +224,99 @@ fn transformed_boxes_match_paint() {
         "<div style=\"position: absolute; top: -100px; left: 20px; width: 60px; height: 50px; \
          transform: rotate(30deg)\"><div class=\"b\" style=\"position: absolute; top: 120px; \
          width: 20px; height: 20px\"></div></div>",
+        // `transform-box: content-box` and `fill-box` turn the box about its
+        // content box and resolve percentages against it.
+        "<div class=\"b\" style=\"height: 20px; padding: 3px 5px 7px 2px; border: solid rgb(0, 0, 255); \
+         border-width: 4px 1px 2px 6px; transform: rotate(30deg) translate(10%, 25%); \
+         transform-origin: 0 0; transform-box: content-box\"></div>",
+        "<div class=\"b\" style=\"width: 50px; height: 20px; padding: 6px; transform: rotate(-15deg); \
+         transform-box: fill-box\"></div>",
         // A table header turns about its own copy on each page.
         "<table><thead><tr><th class=\"b\" style=\"transform: rotate(10deg)\">head</th></tr></thead>\
          <tbody><tr><td style=\"height: 250px\">body</td></tr></tbody></table>",
     ] {
         assert!(assert_matches_paint(body, "") > 0, "{body}");
     }
+}
+
+#[test]
+fn content_box_reference_turns_about_the_content_box() {
+    // With `transform-origin: 0 0`, the reference box's top left corner stays
+    // where layout put it: the content box's for `content-box` and
+    // `fill-box`, the border box's for the other values.
+    for (transform_box, inset) in [
+        ("content-box", (8.0, 7.0)),
+        ("fill-box", (8.0, 7.0)),
+        ("border-box", (0.0, 0.0)),
+        ("stroke-box", (0.0, 0.0)),
+        ("view-box", (0.0, 0.0)),
+    ] {
+        let result = lay_out(
+            &format!(
+                "<div class=\"b\" style=\"width: 40px; height: 20px; padding: 4px 0 0 5px; \
+                 border: solid rgb(0, 0, 255); border-width: 3px 0 0 3px; \
+                 transform: rotate(90deg); transform-origin: 0 0; transform-box: {transform_box}\"></div>"
+            ),
+            "",
+        );
+        let page = result.pages().next().expect("page");
+        let dom = page.dom();
+        let mut transform = None;
+        let mut rect = None;
+        for event in page.paint_order() {
+            match event {
+                PaintEvent::PushTransform(own) => transform = Some(own),
+                PaintEvent::Box(fragment) if dom.attr(fragment.node(), "class") == Some("b") => {
+                    rect = Some(fragment.paint_rect());
+                }
+                _ => {}
+            }
+        }
+        let (transform, rect) = (transform.expect("transform"), rect.expect("box"));
+        let corner = (rect.x + inset.0, rect.y + inset.1);
+        let (x, y) = transform.apply(corner);
+        assert!(
+            (x - corner.0).abs() < 1e-3 && (y - corner.1).abs() < 1e-3,
+            "{transform_box}: {corner:?} moved to {:?}",
+            (x, y)
+        );
+    }
+}
+
+#[test]
+fn content_box_reference_resolves_translation_percentages() {
+    // A transform that only translates moves the box by percentages of the
+    // reference box: half of the 40px content box, or of the 52px border box.
+    let painted_x = |transform_box: &str| {
+        let body = format!(
+            "<div class=\"b\" style=\"width: 40px; height: 20px; padding: 0 5px 0 4px; \
+             border: solid rgb(0, 0, 255); border-width: 0 1px 0 2px; \
+             translate: 50%; transform-box: {transform_box}\"></div>"
+        );
+        assert!(assert_matches_paint(&body, "") > 0, "{body}");
+        let result = lay_out(&body, "");
+        let page = result.pages().next().expect("page");
+        let dom = page.dom();
+        let mut transforms = vec![PaintTransform::IDENTITY];
+        for event in page.paint_order() {
+            let transform = *transforms.last().unwrap();
+            match event {
+                PaintEvent::PushTransform(own) => transforms.push(transform * own),
+                PaintEvent::PopTransform => {
+                    transforms.pop();
+                }
+                PaintEvent::Box(fragment) if dom.attr(fragment.node(), "class") == Some("b") => {
+                    let rect = fragment.paint_rect();
+                    return transform.apply((rect.x, rect.y)).0;
+                }
+                _ => {}
+            }
+        }
+        panic!("{transform_box}: no box");
+    };
+    let content = painted_x("content-box");
+    let border = painted_x("border-box");
+    assert!((border - content - 6.0).abs() < 1e-3, "{content} {border}");
 }
 
 #[test]
@@ -245,6 +332,13 @@ fn transformed_pseudo_elements_match_paint() {
             "p::after { content: 'x'; display: inline-block; width: 20px; height: 15px; \
              position: relative; left: 3px; opacity: 0.5; background: rgb(255, 0, 0); \
              transform: scale(0.5, 1.5) skewX(10deg); transform-origin: 25% 0 }",
+        ),
+        // The pseudo-element's content box is its reference box.
+        (
+            "<p>text</p>",
+            "p::before { content: 'x'; display: inline-block; padding: 4px 2px 0 6px; \
+             background: rgb(255, 0, 0); transform: rotate(20deg); transform-origin: 0 0; \
+             transform-box: content-box }",
         ),
         // An image alone in `content` replaces an inline pseudo-element,
         // which makes it transformable.
@@ -274,6 +368,8 @@ fn transformed_bodies_match_paint() {
     for css in [
         "body { transform: rotate(3deg) }",
         "body { transform: translate(4px, 2px) scale(0.9) }",
+        "body { padding: 5px 3px; transform: rotate(4deg); transform-origin: 0 0; \
+         transform-box: content-box }",
     ] {
         assert!(
             assert_matches_paint("<div class=\"b\" style=\"height: 20px\"></div>", css) > 0,

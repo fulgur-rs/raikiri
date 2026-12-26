@@ -15,6 +15,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 mod negative_levels;
+pub use crate::page_projection::paint_transform::transform_reference_insets;
 pub use negative_levels::NegativeLevels;
 
 /// The side of a collapsed-border table cell that paints one corner of its
@@ -745,19 +746,20 @@ pub fn pseudo_establishes_fixed_containing_block(cascade: &CascadeResult, id: us
 }
 
 /// How the `::before` or `::after` with generated id `id` transforms its box
-/// at `rect`, as the painter turns its group: `None` when it has no
-/// transform of its own (see [`pseudo_transform`]), `Some(None)` when that
-/// transform is singular and the pseudo-element paints nothing (CSS
-/// Transforms 1 §5), else the transform about its own box, in the
-/// coordinates `rect` is in.
+/// at `rect`, whose border and padding widths are `edges`, as the painter
+/// turns its group: `None` when it has no transform of its own (see
+/// [`pseudo_transform`]), `Some(None)` when that transform is singular and
+/// the pseudo-element paints nothing (CSS Transforms 1 §5), else the
+/// transform about its own reference box, in the coordinates `rect` is in.
 pub fn pseudo_box_transform(
     cascade: &CascadeResult,
     id: usize,
     rect: PaintRect,
+    edges: PaintInsets,
 ) -> Option<Option<raikiri_traits::PaintTransform>> {
     use crate::page_projection::paint_transform::{box_transform, is_singular};
     let cv = pseudo_transform(cascade, id)?;
-    Some((!is_singular(cv)).then(|| box_transform(cv, rect)))
+    Some((!is_singular(cv)).then(|| box_transform(cv, rect, edges)))
 }
 
 /// Whether the pseudo-element with generated id `id` composites its boxes,

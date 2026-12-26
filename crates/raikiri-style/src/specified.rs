@@ -57,13 +57,14 @@ use crate::property::{
     TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
     TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
     TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
-    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformFunction, UnicodeBidi,
-    VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
-    WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list, empty_transform_list,
-    initial_font_family, initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
-    resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange,
+    WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue,
+    empty_box_shadow_list, empty_content_list, empty_counter_entries, empty_counter_reset_entries,
+    empty_filter_list, empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list,
+    empty_transform_list, initial_font_family, initial_grid_auto_track_list,
+    resolve_display_for_float, resolve_overflow, resolve_text_align_internal_center,
+    resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
     ComputedBoxShadowItem, ComputedCssPosition, ComputedLength, ComputedLengthPercentageOrAuto,
@@ -728,6 +729,8 @@ pub struct SpecifiedValues {
     pub transform_origin: CssPosition,
     /// Z origin; retained even though rendering currently supports only 2D.
     pub transform_origin_z: Length,
+    /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
+    pub transform_box: TransformBox,
     /// **Specified** `filter`; has the same list shape as `transform`, but embedded `Length`,
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
@@ -1245,6 +1248,7 @@ impl SpecifiedValues {
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
             },
             transform_origin_z: Length::Px(0.0),
+            transform_box: TransformBox::ViewBox,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
@@ -1641,6 +1645,7 @@ impl SpecifiedValues {
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
             },
             transform_origin_z: Length::Px(0.0),
+            transform_box: TransformBox::ViewBox,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
@@ -2640,6 +2645,7 @@ impl SpecifiedValues {
                 own_line_height,
                 ctx,
             ),
+            transform_box: self.transform_box,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
             // it like background_position using the same resolve_css_position function.
             object_position: resolve_css_position(

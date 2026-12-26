@@ -109,8 +109,14 @@ pub fn root_box(
             border_box,
             border: insets(layout.border),
             padding: insets(layout.padding),
-            transform: (!computed.transform.is_empty())
-                .then(|| root_transform(computed, border_box)),
+            transform: (!computed.transform.is_empty()).then(|| {
+                root_transform(
+                    computed,
+                    border_box,
+                    insets(layout.border),
+                    insets(layout.padding),
+                )
+            }),
         });
     }
 
@@ -202,7 +208,8 @@ pub fn root_box(
             PaintRect::new(x, area_y + margin_top, width, height)
         }
     };
-    let transform = (!computed.transform.is_empty()).then(|| root_transform(computed, border_box));
+    let transform = (!computed.transform.is_empty())
+        .then(|| root_transform(computed, border_box, border, padding));
     Some(RootBox {
         node: NodeId(root as u64),
         border_box,
@@ -362,16 +369,26 @@ fn clamp_auto_size(
 
 /// The root's transform about its `transform-origin`, in page coordinates.
 // spec: https://www.w3.org/TR/css-transforms-1/#transform-rendering
-fn root_transform(computed: &ComputedValues, border_box: PaintRect) -> PaintTransform {
-    let width = f64::from(border_box.width);
-    let height = f64::from(border_box.height);
-    let origin = (
-        f64::from(border_box.x)
-            + crate::image_geometry::position_offset(computed.transform_origin.horizontal, width),
-        f64::from(border_box.y)
-            + crate::image_geometry::position_offset(computed.transform_origin.vertical, height),
+fn root_transform(
+    computed: &ComputedValues,
+    border_box: PaintRect,
+    border: PaintInsets,
+    padding: PaintInsets,
+) -> PaintTransform {
+    use crate::page_projection::paint_transform::{
+        Affine, function_matrix, reference_box, transform_reference_insets,
+    };
+    let (x, y, width, height) = reference_box(
+        f64::from(border_box.x),
+        f64::from(border_box.y),
+        f64::from(border_box.width),
+        f64::from(border_box.height),
+        transform_reference_insets(computed, border, padding),
     );
-    use crate::page_projection::paint_transform::{Affine, function_matrix};
+    let origin = (
+        x + crate::image_geometry::position_offset(computed.transform_origin.horizontal, width),
+        y + crate::image_geometry::position_offset(computed.transform_origin.vertical, height),
+    );
     let matrix = Affine::translate(origin.0, origin.1)
         .then(function_matrix(computed, width, height))
         .then(Affine::translate(-origin.0, -origin.1));
