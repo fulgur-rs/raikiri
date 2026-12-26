@@ -2223,8 +2223,14 @@ fn narrowed_by_floats(
         open,
         width,
     );
-    space.inline_size < room.inline_size
+    // A space that differs from the room only by float rounding of the
+    // same width is not narrowed.
+    space.inline_size < room.inline_size - NARROWING_SLACK
 }
+
+/// The least amount, in CSS pixels, by which floats must narrow a line for
+/// [`narrowed_by_floats`] to count it.
+const NARROWING_SLACK: f32 = 0.001;
 
 /// The most lines the lines of a generated block are measured over: more than
 /// any paragraph has, so that only an engine that stops advancing reaches it.
