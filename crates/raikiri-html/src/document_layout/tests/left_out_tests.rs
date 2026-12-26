@@ -1303,6 +1303,10 @@ fn compact_schedule_measures_insets_and_retained_predecessors() {
             "{css}: {}",
             MEASURE_PASSES.get()
         );
+        assert_eq!(
+            layout.page(2).unwrap().document.ifc_last_build(),
+            Some(raikiri_dom::IfcBuildMode::Retained)
+        );
         same_pages(&html);
     }
 }
@@ -1368,4 +1372,27 @@ fn repeated_paragraphs_rewrap_in_alternating_windows() {
             .iter()
             .all(|copy| copy.document.is_continuation_window())
     );
+}
+
+#[test]
+fn compact_resume_skips_measurement_for_simple_inline_spans() {
+    use crate::render::continuation::MEASURE_PASSES;
+    let html =
+        compact_schedule_document("span{color:red}").replace("Item ", "Item <span>red</span> ");
+    MEASURE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert_eq!(MEASURE_PASSES.get(), 1);
+    for i in 0..24 {
+        let page = layout.page(i + 1).unwrap();
+        assert!(page.document.is_continuation_window());
+        let text: String = page.text_runs().iter().map(|run| run.text).collect();
+        assert_eq!(text, format!("Item red {i}"));
+        let width = if i % 2 == 0 { 150.0 } else { 200.0 };
+        assert_eq!(page.geometry().content_box.width, width);
+        assert!(
+            page.fragments()
+                .any(|f| f.rect().width == width && f.rect().height == 10.0)
+        );
+    }
 }

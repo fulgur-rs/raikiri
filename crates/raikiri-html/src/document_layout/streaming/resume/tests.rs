@@ -1316,3 +1316,79 @@ fn rendering_diagnostics_counts_fresh_layout_after_a_missed_resume() {
     assert!(result.is_some());
     assert_eq!(work.retries.resume_rejected, 1);
 }
+
+#[test]
+fn resume_inside_a_paragraph_uses_the_unshifted_line_top() {
+    use crate::render::continuation::MEASURE_PASSES;
+    let html = "<!doctype html><style>@page{size:200px 85px;margin:0}body,p{margin:0;font:12px/20px serif;word-spacing:210px}</style><body><main><p>one two</p><p>three four five six seven</p><p>eight</p></main>";
+    let (expected, _) = batch(html);
+    let (document, point) = resume_point_of(html, 1);
+    assert_eq!(point.first_page, 1);
+    assert!(matches!(
+        point.start.token,
+        raikiri_dom::PageStartToken::Line { .. }
+    ));
+    let line = point.line.expect("line in a source paragraph");
+    // The two lines before the break occupy 40px. The spare 5px at the
+    // bottom of the page must not contribute to the paragraph offset.
+    assert_eq!(line.top, 40.0);
+    for (top, width, measurements) in [
+        (line.top, line.page_width, 0),
+        (line.top, line.page_width - 1.0, 1),
+        (f32::NAN, line.page_width, 1),
+        (0.0, line.page_width, 1),
+        (5.0, line.page_width, 1),
+    ] {
+        let mut point = point.clone();
+        point.line = Some(crate::render::ResumeLine {
+            top,
+            page_width: width,
+            ..line
+        });
+        MEASURE_PASSES.set(0);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, LayoutConfig::default()).unwrap()
+        else {
+            panic!("expected a resumed layout");
+        };
+        assert_eq!(
+            MEASURE_PASSES.get(),
+            measurements,
+            "top {top}, width {width}"
+        );
+        assert_eq!(layout.page_count() as usize, expected.len());
+        for page in layout.pages().skip(1) {
+            assert!(same(&digest(&page), &expected[page.index() as usize]));
+        }
+    }
+}
+
+#[test]
+fn resume_after_a_preserved_newline_measures_the_forced_break() {
+    use crate::render::continuation::{MEASURE_PASSES, SCHEDULE_PASSES};
+    let html = "<!doctype html><style>@page{size:200px 85px;margin:0}body,p{margin:0;font:12px/20px serif;white-space:pre}</style><body><main><p>one\ntwo</p><p>three\nfour\nfive\nsix\nseven</p><p>eight</p></main>";
+    let (expected, _) = batch(html);
+    let (document, point) = resume_point_of(html, 1);
+    assert_eq!(point.line.unwrap().top, 40.0);
+    MEASURE_PASSES.set(0);
+    SCHEDULE_PASSES.set(0);
+    let Some(LayoutStatus::Completed(layout)) =
+        resumed_layout(&document, &point, LayoutConfig::default()).unwrap()
+    else {
+        panic!("expected a resumed layout");
+    };
+    assert_eq!(MEASURE_PASSES.get(), 1);
+    assert_eq!(SCHEDULE_PASSES.get(), 1);
+    assert_eq!(layout.page_count() as usize, expected.len());
+    // The forced break changes the paragraph's internal line numbering.
+    // Compare the text, source ranges and on-page coordinates of every run.
+    let runs = |page: &str| {
+        page.lines()
+            .filter(|line| line.starts_with("run "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for page in layout.pages().skip(1) {
+        assert_eq!(runs(&digest(&page)), runs(&expected[page.index() as usize]));
+    }
+}

@@ -145,14 +145,29 @@ fn beside(rect: super::records::PageFragmentRect, float: super::records::PageFra
 /// The first DOM text of paragraph line `line` of the inline formatting
 /// root `root`, as a text node and a byte offset in it.
 pub(crate) fn line_start(document: &Document, root: usize, line: usize) -> Option<(usize, u32)> {
+    line_source(document, root, line).map(|(start, _)| start)
+}
+
+// Capture the original line position before pagination moved it across a break.
+fn line_source(document: &Document, root: usize, line: usize) -> Option<((usize, u32), f32)> {
     let lines = document
         .ifc_layout_node(root)?
         .ifc
         .as_ref()?
         .lines
         .as_ref()?;
-    let (node, range) = lines.lines.get(line)?.owners().next()?;
-    Some((node.0 as usize, range.start))
+    let line = lines.lines.get(line)?;
+    let (node, range) = line.owners().next()?;
+    Some(((node.0 as usize, range.start), line.block_offset()))
+}
+
+/// A page start in page coordinates and, for text, in its original paragraph.
+#[doc(hidden)]
+pub struct PageTokenPosition {
+    /// Distance from the page's content origin after pagination.
+    pub page_offset: f32,
+    /// Paragraph root and distance from its content top before pagination.
+    pub paragraph: Option<(usize, f32)>,
 }
 
 impl Document {
@@ -485,6 +500,17 @@ impl Document {
     /// A `Line` token is found only when a paragraph line starts at exactly
     /// its text position, which [`Document::set_continuation_break`] ensures.
     pub fn page_token_offset(&self, page_index: u32, token: PageStartToken) -> Option<f32> {
+        self.page_token_position(page_index, token)
+            .map(|p| p.page_offset)
+    }
+
+    /// Resolve both offsets while matching the same source position.
+    #[doc(hidden)]
+    pub fn page_token_position(
+        &self,
+        page_index: u32,
+        token: PageStartToken,
+    ) -> Option<PageTokenPosition> {
         let page = self.page_projection.page(page_index)?;
         let node = token.node();
         page.items
@@ -493,7 +519,12 @@ impl Document {
                 item.node_id.0 as usize == node && !item.is_repeat && !item.is_table_header_repeat
             })
             .find_map(|item| match token {
-                PageStartToken::Node(_) => (item.fragment_index == 0).then_some(item.flow_box_y),
+                PageStartToken::Node(_) => {
+                    (item.fragment_index == 0).then_some(PageTokenPosition {
+                        page_offset: item.flow_box_y,
+                        paragraph: None,
+                    })
+                }
                 PageStartToken::Line { text, offset } => {
                     let range = item.line_range?;
                     let lines = self
@@ -506,10 +537,13 @@ impl Document {
                         .lines
                         .get(range.start as usize..range.end as usize)?
                         .iter()
-                        .find(|line| {
-                            line_start(self, lines.root, line.line) == Some((text, offset))
+                        .find_map(|line| {
+                            let (start, top) = line_source(self, lines.root, line.line)?;
+                            (start == (text, offset)).then_some(PageTokenPosition {
+                                page_offset: item.flow_box_y + (line.top - first.top),
+                                paragraph: Some((lines.root, top)),
+                            })
                         })
-                        .map(|line| item.flow_box_y + (line.top - first.top))
                 }
             })
     }
