@@ -767,6 +767,9 @@ struct CandidateFrame<'name> {
     /// The box before the node in the flow of its parent, which a break can
     /// fall after, when the node ends the blocks that `closing_edges` counts.
     previous_box: Option<usize>,
+    // Nearest block after a sibling has separated the parent's generated
+    // prefix from the remaining margins in this paragraph.
+    paragraph_previous: Option<usize>,
     /// Whether any in-flow content of the parent comes before the node, text
     /// included, which `previous_box` leaves out.
     box_before: bool,
@@ -876,6 +879,7 @@ impl CandidateFrame<'_> {
             min_height_edges: None,
             capped_edges_block: None,
             previous_box: None,
+            paragraph_previous: None,
             box_before: false,
             column_break_before: false,
             lone_in_edges: true,
@@ -934,6 +938,35 @@ pub(super) fn candidate_parent(document: &Document, child: usize) -> Option<usiz
     document
         .layout_ancestors(child)
         .find(|&parent| document.nodes[parent].display() != DisplayValue::Contents)
+}
+
+// Once an in-flow block ends below every piece of the parent's
+// generated prefix, that prefix cannot adjoin any later sibling's margin.
+// Use the same flow coordinates and tolerance as generated_content_end_above.
+fn clears_generated_prefix(
+    document: &Document,
+    cascade: &CascadeResult,
+    body: usize,
+    parent: usize,
+    block: usize,
+) -> bool {
+    if !super::renders_before_pseudo(cascade, parent) {
+        return true;
+    }
+    let flow_y = |id| {
+        super::current_abs_y(document, id)
+            - accumulated_relative_offset_y(document, cascade, body, id)
+    };
+    let bottom = flow_y(block) + document.nodes[block].layout.size.height;
+    !super::generated_box_lies(
+        document,
+        cascade,
+        &flow_y,
+        parent,
+        parent,
+        raikiri_style::PseudoElem::Before,
+        &|_, end| !bottom.is_finite() || end + 0.001 >= bottom,
+    )
 }
 
 /// Whether the page may break before the block `node_id` after what comes
@@ -1504,6 +1537,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                             candidate_parent(document, child_id) == Some(roots.contents_box);
                         child_frame.closing_edges = 0.0;
                         child_frame.previous_box = None;
+                        child_frame.paragraph_previous = None;
                         child_frame.column_break_before = false;
                         child_frame.tie = AvoidTie::None;
                         child_frame.run_unit = None;
@@ -2057,6 +2091,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 let generated_before = || {
                     *generated_before.get_or_init(|| {
                         (frame.previous_box.is_none()
+                            && frame.paragraph_previous.is_none()
                             && !direct_body_child
                             && !cascade.pseudo.is_empty())
                         .then(|| {
@@ -2079,7 +2114,10 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                 // (an anonymous block holds them): Chromium breaks between
                 // the last of them and the block.
                 let after_paragraph_content = frame.previous_box.is_none()
-                    && breaks_after_paragraph_content(document, cascade, node_id);
+                    && frame.paragraph_previous.map_or_else(
+                        || breaks_after_paragraph_content(document, cascade, node_id),
+                        |before| !boxes_are_tied(document, cascade, before, node_id),
+                    );
                 let breaks_before_box =
                     free_to_break_before || generated_before().is_some() || after_paragraph_content;
                 let column_break_before = (node.display() == DisplayValue::Contents
@@ -3118,7 +3156,48 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                     generated_row_candidates(document, node_id, raw_y, rows_in_flow)
                         .into_iter()
                         .peekable();
+                // Only source-order children of a mixed paragraph can use
+                // the preceding block in place of the two prefix walks.
+                let mut simple = flow_flags.is_empty()
+                    && child_order.len() > 1
+                    && node.is_ifc_root()
+                    && !contents
+                    && child_order == node.children;
+                let mut preceding = None;
                 for (index, child_id) in child_order.iter().copied().enumerate() {
+                    let paragraph_previous = preceding;
+                    if simple {
+                        use super::sibling_adjacency::{FlowBox, flow_box};
+                        let child = &document.nodes[child_id];
+                        match flow_box(document, cascade, child_id) {
+                            // Streaming hides committed siblings but keeps their
+                            // source positions. A hidden element can still have
+                            // pseudo styles in the cascade.
+                            FlowBox::Skip
+                                if child.kind() != NodeKind::Element
+                                    || (!super::renders_edge_pseudo(cascade, child_id, true)
+                                        && !super::renders_edge_pseudo(
+                                            cascade, child_id, false,
+                                        )) => {}
+                            FlowBox::Box
+                                if child.kind() == NodeKind::Element
+                                    && child.display() == DisplayValue::Block
+                                    && !child.has_before_or_after_content =>
+                            {
+                                if preceding.is_some()
+                                    || clears_generated_prefix(
+                                        document, cascade, body_id, node_id, child_id,
+                                    )
+                                {
+                                    preceding = Some(child_id);
+                                }
+                            }
+                            _ => {
+                                simple = false;
+                                preceding = None;
+                            }
+                        }
+                    }
                     while let Some(&(cell, _)) = generated_rows.peek()
                         && document.stacks_with_generated_rows(child_id)
                         && super::current_abs_y(document, cell)
@@ -3291,6 +3370,7 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                                 })
                                 .flatten(),
                             previous_box: child_previous_box,
+                            paragraph_previous,
                             box_before: child_box_before,
                             column_break_before: child_column_break,
                             lone_in_edges: (!child_box_before || child_tied_to_start)

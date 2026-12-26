@@ -22529,3 +22529,40 @@ fn prebreak_skips_sparse_paragraphs() {
             assert_eq!(HITS.with(|hits| hits.get()), 0);
         });
 }
+
+#[test]
+fn generated_prefix_walks_stay_bounded_for_plain_block_siblings() {
+    for (count, hidden) in [(99, 0), (199, 0), (199, 128)] {
+        let mut ids = Vec::new();
+        PRECEDING_WALKS.set(0);
+        let (doc, pages) = paged_body_with_ifc(|doc, body| {
+            let style = doc.append_element(Some(0), "style", None::<&str>);
+            doc.append_text(style, "main::before { content: 'X' }");
+            let root = doc.append_element(
+                Some(body),
+                "main",
+                Some("display:block;font:10px/10px Ahem"),
+            );
+            for _ in 0..hidden {
+                doc.append_element(Some(root), "p", Some("display:none"));
+            }
+            for _ in 0..count {
+                if hidden > 0 {
+                    doc.append_text(root, "\n  ");
+                }
+                let id = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+                doc.append_text(id, "X");
+                ids.push(id);
+            }
+        });
+        assert_eq!(pages, (count + 1) / 10);
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(page_flow_y(&doc, id), (i + 1) as f32 * 10.0);
+        }
+        assert!(
+            PRECEDING_WALKS.get() < 16,
+            "walks: {}",
+            PRECEDING_WALKS.get()
+        );
+    }
+}
