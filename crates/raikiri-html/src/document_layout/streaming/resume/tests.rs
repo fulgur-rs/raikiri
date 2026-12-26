@@ -1010,6 +1010,28 @@ fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
         ("", "<p>Hello</p>\n", false),
         ("body { padding-top: 4px }", "<p>Hello</p>", true),
         ("p { margin-top: 5% }", "<p>Hello</p>", true),
+        (
+            "span { color:red; letter-spacing:1px }",
+            "<p>Hello <span>one</span> and <span>two</span>.</p>",
+            false,
+        ),
+        (
+            "span::after { content:'!' }",
+            "<p>Hello <span>world</span></p>",
+            true,
+        ),
+        (
+            "span { display:inline-block }",
+            "<p>Hello <span>world</span></p>",
+            true,
+        ),
+        (
+            "span { position:relative }",
+            "<p>Hello <span>world</span></p>",
+            true,
+        ),
+        ("", "<p><span>Hello</span> world</p>", true),
+        ("", "<p>Hello <span><span>world</span></span></p>", true),
         ("", "<p>Hello <em>world</em></p>", true),
         ("", "<section><p>Hello</p></section>", true),
     ] {

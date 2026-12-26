@@ -1258,6 +1258,25 @@ impl<'a> Relayout<'a> {
             .all(|v| matches!(v, PageValue::Auto))
     }
 
+    fn is_text_or_span(&self, id: usize) -> bool {
+        use raikiri_style::property::{DisplayValue, PositionValue, WritingMode};
+
+        let dom = &self.document;
+        dom.get_node(id).is_some_and(|node| {
+            if node.text_content().is_some() {
+                return true;
+            }
+            let style = &self.cascade.computed[id];
+            node.tag_name() == Some("span")
+                && style.display == DisplayValue::Inline
+                && style.position == PositionValue::Static
+                && style.float == FloatValue::None
+                && style.writing_mode == WritingMode::HorizontalTb
+                && !self.cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
+                && matches!(node.children.as_slice(), [text] if dom.get_node(*text).is_some_and(|n| n.text_content().is_some()))
+        })
+    }
+
     // A first text block can start at a known top margin. Streaming
     // keeps earlier siblings hidden. Compact windows remove them and
     // may also restore a chain of ancestors. In either case the scheduled
@@ -1286,8 +1305,16 @@ impl<'a> Relayout<'a> {
         let dom = &self.document;
         let root = dom.document_element_index()?;
         let styles = &self.cascade.computed;
-        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
-            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
+        // Leading text establishes the first line. Later text and simple
+        // inline spans can change wrapping without introducing a block
+        // before it. Keep compact windows on the single-text path.
+        let (&first, rest) = dom.get_node(id)?.children.split_first()?;
+        if dom
+            .get_node(first)?
+            .text_content()
+            .is_none_or(|s| s.trim().is_empty())
+            || (!rest.is_empty()
+                && (compact || !rest.iter().all(|&child| self.is_text_or_span(child))))
         {
             return None;
         }
