@@ -136,6 +136,8 @@ pub use margin_boxes::{
 };
 pub use margin_boxes::{margin_box_content_image_urls, page_margin_box_content_image_urls};
 pub use node::{CanvasBitmap, CanvasBitmapError, ElementData, Node, NodeData, NodeFlags, TextData};
+// cov:ignore: this type re-export has no executable coverage mapping.
+pub use page_projection::continuation::PageTokenPosition;
 pub use page_projection::continuation::{CrossingBox, PageStart, PageStartToken};
 pub use page_projection::fragment::{Fragment, FragmentKind, OverflowClip, RepeatKind};
 pub use page_projection::generated_boxes::{GeneratedBox, LineBox};

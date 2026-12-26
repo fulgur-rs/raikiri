@@ -41,9 +41,9 @@ use raikiri_traits::NodeKind;
 
 use crate::HtmlDocument;
 use crate::document_layout::DocumentLayout;
-use crate::render::ResumePoint;
 use crate::render::left_out::may_leave_content_out;
 pub(super) use crate::render::left_out::{inside_subtrees, skipped_before};
+use crate::render::{ResumeLine, ResumePoint};
 
 /// How far, in px, the page start's own offset may lie from the offset a
 /// relayout gives it, and a page's width from the width it was laid out at.
@@ -102,7 +102,8 @@ pub(super) fn resume_point(
             .get(page)
             .map(|geometry| geometry.content_box.width)
     };
-    if (width(laid_out_at)? - width(page as usize)?).abs() > OFFSET_TOLERANCE {
+    let page_width = width(page as usize)?;
+    if (width(laid_out_at)? - page_width).abs() > OFFSET_TOLERANCE {
         return None;
     }
     // The first page of an extracted window retains its original block
@@ -114,8 +115,8 @@ pub(super) fn resume_point(
     };
     // A relayout begins its first page at the page start's offset, which
     // cannot reproduce a line straddling the page's top edge.
-    let offset = layout_document.page_token_offset(page, start.token)?;
-    if (offset - start.offset).abs() > OFFSET_TOLERANCE {
+    let position = layout_document.page_token_position(page, start.token)?;
+    if (position.page_offset - start.offset).abs() > OFFSET_TOLERANCE {
         return None;
     }
     let dom = &document.uncascaded.dom;
@@ -159,7 +160,17 @@ pub(super) fn resume_point(
     }
     let mut page_names = names.to_vec();
     page_names.push(slice.page_name.clone());
+    // A compact window can use different node IDs from the source document.
+    let line = position
+        .paragraph
+        .filter(|_| !window)
+        .map(|(root, top)| ResumeLine {
+            root,
+            top,
+            page_width,
+        });
     Some(ResumePoint {
+        line,
         first_page: page,
         start,
         page_names,

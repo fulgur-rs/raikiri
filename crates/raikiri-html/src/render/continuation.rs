@@ -287,20 +287,37 @@ pub(super) fn resume_at(
     cascade_for: &compact::WindowCascade<'_>,
 ) -> Result<Option<Vec<Continuation>>, LayoutError> {
     let page = resume.first_page as usize;
-    let Some(copy) = relayout_from(
-        inputs,
-        PageAxis::of(document, cascade),
-        slices,
-        geometries,
-        RelayoutStart {
-            page,
-            start: resume.start,
-            earlier: Some(&resume.earlier_fragments),
-            content_before: None,
-            left_out: &[],
-        },
-    )?
-    else {
+    let axis = PageAxis::of(document, cascade);
+    let prepare = || {
+        Relayout::new(
+            inputs,
+            axis,
+            slices,
+            geometries,
+            RelayoutStart {
+                page,
+                start: resume.start,
+                earlier: Some(&resume.earlier_fragments),
+                content_before: None,
+                left_out: &[],
+            },
+        )
+    };
+    let layout = prepare();
+    // Equal page widths do not guarantee identical line breaks. The scheduled
+    // pass verifies the token and its offset. On a miss, measure a fresh copy
+    // so the speculative pass cannot affect the retry.
+    let copy = if let Some(y) = resume.line.and_then(|line| layout.resume_line_y(line)) {
+        // A stale position can spill content onto an extra page before
+        // token validation. Only the measured layout can confirm that limit.
+        match layout.resume_at_token(y) {
+            Ok(None) | Err(LayoutError::PageLimitExceeded { .. }) => prepare().run()?,
+            result => result?,
+        }
+    } else {
+        layout.run()?
+    };
+    let Some(copy) = copy else {
         return Ok(None);
     };
     slices.truncate(page);
@@ -1189,7 +1206,9 @@ fn relayout_from<'a>(
 
 impl Relayout<'_> {
     fn run(mut self) -> Result<Option<RelaidOut>, LayoutError> {
-        if let Some(y) = self.plain_block_y() {
+        if let PageStartToken::Node(id) = self.resume.start.token
+            && let Some(y) = self.plain_block_y(id)
+        {
             return self.resume_at_token(y);
         }
         // The token was found on the earlier layout's page, and the copy lays out
@@ -1277,11 +1296,29 @@ impl<'a> Relayout<'a> {
         })
     }
 
+    fn resume_line_y(&self, line: super::ResumeLine) -> Option<f32> {
+        // A forced continuation break after a preserved newline can insert
+        // an extra line. Measure such paragraphs directly.
+        if self
+            .cascade
+            .computed
+            .get(line.root)?
+            .effective_white_space_collapse
+            != raikiri_style::property::WhiteSpaceCollapse::Collapse
+            || self.geometry.content_box.width != line.page_width
+            || !line.top.is_finite()
+            || line.top <= 0.0
+        {
+            return None;
+        }
+        Some(self.plain_block_y(line.root)? + line.top)
+    }
+
     // A first text block can start at a known top margin. Streaming
     // keeps earlier siblings hidden. Compact windows remove them and
     // may also restore a chain of ancestors. In either case the scheduled
     // layout still verifies the token and its offset.
-    fn plain_block_y(&self) -> Option<f32> {
+    fn plain_block_y(&self, id: usize) -> Option<f32> {
         use raikiri_style::property::{
             Contain, DisplayValue, OverflowValue, PositionValue, WhiteSpaceCollapse, WritingMode,
         };
@@ -1289,9 +1326,6 @@ impl<'a> Relayout<'a> {
             ComputedLengthPercentageOrAuto::Px, ComputedLengthPercentageOrCalc, ComputedPadding,
         };
 
-        let PageStartToken::Node(id) = self.resume.start.token else {
-            return None;
-        };
         let compact = self.document.is_continuation_window();
         if (!compact && self.inputs.skipped.is_empty())
             || self.resume.earlier.is_none()
@@ -1307,14 +1341,13 @@ impl<'a> Relayout<'a> {
         let styles = &self.cascade.computed;
         // Leading text establishes the first line. Later text and simple
         // inline spans can change wrapping without introducing a block
-        // before it. Keep compact windows on the single-text path.
+        // before it.
         let (&first, rest) = dom.get_node(id)?.children.split_first()?;
         if dom
             .get_node(first)?
             .text_content()
             .is_none_or(|s| s.trim().is_empty())
-            || (!rest.is_empty()
-                && (compact || !rest.iter().all(|&child| self.is_text_or_span(child))))
+            || !rest.iter().all(|&child| self.is_text_or_span(child))
         {
             return None;
         }
@@ -1423,7 +1456,7 @@ impl<'a> Relayout<'a> {
         // same cascade. Named pages require a temporary change in place,
         // which paragraph retention cannot detect.
         let page_values = if self.automatic_page_names() {
-            if !self.inputs.skipped.is_empty() {
+            if !self.inputs.skipped.is_empty() || self.document.is_continuation_window() {
                 self.document.set_ifc_retain_paragraphs(true);
             }
             None

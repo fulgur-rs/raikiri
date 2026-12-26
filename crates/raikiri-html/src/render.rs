@@ -874,6 +874,14 @@ pub(crate) struct PipelineInputs<'r, 'a> {
     pub(crate) shared_fetches: Option<&'r SharedFetches>,
 }
 
+/// An unpaginated line position from the previous streaming checkpoint.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResumeLine {
+    pub(crate) root: usize,
+    pub(crate) top: f32,
+    pub(crate) page_width: f32,
+}
+
 /// Where a layout begins when an earlier layout of the same document's
 /// start already produced the pages before it.
 ///
@@ -882,6 +890,8 @@ pub(crate) struct PipelineInputs<'r, 'a> {
 /// page context (name, side, geometry and margin boxes) but no content.
 #[derive(Clone, Debug)]
 pub(crate) struct ResumePoint {
+    /// Same-width candidate, verified against the next layout before use.
+    pub(crate) line: Option<ResumeLine>,
     /// Index of the first page laid out.
     pub(crate) first_page: u32,
     /// Where that page begins, from the earlier layout.
