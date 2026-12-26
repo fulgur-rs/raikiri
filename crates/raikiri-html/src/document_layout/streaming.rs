@@ -465,7 +465,7 @@ pub enum StreamStatus<T> {
 /// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
 /// usually resume after them, so the content of delivered pages takes no
 /// more layout time or layout memory; the parsed document itself is kept
-/// whole. Documents with running elements or `target-counter()`-style
+/// whole. Documents with `target-counter()`-style
 /// lookups, and pages that begin inside a table, flex, grid or multi-column
 /// container, are laid out from the start each time. Input must be UTF-8.
 /// [`StreamingLayout::new`] parses it as HTML and

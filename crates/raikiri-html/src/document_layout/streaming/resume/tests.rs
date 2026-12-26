@@ -708,7 +708,13 @@ impl PageSink for Events {
 
 #[test]
 fn events_of_elements_spanning_delivered_pages_arrive_once() {
-    let mut html = String::from("<!doctype html><body>");
+    for prefix in ["", "<header style='position:running(book)'>A</header>"] {
+        check_spanning_events(prefix);
+    }
+}
+
+fn check_spanning_events(prefix: &str) {
+    let mut html = format!("<!doctype html><body>{prefix}");
     for _ in 0..3 {
         html.push_str("<section style='bookmark-level: 1'>");
         html.push_str(&paragraphs(40, 50));
@@ -740,6 +746,7 @@ fn events_of_elements_spanning_delivered_pages_arrive_once() {
     distinct.dedup();
     assert_eq!(seen.len(), 3, "{seen:?}");
     assert_eq!(distinct.len(), 3, "{seen:?}");
+    assert_eq!(*seen, distinct);
     assert!(summary.unplaced_events.is_empty());
 }
 
@@ -1486,4 +1493,37 @@ fn alternating_windows_skip_resume_when_both_pages_start_mid_paragraph() {
     let (_, point) = resume_point_of(&html, 2);
     assert_eq!(point.first_page, 3);
     assert_streams_like_batch(&html);
+}
+
+#[test]
+fn running_assignments_resume_in_document_order_for_every_fetch_mode() {
+    let html = format!(
+        "<style>@page{{size:360px 240px;margin:30px;
+        @top-left{{content:element(book,first)}} @top-center{{content:element(book,start)}}
+        @top-right{{content:element(book,last)}} @bottom-left{{content:element(book,first-except)}}
+        @bottom-right{{content:element(late)}}}}
+        header{{position:running(book)}} aside{{position:running(late)}}
+        body,p{{margin:0;font:12px/20px serif}}</style>
+        <header>A</header>{}<header>B</header><header>C</header><aside>D</aside>{}",
+        paragraphs(30, 24),
+        paragraphs(30, 24)
+    );
+    assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn unmatched_running_history_declines_the_projection() {
+    let html = format!(
+        "<!doctype html><body><header style='position:running(book)'>A</header>{}",
+        paragraphs(40, 60)
+    );
+    let (_, point) = resume_point_of(&html, 1);
+    let resources = RenderResources::new();
+    let changed = html.replace("running(book)", "running(other)");
+    let document = crate::parse_html_with_resources(changed.as_bytes(), &resources).unwrap();
+    assert!(
+        resumed_layout(&document, &point, LayoutConfig::default())
+            .unwrap()
+            .is_none()
+    );
 }
