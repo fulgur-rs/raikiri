@@ -96,9 +96,15 @@ pub(crate) type PreparedContentImage = (f32, f32, usize, crate::PositionedConten
 
 pub(super) type TextGroups = Vec<(f32, usize, u32, IfcTextLines)>;
 
+pub(super) struct InlineBounds {
+    pub(super) rect: BoxRect,
+    pub(super) column: u32,
+    pub(super) lines_y: Option<(f32, f32)>,
+}
+
 #[derive(Default)]
 pub(super) struct ColumnProjection {
-    pub(super) bounds: HashMap<usize, Vec<(BoxRect, u32)>>,
+    pub(super) bounds: HashMap<usize, Vec<InlineBounds>>,
     pub(super) fragmented: HashSet<usize>,
     pub(super) owners: HashMap<usize, TextGroups>,
     pub(super) record_count: usize,
@@ -135,16 +141,22 @@ struct ParagraphProjectionBuilder {
     content_image_columns: HashMap<usize, Vec<PreparedContentImage>>,
 }
 
-fn add_bounds(data: &mut ColumnProjection, node: usize, rect: BoxRect, column: u32, split: bool) {
+fn add_bounds(data: &mut ColumnProjection, node: usize, piece: InlineBounds, split: bool) {
     data.record_count += 1;
     let pieces = data.bounds.entry(node).or_default();
     if !pieces.is_empty() {
         data.fragmented.insert(node);
     }
     if split || pieces.is_empty() {
-        pieces.push((rect, column));
+        pieces.push(piece);
     } else {
-        let bounds = &mut pieces[0].0;
+        let combined = &mut pieces[0];
+        combined.lines_y = combined
+            .lines_y
+            .zip(piece.lines_y)
+            .map(|((a, b), (c, d))| (a.min(c), b.max(d)));
+        let rect = piece.rect;
+        let bounds = &mut combined.rect;
         let x = bounds.x.min(rect.x);
         let y = bounds.y.min(rect.y);
         *bounds = BoxRect {
@@ -751,11 +763,22 @@ impl ParagraphProjectionBuilder {
                 y: piece.border_box.y + offset.1 - shift_y,
                 ..piece.border_box
             };
+            // A font box can extend beyond the lines that own it.
+            let lines_y = lines.positioned.and_then(|positioned| {
+                let top = offset.1 + line.block_offset() - fit_leading(piece.line);
+                let height = crate::layout::ifc::outside_marker::fit_height(line);
+                (positioned.writing_mode == shodo::geometry::WritingMode::HorizontalTb
+                    && height > 0.0)
+                    .then_some((top, top + height))
+            });
             add_bounds(
                 &mut self.combined,
                 piece.node,
-                rect,
-                column as u32,
+                InlineBounds {
+                    rect,
+                    column: column as u32,
+                    lines_y,
+                },
                 lines.multicol,
             );
             if lines.multicol {
@@ -767,8 +790,11 @@ impl ParagraphProjectionBuilder {
                 add_bounds(
                     self.columns.entry(column).or_default(),
                     piece.node,
-                    rect,
-                    column as u32,
+                    InlineBounds {
+                        rect,
+                        column: column as u32,
+                        lines_y: lines_y.map(|(top, bottom)| (top - origin, bottom - origin)),
+                    },
                     true,
                 );
             }

@@ -23,6 +23,8 @@ pub(super) struct PageFragmentSource {
     pub(super) width: f32,
     pub(super) height: f32,
     pub(super) content_insets: Option<PageFragmentInsets>,
+    /// Extent of the horizontal lines owning an inline element in flow space.
+    pub(super) inline_lines_y: Option<(f32, f32)>,
     pub(super) line_metrics: Option<Vec<(f32, f32)>>,
     /// The lines of `line_metrics` stack along x, from the block-start
     /// edge of their paragraph.
@@ -48,6 +50,7 @@ impl PageFragmentSource {
         Self {
             abs_x,
             abs_y,
+            inline_lines_y: self.inline_lines_y.filter(|_| matches!(axis, FlowAxis::Y)),
             // The painter moves boxes down the page, which is the flow only
             // when it runs along y.
             painted_shift: if matches!(axis, FlowAxis::Y) {
@@ -315,6 +318,15 @@ fn fragment_placements(
         let misses = |start: f32, height: f32| {
             start >= page_end - 0.001 || start + height <= page_start + 0.001
         };
+        // An inline box overhanging its lines does not start a fragment
+        // on the adjacent page. Keep the original box for clipping.
+        if shift == 0.0
+            && source
+                .inline_lines_y
+                .is_some_and(|(top, bottom)| misses(top, bottom - top))
+        {
+            continue;
+        }
         if source.fragment_clip.is_some_and(|clip| {
             clip.clip_y
                 && clip.rect.height > 0.0

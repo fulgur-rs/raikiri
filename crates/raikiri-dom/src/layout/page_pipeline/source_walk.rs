@@ -3,7 +3,7 @@
 //! pagination, the paragraphs and list markers that own text, and the clips of
 //! boxes placed more than once.
 
-use super::column_projection::{ColumnProjection, TextGroups};
+use super::column_projection::{ColumnProjection, InlineBounds, TextGroups};
 use super::{
     BoxRect, CascadeResult, DisplayValue, Document, IfcTextLines, LayoutError, NodeId, NodeKind,
     OverflowClipSource, PageFragmentInsets, PageFragmentSource, PaintInsets, PaintRect,
@@ -571,13 +571,17 @@ impl<'a> SourceWalk<'a> {
         } else if let Some((origin, pieces, column_override)) =
             self.paragraphs.pieces_of(self.document, placed.id, node)
         {
-            for (rect, column) in pieces {
-                self.sources.push(piece_source(
+            for piece in pieces {
+                let mut fragment = piece_source(
                     &source,
                     origin,
-                    rect,
-                    column_override.unwrap_or(*column),
-                ));
+                    &piece.rect,
+                    column_override.unwrap_or(piece.column),
+                );
+                fragment.inline_lines_y = piece
+                    .lines_y
+                    .map(|(top, bottom)| (origin.1 + top, origin.1 + bottom));
+                self.sources.push(fragment);
             }
         } else {
             self.sources.push(source);
@@ -612,6 +616,7 @@ impl<'a> SourceWalk<'a> {
                     layout.border.left + layout.padding.left,
                 )
             }),
+            inline_lines_y: None,
             line_metrics: (node.kind() == NodeKind::Text).then(Vec::new),
             lines_along_x: false,
             line_start_offset: 0,
@@ -708,7 +713,7 @@ pub(super) fn gives_source(node: &Node, area: PaintRect) -> bool {
 
 /// The origin of the content box of a paragraph, and the pieces of an inline
 /// element measured from it, each with the column it is in.
-type InlinePieces<'p> = ((f32, f32), &'p [(BoxRect, u32)], Option<u32>);
+type InlinePieces<'p> = ((f32, f32), &'p [InlineBounds], Option<u32>);
 
 /// The paragraphs of the inline engine the walk has entered: where each one
 /// sits, and the pieces and lines it gives to the boxes and text below it.
@@ -832,7 +837,7 @@ impl Paragraphs {
         node: &Node,
     ) -> Option<PaintRect> {
         let ((root_x, root_y), pieces, _) = self.pieces_of(document, node_id, node)?;
-        let (rect, _) = pieces.first()?;
+        let rect = &pieces.first()?.rect;
         Some(PaintRect::new(
             root_x + rect.x,
             root_y + rect.y,

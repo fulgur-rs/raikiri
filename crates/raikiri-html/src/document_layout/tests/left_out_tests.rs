@@ -1395,4 +1395,5 @@ fn compact_resume_skips_measurement_for_simple_inline_spans() {
                 .any(|f| f.rect().width == width && f.rect().height == 10.0)
         );
     }
+    same_pages(&html);
 }
