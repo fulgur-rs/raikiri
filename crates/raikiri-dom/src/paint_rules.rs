@@ -769,11 +769,12 @@ pub fn pseudo_forms_group(cascade: &CascadeResult, id: usize) -> bool {
     pseudo_opacity_layer(cascade, id).is_some() || pseudo_transform(cascade, id).is_some()
 }
 
-/// The group opacity one fragment of a `::first-letter` laid out in its
+/// The group opacity one fragment of a `::first-letter` laid out in a
 /// paragraph, by the generated id `id` of its box, paints its boxes and
-/// letters with. A fragment keeps the style it was given for the text it
-/// wraps, `retained`, and composites with that style's opacity; without
-/// one, it takes the pseudo-element's (see [`pseudo_opacity_layer`]).
+/// letters with: its element's paragraph, or that of the float of a floated
+/// letter. A fragment keeps the style it was given for the text it wraps,
+/// `retained`, and composites with that style's opacity; without one, it
+/// takes the pseudo-element's (see [`pseudo_opacity_layer`]).
 pub fn letter_opacity_layer(
     cascade: &CascadeResult,
     id: usize,
@@ -783,10 +784,9 @@ pub fn letter_opacity_layer(
         return pseudo_opacity_layer(cascade, id);
     };
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(cv.position, PositionValue::Static | PositionValue::Relative)
-        && matches!(cv.float, FloatValue::None))
-    .then(|| opacity_layer(retained))
-    .flatten()
+    matches!(cv.position, PositionValue::Static | PositionValue::Relative)
+        .then(|| opacity_layer(retained))
+        .flatten()
 }
 
 /// The group opacity the `::first-line` boxes around the first line of

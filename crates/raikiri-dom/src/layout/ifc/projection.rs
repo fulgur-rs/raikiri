@@ -68,6 +68,9 @@ pub(crate) struct Projected<P> {
     /// `::before` or `::after` boxes break its lines: see
     /// [`BlockIntrinsics`].
     pub(crate) block_intrinsics: Option<Box<BlockIntrinsics<P>>>,
+    /// The letter this paragraph took out of its lines for the float of
+    /// its floated `::first-letter`, which projects it in turn.
+    pub(crate) floated_letter: Option<super::first_letter::FloatedLetter>,
 }
 
 /// The paragraphs a paragraph with block-level `::before` and `::after`
@@ -1033,6 +1036,9 @@ enum Step {
     /// The `::after` of an element, after its content.
     After(usize),
     Before(usize),
+    /// The letter of a floated `::first-letter`, in the paragraph of its
+    /// float.
+    FirstLetter,
     Close,
 }
 
@@ -1095,6 +1101,7 @@ impl ProjectedBuilder {
             paragraph,
             meta: self.meta,
             block_intrinsics,
+            floated_letter: self.floated_letter,
         })
     }
 }
@@ -1267,6 +1274,7 @@ pub(crate) fn project_ifc_text_run_builder(
             first_line_styles: FirstLineStyles::none(),
         },
         block_intrinsics: None,
+        floated_letter: None,
     })
 }
 
@@ -1313,17 +1321,29 @@ pub(crate) fn project_ifc_builder_with(
     project_children_builder(doc, cascade, root, None, fonts, limits, counters)
 }
 
-/// Project an anonymous cell's source children using its owner's inherited text style.
+/// Project an anonymous cell's source children using its owner's inherited
+/// text style; `letter` is the letter that the float of a floated
+/// `::first-letter` lays out.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_anonymous_cell_builder(
     doc: &Document,
     cascade: &CascadeResult,
     owner: usize,
     children: &[crate::layout::table::anonymous::Content],
+    letter: Option<&super::first_letter::FloatedLetter>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, owner, Some(children), fonts, limits, counters)
+    project_children_builder(
+        doc,
+        cascade,
+        owner,
+        Some((children, letter)),
+        fonts,
+        limits,
+        counters,
+    )
 }
 
 /// Project `root`'s content (see [`project_children_builder_as`]); a
@@ -1335,7 +1355,7 @@ fn project_children_builder(
     doc: &Document,
     cascade: &CascadeResult,
     root: usize,
-    anonymous_children: Option<&[crate::layout::table::anonymous::Content]>,
+    anonymous: Option<AnonymousChildren<'_>>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
@@ -1345,7 +1365,7 @@ fn project_children_builder(
             doc,
             cascade,
             root,
-            anonymous_children,
+            anonymous,
             fonts,
             limits,
             counters,
@@ -1371,6 +1391,13 @@ fn project_children_builder(
     Ok(projected)
 }
 
+/// An anonymous cell's source children, with the letter its paragraph took
+/// out of its lines when the cell is the float of a floated `::first-letter`.
+type AnonymousChildren<'a> = (
+    &'a [crate::layout::table::anonymous::Content],
+    Option<&'a super::first_letter::FloatedLetter>,
+);
+
 /// Project `root`'s content. With `blocks_apart`, the content of its
 /// block-level `::before` and `::after` boxes is left out of the paragraph and
 /// kept in [`Projected::block_intrinsics`] with that paragraph.
@@ -1379,17 +1406,26 @@ fn project_children_builder_as(
     doc: &Document,
     cascade: &CascadeResult,
     root: usize,
-    anonymous_children: Option<&[crate::layout::table::anonymous::Content]>,
+    anonymous: Option<AnonymousChildren<'_>>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
+    let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
     let root_cv = cascade
         .computed
         .get(root)
         .ok_or(IfcError::InvalidNode(root))?;
+    // The float of a floated `::first-letter` holds the letter its
+    // paragraph took out of its lines, and it is the box of the
+    // `::first-letter`: its lines take the letter's style.
+    let floated_letter = anonymous.and_then(|(_, letter)| letter);
+    let root_cv = floated_letter
+        .as_ref()
+        .and_then(|letter| letter.styles.last())
+        .map_or(root_cv, |style| &style.computed);
     if !root_node.is_in_document()
         || root_node.kind() != NodeKind::Element
         || (anonymous_children.is_none() && !super::assign::can_be_ifc_root(doc, root))
@@ -1415,12 +1451,14 @@ fn project_children_builder_as(
     if anonymous_children.is_some() {
         first_letter.first_line = None;
     }
-    // The text of an atomic `inline-block` pseudo-element is no part of its
-    // element's first line, so the element's `::first-letter` takes none of
-    // it (CSS Pseudo-Elements 4 §2.3).
+    // The text of an atomic `inline-block` pseudo-element, or of a floated
+    // or positioned one, is no part of its element's first line, so the
+    // element's `::first-letter` takes none of it (CSS Pseudo-Elements 4
+    // §2.3).
     if let Some(&[content]) = anonymous_children
         && let Some(pseudo) = content.generated_pseudo(root)
-        && doc.generated_atomic(root, pseudo).is_some()
+        && (doc.generated_atomic(root, pseudo).is_some()
+            || doc.generated_float(root, pseudo).is_some())
     {
         first_letter.stop();
     }
@@ -1584,6 +1622,7 @@ fn project_children_builder_as(
                 crate::layout::table::anonymous::Content::Node(id) => Step::Enter(*id),
                 crate::layout::table::anonymous::Content::Before(id) => Step::Before(*id),
                 crate::layout::table::anonymous::Content::After(id) => Step::After(*id),
+                crate::layout::table::anonymous::Content::FirstLetter(_) => Step::FirstLetter,
             })
             .collect(),
         None => {
@@ -1646,6 +1685,19 @@ fn project_children_builder_as(
                     &mut generated_images,
                 )?;
                 take_generated_floats(&mut generated_images, &mut boxes);
+                continue;
+            }
+            Step::FirstLetter => {
+                // An element whose letter its paragraph did not take out of
+                // its lines leaves the float empty.
+                let Some(letter) = floated_letter else {
+                    continue;
+                };
+                first_letter.push_floated(&mut builder, doc, cascade, letter, fonts)?;
+                text_nowrap.insert(
+                    letter.node as u64,
+                    root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
+                );
                 continue;
             }
             Step::Enter(id) => id,
@@ -2027,6 +2079,13 @@ fn project_children_builder_as(
         .take()
         .map(|(_, contents)| contents)
         .unwrap_or_default();
+    let floated_letter = first_letter.floated.take();
+    if let Some(letter) = &floated_letter {
+        boxes.push(IfcBox {
+            node: letter.key,
+            kind: IfcBoxKind::Float,
+        });
+    }
     Ok((
         Projected {
             paragraph: builder,
@@ -2078,6 +2137,7 @@ fn project_children_builder_as(
                     }),
             },
             block_intrinsics: None,
+            floated_letter,
         },
         contents,
     ))

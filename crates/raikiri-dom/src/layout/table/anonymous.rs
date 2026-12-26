@@ -18,6 +18,9 @@ pub(crate) enum Content {
     Node(usize),
     Before(usize),
     After(usize),
+    /// The floated `::first-letter` of the element, laid out in a box of
+    /// its own (see [`first_letter_floats`]).
+    FirstLetter(usize),
 }
 
 impl Content {
@@ -32,7 +35,7 @@ impl Content {
 
     fn node(self) -> usize {
         match self {
-            Self::Node(id) | Self::Before(id) | Self::After(id) => id,
+            Self::Node(id) | Self::Before(id) | Self::After(id) | Self::FirstLetter(id) => id,
         }
     }
 }
@@ -100,6 +103,9 @@ pub(crate) struct TableObjects {
     /// The layout keys of the atomic inline boxes of the `::before` and
     /// `::after` of each element that has them (see [`generated_atomics`]).
     generated_atomics: HashMap<usize, [Option<usize>; 2]>,
+    /// The layout key of the float of the floated `::first-letter` of each
+    /// element that has one (see [`first_letter_floats`]).
+    first_letter_floats: HashMap<usize, usize>,
     /// The layout keys of the boxes of out-of-flow `::before` and `::after`
     /// boxes that were inline-level before they were blockified (see
     /// [`generated_items`]).
@@ -468,6 +474,78 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
     }
 }
 
+/// Give each block container whose `::first-letter` floats a layout-only
+/// box for that letter, laid out as a float of the paragraph that holds the
+/// letter (CSS Pseudo 4 §2.2.3: a floated `::first-letter` is a float that
+/// the rest of the first line and the lines after it flow around).
+///
+/// The box takes the letter's float placement, margins and border-box
+/// sizes, as the box of a floated `::before` does (see
+/// [`generated_items`]), and its paragraph holds the letter's text with the
+/// rest of its style (see `FirstLetter::push_floated` in the inline
+/// layout). A paragraph whose letter can not be taken out of its lines,
+/// such as one whose letter spans several texts of one element, leaves the
+/// box empty and out of every paragraph, and lays the letter out inline.
+fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    if !cascade.has_first_letter_styles() {
+        return;
+    }
+    let mut hidden = None;
+    for owner in 0..doc.nodes.len() {
+        let node = &doc.nodes[owner];
+        if !node.is_in_document()
+            || node.kind() != NodeKind::Element
+            || !matches!(
+                node.display(),
+                DisplayValue::Block
+                    | DisplayValue::FlowRoot
+                    | DisplayValue::ListItem
+                    | DisplayValue::InlineBlock
+                    | DisplayValue::TableCell
+                    | DisplayValue::TableCaption
+            )
+            || node.is_inline_svg_root()
+            || node.is_unrendered_html_element()
+            || crate::paint_rules::is_replaced_element(doc, owner)
+            || !cascade
+                .pseudo
+                .get(&(
+                    raikiri_style::StyleNodeId::new(owner as u64),
+                    PseudoElem::FirstLetter,
+                ))
+                .is_some_and(|cv| {
+                    matches!(
+                        cv.float,
+                        raikiri_style::property::FloatValue::Left
+                            | raikiri_style::property::FloatValue::Right
+                    )
+                })
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
+            || inside_columns(doc, cascade, owner)
+        {
+            continue;
+        }
+        let mut item = anonymous_prototype(doc, owner);
+        item.data = Node::new_element("div".into(), None).data;
+        item.set_display(DisplayValue::Block);
+        item.children = Vec::new();
+        let index = objects.cells.len();
+        let content = Content::FirstLetter(owner);
+        objects.cell_by_content.insert(content, index);
+        objects.cells.push(AnonymousCell {
+            owner,
+            content: vec![content],
+            item: Some(PseudoElem::FirstLetter),
+            details_content: false,
+        });
+        objects.cell_nodes.push(item);
+        objects
+            .first_letter_floats
+            .insert(owner, doc.nodes.anonymous_cell_key(index));
+    }
+}
+
 /// Whether a box of layout `display` may have floated `::before` and
 /// `::after` boxes: a block container, among its block-level children or in
 /// its paragraph, or an inline element, in the paragraph it sits in.
@@ -568,7 +646,7 @@ fn anonymous_cell(
         .collect();
     let visible_generated = content.iter().any(|entry| {
         let pseudo = match entry {
-            Content::Node(_) => return false,
+            Content::Node(_) | Content::FirstLetter(_) => return false,
             Content::Before(_) => PseudoElem::Before,
             Content::After(_) => PseudoElem::After,
         };
@@ -1087,6 +1165,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     }
     generated_items(doc, cascade, &mut objects);
     generated_atomics(doc, cascade, &mut objects);
+    first_letter_floats(doc, cascade, &mut objects);
     details_contents(doc, cascade, &mut objects);
     objects.tables = tables;
     doc.set_anonymous_cells(std::mem::take(&mut objects.cell_nodes));
@@ -1159,6 +1238,7 @@ impl Document {
                     Content::Node(id) => (id, None),
                     Content::Before(id) => (id, Some(PseudoElem::Before)),
                     Content::After(id) => (id, Some(PseudoElem::After)),
+                    Content::FirstLetter(id) => (id, Some(PseudoElem::FirstLetter)),
                 }),
         )
     }
@@ -1188,6 +1268,12 @@ impl Document {
             PseudoElem::After => after,
             _ => None,
         }
+    }
+
+    /// The layout key of the float of the floated `::first-letter` of
+    /// `owner`, if it has one (see [`first_letter_floats`]).
+    pub(crate) fn first_letter_float(&self, owner: usize) -> Option<usize> {
+        self.table_objects.first_letter_floats.get(&owner).copied()
     }
 
     /// The id of the `::before` or `::after` (see `generated_node_id`) whose
@@ -1301,7 +1387,8 @@ impl Document {
     }
 
     /// The floats of the floated `::before` and `::after` boxes of the
-    /// inline elements in the paragraph of `root`, with their layout keys.
+    /// inline elements in the paragraph of `root`, and that of a floated
+    /// `::first-letter` it holds, with their layout keys.
     /// Each box is positioned against the border box of the element whose
     /// paragraph `root` is: `root` itself, or the owner of an anonymous cell.
     #[doc(hidden)]
@@ -1314,8 +1401,10 @@ impl Document {
             .filter(|&key| {
                 self.generated_box_origin(key)
                     .is_some_and(|(owner, pseudo)| {
-                        self.nodes[owner].in_ifc_subtree()
-                            && self.generated_float(owner, pseudo) == Some(key)
+                        (self.nodes[owner].in_ifc_subtree()
+                            && self.generated_float(owner, pseudo) == Some(key))
+                            || (pseudo == PseudoElem::FirstLetter
+                                && self.first_letter_float(owner) == Some(key))
                     })
             })
             .map(|key| (key, &self.nodes[key]))

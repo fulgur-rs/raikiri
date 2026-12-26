@@ -2,6 +2,7 @@
 
 use super::boxes::IfcBoxKind;
 use super::error::IfcError;
+use super::first_letter::FloatedLetter;
 use super::projection::{
     GeneratedCounters, ProjectedBuilder, ProjectedIfc, box_kind, has_line_making_generated_text,
     project_anonymous_cell_builder, project_ifc_builder_with, project_ifc_text_run_builder,
@@ -20,7 +21,7 @@ use raikiri_style::{CascadeResult, ComputedColumnWidth, ListStyleType, PseudoEle
 use raikiri_traits::{LayoutError, NodeKind, QuirksMode};
 use rayon::prelude::*;
 use shodo::LayoutContext;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Whether `idx` generates a box of its own: any display other than `inline`,
 /// `contents` and `none`, an absolutely positioned or fixed inline element
@@ -449,19 +450,28 @@ pub(crate) fn assign_ifc_roots(
     let counters = GeneratedCounters::default();
     let built = collect_candidates(doc, cascade, &state, &counters).and_then(|mut candidates| {
         candidates.extend(collect_text_candidates(doc, cascade, &state)?);
+        // The float of a floated `::first-letter` lays out the letter that
+        // its paragraph, projected above, took out of its lines.
+        let letters: HashMap<usize, FloatedLetter> = candidates
+            .iter_mut()
+            .filter_map(|candidate| candidate.projected.floated_letter.take())
+            .map(|letter| (letter.key, letter))
+            .collect();
         for (index, cell) in doc.table_objects.cells.iter().enumerate() {
+            let key = doc.nodes.anonymous_cell_key(index);
             let projected = project_anonymous_cell_builder(
                 doc,
                 cascade,
                 cell.owner,
                 &cell.content,
+                letters.get(&key),
                 &state.fonts,
                 &state.limits,
                 &counters,
             )
             .map_err(|error| projection_error(cell.owner, error))?;
             candidates.push(Candidate {
-                idx: doc.nodes.anonymous_cell_key(index),
+                idx: key,
                 projected,
             });
         }
@@ -870,6 +880,7 @@ fn build_all(
                 paragraph: paragraph.clone(),
                 meta: projected.meta,
                 block_intrinsics: None,
+                floated_letter: None,
             });
         }
         projected.build(cx, fonts)
