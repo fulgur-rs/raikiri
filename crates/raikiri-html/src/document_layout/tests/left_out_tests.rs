@@ -1397,3 +1397,23 @@ fn compact_resume_skips_measurement_for_simple_inline_spans() {
     }
     same_pages(&html);
 }
+
+#[test]
+fn decorated_inline_overhang_stays_on_the_page_of_its_text() {
+    let html = compact_schedule_document("span{background:yellow;border:1px solid blue}")
+        .replace("Item ", "Item <span>red</span> ");
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    for index in 0..26 {
+        let page = layout.page(index).unwrap();
+        let mut spans = page
+            .fragments()
+            .filter(|f| page.dom().local_name(f.node()) == Some("span"));
+        if (1..=24).contains(&index) {
+            let span = spans.next().expect("the item has a decorated span");
+            assert_eq!(span.is_first_fragment(), Some(true));
+            assert_eq!(span.is_last_fragment(), Some(true));
+        }
+        assert!(spans.next().is_none(), "stray decoration on page {index}");
+    }
+}
