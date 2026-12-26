@@ -1204,6 +1204,24 @@ fn relayout_from<'a>(
     Relayout::new(inputs, axis, slices, geometries, resume).run()
 }
 
+pub(crate) fn is_text_or_span(dom: &Document, cascade: &CascadeResult, id: usize) -> bool {
+    use raikiri_style::property::{DisplayValue, PositionValue, WritingMode};
+
+    dom.get_node(id).is_some_and(|node| {
+        if node.text_content().is_some() {
+            return true;
+        }
+        let style = &cascade.computed[id];
+        node.tag_name() == Some("span")
+            && style.display == DisplayValue::Inline
+            && style.position == PositionValue::Static
+            && style.float == FloatValue::None
+            && style.writing_mode == WritingMode::HorizontalTb
+            && !cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
+            && matches!(node.children.as_slice(), [text] if dom.get_node(*text).is_some_and(|n| n.text_content().is_some()))
+    })
+}
+
 impl Relayout<'_> {
     fn run(mut self) -> Result<Option<RelaidOut>, LayoutError> {
         if let PageStartToken::Node(id) = self.resume.start.token
@@ -1277,25 +1295,6 @@ impl<'a> Relayout<'a> {
             .all(|v| matches!(v, PageValue::Auto))
     }
 
-    fn is_text_or_span(&self, id: usize) -> bool {
-        use raikiri_style::property::{DisplayValue, PositionValue, WritingMode};
-
-        let dom = &self.document;
-        dom.get_node(id).is_some_and(|node| {
-            if node.text_content().is_some() {
-                return true;
-            }
-            let style = &self.cascade.computed[id];
-            node.tag_name() == Some("span")
-                && style.display == DisplayValue::Inline
-                && style.position == PositionValue::Static
-                && style.float == FloatValue::None
-                && style.writing_mode == WritingMode::HorizontalTb
-                && !self.cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
-                && matches!(node.children.as_slice(), [text] if dom.get_node(*text).is_some_and(|n| n.text_content().is_some()))
-        })
-    }
-
     fn resume_line_y(&self, line: super::ResumeLine) -> Option<f32> {
         // A forced continuation break after a preserved newline can insert
         // an extra line. Measure such paragraphs directly.
@@ -1347,7 +1346,9 @@ impl<'a> Relayout<'a> {
             .get_node(first)?
             .text_content()
             .is_none_or(|s| s.trim().is_empty())
-            || !rest.iter().all(|&child| self.is_text_or_span(child))
+            || !rest
+                .iter()
+                .all(|&child| is_text_or_span(dom, &self.cascade, child))
         {
             return None;
         }

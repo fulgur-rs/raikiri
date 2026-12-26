@@ -10,6 +10,7 @@ fn cancellation_does_not_restart_the_full_layout() {
 #[test]
 fn lookahead_includes_the_rest_of_the_run_and_guards_its_head() {
     let groups = Groups {
+        simple_paragraphs: false,
         shell: [0, 1, 2],
         nodes: (3..11).collect(),
         units: [0, 1, 2, 3, 3, 3, 3, 7]

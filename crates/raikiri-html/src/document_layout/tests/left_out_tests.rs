@@ -1154,7 +1154,7 @@ fn compact_schedule_document(css: &str) -> String {
 }
 
 #[test]
-fn uniform_paragraphs_need_only_two_pages_and_a_guard() {
+fn uniform_paragraphs_need_only_one_page_and_two_more_blocks() {
     use crate::render::continuation::SCHEDULE_PASSES;
     let html = format!(
         "{ALTERNATING}<style>p{{margin:0;line-height:10px}}</style><body><main>{}</main>",
@@ -1167,7 +1167,7 @@ fn uniform_paragraphs_need_only_two_pages_and_a_guard() {
     for copy in &layout.out.continuations {
         assert!(copy.document.is_continuation_window());
         // Ten paragraphs per page, two nodes per paragraph, plus the shell and main.
-        assert!(copy.document.node_count() <= 4 + 2 * 21);
+        assert!(copy.document.node_count() <= 4 + 2 * 12);
         // Only this page's ten paragraphs still need their shaped lines.
         let retained = (0..copy.document.node_count())
             .filter_map(|id| copy.document.get_node(id)?.ifc_lines())
@@ -1416,4 +1416,27 @@ fn decorated_inline_overhang_stays_on_the_page_of_its_text() {
         }
         assert!(spans.next().is_none(), "stray decoration on page {index}");
     }
+}
+
+#[test]
+fn shorter_windows_keep_the_break_before_a_decorated_paragraph() {
+    let rows: String = (0..48)
+        .map(|i| {
+            let text = words([2, 3, 18, 1, 22, 5][i % 6]);
+            format!("<p>Item {i} <span>{text}</span></p>")
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;orphans:2;widows:2}}span{{color:red}}</style><main>{rows}</main>"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(layout.out.continuations.len() > 2);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|c| c.document.is_continuation_window())
+    );
 }
