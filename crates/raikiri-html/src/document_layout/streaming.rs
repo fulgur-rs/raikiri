@@ -68,25 +68,26 @@ const TABLE_WINDOW_ROWS: usize = 512;
 /// times the input.
 const CHECKPOINT_GROWTH_DIVISOR: u64 = 8;
 
-// Estimate how much more input fits the initial schedule after a fresh
-// resume. A longer interval saves whole-document cascades, but exceeding
-// the schedule can cost a second layout of the new pages.
+// Limit the work between deliveries without changing how pages are laid out.
+fn resume_page_budget(delivered: usize) -> usize {
+    delivered.saturating_add(delivered / 8).clamp(32, 512)
+}
+
 fn next_resume_interval(previous_bytes: u64, from: u32, bytes: u64, delivered: u32) -> usize {
     let pages = u64::from(delivered - from);
     let scaled = pages * CHECKPOINT_BYTES as u64;
     if pages < 8 || bytes > 2 * CHECKPOINT_BYTES as u64 || scaled < 8 * bytes {
         return 0;
     }
-    // Up to 24 pages fit even the shortest schedule. For denser input,
-    // keep the usual interval if pages per byte rose by more than 25%
-    // over the preceding input.
+    // For dense input keep the usual interval if pages per byte rose
+    // by more than 25% over the preceding input.
     if scaled > 12 * bytes
         && u128::from(pages) * u128::from(previous_bytes) * 4
             > u128::from(from) * u128::from(bytes) * 5
     {
         return 0;
     }
-    let window = crate::render::initial_resume_pages(delivered as usize) as u64;
+    let window = resume_page_budget(delivered as usize) as u64;
     // Leave room for a partial page and small changes in page density.
     ((window - window / 32) * bytes / pages) as usize
 }
@@ -457,8 +458,8 @@ pub enum StreamStatus<T> {
 /// at 1 KiB unless the prefix contains a potential table. This leaves the
 /// first regular checkpoint at 64 KiB.
 /// After a successful resume delivering at least 8 pages per 64 KiB, the next
-/// interval can grow to 128 KiB when the estimated pages fit the initial
-/// layout schedule. In long streams the interval is always at
+/// interval can grow to 128 KiB depending on recent page density.
+/// In long streams the interval is always at
 /// least an eighth of the input last cascaded, keeping total cascade work
 /// proportional to input size. Style sheets with selectors that depend on later
 /// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts

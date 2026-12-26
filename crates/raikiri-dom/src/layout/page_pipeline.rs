@@ -50,7 +50,7 @@ use crate::node::FormattingContext;
 use crate::page_projection::records::OverflowClipSource;
 use raikiri_layout_style::values::{BoxSizing, MaybeResolve, Position, ResolveOrZero};
 use raikiri_traits::{PaintInsets, PaintRect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ProjectedSlices = (
@@ -2002,6 +2002,7 @@ pub struct PageLayoutControl<'a> {
     abort_check: Option<&'a dyn Fn() -> bool>,
     truncate_at_page_limit: bool,
     page_limit_reached: Cell<bool>,
+    cumulative_tail: bool,
 }
 
 impl<'a> PageLayoutControl<'a> {
@@ -2012,6 +2013,7 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: false,
             page_limit_reached: Cell::new(false),
+            cumulative_tail: false,
         }
     }
 
@@ -2027,7 +2029,20 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: true,
             page_limit_reached: Cell::new(false),
+            cumulative_tail: false,
         }
+    }
+
+    /// Maximum additional boundaries cached for a continuation. Limit a
+    /// distant coordinate lookup to 64 KiB of extra origins per paginator.
+    pub const MAX_CUMULATIVE_STEPS: usize = 16_384;
+
+    /// Extend a nonempty page schedule by adding its final step on demand,
+    /// matching the rounding of an explicit schedule. Callers must confirm
+    /// longer tails than [`Self::MAX_CUMULATIVE_STEPS`] with explicit steps.
+    pub fn with_cumulative_tail(mut self) -> Self {
+        self.cumulative_tail = true;
+        self
     }
 
     /// Check for cancellation while collecting and producing page candidates.
@@ -2109,6 +2124,7 @@ struct PageOrigins {
     fixed_step: f32,
     scheduled_steps: Vec<f32>,
     scheduled_origins: Vec<f32>,
+    tail: Option<RefCell<Vec<f32>>>,
 }
 
 impl PageOrigins {
@@ -2135,6 +2151,7 @@ impl PageOrigins {
             fixed_step,
             scheduled_steps,
             scheduled_origins,
+            tail: None,
         }
     }
 
@@ -2155,7 +2172,21 @@ impl PageOrigins {
         }
         let scheduled_pages = self.scheduled_steps.len();
         let scheduled_end = self.scheduled_origins[scheduled_pages];
-        scheduled_end + (index - scheduled_pages) as f32 * self.fixed_step
+        let extra = index - scheduled_pages;
+        let Some(tail) = &self.tail else {
+            return scheduled_end + extra as f32 * self.fixed_step;
+        };
+        let mut tail = tail.borrow_mut();
+        let needed = extra.min(PageLayoutControl::MAX_CUMULATIVE_STEPS);
+        while tail.len() < needed {
+            let last = tail.last().copied().unwrap_or(scheduled_end);
+            tail.push(last + self.fixed_step);
+        }
+        if needed == extra {
+            return tail[needed - 1];
+        }
+        // Extrapolate from the last cached boundary to keep lookups monotone.
+        tail[needed - 1] + (extra - needed) as f32 * self.fixed_step
     }
 
     fn page_index_for_y(&self, y: f32) -> u32 {
@@ -2419,6 +2450,17 @@ impl PageOrigins {
     ) -> u32 {
         let mut low = 0_u64;
         let mut high = u64::from(u32::MAX) + 1;
+        if let Some(tail) = &self.tail {
+            // Bracket the result locally. Starting halfway through the u32
+            // range would fill the whole cache on a one-page correction.
+            let limit = high;
+            high = (self.scheduled_steps.len() + tail.borrow().len()) as u64;
+            high = high.clamp(1, limit);
+            while high < limit && !matches(self, (high - 1) as u32, value) {
+                low = high;
+                high = (2 * high).min(limit);
+            }
+        }
         while low < high {
             let middle = low + (high - low) / 2;
             if matches(self, middle as u32, value) {
@@ -6030,7 +6072,10 @@ fn paginate_flow(
     // page.  The default API supplies no schedule and therefore follows the
     // fixed first-page height used historically.
     let page_step = fixed_page_step;
-    let page_origins = PageOrigins::new(page_steps, fixed_page_step);
+    let mut page_origins = PageOrigins::new(page_steps, fixed_page_step);
+    if control.cumulative_tail && !page_steps.is_empty() {
+        page_origins.tail = Some(RefCell::default());
+    }
     let page_step_at = |page_index: u32| page_origins.step_at(page_index);
     let page_origin = |page_index: u32| page_origins.origin(page_index);
     let page_index_for_y = |y: f32| page_origins.page_index_for_y(y);
