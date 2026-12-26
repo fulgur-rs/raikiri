@@ -308,9 +308,11 @@ pub(super) fn resume_at(
     // pass verifies the token and its offset. On a miss, measure a fresh copy
     // so the speculative pass cannot affect the retry.
     let copy = if let Some(y) = resume.line.and_then(|line| layout.resume_line_y(line)) {
-        match layout.resume_at_token(y)? {
-            Some(copy) => Some(copy),
-            None => prepare().run()?,
+        // A stale position can spill content onto an extra page before
+        // token validation. Only the measured layout can confirm that limit.
+        match layout.resume_at_token(y) {
+            Ok(None) | Err(LayoutError::PageLimitExceeded { .. }) => prepare().run()?,
+            result => result?,
         }
     } else {
         layout.run()?

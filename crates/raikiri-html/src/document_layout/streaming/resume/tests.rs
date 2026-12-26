@@ -1392,3 +1392,56 @@ fn resume_after_a_preserved_newline_measures_the_forced_break() {
         assert_eq!(runs(&digest(&page)), runs(&expected[page.index() as usize]));
     }
 }
+
+#[test]
+fn speculative_page_limit_retries_with_the_measured_line() {
+    use crate::render::continuation::MEASURE_PASSES;
+    let limited = || {
+        LayoutConfig::builder()
+            .limits(
+                raikiri_traits::RenderLimits::builder()
+                    .max_document_pages(Some(2))
+                    .build(),
+            )
+            .build()
+    };
+    let html = "<!doctype html><style>@page{size:200px 85px;margin:0}body,p{margin:0;font:12px/20px serif;word-spacing:210px}</style><body><main><p>one two</p><p>three four five six seven</p><p>eight</p></main>";
+    let (document, mut point) = resume_point_of(html, 1);
+    assert_eq!(point.line.unwrap().top, 40.0);
+    for top in [5.0, 20.0] {
+        point.line.as_mut().unwrap().top = top;
+        MEASURE_PASSES.set(0);
+        let Some(LayoutStatus::Completed(layout)) =
+            resumed_layout(&document, &point, limited()).unwrap()
+        else {
+            panic!("expected a resumed layout")
+        };
+        assert_eq!(layout.page_count(), 2);
+        assert_eq!(MEASURE_PASSES.get(), 1);
+    }
+}
+
+#[test]
+fn preserved_inline_newline_can_fill_the_last_allowed_page() {
+    use crate::render::continuation::MEASURE_PASSES;
+    let html = "<!doctype html><style>@page{size:200px 85px;margin:0}body,p{margin:0;font:12px/20px serif}span{white-space:pre}</style><body><main><p>one</p><p>two</p><p>three<span>\nfour\nfive\nsix\nseven</span></p><p>eight</p></main>";
+    let (document, point) = resume_point_of(html, 1);
+    assert_eq!(point.line.unwrap().top, 40.0);
+    let config = LayoutConfig::builder()
+        .limits(
+            raikiri_traits::RenderLimits::builder()
+                .max_document_pages(Some(2))
+                .build(),
+        )
+        .build();
+    MEASURE_PASSES.set(0);
+    let Some(LayoutStatus::Completed(layout)) = resumed_layout(&document, &point, config).unwrap()
+    else {
+        panic!("expected a resumed layout")
+    };
+    assert_eq!(layout.page_count(), 2);
+    assert_eq!(MEASURE_PASSES.get(), 1);
+    let page = layout.page(1).unwrap();
+    let text: String = page.text_runs().iter().map(|run| run.text).collect();
+    assert_eq!(text, "fivesixseveneight");
+}
