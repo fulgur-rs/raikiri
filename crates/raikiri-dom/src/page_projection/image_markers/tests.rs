@@ -186,6 +186,36 @@ fn inside_images_keep_their_inline_placement() {
 }
 
 #[test]
+fn inside_image_paints_before_a_single_text_child() {
+    use crate::PaintEvent::{MarkerImage, Text, TextLine};
+
+    let (doc, cascade, owner) = fixture_with(0, 20, |doc, owner| {
+        let prefix = doc.nodes[owner].children[0];
+        doc.detach_from_parent(prefix);
+        doc.set_element_attribute(
+            owner,
+            "style",
+            "display:list-item;list-style:inside url(https://images.test/marker.png)",
+        )
+        .unwrap();
+    });
+    let runs = doc.page_text_runs(&cascade, 0);
+    for events in [
+        doc.page_paint_order(&cascade, 0, None),
+        doc.page_paint_order_for_text_runs(&cascade, 0, &runs),
+    ] {
+        let mut content = events
+            .iter()
+            .filter(|event| matches!(event, MarkerImage(_) | Text(_) | TextLine(_)));
+        assert!(
+            matches!(content.next(), Some(MarkerImage(id)) if *id == NodeId::new(owner as u64))
+        );
+        assert!(matches!(content.next(), Some(Text(_) | TextLine(_))));
+        assert!(content.next().is_none());
+    }
+}
+
+#[test]
 fn a_tall_image_enlarges_the_line_and_follows_it_to_the_next_page() {
     let (doc, _, owner) = fixture_with(85, 80, |_, _| {});
     let id = NodeId::new(owner as u64);

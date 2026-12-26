@@ -501,6 +501,32 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
     }
 
+    // A single text child has no inline groups, boxes or ordering decisions.
+    // An ancestor's first letter can also affect the paragraph, so keep the
+    // general walk for cascades with pseudo-elements.
+    fn plain_text_child(&self, root: usize) -> Option<usize> {
+        #[cfg(test)]
+        if self.items.full_paragraph_listing {
+            return None;
+        }
+        if !self.cascade.pseudo.is_empty() {
+            return None;
+        }
+        let node = self.document.get_node(root)?;
+        let [child] = node.children.as_slice() else {
+            return None;
+        };
+        let text = self.document.get_node(*child)?;
+        (node.kind() == NodeKind::Element
+            && node.display() == DisplayValue::Block
+            && node.is_ifc_root()
+            && node.ifc.as_ref()?.boxes.is_empty()
+            && text.kind() == NodeKind::Text
+            && text.is_in_document()
+            && !text.is_unrendered_html_element())
+        .then_some(*child)
+    }
+
     /// The inline content of paragraph root `node_id`.
     fn content(&mut self, node_id: usize) {
         let (document, cascade, lines) = (self.document, self.cascade, self.lines);
@@ -513,6 +539,16 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         } else {
             LinePart::All
         };
+        // List items with inside markers take the general path below.
+        if !first_line && let Some(child) = self.plain_text_child(node_id) {
+            if let Some(lines) = lines {
+                lines.push_paragraph_lines(&mut self.events, node_id, LinePart::All);
+            } else {
+                self.items
+                    .push_kind(&mut self.events, child, PageFragmentKind::Text);
+            }
+            return;
+        }
         let mut content = Vec::new();
         // The marker is inside the first line.
         if !first_line {
@@ -990,6 +1026,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         // backgrounds before its lines. With content positioned below them,
         // the paragraph's content lists them after that content.
         let blocks: Vec<usize> = if node.is_ifc_root()
+            && self.plain_text_child(node_id).is_none()
             && !document
                 .paragraph_structure(cascade, node_id)
                 .holds_negative

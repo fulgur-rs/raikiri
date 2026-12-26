@@ -26,3 +26,77 @@ fn a_missing_paragraph_has_no_slots_or_box_membership() {
             .is_empty()
     );
 }
+
+#[test]
+fn plain_text_paints_like_full_listing_without_caching_structure() {
+    use crate::layout::ifc::test_support::block_fixture_with_ahem;
+    use crate::page_projection::paint_order::{PaintEvent, TextLines};
+    let fixture =
+        block_fixture_with_ahem("width:30px;line-height:10px;opacity:.75", |doc, root| {
+            doc.append_text(root, "X X ".repeat(80));
+        });
+    let (mut doc, cascade, root) = (fixture.doc, fixture.cascade, fixture.root);
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = 100.0;
+    page.height = 100.0;
+    let slices = crate::layout_pages(&mut doc, &cascade, page).unwrap();
+    assert!(slices.len() > 1);
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    let cache = &doc.page_projection.paragraph_structure.0;
+    for slice in slices.iter().rev() {
+        let index = slice.page_index;
+        let runs = doc.page_text_runs(&cascade, index);
+        let mut lines = TextLines::default();
+        for run in &runs {
+            let ids = lines.paragraphs.entry(run.line.root).or_default();
+            if !ids.contains(&run.line) {
+                ids.push(run.line);
+            }
+        }
+        let empty = TextLines::default();
+        for supplied in [None, Some(&lines), Some(&empty)] {
+            cache.borrow_mut().1.clear();
+            let actual = doc.page_paint_order_impl(&cascade, index, supplied, true);
+            assert!(!cache.borrow().1.contains_key(&(root, false)));
+            let full = doc.page_paint_order_impl(&cascade, index, supplied, false);
+            assert!(cache.borrow().1.contains_key(&(root, false)));
+            assert_eq!(format!("{actual:?}"), format!("{full:?}"));
+            let has_text = actual
+                .iter()
+                .any(|event| matches!(event, PaintEvent::Text(_) | PaintEvent::TextLine(_)));
+            assert_eq!(
+                has_text,
+                supplied.is_none_or(|lines| !lines.paragraphs.is_empty())
+            );
+        }
+    }
+}
+
+#[test]
+fn generated_box_before_a_single_text_child_keeps_its_paint_order() {
+    use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
+    use crate::page_projection::paint_order::PaintEvent;
+    let fixture = sheet_fixture(
+        "div::before{content:'X';background:red}",
+        "width:100px",
+        |doc, root| {
+            doc.append_text(root, "X");
+        },
+    );
+    let (mut doc, cascade) = (fixture.doc, fixture.cascade);
+    doc.set_font_collection(ahem_fonts());
+    let page = crate::layout::test_support::page_box_800x600();
+    let slices = crate::layout_pages(&mut doc, &cascade, page).unwrap();
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    let runs = doc.page_text_runs(&cascade, 0);
+    let events = doc.page_paint_order_for_text_runs(&cascade, 0, &runs);
+    let generated = events
+        .iter()
+        .position(|event| matches!(event, PaintEvent::GeneratedBox(_)))
+        .unwrap();
+    let text = events
+        .iter()
+        .position(|event| matches!(event, PaintEvent::TextLine(_)))
+        .unwrap();
+    assert!(generated < text);
+}
