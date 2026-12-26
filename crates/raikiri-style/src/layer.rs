@@ -128,6 +128,12 @@ impl LayerTable {
         self.nodes.is_empty()
     }
 
+    pub(crate) fn media_conditions(&self) -> impl Iterator<Item = &MediaCondition> {
+        self.mentions
+            .iter()
+            .filter_map(|mention| mention.condition.as_ref())
+    }
+
     /// An anonymous block always creates a distinct segment. Named paths
     /// reopen existing layers within the same parent and cascade origin.
     pub(crate) fn declare(

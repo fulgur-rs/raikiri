@@ -31,7 +31,6 @@ use super::{
     AnchorIndex, DocumentLayout, LayoutOptions, LayoutStatus, Page, RunningElementLayout,
     layout_resumed,
 };
-use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
 use crate::open_elements::{HtmlDocumentParser, html_document_parser};
@@ -834,38 +833,15 @@ fn assemble_resolved(
     limits: &raikiri_traits::RenderLimits,
     rules: Option<&raikiri_style::RuleTree>,
 ) -> Result<HtmlDocument, RenderError> {
-    let mut document = assemble_with_rules(
+    assemble_with_rules(
         uncascaded,
         options,
         limits,
         resources.configured_fonts(),
         resources.configured_border_width_device_scale(),
-        rules,
-    )?;
-    if *media_context == raikiri_style::MediaContext::default() {
-        return Ok(document);
-    }
-    let owned;
-    let rule_tree = match rules {
-        Some(tree) => tree,
-        None => {
-            owned =
-                build_rule_tree_with_limits(&document.uncascaded, &[], &limits.rule_tree_limits())?;
-            &owned
-        }
-    };
-    let mut options = raikiri_style::CascadeOptions::default();
-    options.limits = limits.cascade_limits();
-    options.border_width_device_scale = resources.configured_border_width_device_scale();
-    document.cascade = raikiri_style::cascade_with_options(
-        &document.uncascaded.dom,
-        rule_tree,
         media_context,
-        &first_page_query(),
-        &options,
-    )?;
-
-    Ok(document)
+        rules,
+    )
 }
 
 impl Settings<'_, '_> {
@@ -928,7 +904,7 @@ impl Settings<'_, '_> {
         // either the result or the error reported by the layout pass.
         document.reuse_stream_cascade = self.consumer_properties.is_empty()
             && document.font_faces.is_empty()
-            && self.config.media_context == raikiri_style::MediaContext::default()
+            && self.config.media_context.media_type() == raikiri_style::MediaType::Print
             && self.config.limits.cascade_limits() == limits.cascade_limits()
             && self.config.limits.rule_tree_limits() == limits.rule_tree_limits()
             && document.cascade.viewport_independent();
