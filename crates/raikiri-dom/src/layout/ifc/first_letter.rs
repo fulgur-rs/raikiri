@@ -87,6 +87,45 @@ pub(crate) struct FloatedLetter {
     pub(crate) styles: Vec<LetterStyle>,
 }
 
+impl FloatedLetter {
+    /// Push the letter's text in the boxes of its `::first-letter` styles.
+    /// The float and the block box it holds take the edges of the floated
+    /// letter (see `push_floated_letter` in the projection), so its inline
+    /// box keeps none of its own.
+    pub(crate) fn push_into(
+        &self,
+        builder: &mut ParagraphBuilder,
+        doc: &Document,
+        cascade: &CascadeResult,
+        fonts: &FontCollection,
+    ) -> Result<(), IfcError> {
+        let last = self.styles.len().saturating_sub(1);
+        for (index, letter_style) in self.styles.iter().enumerate() {
+            let computed = &letter_style.computed;
+            let inline = styled(doc, cascade, computed, self.context_node, fonts)?;
+            let (mut edges, mut edge_percents) =
+                style::inline_edges(computed, self.context_node, fonts)?;
+            if index == last {
+                edges = Default::default();
+                edge_percents = Default::default();
+            }
+            builder.open_inline(NodeId(letter_style.box_id as u64), &inline, edges);
+            builder.set_inline_edge_percents(edge_percents);
+        }
+        builder.push_text(
+            TextSource::Dom {
+                node: NodeId(self.node as u64),
+                offset: self.offset,
+            },
+            &self.text,
+        );
+        for _ in &self.styles {
+            builder.close_inline();
+        }
+        builder.error().map(IfcError::Limit).map_or(Ok(()), Err)
+    }
+}
+
 impl FirstLetter {
     #[cfg(test)]
     pub(crate) fn new(
@@ -180,10 +219,7 @@ impl FirstLetter {
     }
 
     /// Push `letter`, taken out of the lines of its paragraph, into the
-    /// paragraph of its float: the letter's text in the boxes of its
-    /// `::first-letter` styles. The float itself holds the margins of the
-    /// floated letter (see `first_letter_floats` in the anonymous box
-    /// layout), so its box keeps none of its own.
+    /// paragraph of its float (see [`FloatedLetter::push_into`]).
     pub(crate) fn push_floated(
         &mut self,
         builder: &mut ParagraphBuilder,
@@ -193,31 +229,9 @@ impl FirstLetter {
         fonts: &FontCollection,
     ) -> Result<(), IfcError> {
         self.stop();
-        let last = letter.styles.len().saturating_sub(1);
-        for (index, letter_style) in letter.styles.iter().enumerate() {
-            let computed = &letter_style.computed;
-            let inline = styled(doc, cascade, computed, letter.context_node, fonts)?;
-            let (mut edges, mut edge_percents) =
-                style::inline_edges(computed, letter.context_node, fonts)?;
-            if index == last {
-                edges.margin = shodo::node::Sides::default();
-                edge_percents.margin = Default::default();
-            }
-            builder.open_inline(NodeId(letter_style.box_id as u64), &inline, edges);
-            builder.set_inline_edge_percents(edge_percents);
-        }
-        builder.push_text(
-            TextSource::Dom {
-                node: NodeId(letter.node as u64),
-                offset: letter.offset,
-            },
-            &letter.text,
-        );
-        for _ in &letter.styles {
-            builder.close_inline();
-        }
+        letter.push_into(builder, doc, cascade, fonts)?;
         self.styles.extend(letter.styles.iter().cloned());
-        builder.error().map(IfcError::Limit).map_or(Ok(()), Err)
+        Ok(())
     }
 
     pub(crate) fn stop(&mut self) {

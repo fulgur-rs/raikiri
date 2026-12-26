@@ -385,3 +385,44 @@ fn a_blockified_inline_element_floats_its_letter() {
         ),
     ]);
 }
+
+#[test]
+fn the_float_takes_the_padding_and_border_of_the_letter_on_both_axes() {
+    assert_rows(&[
+        // A percentage resolves against the width of the paragraph's
+        // containing block, not of the float.
+        (
+            "<style>#d::first-letter{float:left;font-size:20px;padding:0 10%}</style>\
+             <div id=d style='width:100px'>ab cd ef</div>",
+            &[("d", [0.0, 0.0, 100.0, 20.0])],
+            &[
+                ("a", [10.0, 11.0]),
+                ("b cd ", [40.0, 8.0]),
+                ("ef", [0.0, 18.0]),
+            ],
+        ),
+        (
+            "<style>#d::first-letter{float:left;font-size:20px;line-height:20px;padding:10px 0}</style>\
+             <div id=d style='width:100px'>ab cd ef</div><div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 100.0, 10.0]),
+                ("n", [0.0, 40.0, 800.0, 10.0]),
+            ],
+            &[("a", [0.0, 26.0]), ("b cd ef", [20.0, 8.0])],
+        ),
+        (
+            "<style>#d::first-letter{float:left;font-size:20px;line-height:20px;\
+             border:3px solid;padding:2px 5%}</style>\
+             <div id=d style='width:100px'>ab cd ef</div><div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 100.0, 20.0]),
+                ("n", [0.0, 30.0, 800.0, 10.0]),
+            ],
+            &[
+                ("a", [8.0, 21.0]),
+                ("b cd ", [36.0, 8.0]),
+                ("ef", [36.0, 18.0]),
+            ],
+        ),
+    ]);
+}

@@ -1391,6 +1391,64 @@ fn project_children_builder(
     Ok(projected)
 }
 
+/// Push the floated `letter` into the paragraph of its float as the block
+/// box of its `::first-letter`, which fills the float (see
+/// `first_letter_floats` in the anonymous box layout). The float takes the
+/// letter's margins, and the block its padding and border, which thus
+/// resolve against the float's containing block, the one of the letter's
+/// paragraph, and count on both axes (CSS Pseudo-Elements 4 §2.2.3).
+fn push_floated_letter(
+    builder: &mut ParagraphBuilder,
+    doc: &Document,
+    cascade: &CascadeResult,
+    letter: &super::first_letter::FloatedLetter,
+    fonts: &FontCollection,
+    first_letter: &mut FirstLetter,
+    images: &mut GeneratedImages,
+) -> Result<(), IfcError> {
+    let style = letter
+        .styles
+        .last()
+        .ok_or(IfcError::InvalidNode(letter.node))?;
+    let cv = &style.computed;
+    let start = style.box_id as u64;
+    let end =
+        super::generated_blocks::end_token_id(start).ok_or(IfcError::InvalidNode(letter.node))?;
+    let mut block = GeneratedBlock::new(
+        start,
+        end,
+        cv,
+        style::line_options(cv, letter.context_node, fonts)?,
+        false,
+    )
+    .into_item(
+        cv,
+        crate::layout::box_style_data::recipes::takes_percent_padding(cv, false),
+    )
+    .on_root_axes(images.writing_mode, images.rtl);
+    block.content_apart = true;
+    let inline = styled(doc, cascade, cv, letter.context_node, fonts)?;
+    builder.push_block_in_inline_with_strut(NodeId(start), &inline);
+    images.blocks.push(block);
+    // The float is as wide as the letter's block box: its content is
+    // measured apart, inside the block's edges.
+    if let Some((limits, contents)) = images.block_contents.as_mut() {
+        let paragraph_style = style::paragraph_style(cv, letter.context_node, inline)?;
+        let mut paragraph = ParagraphBuilder::new(&paragraph_style, limits);
+        letter.push_into(&mut paragraph, doc, cascade, fonts)?;
+        contents.push(BlockContent {
+            start,
+            paragraph,
+            has_images: false,
+        });
+        first_letter.stop();
+    } else {
+        first_letter.push_floated(builder, doc, cascade, letter, fonts)?;
+    }
+    builder.push_block_in_inline(NodeId(end));
+    builder.error().map(IfcError::Limit).map_or(Ok(()), Err)
+}
+
 /// An anonymous cell's source children, with the letter its paragraph took
 /// out of its lines when the cell is the float of a floated `::first-letter`.
 type AnonymousChildren<'a> = (
@@ -1693,7 +1751,16 @@ fn project_children_builder_as(
                 let Some(letter) = floated_letter else {
                     continue;
                 };
-                first_letter.push_floated(&mut builder, doc, cascade, letter, fonts)?;
+                let pushed = push_floated_letter(
+                    &mut builder,
+                    doc,
+                    cascade,
+                    letter,
+                    fonts,
+                    &mut first_letter,
+                    &mut generated_images,
+                );
+                pushed?;
                 text_nowrap.insert(
                     letter.node as u64,
                     root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
