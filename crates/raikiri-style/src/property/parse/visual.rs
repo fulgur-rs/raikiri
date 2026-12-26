@@ -1555,6 +1555,140 @@ pub(super) fn parse_transform(input: &mut Parser<'_, '_>) -> Option<Vec<Transfor
     (!functions.is_empty()).then_some(functions)
 }
 
+/// Parse `translate: none | <length-percentage> [<length-percentage> <length>?]?`
+/// (CSS Transforms Level 2 §5.1). A missing Y is `0`. A Z length is checked and
+/// then dropped (see [`PropertyValue::Translate`]).
+pub(super) fn parse_translate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_transform_length_percentage(input)?;
+    let Ok(y) = input.try_parse(|i| parse_transform_length_percentage(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Translate(
+            x,
+            LengthPercentageOrCalc::Length(Length::Px(0.0)),
+        )));
+    };
+    // The Z slot is a `<length>`, so a percentage there is left unconsumed and
+    // makes the declaration invalid.
+    let _z = input.try_parse(|i| parse_length_value(i, false).ok_or(()));
+    Some(Some(TransformFunction::Translate(x, y)))
+}
+
+/// Parse `rotate: none | <angle> | [x | y | z | <number>{3}] && <angle>`
+/// (CSS Transforms Level 2 §5.1). A rotation about the Z axis (`z`, or an
+/// axis vector `0 0 n`, where `n < 0` turns the other way) is a 2D
+/// [`TransformFunction::Rotate`]. Rendering is two-dimensional with no
+/// perspective, so a rotation about another axis is kept as the 2D part of
+/// its 3D matrix, which is how the flat element looks when the depth is
+/// flattened; a zero axis vector is the identity.
+pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let mut angle = None;
+    let mut axis: Option<[f32; 3]> = None;
+    for _ in 0..2 {
+        if axis.is_none()
+            && let Ok(a) = input.try_parse(parse_rotate_axis)
+        {
+            axis = Some(a);
+        } else if angle.is_none()
+            && let Ok(a) = input.try_parse(parse_rotate_angle)
+        {
+            angle = Some(a);
+        } else {
+            break;
+        }
+    }
+    let angle = angle?;
+    let [x, y, z] = axis.unwrap_or([0.0, 0.0, 1.0]);
+    if x == 0.0 && y == 0.0 {
+        // A zero vector has no direction: the rotation is the identity.
+        let turn = if z == 0.0 { 0.0 } else { angle.0 * z.signum() };
+        return Some(Some(TransformFunction::Rotate(Angle(turn))));
+    }
+    Some(Some(TransformFunction::Matrix(flattened_rotation(
+        [x, y, z],
+        angle,
+    ))))
+}
+
+/// The `<angle>` of `rotate`. Unlike the `rotate()` function, the property
+/// takes no unitless zero.
+fn parse_rotate_angle<'i>(input: &mut Parser<'i, '_>) -> Result<Angle, ParseError<'i, ()>> {
+    let start = input.state();
+    if matches!(input.next(), Ok(Token::Number { .. })) {
+        return Err(input.new_custom_error(()));
+    }
+    input.reset(&start);
+    parse_angle_reject_nan(input).ok_or_else(|| input.new_custom_error(()))
+}
+
+/// The X/Y part of the `rotate3d()` matrix (CSS Transforms Level 2 §13.1)
+/// for a non-zero axis, as `matrix()` coefficients with no translation.
+fn flattened_rotation(axis: [f32; 3], angle: Angle) -> [f32; 6] {
+    let [x, y, z] = axis.map(f64::from);
+    let length = (x * x + y * y + z * z).sqrt();
+    let (x, y, z) = (x / length, y / length, z / length);
+    let half = f64::from(angle.0).to_radians() / 2.0;
+    let sc = half.sin() * half.cos();
+    let sq = half.sin() * half.sin();
+    [
+        1.0 - 2.0 * (y * y + z * z) * sq,
+        2.0 * (x * y * sq + z * sc),
+        2.0 * (x * y * sq - z * sc),
+        1.0 - 2.0 * (x * x + z * z) * sq,
+        0.0,
+        0.0,
+    ]
+    .map(|v| v as f32)
+}
+
+fn parse_rotate_axis<'i>(input: &mut Parser<'i, '_>) -> Result<[f32; 3], ParseError<'i, ()>> {
+    if let Ok(ident) = input.try_parse(|i| i.expect_ident_cloned()) {
+        return match ident.as_ref().to_ascii_lowercase().as_str() {
+            "x" => Ok([1.0, 0.0, 0.0]),
+            "y" => Ok([0.0, 1.0, 0.0]),
+            "z" => Ok([0.0, 0.0, 1.0]),
+            _ => Err(input.new_custom_error(())),
+        };
+    }
+    let mut axis = [0.0; 3];
+    for slot in &mut axis {
+        *slot = parse_transform_number(input).ok_or_else(|| input.new_custom_error(()))?;
+    }
+    Ok(axis)
+}
+
+/// Parse `scale: none | [<number> | <percentage>]{1,3}` (CSS Transforms
+/// Level 2 §5.1). A missing Y copies X. A Z factor is checked and then
+/// dropped (see [`PropertyValue::Scale`]).
+pub(super) fn parse_scale(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_scale_factor(input)?;
+    let Ok(y) = input.try_parse(|i| parse_scale_factor(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Scale(x, x)));
+    };
+    // A Z factor of 0 still makes the matrix non-invertible, and an element
+    // with such a matrix is not rendered (CSS Transforms Level 1 §6); keep
+    // that by collapsing the 2D factors, which has the same effect here.
+    if input.try_parse(|i| parse_scale_factor(i).ok_or(())) == Ok(0.0) {
+        return Some(Some(TransformFunction::Scale(0.0, 0.0)));
+    }
+    Some(Some(TransformFunction::Scale(x, y)))
+}
+
+fn parse_scale_factor(input: &mut Parser<'_, '_>) -> Option<f32> {
+    let factor = match input.try_parse(|i| expect_percentage_stable(i)) {
+        Ok(fraction) => fraction,
+        Err(_) => expect_number_stable(input).ok()?,
+    };
+    (!factor.is_nan()).then_some(factor)
+}
+
 /// `<number-percentage>` for the 7 `filter` amount functions
 /// (`brightness()`/`contrast()`/`grayscale()`/`invert()`/`opacity()`/
 /// `saturate()`/`sepia()`, CSS Filter Effects Level 1 §6.1). Each states

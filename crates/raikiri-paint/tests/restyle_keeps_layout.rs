@@ -95,6 +95,30 @@ fn transform_and_opacity_changes_keep_the_layout() {
 }
 
 #[test]
+fn individual_transform_changes_keep_the_layout() {
+    let (mut document, before) = laid_out(PAGE);
+    let after = restyle(
+        &mut document,
+        &[(
+            "card",
+            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2",
+        )],
+    );
+    assert!(document.dom.keep_layout_for_restyle(&before, &after));
+    let kept = raster(&document, &after);
+    let (mut fresh, _) = laid_out(PAGE);
+    let fresh_after = restyle(
+        &mut fresh,
+        &[(
+            "card",
+            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2",
+        )],
+    );
+    raikiri_dom::layout_single_page(&mut fresh.dom, &fresh_after, page_box()).expect("layout");
+    assert!(kept == raster(&fresh, &fresh_after));
+}
+
+#[test]
 fn changes_layout_reads_need_a_new_layout() {
     for (id, style) in [
         // Geometry.

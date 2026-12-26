@@ -25,10 +25,10 @@ use crate::property::{
 use crate::resolve::{
     ComputedColumnWidth, lift_background_size, lift_border_spacing, lift_box_shadow,
     lift_contain_intrinsic_size, lift_css_position, lift_css_position_offset, lift_flex_basis,
-    lift_grid_auto_track_list, lift_grid_template_tracks, lift_length_percentage_or_normal,
-    lift_letter_spacing, lift_line_height, lift_tab_size, lift_text_decoration_inset,
-    lift_text_decoration_thickness, lift_text_indent, lift_text_underline_offset, lift_transform,
-    lift_word_spacing,
+    lift_grid_auto_track_list, lift_grid_template_tracks, lift_individual_transform,
+    lift_length_percentage_or_normal, lift_letter_spacing, lift_line_height, lift_tab_size,
+    lift_text_decoration_inset, lift_text_decoration_thickness, lift_text_indent,
+    lift_text_underline_offset, lift_transform, lift_word_spacing,
 };
 
 static INITIAL: LazyLock<ComputedValues> = LazyLock::new(ComputedValues::initial);
@@ -294,7 +294,10 @@ keyword_defaults! {
     StringSet, false => PropertyValue::StringSet(dup(&source.string_set));
     BoxShadow, false => PropertyValue::BoxShadow(lift_box_shadow(&source.box_shadow));
     ObjectPosition, false => PropertyValue::ObjectPosition(lift_css_position(source.object_position));
-    Transform, false => PropertyValue::Transform(lift_transform(&source.transform));
+    Transform, false => PropertyValue::Transform(lift_transform(source.own_transform()));
+    Translate, false => PropertyValue::Translate(lift_individual_transform(source.translate));
+    Rotate, false => PropertyValue::Rotate(lift_individual_transform(source.rotate));
+    Scale, false => PropertyValue::Scale(lift_individual_transform(source.scale));
     TransformOrigin, false => {
         PropertyValue::TransformOrigin(
             lift_css_position(source.transform_origin),

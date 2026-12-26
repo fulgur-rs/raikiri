@@ -4072,6 +4072,9 @@ pub(crate) fn resolve_against_inherited(
         // against the element's own font when its computed value is built,
         // not here (see the `TransformFunction` doc).
         | PropertyValue::Transform(_)
+        | PropertyValue::Translate(_)
+        | PropertyValue::Rotate(_)
+        | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::Filter(_)
         | PropertyValue::TableLayout(_)
@@ -4715,6 +4718,9 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::MaskImage(v) => target.mask_image = v,
         PropertyValue::ClipPath(v) => target.clip_path = v,
         PropertyValue::Transform(v) => target.transform = v,
+        PropertyValue::Translate(v) => target.translate = v,
+        PropertyValue::Rotate(v) => target.rotate = v,
+        PropertyValue::Scale(v) => target.scale = v,
         PropertyValue::TransformOrigin(position, z) => {
             target.transform_origin = position;
             target.transform_origin_z = z;

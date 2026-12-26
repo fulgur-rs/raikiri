@@ -4349,28 +4349,40 @@ pub(crate) fn lift_transform(
     Arc::new(
         computed
             .iter()
-            .map(|function| match *function {
-                ComputedTransformFunction::Matrix(m) => TransformFunction::Matrix(m),
-                ComputedTransformFunction::Translate(x, y) => TransformFunction::Translate(
-                    lift_length_percentage_or_calc(x),
-                    lift_length_percentage_or_calc(y),
-                ),
-                ComputedTransformFunction::TranslateX(x) => {
-                    TransformFunction::TranslateX(lift_length_percentage_or_calc(x))
-                }
-                ComputedTransformFunction::TranslateY(y) => {
-                    TransformFunction::TranslateY(lift_length_percentage_or_calc(y))
-                }
-                ComputedTransformFunction::Scale(x, y) => TransformFunction::Scale(x, y),
-                ComputedTransformFunction::ScaleX(x) => TransformFunction::ScaleX(x),
-                ComputedTransformFunction::ScaleY(y) => TransformFunction::ScaleY(y),
-                ComputedTransformFunction::Rotate(a) => TransformFunction::Rotate(a),
-                ComputedTransformFunction::Skew(x, y) => TransformFunction::Skew(x, y),
-                ComputedTransformFunction::SkewX(x) => TransformFunction::SkewX(x),
-                ComputedTransformFunction::SkewY(y) => TransformFunction::SkewY(y),
-            })
+            .copied()
+            .map(lift_transform_function)
             .collect(),
     )
+}
+
+/// Lift a computed `translate`, `rotate` or `scale` back to its specified form.
+pub(crate) fn lift_individual_transform(
+    computed: Option<ComputedTransformFunction>,
+) -> Option<TransformFunction> {
+    computed.map(lift_transform_function)
+}
+
+fn lift_transform_function(function: ComputedTransformFunction) -> TransformFunction {
+    match function {
+        ComputedTransformFunction::Matrix(m) => TransformFunction::Matrix(m),
+        ComputedTransformFunction::Translate(x, y) => TransformFunction::Translate(
+            lift_length_percentage_or_calc(x),
+            lift_length_percentage_or_calc(y),
+        ),
+        ComputedTransformFunction::TranslateX(x) => {
+            TransformFunction::TranslateX(lift_length_percentage_or_calc(x))
+        }
+        ComputedTransformFunction::TranslateY(y) => {
+            TransformFunction::TranslateY(lift_length_percentage_or_calc(y))
+        }
+        ComputedTransformFunction::Scale(x, y) => TransformFunction::Scale(x, y),
+        ComputedTransformFunction::ScaleX(x) => TransformFunction::ScaleX(x),
+        ComputedTransformFunction::ScaleY(y) => TransformFunction::ScaleY(y),
+        ComputedTransformFunction::Rotate(a) => TransformFunction::Rotate(a),
+        ComputedTransformFunction::Skew(x, y) => TransformFunction::Skew(x, y),
+        ComputedTransformFunction::SkewX(x) => TransformFunction::SkewX(x),
+        ComputedTransformFunction::SkewY(y) => TransformFunction::SkewY(y),
+    }
 }
 
 /// Lift a computed `flex-basis` back to its specified form, keeping each

@@ -12317,6 +12317,23 @@ pub enum PropertyValue {
     /// convention as `Transform` ([`empty_filter_list`]). Appended as a new
     /// 1:1 disjoint field under the placement rule in [`PropertyKey`].
     Filter(Arc<Vec<FilterFunction>>),
+    /// `translate` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Translate`]. A Z length parses but is dropped:
+    /// rendering is two-dimensional and has no perspective for it to show.
+    Translate(Option<TransformFunction>),
+    /// `rotate` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Rotate`] for a rotation about the Z axis, or a
+    /// [`TransformFunction::Matrix`] holding the flattened 2D part of a
+    /// rotation about another axis.
+    Rotate(Option<TransformFunction>),
+    /// `scale` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Scale`]. A Z factor parses but is dropped, as
+    /// for `translate`, except that a Z factor of 0 collapses the X and Y
+    /// factors to 0 too, so the element still is not rendered.
+    Scale(Option<TransformFunction>),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -13350,6 +13367,11 @@ pub enum PropertyKey {
     BackgroundBlendMode,
     // Append new independent longhands to preserve the existing key slots.
     ImageRendering,
+    // CSS Transforms 2 individual transform properties (semantics on the
+    // matching PropertyValue variants); disjoint one-to-one fields.
+    Translate,
+    Rotate,
+    Scale,
 }
 
 impl PropertyValue {
@@ -13671,6 +13693,9 @@ impl PropertyValue {
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
+            PropertyValue::Translate(_) => PropertyKey::Translate,
+            PropertyValue::Rotate(_) => PropertyKey::Rotate,
+            PropertyValue::Scale(_) => PropertyKey::Scale,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -14884,6 +14909,9 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,
+        "translate" => PropertyKey::Translate,
+        "rotate" => PropertyKey::Rotate,
+        "scale" => PropertyKey::Scale,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

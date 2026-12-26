@@ -1197,5 +1197,8 @@ pub(super) fn absolutize_in_page_context(
                 ))
             }
         }
+        // Only `translate` carries lengths; `rotate` and `scale` pass through.
+        PropertyValue::Translate(f) => PropertyValue::Translate(f.map(|f| basis.transform_function(f))),
+        v @ (PropertyValue::Rotate(_) | PropertyValue::Scale(_)) => v,
     }
 }

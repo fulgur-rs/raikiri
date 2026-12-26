@@ -719,6 +719,11 @@ pub struct SpecifiedValues {
     /// [`crate::property::TransformFunction`]). `none` is represented by an empty list
     /// ([`empty_transform_list`]).
     pub transform: Arc<Vec<TransformFunction>>,
+    /// **Specified** `translate`, `rotate` and `scale` (CSS Transforms Level 2 §5.1), each
+    /// `None` for `none`. Phase 3 absolutizes the `translate` lengths as for `transform`.
+    pub translate: Option<TransformFunction>,
+    pub rotate: Option<TransformFunction>,
+    pub scale: Option<TransformFunction>,
     /// Border-box origin, non-inherited, initial `50% 50%` (CSS Transforms 1 §5).
     pub transform_origin: CssPosition,
     /// Z origin; retained even though rendering currently supports only 2D.
@@ -1231,6 +1236,10 @@ impl SpecifiedValues {
             clip_path: ClipPath::None,
             // CSS Transforms Level 1 §4: transform is initially `none` (an empty list).
             transform: empty_transform_list(),
+            // CSS Transforms Level 2 §5.1: translate, rotate and scale are initially `none`.
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: CssPosition {
                 horizontal: CssPositionOffset::Start(Length::Percent(50.0)),
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
@@ -1623,6 +1632,10 @@ impl SpecifiedValues {
             clip_path: ClipPath::None,
             // non-inherited (CSS Transforms Level 1 §4 "Inherited: no").
             transform: empty_transform_list(),
+            // non-inherited (CSS Transforms Level 2 §5.1 "Inherited: no").
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: CssPosition {
                 horizontal: CssPositionOffset::Start(Length::Percent(50.0)),
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
@@ -2957,16 +2970,35 @@ impl SpecifiedValues {
             // resolve_css_position for background-position / object-position. Exclude the six
             // `<number>` slots of matrix() (already resolved) and the `<angle>` slots of rotate()
             // and skew() (the spec does not normalize angles; see `crate::property::Angle` docs).
-            transform: if self.transform.is_empty() {
-                crate::resolve::empty_computed_transform_list()
-            } else {
-                Arc::new(
-                    self.transform
-                        .iter()
-                        .map(|f| resolve_transform_function(*f, font_size, own_line_height, ctx))
-                        .collect(),
-                )
+            // CSS Transforms Level 2 §6: the transformation matrix multiplies, in order,
+            // translate, rotate, scale and then transform. The used list therefore starts with
+            // one function for each individual property that is not `none`, followed by the
+            // `transform` list; `ComputedValues::own_transform` gives back the list that
+            // `transform` alone computes to.
+            transform: {
+                let individual = [self.translate, self.rotate, self.scale];
+                if self.transform.is_empty() && individual.iter().all(Option::is_none) {
+                    crate::resolve::empty_computed_transform_list()
+                } else {
+                    Arc::new(
+                        individual
+                            .into_iter()
+                            .flatten()
+                            .chain(self.transform.iter().copied())
+                            .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx))
+                            .collect(),
+                    )
+                }
             },
+            translate: self
+                .translate
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
+            rotate: self
+                .rotate
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
+            scale: self
+                .scale
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
             // CSS Filter Effects Level 1 §5: unlike transform above, its computed value is
             // plainly "as specified", so the spec requires no absolutization here (see the "Range
             // restriction is reject, not clamp" section of the FilterFunction docs for this same

@@ -4991,3 +4991,135 @@ fn image_rendering_accepts_exactly_one_scaling_keyword() {
         assert!(parse_entire(value, "image-rendering").is_none());
     }
 }
+
+// ── translate / rotate / scale (CSS Transforms Level 2 §5.1) ─────────
+
+fn px(v: f32) -> LengthPercentageOrCalc {
+    LengthPercentageOrCalc::Length(Length::Px(v))
+}
+
+#[test]
+fn translate_parses_one_two_or_three_values() {
+    assert_eq!(
+        parse("none", "translate"),
+        Some(PropertyValue::Translate(None))
+    );
+    assert_eq!(
+        parse("10px", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(px(10.0), px(0.0))
+        )))
+    );
+    assert_eq!(
+        parse("10px 20%", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(
+                px(10.0),
+                LengthPercentageOrCalc::Length(Length::Percent(20.0))
+            )
+        )))
+    );
+    // The Z length is dropped: rendering is two-dimensional.
+    assert_eq!(
+        parse("10px 20px 30px", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(px(10.0), px(20.0))
+        )))
+    );
+}
+
+#[test]
+fn translate_rejects_a_percentage_z_and_extra_values() {
+    for source in [
+        "10px 20px 30%",
+        "10px 20px 30px 40px",
+        "none 10px",
+        "red",
+        "",
+    ] {
+        assert_eq!(parse_entire(source, "translate"), None, "{source}");
+    }
+}
+
+#[test]
+fn rotate_keeps_rotations_about_the_z_axis() {
+    let rotate = |deg| {
+        Some(PropertyValue::Rotate(Some(TransformFunction::Rotate(
+            Angle(deg),
+        ))))
+    };
+    assert_eq!(parse("none", "rotate"), Some(PropertyValue::Rotate(None)));
+    assert_eq!(parse("45deg", "rotate"), rotate(45.0));
+    assert_eq!(parse("z 45deg", "rotate"), rotate(45.0));
+    assert_eq!(parse("45deg Z", "rotate"), rotate(45.0));
+    assert_eq!(parse("0 0 2 45deg", "rotate"), rotate(45.0));
+    // A negative Z axis turns the other way.
+    assert_eq!(parse("45deg 0 0 -1", "rotate"), rotate(-45.0));
+}
+
+#[test]
+fn rotate_flattens_rotations_about_other_axes() {
+    let matrix = |source| match parse(source, "rotate") {
+        Some(PropertyValue::Rotate(Some(TransformFunction::Matrix(m)))) => m,
+        other => panic!("{source}: {other:?}"),
+    };
+    // About X, the flattened element only shrinks vertically by cos(60deg).
+    let [a, b, c, d, e, f] = matrix("x 60deg");
+    for (got, want) in [(a, 1.0), (b, 0.0), (c, 0.0), (d, 0.5), (e, 0.0), (f, 0.0)] {
+        assert!((got - want).abs() < 1e-6, "{got} {want}");
+    }
+    let [a, _, _, d, ..] = matrix("0 2 0 60deg");
+    assert!((a - 0.5).abs() < 1e-6 && (d - 1.0).abs() < 1e-6, "{a} {d}");
+    let [a, b, c, d, ..] = matrix("y 180deg");
+    assert!((a + 1.0).abs() < 1e-6 && b.abs() < 1e-6 && c.abs() < 1e-6 && (d - 1.0).abs() < 1e-6);
+    // A zero axis vector is the identity.
+    assert_eq!(
+        parse("0 0 0 45deg", "rotate"),
+        Some(PropertyValue::Rotate(Some(TransformFunction::Rotate(
+            Angle(0.0)
+        ))))
+    );
+}
+
+#[test]
+fn rotate_rejects_a_unitless_angle_and_a_missing_angle() {
+    for source in [
+        "0",
+        "z 0",
+        "w 45deg",
+        "z",
+        "0 0 1",
+        "45deg 30deg",
+        "z z 45deg",
+        "0 0 45deg",
+    ] {
+        assert_eq!(parse_entire(source, "rotate"), None, "{source}");
+    }
+}
+
+#[test]
+fn scale_parses_numbers_and_percentages() {
+    let scale = |x, y| Some(PropertyValue::Scale(Some(TransformFunction::Scale(x, y))));
+    assert_eq!(parse("none", "scale"), Some(PropertyValue::Scale(None)));
+    assert_eq!(parse("2", "scale"), scale(2.0, 2.0));
+    assert_eq!(parse("50% 3", "scale"), scale(0.5, 3.0));
+    assert_eq!(parse("2 3 4", "scale"), scale(2.0, 3.0));
+    // A Z factor of 0 still hides the element, so the 2D factors collapse.
+    assert_eq!(parse("1 1 0", "scale"), scale(0.0, 0.0));
+    for source in ["2 3 4 5", "2px", "none 2", ""] {
+        assert_eq!(parse_entire(source, "scale"), None, "{source}");
+    }
+}
+
+#[test]
+fn individual_transform_values_map_to_their_keys() {
+    assert_eq!(PropertyValue::Translate(None).key(), PropertyKey::Translate);
+    assert_eq!(PropertyValue::Rotate(None).key(), PropertyKey::Rotate);
+    assert_eq!(PropertyValue::Scale(None).key(), PropertyKey::Scale);
+    assert_eq!(
+        property_key_for_name("translate"),
+        Some(PropertyKey::Translate)
+    );
+    assert_eq!(property_key_for_name("rotate"), Some(PropertyKey::Rotate));
+    assert_eq!(property_key_for_name("scale"), Some(PropertyKey::Scale));
+}

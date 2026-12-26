@@ -6,13 +6,13 @@ use crate::Atom;
 use crate::cascade::keyword_defaults::KEYS;
 use crate::computed::ComputedBackgroundLayer;
 use crate::property::{
-    BoxSizing, DisplayValue, FloatValue, PageValue, PositionValue, TextAutospace, TextSpacingTrim,
-    TextTransform, TextWrapMode, TextWrapStyle, WhiteSpaceCollapse, WordBreak,
+    Angle, BoxSizing, DisplayValue, FloatValue, PageValue, PositionValue, TextAutospace,
+    TextSpacingTrim, TextTransform, TextWrapMode, TextWrapStyle, WhiteSpaceCollapse, WordBreak,
     property_key_for_name,
 };
 use crate::resolve::{
     ComputedContainIntrinsicSize, ComputedLength, ComputedLengthPercentageOrAuto,
-    ComputedLengthPercentageOrNormal,
+    ComputedLengthPercentageOrCalc, ComputedLengthPercentageOrNormal, ComputedTransformFunction,
 };
 
 /// A property, whether it is inherited, and values that compute apart: the
@@ -353,6 +353,9 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
             "skewX(10deg)",
         ],
     ),
+    ("translate", false, &["10px", "10px 20%", "1em 2px 3px"]),
+    ("rotate", false, &["45deg", "z 90deg", "0 0 -1 30deg"]),
+    ("scale", false, &["2", "50% 3", "1 2 3"]),
     (
         "transform-origin",
         false,
@@ -916,6 +919,34 @@ fn a_keyword_substituted_from_var_resolves_like_a_literal() {
     assert_eq!(values.box_sizing, BoxSizing::BorderBox);
     assert_eq!(values.text_transform, TextTransform::Uppercase);
     assert_eq!(values.word_break, WordBreak::Normal);
+}
+
+#[test]
+fn transform_inherit_leaves_out_the_parent_individual_transforms() {
+    // The used list folds `translate`/`rotate`/`scale` in front of
+    // `transform`; `transform: inherit` must copy only the parent's own
+    // `transform`, or the child would apply the parent's translate twice.
+    let parent = "translate: 10px 20px; scale: 2; transform: rotate(45deg)";
+    let values = child(
+        parent,
+        &[],
+        "#target { transform: inherit; translate: inherit }",
+    );
+    assert_eq!(
+        values.own_transform(),
+        &[ComputedTransformFunction::Rotate(Angle(45.0))]
+    );
+    assert_eq!(values.scale, None);
+    assert_eq!(
+        values.transform.as_slice(),
+        &[
+            ComputedTransformFunction::Translate(
+                ComputedLengthPercentageOrCalc::Px(10.0),
+                ComputedLengthPercentageOrCalc::Px(20.0),
+            ),
+            ComputedTransformFunction::Rotate(Angle(45.0)),
+        ]
+    );
 }
 
 #[test]
