@@ -1253,9 +1253,9 @@ fn viewport_lengths_in_later_content_use_the_page_area_on_resume() {
 
 #[cfg(feature = "rendering-diagnostics")]
 #[test]
-fn rendering_diagnostics_separates_schedule_shortage_from_height_changes() {
+fn rendering_diagnostics_accepts_repeated_steps_without_retry() {
     let html = format!(
-        "<style>p {{ margin:0;break-before:page }}</style><body>{}",
+        "<style>@page {{ size: 600px 605.31px; margin:0 }} p {{ margin:0;break-before:page }}</style><body>{}",
         paragraphs(40, 2)
     );
     let (document, point) = resume_point_of(&html, 1);
@@ -1266,16 +1266,15 @@ fn rendering_diagnostics_separates_schedule_shortage_from_height_changes() {
         panic!("resume failed")
     };
     let initial = &work.schedules[0];
-    assert_eq!(initial.predicted, 32);
+    assert_eq!(initial.predicted, 1);
     assert_eq!(
         initial.actual,
         (layout.page_count() - point.first_page) as usize
     );
     assert!(initial.actual > initial.predicted);
-    assert_eq!(work.retries.schedule_short, 1);
+    assert_eq!(work.retries.schedule_short, 0);
     assert_eq!(work.retries.height_changed, 0);
-    assert_eq!(work.schedules[1].predicted, initial.actual);
-    assert!(work.layout.pagination_attempts >= 2);
+    assert_eq!(work.schedules.len(), 1);
 }
 
 #[cfg(feature = "rendering-diagnostics")]

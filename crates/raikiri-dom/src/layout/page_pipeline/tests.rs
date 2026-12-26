@@ -22566,3 +22566,46 @@ fn generated_prefix_walks_stay_bounded_for_plain_block_siblings() {
         );
     }
 }
+
+#[test]
+fn cumulative_tail_matches_explicit_fractional_boundaries_in_both_directions() {
+    let mut pages = PageOrigins::new(&[37.5, 605.31], 100.0);
+    pages.tail = Some(RefCell::default());
+    let mut steps = vec![605.31; 1001];
+    steps[0] = 37.5;
+    let explicit = PageOrigins::new(&steps, 100.0);
+    let cached = || pages.tail.as_ref().unwrap().borrow().len();
+    assert_eq!(cached(), 0);
+    assert_eq!(pages.origin(7), explicit.origin(7));
+    assert_eq!(cached(), 5);
+    assert_eq!(pages.origin(4), explicit.origin(4));
+    assert_eq!(cached(), 5);
+    for index in 3..1000 {
+        let y = explicit.origin(index);
+        assert_eq!(pages.origin(index), y);
+        for position in [y.next_down(), y, y.next_up()] {
+            assert_eq!(
+                pages.page_index_for_y(position),
+                explicit.page_index_for_y(position)
+            );
+            assert_eq!(
+                pages.page_index_for_end(position),
+                explicit.page_index_for_end(position)
+            );
+        }
+    }
+    assert!(cached() < 2048);
+}
+
+#[test]
+fn cumulative_tail_bounds_distant_lookups_and_keeps_origins_monotone() {
+    let mut pages = PageOrigins::new(&[605.31], 100.0);
+    pages.tail = Some(RefCell::default());
+    assert!(pages.origin(u32::MAX).is_finite());
+    let limit = PageLayoutControl::MAX_CUMULATIVE_STEPS;
+    assert_eq!(pages.tail.as_ref().unwrap().borrow().len(), limit);
+    let last = limit as u32 + 1;
+    assert!(pages.origin(last + 1) > pages.origin(last));
+    assert_eq!(pages.page_index_for_y(pages.origin(last)), last);
+    assert_eq!(pages.page_index_for_y(f32::MAX), u32::MAX);
+}

@@ -16,14 +16,6 @@ use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
 
-// A similar-sized chunk can add slightly more pages than the first
-// checkpoint delivered: the header took space and trailing pages were
-// held back. Allow some headroom to avoid laying out the chunk twice.
-// The resolved steps are still checked before accepting the layout.
-pub(crate) fn initial_resume_pages(delivered: usize) -> usize {
-    delivered.saturating_add(delivered / 8).clamp(32, 512)
-}
-
 /// The pages of a run, laid out.
 pub(super) struct LaidOut {
     pub(super) document: Document,
@@ -228,16 +220,6 @@ impl PageLayout<'_, '_> {
             })
             .collect();
         let mut page_geometries = self.page_geometries(&slices);
-        // The first schedule otherwise stops at the resume point. For a
-        // uniform block extent the steps are known even when the widths
-        // alternate. The next continuation resolves its own inline size.
-        if self
-            .page_geometries_of_the_run()
-            .is_some_and(|geometries| !differ(geometries.map(|g| g.content_box.height)))
-        {
-            let first = resume.first_page as usize;
-            page_geometries.resize(first + initial_resume_pages(first), page_geometries[first]);
-        }
         let resumed = continuation::resume_at(
             &continuation::ContinuationInputs {
                 pristine: &document,

@@ -162,11 +162,11 @@ fn block(pages: usize, bytes: usize) -> String {
 }
 
 #[test]
-fn dense_resumes_leave_room_in_the_initial_schedule() {
+fn dense_resumes_limit_the_next_checkpoint_interval() {
     let base = CHECKPOINT_BYTES as u64;
     let next = next_resume_interval(base, 260, base, 520);
     assert!(next > CHECKPOINT_BYTES && next < 2 * CHECKPOINT_BYTES);
-    assert!(next * 260 / CHECKPOINT_BYTES < crate::render::initial_resume_pages(520));
+    assert!(next * 260 / CHECKPOINT_BYTES < resume_page_budget(520));
     assert_eq!(next_resume_interval(base, 100, base, 300), 0);
     assert_eq!(next_resume_interval(base, 100, base, 100), 0);
     assert_eq!(next_resume_interval(base, 100, 3 * base, 400), 0);
@@ -333,4 +333,34 @@ fn explicit_flush_reports_sink_failure() {
     assert!(stream.feed(b"more").is_err());
     assert!(stream.finish().is_err());
     assert!(!record.finished);
+}
+
+#[test]
+fn uniform_resume_beyond_512_pages_takes_one_pass() {
+    let head = "<!doctype html><style>@page{size:200px 100px;margin:0}body,p{margin:0;font:12px/20px serif}</style><body><main>";
+    let row = "<p>Text</p>";
+    let mut html = format!("{head}{}", row.repeat(12));
+    html.push_str(&" ".repeat(EARLY_HTML_BYTES - html.len()));
+    html.push_str(&row.repeat(2988));
+    html.push_str("</main><!--");
+    html.push_str(&"x".repeat(CHECKPOINT_BYTES - html.len()));
+    html.push_str("-->");
+
+    let resources = RenderResources::new();
+    let shared = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        shared.clone(),
+    );
+    stream.feed(&html.as_bytes()[..EARLY_HTML_BYTES]).unwrap();
+    assert_eq!(stream.progress.delivered, 2);
+    let passes = &crate::render::continuation::SCHEDULE_PASSES;
+    passes.set(0);
+    stream.feed(&html.as_bytes()[EARLY_HTML_BYTES..]).unwrap();
+    assert_eq!(stream.settings.resumed.get(), 1);
+    assert_eq!(passes.get(), 1);
+    completed(stream.finish().unwrap());
+    assert_eq!(*shared.0.borrow(), batch_pages(&html));
 }

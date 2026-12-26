@@ -36,7 +36,6 @@ pub(crate) use continuation::Continuation;
 mod execute;
 mod first_page;
 mod page_layout;
-pub(crate) use page_layout::initial_resume_pages;
 mod stop;
 
 /// What every stage of one layout run reads.
