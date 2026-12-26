@@ -145,6 +145,9 @@ fn boxes_without_an_element_or_without_an_applicable_one_show_nothing() {
     );
     // `first-except` shows nothing on the page the element is assigned on,
     // and the element on the pages after it.
+    let suppressed = slot(&pages[0], PageMarginBoxSlot::TopRight);
+    assert!(suppressed.content.is_empty());
+    assert!(suppressed.running.is_some());
     assert_eq!(shown(&pages[0], PageMarginBoxSlot::TopRight), None);
     assert_eq!(
         shown(&pages[1], PageMarginBoxSlot::TopRight),

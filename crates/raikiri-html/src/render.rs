@@ -36,7 +36,6 @@ pub(crate) use continuation::Continuation;
 mod execute;
 mod first_page;
 mod page_layout;
-pub(crate) use page_layout::initial_resume_pages;
 mod stop;
 
 /// What every stage of one layout run reads.
@@ -890,6 +889,9 @@ pub(crate) struct ResumeLine {
 /// page context (name, side, geometry and margin boxes) but no content.
 #[derive(Clone, Debug)]
 pub(crate) struct ResumePoint {
+    /// Source IDs and placement metadata only. The previous document and
+    /// its page geometry can be released before the next layout.
+    pub(crate) running: std::sync::Arc<raikiri_dom::RunningIndex>,
     /// Same-width candidate, verified against the next layout before use.
     pub(crate) line: Option<ResumeLine>,
     /// Index of the first page laid out.

@@ -324,6 +324,15 @@ pub(crate) fn layout_resumed<'r>(
     let rendered = navigation::build_rendered(&out);
     let anchors = navigation::build_anchors(DomView::new(&out.document), &out);
     let running = build_running_index(&out);
+    let running = if let Some(point) = resume {
+        let Some(restored) = running.with_confirmed_prefix(&point.running, point.first_page) else {
+            return Ok(None);
+        };
+        restored
+    } else {
+        running
+    };
+    let running = std::sync::Arc::new(running);
     // One set of SVG text faces and one raster work budget for the whole
     // layout: its continuations and running elements share those of the
     // pages around them.
@@ -342,6 +351,7 @@ pub(crate) fn layout_resumed<'r>(
         rendered,
         running,
         running_layouts,
+        resumed: resume.is_some(),
         caches,
     })))
 }
@@ -374,6 +384,7 @@ pub struct DocumentLayout {
     rendered: std::collections::HashSet<raikiri_traits::NodeId>,
     running: std::sync::Arc<raikiri_dom::RunningIndex>,
     running_layouts: running::LayoutCache,
+    resumed: bool,
     /// Caches shared by the pages of each laid-out document, in
     /// [`crate::render::PipelineOutput::layout_slot_for_page`] order.
     caches: Vec<DocumentCaches>,
@@ -404,15 +415,15 @@ impl DocumentCaches {
 
 /// Index the running elements and named string assignments by the pages the
 /// rendered content around them is on.
-fn build_running_index(out: &PipelineOutput) -> std::sync::Arc<raikiri_dom::RunningIndex> {
-    std::sync::Arc::new(raikiri_dom::RunningIndex::build_with_layouts(
+fn build_running_index(out: &PipelineOutput) -> raikiri_dom::RunningIndex {
+    raikiri_dom::RunningIndex::build_with_layouts(
         &out.document,
         &out.cascade,
         out.slices.iter().map(|slice| {
             let (document, cascade) = out.layout_for_page(slice.page_index);
             (document, cascade, slice.page_index)
         }),
-    ))
+    )
 }
 
 impl DocumentLayout {
@@ -495,7 +506,14 @@ impl DocumentLayout {
         running::RunningSource {
             index: &self.running,
             layouts: &self.running_layouts,
-            document: &self.out.document,
+            // Resume lays out the first source-ID continuation, leaving
+            // the original document without resolved image sizes and URLs.
+            // Use that copy with the original, unskipped element styles.
+            document: if self.resumed {
+                &self.out.continuations[0].document
+            } else {
+                &self.out.document
+            },
             cascade: &self.out.cascade,
             svg: self.out.svg,
         }

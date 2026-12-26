@@ -15,6 +15,7 @@ mod fixed_range_tests;
 mod head_checkpoint_tests;
 mod open_table_skip_tests;
 mod print_cascade_tests;
+mod running_resume_tests;
 mod snapshot_reuse_tests;
 mod string_assignment_tests;
 mod xhtml_tests;

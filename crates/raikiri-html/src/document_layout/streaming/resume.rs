@@ -26,7 +26,9 @@
 //!   the tail of a float or of an absolutely positioned box would;
 //! - the images of the canvas background are not tiled from the start of the
 //!   root element's box, which the relayout would start where it resumes;
-//! - the document has no running elements and no `target-counter()`,
+//! - the previous running and named string placements are checked against
+//!   the same stream's source IDs before accepting the projection;
+//! - the document has no `target-counter()`,
 //!   `target-counters()` or `target-text()`, which look up the pages of
 //!   earlier content;
 //! - no page before the start was laid out again beside a float that ended
@@ -42,7 +44,7 @@ use raikiri_traits::NodeKind;
 use crate::HtmlDocument;
 use crate::document_layout::DocumentLayout;
 use crate::render::continuation::is_text_or_span;
-use crate::render::left_out::may_leave_content_out;
+use crate::render::left_out::may_extract_content;
 pub(super) use crate::render::left_out::{inside_subtrees, skipped_before};
 use crate::render::{ResumeLine, ResumePoint};
 
@@ -191,6 +193,7 @@ pub(super) fn resume_point(
             page_width,
         });
     Some(ResumePoint {
+        running: laid_out.running.clone(),
         line,
         first_page: page,
         start,
@@ -222,7 +225,7 @@ fn crossing_owner(
 pub(super) fn can_resume(document: &HtmlDocument, late_nodes_from: Option<usize>) -> bool {
     let cascade = &document.cascade;
     let dom = &document.uncascaded.dom;
-    if !may_leave_content_out(dom, cascade) {
+    if !may_extract_content(dom, cascade) {
         return false;
     }
     let from = late_nodes_from.unwrap_or(dom.node_count());
