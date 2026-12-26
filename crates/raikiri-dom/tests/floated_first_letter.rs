@@ -317,3 +317,33 @@ fn the_float_takes_the_font_size_of_the_letters_parent() {
         ),
     ]);
 }
+
+#[test]
+fn an_inside_marker_stays_on_the_line_after_the_floated_letter() {
+    assert_rows(&[
+        (
+            "<style>#d::first-letter{float:left;font-size:20px} #d{list-style:inside square}</style>\
+             <ul style='margin:0;padding:0'><li id=d style='width:100px'>ab cd</li></ul>\
+             <div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 100.0, 10.0]),
+                ("n", [0.0, 10.0, 800.0, 10.0]),
+            ],
+            &[("a", [0.0, 11.0]), ("b cd", [34.0, 8.0])],
+        ),
+        (
+            "<style>#d::first-letter{float:left;font-size:20px} #d{list-style:inside decimal}</style>\
+             <ol style='margin:0;padding:0'><li id=d style='width:100px'>ab cd</li></ol>\
+             <div id=n style='clear:both'>x</div>",
+            &[
+                ("d", [0.0, 0.0, 100.0, 10.0]),
+                ("n", [0.0, 10.0, 800.0, 10.0]),
+            ],
+            &[
+                ("a", [0.0, 11.0]),
+                ("1.", [20.0, 8.0]),
+                ("b cd", [50.0, 8.0]),
+            ],
+        ),
+    ]);
+}
