@@ -96,12 +96,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyrender"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ead7ef659da41a3b57213b8600e3761ab8f92a009111e1178702ce8671d812fe"
+dependencies = [
+ "image_filters_types",
+ "kurbo",
+ "peniko",
+ "raw-window-handle",
+ "smallvec",
+]
+
+[[package]]
 name = "anyrender_svg"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9a06a9cab20563ae5b392239db09d42222820fd3706fe483db7d3cb25546c24"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "image",
  "kurbo",
  "peniko",
@@ -110,17 +123,19 @@ dependencies = [
 
 [[package]]
 name = "anyrender_vello_cpu"
-version = "0.16.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfcae178cb9738b1e74d21db66c0e269f6d9c146d6e45bde66674cb1b8dcd062"
+checksum = "fd9b8ee302a2072fddb9c45ffc891e9acf1fae75dab4734c4a4b4f4cb4b6ff0f"
 dependencies = [
- "anyrender",
+ "anyrender 0.16.0",
+ "bytemuck",
+ "color",
  "debug_timer",
- "glifo",
+ "glifo 0.6.0",
  "kurbo",
  "peniko",
- "vello_common",
- "vello_cpu",
+ "vello_common 0.5.0",
+ "vello_cpu 0.5.0",
 ]
 
 [[package]]
@@ -226,7 +241,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71df97b78e3dbfd863358644e55b7b694902c187048fa0952e5e14788fdc1add"
 dependencies = [
  "accesskit",
- "anyrender",
+ "anyrender 0.13.0",
  "app_units",
  "atomic_refcell",
  "bitflags",
@@ -283,7 +298,7 @@ version = "0.3.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0563058329a06eb1f6d08e6ccd9ec139bac23ff9fd6598a19269e1faacda5f16"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_svg",
  "blitz-dom",
  "blitz-traits",
@@ -1114,6 +1129,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "etagere"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "482e9b9608874cd691324c61fcc7cc796cf3f7d309b4a6ba4291e240e158fc6f"
+dependencies = [
+ "euclid",
+]
+
+[[package]]
 name = "euclid"
 version = "0.22.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1169,6 +1193,23 @@ name = "fearless_simd"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
+
+[[package]]
+name = "fearless_simd"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
+
+[[package]]
+name = "fearless_simd_macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -1431,7 +1472,24 @@ dependencies = [
  "png",
  "skrifa 0.44.0",
  "smallvec",
- "vello_common",
+ "vello_common 0.1.0",
+]
+
+[[package]]
+name = "glifo"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f12d45bbb0eaf85805a439703c636124b4e70d7a5b5ca97affac0171189c603"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "hashbrown 0.17.2",
+ "log",
+ "peniko",
+ "png",
+ "skrifa 0.50.0",
+ "smallvec",
+ "vello_common 0.5.0",
 ]
 
 [[package]]
@@ -1761,6 +1819,17 @@ checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
  "byteorder-lite",
  "quick-error",
+]
+
+[[package]]
+name = "image_filters_types"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9184827780888f6c0f664837d309ac0d2f0adb05f313ab9fed8a00c0bb042f21"
+dependencies = [
+ "kurbo",
+ "peniko",
+ "smallvec",
 ]
 
 [[package]]
@@ -2612,7 +2681,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 name = "raikiri"
 version = "0.0.20"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_vello_cpu",
  "bytes",
  "cssparser",
@@ -2628,14 +2697,14 @@ dependencies = [
  "tempfile",
  "tiny-skia",
  "url",
- "vello_cpu",
+ "vello_cpu 0.1.0",
 ]
 
 [[package]]
 name = "raikiri-bench"
 version = "0.0.20"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_vello_cpu",
  "criterion",
  "raikiri",
@@ -2645,7 +2714,7 @@ dependencies = [
  "raikiri-style",
  "raikiri-traits",
  "triomphe",
- "vello_cpu",
+ "vello_cpu 0.1.0",
  "wuff",
 ]
 
@@ -2806,7 +2875,7 @@ dependencies = [
 name = "raikiri-paint"
 version = "0.0.20"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_vello_cpu",
  "criterion",
  "cssparser",
@@ -2821,7 +2890,7 @@ dependencies = [
  "shodo",
  "skrifa 0.50.0",
  "url",
- "vello_cpu",
+ "vello_cpu 0.1.0",
 ]
 
 [[package]]
@@ -2873,21 +2942,21 @@ dependencies = [
 name = "raikiri-vrt"
 version = "0.0.20"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_vello_cpu",
  "kurbo",
  "peniko",
  "raikiri-traits",
  "tempfile",
  "tiny-skia",
- "vello_cpu",
+ "vello_cpu 0.1.0",
 ]
 
 [[package]]
 name = "raikiri-wpt"
 version = "0.0.20"
 dependencies = [
- "anyrender",
+ "anyrender 0.13.0",
  "anyrender_vello_cpu",
  "assert_cmd",
  "blitz-dom",
@@ -4162,7 +4231,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2e9aed918117e8152c9eddfd8362d73c465c23f26c44786aa331707b8a64fa2"
 dependencies = [
  "bytemuck",
- "fearless_simd",
+ "fearless_simd 0.4.1",
+ "guillotiere",
+ "log",
+ "peniko",
+ "png",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
+name = "vello_common"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "174bb29766b3db7ed643b6355331752d1efc22c196f809120a963dd9d4ec0764"
+dependencies = [
+ "bytemuck",
+ "etagere",
+ "fearless_simd 1.4.0",
+ "fearless_simd_macros",
  "guillotiere",
  "log",
  "peniko",
@@ -4179,13 +4266,31 @@ checksum = "ac7349e1f55f6b801c7c277958df4ea53e7f20f21e8014910ad888b2ecda93ea"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
- "glifo",
+ "glifo 0.2.0",
  "hashbrown 0.17.2",
  "ordered-channel",
  "png",
  "rayon",
  "thread_local",
- "vello_common",
+ "vello_common 0.1.0",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae9fbd409e3130cedb84ba0ffbd473e41d2031698520faa053bcafd2bfe4fe5"
+dependencies = [
+ "bytemuck",
+ "crossbeam-channel",
+ "fearless_simd 1.4.0",
+ "fearless_simd_macros",
+ "glifo 0.6.0",
+ "hashbrown 0.17.2",
+ "ordered-channel",
+ "rayon",
+ "thread_local",
+ "vello_common 0.5.0",
 ]
 
 [[package]]
