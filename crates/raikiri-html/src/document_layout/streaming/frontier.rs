@@ -111,7 +111,15 @@ pub(crate) fn stable_frontier(
 
     let mut held = Vec::new();
     let mut run_starts = RunStarts::default();
+    let mut hidden = FxHashSet::default();
     for &id in &open {
+        // Parents precede their children in the trace. A hidden subtree
+        // cannot contribute a named string even when a child is block.
+        if document.parent_of(id).is_some_and(|p| hidden.contains(&p))
+            || computed(cascade, id).is_some_and(|v| v.display == DisplayValue::None)
+        {
+            hidden.insert(id);
+        }
         if !is_html_element_in_document(document, id) {
             // Foreign content such as SVG is laid out and painted as a
             // whole, from its outermost element.
@@ -134,7 +142,12 @@ pub(crate) fn stable_frontier(
                         .any(|part| matches!(part, ContentComponent::Content { .. }))
                 })
         });
-        if has_auto_direction(document, id) || reads_descendants {
+        if has_auto_direction(document, id)
+            || (reads_descendants
+                && !hidden.contains(&id)
+                && !(has_tag(document, id, "head")
+                    && open.iter().any(|&n| has_tag(document, n, "body"))))
+        {
             held.push(id);
         }
         if awaits_summary(document, id) {
@@ -381,6 +394,13 @@ fn has_intrinsic_width(values: &ComputedValues) -> bool {
         }
         width => width.is_content_keyword(),
     }
+}
+
+fn has_tag(document: &Document, id: usize, name: &str) -> bool {
+    document
+        .get_node(id)
+        .and_then(|node| node.tag_name())
+        .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
 }
 
 /// Whether the element's directionality is resolved from its text (HTML

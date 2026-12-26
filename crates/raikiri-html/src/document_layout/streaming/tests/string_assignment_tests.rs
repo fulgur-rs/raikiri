@@ -76,3 +76,38 @@ fn all_content_sources_used_by_the_string_evaluator_wait_for_closure() {
         );
     }
 }
+
+#[test]
+fn only_the_open_chapter_waits_and_closing_it_releases_pages_before_eof() {
+    let resources = RenderResources::new();
+    let mut headers = Headers::default();
+    let mut input = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        &mut headers,
+    )
+    .checkpoint_bytes(8192);
+    let rows = "<p>x</p>".repeat(24);
+    let prefix = format!(
+        "<!doctype html><style>@page{{size:300px 120px;margin:20px;@top-left{{content:'V:' string(ch)}}}}body,p{{margin:0;font:10px/20px serif}}section{{string-set:ch content()}}head{{display:block;string-set:other content()}}</style><body>{rows}<section>{rows}"
+    );
+    input.feed(prefix.as_bytes()).unwrap();
+    input.flush_pages().unwrap();
+    let early = input.progress.delivered;
+    assert!((1..=6).contains(&early), "{early}");
+    let suffix = format!("<p>Z</p></section><article>{rows}");
+    input.feed(suffix.as_bytes()).unwrap();
+    input.flush_pages().unwrap();
+    assert!(
+        input.progress.delivered > 6,
+        "{early} {}",
+        input.progress.delivered
+    );
+    completed(input.finish().unwrap());
+    let batch: Vec<_> = batch_layout(&(prefix + &suffix))
+        .pages()
+        .map(|p| p.margin_boxes()[0].content.to_string())
+        .collect();
+    assert_eq!(headers.0, batch);
+}
