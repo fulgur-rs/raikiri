@@ -23,10 +23,7 @@ pub(crate) struct FirstLine {
     root_values: ComputedValues,
     /// The block-level `::before` or `::after` of the paragraph itself whose
     /// first line is the first line, when it holds it among the paragraph's
-    /// lines. shodo gives its first-line styles only to the line that starts
-    /// the paragraph, and the line of a block box starts after the box's start
-    /// token: values that shape or size the line cannot reach it, and only
-    /// those looked up when it is painted do.
+    /// lines. The paragraph's own content is then on later lines.
     own_block: Option<PseudoElem>,
     styles: FirstLineStyles,
 }
@@ -398,6 +395,13 @@ fn first_content(doc: &Document, cascade: &CascadeResult, root: usize) -> Start 
             .map(|&child| Visit::Enter(child)),
     );
     stack.push(Visit::Pseudo(root, PseudoElem::Before));
+    // An inside marker is inline content before the `::before` (CSS Lists 3
+    // §3.1), so its line comes first. A marker that `content: none`
+    // suppresses is not in flow; one of empty strings still takes the line,
+    // as in Chromium.
+    if is_in_flow_generated_text(cascade, root, PseudoElem::Marker) {
+        return Start::Inline;
+    }
     while let Some(visit) = stack.pop() {
         match visit {
             Visit::Pseudo(id, pseudo) => {

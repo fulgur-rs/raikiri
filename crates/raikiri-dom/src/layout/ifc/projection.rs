@@ -692,6 +692,22 @@ pub(super) fn push_generated(
     } else {
         None
     };
+    // A block-level box of the paragraph itself has the first line when it
+    // comes first and its content makes a line.
+    let block_first_values = if inline_level || block.is_none() {
+        None
+    } else {
+        first_letter.first_line.as_ref().and_then(|first_line| {
+            first_line.generated_block(cascade, element, pseudo, &text, has_images)
+        })
+    };
+    let mut block_first = match block_first_values {
+        Some(values) => {
+            let style = styled(doc, cascade, &values, element, fonts)?;
+            Some((values, style))
+        }
+        None => None,
+    };
     if let Some(block) = &block {
         // As in Chromium, a block-level box with no letter in it, empty or
         // only white space, takes the first formatted line, which then holds
@@ -706,8 +722,14 @@ pub(super) fn push_generated(
             first_letter.start_block();
         }
         // The lines of the box are its own: they take its strut (CSS 2.1
-        // §10.8.1), not the paragraph's, up to its end token.
-        builder.push_block_in_inline_with_strut(NodeId(block.start), &inline_style);
+        // §10.8.1), not the paragraph's, up to its end token. When the box
+        // comes first and its content makes a line, that line is the
+        // paragraph's first, with the box's values on its `::first-line`.
+        builder.push_block_with_lines(
+            NodeId(block.start),
+            &inline_style,
+            block_first.as_ref().map(|(_, style)| style),
+        );
         images.blocks.push(block.clone());
     }
     // A box whose content is measured apart keeps only its tokens here. Its
@@ -717,7 +739,9 @@ pub(super) fn push_generated(
         && block.content_apart
         && let Some((limits, contents)) = images.block_contents.as_mut()
     {
-        let paragraph_style = style::paragraph_style(cv, element, inline_style.clone())?;
+        let mut paragraph_style = style::paragraph_style(cv, element, inline_style.clone())?;
+        // Measured apart, the box's first line is the first line there.
+        paragraph_style.first_line = block_first.as_ref().map(|(_, style)| style.clone());
         let mut paragraph = ParagraphBuilder::new(&paragraph_style, limits);
         let mut has_images = false;
         // The paragraph has already taken the same content, so it fails here
@@ -762,9 +786,6 @@ pub(super) fn push_generated(
     // engine decides whether those edges make a line in the document's mode.
     let open_inline = !images.ruby_part && (!empty || (!atomic && has_edges));
     if open_inline {
-        if let Some(first_line) = first_letter.first_line.as_mut() {
-            first_line.note_margins(id.0 as usize, &edges, &edge_percents, comparison.as_ref());
-        }
         let first_line = if pseudo == PseudoElem::Marker {
             None
         } else if inline_level {
@@ -773,32 +794,52 @@ pub(super) fn push_generated(
                 .as_ref()
                 .and_then(|first_line| first_line.generated(doc, cascade, element, pseudo))
         } else {
-            // A block-level box of the paragraph itself has the first line
-            // when it comes first and its content makes a line.
-            first_letter.first_line.as_ref().and_then(|first_line| {
-                first_line.generated_block(cascade, element, pseudo, &text, has_images)
-            })
+            None
         };
+        // An inline box's lengths relative to its font, such as `em` edges,
+        // follow its font on the first line. A box without edges has none
+        // there either, and edges with comparison functions keep their
+        // ordinary values, since their resolver is built from those.
+        let first_edges = match &first_line {
+            Some(values)
+                if pseudo != PseudoElem::Marker
+                    && cv.display != DisplayValue::Contents
+                    && comparison.is_none() =>
+            {
+                Some(style::inline_edges(values, id.0 as usize, fonts)?.0)
+            }
+            _ => None,
+        };
+        if let Some(first_line) = first_letter.first_line.as_mut() {
+            let noted = first_edges.as_ref().unwrap_or(&edges);
+            first_line.note_margins(id.0 as usize, noted, &edge_percents, comparison.as_ref());
+        }
         match first_line {
-            Some(values) if inline_level => {
+            Some(values) => {
                 let first_style = styled(doc, cascade, &values, element, fonts)?;
                 if let Some(first_line) = first_letter.first_line.as_mut() {
                     first_line.note_generated(id.0 as usize, values);
                 }
-                builder.open_inline_with_first_line(id, &inline_style, &first_style, edges)
+                builder.open_inline_with_first_line(id, &inline_style, &first_style, edges);
             }
-            Some(values) => {
-                // The line of a block box starts after its start token, so
-                // shodo has no first line to style: only its paint takes the
-                // values, and only for the text, not the box around it.
-                if let Some(first_line) = first_letter.first_line.as_mut() {
-                    first_line.note_generated_block_text(cascade, id.0 as usize, values);
+            None => match block_first.take() {
+                Some((values, first_style)) => {
+                    // Only the text of the box is on the `::first-line`, not
+                    // the box around it.
+                    if let Some(first_line) = first_letter.first_line.as_mut() {
+                        first_line.note_generated_block_text(cascade, id.0 as usize, values);
+                    }
+                    builder.open_inline_with_first_line(id, &inline_style, &first_style, edges);
                 }
-                builder.open_inline(id, &inline_style, edges)
-            }
-            None => builder.open_inline(id, &inline_style, edges),
+                None => {
+                    builder.open_inline(id, &inline_style, edges);
+                }
+            },
         }
-        .set_inline_edge_percents(edge_percents);
+        if let Some(first_edges) = first_edges.filter(|first| *first != edges) {
+            builder.set_first_line_edges(first_edges);
+        }
+        builder.set_inline_edge_percents(edge_percents);
         if let Some(comparison) = &comparison {
             builder.set_inline_edge_resolver(comparison.resolver());
         }
@@ -2042,16 +2083,26 @@ fn project_children_builder_as(
                         id as u64,
                         cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
                     );
-                    if let Some(first_line) = first_letter.first_line.as_mut() {
-                        first_line.note_margins(id, &edges, &edge_percents, comparison.as_ref());
-                    }
                     // On the first line the element's values come from the
-                    // `::first-line` it sits in; its box geometry does not.
-                    match first_letter
+                    // `::first-line` it sits in, and so do lengths relative
+                    // to its font, such as `em` margins, borders and padding.
+                    let first_values = first_letter
                         .first_line
                         .as_ref()
-                        .and_then(|first_line| first_line.element(doc, cascade, id))
-                    {
+                        .and_then(|first_line| first_line.element(doc, cascade, id));
+                    // Edges with comparison functions keep their ordinary
+                    // values, since their resolver is built from those.
+                    let first_edges = match &first_values {
+                        Some(values) if comparison.is_none() => {
+                            Some(style::inline_edges(values, id, fonts)?.0)
+                        }
+                        _ => None,
+                    };
+                    if let Some(first_line) = first_letter.first_line.as_mut() {
+                        let noted = first_edges.as_ref().unwrap_or(&edges);
+                        first_line.note_margins(id, noted, &edge_percents, comparison.as_ref());
+                    }
+                    match first_values {
                         Some(values) => {
                             let first_style = styled(doc, cascade, &values, id, fonts)?;
                             if let Some(first_line) = first_letter.first_line.as_mut() {
@@ -2062,11 +2113,16 @@ fn project_children_builder_as(
                                 &inline_style,
                                 &first_style,
                                 edges,
-                            )
+                            );
                         }
-                        None => builder.open_inline(NodeId(id as u64), &inline_style, edges),
+                        None => {
+                            builder.open_inline(NodeId(id as u64), &inline_style, edges);
+                        }
                     }
-                    .set_inline_edge_percents(edge_percents);
+                    if let Some(first_edges) = first_edges.filter(|first| *first != edges) {
+                        builder.set_first_line_edges(first_edges);
+                    }
+                    builder.set_inline_edge_percents(edge_percents);
                     if let Some(comparison) = &comparison {
                         builder.set_inline_edge_resolver(comparison.resolver());
                     }
