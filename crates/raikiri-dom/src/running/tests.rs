@@ -786,3 +786,10 @@ fn changed_or_noncontiguous_history_requires_full_layout() {
     let disjoint = index(&[(1, 2, true), (2, 1, false)]);
     assert!(old.with_confirmed_prefix(&disjoint, 2).is_none());
 }
+
+#[test]
+fn a_suffix_assignment_cannot_move_onto_a_delivered_page() {
+    let old = index(&[(1, 2, true)]);
+    let fresh = index(&[(1, 1, true)]);
+    assert!(fresh.with_confirmed_prefix(&old, 2).is_none());
+}
