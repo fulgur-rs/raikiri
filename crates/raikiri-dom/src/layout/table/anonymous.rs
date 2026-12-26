@@ -499,7 +499,11 @@ fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut Ta
         let node = &doc.nodes[owner];
         if !node.is_in_document()
             || node.kind() != NodeKind::Element
-            || !matches!(
+            // A box that may lay out lines of its own, such as an inline
+            // element blockified as a flex or grid item or by absolute
+            // positioning. The box of an inline element that is no
+            // paragraph root stays unused and empty.
+            || !(matches!(
                 node.display(),
                 DisplayValue::Block
                     | DisplayValue::FlowRoot
@@ -507,7 +511,7 @@ fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut Ta
                     | DisplayValue::InlineBlock
                     | DisplayValue::TableCell
                     | DisplayValue::TableCaption
-            )
+            ) || crate::layout::ifc::assign::can_be_ifc_root(doc, owner))
             || node.is_inline_svg_root()
             || node.is_unrendered_html_element()
             || crate::paint_rules::is_replaced_element(doc, owner)

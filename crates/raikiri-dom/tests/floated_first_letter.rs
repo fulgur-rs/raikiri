@@ -347,3 +347,41 @@ fn an_inside_marker_stays_on_the_line_after_the_floated_letter() {
         ),
     ]);
 }
+
+#[test]
+fn a_blockified_inline_element_floats_its_letter() {
+    assert_rows(&[
+        (
+            "<style>#s::first-letter{float:left;font-size:20px}</style>\
+             <div style='display:flex;width:100px'><span id=s style='width:100px'>ab cd ef gh</span></div>\
+             <div id=n>x</div>",
+            &[
+                ("s", [0.0, 0.0, 100.0, 20.0]),
+                ("n", [0.0, 20.0, 800.0, 10.0]),
+            ],
+            &[
+                ("a", [0.0, 11.0]),
+                ("b cd ef ", [20.0, 8.0]),
+                ("gh", [0.0, 18.0]),
+            ],
+        ),
+        (
+            "<style>#s::first-letter{float:left;font-size:20px}</style>\
+             <div style='position:relative;height:50px'>\
+             <span id=s style='position:absolute;width:100px'>ab cd ef gh</span></div>",
+            &[("s", [0.0, 0.0, 100.0, 20.0])],
+            &[
+                ("a", [0.0, 11.0]),
+                ("b cd ef ", [20.0, 8.0]),
+                ("gh", [0.0, 18.0]),
+            ],
+        ),
+        // An inline element has no `::first-letter`.
+        (
+            "<style>#s::first-letter{float:left;font-size:20px}</style>\
+             <div id=d style='width:100px'><span id=s>ab cd</span></div>",
+            &[("d", [0.0, 0.0, 100.0, 10.0])],
+            &[("ab cd", [0.0, 8.0])],
+        ),
+    ]);
+}
