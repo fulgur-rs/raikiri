@@ -2130,3 +2130,107 @@ fn rendering_diagnostics_counts_block_pseudo_intrinsic_paragraphs() {
         assert_eq!(work.shaped_chars, chars as u64);
     }
 }
+
+#[test]
+fn continuation_spans_require_the_complete_original_inline_input() {
+    let mut target = 0;
+    let mut child = 0;
+    let mut text = 0;
+    let mut skipped = 0;
+    let mut fixture = block_fixture("", |doc, root| {
+        skipped = doc.append_element(Some(root), "p", Some("display:block"));
+        target = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(target, "before ");
+        child = span(doc, target, "color:red");
+        text = doc.append_text(child, "word");
+        doc.append_text(target, " after");
+    });
+    enable(&mut fixture);
+    assign(&mut fixture);
+    let first = &fixture.doc;
+    let original = &fixture.cascade;
+    let ids: Vec<_> = (0..first.node_count())
+        .filter(|&id| id != skipped)
+        .collect();
+    let window = || first.extract_continuation(ids.clone()).unwrap();
+    let local = window().local_node_index(target).unwrap();
+    let owner = window().local_node_index(text).unwrap();
+    assert_ne!(owner, text);
+    let seed = |doc: &mut Document, styles: &CascadeResult| {
+        doc.inherit_continuation_spans(styles, first, original);
+        doc.ifc.as_ref()?.window_paragraphs.as_ref()?.paragraphs[local].clone()
+    };
+    let styles = original.extract(&ids);
+    let mut next = window();
+    let shared = seed(&mut next, &styles).expect("complete inline block");
+    let previous = &first.nodes[target].ifc.as_ref().unwrap().paragraph;
+    assert_ne!(shared.id(), previous.id());
+    assert_eq!(shared.text(), previous.text());
+    crate::layout::apply_computed_to_style(&mut next, &styles).unwrap();
+    let paragraph = &next.nodes[local].ifc.as_ref().unwrap().paragraph;
+    assert_eq!(paragraph.id(), shared.id());
+    let lines = paragraph.break_all(
+        &mut shodo::LayoutContext::new(),
+        &Default::default(),
+        45.,
+        &shodo::AtomicSizes::EMPTY,
+    );
+    assert!(lines.len() > 1);
+    assert!(lines.iter().flat_map(|line| line.fragments()).any(|fragment| {
+        matches!(fragment, shodo::Fragment::GlyphRun(run) if run.node() == Some(shodo::node::NodeId(owner as u64)))
+    }));
+
+    let mut split = window();
+    split.set_continuation_break(Some((owner, 2)));
+    assert!(seed(&mut split, &styles).is_none());
+    let mut changed = window();
+    changed.nodes[owner].data = crate::node::Node::new_text("else".into()).data;
+    assert!(seed(&mut changed, &styles).is_none());
+    let mut translated = window();
+    let inline = translated.local_node_index(child).unwrap();
+    translated
+        .set_element_attribute(inline, "lang", "ja")
+        .unwrap();
+    assert!(seed(&mut translated, &styles).is_none());
+    let mut restyled = original.extract(&ids);
+    restyled.computed[inline].direction = raikiri_style::property::Direction::Rtl;
+    assert!(seed(&mut window(), &restyled).is_none());
+    let mut partial = ids.clone();
+    partial.pop();
+    let mut truncated = first.extract_continuation(partial.clone()).unwrap();
+    assert!(seed(&mut truncated, &original.extract(&partial)).is_none());
+}
+
+#[test]
+fn continuation_spans_require_a_window_and_a_mapped_block() {
+    let append_block = |doc: &mut Document, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "before ");
+        let child = span(doc, block, "color:red");
+        doc.append_text(child, "word");
+        block
+    };
+    let mut mapped = 0;
+    let mut omitted = 0;
+    let mut fixture = block_fixture("", |doc, root| {
+        mapped = append_block(doc, root);
+        omitted = append_block(doc, root);
+    });
+    enable(&mut fixture);
+    assign(&mut fixture);
+    let first = &fixture.doc;
+    let styles = &fixture.cascade;
+    let mut copy = first.extract_nodes(&(0..first.node_count()).collect::<Vec<_>>());
+    copy.inherit_continuation_spans(styles, first, styles);
+    assert!(copy.ifc.as_ref().unwrap().window_paragraphs.is_none());
+
+    // Recreating the omitted block at the same index gives it no source mapping.
+    let mut window = first.extract_continuation((0..omitted).collect()).unwrap();
+    let added = append_block(&mut window, fixture.root);
+    assert_eq!(added, omitted);
+    window.inherit_continuation_spans(styles, first, styles);
+    let state = window.ifc.as_ref().unwrap();
+    let shared = &state.window_paragraphs.as_ref().unwrap().paragraphs;
+    assert!(shared[mapped].is_some());
+    assert!(shared[added].is_none());
+}

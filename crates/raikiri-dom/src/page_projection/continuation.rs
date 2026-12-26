@@ -242,6 +242,132 @@ impl Document {
         }
     }
 
+    /// Reuse complete text-and-span blocks from the first layout of this
+    /// immutable document. Both layouts must use the same fonts and limits.
+    /// Call after setting the resume token and before laying out the window.
+    #[doc(hidden)]
+    pub fn inherit_continuation_spans(
+        &mut self,
+        cascade: &CascadeResult,
+        first: &Self,
+        original: &CascadeResult,
+    ) {
+        use crate::layout::ifc::root::{RetainedKey, WindowParagraphs};
+
+        if !self.is_continuation_window()
+            || first.has_window_ids()
+            || self.ifc.is_none()
+            || [cascade, original].iter().any(|styles| {
+                !styles.pseudo.is_empty()
+                    || styles.has_first_line_styles()
+                    || styles.has_first_letter_styles()
+            })
+        {
+            return;
+        }
+        let key = RetainedKey::new(self, cascade);
+        let mut shared = self
+            .ifc
+            .as_mut()
+            .and_then(|state| state.window_paragraphs.take())
+            .filter(|window| window.key == key)
+            .map(|window| window.paragraphs)
+            .unwrap_or_default();
+        for id in 0..self.node_count() {
+            if self.nodes[id].children.len() < 2
+                || cascade.computed[id].display != DisplayValue::Block
+            {
+                continue;
+            }
+            let Some(source) = self.source_node_index(id) else {
+                continue;
+            };
+            let Some(root) = first.get_node(source).and_then(|node| node.ifc.as_ref()) else {
+                continue;
+            };
+            if !self.matches_inline_block(id, cascade, first, source, original) {
+                continue;
+            }
+            let Some(paragraph) = root.paragraph.try_rebind_nodes(|node| {
+                let local = self.local_node_index(usize::try_from(node.0).ok()?)?;
+                Some(shodo::node::NodeId(local as u64))
+            }) else {
+                continue;
+            };
+            if shared.is_empty() {
+                shared.resize(self.node_count(), None);
+            }
+            shared[id] = Some(paragraph);
+        }
+        if let Some(state) = &mut self.ifc {
+            state.window_paragraphs = (!shared.is_empty()).then_some(WindowParagraphs {
+                key,
+                paragraphs: shared,
+            });
+        }
+    }
+
+    fn matches_inline_block(
+        &self,
+        id: usize,
+        cascade: &CascadeResult,
+        first: &Self,
+        source: usize,
+        original: &CascadeResult,
+    ) -> bool {
+        use crate::layout::ifc::projection::language_of;
+        use raikiri_style::property::FloatValue;
+
+        let children = &self.nodes[id].children;
+        let before = &first.nodes[source].children;
+        let same_style = |local: usize, old: usize| {
+            std::ptr::eq(&cascade.computed[local], &original.computed[old])
+                && language_of(self, local) == language_of(first, old)
+        };
+        let same_text = |local: usize, old: usize| {
+            self.source_node_index(local) == Some(old)
+                && self.nodes[local]
+                    .text_content()
+                    .is_some_and(|text| first.nodes[old].text_content() == Some(text))
+        };
+        // A resumed line may start partway through the first text node.
+        // Source IDs alone cannot establish equal shaping input there.
+        if self
+            .continuation_break
+            .is_some_and(|(node, _)| self.is_ancestor_or_self(id, node))
+            || first
+                .continuation_break
+                .is_some_and(|(node, _)| first.is_ancestor_or_self(source, node))
+            || children.len() != before.len()
+            || !same_style(id, source)
+        {
+            return false;
+        }
+        let mut has_span = false;
+        for (&local, &old) in children.iter().zip(before) {
+            if same_text(local, old) {
+                continue;
+            }
+            let node = &self.nodes[local];
+            let previous = &first.nodes[old];
+            let style = &cascade.computed[local];
+            if self.source_node_index(local) != Some(old)
+                || node.tag_name() != Some("span")
+                || previous.tag_name() != Some("span")
+                || style.display != DisplayValue::Inline
+                || style.position != PositionValue::Static
+                || style.float != FloatValue::None
+                || !same_style(local, old)
+                || !matches!((node.children.as_slice(), previous.children.as_slice()),
+                    ([text], [old_text]) if same_text(*text, *old_text))
+            {
+                return false;
+            }
+            has_span = true;
+        }
+        has_span
+    }
+
     /// The block boundary used to build a compact window, in local IDs.
     /// This survives retirement without consulting discarded line indices.
     #[doc(hidden)]

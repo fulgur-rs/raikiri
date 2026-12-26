@@ -580,6 +580,11 @@ pub(in crate::render) fn try_windows(
                     &previous.cascade,
                 );
             }
+            if groups.simple_paragraphs {
+                layout
+                    .document
+                    .inherit_continuation_spans(&layout.cascade, first, original);
+            }
             #[cfg(feature = "rendering-diagnostics")]
             {
                 *started = true;
