@@ -21,9 +21,9 @@ use crate::computed::{
     ComputedValues,
 };
 use crate::property::{
-    BORDER_WIDTH_MEDIUM_PX, ColumnWidthValue, CssWideKeyword, FloatValue, Length, PositionValue,
-    PropertyKey, PropertyValue, TextIndentValue, TextSpacingShorthand, TextWrapShorthand,
-    WhiteSpace,
+    BORDER_WIDTH_MEDIUM_PX, ColumnWidthValue, CssWideKeyword, FloatValue, GapRuleInsetSlot, Length,
+    PositionValue, PropertyKey, PropertyValue, TextIndentValue, TextSpacingShorthand,
+    TextWrapShorthand, WhiteSpace,
 };
 use crate::resolve::{
     ComputedColumnWidth, lift_background_size, lift_border_spacing, lift_box_shadow,
@@ -40,6 +40,14 @@ static INITIAL: LazyLock<ComputedValues> = LazyLock::new(ComputedValues::initial
 /// value the same way whether or not the type is `Copy`.
 fn dup<T: Clone>(value: &T) -> T {
     value.clone()
+}
+
+/// The specified value of the gap decoration inset `slot` of `source`.
+fn gap_rule_inset(source: &ComputedValues, slot: GapRuleInsetSlot) -> PropertyValue {
+    PropertyValue::GapRuleInset(
+        slot,
+        lift_length_percentage_or_normal(source.gap_rules.inset(slot)),
+    )
 }
 
 /// The computed `float` of `source`: CSS 2.1 section 9.7 computes it to `none`
@@ -301,6 +309,23 @@ keyword_defaults! {
     TextOverflow, false => PropertyValue::TextOverflow(dup(&source.text_overflow));
     LineClamp, false => PropertyValue::LineClamp(dup(&source.line_clamp));
     WebkitBoxOrient, false => PropertyValue::WebkitBoxOrient(dup(&source.webkit_box_orient));
+    RowRuleWidth, false => PropertyValue::RowRuleWidth(Length::Px(source.gap_rules.row_rule.width.px())),
+        initial => PropertyValue::RowRuleWidth(Length::Px(BORDER_WIDTH_MEDIUM_PX));
+    RowRuleStyle, false => PropertyValue::RowRuleStyle(source.gap_rules.row_rule.style());
+    RowRuleColor, false => PropertyValue::RowRuleColor(source.gap_rules.row_rule.color);
+    ColumnRuleBreak, false => PropertyValue::ColumnRuleBreak(source.gap_rules.column_break);
+    RowRuleBreak, false => PropertyValue::RowRuleBreak(source.gap_rules.row_break);
+    ColumnRuleVisibilityItems, false => PropertyValue::ColumnRuleVisibilityItems(source.gap_rules.column_visibility);
+    RowRuleVisibilityItems, false => PropertyValue::RowRuleVisibilityItems(source.gap_rules.row_visibility);
+    RuleOverlap, false => PropertyValue::RuleOverlap(source.gap_rules.overlap);
+    ColumnRuleEdgeInsetStart, false => gap_rule_inset(source, GapRuleInsetSlot::ColumnEdgeStart);
+    ColumnRuleEdgeInsetEnd, false => gap_rule_inset(source, GapRuleInsetSlot::ColumnEdgeEnd);
+    ColumnRuleInteriorInsetStart, false => gap_rule_inset(source, GapRuleInsetSlot::ColumnInteriorStart);
+    ColumnRuleInteriorInsetEnd, false => gap_rule_inset(source, GapRuleInsetSlot::ColumnInteriorEnd);
+    RowRuleEdgeInsetStart, false => gap_rule_inset(source, GapRuleInsetSlot::RowEdgeStart);
+    RowRuleEdgeInsetEnd, false => gap_rule_inset(source, GapRuleInsetSlot::RowEdgeEnd);
+    RowRuleInteriorInsetStart, false => gap_rule_inset(source, GapRuleInsetSlot::RowInteriorStart);
+    RowRuleInteriorInsetEnd, false => gap_rule_inset(source, GapRuleInsetSlot::RowInteriorEnd);
     LineHeight, true => PropertyValue::LineHeight(lift_line_height(source.line_height));
     LetterSpacing, true => {
         PropertyValue::LetterSpacing(lift_letter_spacing(source.letter_spacing_computed))

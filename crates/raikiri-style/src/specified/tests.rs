@@ -591,6 +591,7 @@ fn parent_fixture() -> ComputedValues {
             ellipsis: true,
         },
         webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited; set a value other than the initial `separate`.
         border_collapse: BorderCollapseValue::Collapse,
         // CSS Tables 3 §6.1: border-spacing is inherited; set values other than the initial `0px`

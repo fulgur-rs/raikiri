@@ -752,6 +752,13 @@ pub struct BoxState {
     /// the container's box that holds the row, with the fragmentainer of that
     /// box; `None` when the columns of the container do not form rows.
     pub(crate) row_column_gaps: Option<Vec<(f32, f32, f32, usize)>>,
+    /// The gaps between the rows of columns of such a container that lie in
+    /// the same box: the physical y of the middle of the gap, from the border
+    /// box of that box, with its fragmentainer. Row rules are drawn in them.
+    pub(crate) column_row_gaps: Vec<(f32, usize)>,
+    /// Where the tracks, lines and items of a grid or flex container that
+    /// paints gap decorations lie, from its last layout.
+    pub(crate) gap_layout: Option<Box<crate::gap_decorations::GapLayout>>,
     /// Authored writing mode retained for layout features that need the logical axes.
     pub(crate) authored_writing_mode: Option<WritingMode>,
     /// Writing mode inherited through the current DOM at the last style bridge.
@@ -892,6 +899,8 @@ impl BoxState {
             multicol_rows: Vec::new(),
             vertical_column_gaps: Vec::new(),
             row_column_gaps: None,
+            column_row_gaps: Vec::new(),
+            gap_layout: None,
             authored_writing_mode: None,
             used_writing_mode: WritingMode::HorizontalTb,
             under_vertical_writing: false,

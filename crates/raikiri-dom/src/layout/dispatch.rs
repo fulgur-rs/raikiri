@@ -8216,6 +8216,13 @@ impl LayoutSession<'_> {
         self.nodes[parent].grid_items_without_baseline = items.excluded;
         self.nodes[parent].grid_item_areas = items.areas;
         self.nodes[parent].grid_column_count = info.column_count();
+        self.nodes[parent].gap_layout = self
+            .source_computed(parent)
+            .filter(|values| crate::gap_decorations::has_gap_rules(values))
+            .map(|values| {
+                let rtl = values.direction == raikiri_style::property::Direction::Rtl;
+                Box::new(crate::gap_decorations::grid_layout(&info, rtl))
+            });
         self.context.grid_layout_info.insert(parent, info);
     }
 }

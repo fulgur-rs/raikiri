@@ -64,6 +64,7 @@ mod visual_tests;
 mod css_wide_tests;
 
 mod column_rule_tests;
+mod gap_rule_tests;
 
 mod aspect_ratio_tests;
 mod column_span_tests;

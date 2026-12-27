@@ -637,9 +637,47 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | BlockSize
         | TextOverflow
         | LineClamp
-        | WebkitBoxOrient => {
+        | WebkitBoxOrient
+        | RowRuleWidth
+        | RowRuleStyle
+        | RowRuleColor
+        | ColumnRuleBreak
+        | RowRuleBreak
+        | ColumnRuleEdgeInsetStart
+        | ColumnRuleEdgeInsetEnd
+        | ColumnRuleInteriorInsetStart
+        | ColumnRuleInteriorInsetEnd
+        | RowRuleEdgeInsetStart
+        | RowRuleEdgeInsetEnd
+        | RowRuleInteriorInsetStart
+        | RowRuleInteriorInsetEnd
+        | ColumnRuleVisibilityItems
+        | RowRuleVisibilityItems
+        | RuleOverlap => {
             return KeyClass::Longhand;
         }
+        RowRule
+        | Rule
+        | RuleColor
+        | RuleStyle
+        | RuleWidth
+        | RuleBreak
+        | RuleVisibilityItems
+        | ColumnRuleEdgeInset
+        | ColumnRuleInteriorInset
+        | RowRuleEdgeInset
+        | RowRuleInteriorInset
+        | ColumnRuleInsetStart
+        | ColumnRuleInsetEnd
+        | RowRuleInsetStart
+        | RowRuleInsetEnd
+        | ColumnRuleInset
+        | RowRuleInset
+        | RuleEdgeInset
+        | RuleInteriorInset
+        | RuleInsetStart
+        | RuleInsetEnd
+        | RuleInset => crate::property::gap_rule_longhand_keys(key),
     };
     KeyClass::Shorthand { longhands }
 }
@@ -1171,6 +1209,15 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)
         | PropertyValue::WebkitBoxOrient(_)
+        | PropertyValue::RowRuleWidth(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::GapRuleInset(..)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
         | PropertyValue::BorderCollapse(_)
         | PropertyValue::BorderSpacing(_)
         | PropertyValue::CaptionSide(_)
@@ -1211,6 +1258,11 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::ColumnRuleStyle(_)
         | PropertyValue::ColumnRuleColor(_)
         | PropertyValue::FontFeatureSettings(_) => expand_none(d, push),
+        PropertyValue::GapRuleShorthand(ref shorthand) => {
+            for longhand in shorthand.longhands.iter() {
+                push_longhand(longhand.clone());
+            }
+        }
         PropertyValue::ColumnRule(rule) => {
             push_longhand(PropertyValue::ColumnRuleWidth(rule.width));
             push_longhand(PropertyValue::ColumnRuleStyle(rule.style));

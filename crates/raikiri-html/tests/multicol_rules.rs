@@ -363,9 +363,12 @@ fn column_properties_do_not_apply_to_flex_grid_or_table_boxes() {
     ] {
         let document = lay_out(
             "<div class=mc><p>A</p><p>B</p><p>C</p><p>D</p></div>",
-            &format!(".mc{{display:{display};column-rule:4px solid red}}"),
+            &format!(".mc{{display:{display};columns:2;column-rule:4px solid red}}"),
         );
-        assert!(rules(&document).is_empty(), "{display}");
+        // A flex container draws its column rule in the gaps between its
+        // items (CSS Gaps 1); none of these boxes makes columns of its own.
+        let expected = if display.ends_with("flex") { 3 } else { 0 };
+        assert_eq!(rules(&document).len(), expected, "{display}");
     }
 }
 

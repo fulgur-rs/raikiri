@@ -1881,6 +1881,27 @@ fn record_in(
         }
     }
     tree.nodes[index].row_column_gaps = Some(gaps);
+    // Row rules go in the gaps between two rows of columns in the same box;
+    // a spanner is a row of its own and has none.
+    let spans = |row: usize| {
+        arrangement
+            .placed
+            .iter()
+            .any(|placed| placed.row == row && items[placed.piece.item].spanner)
+    };
+    let mut row_gaps = Vec::new();
+    for row_index in 1..rows.len() {
+        let (previous_at, previous_top) = row_box(row_index - 1);
+        let (at, top) = row_box(row_index);
+        if at == previous_at && !spans(row_index - 1) && !spans(row_index) {
+            let end = previous_top + rows[row_index - 1].length;
+            row_gaps.push((
+                (end + top) / 2.0,
+                tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
+            ));
+        }
+    }
+    tree.nodes[index].column_row_gaps = row_gaps;
     // How far the columns reach, past the container where they overflow it.
     Some(reach)
 }

@@ -726,6 +726,7 @@ fn non_initial_parent() -> ComputedValues {
             ellipsis: true,
         },
         webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited, so use a value
         // different from the initial `separate` (as above).
         border_collapse: BorderCollapseValue::Collapse,

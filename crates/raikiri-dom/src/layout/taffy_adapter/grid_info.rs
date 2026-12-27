@@ -16,6 +16,9 @@ pub(crate) struct GridItemLines {
     pub(crate) column_end: u16,
 }
 
+/// Where a grid track starts and ends along its axis.
+pub(crate) type TrackExtent = (f32, f32);
+
 /// How many rows a grid has before, in and after its explicit grid.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct GridRowCounts {
@@ -65,6 +68,23 @@ impl GridInfo {
             DetailedLayoutInfo::Grid(grid) => Some(grid),
             DetailedLayoutInfo::None => None,
         }
+    }
+
+    /// The extent of each column and each row track, implicit ones included,
+    /// relative to the container's border box, in the order of the tracks.
+    pub(crate) fn track_extents(&self) -> (Vec<TrackExtent>, Vec<TrackExtent>) {
+        let extents = |positions: &[taffy::Line<f32>]| {
+            positions
+                .iter()
+                .map(|line| (line.start, line.end))
+                .collect::<Vec<_>>()
+        };
+        self.grid().map_or_else(Default::default, |grid| {
+            (
+                extents(&grid.columns.positions),
+                extents(&grid.rows.positions),
+            )
+        })
     }
 
     /// The number of columns, implicit ones included.

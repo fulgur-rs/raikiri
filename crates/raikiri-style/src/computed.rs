@@ -2166,6 +2166,9 @@ pub struct ComputedValues {
     /// `-webkit-box-orient`. **non-inherited**, initial:
     /// [`WebkitBoxOrient::Horizontal`]. Computed value = specified value.
     pub webkit_box_orient: WebkitBoxOrient,
+    /// The gap decorations other than `column-rule-*` (CSS Gaps 1).
+    /// **non-inherited**, initial: [`ComputedGapRules::INITIAL`].
+    pub gap_rules: ComputedGapRules,
     /// `border-collapse`. **inherited**, initial:
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6 "Borders"
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>,
@@ -2731,6 +2734,7 @@ impl ComputedValues {
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
             webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: ComputedGapRules::INITIAL,
             // CSS Tables 3 §6: initial border-collapse is `separate`
             // (inherited; used to seed the root).
             border_collapse: BorderCollapseValue::Separate,
@@ -2813,3 +2817,50 @@ pub use cssom::ComputedProperty;
 
 #[cfg(test)]
 mod tests;
+
+/// The computed gap decorations other than `column-rule-*` (CSS Gaps 1
+/// <https://drafts.csswg.org/css-gaps-1/>). All of them are non-inherited.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComputedGapRules {
+    /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
+    pub row_rule: ComputedBorder,
+    /// `column-rule-break`.
+    pub column_break: crate::property::RuleBreak,
+    /// `row-rule-break`.
+    pub row_break: crate::property::RuleBreak,
+    /// The insets in [`crate::property::GapRuleInsetSlot::ALL`] order, with
+    /// relative lengths absolutized; `Normal` is `overlap-join`.
+    pub insets: [ComputedLengthPercentageOrNormal; 8],
+    /// `column-rule-visibility-items`.
+    pub column_visibility: crate::property::RuleVisibilityItems,
+    /// `row-rule-visibility-items`.
+    pub row_visibility: crate::property::RuleVisibilityItems,
+    /// `rule-overlap`.
+    pub overlap: crate::property::RuleOverlap,
+}
+
+impl ComputedGapRules {
+    /// The initial values.
+    pub const INITIAL: Self = Self {
+        row_rule: ComputedBorder {
+            width: ComputedLength::ZERO,
+            style: BorderStyle::None,
+            color: BorderColor::CurrentColor,
+        },
+        column_break: crate::property::RuleBreak::Normal,
+        row_break: crate::property::RuleBreak::Normal,
+        insets: [ComputedLengthPercentageOrNormal::Px(0.0); 8],
+        column_visibility: crate::property::RuleVisibilityItems::Normal,
+        row_visibility: crate::property::RuleVisibilityItems::Normal,
+        overlap: crate::property::RuleOverlap::RowOverColumn,
+    };
+
+    /// The inset of `slot`.
+    pub fn inset(
+        &self,
+        slot: crate::property::GapRuleInsetSlot,
+    ) -> ComputedLengthPercentageOrNormal {
+        self.insets[slot.index()]
+    }
+}

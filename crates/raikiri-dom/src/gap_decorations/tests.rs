@@ -1,0 +1,385 @@
+use super::*;
+use crate::layout::test_support::{cascaded, html_body};
+use crate::layout_single_page;
+use raikiri_traits::PageBox;
+
+/// The rules of a container styled `css` with `items` children, each styled
+/// by its entry, laid out on one page.
+fn container_rules(css: &str, items: &[&str]) -> Vec<GapRuleRect> {
+    let (mut doc, body) = html_body();
+    let container = doc.append_element(Some(body), "div", Some(css));
+    for item in items {
+        doc.append_element(Some(container), "div", Some(*item));
+    }
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    doc.column_rules
+        .get(&container)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn summary(rules: &[GapRuleRect]) -> Vec<(GapAxis, [f32; 4])> {
+    rules
+        .iter()
+        .map(|rule| {
+            let rect = rule.rect;
+            (rule.axis, [rect.x, rect.y, rect.width, rect.height])
+        })
+        .collect()
+}
+
+const GRID: &str = "display:grid;grid-template-columns:50px 50px;grid-template-rows:20px 20px;\
+    gap:10px;width:110px;column-rule:2px solid red;row-rule:4px solid blue";
+
+#[test]
+fn grid_rules_run_through_the_intersections_and_row_rules_paint_last() {
+    let rules = container_rules(GRID, &["", "", "", ""]);
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 50.0]),
+            (GapAxis::Row, [0.0, 23.0, 110.0, 4.0]),
+        ]
+    );
+    assert!(rules[0].vertical && !rules[1].vertical);
+}
+
+#[test]
+fn column_over_row_paints_the_column_rules_last() {
+    let rules = container_rules(
+        &format!("{GRID};rule-overlap:column-over-row"),
+        &["", "", "", ""],
+    );
+    assert_eq!(
+        rules.iter().map(|rule| rule.axis).collect::<Vec<_>>(),
+        [GapAxis::Row, GapAxis::Column]
+    );
+}
+
+#[test]
+fn a_spanning_item_breaks_the_rule_it_covers() {
+    let rules = container_rules(
+        &format!("{GRID};row-rule:none"),
+        &["grid-column:span 2", "", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [(GapAxis::Column, [54.0, 30.0, 2.0, 20.0])]
+    );
+    // `none` still draws one rule across the whole gap.
+    let rules = container_rules(
+        &format!("{GRID};row-rule:none;column-rule-break:none"),
+        &["grid-column:span 2", "", ""],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Column, [54.0, 0.0, 2.0, 50.0])]);
+}
+
+#[test]
+fn intersection_breaks_split_at_every_junction() {
+    let rules = container_rules(
+        &format!("{GRID};row-rule:none;column-rule-break:intersection"),
+        &["", "", "", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Column, [54.0, 30.0, 2.0, 20.0]),
+        ]
+    );
+}
+
+#[test]
+fn insets_shrink_the_segments_at_edges_and_junctions() {
+    let rules = container_rules(
+        &format!(
+            "{GRID};row-rule:none;column-rule-break:intersection;\
+             column-rule-edge-inset:5px;column-rule-interior-inset:50% 2px"
+        ),
+        &["", "", "", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [54.0, 5.0, 2.0, 13.0]),
+            (GapAxis::Column, [54.0, 35.0, 2.0, 10.0]),
+        ]
+    );
+    // `overlap-join` reaches across half the junction and half the crossing
+    // rule; a calc() inset resolves its percentage against the junction.
+    let rules = container_rules(
+        &format!(
+            "{GRID};column-rule-break:intersection;column-rule-interior-inset:overlap-join calc(10% + 1px)"
+        ),
+        &["", "", "", ""],
+    );
+    assert_eq!(
+        summary(&rules)[..2],
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 18.0]),
+            (GapAxis::Column, [54.0, 23.0, 2.0, 27.0]),
+        ]
+    );
+}
+
+#[test]
+fn visibility_items_skip_gaps_next_to_empty_cells() {
+    let between = container_rules(
+        &format!("{GRID};row-rule:none;column-rule-visibility-items:between"),
+        &["", "", ""],
+    );
+    assert_eq!(
+        summary(&between),
+        [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]
+    );
+    let around = container_rules(
+        &format!("{GRID};row-rule:none;column-rule-visibility-items:around"),
+        &["", "", ""],
+    );
+    assert_eq!(
+        summary(&around),
+        [(GapAxis::Column, [54.0, 0.0, 2.0, 50.0])]
+    );
+}
+
+#[test]
+fn right_to_left_grids_swap_the_ends_of_row_rules() {
+    let rules = container_rules(
+        &format!("{GRID};direction:rtl;column-rule:none;row-rule-edge-inset:10px 0"),
+        &["", "", "", ""],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Row, [0.0, 23.0, 100.0, 4.0])]);
+}
+
+#[test]
+fn flex_rules_separate_items_and_lines() {
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;width:110px;gap:10px;\
+         column-rule:2px solid red;row-rule:4px solid blue",
+        &[
+            "width:50px;height:20px",
+            "width:50px;height:20px",
+            "width:30px;height:10px",
+        ],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Row, [0.0, 23.0, 110.0, 4.0]),
+        ]
+    );
+}
+
+#[test]
+fn flex_items_inside_a_contents_child_are_the_items() {
+    let (mut doc, body) = html_body();
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some(
+            "display:flex;flex-wrap:wrap;width:110px;gap:10px;\
+             column-rule:2px solid red;row-rule:4px solid blue",
+        ),
+    );
+    let contents = doc.append_element(Some(container), "span", Some("display:contents"));
+    for _ in 0..2 {
+        doc.append_element(Some(contents), "div", Some("width:50px;height:20px"));
+    }
+    doc.append_element(Some(container), "div", Some("width:30px;height:10px"));
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    assert_eq!(
+        summary(&doc.column_rules[&container]),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Row, [0.0, 23.0, 110.0, 4.0]),
+        ]
+    );
+}
+
+#[test]
+fn grid_rules_survive_a_second_layout() {
+    let (mut doc, body) = html_body();
+    let container = doc.append_element(Some(body), "div", Some(GRID));
+    for _ in 0..4 {
+        doc.append_element(Some(container), "div", Some(""));
+    }
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    let first = doc.column_rules[&container].clone();
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    assert_eq!(doc.column_rules.get(&container), Some(&first));
+}
+
+#[test]
+fn column_flex_rules_run_across_the_main_axis() {
+    let rules = container_rules(
+        "display:flex;flex-direction:column;width:110px;row-gap:10px;row-rule:2px solid red",
+        &["height:20px", "height:20px"],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Row, [0.0, 24.0, 110.0, 2.0])]);
+    assert!(!rules[0].vertical);
+}
+
+#[test]
+fn single_line_flex_rules_take_their_edge_insets() {
+    let rules = container_rules(
+        "display:flex;width:110px;height:40px;column-gap:10px;\
+         column-rule:2px solid red;column-rule-edge-inset:5px 10px",
+        &["width:50px", "width:50px"],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Column, [54.0, 5.0, 2.0, 25.0])]);
+}
+
+#[test]
+fn inset_offsets_resolve_against_the_junction() {
+    let calc = raikiri_style::property::CalcLengthPercentage {
+        percent: 50.0,
+        px: 1.0,
+    };
+    assert_eq!(
+        inset_offset(
+            ComputedLengthPercentageOrNormal::Calc(calc),
+            Some(10.0),
+            0.0
+        ),
+        6.0
+    );
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Percent(50.0), None, 0.0),
+        0.0
+    );
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Normal, None, 4.0),
+        0.0
+    );
+}
+
+#[test]
+fn stretched_flex_lines_share_the_free_room() {
+    let rules = container_rules(
+        "display:flex;column-gap:10px;row-gap:10px;height:100px;width:100px;\
+         column-rule:10px solid green;row-rule:10px solid green;flex-wrap:wrap",
+        &[
+            "width:45px",
+            "width:45px",
+            "width:45px;height:5px",
+            "width:45px",
+        ],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [45.0, 0.0, 10.0, 42.5]),
+            (GapAxis::Column, [45.0, 52.5, 10.0, 47.5]),
+            (GapAxis::Row, [0.0, 42.5, 100.0, 10.0]),
+        ]
+    );
+}
+
+#[test]
+fn reversed_and_reordered_flex_items_keep_their_gaps() {
+    let rules = container_rules(
+        "display:flex;flex-direction:row-reverse;width:110px;height:20px;column-gap:10px;\
+         column-rule:2px solid red",
+        &["width:50px", "width:50px;margin-left:-20px"],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]);
+    let rules = container_rules(
+        "display:flex;width:130px;height:20px;column-gap:10px;column-rule:2px solid red",
+        &["width:30px;order:2", "width:30px", "width:30px;order:1"],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [34.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Column, [74.0, 0.0, 2.0, 20.0]),
+        ]
+    );
+}
+
+const BLOCK_40: &str = "display:block;height:40px";
+
+#[test]
+fn wrapped_rows_of_columns_draw_row_rules_except_beside_a_spanner() {
+    let mc = "display:block;width:130px;height:200px;column-count:2;column-width:60px;column-height:40px;\
+              column-wrap:wrap;column-fill:auto;gap:10px;column-rule:2px solid red;\
+              row-rule:4px solid blue";
+    let rules = container_rules(mc, &[BLOCK_40, BLOCK_40, BLOCK_40, BLOCK_40]);
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [64.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [64.0, 50.0, 2.0, 40.0]),
+            (GapAxis::Row, [0.0, 43.0, 130.0, 4.0]),
+        ]
+    );
+    let rules = container_rules(
+        &format!("{mc};column-rule:none"),
+        &[
+            BLOCK_40,
+            BLOCK_40,
+            "display:block;column-span:all;height:10px",
+            BLOCK_40,
+            BLOCK_40,
+        ],
+    );
+    // The spanner takes the room of the first row, so its content goes on
+    // in two more rows; only the gap between those two has a row rule.
+    assert_eq!(summary(&rules), [(GapAxis::Row, [0.0, 93.0, 130.0, 4.0])]);
+}
+
+#[test]
+fn column_rules_of_multicol_containers_take_their_edge_insets() {
+    let (mut doc, body) = html_body();
+    let container = doc.append_element(
+        Some(body),
+        "div",
+        Some("display:block;width:110px;height:100px;column-count:2;column-gap:10px;column-fill:auto;\
+              column-rule:2px solid red;column-rule-edge-inset:4px 10%"),
+    );
+    doc.append_element(Some(container), "div", Some("display:block;height:200px"));
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    assert_eq!(
+        summary(&doc.column_rules[&container]),
+        [(GapAxis::Column, [54.0, 4.0, 2.0, 96.0])]
+    );
+}
+
+#[test]
+fn packed_flex_lines_keep_their_own_extent() {
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;align-content:start;width:110px;height:100px;\
+         gap:10px;row-rule:4px solid blue",
+        &["width:60px;height:20px", "width:60px;height:30px"],
+    );
+    // Only row rules: the gap between the items of a line has none.
+    assert_eq!(summary(&rules), [(GapAxis::Row, [0.0, 23.0, 110.0, 4.0])]);
+}
+
+#[test]
+fn reversed_wrapping_flex_items_start_lines_from_the_right() {
+    let rules = container_rules(
+        "display:flex;flex-direction:row-reverse;flex-wrap:wrap;align-content:start;\
+         width:110px;gap:10px;column-rule:2px solid red;row-rule:4px solid blue",
+        &[
+            "width:50px;height:20px",
+            "width:50px;height:20px",
+            "width:50px;height:20px",
+        ],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Row, [0.0, 23.0, 110.0, 4.0]),
+        ]
+    );
+}
