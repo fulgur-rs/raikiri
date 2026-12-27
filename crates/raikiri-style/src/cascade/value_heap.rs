@@ -25,7 +25,7 @@ use crate::property::{
     BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
     FilterFunction, FontFeatureSettings, FontLanguageOverride, FontPaletteValue,
     FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue, HyphenateCharacter,
-    ListStyleType, PositionValue, TextEmphasisStyle,
+    ListStyleType, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -208,6 +208,9 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         transform_origin: _,
         transform_origin_z: _,
         transform_box: _,
+        shape_outside,
+        shape_margin: _,
+        shape_image_threshold: _,
         filter,
         table_layout: _,
         text_overflow: _,
@@ -274,6 +277,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + image(&border_image.source, &parent.border_image.source)
         + image(mask_image, &parent.mask_image)
         + clip_path_heap(clip_path)
+        + shape_outside_heap(shape_outside)
         + list(transform, &parent.transform, |_| 0)
         + list(filter, &parent.filter, |filter| match filter { FilterFunction::Url(url) => url.capacity() as u64, _ => 0 })
 }
@@ -512,16 +516,27 @@ fn areas(value: &GridTemplateAreasValue, parent: &GridTemplateAreasValue) -> u64
 fn clip_path_heap(value: &ClipPath) -> u64 {
     match value {
         ClipPath::Url(url) => url.capacity() as u64,
-        ClipPath::BasicShape { shape, .. } => {
-            size_of::<BasicShape>() as u64
-                + match &**shape {
-                    BasicShape::Polygon(polygon) => vec_heap(&polygon.points, |_| 0),
-                    BasicShape::Path(path) => path.path.capacity() as u64,
-                    _ => 0,
-                }
-        }
+        ClipPath::BasicShape { shape, .. } => basic_shape_heap(shape),
         _ => 0,
     }
+}
+
+/// `shape-outside` is not inherited, and the node holds its own copy.
+fn shape_outside_heap(value: &ShapeOutside) -> u64 {
+    match value {
+        ShapeOutside::Shape { shape, .. } => basic_shape_heap(shape),
+        ShapeOutside::Image(source) => image(source, &BackgroundImage::None),
+        _ => 0,
+    }
+}
+
+fn basic_shape_heap(shape: &BasicShape) -> u64 {
+    size_of::<BasicShape>() as u64
+        + match shape {
+            BasicShape::Polygon(polygon) => vec_heap(&polygon.points, |_| 0),
+            BasicShape::Path(path) => path.path.capacity() as u64,
+            _ => 0,
+        }
 }
 
 fn environment(

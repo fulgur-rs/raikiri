@@ -10420,6 +10420,50 @@ pub enum GeometryBox {
     ViewBox,
 }
 
+/// `<shape-box>` (CSS Shapes 1 §4.1): the box of a float that
+/// `shape-outside` takes as its shape, or draws a basic shape in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShapeBox {
+    /// `margin-box`.
+    MarginBox,
+    /// `border-box`.
+    BorderBox,
+    /// `padding-box`.
+    PaddingBox,
+    /// `content-box`.
+    ContentBox,
+}
+
+css_keywords!(ShapeBox {
+    MarginBox => "margin-box",
+    BorderBox => "border-box",
+    PaddingBox => "padding-box",
+    ContentBox => "content-box",
+});
+
+/// Specified and computed value of `shape-outside` (CSS Shapes 1 §4.1):
+/// `none | [ <basic-shape> || <shape-box> ] | <image>`. **Non-inherited**.
+///
+/// Lengths inside a basic shape stay as specified, as they do for
+/// [`ClipPath`]; layout resolves them against the float's reference box.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeOutside {
+    /// `none`: the float area is the margin box.
+    None,
+    /// A `<shape-box>` alone: the box, with its rounded corners.
+    Box(ShapeBox),
+    /// A `<basic-shape>` drawn in `reference`, the margin box when `None`.
+    Shape {
+        /// The basic shape.
+        shape: Box<BasicShape>,
+        /// The reference box that the shape is drawn in.
+        reference: Option<ShapeBox>,
+    },
+    /// An `<image>` whose alpha above `shape-image-threshold` is the shape.
+    Image(BackgroundImage),
+}
+
 css_keywords!(GeometryBox {
     BorderBox => "border-box",
     PaddingBox => "padding-box",
@@ -12444,6 +12488,17 @@ pub enum PropertyValue {
     /// `transform-box` — **non-inherited**, initial:
     /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
     TransformBox(TransformBox),
+    /// `shape-outside` — **non-inherited**, initial [`ShapeOutside::None`]
+    /// (CSS Shapes 1 §4.1; see [`ShapeOutside`]).
+    ShapeOutside(ShapeOutside),
+    /// `shape-margin: <length-percentage [0,∞]>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.3). The length stays as specified, as
+    /// the lengths of a basic shape do; a percentage is of the width of the
+    /// containing block.
+    ShapeMargin(Length),
+    /// `shape-image-threshold: <opacity-value>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.2), clamped to `0..=1`.
+    ShapeImageThreshold(f32),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -13495,6 +13550,10 @@ pub enum PropertyKey {
     // transform-box (CSS Transforms 1 §6, semantics on the matching
     // PropertyValue variant); a disjoint one-to-one field.
     TransformBox,
+    // CSS Shapes 1 shape-outside, shape-margin and shape-image-threshold.
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
 }
 
 impl PropertyValue {
@@ -13820,6 +13879,9 @@ impl PropertyValue {
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
             PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
+            PropertyValue::ShapeOutside(_) => PropertyKey::ShapeOutside,
+            PropertyValue::ShapeMargin(_) => PropertyKey::ShapeMargin,
+            PropertyValue::ShapeImageThreshold(_) => PropertyKey::ShapeImageThreshold,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -15041,6 +15103,9 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
         "transform-box" => PropertyKey::TransformBox,
+        "shape-outside" => PropertyKey::ShapeOutside,
+        "shape-margin" => PropertyKey::ShapeMargin,
+        "shape-image-threshold" => PropertyKey::ShapeImageThreshold,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

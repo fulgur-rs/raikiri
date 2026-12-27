@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 213;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 215;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5401,6 +5401,12 @@ property_key_samples! {
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
+    // CSS Shapes 1 §6 — non-initial.
+    ShapeOutside => PropertyValue::ShapeOutside(crate::property::ShapeOutside::Box(
+        crate::property::ShapeBox::BorderBox,
+    )),
+    ShapeMargin => PropertyValue::ShapeMargin(Length::Em(2.0)),
+    ShapeImageThreshold => PropertyValue::ShapeImageThreshold(0.5),
     // CSS Transforms Level 1 §4 — non-initial (a `translate()` with
     // an `Em`/`Percent` payload, not empty-list `none`) so this
     // sample would exercise a would-be phase-3 absolutization of the
@@ -5969,6 +5975,9 @@ property_value_variant_registry! {
     WillChange,
     MaskImage,
     ClipPath,
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
     Transform,
     Filter,
     Translate,
@@ -6872,6 +6881,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `<basic-shape>` support, `ClipPath` doc's scope note), so
             // `None` here needs no `BackgroundImage`-style caveat.
             | PropertyValue::ClipPath(_) => None,
+            // `shape-outside` lengths are resolved by layout against the
+            // float's boxes, and `shape-image-threshold` is a number.
+            PropertyValue::ShapeOutside(_) | PropertyValue::ShapeImageThreshold(_) => None,
+            PropertyValue::ShapeMargin(l) => length(*l),
             PropertyValue::Transform(items) => items.iter().find_map(|f| match *f {
                 TransformFunction::Translate(tx, ty) => {
                     length_percentage_or_calc(tx).or_else(|| length_percentage_or_calc(ty))

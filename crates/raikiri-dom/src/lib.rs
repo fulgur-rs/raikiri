@@ -62,6 +62,8 @@ mod normal_line_height;
 mod page_projection;
 mod restyle;
 mod running;
+#[doc(hidden)]
+pub mod shape_geometry;
 // cov:ignore: public re-exports have no runtime behavior to measure.
 pub use running::{
     MAX_GENERATED_TEXT_BYTES, ResolvedPageGeometry, RunningElementPage, RunningIndex,

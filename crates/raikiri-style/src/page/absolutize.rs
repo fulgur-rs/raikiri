@@ -629,6 +629,8 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::ImageRendering(_)
         | PropertyValue::Isolation(_)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeImageThreshold(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)
         | PropertyValue::Contain(_)
@@ -945,6 +947,12 @@ pub(super) fn absolutize_in_page_context(
                 resolve_length(v, font_size, own_line_height, ctx).px(),
             ))
         }
+        // A percentage of `shape-margin` stays one: it resolves against the
+        // containing block in layout (CSS Shapes 1 §6.3).
+        PropertyValue::ShapeMargin(v) => PropertyValue::ShapeMargin(match v {
+            Length::Percent(_) => v,
+            v => Length::Px(resolve_length(v, font_size, own_line_height, ctx).px()),
+        }),
         PropertyValue::OverflowClipMargin(v) => PropertyValue::OverflowClipMargin(crate::property::OverflowClipMargin {
             visual_box: v.visual_box,
             offset: Length::Px(resolve_length(v.offset, font_size, own_line_height, ctx).px()),

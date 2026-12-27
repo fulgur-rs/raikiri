@@ -1,0 +1,439 @@
+//! The float area of a float with `shape-outside` (CSS Shapes 1 §3, §4):
+//! the shape that the lines beside the float wrap around, in place of its
+//! margin box.
+
+use crate::shape_geometry::{ResolvedShape, ShapeLengths, resolve_basic_shape};
+use kurbo::{BezPath, PathEl, Point, Rect, Shape};
+use raikiri_layout_geometry::Edges;
+use raikiri_style::property::{ShapeBox, ShapeOutside};
+use raikiri_style::{ComputedValues, ResolveContext, used_line_height_length};
+
+use super::protocol::FloatDirection;
+
+/// How far apart the points of a curve are flattened, in px.
+const TOLERANCE: f64 = 0.002;
+
+/// The longest step between the points of an outline that `shape-margin`
+/// rounds, in px.
+const MARGIN_STEP: f32 = 0.25;
+
+/// The float area of one float, in the coordinates of its margin box.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FloatShape {
+    /// The outline of the shape, flattened into closed polygons.
+    outlines: Vec<Vec<(f32, f32)>>,
+    /// The `shape-margin` around the outline.
+    margin: f32,
+    /// The size of the margin box, which clips the float area.
+    size: (f32, f32),
+}
+
+/// The decoded image of an image shape, and whether it is stretched over
+/// the content box, as the picture of an `<img>` is. Any other float
+/// places it at its natural size at the start of its content box, as
+/// Chromium does.
+#[derive(Clone, Copy)]
+pub(crate) struct ShapeImage<'a> {
+    pub(crate) pixels: &'a raikiri_traits::DecodedImage,
+    pub(crate) stretched: bool,
+}
+
+/// What sizes the boxes of a float.
+pub(crate) struct FloatBoxes {
+    /// The margin-box size.
+    pub(crate) size: (f32, f32),
+    /// The margins.
+    pub(crate) margin: Edges<f32>,
+    /// The width of the containing block, which percentages of the padding
+    /// and of `shape-margin` resolve against.
+    pub(crate) containing_width: f32,
+}
+
+impl FloatShape {
+    /// The float area of the float styled `cv`, or `None` when it is the
+    /// margin box. `root` is the style of the root element, which `rem` and
+    /// `rlh` lengths resolve against, and `image` the image of an image
+    /// shape.
+    pub(crate) fn of(
+        cv: &ComputedValues,
+        root: &ComputedValues,
+        boxes: &FloatBoxes,
+        image: Option<ShapeImage<'_>>,
+    ) -> Option<Self> {
+        let context = ResolveContext::with_root_line_height(
+            root.font_size,
+            used_line_height_length(root.line_height, root.font_size),
+        );
+        let lengths = ShapeLengths {
+            font_size: cv.font_size,
+            line_height: used_line_height_length(cv.line_height, cv.font_size),
+            context: &context,
+        };
+        let path = match &cv.shape_outside {
+            ShapeOutside::Box(shape_box) => {
+                let (rect, radii) = reference_box(cv, boxes, *shape_box);
+                rounded_rect(rect, radii)
+            }
+            ShapeOutside::Shape { shape, reference } => {
+                let (rect, _) = reference_box(cv, boxes, reference.unwrap_or(ShapeBox::MarginBox));
+                match resolve_basic_shape(shape, rect, &lengths)? {
+                    ResolvedShape::Inset { rect, radii } => rounded_rect(rect, radii),
+                    ResolvedShape::Circle { center, radius } => {
+                        kurbo::Circle::new(center, radius).to_path(TOLERANCE)
+                    }
+                    ResolvedShape::Ellipse { center, radii } => {
+                        kurbo::Ellipse::new(center, radii, 0.0).to_path(TOLERANCE)
+                    }
+                    ResolvedShape::Polygon(points, _) => polygon(&points),
+                    resolved => {
+                        // Kept on one line: its `else` only serves shapes that
+                        // a later version may add.
+                        #[rustfmt::skip]
+                        let ResolvedShape::Path(path, _) = resolved else { return None };
+                        path
+                    }
+                }
+            }
+            ShapeOutside::Image(_) => {
+                let image = image?;
+                let (mut rect, _) = reference_box(cv, boxes, ShapeBox::ContentBox);
+                if !image.stretched {
+                    rect = Rect::from_origin_size(
+                        rect.origin(),
+                        (
+                            f64::from(image.pixels.width),
+                            f64::from(image.pixels.height),
+                        ),
+                    );
+                }
+                image_path(image.pixels, rect, cv.shape_image_threshold)
+            }
+            _ => return None,
+        };
+        let margin = lengths
+            .px(cv.shape_margin, f64::from(boxes.containing_width))
+            .max(0.0) as f32;
+        Some(Self {
+            outlines: flatten(&path),
+            margin,
+            size: boxes.size,
+        })
+    }
+
+    /// [`Self::of`] for the element `node` of `doc`.
+    pub(crate) fn of_node(
+        cascade: &raikiri_style::CascadeResult,
+        doc: &crate::Document,
+        node: usize,
+        boxes: &FloatBoxes,
+    ) -> Option<Self> {
+        let cv = cascade.computed.get(node)?;
+        if matches!(cv.shape_outside, ShapeOutside::None) {
+            return None;
+        }
+        let root = doc
+            .document_element_index()
+            .and_then(|root| cascade.computed.get(root))
+            .unwrap_or(cv);
+        let image = doc.shape_image(node).map(|pixels| ShapeImage {
+            pixels,
+            stretched: doc.get_node(node).and_then(|node| node.tag_name()) == Some("img"),
+        });
+        Self::of(cv, root, boxes, image)
+    }
+
+    /// The edge of the float area that faces the lines, from the margin-box
+    /// left edge, over the band from `top` to `bottom` below the margin-box
+    /// top: the right-most point of the area for a left float, the left-most
+    /// one for a right float. `None` when no part of the area is in the band,
+    /// so that the float takes no room from a line there.
+    pub(crate) fn inline_edge(
+        &self,
+        top: f32,
+        bottom: f32,
+        direction: FloatDirection,
+    ) -> Option<f32> {
+        // The margin box clips the area.
+        let (top, bottom) = (top.max(0.0), bottom.min(self.size.1));
+        if bottom < top {
+            return None;
+        }
+        let left = direction == FloatDirection::Left;
+        let margin = self.margin;
+        let mut edge: Option<f32> = None;
+        let mut take = |x: f32| {
+            edge = Some(match edge {
+                None => x,
+                Some(edge) if left => edge.max(x),
+                Some(edge) => edge.min(x),
+            });
+        };
+        // How far the margin reaches out sideways from a point of the
+        // outline at `y`, or `None` when it does not reach the band.
+        let reach = |y: f32| {
+            let off = (top - y).max(y - bottom).max(0.0);
+            (off <= margin).then(|| (margin * margin - off * off).max(0.0).sqrt())
+        };
+        let (low, high) = (top - margin, bottom + margin);
+        for outline in &self.outlines {
+            for (index, &start) in outline.iter().enumerate() {
+                let end = outline[(index + 1) % outline.len()];
+                let Some((a, b)) = clip_segment(start, end, low, high) else {
+                    continue;
+                };
+                let steps = if margin > 0.0 {
+                    ((b.0 - a.0).hypot(b.1 - a.1) / MARGIN_STEP).ceil().max(1.0) as usize
+                } else {
+                    1
+                };
+                for step in 0..=steps {
+                    let t = step as f32 / steps as f32;
+                    let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    if let Some(reach) = reach(y) {
+                        take(if left { x + reach } else { x - reach });
+                    }
+                }
+            }
+        }
+        edge.map(|edge| edge.clamp(0.0, self.size.0))
+    }
+}
+
+/// The float area that `image` gives when it is drawn over `rect` (CSS
+/// Shapes 1 §4.1): the pixels whose alpha is above `threshold`. Only
+/// the extent of each row matters to the lines beside the float, so each run
+/// of rows with the same extent becomes one rectangle.
+fn image_path(image: &raikiri_traits::DecodedImage, rect: Rect, threshold: f32) -> BezPath {
+    let (width, height) = (image.width as usize, image.height as usize);
+    let mut path = BezPath::new();
+    if width == 0 || height == 0 {
+        return path;
+    }
+    let (scale_x, scale_y) = (rect.width() / width as f64, rect.height() / height as f64);
+    let limit = threshold.clamp(0.0, 1.0) * 255.0;
+    let extent = |row: usize| {
+        let pixels = image.rgba.get(row * width * 4..(row + 1) * width * 4)?;
+        let opaque = |x: &usize| f32::from(pixels[x * 4 + 3]) > limit;
+        let first = (0..width).find(opaque)?;
+        let last = (0..width).rev().find(opaque)?;
+        Some((first, last + 1))
+    };
+    let mut row = 0;
+    while row < height {
+        let Some(span) = extent(row) else {
+            row += 1;
+            continue;
+        };
+        let start = row;
+        while row < height && extent(row) == Some(span) {
+            row += 1;
+        }
+        path.extend(
+            Rect::new(
+                rect.x0 + span.0 as f64 * scale_x,
+                rect.y0 + start as f64 * scale_y,
+                rect.x0 + span.1 as f64 * scale_x,
+                rect.y0 + row as f64 * scale_y,
+            )
+            .path_elements(TOLERANCE),
+        );
+    }
+    path
+}
+
+/// The box `shape_box` of the float with `boxes`, in the coordinates of its
+/// margin box, and its used corner radii (CSS Shapes 1 §4.1: the radii of
+/// the margin box grow with the margins as a box shadow's spread does).
+fn reference_box(
+    cv: &ComputedValues,
+    boxes: &FloatBoxes,
+    shape_box: ShapeBox,
+) -> (Rect, [[f64; 2]; 4]) {
+    let margin = boxes.margin;
+    let border_box = Rect::new(
+        f64::from(margin.left),
+        f64::from(margin.top),
+        f64::from(boxes.size.0 - margin.right),
+        f64::from(boxes.size.1 - margin.bottom),
+    );
+    let radii = cv
+        .border_radius
+        .used(border_box.width() as f32, border_box.height() as f32)
+        .map(|corner| corner.map(f64::from));
+    let border = [
+        cv.border.top.width().px(),
+        cv.border.right.width().px(),
+        cv.border.bottom.width().px(),
+        cv.border.left.width().px(),
+    ];
+    let basis = boxes.containing_width;
+    let padding = [
+        cv.padding.top.resolve(basis),
+        cv.padding.right.resolve(basis),
+        cv.padding.bottom.resolve(basis),
+        cv.padding.left.resolve(basis),
+    ];
+    // Top, right, bottom and left: how far the box is out from the border box.
+    let out: [f32; 4] = match shape_box {
+        ShapeBox::MarginBox => [margin.top, margin.right, margin.bottom, margin.left],
+        ShapeBox::BorderBox => [0.0; 4],
+        ShapeBox::PaddingBox => border.map(|width| -width),
+        ShapeBox::ContentBox => std::array::from_fn(|side| -(border[side] + padding[side])),
+    };
+    let out = out.map(f64::from);
+    let rect = Rect::new(
+        border_box.x0 - out[3],
+        border_box.y0 - out[0],
+        (border_box.x1 + out[1]).max(border_box.x0 - out[3]),
+        (border_box.y1 + out[2]).max(border_box.y0 - out[0]),
+    );
+    // The horizontal and vertical offsets at each corner, clockwise from the
+    // top left.
+    let offsets = [
+        [out[3], out[0]],
+        [out[1], out[0]],
+        [out[1], out[2]],
+        [out[3], out[2]],
+    ];
+    let radii = std::array::from_fn(|corner| {
+        let [x, y] = radii[corner];
+        if x <= 0.0 || y <= 0.0 {
+            return [0.0; 2];
+        }
+        let [dx, dy] = offsets[corner];
+        [spread(x, dx), spread(y, dy)]
+    });
+    (rect, radii)
+}
+
+/// A corner radius `radius` moved out by `offset` (in by a negative one), as
+/// CSS Backgrounds 3 §7.1.1 spreads a box shadow's corners.
+fn spread(radius: f64, offset: f64) -> f64 {
+    if offset <= 0.0 {
+        return (radius + offset).max(0.0);
+    }
+    let ratio = radius / offset;
+    let factor = if ratio < 1.0 {
+        1.0 + (ratio - 1.0).powi(3)
+    } else {
+        1.0
+    };
+    radius + offset * factor
+}
+
+/// The outline of `rect` with the elliptical corner radii `radii`, clockwise
+/// from the top left.
+fn rounded_rect(rect: Rect, radii: [[f64; 2]; 4]) -> BezPath {
+    let mut path = BezPath::new();
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return path;
+    }
+    // Each corner's center and the angle its quarter arc starts at.
+    let corners = [
+        (
+            Point::new(rect.x0 + radii[0][0], rect.y0 + radii[0][1]),
+            180.0_f64,
+        ),
+        (
+            Point::new(rect.x1 - radii[1][0], rect.y0 + radii[1][1]),
+            270.0,
+        ),
+        (
+            Point::new(rect.x1 - radii[2][0], rect.y1 - radii[2][1]),
+            0.0,
+        ),
+        (
+            Point::new(rect.x0 + radii[3][0], rect.y1 - radii[3][1]),
+            90.0,
+        ),
+    ];
+    for (corner, (center, start)) in corners.into_iter().enumerate() {
+        let [x, y] = radii[corner];
+        // Enough chords that none is farther than the tolerance from the
+        // arc.
+        let radius = x.max(y);
+        let steps = if radius > TOLERANCE {
+            let chord = 2.0 * (1.0 - TOLERANCE / radius).acos();
+            (std::f64::consts::FRAC_PI_2 / chord)
+                .ceil()
+                .clamp(1.0, 1024.0) as usize
+        } else {
+            1
+        };
+        for step in 0..=steps {
+            let angle = (start + 90.0 * step as f64 / steps as f64).to_radians();
+            let point = Point::new(center.x + x * angle.cos(), center.y + y * angle.sin());
+            if corner == 0 && step == 0 {
+                path.move_to(point);
+            } else {
+                path.line_to(point);
+            }
+        }
+    }
+    path.close_path();
+    path
+}
+
+/// The outline of the polygon with `points`.
+fn polygon(points: &[Point]) -> BezPath {
+    let mut path = BezPath::new();
+    for (index, &point) in points.iter().enumerate() {
+        if index == 0 {
+            path.move_to(point);
+        } else {
+            path.line_to(point);
+        }
+    }
+    path.close_path();
+    path
+}
+
+/// `path` flattened into polygons.
+fn flatten(path: &BezPath) -> Vec<Vec<(f32, f32)>> {
+    let mut outlines: Vec<Vec<(f32, f32)>> = Vec::new();
+    let point = |p: Point| (p.x as f32, p.y as f32);
+    kurbo::flatten(path.iter(), TOLERANCE, |element| match element {
+        PathEl::MoveTo(p) => outlines.push(vec![point(p)]),
+        PathEl::LineTo(p) => match outlines.last_mut() {
+            Some(outline) => outline.push(point(p)),
+            None => outlines.push(vec![point(p)]),
+        },
+        _ => {}
+    });
+    outlines.retain(|outline| !outline.is_empty());
+    outlines
+}
+
+/// The part of the segment from `a` to `b` between the heights `low` and
+/// `high`, if any.
+fn clip_segment(
+    a: (f32, f32),
+    b: (f32, f32),
+    low: f32,
+    high: f32,
+) -> Option<((f32, f32), (f32, f32))> {
+    let (a, b) = if a.1 <= b.1 { (a, b) } else { (b, a) };
+    // An outline that only touches the edge of a band that has a height is
+    // not in it: the area ends where the band starts, or the other way.
+    let outside = if high > low {
+        b.1 <= low || a.1 >= high
+    } else {
+        b.1 < low || a.1 > high
+    };
+    if outside {
+        return None;
+    }
+    let at = |y: f32| {
+        if b.1 == a.1 {
+            a.0
+        } else {
+            a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1)
+        }
+    };
+    let start = if a.1 < low { (at(low), low) } else { a };
+    let end = if b.1 > high { (at(high), high) } else { b };
+    Some((start, end))
+}
+
+#[cfg(test)]
+mod tests;

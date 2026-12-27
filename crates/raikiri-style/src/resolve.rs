@@ -4735,3 +4735,66 @@ thread_local! {
 
 #[cfg(test)]
 mod tests;
+
+/// The computed value of a `shape-outside` basic shape: each length absolute,
+/// each percentage kept, as it resolves against the reference box in layout
+/// (CSS Shapes 1 §3.1). A `path()` has no lengths to resolve.
+pub(crate) fn resolve_basic_shape(
+    shape: crate::property::BasicShape,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> crate::property::BasicShape {
+    use crate::property::{
+        BasicShape, CircleShape, EllipseShape, InsetBorderRadius, InsetShape, PolygonShape,
+        ShapeRadius,
+    };
+    let length = |specified: Length| match resolve_length_percentage(
+        specified,
+        font_size,
+        own_line_height,
+        ctx,
+    ) {
+        ComputedLengthPercentage::Px(v) => Length::Px(v),
+        ComputedLengthPercentage::Percent(p) => Length::Percent(p),
+    };
+    let radius = |radius: Option<ShapeRadius>| match radius {
+        Some(ShapeRadius::Length(specified)) => Some(ShapeRadius::Length(length(specified))),
+        other => other,
+    };
+    let position = |position: Option<CssPosition>| {
+        position
+            .map(|p| lift_css_position(resolve_css_position(p, font_size, own_line_height, ctx)))
+    };
+    match shape {
+        BasicShape::Inset(inset) => BasicShape::Inset(InsetShape {
+            top: length(inset.top),
+            right: length(inset.right),
+            bottom: length(inset.bottom),
+            left: length(inset.left),
+            border_radius: inset.border_radius.map(|radii| InsetBorderRadius {
+                horizontal: radii.horizontal.map(length),
+                vertical: radii.vertical.map(|vertical| vertical.map(length)),
+            }),
+        }),
+        BasicShape::Circle(circle) => BasicShape::Circle(CircleShape {
+            radius: radius(circle.radius),
+            position: position(circle.position),
+        }),
+        BasicShape::Ellipse(ellipse) => BasicShape::Ellipse(EllipseShape {
+            radius_x: radius(ellipse.radius_x),
+            radius_y: radius(ellipse.radius_y),
+            position: position(ellipse.position),
+        }),
+        BasicShape::Polygon(polygon) => BasicShape::Polygon(PolygonShape {
+            fill_rule: polygon.fill_rule,
+            round: polygon.round.map(length),
+            points: polygon
+                .points
+                .into_iter()
+                .map(|(x, y)| (length(x), length(y)))
+                .collect(),
+        }),
+        path => path,
+    }
+}

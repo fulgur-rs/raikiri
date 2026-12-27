@@ -290,6 +290,8 @@ pub struct Document {
     /// whether the pseudo-element is `::after`, and the index of the image
     /// among the images of its `content` list.
     content_images: HashMap<usize, Arc<ElementImages>>,
+    /// Decoded `shape-outside` images of floats, by element.
+    shape_images: HashMap<usize, Arc<raikiri_traits::DecodedImage>>,
     /// The natural dimensions of the images that page-margin boxes show with
     /// `content: url()`, by authored URL; see
     /// [`Document::prepare_margin_box_images`]. Margin boxes are laid out per
@@ -650,6 +652,7 @@ impl Document {
             list_marker_images: Default::default(),
             outside_marker_leading: Default::default(),
             content_images: Default::default(),
+            shape_images: Default::default(),
             margin_box_images: Default::default(),
             counter_snapshot_cache: std::sync::OnceLock::new(),
             compact_counter_snapshot_cache: std::sync::OnceLock::new(),
@@ -2152,6 +2155,7 @@ impl Document {
             list_marker_images,
             outside_marker_leading: _,
             content_images,
+            shape_images,
             margin_box_images,
             counter_snapshot_cache: _,
             compact_counter_snapshot_cache: _,
@@ -2237,6 +2241,7 @@ impl Document {
         document.fix_up_focus();
         document.list_marker_images = remap_keys(list_marker_images, nodes);
         document.content_images = remap_keys(content_images, nodes);
+        document.shape_images = remap_keys(shape_images, nodes);
         document.margin_box_images = margin_box_images.clone();
         document.canvas_bitmap_bytes = CanvasBitmapByteCount(None);
         document.ifc = ifc.clone();
@@ -3418,6 +3423,12 @@ impl Default for Document {
 mod tests;
 
 impl Document {
+    /// The decoded `shape-outside` image of the float `element`, if one was
+    /// prepared.
+    pub(crate) fn shape_image(&self, element: usize) -> Option<&raikiri_traits::DecodedImage> {
+        self.shape_images.get(&element).map(|image| &**image)
+    }
+
     /// Prepare image markers and the images of in-flow `::before` and
     /// `::after` content before layout from already resolved pixels.
     /// A failed marker image keeps the text fallback; explicit `::marker`
@@ -3448,6 +3459,7 @@ impl Document {
         self.drop_retained_paragraphs();
         self.list_marker_images.clear();
         self.content_images.clear();
+        self.shape_images.clear();
         let mut variants =
             HashMap::<(url::Url, u32, u32), Arc<raikiri_traits::DecodedImage>>::new();
         let mut allocations = std::collections::HashSet::new();
@@ -3660,6 +3672,37 @@ impl Document {
                         raster,
                     },
                 );
+            }
+        }
+        // The image of a float's `shape-outside` is decoded at its natural
+        // size; layout draws it over the float's content box (CSS Shapes 1
+        // §4.1).
+        for (element, cv) in cascade.computed.iter().enumerate() {
+            let raikiri_style::property::ShapeOutside::Image(image) = &cv.shape_outside else {
+                continue;
+            };
+            if cv.float == raikiri_style::property::FloatValue::None {
+                continue;
+            }
+            let Some(url) = image
+                .url()
+                .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))
+            else {
+                continue;
+            };
+            let Some(intrinsic) = source.intrinsic_size(&url) else {
+                continue;
+            };
+            let intrinsic = intrinsic.at_density(image.density());
+            let (Some(width), Some(height)) = (intrinsic.width, intrinsic.height) else {
+                continue;
+            };
+            let size = raikiri_traits::ImageRasterSize {
+                width: width.max(1.0),
+                height: height.max(1.0),
+            };
+            if let Some(pixels) = decode(&url, size) {
+                self.shape_images.insert(element, pixels);
             }
         }
         // The first page's margin boxes can show images too. Boxes of other

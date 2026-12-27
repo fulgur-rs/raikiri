@@ -5172,3 +5172,109 @@ fn individual_transform_values_map_to_their_keys() {
     assert_eq!(property_key_for_name("rotate"), Some(PropertyKey::Rotate));
     assert_eq!(property_key_for_name("scale"), Some(PropertyKey::Scale));
 }
+
+// ── shape-outside, shape-margin, shape-image-threshold (CSS Shapes 1 §6) ──
+
+#[test]
+fn shape_outside_parses_shapes_boxes_and_images() {
+    let shape = |source: &str| match parse(source, "shape-outside") {
+        Some(PropertyValue::ShapeOutside(value)) => Some(value),
+        _ => None,
+    };
+    assert_eq!(shape("none"), Some(ShapeOutside::None));
+    for &shape_box in ShapeBox::ALL {
+        assert_eq!(
+            shape(shape_box.as_css_str()),
+            Some(ShapeOutside::Box(shape_box))
+        );
+    }
+    for source in ["circle(10px) border-box", "border-box circle(10px)"] {
+        let Some(ShapeOutside::Shape { reference, .. }) = shape(source) else {
+            panic!("{source}");
+        };
+        assert_eq!(reference, Some(ShapeBox::BorderBox), "{source}");
+    }
+    assert!(matches!(
+        shape("path(evenodd, 'M0 0 H10 V10 Z')"),
+        Some(ShapeOutside::Shape {
+            reference: None,
+            ..
+        })
+    ));
+    assert!(matches!(shape("url(a.png)"), Some(ShapeOutside::Image(_))));
+    // `fill-box` is not a `<shape-box>`, and a path needs path data.
+    for source in [
+        "fill-box",
+        "path('')",
+        "path(' ')",
+        "path(, 'M0 0')",
+        "path(evenodd, 'not-a-path')",
+    ] {
+        assert_eq!(shape(source), None, "{source}");
+    }
+}
+
+#[test]
+fn shape_margin_and_threshold_parse_their_ranges() {
+    assert_eq!(
+        parse("10%", "shape-margin"),
+        Some(PropertyValue::ShapeMargin(Length::Percent(10.0)))
+    );
+    assert_eq!(parse("-1px", "shape-margin"), None);
+    assert_eq!(
+        parse("2", "shape-image-threshold"),
+        Some(PropertyValue::ShapeImageThreshold(1.0))
+    );
+    assert_eq!(
+        parse("-0.5", "shape-image-threshold"),
+        Some(PropertyValue::ShapeImageThreshold(0.0))
+    );
+}
+
+#[test]
+fn shape_outside_lengths_resolve_against_font_and_viewport() {
+    let ctx = crate::ResolveContext::initial().with_viewport(1000.0, 500.0);
+    let font_size = crate::resolve::ComputedLength(10.0);
+    let resolve = |source: &str| {
+        let Some(PropertyValue::ShapeOutside(ShapeOutside::Shape { shape, .. })) =
+            parse(source, "shape-outside")
+        else {
+            panic!("{source}");
+        };
+        crate::resolve::resolve_basic_shape(*shape, font_size, None, &ctx)
+    };
+    let px = Length::Px;
+    let BasicShape::Inset(inset) = resolve("inset(1em 2vw 10% 0 round 1vh / 2em)") else {
+        panic!("inset");
+    };
+    assert_eq!(
+        (inset.top, inset.right, inset.bottom, inset.left),
+        (px(10.0), px(20.0), Length::Percent(10.0), px(0.0))
+    );
+    let radii = inset.border_radius.expect("round");
+    assert_eq!(radii.horizontal, [px(5.0); 4]);
+    assert_eq!(radii.vertical, Some([px(20.0); 4]));
+    let BasicShape::Circle(circle) = resolve("circle(2em at 1vw 50%)") else {
+        panic!("circle");
+    };
+    assert_eq!(circle.radius, Some(ShapeRadius::Length(px(20.0))));
+    assert!(circle.position.is_some());
+    let BasicShape::Ellipse(ellipse) = resolve("ellipse(closest-side 3em)") else {
+        panic!("ellipse");
+    };
+    assert_eq!(
+        (ellipse.radius_x, ellipse.radius_y),
+        (
+            Some(ShapeRadius::ClosestSide),
+            Some(ShapeRadius::Length(px(30.0)))
+        )
+    );
+    let BasicShape::Polygon(polygon) = resolve("polygon(1em 2vw, 50% 0)") else {
+        panic!("polygon");
+    };
+    assert_eq!(
+        polygon.points,
+        vec![(px(10.0), px(20.0)), (Length::Percent(50.0), px(0.0))]
+    );
+    assert!(matches!(resolve("path('M0 0 H10')"), BasicShape::Path(_)));
+}

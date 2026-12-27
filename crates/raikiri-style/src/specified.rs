@@ -51,16 +51,16 @@ use crate::property::{
     LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode,
     ObjectFit, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
     PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
-    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
-    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
-    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
-    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
-    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
-    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
-    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
-    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
-    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    SelfAlignmentValue, ShapeOutside, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast,
+    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationInset,
+    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
+    TextDecorationThickness, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape,
+    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify,
+    TextOrientation, TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform,
+    TextUnderlineOffset, TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox,
+    TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient,
+    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
+    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     empty_text_shadow_list, empty_transform_list, initial_font_family,
     initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
@@ -731,6 +731,13 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `shape-outside`, non-inherited, initial `none` (CSS Shapes 1 §4.1).
+    pub shape_outside: ShapeOutside,
+    /// `shape-margin`, non-inherited, initial `0` (CSS Shapes 1 §4.3).
+    pub shape_margin: Length,
+    /// `shape-image-threshold`, non-inherited, initial `0` (CSS Shapes 1
+    /// §4.2).
+    pub shape_image_threshold: f32,
     /// **Specified** `filter`; has the same list shape as `transform`, but embedded `Length`,
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
@@ -1255,6 +1262,9 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
@@ -1654,6 +1664,9 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
@@ -2657,6 +2670,37 @@ impl SpecifiedValues {
                 ctx,
             ),
             transform_box: self.transform_box,
+            // The image of a shape absolutizes as `mask-image` does, and the
+            // lengths of a basic shape and of `shape-margin` as other
+            // `<length-percentage>` values do.
+            shape_outside: match self.shape_outside {
+                ShapeOutside::Image(image) => ShapeOutside::Image(resolve_background_image(
+                    image,
+                    font_size,
+                    own_line_height,
+                    ctx,
+                )),
+                ShapeOutside::Shape { shape, reference } => ShapeOutside::Shape {
+                    shape: Box::new(crate::resolve::resolve_basic_shape(
+                        *shape,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )),
+                    reference,
+                },
+                other => other,
+            },
+            shape_margin: match crate::resolve::resolve_length_percentage(
+                self.shape_margin,
+                font_size,
+                own_line_height,
+                ctx,
+            ) {
+                crate::resolve::ComputedLengthPercentage::Px(v) => crate::Length::Px(v),
+                crate::resolve::ComputedLengthPercentage::Percent(p) => crate::Length::Percent(p),
+            },
+            shape_image_threshold: self.shape_image_threshold,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
             // it like background_position using the same resolve_css_position function.
             object_position: resolve_css_position(

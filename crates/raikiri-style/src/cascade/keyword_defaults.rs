@@ -218,6 +218,9 @@ keyword_defaults! {
     ImageRendering, true => PropertyValue::ImageRendering(dup(&source.image_rendering));
     Isolation, false => PropertyValue::Isolation(dup(&source.isolation));
     TransformBox, false => PropertyValue::TransformBox(dup(&source.transform_box));
+    ShapeOutside, false => PropertyValue::ShapeOutside(dup(&source.shape_outside));
+    ShapeMargin, false => PropertyValue::ShapeMargin(dup(&source.shape_margin));
+    ShapeImageThreshold, false => PropertyValue::ShapeImageThreshold(dup(&source.shape_image_threshold));
     Contain, false => PropertyValue::Contain(dup(&source.contain));
     ContainerType, false => PropertyValue::ContainerType(dup(&source.container_type));
     WillChange, false => PropertyValue::WillChange(dup(&source.will_change));

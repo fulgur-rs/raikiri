@@ -655,6 +655,15 @@ impl Document {
         }
     }
 
+    /// Whether `frame` visits a float that paints with the floats rather
+    /// than at a stack level.
+    fn paints_as_float(&self, cascade: &CascadeResult, frame: &Frame) -> bool {
+        let Frame::Visit(key) = *frame else {
+            return false;
+        };
+        paint_rules::paints_as_plain_float(self, cascade, key)
+    }
+
     /// The paint key of box `key` laid out beside the lines of a paragraph
     /// in a box of `display`. The box of an `inline-block` `::before` or
     /// `::after` sorts as the pseudo-element does: a translucent or
@@ -792,7 +801,14 @@ impl Document {
         }
         entries.sort_by_key(|(key, _)| *key);
         let split = entries.partition_point(|(((bucket, _), _, _), _)| *bucket == 0);
-        let above = entries.split_off(split);
+        let (floats, above): (Vec<_>, Vec<_>) = entries
+            .split_off(split)
+            .into_iter()
+            .partition(|(_, frame)| self.paints_as_float(cascade, frame));
+        // Floats paint below the inline content beside them, which can
+        // overlap them where a shape lets the lines in (CSS 2.1 Appendix E
+        // steps 5 and 7).
+        entries.extend(floats);
         ParagraphFrames {
             below: entries.into_iter().map(|(_, frame)| frame).collect(),
             blocks: Vec::new(),
