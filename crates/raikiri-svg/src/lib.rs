@@ -796,7 +796,13 @@ impl SvgDocument {
             || source_style.visible.is_some()
             || root_style.neutralize_root_opacity
             || root_style.host_controls_root_background
-            || !self.root_has_color;
+            || !self.root_has_color
+            // A transform is written as an attribute, which the SVG's own
+            // style sheet would override.
+            || source_style
+                .elements
+                .iter()
+                .any(|element| element.declarations.contains("transform"));
         // Freeze matches before rewriting attributes inspected by selectors.
         let mut rewrite_budget = SelectorFreezeBudget::new();
         let (source, rewrite_stylesheets) = if modifies_source {
@@ -3776,7 +3782,7 @@ fn with_element_style_overrides(
             {
                 // The SVG's own style sheet must not apply the property again
                 // over the attribute written for it.
-                scoped.insert(declaration.name.to_ascii_lowercase());
+                scoped.extend(transform_box::PROPERTIES.map(str::to_owned));
                 left_out = true;
                 continue;
             }

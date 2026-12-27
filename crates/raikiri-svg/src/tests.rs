@@ -3500,7 +3500,7 @@ fn preflight_stops_a_self_referencing_use_in_no_namespace() {
 
 #[test]
 fn a_recorded_transform_scopes_the_svg_style_sheet_away() {
-    let source = "<svg xmlns='http://www.w3.org/2000/svg'><style>rect{transform:scale(2)}</style><rect/></svg>";
+    let source = "<svg xmlns='http://www.w3.org/2000/svg'><style>rect{transform:scale(2);transform-origin:center}</style><rect/></svg>";
     let styles = [super::SvgElementStyle {
         element_index: 2,
         declarations: "transform:none",

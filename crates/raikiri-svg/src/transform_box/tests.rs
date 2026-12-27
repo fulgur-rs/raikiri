@@ -182,7 +182,7 @@ fn a_view_box_resolves_against_the_nearest_viewport() {
 }
 
 #[test]
-fn an_element_the_reader_draws_nothing_for_keeps_its_source() {
+fn an_element_the_reader_draws_nothing_for_keeps_the_declarations_inline() {
     let source = format!(
         "<svg xmlns='{SVG}'><defs><rect id='a' x='5' width='10' height='10'/></defs><text id='b' transform='scale(2)'>Hi</text></svg>"
     );
@@ -194,7 +194,12 @@ fn an_element_the_reader_draws_nothing_for_keeps_its_source() {
             (3, "transform-box", "fill-box"),
         ],
     );
-    assert_eq!(out, source);
+    assert_eq!(
+        out,
+        format!(
+            "<svg xmlns='{SVG}'><defs><rect id='a' x='5' width='10' height='10' style=\"transform:translate(50%,0px);transform-box:fill-box;\"/></defs><text id='b' transform='scale(2)' style=\"transform-box:fill-box;\">Hi</text></svg>"
+        )
+    );
 }
 
 #[test]
@@ -270,7 +275,9 @@ fn a_font_relative_origin_attribute_is_left_to_the_reader() {
     );
     assert_eq!(
         resolved(&source, &[(1, "transform-box", "fill-box")]),
-        source
+        format!(
+            "<svg xmlns='{SVG}'><rect transform='rotate(90)' transform-origin='1em 1em' style=\"transform-box:fill-box;\"/></svg>"
+        )
     );
 }
 
@@ -300,7 +307,7 @@ fn a_view_box_sits_at_the_user_space_origin() {
 }
 
 #[test]
-fn elements_without_a_resolvable_transform_are_left_alone() {
+fn elements_without_a_resolvable_transform_keep_the_declarations_inline() {
     let source = format!(
         "<svg xmlns='{SVG}'><rect id='a'/><foreignObject><div xmlns='http://www.w3.org/1999/xhtml'/></foreignObject><rect id='b' transform='bogus('/></svg>"
     );
@@ -313,7 +320,12 @@ fn elements_without_a_resolvable_transform_are_left_alone() {
             (9, "transform", "scale(2,2)"),
         ],
     );
-    assert_eq!(out, source);
+    assert_eq!(
+        out,
+        format!(
+            "<svg xmlns='{SVG}'><rect id='a' style=\"transform:perspective(1px);\"/><foreignObject><div xmlns='http://www.w3.org/1999/xhtml' style=\"transform:scale(2,2);\"/></foreignObject><rect id='b' transform='bogus(' style=\"transform-box:fill-box;\"/></svg>"
+        )
+    );
 }
 
 #[test]
@@ -463,4 +475,68 @@ fn a_use_of_a_measured_element_still_draws_in_the_copy() {
         matrix_of(&out, "v"),
         Some([2.0, 0.0, 0.0, 2.0, -5.0, -25.0])
     );
+}
+
+#[test]
+fn a_use_waits_for_the_element_it_draws() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='r' width='10' height='10'/>\
+         <use id='u' href=' #r'/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "translate(100px,0px)"),
+            (2, "transform-box", "fill-box"),
+            (2, "transform", "scale(2,2)"),
+            (2, "transform-origin", "50% 0%"),
+        ],
+    );
+    assert_eq!(matrix_of(&out, "r"), Some([1.0, 0.0, 0.0, 1.0, 100.0, 0.0]));
+    // The copy of r sits at 100..110, so the origin is (105, 0).
+    assert_eq!(
+        matrix_of(&out, "u"),
+        Some([2.0, 0.0, 0.0, 2.0, -105.0, 0.0])
+    );
+}
+
+#[test]
+fn a_use_of_itself_does_not_wait_for_ever() {
+    let source = format!("<svg xmlns='{SVG}'><use id='u' href='#u'/></svg>");
+    let out = resolved(
+        &source,
+        &[(1, "transform-box", "fill-box"), (1, "transform", "none")],
+    );
+    assert!(
+        out.contains("transform:none;transform-box:fill-box;"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_element_left_to_the_reader_takes_the_declarations_inline() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><text id='t' style='fill:red'>Hi</text><text id='s'>Hi</text></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "rotate(45deg)"),
+            (2, "transform-origin", "1em 0px"),
+        ],
+    );
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let style = |id: &str| {
+        xml.descendants()
+            .find(|node| node.attribute("id") == Some(id))
+            .and_then(|node| node.attribute("style"))
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        style("t").as_deref(),
+        Some("fill:red;transform:rotate(45deg);transform-box:fill-box;")
+    );
+    assert_eq!(style("s").as_deref(), Some("transform-origin:1em 0px;"));
 }

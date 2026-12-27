@@ -113,7 +113,7 @@ type Rect = (f32, f32, f32, f32);
 
 /// The properties the resolved attribute stands for, which an SVG reader
 /// would otherwise apply again from the element's `style` attribute.
-const TRANSFORM_PROPERTIES: [&str; 3] = ["transform", "transform-origin", "transform-box"];
+pub(crate) const PROPERTIES: [&str; 3] = ["transform", "transform-origin", "transform-box"];
 
 /// Writes the declared transforms of the elements of `source` as `matrix()`
 /// attributes, each resolved against the element's reference box.
@@ -126,29 +126,69 @@ pub(crate) fn resolve(
     viewport: SvgViewport,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<String, SvgError> {
-    // The box of an element holds the transformed boxes of its descendants,
-    // so the elements are resolved inmost first, each round on the source
-    // the rounds before it wrote.
+    if declared.is_empty() {
+        return Ok(source);
+    }
+    // What an element's box depends on: the elements inside it, and for a
+    // `use`, the element it draws and the elements inside that. Rewriting
+    // attributes keeps every element where it is in preorder.
+    budget.bytes(source.len())?;
+    let (ends, targets) = {
+        let xml = roxmltree::Document::parse(&source)
+            .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
+        let elements: Vec<_> = xml.descendants().filter(|node| node.is_element()).collect();
+        SelectorFreezeBudget::consume(&mut budget.checks, elements.len())?;
+        let first_with_id = first_with_id(&elements);
+        let ends: Vec<usize> = elements
+            .iter()
+            .enumerate()
+            .map(|(index, node)| index + node.descendants().filter(|n| n.is_element()).count() - 1)
+            .collect();
+        let targets: Vec<Option<usize>> = elements
+            .iter()
+            .map(|node| {
+                let target = node
+                    .attributes()
+                    .find(|attribute| attribute.name() == "href")
+                    .and_then(|attribute| href_id(attribute.value()))?;
+                let target = first_with_id.get(target)?;
+                elements.iter().position(|node| node == target)
+            })
+            .collect();
+        (ends, targets)
+    };
+    let measured = |index: usize| {
+        declared[&index]
+            .reference
+            .as_deref()
+            .is_some_and(|text| Reference::parse(text) != Reference::View)
+    };
+    // An element is resolved once what its box depends on is, each round on
+    // the source the rounds before it wrote. A `use` that draws itself, which
+    // the reader refuses to draw, cannot wait on itself for ever.
     let mut pending: BTreeSet<usize> = declared.keys().copied().collect();
     while !pending.is_empty() {
+        SelectorFreezeBudget::consume(&mut budget.checks, pending.len())?;
+        let waits = |index: usize| {
+            let inside = |start: usize| {
+                let end = ends.get(start).copied().unwrap_or(start);
+                pending.range(start..=end).any(|&other| other != index)
+            };
+            measured(index)
+                && (inside(index) || targets.get(index).copied().flatten().is_some_and(inside))
+        };
+        let mut ready: Vec<usize> = pending
+            .iter()
+            .copied()
+            .filter(|&index| !waits(index))
+            .collect();
+        if ready.is_empty() {
+            ready = pending.iter().copied().collect();
+        }
         budget.bytes(source.len())?;
         let xml = roxmltree::Document::parse(&source)
             .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
         let elements: Vec<_> = xml.descendants().filter(|node| node.is_element()).collect();
-        // An element's descendants follow it in preorder, as many as it has.
-        let ready: Vec<usize> = pending
-            .iter()
-            .copied()
-            .filter(|&index| {
-                let descendants = elements.get(index).map_or(0, |node| {
-                    node.descendants().filter(|n| n.is_element()).count() - 1
-                });
-                pending
-                    .range(index + 1..index + 1 + descendants)
-                    .next()
-                    .is_none()
-            })
-            .collect();
         let resolved = resolve_round(&source, &elements, &ready, declared, viewport, budget)?;
         for index in &ready {
             pending.remove(index);
@@ -156,6 +196,25 @@ pub(crate) fn resolve(
         source = resolved;
     }
     Ok(source)
+}
+
+/// The first element of `elements` with each `id`, which a reference to the
+/// `id` names.
+fn first_with_id<'a, 'input>(
+    elements: &[roxmltree::Node<'a, 'input>],
+) -> BTreeMap<&'a str, roxmltree::Node<'a, 'input>> {
+    let mut first = BTreeMap::new();
+    for node in elements {
+        if let Some(id) = node.attribute("id") {
+            first.entry(id).or_insert(*node);
+        }
+    }
+    first
+}
+
+/// The `id` a local `href` names, read as the SVG reader reads it.
+fn href_id(value: &str) -> Option<&str> {
+    svgtypes::IRI::from_str(value).ok().map(|iri| iri.0)
 }
 
 /// Writes the transforms of the elements at `ready`, none of which has
@@ -212,6 +271,7 @@ fn resolve_round(
     }
     let boxes = measure(source, elements, &plans, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let mut written = BTreeSet::new();
     for (plan, measured) in plans.iter().zip(boxes) {
         let node = elements[plan.element];
         let reference = match plan.reference {
@@ -221,6 +281,7 @@ fn resolve_round(
         let Some((x, y, width, height)) = reference else {
             continue;
         };
+        written.insert(plan.element);
         let origin_x = plan.origin.0.resolve(x, width);
         let origin_y = plan.origin.1.resolve(y, height);
         let mut matrix = usvg::Transform::from_translate(origin_x, origin_y);
@@ -238,7 +299,7 @@ fn resolve_round(
             matrix.sx, matrix.ky, matrix.kx, matrix.sy, matrix.tx, matrix.ty
         );
         budget.bytes(value.len().saturating_add(64))?;
-        let mut written = false;
+        let mut has_attribute = false;
         for attribute in node
             .attributes()
             .filter(|attribute| attribute.namespace().is_none())
@@ -246,24 +307,63 @@ fn resolve_round(
             match attribute.name() {
                 "transform" => {
                     edits.push((attribute.range(), format!("transform=\"{value}\"")));
-                    written = true;
+                    has_attribute = true;
                 }
                 "transform-origin" => edits.push((attribute.range(), String::new())),
                 "style" => {
                     budget.bytes(attribute.value().len().saturating_mul(8))?;
-                    let style = super::strip_inline_style_properties(
-                        attribute.value(),
-                        &TRANSFORM_PROPERTIES,
-                    );
+                    let style =
+                        super::strip_inline_style_properties(attribute.value(), &PROPERTIES);
                     let style = super::escape_xml_attribute(&style);
                     edits.push((attribute.range(), format!("style=\"{style}\"")));
                 }
                 _ => {}
             }
         }
-        if !written {
+        if !has_attribute {
             let at = tag_insertion_point(source, node);
             edits.push((at..at, format!(" transform=\"{value}\"")));
+        }
+    }
+    // An element left to the reader takes the declared properties in its
+    // `style` attribute, as the SVG's own style sheet no longer gives them.
+    for (&index, declaration) in ready
+        .iter()
+        .filter(|index| !written.contains(*index))
+        .filter_map(|index| declared.get_key_value(index))
+    {
+        let Some(node) = elements.get(index) else {
+            continue;
+        };
+        let restored: String = PROPERTIES
+            .iter()
+            .zip([
+                &declaration.transform,
+                &declaration.origin,
+                &declaration.reference,
+            ])
+            .filter_map(|(name, value)| Some(format!("{name}:{};", value.as_deref()?)))
+            .collect();
+        let existing = node.attribute("style");
+        budget.bytes(
+            restored
+                .len()
+                .saturating_add(existing.map_or(0, str::len))
+                .saturating_mul(8),
+        )?;
+        let style = super::escape_xml_attribute(&super::append_inline_declarations(
+            existing.unwrap_or_default(),
+            &restored,
+        ));
+        match node
+            .attributes()
+            .find(|attribute| attribute.namespace().is_none() && attribute.name() == "style")
+        {
+            Some(attribute) => edits.push((attribute.range(), format!("style=\"{style}\""))),
+            None => {
+                let at = tag_insertion_point(source, *node);
+                edits.push((at..at, format!(" style=\"{style}\"")));
+            }
         }
     }
     super::apply_selector_edits(source, edits, budget)
@@ -296,19 +396,18 @@ fn measure(
         return Ok(vec![None; plans.len()]);
     }
     let base = super::unique_attribute_name(source, "raikiri-transform-box", budget)?;
-    let mut first_with_id = BTreeMap::new();
+    let first_with_id = first_with_id(elements);
     let mut references = BTreeMap::<&str, Vec<Range<usize>>>::new();
-    for node in elements {
-        if let Some(id) = node.attribute("id") {
-            first_with_id.entry(id).or_insert(*node);
-        }
-        for attribute in node.attributes().filter(|a| a.name() == "href") {
-            if let Some(id) = attribute.value().strip_prefix('#') {
-                references
-                    .entry(id)
-                    .or_default()
-                    .push(attribute.range_value());
-            }
+    for attribute in elements
+        .iter()
+        .flat_map(|node| node.attributes())
+        .filter(|attribute| attribute.name() == "href")
+    {
+        if let Some(id) = href_id(attribute.value()) {
+            references
+                .entry(id)
+                .or_default()
+                .push(attribute.range_value());
         }
     }
     let mut edits = Vec::new();
