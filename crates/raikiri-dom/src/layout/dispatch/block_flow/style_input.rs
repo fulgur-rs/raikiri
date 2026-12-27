@@ -7,8 +7,20 @@ use raikiri_layout_style::{BoxStyle, LayoutStyleView};
 pub(crate) fn container(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
     materialize(tree.query_style(idx, ReadRole::BlockContainer))
 }
+
 pub(crate) fn child(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
-    let mut style = materialize(tree.query_style(idx, ReadRole::BlockItem));
+    child_from_view(tree, idx, tree.query_style(idx, ReadRole::BlockItem))
+}
+
+// Block flow only needs the generation mode for a hidden child.
+pub(super) fn visible_child(tree: &LayoutSession<'_>, idx: usize) -> Option<BoxStyle> {
+    let view = tree.query_style(idx, ReadRole::BlockItem);
+    (view.box_generation_mode() != BoxGenerationMode::None)
+        .then(|| child_from_view(tree, idx, view))
+}
+
+fn child_from_view(tree: &LayoutSession<'_>, idx: usize, view: LayoutStyleView<'_>) -> BoxStyle {
+    let mut style = materialize(view);
     if tree.line_left_is_at_bottom(idx) {
         style.float = match style.float {
             Float::Left => Float::Right,

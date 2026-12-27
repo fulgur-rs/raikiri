@@ -1031,3 +1031,21 @@ fn a_zero_height_native_block_can_collapse_through_its_empty_child() {
     assert_eq!(output.size.height, 0.0);
     assert!(output.margins_can_collapse_through);
 }
+
+#[test]
+fn hidden_child_clears_its_previous_layout_and_releases_space() {
+    let mut tree = Document::new();
+    let root = tree.append_element(Some(0), "div", Some("display:flow-root"));
+    let child = tree.append_element(Some(root), "div", Some("display:block;height:30px"));
+    let next = tree.append_element(Some(root), "div", Some("display:block;height:10px"));
+    let layout = |tree: &mut Document| block_layout(tree, NodeId::from(root), inputs(), None);
+    assert_eq!(layout(&mut tree).size.height, 40.0);
+    assert_eq!(tree.nodes[child].layout.size.height, 30.0);
+    restyle(&mut tree, child, "display:none");
+    assert_eq!(layout(&mut tree).size.height, 10.0);
+    assert_eq!(tree.nodes[child].layout.size.height, 0.0);
+    assert_eq!(tree.nodes[next].layout.location.y, 0.0);
+    restyle(&mut tree, child, "display:block");
+    assert_eq!(layout(&mut tree).size.height, 40.0);
+    assert_eq!(tree.nodes[next].layout.location.y, 30.0);
+}

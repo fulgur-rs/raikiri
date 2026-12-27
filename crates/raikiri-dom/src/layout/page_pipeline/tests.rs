@@ -22609,3 +22609,63 @@ fn cumulative_tail_bounds_distant_lookups_and_keeps_origins_monotone() {
     assert_eq!(pages.page_index_for_y(pages.origin(last)), last);
     assert_eq!(pages.page_index_for_y(f32::MAX), u32::MAX);
 }
+
+#[test]
+fn pagination_height_bounds_keep_auto_and_resolved_limits_distinct() {
+    for (css, expected) in [
+        ("", (0.0, f32::INFINITY)),
+        ("min-height:20px", (30.0, f32::INFINITY)),
+        ("max-height:25%", (0.0, 60.0)),
+        ("min-height:40%;max-height:20px", (90.0, 90.0)),
+        ("box-sizing:border-box;max-height:25%", (0.0, 50.0)),
+    ] {
+        let mut doc = Document::new();
+        let parent = doc.append_element(Some(0), "div", Some("display:block;height:200px"));
+        let child = doc.append_element(
+            Some(parent),
+            "div",
+            Some(&format!("display:block;padding:5px;{css}")),
+        );
+        crate::layout::test_support::with_bridged_session(&mut doc, |session| {
+            session.nodes[parent].layout.size.height = 200.0;
+            session.nodes[child].layout.padding.top = 5.0;
+            session.nodes[child].layout.padding.bottom = 5.0;
+            assert_eq!(border_box_height_bounds(session, child), expected, "{css}");
+        });
+    }
+}
+
+#[test]
+fn orthogonal_flex_checks_the_item_axis_and_wrapping() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "div", Some("display:block"));
+    let cases = [
+        ("display:block;writing-mode:vertical-rl", false),
+        ("display:flex", false),
+        ("display:flex;writing-mode:vertical-rl", true),
+        (
+            "display:flex;writing-mode:vertical-rl;flex-direction:column",
+            false,
+        ),
+        (
+            "display:flex;writing-mode:vertical-rl;flex-direction:column;flex-wrap:wrap",
+            true,
+        ),
+    ]
+    .map(|(css, expected)| {
+        (
+            doc.append_element(Some(root), "div", Some(css)),
+            css,
+            expected,
+        )
+    });
+    crate::layout::test_support::with_bridged_session(&mut doc, |session| {
+        for (id, css, expected) in cases {
+            assert_eq!(
+                orthogonal_flex_container(session, root, id),
+                expected,
+                "{css}"
+            );
+        }
+    });
+}

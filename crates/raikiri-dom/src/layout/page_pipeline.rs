@@ -1157,11 +1157,15 @@ fn orthogonal_flex_container(
     root: usize,
     node_id: usize,
 ) -> bool {
+    let node = &document.nodes[node_id];
+    if node.formatting_context != FormattingContext::Flex
+        || node.used_writing_mode.is_vertical()
+            == document.nodes[root].used_writing_mode.is_vertical()
+    {
+        return false;
+    }
     let style = document.pagination_style(node_id);
-    document.nodes[node_id].formatting_context == FormattingContext::Flex
-        && (style.flex_direction_is_row() || style.flex_wraps())
-        && document.nodes[node_id].used_writing_mode.is_vertical()
-            != document.nodes[root].used_writing_mode.is_vertical()
+    style.flex_direction_is_row() || style.flex_wraps()
 }
 
 /// Whether `node_id` is a flex container with an item whose top or bottom
@@ -11325,23 +11329,28 @@ pub(in crate::layout) fn border_box_height_bounds(
     block: usize,
 ) -> (f32, f32) {
     let block_axis = document.block_axis(block);
-    // A bound that does not resolve behaves as `0` for `min-height` and as
-    // `none` for `max-height`.
-    let min = border_box_length(document, block, |basis| {
-        resolve_length_percentage_auto(block_axis.min_height(), basis)
-    })
-    .unwrap_or(0.0);
+    // Auto never resolves, so it needs neither the containing block's
+    // definite height nor the box-sizing adjustment.
+    let bound = |value: LengthPercentageAuto| {
+        if value.is_auto() {
+            return None;
+        }
+        border_box_length(document, block, |basis| {
+            resolve_length_percentage_auto(value, basis)
+        })
+    };
+    let min = bound(block_axis.min_height()).unwrap_or(0.0);
     // A content keyword maximum that sets the height follows the content
     // across breaks (see `content_keyword_bounds`), up to the `height` it
     // holds the box under.
     let (_, max_keyword) = content_keyword_bounds(document, block);
-    let max = border_box_length(document, block, |basis| {
-        if max_keyword {
+    let max = if max_keyword {
+        border_box_length(document, block, |basis| {
             resolve_dimension(block_axis.height(), basis)
-        } else {
-            resolve_length_percentage_auto(block_axis.max_height(), basis)
-        }
-    })
+        })
+    } else {
+        bound(block_axis.max_height())
+    }
     .unwrap_or(f32::INFINITY)
     .max(min);
     (min, max)

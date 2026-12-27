@@ -797,16 +797,20 @@ pub(super) fn layout(
         if Some(child) == legend {
             continue;
         }
-        let mut style = child_style(tree, child);
-        if style.box_generation_mode() == BoxGenerationMode::None {
-            // A box that layout never wrote to has nothing laid out to clear.
-            if inputs.run_mode == RunMode::PerformLayout
-                && tree.nodes[usize::from(child)].written_state().is_some()
-            {
-                tree.compute_child_layout_with_block_ctx(child, LayoutInput::HIDDEN, None);
+        let Some(mut style) = super::style_input::visible_child(tree, usize::from(child)) else {
+            if inputs.run_mode == RunMode::PerformLayout {
+                let idx = usize::from(child);
+                if tree.nodes[idx].written_state().is_some() {
+                    tree.compute_child_layout_with_block_ctx(child, LayoutInput::HIDDEN, None);
+                }
+                // Geometry lives on the node independently of its optional box state.
+                let empty = raikiri_layout_geometry::BoxLayout::default();
+                if tree.nodes[idx].layout != empty {
+                    tree.set_unrounded_layout(child, &empty);
+                }
             }
             continue;
-        }
+        };
         let mut margin = margins(&style, content_width);
         if style.position == Position::Absolute {
             if inputs.run_mode == RunMode::PerformLayout {
