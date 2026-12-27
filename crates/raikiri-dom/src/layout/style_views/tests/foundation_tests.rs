@@ -691,6 +691,20 @@ fn failed_rebinding_keeps_replaced_prepared_data_until_full_recovery() {
 }
 
 #[test]
+fn shared_empty_bindings_do_not_mix_source_and_recipe_validation() {
+    let (mut doc, cascade, child, text) = fixture();
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    let source = session.box_style_data.get(BoxKey::Source(child)).unwrap();
+    let recipe = session.box_style_data.get(BoxKey::Source(text)).unwrap();
+    assert!(matches!(source.base, LayoutBase::Source(_)));
+    assert!(matches!(recipe.base, LayoutBase::Synthetic(_)));
+    assert!(Arc::ptr_eq(&source.prepared, &recipe.prepared));
+    assert!(!session.style_views.same_inputs(source, recipe));
+    assert!(!session.style_views.same_inputs(recipe, source));
+}
+
+#[test]
 fn shared_empty_bindings_preserve_per_box_visibility() {
     let mut doc = Document::new();
     let root = doc.append_element(Some(0), "html", Some("display:block"));
