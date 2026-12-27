@@ -430,10 +430,16 @@ fn measure(
         }
     }
     let mut edits = Vec::new();
-    for plan in plans
-        .iter()
-        .filter(|plan| plan.reference != Reference::View)
-    {
+    // Hide marker definitions only in the probe. This also suppresses
+    // markers inherited by a path or attached through a stylesheet.
+    for marker in elements.iter().filter(|node| node.has_tag_name("marker")) {
+        if let Some(id) = marker.attribute_node("id") {
+            edits.push((id.range(), String::new()));
+        }
+    }
+    for plan in plans.iter().filter(|plan| {
+        plan.reference != Reference::View && !elements[plan.element].has_tag_name("marker")
+    }) {
         let node = elements[plan.element];
         // Another element may share an `id`, so each measured one is named
         // anew.
@@ -626,13 +632,57 @@ fn viewport_size(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> (f32, 
     {
         return (width, height);
     }
+    let em = std::cell::LazyCell::new(|| font_size(element));
     let side = |name: &str, basis: f32| {
         element
             .attribute(name)
             .and_then(|text| text.parse::<svgtypes::Length>().ok())
-            .map_or(basis, |length| svg_offset(length).resolve(0.0, basis))
+            .map_or(basis, |length| user_length(length, basis, || *em))
     };
     (side("width", width), side("height", height))
+}
+
+// Match the SVG reader's half-em approximation for the x-height.
+fn user_length(length: svgtypes::Length, basis: f32, em: impl FnOnce() -> f32) -> f32 {
+    match length.unit {
+        svgtypes::LengthUnit::Em => length.number as f32 * em(),
+        svgtypes::LengthUnit::Ex => length.number as f32 * em() / 2.0,
+        _ => svg_offset(length).resolve(0.0, basis),
+    }
+}
+
+// The host writes computed font sizes into inline style. Presentation
+// attributes and relative sizes can still occur on the way to the viewport.
+fn font_size(node: roxmltree::Node<'_, '_>) -> f32 {
+    let ancestors: Vec<_> = node.ancestors().filter(|n| n.is_element()).collect();
+    let mut size = usvg::Options::default().font_size;
+    for element in ancestors.into_iter().rev() {
+        let inline = super::css::declarations(element.attribute("style").unwrap_or_default())
+            .into_iter()
+            .filter(|decl| decl.name == "font-size")
+            .max_by_key(|decl| decl.important);
+        let value = inline
+            .map(|decl| decl.value)
+            .or_else(|| element.attribute("font-size"));
+        if let Some(text) = value {
+            if let Ok(length) = text.parse::<svgtypes::Length>() {
+                size = user_length(length, size, || size);
+            } else {
+                // Use the same steps for named sizes as usvg.
+                let steps = match text {
+                    "xx-small" => -3,
+                    "x-small" => -2,
+                    "small" | "smaller" => -1,
+                    "large" | "larger" => 1,
+                    "x-large" => 2,
+                    "xx-large" => 3,
+                    _ => 0,
+                };
+                size *= 1.2_f32.powi(steps);
+            }
+        }
+    }
+    size
 }
 
 /// An SVG `<length>` of a presentation attribute as an offset.

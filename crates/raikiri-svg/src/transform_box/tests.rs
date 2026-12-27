@@ -706,3 +706,93 @@ fn a_group_waits_for_what_a_use_inside_it_references() {
         Some([2.0, 0.0, 0.0, 2.0, -110.0, -10.0])
     );
 }
+
+fn centered_scale(source: &str, index: usize, reference: &str) -> String {
+    resolved(
+        source,
+        &[
+            (index, "transform-box", reference),
+            (index, "transform-origin", "50% 50%"),
+            (index, "transform", "scale(2,2)"),
+        ],
+    )
+}
+
+fn marked_group(reference: &str) -> String {
+    let source = format!(
+        "<svg xmlns='{SVG}' width='200' height='200'>
+           <marker id='end' markerUnits='userSpaceOnUse' markerWidth='100' markerHeight='100'>
+             <rect width='100' height='100'/>
+           </marker>
+           <g id='a' style='marker-end:url(#end)'>
+             <path d='M0 0H20V20H0Z' stroke='black' stroke-width='4'/>
+           </g>
+         </svg>"
+    );
+    let out = centered_scale(&source, 3, reference);
+    let tree = super::super::parse_tree_with_stand_in_images(&out).unwrap();
+    assert_eq!(tree.node_by_id("a").unwrap().bounding_box().width(), 100.0);
+    out
+}
+
+#[test]
+fn group_fill_box_excludes_markers() {
+    assert_eq!(
+        matrix_of(&marked_group("fill-box"), "a"),
+        Some([2.0, 0.0, 0.0, 2.0, -10.0, -10.0])
+    );
+}
+
+#[test]
+fn group_stroke_box_excludes_markers() {
+    assert_eq!(
+        matrix_of(&marked_group("stroke-box"), "a"),
+        Some([2.0, 0.0, 0.0, 2.0, -10.0, -10.0])
+    );
+}
+
+#[test]
+fn nested_viewport_em_uses_its_own_font_size() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><svg width='10em' height='5em' font-size='20'><rect id='a' font-size='8'/></svg></svg>"
+    );
+    assert_eq!(
+        matrix_of(&centered_scale(&source, 2, "view-box"), "a"),
+        Some([2.0, 0.0, 0.0, 2.0, -100.0, -50.0])
+    );
+}
+
+#[test]
+fn nested_viewport_ex_uses_inherited_style() {
+    let source = format!(
+        "<svg xmlns='{SVG}' style='font-size:16px'><g style='font-size:125%'><svg width='10ex' height='5ex'><rect id='a'/></svg></g></svg>"
+    );
+    assert_eq!(
+        matrix_of(&centered_scale(&source, 3, "view-box"), "a"),
+        Some([2.0, 0.0, 0.0, 2.0, -50.0, -25.0])
+    );
+}
+
+#[test]
+fn named_font_sizes_follow_the_svg_reader() {
+    for (name, steps) in [
+        ("xx-small", -3),
+        ("x-small", -2),
+        ("smaller", -1),
+        ("medium", 0),
+        ("larger", 1),
+        ("x-large", 2),
+        ("xx-large", 3),
+    ] {
+        let source = format!(
+            "<svg xmlns='{SVG}' font-size='10'><svg font-size='30' style='font-size:{name}!important;font-size:40px' width='1em' height='1ex'><rect/></svg></svg>"
+        );
+        let xml = roxmltree::Document::parse(&source).unwrap();
+        let rect = xml
+            .descendants()
+            .find(|node| node.has_tag_name("rect"))
+            .unwrap();
+        let size = 10.0 * 1.2_f32.powi(steps);
+        assert_eq!(viewport_size(rect, VIEWPORT), (size, size / 2.0));
+    }
+}
