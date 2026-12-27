@@ -597,6 +597,23 @@ fn the_box_of_a_group_holds_its_pictures() {
 }
 
 #[test]
+fn an_image_without_a_picture_takes_the_box_of_its_attributes() {
+    let source = format!("<svg xmlns='{SVG}'><image id='i' width='20' height='10'/></svg>");
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "scale(2,2)"),
+            (1, "transform-origin", "50% 50%"),
+        ],
+    );
+    assert_eq!(
+        matrix_of(&out, "i"),
+        Some([2.0, 0.0, 0.0, 2.0, -10.0, -5.0])
+    );
+}
+
+#[test]
 fn a_box_with_text_inside_is_left_to_the_reader() {
     let source = format!(
         "<svg xmlns='{SVG}'><defs><text id='t'>a</text></defs>\
