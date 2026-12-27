@@ -16,6 +16,7 @@ mod leading_margins;
 mod line_ranges;
 mod link_events;
 mod margin_clearance;
+mod margin_rooms;
 pub(super) mod normal_block_shifts;
 mod oversized_edges;
 mod page_start;
@@ -1198,9 +1199,18 @@ fn unpaginated_content_overflow(
     cascade: &CascadeResult,
     root: usize,
     page_area_height: f32,
+    margin_parents: &mut Vec<usize>,
 ) -> HashMap<usize, f32> {
     document
         .preorder(root)
+        // Only a parent with at least two children can have a gap between
+        // them. Record tree order here, before the flex filters, but read
+        // their positions only after leading margins have been truncated.
+        .inspect(|&id| {
+            if id != root && document.nodes[id].children.len() >= 2 {
+                margin_parents.push(id);
+            }
+        })
         .filter(|&node_id| {
             (orthogonal_flex_container(document, root, node_id)
                 || has_negative_item_margin(document, node_id)
@@ -6068,8 +6078,14 @@ fn paginate_flow(
     // Keep the scheduled inline size identical to the first layout pass.
     let content_width = insets.page_area_width(margins, page_box);
     let content_height = insets.page_area_height(margins, page_box);
-    let mut unpaginated_overflow =
-        unpaginated_content_overflow(document, cascade, body_id, content_height);
+    let mut margin_parents = Vec::new();
+    let mut unpaginated_overflow = unpaginated_content_overflow(
+        document,
+        cascade,
+        body_id,
+        content_height,
+        &mut margin_parents,
+    );
     let positioned_owner_heights = positioned_flow::owner_heights(document);
     let fixed_page_step = fixed_page_step(content_height, page_box.height);
     // A page-size/margin change can make the fragmentainer height vary by
@@ -6117,6 +6133,8 @@ fn paginate_flow(
         })
         .map(|(id, _)| (current_abs_y(document, id), id))
         .collect();
+    // Revisit the current tree if spanning columns are being repaginated.
+    let margin_parents = spanning_owners.is_empty().then_some(margin_parents);
     spanning_owners.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Fragment records change for every owner; they are installed together
     // once all owners are paginated.
@@ -6304,7 +6322,14 @@ fn paginate_flow(
     );
     state.track_outer_owners(&positioned_owner_heights);
     state.sibling_margins.preceding_bottoms = preceding_bottoms;
-    state.margin_rooms = truncatable_margin_rooms(document, cascade, body_id, &edges_breaks);
+    state.margin_rooms = margin_rooms::collect(
+        document,
+        cascade,
+        body_id,
+        margin_parents.as_deref(),
+        &edges_breaks,
+    );
+    drop(margin_parents);
     let env = FlowEnv {
         cascade,
         body_id,
@@ -15956,59 +15981,6 @@ fn push_flow_items(
             items.push(child);
         }
     }
-}
-
-/// For each block below `body_id` whose height follows its content, the
-/// block size of the margins inside it that a page edge may truncate (CSS
-/// Fragmentation 3 §5.2): those between its in-flow children, the margin
-/// above its edges (see [`margin_above_edges`]), and those inside the blocks
-/// in it whose heights follow their content too. A truncated margin reaches
-/// no page of its own: the content and the edges around it reach the pages
-/// the block runs on to, and no more than its min-height leaves. Flex and
-/// grid items keep their margins whole.
-fn truncatable_margin_rooms(
-    document: &super::context::LayoutSession<'_>,
-    cascade: &CascadeResult,
-    body_id: usize,
-    edges_breaks: &[candidates::EdgesBreak],
-) -> HashMap<usize, f32> {
-    let mut rooms: HashMap<usize, f32> = edges_breaks
-        .iter()
-        .map(|found| (found.node_id, found.margin_above - found.margin_kept))
-        .filter(|&(_, room)| room > 0.0)
-        .collect();
-    let order: Vec<_> = document.preorder(body_id).collect();
-    // Whether each box lies in a flex or grid container, found top down.
-    let mut in_items = vec![false; document.nodes.len()];
-    for &node_id in &order {
-        in_items[node_id] = document
-            .parent_of(node_id)
-            .is_some_and(|parent| in_items[parent] || is_flex_or_grid(document, parent));
-    }
-    for &node_id in order.iter().rev() {
-        let follows = node_id != body_id
-            && !in_items[node_id]
-            && (height_follows_content(document, node_id)
-                || min_height_left_behind(document, node_id));
-        if !follows {
-            rooms.remove(&node_id);
-            continue;
-        }
-        let gaps = margins_between_children(document, cascade, body_id, node_id);
-        // The block keeps its min-height whatever the cuts inside it take.
-        let (min_height, _) = border_box_height_bounds(document, node_id);
-        let room = (rooms.get(&node_id).copied().unwrap_or(0.0) + gaps)
-            .min(document.nodes[node_id].layout.size.height - min_height);
-        if room <= 0.0 {
-            rooms.remove(&node_id);
-            continue;
-        }
-        rooms.insert(node_id, room);
-        if let Some(parent) = document.parent_of(node_id) {
-            *rooms.entry(parent).or_default() += room;
-        }
-    }
-    rooms
 }
 
 /// The block size of the margins between the in-flow children of the block
