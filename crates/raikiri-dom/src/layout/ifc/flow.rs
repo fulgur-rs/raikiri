@@ -566,7 +566,7 @@ pub(crate) fn clamp_lines(
 ) -> bool {
     use raikiri_style::property::LineClamp;
     let (keep, ellipsis) = match root.line_clamp {
-        LineClamp::Lines { count, ellipsis } => (count as usize, ellipsis),
+        LineClamp::Lines { count, ellipsis } => (count.max(1) as usize, ellipsis),
         LineClamp::Auto { ellipsis } => {
             let cap = match (root.definite_height, height_cap) {
                 (Some(height), Some(cap)) => height.min(cap),
@@ -600,18 +600,14 @@ pub(crate) fn clamp_lines(
     if ellipsis && !beside_floats {
         rebreak_for_block_ellipsis(root, kept, cx, available);
     }
-    let kept_end = kept
-        .last()
-        .map(|last| last.block_offset() + last.block_size());
-    if let Some(end) = kept_end {
-        lines.flow_end = lines.flow_end.min(end);
+    // At least one line is kept, so the last kept line is at `keep - 1`.
+    let last = &mut kept[keep - 1];
+    let end = last.block_offset() + last.block_size();
+    if perform && ellipsis {
+        last.truncate_with_block_ellipsis(cx, available);
     }
-    if let Some(last) = std::sync::Arc::make_mut(&mut lines.lines).last_mut() {
-        lines.height = last.block_offset() + last.block_size();
-        if perform && ellipsis {
-            last.truncate_with_block_ellipsis(cx, available);
-        }
-    }
+    lines.flow_end = lines.flow_end.min(end);
+    lines.height = end;
     true
 }
 
@@ -626,24 +622,19 @@ fn rebreak_for_block_ellipsis(
     lines: &mut [shodo::Line],
     cx: &mut LayoutContext,
     available: f32,
-) {
-    let Some(last_index) = lines.len().checked_sub(1) else {
-        return;
-    };
-    if root.boxes.iter().any(|b| b.kind != IfcBoxKind::OutOfFlow)
-        || (last_index == 0 && root.outside_marker_height.is_some())
-    {
-        return;
-    }
+) -> Option<()> {
+    let last_index = lines.len().checked_sub(1)?;
+    let plain = root.boxes.iter().all(|b| b.kind == IfcBoxKind::OutOfFlow)
+        && (last_index > 0 || root.outside_marker_height.is_none());
+    plain.then_some(())?;
     // The ellipsis's advance, as the line's own style shapes it.
     let mut probe = lines[last_index].clone();
-    let Some(ellipsis) = probe.truncate_with_block_ellipsis(cx, f32::MAX / 4.0) else {
-        return;
-    };
-    let token = match last_index {
-        0 => root.line_paragraph.start_token(),
-        _ => lines[last_index - 1].break_token(),
-    };
+    let ellipsis = probe.truncate_with_block_ellipsis(cx, f32::MAX / 4.0)?;
+    let token = last_index
+        .checked_sub(1)
+        .map_or(root.line_paragraph.start_token(), |before| {
+            lines[before].break_token()
+        });
     let (options, atomics) = line_inputs(root, available);
     let last = &lines[last_index];
     // The room is cut at the inline end, whichever side that is.
@@ -656,6 +647,7 @@ fn rebreak_for_block_ellipsis(
     {
         lines[last_index] = line;
     }
+    Some(())
 }
 
 /// The line options of `root` with its text indent resolved against `width`,
