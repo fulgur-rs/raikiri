@@ -1552,6 +1552,12 @@ pub(crate) fn parse_property_grammar(
         // <https://www.w3.org/TR/compositing-1/#isolation>. Grammar:
         // `auto | isolate`.
         "isolation" => parse_isolation(input).map(PropertyValue::Isolation),
+        // CSS Inline 3 §4.1-§4.3 <https://drafts.csswg.org/css-inline-3/#text-box-trim>.
+        "text-box-trim" => {
+            TextBoxTrim::from_css_ident(input.expect_ident().ok()?).map(PropertyValue::TextBoxTrim)
+        }
+        "text-box-edge" => parse_text_box_edge(input).map(PropertyValue::TextBoxEdge),
+        "text-box" => parse_text_box_shorthand(input).map(PropertyValue::TextBox),
         // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
         "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::TransformBox),

@@ -29,13 +29,13 @@ use crate::property::{
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
     ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue,
     RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast,
-    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify,
-    TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition,
-    TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
-    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
-    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
+    TextAutospace, TextBoxEdge, TextBoxTrim, TextCombineUpright, TextDecorationColor,
+    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
+    TextJustify, TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign,
+    Visibility, VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
+    WordSpaceTransform, WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     initial_font_family,
 };
@@ -2131,6 +2131,12 @@ pub struct ComputedValues {
     /// `view-box`. Names the reference box of `transform-origin` and of the
     /// percentages in the transform.
     pub transform_box: TransformBox,
+    /// `text-box-trim` (CSS Inline 3 §4.1). **non-inherited**, initial
+    /// `none`. Trims the first and last formatted lines of a block container.
+    pub text_box_trim: TextBoxTrim,
+    /// `text-box-edge` (CSS Inline 3 §4.2). **Inherited**, initial `auto`.
+    /// The metrics `text-box-trim` trims to.
+    pub text_box_edge: TextBoxEdge,
     /// `filter`. **non-inherited**, initial: `none` (empty list,
     /// [`empty_filter_list`]) (CSS Filter Effects Level 1 §5 "The filter
     /// property" <https://www.w3.org/TR/filter-effects-1/#FilterProperty>,
@@ -2721,6 +2727,8 @@ impl ComputedValues {
             },
             transform_origin_z: ComputedLength(0.0),
             transform_box: TransformBox::ViewBox,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::Auto,
             // CSS Filter Effects Level 1 §5: initial filter is `none`
             // (an empty list).
             filter: empty_filter_list(),

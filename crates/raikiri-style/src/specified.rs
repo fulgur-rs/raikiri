@@ -52,18 +52,19 @@ use crate::property::{
     MaskImage, MaskMode, MixBlendMode, ObjectFit, Outline, OutlineColor, OutlineStyle,
     OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
     RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
-    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
-    TextDecorationColor, TextDecorationInset, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextIndentLength, TextJustify, TextOrientation, TextOverflowValue, TextShadowItem,
-    TextSpacingTrim, TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, TransformBox, TransformFunction, UnicodeBidi, VerticalAlign, Visibility,
-    VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
-    WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list, empty_transform_list,
-    initial_font_family, initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
+    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
+    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    empty_text_shadow_list, empty_transform_list, initial_font_family,
+    initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
     resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
@@ -747,6 +748,10 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `text-box-trim`, non-inherited, initial `none` (CSS Inline 3 §4.1).
+    pub text_box_trim: TextBoxTrim,
+    /// `text-box-edge`, inherited, initial `auto` (CSS Inline 3 §4.2).
+    pub text_box_edge: TextBoxEdge,
     /// **Specified** `filter`; has the same list shape as `transform`, but embedded `Length`,
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
@@ -1278,6 +1283,8 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::Auto,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
@@ -1684,6 +1691,8 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: parent.text_box_edge,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
@@ -2704,6 +2713,8 @@ impl SpecifiedValues {
                 ctx,
             ),
             transform_box: self.transform_box,
+            text_box_trim: self.text_box_trim,
+            text_box_edge: self.text_box_edge,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
             // it like background_position using the same resolve_css_position function.
             object_position: resolve_css_position(

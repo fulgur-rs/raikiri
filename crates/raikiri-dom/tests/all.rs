@@ -229,6 +229,7 @@ mod table_height_distribution;
 mod table_item_intrinsic_width;
 mod table_max_width_contribution;
 mod table_rowspan_heights;
+mod text_box_trim_flow;
 mod unbreakable_overflow_page_end;
 mod unplaced_line_after_block;
 mod vertical_atomic_inlines;

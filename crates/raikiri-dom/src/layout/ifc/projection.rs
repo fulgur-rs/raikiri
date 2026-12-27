@@ -563,6 +563,15 @@ pub(super) fn push_generated(
     {
         Some(end) => {
             let (mut options, indent) = style::line_options(cv, element, fonts)?;
+            if !item {
+                options.text_box_trim = super::text_box_trim::generated_block_trim(
+                    doc,
+                    cascade,
+                    element,
+                    pseudo,
+                    cv.text_box_trim,
+                );
+            }
             let rtl = cv.direction == Direction::Rtl;
             if rtl != images.rtl {
                 super::generated_blocks::align_physically(&mut options, rtl);
@@ -1539,7 +1548,14 @@ fn project_children_builder_as(
     }
     // The cascade has already resolved `inherit`, `match-parent`, and
     // `-internal-center` in the computed `text-align` values.
-    let (options, indent) = style::line_options(root_cv, root, fonts)?;
+    let (mut options, indent) = style::line_options(root_cv, root, fonts)?;
+    // The lines of an anonymous box, such as the float of a floated
+    // `::first-letter`, are not the first or last formatted lines of the
+    // boxes around it, and keep their own trim.
+    if anonymous.is_none() {
+        options.text_box_trim =
+            super::text_box_trim::effective_trim(doc, cascade, root, root_cv.text_box_trim);
+    }
     let root_style = styled(doc, cascade, root_cv, root, fonts)?;
     let mut paragraph_style = style::paragraph_style(root_cv, root, root_style)?;
     // The engine applies the line height calculation quirk per line, to the

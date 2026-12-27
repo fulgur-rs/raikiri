@@ -559,6 +559,8 @@ fn parent_fixture() -> ComputedValues {
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
         // The used list leads with the individual transforms below.

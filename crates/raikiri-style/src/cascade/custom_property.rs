@@ -518,6 +518,8 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::TextDecorationColor => "text-decoration-color",
         PropertyKey::TextEmphasisStyle => "text-emphasis-style",
         PropertyKey::TextEmphasisColor => "text-emphasis-color",
+        PropertyKey::TextBoxTrim => "text-box-trim",
+        PropertyKey::TextBoxEdge => "text-box-edge",
         PropertyKey::BackgroundColor => "background-color",
         PropertyKey::BackgroundImage => "background-image",
         PropertyKey::BackgroundRepeat => "background-repeat",
@@ -1071,6 +1073,11 @@ pub(crate) fn project_deferred_value(
             PropertyKey::ListStyleType => PropertyValue::ListStyleType(value.kind),
             PropertyKey::ListStylePosition => PropertyValue::ListStylePosition(value.position),
             PropertyKey::ListStyleImage => PropertyValue::ListStyleImage(value.image),
+            _ => return None,
+        },
+        PropertyValue::TextBox(shorthand) => match key {
+            PropertyKey::TextBoxTrim => PropertyValue::TextBoxTrim(shorthand.trim),
+            PropertyKey::TextBoxEdge => PropertyValue::TextBoxEdge(shorthand.edge),
             _ => return None,
         },
         PropertyValue::TextEmphasis(shorthand) => match key {

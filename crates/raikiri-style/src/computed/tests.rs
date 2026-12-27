@@ -694,6 +694,8 @@ fn non_initial_parent() -> ComputedValues {
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5:
         // transform and filter are non-inherited, so use values different
         // from their initial `none` (empty lists) in non_initial_parent.

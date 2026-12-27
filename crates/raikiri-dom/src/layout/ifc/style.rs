@@ -632,9 +632,30 @@ pub(crate) fn inline_style(
         text_combine_upright,
         hanging_punctuation: Some(hanging_punctuation(cv.hanging_punctuation, node)?),
         text_emphasis: text_emphasis(cv),
+        text_box_edge: text_box_edge(cv.text_box_edge),
         box_decoration_break,
         ..Default::default()
     })
+}
+
+/// The engine's trim metrics for the computed `text-box-edge` (CSS Inline 3
+/// §4.2). `auto` and `ideographic-ink`, which has no ink bounds here, trim as
+/// `text` and `ideographic`.
+fn text_box_edge(edge: p::TextBoxEdge) -> s::TextBoxEdge {
+    let metric = |edge: p::TextEdge| match edge {
+        p::TextEdge::Ideographic | p::TextEdge::IdeographicInk => s::TextEdge::Ideographic,
+        p::TextEdge::Alphabetic => s::TextEdge::Alphabetic,
+        p::TextEdge::Cap => s::TextEdge::Cap,
+        p::TextEdge::Ex => s::TextEdge::Ex,
+        _ => s::TextEdge::Text,
+    };
+    match edge {
+        p::TextBoxEdge::Edges { over, under } => s::TextBoxEdge {
+            over: metric(over),
+            under: metric(under),
+        },
+        _ => s::TextBoxEdge::default(),
+    }
 }
 
 /// The engine's emphasis marks for the computed `text-emphasis-style` and
@@ -873,6 +894,7 @@ pub(crate) fn line_options(
             text_justify,
             text_wrap_style,
             text_group_align,
+            text_box_trim: text_box_trim(cv.text_box_trim),
             hanging_punctuation: hanging_punctuation(cv.hanging_punctuation, node)?,
             text_indent: s::TextIndent {
                 length: 0.0,
@@ -883,6 +905,11 @@ pub(crate) fn line_options(
         },
         indent,
     ))
+}
+
+/// The engine's line trimming for a block container's own `text-box-trim`.
+fn text_box_trim(trim: p::TextBoxTrim) -> s::TextBoxTrim {
+    super::text_box_trim::engine_trim(trim.trims_start(), trim.trims_end())
 }
 
 /// Inline-box edges as logical sides: the absolute px parts, and the

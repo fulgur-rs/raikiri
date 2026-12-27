@@ -84,6 +84,9 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         )),
         PropertyValue::ColumnSpan(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TransformBox(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::TextBoxTrim(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::TextBoxEdge(value) => Some(value.to_css_string()),
+        PropertyValue::TextBox(value) => Some(value.to_css_string()),
         PropertyValue::ColumnWrap(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::AspectRatio(value) => Some(serialize_aspect_ratio(*value)),
         PropertyValue::ContainIntrinsicWidth(size)
