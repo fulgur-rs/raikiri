@@ -2115,7 +2115,17 @@ fn svg_property_is_exported(key: crate::property::PropertyKey) -> bool {
     key.is_svg_presentation()
         || matches!(
             key,
-            Color | FontFamily | FontSize | FontWeight | FontStyle | Visibility | Display | Opacity
+            Color
+                | FontFamily
+                | FontSize
+                | FontWeight
+                | FontStyle
+                | Visibility
+                | Display
+                | Opacity
+                | Transform
+                | TransformOrigin
+                | TransformBox
         )
 }
 

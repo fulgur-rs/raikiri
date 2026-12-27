@@ -32,6 +32,7 @@ mod image_hrefs;
 mod images;
 mod reference_graph;
 mod scene;
+mod transform_box;
 
 pub use clip_outline::{ClipPathOutline, clip_path_outline};
 pub use fonts::{SvgFontFamily, SvgFontRequest, SvgFontSource, SvgFontStyle};
@@ -816,12 +817,15 @@ impl SvgDocument {
         let source = if source_style.elements.is_empty() {
             source
         } else {
-            with_element_style_overrides(
+            let mut transforms = transform_box::DeclaredTransforms::new();
+            let source = with_element_style_overrides(
                 &source,
                 source_style.elements,
                 rewrite_stylesheets,
                 &mut rewrite_budget,
-            )?
+                &mut transforms,
+            )?;
+            transform_box::resolve(&source, &transforms, viewport, &mut rewrite_budget)?
         };
         let source = if viewport_matches {
             source
@@ -3677,6 +3681,7 @@ fn with_element_style_overrides(
     elements: &[SvgElementStyle<'_>],
     rewrite_stylesheets: bool,
     budget: &mut SelectorFreezeBudget,
+    transforms: &mut transform_box::DeclaredTransforms,
 ) -> Result<String, SvgError> {
     // The painting properties are the only ones the root may take here; its
     // color, font, visibility and opacity go through the root style.
@@ -3756,6 +3761,19 @@ fn with_element_style_overrides(
                     SvgError::InvalidDocument("invalid SVG descendant declaration".into())
                 }
             })?;
+            // The transform of a descendant is written out as an attribute
+            // once its reference box is known.
+            if element.element_index != 0
+                && transform_box::record(
+                    transforms,
+                    element.element_index,
+                    &declaration.name,
+                    &declaration.raw,
+                )
+            {
+                left_out = true;
+                continue;
+            }
             let geometry = filter_source::is_geometry_property(&declaration.name);
             let Some(property) = PAINTING_PROPERTIES
                 .iter()

@@ -3025,10 +3025,28 @@ fn descendant_overrides_share_the_selector_rewrite_budget() {
     }];
     let mut budget = SelectorFreezeBudget::new();
     budget.bytes = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
     let mut budget = SelectorFreezeBudget::new();
     budget.checks = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -3043,12 +3061,19 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
         &styles,
         true,
         &mut SelectorFreezeBudget::new(),
+        &mut Default::default(),
     )
     .unwrap();
     for bytes in (0..10_000).step_by(17) {
         let mut budget = SelectorFreezeBudget::new();
         budget.bytes = bytes;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3062,7 +3087,13 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
     for checks in 0..30 {
         let mut budget = SelectorFreezeBudget::new();
         budget.checks = checks;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3086,7 +3117,7 @@ fn descendant_scope_names_reject_exhausted_collision_suffixes() {
         declarations: "color:blue",
     }];
     assert!(matches!(
-        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new()),
+        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new(), &mut Default::default()),
         Err(SvgError::InvalidDocument(message))
             if message.contains("selector freezing resource limit")
     ));

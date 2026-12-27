@@ -1,0 +1,305 @@
+use super::*;
+
+const VIEWPORT: SvgViewport = SvgViewport {
+    width: 200.0,
+    height: 100.0,
+};
+
+fn declared(entries: &[(usize, &str, &str)]) -> DeclaredTransforms {
+    let mut declared = DeclaredTransforms::new();
+    for &(index, name, value) in entries {
+        assert!(record(
+            &mut declared,
+            index,
+            name,
+            &format!("{name}:{value}!important")
+        ));
+    }
+    declared
+}
+
+fn resolved(source: &str, entries: &[(usize, &str, &str)]) -> String {
+    resolve(
+        source,
+        &declared(entries),
+        VIEWPORT,
+        &mut SelectorFreezeBudget::new(),
+    )
+    .unwrap()
+}
+
+/// The `matrix()` the resolved `source` gives the element with `id`, as six
+/// numbers rounded to thousandths.
+fn matrix_of(source: &str, id: &str) -> Option<[f32; 6]> {
+    let xml = roxmltree::Document::parse(source).unwrap();
+    let node = xml
+        .descendants()
+        .find(|node| node.attribute("id") == Some(id))?;
+    let text = node.attribute("transform")?;
+    let numbers: Vec<f32> = text
+        .strip_prefix("matrix(")?
+        .strip_suffix(')')?
+        .split(' ')
+        .map(|number| (number.parse::<f32>().unwrap() * 1000.0).round() / 1000.0 + 0.0)
+        .collect();
+    numbers.try_into().ok()
+}
+
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+#[test]
+fn only_the_transform_properties_are_recorded() {
+    let mut declared = DeclaredTransforms::new();
+    assert!(record(&mut declared, 1, "TRANSFORM", "TRANSFORM: none"));
+    assert!(record(
+        &mut declared,
+        1,
+        "transform-origin",
+        "transform-origin:1px 2px ! IMPORTANT"
+    ));
+    assert!(record(
+        &mut declared,
+        1,
+        "transform-box",
+        "transform-box:fill-box"
+    ));
+    assert!(!record(&mut declared, 1, "fill", "fill:red"));
+    assert_eq!(
+        declared[&1],
+        DeclaredTransform {
+            transform: Some("none".into()),
+            origin: Some("1px 2px".into()),
+            reference: Some("fill-box".into()),
+        }
+    );
+    assert_eq!(declaration_value("no-colon"), "no-colon");
+    assert_eq!(declaration_value("a: b !notimportant"), "b !notimportant");
+}
+
+#[test]
+fn nothing_declared_leaves_the_source_alone() {
+    let source = format!("<svg xmlns='{SVG}'><rect transform='rotate(9)'/></svg>");
+    assert_eq!(resolved(&source, &[]), source);
+}
+
+#[test]
+fn a_fill_box_origin_and_percentages_resolve_against_the_bounding_box() {
+    let source =
+        format!("<svg xmlns='{SVG}'><rect id='a' x='10' y='20' width='40' height='60'/></svg>");
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform-origin", "50% calc(0% + 10px)"),
+            (
+                1,
+                "transform",
+                "translate(50%,calc(10% + 1px)) rotate(90deg)",
+            ),
+        ],
+    );
+    // The origin is (30, 30); the translation is (20, 7).
+    assert_eq!(matrix_of(&out, "a"), Some([0.0, 1.0, -1.0, 0.0, 80.0, 7.0]));
+}
+
+#[test]
+fn a_stroke_box_takes_the_stroke_in() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect x='10' y='10' width='20' height='20' stroke='black' stroke-width='10'/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "border-box"),
+            (1, "transform", "translate(100%,0px)"),
+        ],
+    );
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let rect = xml.descendants().find(|n| n.has_tag_name("rect")).unwrap();
+    assert_eq!(rect.attribute("transform"), Some("matrix(1 0 0 1 30 0)"));
+    assert_eq!(rect.attribute("id"), None, "the measuring name stays out");
+}
+
+#[test]
+fn an_attribute_transform_and_origin_take_the_declared_reference_box() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='a' x='100' y='0' width='20' height='40' transform='scale(2)' transform-origin='center'/><rect id='b' width='10' height='10' transform-origin='right bottom'/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "content-box"),
+            (2, "transform-box", "fill-box"),
+        ],
+    );
+    assert_eq!(
+        matrix_of(&out, "a"),
+        Some([2.0, 0.0, 0.0, 2.0, -110.0, -20.0])
+    );
+    assert!(!out.contains("transform-origin='center'"));
+    // Without a transform there is nothing to write.
+    assert_eq!(matrix_of(&out, "b"), None);
+    assert!(out.contains("transform-origin='right bottom'"));
+}
+
+#[test]
+fn a_declared_none_replaces_the_attribute() {
+    let source = format!("<svg xmlns='{SVG}'><rect id='a' transform='scale(3)'/></svg>");
+    let out = resolved(&source, &[(1, "transform", "none")]);
+    assert_eq!(matrix_of(&out, "a"), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_view_box_resolves_against_the_nearest_viewport() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='a'/><svg viewBox='10 20 30 40'><rect id='b'/></svg><svg width='50%' height='30'><rect id='c'/></svg><svg><rect id='d'/></svg></svg>"
+    );
+    let shift = "translate(100%,100%)";
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform", shift),
+            (1, "transform-origin", "100% 0%"),
+            (3, "transform", shift),
+            (3, "transform-origin", "100% 0%"),
+            (5, "transform", shift),
+            (7, "transform", shift),
+        ],
+    );
+    assert_eq!(
+        matrix_of(&out, "a"),
+        Some([1.0, 0.0, 0.0, 1.0, 200.0, 100.0])
+    );
+    assert_eq!(matrix_of(&out, "b"), Some([1.0, 0.0, 0.0, 1.0, 30.0, 40.0]));
+    assert_eq!(
+        matrix_of(&out, "c"),
+        Some([1.0, 0.0, 0.0, 1.0, 100.0, 30.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "d"),
+        Some([1.0, 0.0, 0.0, 1.0, 200.0, 100.0])
+    );
+}
+
+#[test]
+fn an_element_drawn_by_nothing_has_an_empty_box() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><defs><rect id='a' x='5' width='10' height='10'/></defs></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (2, "transform-box", "fill-box"),
+            (2, "transform", "translate(50%,0px)"),
+            (2, "transform-origin", "100% 0%"),
+        ],
+    );
+    assert_eq!(matrix_of(&out, "a"), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn elements_without_a_resolvable_transform_are_left_alone() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='a'/><foreignObject><div xmlns='http://www.w3.org/1999/xhtml'/></foreignObject><rect id='b' transform='bogus('/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform", "perspective(1px)"),
+            (3, "transform", "scale(2,2)"),
+            (4, "transform-box", "fill-box"),
+            (9, "transform", "scale(2,2)"),
+        ],
+    );
+    assert_eq!(out, source);
+}
+
+#[test]
+fn self_closing_and_paired_tags_take_the_attribute() {
+    let source = format!("<svg xmlns='{SVG}'><rect id='a'/><g id='b'></g></svg>");
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform", "scale(2,3)"),
+            (2, "transform", "skew(45deg,0deg)"),
+        ],
+    );
+    assert_eq!(matrix_of(&out, "a"), Some([2.0, 0.0, 0.0, 3.0, 0.0, 0.0]));
+    assert_eq!(matrix_of(&out, "b"), Some([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn the_budget_bounds_the_rewrite() {
+    let source = format!("<svg xmlns='{SVG}'><rect width='9' height='9'/></svg>");
+    let entries = declared(&[
+        (1, "transform-box", "fill-box"),
+        (1, "transform", "scale(2,2)"),
+    ]);
+    for bytes in [0, source.len() + 8, source.len() * 3] {
+        let mut budget = SelectorFreezeBudget::new();
+        budget.bytes = bytes;
+        assert!(resolve(&source, &entries, VIEWPORT, &mut budget).is_err());
+    }
+}
+
+#[test]
+fn a_malformed_source_is_an_error() {
+    let entries = declared(&[(1, "transform", "none")]);
+    assert!(resolve("<svg", &entries, VIEWPORT, &mut SelectorFreezeBudget::new()).is_err());
+}
+
+#[test]
+fn transform_lists_read_the_host_subset() {
+    let read = |text: &str| parse_transform_list(text);
+    assert_eq!(read("none"), Some(Vec::new()));
+    assert_eq!(read("none none"), None);
+    assert_eq!(
+        read("matrix(1,2,3,4,5,6)"),
+        Some(vec![Function::Matrix(usvg::Transform::from_row(
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0
+        ))])
+    );
+    assert_eq!(read("matrix(1,2,3,4,5)"), None);
+    assert_eq!(read("rotate(1rad)"), None);
+    assert_eq!(read("translate(1px)"), None);
+    assert_eq!(read("translate(1px,2em)"), None);
+    assert_eq!(read("translate(calc(1% + 2em),0px)"), None);
+    assert_eq!(read("translate(calc(1% + 2px 3px),0px)"), None);
+    assert_eq!(read("scale(1,2,3)"), None);
+    assert_eq!(read("1px"), None);
+}
+
+#[test]
+fn origins_read_two_offsets() {
+    let px = |px| Offset { percent: 0.0, px };
+    assert_eq!(parse_origin("1px 2px"), Some((px(1.0), px(2.0))));
+    assert_eq!(parse_origin("1px 2px 3px"), None);
+    assert_eq!(parse_origin("1px"), None);
+}
+
+#[test]
+fn origin_attributes_follow_the_css_grammar() {
+    let percent = |percent| Offset { percent, px: 0.0 };
+    let px = |px| Offset { percent: 0.0, px };
+    let read = parse_origin_attribute;
+    assert_eq!(read("left"), Some((percent(0.0), percent(50.0))));
+    assert_eq!(read("bottom"), Some((percent(50.0), percent(100.0))));
+    assert_eq!(read("1in"), Some((px(96.0), percent(50.0))));
+    assert_eq!(read("top center"), Some((percent(50.0), percent(0.0))));
+    assert_eq!(read("right 1pt 0"), Some((percent(100.0), px(4.0 / 3.0))));
+    assert_eq!(read("2.54cm 25.4mm"), Some((px(96.0), px(96.0))));
+    assert_eq!(read("1pc 2%"), Some((px(16.0), percent(2.0))));
+    for invalid in [
+        "",
+        "top 1px",
+        "top top",
+        "left left",
+        "1px 2px 3%",
+        "1px 2px 3px 4px",
+        "1em",
+        "1ex 0",
+        "middle",
+    ] {
+        assert_eq!(read(invalid), None, "{invalid}");
+    }
+}
