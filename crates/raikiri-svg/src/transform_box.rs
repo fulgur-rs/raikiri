@@ -108,17 +108,28 @@ struct Plan {
     reference: Reference,
 }
 
+/// A box as `x`, `y`, `width` and `height`.
+type Rect = (f32, f32, f32, f32);
+
+/// The properties the resolved attribute stands for, which an SVG reader
+/// would otherwise apply again from the element's `style` attribute.
+const TRANSFORM_PROPERTIES: [&str; 3] = ["transform", "transform-origin", "transform-box"];
+
 /// Writes the declared transforms of the elements of `source` as `matrix()`
 /// attributes, each resolved against the element's reference box.
+///
+/// An element whose transform, origin or box cannot be read here keeps what
+/// its source says.
 pub(crate) fn resolve(
-    source: &str,
+    source: String,
     declared: &DeclaredTransforms,
     viewport: SvgViewport,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<String, SvgError> {
     if declared.is_empty() {
-        return Ok(source.to_owned());
+        return Ok(source);
     }
+    let source = source.as_str();
     budget.bytes(source.len())?;
     let xml = roxmltree::Document::parse(source)
         .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
@@ -138,25 +149,19 @@ pub(crate) fn resolve(
                 .and_then(|text| text.parse::<svgtypes::Transform>().ok())
                 .map(|t| vec![Function::Matrix(svg_matrix(t))]),
         };
-        let Some(functions) = functions else {
+        let origin = match (&declaration.origin, node.attribute("transform-origin")) {
+            (Some(text), _) => Some(parse_origin(text)),
+            (None, Some(text)) => parse_origin_attribute(text),
+            (None, None) => Some(None),
+        };
+        // An origin given in font-relative units is left to the reader.
+        let (Some(functions), Some(origin)) = (functions, origin) else {
             continue;
         };
-        let origin = match &declaration.origin {
-            Some(text) => parse_origin(text),
-            None => node
-                .attribute("transform-origin")
-                .and_then(parse_origin_attribute),
-        }
-        .unwrap_or((
-            Offset {
-                percent: 0.0,
-                px: 0.0,
-            },
-            Offset {
-                percent: 0.0,
-                px: 0.0,
-            },
-        ));
+        let zero = Offset {
+            percent: 0.0,
+            px: 0.0,
+        };
         let reference = declaration
             .reference
             .as_deref()
@@ -164,20 +169,20 @@ pub(crate) fn resolve(
         plans.push(Plan {
             element: index,
             functions,
-            origin,
+            origin: origin.unwrap_or((zero, zero)),
             reference,
         });
-    }
-    if plans.is_empty() {
-        return Ok(source.to_owned());
     }
     let boxes = measure(source, &elements, &plans, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for (plan, measured) in plans.iter().zip(boxes) {
         let node = elements[plan.element];
-        let (x, y, width, height) = match plan.reference {
-            Reference::View => view_box(node, viewport),
+        let reference = match plan.reference {
+            Reference::View => Some(view_box(node, viewport)),
             _ => measured,
+        };
+        let Some((x, y, width, height)) = reference else {
+            continue;
         };
         let origin_x = plan.origin.0.resolve(x, width);
         let origin_y = plan.origin.1.resolve(y, height);
@@ -201,11 +206,22 @@ pub(crate) fn resolve(
             .attributes()
             .filter(|attribute| attribute.namespace().is_none())
         {
-            if attribute.name() == "transform" {
-                edits.push((attribute.range(), format!("transform=\"{value}\"")));
-                written = true;
-            } else if attribute.name() == "transform-origin" {
-                edits.push((attribute.range(), String::new()));
+            match attribute.name() {
+                "transform" => {
+                    edits.push((attribute.range(), format!("transform=\"{value}\"")));
+                    written = true;
+                }
+                "transform-origin" => edits.push((attribute.range(), String::new())),
+                "style" => {
+                    budget.bytes(attribute.value().len().saturating_mul(8))?;
+                    let style = super::strip_inline_style_properties(
+                        attribute.value(),
+                        &TRANSFORM_PROPERTIES,
+                    );
+                    let style = super::escape_xml_attribute(&style);
+                    edits.push((attribute.range(), format!("style=\"{style}\"")));
+                }
+                _ => {}
             }
         }
         if !written {
@@ -230,105 +246,124 @@ fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -> usize {
 
 /// The bounding box of each planned element that takes one as its reference
 /// box, in its own user space, read from the SVG reader's tree of a copy of
-/// `source` where each such element is named and has no transform of its own.
-/// An element the reader draws nothing for has an empty box at the origin.
+/// `source` where each such element has a name of its own and no transform.
+/// `None` for an element the reader draws nothing for here, such as text,
+/// which this reader has no fonts for, or a shape inside a clip path.
 fn measure(
     source: &str,
     elements: &[roxmltree::Node<'_, '_>],
     plans: &[Plan],
     budget: &mut SelectorFreezeBudget,
-) -> Result<Vec<(f32, f32, f32, f32)>, SvgError> {
-    let empty = (0.0, 0.0, 0.0, 0.0);
+) -> Result<Vec<Option<Rect>>, SvgError> {
     if plans.iter().all(|plan| plan.reference == Reference::View) {
-        return Ok(vec![empty; plans.len()]);
+        return Ok(vec![None; plans.len()]);
     }
     let base = super::unique_attribute_name(source, "raikiri-transform-box", budget)?;
     let mut edits = Vec::new();
-    let mut ids = Vec::with_capacity(plans.len());
-    for plan in plans {
+    for plan in plans
+        .iter()
+        .filter(|plan| plan.reference != Reference::View)
+    {
         let node = elements[plan.element];
-        if plan.reference == Reference::View {
-            ids.push(None);
-            continue;
+        // Another element may share an `id`, so each measured one is named
+        // anew.
+        for attribute in node.attributes().filter(|attribute| {
+            attribute.namespace().is_none()
+                && matches!(attribute.name(), "transform" | "transform-origin" | "id")
+        }) {
+            edits.push((attribute.range(), String::new()));
         }
-        let mut id = None;
-        for attribute in node
-            .attributes()
-            .filter(|attribute| attribute.namespace().is_none())
-        {
-            match attribute.name() {
-                "transform" | "transform-origin" => edits.push((attribute.range(), String::new())),
-                "id" if !attribute.value().is_empty() => id = Some(attribute.value().to_owned()),
-                _ => {}
-            }
-        }
-        let id = match id {
-            Some(id) => id,
-            None => {
-                let id = format!("{base}-{}", plan.element);
-                let at = tag_insertion_point(source, node);
-                edits.push((at..at, format!(" id=\"{id}\"")));
-                id
-            }
-        };
-        budget.bytes(id.len().saturating_add(64))?;
-        ids.push(Some(id));
+        let at = tag_insertion_point(source, node);
+        edits.push((at..at, format!(" id=\"{base}-{}\"", plan.element)));
+        budget.bytes(base.len().saturating_add(64))?;
     }
     let probe = super::apply_selector_edits(source, edits, budget)?;
     let tree = super::parse_tree(&probe)?;
     Ok(plans
         .iter()
-        .zip(ids)
-        .map(|(plan, id)| {
-            id.and_then(|id| {
-                tree.node_by_id(&id).map(|node| {
+        .map(|plan| {
+            let node = elements[plan.element];
+            let rect = tree
+                .node_by_id(&format!("{base}-{}", plan.element))
+                .map(|drawn| {
                     let rect = if plan.reference == Reference::Stroke {
-                        node.stroke_bounding_box()
+                        drawn.stroke_bounding_box()
                     } else {
-                        node.bounding_box()
+                        drawn.bounding_box()
                     };
                     (rect.x(), rect.y(), rect.width(), rect.height())
                 })
-            })
-            .unwrap_or(empty)
+                .or_else(|| image_box(node))?;
+            // The reader moves the content of `use` by its `x` and `y` in the
+            // transform it leaves out of the box.
+            let (dx, dy) = match node.tag_name().name() {
+                "use" => (length_px(node, "x"), length_px(node, "y")),
+                _ => (0.0, 0.0),
+            };
+            Some((rect.0 + dx, rect.1 + dy, rect.2, rect.3))
         })
         .collect())
 }
 
-/// The nearest SVG viewport of `node` as `x`, `y`, `width` and `height` in
-/// the user space the element is drawn in: the `viewBox` of the nearest `svg`
-/// element above it, or that element's size without one.
-fn view_box(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> (f32, f32, f32, f32) {
-    let is_svg = |node: &roxmltree::Node<'_, '_>| {
-        node.tag_name().namespace() == Some(SVG_NAMESPACE) && node.tag_name().name() == "svg"
+/// The box an `image` element sets by its attributes, which this reader
+/// draws without the picture.
+fn image_box(node: roxmltree::Node<'_, '_>) -> Option<Rect> {
+    (node.tag_name().name() == "image").then(|| {
+        (
+            length_px(node, "x"),
+            length_px(node, "y"),
+            length_px(node, "width"),
+            length_px(node, "height"),
+        )
+    })
+}
+
+/// The length the attribute `name` of `node` gives in user units, without
+/// its percentages; zero without one.
+fn length_px(node: roxmltree::Node<'_, '_>, name: &str) -> f32 {
+    node.attribute(name)
+        .and_then(|text| text.parse::<svgtypes::Length>().ok())
+        .map_or(0.0, |length| svg_offset(length).px)
+}
+
+/// The nearest SVG viewport of `node`: a box at the origin of the user space
+/// the element is drawn in, as large as the `viewBox` of the nearest `svg` or
+/// `symbol` element above it, or as that element's own size without one
+/// (CSS Transforms 1 §6).
+fn view_box(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> Rect {
+    let (width, height) = viewport_size(node, viewport);
+    (0.0, 0.0, width, height)
+}
+
+fn viewport_size(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> (f32, f32) {
+    let establishes = |node: &roxmltree::Node<'_, '_>| {
+        node.tag_name().namespace() == Some(SVG_NAMESPACE)
+            && matches!(node.tag_name().name(), "svg" | "symbol")
     };
-    let svg = node.ancestors().skip(1).find(is_svg);
-    if let Some(view_box) = svg
-        .and_then(|svg| svg.attribute("viewBox"))
-        .and_then(|text| text.parse::<svgtypes::ViewBox>().ok())
-    {
-        return (
-            view_box.x as f32,
-            view_box.y as f32,
-            view_box.w as f32,
-            view_box.h as f32,
-        );
-    }
     // The outermost `svg` element takes the host's viewport, whatever its
     // attributes say.
-    let nested = svg.filter(|svg| svg.ancestors().skip(1).any(|above| is_svg(&above)));
-    let side = |name: &str, fallback: f32| {
-        nested
-            .and_then(|svg| svg.attribute(name))
-            .and_then(|text| text.parse::<svgtypes::Length>().ok())
-            .map_or(fallback, |length| svg_offset(length).resolve(0.0, fallback))
+    let Some(element) = node.ancestors().skip(1).find(establishes) else {
+        return (viewport.width, viewport.height);
     };
-    (
-        0.0,
-        0.0,
-        side("width", viewport.width),
-        side("height", viewport.height),
-    )
+    if let Some(view_box) = element
+        .attribute("viewBox")
+        .and_then(|text| text.parse::<svgtypes::ViewBox>().ok())
+    {
+        return (view_box.w as f32, view_box.h as f32);
+    }
+    let (width, height) = viewport_size(element, viewport);
+    if element.tag_name().name() == "symbol"
+        || !element.ancestors().skip(1).any(|n| establishes(&n))
+    {
+        return (width, height);
+    }
+    let side = |name: &str, basis: f32| {
+        element
+            .attribute(name)
+            .and_then(|text| text.parse::<svgtypes::Length>().ok())
+            .map_or(basis, |length| svg_offset(length).resolve(0.0, basis))
+    };
+    (side("width", width), side("height", height))
 }
 
 /// An SVG `<length>` of a presentation attribute as an offset.
@@ -360,8 +395,22 @@ fn svg_matrix(t: svgtypes::Transform) -> usvg::Transform {
 /// Reads a `transform-origin` presentation attribute by the CSS grammar
 /// (CSS Transforms 1 §7): one or two positions, a keyword pair in either
 /// order, and an optional `z` length that a flat element has no use for.
-/// `None` for an invalid value, which the attribute then does not set.
-fn parse_origin_attribute(text: &str) -> Option<(Offset, Offset)> {
+/// `Some(None)` for an invalid value, which the attribute then does not set,
+/// and `None` for one in font-relative units, which this module leaves to the
+/// SVG reader.
+fn parse_origin_attribute(text: &str) -> Option<Option<(Offset, Offset)>> {
+    let font_relative = text.split_ascii_whitespace().any(|word| {
+        word.parse::<svgtypes::Length>().is_ok_and(|length| {
+            matches!(
+                length.unit,
+                svgtypes::LengthUnit::Em | svgtypes::LengthUnit::Ex
+            )
+        })
+    });
+    (!font_relative).then(|| origin_by_css_grammar(text))
+}
+
+fn origin_by_css_grammar(text: &str) -> Option<(Offset, Offset)> {
     #[derive(Clone, Copy, PartialEq)]
     enum Item {
         Left,
@@ -379,16 +428,7 @@ fn parse_origin_attribute(text: &str) -> Option<(Offset, Offset)> {
             "top" => Item::Top,
             "bottom" => Item::Bottom,
             "center" => Item::Center,
-            _ => {
-                let length = word.parse::<svgtypes::Length>().ok()?;
-                if matches!(
-                    length.unit,
-                    svgtypes::LengthUnit::Em | svgtypes::LengthUnit::Ex
-                ) {
-                    return None;
-                }
-                Item::Length(svg_offset(length))
-            }
+            _ => Item::Length(svg_offset(word.parse::<svgtypes::Length>().ok()?)),
         })
     };
     let horizontal = |item: Item| match item {

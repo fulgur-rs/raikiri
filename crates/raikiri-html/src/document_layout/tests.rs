@@ -2653,7 +2653,9 @@ fn inline_svg_export_resolves_stylesheet_transforms_against_the_reference_box() 
     let payload = prepared_svg(&page, &fragment).unwrap().unwrap();
     assert!(
         payload.source.contains("id=\"a\"")
-            && payload.source.contains("transform=\"matrix(1 0 0 1 21 2)\""),
+            && payload
+                .source
+                .contains("transform=\"matrix(1 0 0 1 21 2)\""),
         "{}",
         payload.source
     );

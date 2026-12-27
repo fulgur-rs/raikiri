@@ -814,24 +814,26 @@ impl SvgDocument {
         } else {
             source
         };
+        let mut transforms = transform_box::DeclaredTransforms::new();
         let source = if source_style.elements.is_empty() {
             source
         } else {
-            let mut transforms = transform_box::DeclaredTransforms::new();
-            let source = with_element_style_overrides(
+            with_element_style_overrides(
                 &source,
                 source_style.elements,
                 rewrite_stylesheets,
                 &mut rewrite_budget,
                 &mut transforms,
-            )?;
-            transform_box::resolve(&source, &transforms, viewport, &mut rewrite_budget)?
+            )?
         };
         let source = if viewport_matches {
             source
         } else {
             with_root_viewport_size(&source, viewport.width, viewport.height)?
         };
+        // The boxes of the transformed elements are measured in the viewport
+        // the source is drawn in.
+        let source = transform_box::resolve(source, &transforms, viewport, &mut rewrite_budget)?;
         let source = if root_style.neutralize_root_opacity {
             normalize_svg_opacity_cascade(&source, rewrite_stylesheets, &mut rewrite_budget)?
         } else {

@@ -20,7 +20,7 @@ fn declared(entries: &[(usize, &str, &str)]) -> DeclaredTransforms {
 
 fn resolved(source: &str, entries: &[(usize, &str, &str)]) -> String {
     resolve(
-        source,
+        source.to_owned(),
         &declared(entries),
         VIEWPORT,
         &mut SelectorFreezeBudget::new(),
@@ -182,19 +182,121 @@ fn a_view_box_resolves_against_the_nearest_viewport() {
 }
 
 #[test]
-fn an_element_drawn_by_nothing_has_an_empty_box() {
+fn an_element_the_reader_draws_nothing_for_keeps_its_source() {
     let source = format!(
-        "<svg xmlns='{SVG}'><defs><rect id='a' x='5' width='10' height='10'/></defs></svg>"
+        "<svg xmlns='{SVG}'><defs><rect id='a' x='5' width='10' height='10'/></defs><text id='b' transform='scale(2)'>Hi</text></svg>"
     );
     let out = resolved(
         &source,
         &[
             (2, "transform-box", "fill-box"),
             (2, "transform", "translate(50%,0px)"),
-            (2, "transform-origin", "100% 0%"),
+            (3, "transform-box", "fill-box"),
         ],
     );
+    assert_eq!(out, source);
+}
+
+#[test]
+fn use_images_and_nested_viewports_measure_where_they_are_drawn() {
+    let source = format!(
+        "<svg xmlns='{SVG}' xmlns:xlink='http://www.w3.org/1999/xlink'><defs><rect id='r' width='10' height='20'/></defs><use id='a' href='#r' x='100' y='50'/><image id='b' x='4' y='6' width='8' height='2'/><svg id='c' x='30' y='40' width='10' height='10'><rect width='5' height='5'/></svg></svg>"
+    );
+    let centered = |index| {
+        [
+            (index, "transform-box", "fill-box"),
+            (index, "transform-origin", "50% 50%"),
+            (index, "transform", "rotate(180deg)"),
+        ]
+    };
+    let entries: Vec<_> = [3, 4, 5].into_iter().flat_map(centered).collect();
+    let out = resolved(&source, &entries);
+    // A half turn about the center (x, y) moves by twice the center.
+    assert_eq!(
+        matrix_of(&out, "a"),
+        Some([-1.0, 0.0, 0.0, -1.0, 210.0, 120.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "b"),
+        Some([-1.0, 0.0, 0.0, -1.0, 16.0, 14.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "c"),
+        Some([-1.0, 0.0, 0.0, -1.0, 65.0, 85.0])
+    );
+}
+
+#[test]
+fn a_shared_id_does_not_lend_another_element_its_box() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='x' width='10' height='10'/><rect id='x' x='200' width='100' height='100'/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (2, "transform-box", "fill-box"),
+            (2, "transform-origin", "50% 50%"),
+            (2, "transform", "rotate(180deg)"),
+        ],
+    );
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let second = xml
+        .descendants()
+        .filter(|n| n.has_tag_name("rect"))
+        .nth(1)
+        .unwrap();
+    assert_eq!(second.attribute("id"), Some("x"));
+    // A half turn about (250, 50).
+    let transform = second.attribute("transform").unwrap();
+    assert!(transform.contains(" -1 500 100"), "{transform}");
+}
+
+#[test]
+fn the_style_attribute_gives_up_the_resolved_properties() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect id='a' style='fill:red;transform-origin:center;transform:scale(2)' transform='rotate(9)'/></svg>"
+    );
+    let out = resolved(&source, &[(1, "transform", "none")]);
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let rect = xml.descendants().find(|n| n.has_tag_name("rect")).unwrap();
+    assert_eq!(rect.attribute("style"), Some("fill:red"));
     assert_eq!(matrix_of(&out, "a"), Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_font_relative_origin_attribute_is_left_to_the_reader() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><rect transform='rotate(90)' transform-origin='1em 1em'/></svg>"
+    );
+    assert_eq!(
+        resolved(&source, &[(1, "transform-box", "fill-box")]),
+        source
+    );
+}
+
+#[test]
+fn a_view_box_sits_at_the_user_space_origin() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><svg viewBox='-12 -12 24 24'><rect id='a'/></svg><svg width='50' height='50'><svg><rect id='b'/></svg></svg><symbol viewBox='0 0 10 10'><rect id='c'/></symbol><symbol><rect id='d'/></symbol></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (2, "transform", "rotate(180deg)"),
+            (2, "transform-origin", "50% 50%"),
+            (5, "transform", "translate(100%,0px)"),
+            (7, "transform", "translate(100%,0px)"),
+            (9, "transform", "translate(100%,0px)"),
+        ],
+    );
+    // A half turn about (12, 12), the center of a box at the origin.
+    assert_eq!(
+        matrix_of(&out, "a"),
+        Some([-1.0, 0.0, 0.0, -1.0, 24.0, 24.0])
+    );
+    assert_eq!(matrix_of(&out, "b"), Some([1.0, 0.0, 0.0, 1.0, 50.0, 0.0]));
+    assert_eq!(matrix_of(&out, "c"), Some([1.0, 0.0, 0.0, 1.0, 10.0, 0.0]));
+    assert_eq!(matrix_of(&out, "d"), Some([1.0, 0.0, 0.0, 1.0, 200.0, 0.0]));
 }
 
 #[test]
@@ -238,14 +340,22 @@ fn the_budget_bounds_the_rewrite() {
     for bytes in [0, source.len() + 8, source.len() * 3] {
         let mut budget = SelectorFreezeBudget::new();
         budget.bytes = bytes;
-        assert!(resolve(&source, &entries, VIEWPORT, &mut budget).is_err());
+        assert!(resolve(source.clone(), &entries, VIEWPORT, &mut budget).is_err());
     }
 }
 
 #[test]
 fn a_malformed_source_is_an_error() {
     let entries = declared(&[(1, "transform", "none")]);
-    assert!(resolve("<svg", &entries, VIEWPORT, &mut SelectorFreezeBudget::new()).is_err());
+    assert!(
+        resolve(
+            "<svg".into(),
+            &entries,
+            VIEWPORT,
+            &mut SelectorFreezeBudget::new()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -281,7 +391,7 @@ fn origins_read_two_offsets() {
 fn origin_attributes_follow_the_css_grammar() {
     let percent = |percent| Offset { percent, px: 0.0 };
     let px = |px| Offset { percent: 0.0, px };
-    let read = parse_origin_attribute;
+    let read = |text| parse_origin_attribute(text).flatten();
     assert_eq!(read("left"), Some((percent(0.0), percent(50.0))));
     assert_eq!(read("bottom"), Some((percent(50.0), percent(100.0))));
     assert_eq!(read("1in"), Some((px(96.0), percent(50.0))));
@@ -296,10 +406,11 @@ fn origin_attributes_follow_the_css_grammar() {
         "left left",
         "1px 2px 3%",
         "1px 2px 3px 4px",
-        "1em",
-        "1ex 0",
         "middle",
     ] {
         assert_eq!(read(invalid), None, "{invalid}");
     }
+    assert_eq!(parse_origin_attribute("1em"), None);
+    assert_eq!(parse_origin_attribute("0 1ex"), None);
+    assert_eq!(parse_origin_attribute("top 1px"), Some(None));
 }
