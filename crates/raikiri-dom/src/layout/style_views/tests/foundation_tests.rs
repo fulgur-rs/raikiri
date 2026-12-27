@@ -689,3 +689,26 @@ fn failed_rebinding_keeps_replaced_prepared_data_until_full_recovery() {
     let width = session.style_view(child).size().width;
     assert_eq!(width.resolve(Some(100.0)), Some(45.0));
 }
+
+#[test]
+fn shared_empty_bindings_preserve_per_box_visibility() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let a = doc.append_element(Some(root), "p", None::<&str>);
+    let b = doc.append_element(Some(root), "p", None::<&str>);
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+    doc.nodes[a].formatting_context = crate::node::FormattingContext::Block;
+    doc.nodes[b].formatting_context = crate::node::FormattingContext::None;
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    assert_eq!(
+        session.style_view(a).box_generation_mode(),
+        BoxGenerationMode::Normal
+    );
+    assert_eq!(
+        session.style_view(b).box_generation_mode(),
+        BoxGenerationMode::None
+    );
+}
