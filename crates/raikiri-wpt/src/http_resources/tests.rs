@@ -284,7 +284,7 @@ fn mask_images_are_resolved_against_the_base_and_prefetched() {
     doc.append_element(
         Some(0),
         "div",
-        Some("mask-image: url(m.png), linear-gradient(black, black)"),
+        Some("mask-image: url(m.png), url(#m), linear-gradient(black, black)"),
     );
     doc.append_element(Some(0), "p", None::<&str>);
     doc.mark_in_document_flags();
@@ -293,6 +293,12 @@ fn mask_images_are_resolved_against_the_base_and_prefetched() {
     let resolver = Recording(Default::default());
     let base = Url::parse("http://web-platform.test/css/test.html").unwrap();
     prepare_cascade_images(&doc, &mut cascade, &base, &resolver);
+    // A document-local mask must keep its fragment and cause no fetch.
+    assert!(cascade.computed.iter().any(|computed| {
+        computed
+            .mask_images()
+            .any(|image| image.url().is_some_and(|url| url == "#m"))
+    }));
     assert_eq!(
         resolver.0.into_inner(),
         ["http://web-platform.test/css/m.png"]

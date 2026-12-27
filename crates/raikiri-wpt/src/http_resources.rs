@@ -122,6 +122,10 @@ pub(crate) fn prepare_mask_layers(
         return;
     }
     for layer in std::sync::Arc::make_mut(&mut computed.mask_layers) {
+        // The painter recognizes document-local SVG masks by their leading '#'.
+        if layer.image.url().is_some_and(|url| url.starts_with('#')) {
+            continue;
+        }
         prepare_background_image(&mut layer.image, base_url, resolver);
     }
 }
