@@ -287,6 +287,10 @@ pub(crate) struct IfcLines {
     /// content of the paragraph ends: below its last line or block and the
     /// margins after them, as an empty block after the content would start.
     pub(crate) flow_end: f32,
+    /// The maximum content height `line-clamp: auto` clamped these lines
+    /// at, kept so that breaking them again for another width clamps at the
+    /// same height.
+    pub(crate) clamp_height_cap: Option<f32>,
     /// Each block child of the root with the index of the first line after it
     /// and the block offset, from the content-box block-start edge, where the
     /// content after it starts: below its border box and the margins that

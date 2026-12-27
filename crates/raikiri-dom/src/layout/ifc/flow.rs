@@ -487,6 +487,7 @@ pub(crate) fn place_lines(
         first_block_start: None,
         block_starts: Vec::new(),
         flow_end: 0.0,
+        clamp_height_cap: None,
         block_ends: Vec::new(),
         block_boxes: Vec::new(),
         shifts: super::root::LineShifts::default(),
@@ -565,6 +566,7 @@ pub(crate) fn clamp_lines(
     perform: bool,
 ) -> bool {
     use raikiri_style::property::LineClamp;
+    lines.clamp_height_cap = height_cap;
     let (keep, ellipsis) = match root.line_clamp {
         LineClamp::Lines { count, ellipsis } => (count.max(1) as usize, ellipsis),
         LineClamp::Auto { ellipsis } => {
@@ -791,8 +793,16 @@ pub(crate) fn rebreak_roots(
         root.resolve_percent_edges(width, &mut state.layout_cx, &state.fonts);
         let mut lines = break_lines(root, &mut state.layout_cx, width);
         // Style queries are closed once layout is done, so `line-clamp: auto`
-        // clamps here at the box's definite height alone.
-        clamp_lines(root, &mut lines, &mut state.layout_cx, width, None, true);
+        // clamps at the maximum height the lines were clamped at before.
+        let height_cap = root.lines.as_ref().and_then(|lines| lines.clamp_height_cap);
+        clamp_lines(
+            root,
+            &mut lines,
+            &mut state.layout_cx,
+            width,
+            height_cap,
+            true,
+        );
         apply_text_overflow(root, &mut lines, &mut state.layout_cx, width);
         let ifc = root.without_lines();
         root.lines = Some(lines);

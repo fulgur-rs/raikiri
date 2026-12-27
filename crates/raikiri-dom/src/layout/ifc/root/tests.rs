@@ -24,6 +24,7 @@ fn debug_reports_fragment_box_placement_count() {
         first_block_start: None,
         block_starts: Vec::new(),
         flow_end: 0.0,
+        clamp_height_cap: None,
         block_ends: Vec::new(),
         block_boxes: Vec::new(),
         shifts: Default::default(),

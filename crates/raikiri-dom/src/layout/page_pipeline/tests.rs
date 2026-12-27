@@ -4321,6 +4321,21 @@ fn relayout_keeps_an_authored_width_root_at_its_width() {
 }
 
 #[test]
+fn relayout_clamps_auto_line_clamp_at_the_maximum_height() {
+    use crate::layout::relayout_text_for_width;
+    let (mut doc, cascade, root) = ahem_paragraph(
+        "aaaa bbbb cccc",
+        "line-height:10px;max-height:25px;line-clamp:auto",
+    );
+    lay_out(&mut doc, &cascade);
+    assert_eq!(stored_lines(&doc, root).lines.len(), 1);
+    // Broken again into three lines, only the two that end within the 25px
+    // maximum height are kept.
+    relayout_text_for_width(with_ahem(&mut doc), &cascade, 50.0);
+    assert_eq!(stored_lines(&doc, root).lines.len(), 2);
+}
+
+#[test]
 fn relayout_follows_the_page_width_for_an_auto_width_root() {
     use crate::layout::relayout_text_for_width;
     let (mut doc, cascade, root) = ahem_paragraph("aaaa bbbb cccc", "");
