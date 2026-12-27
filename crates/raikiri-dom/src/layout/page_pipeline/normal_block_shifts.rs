@@ -219,9 +219,8 @@ impl Parent {
         self.pull(entry);
     }
 
-    fn query(&self, range: std::ops::Range<usize>) -> Ends {
+    fn query(&self, range: std::ops::Range<usize>) -> WideEnds {
         self.query_entry(1, 0, self.leaves.len(), &range, 0.0)
-            .narrow()
     }
 
     fn query_entry(
@@ -370,10 +369,6 @@ impl NormalBlockShifts {
         self.parents.get(&parent).map(|parent| parent.leaves.len())
     }
 
-    fn last_flow(&self, parent: usize) -> Option<usize> {
-        self.parents.get(&parent)?.last_flow
-    }
-
     pub(crate) fn pending(&self, node: usize) -> f32 {
         self.positions.get(&node).map_or(0.0, |&(parent, index)| {
             self.parents[&parent].pending(index) as f32
@@ -432,7 +427,9 @@ impl NormalBlockShifts {
     }
 
     pub(crate) fn range(&self, parent: usize, range: std::ops::Range<usize>) -> Option<Ends> {
-        self.parents.get(&parent).map(|parent| parent.query(range))
+        self.parents
+            .get(&parent)
+            .map(|parent| parent.query(range).narrow())
     }
 }
 
@@ -757,10 +754,10 @@ pub(super) fn extents(
     if owner != parent {
         return None;
     }
-    let len = state.len(parent)?;
-    let prefix = state.range(parent, 0..index)?.0;
-    let point = state.range(parent, index..index + 1)?.0;
-    let suffix = state.range(parent, index + 1..len)?.0;
+    let tree = state.parents.get(&parent)?;
+    let prefix = tree.query(0..index).narrow().0;
+    let point = tree.query(index..index + 1).narrow().0;
+    let suffix = tree.query(index + 1..tree.leaves.len()).narrow().0;
     if point.iter().all(|end| !end.is_finite()) {
         return None;
     }
@@ -773,11 +770,11 @@ pub(super) fn extents(
         size_delta,
         float_delta,
     ];
-    let (last, margin) = match state.last_flow(parent) {
+    let (last, margin) = match tree.last_flow {
         Some(node) => {
             let (end, margin) = end_box(node)?;
             let (_, position) = state.position(end).filter(|&(owner, _)| owner == parent)?;
-            (Some((end, position)), margin)
+            (Some((position, tree.query(position..position + 1))), margin)
         }
         None => (None, 0.0),
     };
@@ -790,17 +787,19 @@ pub(super) fn extents(
                 prefix[channel].max(point[channel]).max(suffix[channel]),
             );
         }
-        let Some((_, last_index)) = last else {
+        let Some((last_index, ends)) = last else {
             return (f32::NEG_INFINITY, f32::NEG_INFINITY);
         };
-        let end = state.range(parent, last_index..last_index + 1).unwrap().0[channel];
-        let last_delta = if last_index == index {
-            delta[channel]
-        } else if last_index > index {
-            flow_delta
-        } else {
-            0.0
+        let end = ends.0[channel];
+        // A later sibling still carries this move in the wide suffix sum.
+        // Undo it before rounding, so the old end agrees with the previous
+        // read. Otherwise an auto-height parent can grow onto a blank page.
+        // The moved box itself has already published its new f32 geometry.
+        let before = match last_index.cmp(&index) {
+            std::cmp::Ordering::Greater => (end - f64::from(flow_delta)) as f32,
+            std::cmp::Ordering::Equal => end as f32 - delta[channel],
+            std::cmp::Ordering::Less => end as f32,
         };
-        ((end - last_delta) + margin, end + margin)
+        (before + margin, end as f32 + margin)
     }))
 }
