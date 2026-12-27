@@ -3755,6 +3755,7 @@ fn with_element_style_overrides(
             .unwrap_or_default();
         let mut kept = String::new();
         let mut left_out = false;
+        let mut scoped = BTreeSet::new();
         for declaration in cssparser::RuleBodyParser::new(&mut parser, &mut declaration_parser) {
             let declaration = declaration.map_err(|_| {
                 if exceeded.get() {
@@ -3773,6 +3774,9 @@ fn with_element_style_overrides(
                     &declaration.raw,
                 )
             {
+                // The SVG's own style sheet must not apply the property again
+                // over the attribute written for it.
+                scoped.insert(declaration.name.to_ascii_lowercase());
                 left_out = true;
                 continue;
             }
@@ -3823,7 +3827,8 @@ fn with_element_style_overrides(
                 "duplicate SVG descendant style index".into(),
             ));
         }
-        for key in keys {
+        scoped.extend(keys);
+        for key in scoped {
             budget.bytes(key.len().saturating_add(256))?;
             let (_, overridden, _) = match scopes.entry(key) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),

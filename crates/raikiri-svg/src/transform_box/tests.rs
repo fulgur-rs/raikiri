@@ -414,3 +414,53 @@ fn origin_attributes_follow_the_css_grammar() {
     assert_eq!(parse_origin_attribute("0 1ex"), None);
     assert_eq!(parse_origin_attribute("top 1px"), Some(None));
 }
+
+#[test]
+fn an_ancestor_box_holds_the_resolved_transforms_of_its_descendants() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><g id='g'><rect id='r' width='20' height='20' \
+         transform='translate(100 0)'/></g></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "scale(2,2)"),
+            (1, "transform-origin", "50% 50%"),
+            (2, "transform-box", "fill-box"),
+        ],
+    );
+    assert_eq!(matrix_of(&out, "r"), Some([1.0, 0.0, 0.0, 1.0, 100.0, 0.0]));
+    assert_eq!(
+        matrix_of(&out, "g"),
+        Some([2.0, 0.0, 0.0, 2.0, -110.0, -10.0])
+    );
+}
+
+#[test]
+fn a_use_of_a_measured_element_still_draws_in_the_copy() {
+    let source = format!(
+        "<svg xmlns='{SVG}' xmlns:xlink='http://www.w3.org/1999/xlink'>\
+         <rect id='r' width='10' height='10'/>\
+         <use id='u' href='#r' x='50'/><use id='v' xlink:href='#r' y='20'/></svg>"
+    );
+    let entries: Vec<_> = (1..=3)
+        .flat_map(|index| {
+            [
+                (index, "transform-box", "fill-box"),
+                (index, "transform", "scale(2,2)"),
+                (index, "transform-origin", "50% 50%"),
+            ]
+        })
+        .collect();
+    let out = resolved(&source, &entries);
+    assert_eq!(matrix_of(&out, "r"), Some([2.0, 0.0, 0.0, 2.0, -5.0, -5.0]));
+    assert_eq!(
+        matrix_of(&out, "u"),
+        Some([2.0, 0.0, 0.0, 2.0, -55.0, -5.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "v"),
+        Some([2.0, 0.0, 0.0, 2.0, -5.0, -25.0])
+    );
+}

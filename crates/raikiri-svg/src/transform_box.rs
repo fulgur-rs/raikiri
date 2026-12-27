@@ -9,7 +9,7 @@
 //! box with the SVG reader itself and writes the whole transform, origin
 //! included, as one `matrix()` attribute that any SVG reader applies alike.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::{SVG_NAMESPACE, SelectorFreezeBudget, SvgError, SvgViewport};
@@ -121,21 +121,58 @@ const TRANSFORM_PROPERTIES: [&str; 3] = ["transform", "transform-origin", "trans
 /// An element whose transform, origin or box cannot be read here keeps what
 /// its source says.
 pub(crate) fn resolve(
-    source: String,
+    mut source: String,
     declared: &DeclaredTransforms,
     viewport: SvgViewport,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<String, SvgError> {
-    if declared.is_empty() {
-        return Ok(source);
+    // The box of an element holds the transformed boxes of its descendants,
+    // so the elements are resolved inmost first, each round on the source
+    // the rounds before it wrote.
+    let mut pending: BTreeSet<usize> = declared.keys().copied().collect();
+    while !pending.is_empty() {
+        budget.bytes(source.len())?;
+        let xml = roxmltree::Document::parse(&source)
+            .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
+        let elements: Vec<_> = xml.descendants().filter(|node| node.is_element()).collect();
+        // An element's descendants follow it in preorder, as many as it has.
+        let ready: Vec<usize> = pending
+            .iter()
+            .copied()
+            .filter(|&index| {
+                let descendants = elements.get(index).map_or(0, |node| {
+                    node.descendants().filter(|n| n.is_element()).count() - 1
+                });
+                pending
+                    .range(index + 1..index + 1 + descendants)
+                    .next()
+                    .is_none()
+            })
+            .collect();
+        let resolved = resolve_round(&source, &elements, &ready, declared, viewport, budget)?;
+        for index in &ready {
+            pending.remove(index);
+        }
+        source = resolved;
     }
-    let source = source.as_str();
-    budget.bytes(source.len())?;
-    let xml = roxmltree::Document::parse(source)
-        .map_err(|error| SvgError::InvalidDocument(error.to_string()))?;
-    let elements: Vec<_> = xml.descendants().filter(|node| node.is_element()).collect();
+    Ok(source)
+}
+
+/// Writes the transforms of the elements at `ready`, none of which has
+/// another element waiting to be resolved inside it.
+fn resolve_round(
+    source: &str,
+    elements: &[roxmltree::Node<'_, '_>],
+    ready: &[usize],
+    declared: &DeclaredTransforms,
+    viewport: SvgViewport,
+    budget: &mut SelectorFreezeBudget,
+) -> Result<String, SvgError> {
     let mut plans = Vec::new();
-    for (&index, declaration) in declared {
+    for (&index, declaration) in ready
+        .iter()
+        .filter_map(|index| declared.get_key_value(index))
+    {
         let Some(node) = elements
             .get(index)
             .filter(|node| node.tag_name().namespace() == Some(SVG_NAMESPACE))
@@ -173,7 +210,7 @@ pub(crate) fn resolve(
             reference,
         });
     }
-    let boxes = measure(source, &elements, &plans, budget)?;
+    let boxes = measure(source, elements, &plans, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for (plan, measured) in plans.iter().zip(boxes) {
         let node = elements[plan.element];
@@ -259,6 +296,21 @@ fn measure(
         return Ok(vec![None; plans.len()]);
     }
     let base = super::unique_attribute_name(source, "raikiri-transform-box", budget)?;
+    let mut first_with_id = BTreeMap::new();
+    let mut references = BTreeMap::<&str, Vec<Range<usize>>>::new();
+    for node in elements {
+        if let Some(id) = node.attribute("id") {
+            first_with_id.entry(id).or_insert(*node);
+        }
+        for attribute in node.attributes().filter(|a| a.name() == "href") {
+            if let Some(id) = attribute.value().strip_prefix('#') {
+                references
+                    .entry(id)
+                    .or_default()
+                    .push(attribute.range_value());
+            }
+        }
+    }
     let mut edits = Vec::new();
     for plan in plans
         .iter()
@@ -274,8 +326,23 @@ fn measure(
             edits.push((attribute.range(), String::new()));
         }
         let at = tag_insertion_point(source, node);
-        edits.push((at..at, format!(" id=\"{base}-{}\"", plan.element)));
-        budget.bytes(base.len().saturating_add(64))?;
+        let name = format!("{base}-{}", plan.element);
+        budget.bytes(name.len().saturating_add(64))?;
+        // A reference to the element follows it to its new name, so that a
+        // `use` of it still draws in the copy. A reference to a shared `id`
+        // names the first element that has it.
+        let named = node
+            .attribute("id")
+            .filter(|id| first_with_id.get(id) == Some(&node));
+        for range in named
+            .and_then(|id| references.get(id))
+            .into_iter()
+            .flatten()
+        {
+            budget.bytes(name.len().saturating_add(64))?;
+            edits.push((range.clone(), format!("#{name}")));
+        }
+        edits.push((at..at, format!(" id=\"{name}\"")));
     }
     let probe = super::apply_selector_edits(source, edits, budget)?;
     let tree = super::parse_tree(&probe)?;
