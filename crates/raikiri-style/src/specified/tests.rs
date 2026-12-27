@@ -579,6 +579,11 @@ fn parent_fixture() -> ComputedValues {
         // CSS Tables 3 §4: table-layout is non-inherited; set a value other than the initial `auto`.
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,
+        line_clamp: crate::property::LineClamp::Lines {
+            count: 2,
+            ellipsis: true,
+        },
+        webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
         // CSS Tables 3 §6: border-collapse is inherited; set a value other than the initial `separate`.
         border_collapse: BorderCollapseValue::Collapse,
         // CSS Tables 3 §6.1: border-spacing is inherited; set values other than the initial `0px`

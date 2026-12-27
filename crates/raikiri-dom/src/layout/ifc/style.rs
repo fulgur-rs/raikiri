@@ -701,6 +701,30 @@ pub(crate) fn ends_in_ellipsis(cv: &ComputedValues) -> bool {
         && inline_overflow != p::OverflowValue::Visible
 }
 
+/// The `line-clamp` that applies to the lines of a block container with
+/// style `cv`. The legacy `-webkit-line-clamp: <integer>` applies only to a
+/// `display: -webkit-box` (or `-webkit-inline-box`) container with
+/// `-webkit-box-orient: vertical` (CSS Overflow 4 §4.3), where it clamps like
+/// `line-clamp: <integer>`. Those displays compute to `flow-root` and
+/// `inline-block` here, so those stand in for them.
+pub(crate) fn effective_line_clamp(cv: &ComputedValues) -> p::LineClamp {
+    match cv.line_clamp {
+        p::LineClamp::WebkitLegacy { count }
+            if cv.webkit_box_orient == p::WebkitBoxOrient::Vertical
+                && matches!(
+                    cv.display,
+                    p::DisplayValue::FlowRoot | p::DisplayValue::InlineBlock
+                ) =>
+        {
+            p::LineClamp::Lines {
+                count,
+                ellipsis: true,
+            }
+        }
+        clamp => clamp,
+    }
+}
+
 /// Resolve `text-emphasis-position: auto` against the content language:
 /// marks go under horizontal Chinese text and over right otherwise
 /// (CSS Text Decoration 4 §3.4). Vertical text keeps them on the right.

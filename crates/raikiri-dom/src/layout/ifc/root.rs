@@ -127,6 +127,10 @@ pub(crate) struct IfcRoot {
     /// The lines end in an ellipsis where they overflow the root
     /// (`text-overflow: ellipsis`).
     pub(crate) ellipsis: bool,
+    /// The root's `line-clamp` (CSS Overflow 4 §4.1): the lines past the
+    /// clamp point are dropped, and the last kept line can end in a block
+    /// ellipsis.
+    pub(crate) line_clamp: raikiri_style::property::LineClamp,
     /// The root's text does not wrap (`text-wrap-mode: nowrap`).
     pub(crate) nowrap: bool,
     /// Whether each text source (a DOM text node or a generated
@@ -283,6 +287,10 @@ pub(crate) struct IfcLines {
     /// content of the paragraph ends: below its last line or block and the
     /// margins after them, as an empty block after the content would start.
     pub(crate) flow_end: f32,
+    /// The maximum content height `line-clamp: auto` clamped these lines
+    /// at, kept so that breaking them again for another width clamps at the
+    /// same height.
+    pub(crate) clamp_height_cap: Option<f32>,
     /// Each block child of the root with the index of the first line after it
     /// and the block offset, from the content-box block-start edge, where the
     /// content after it starts: below its border box and the margins that
@@ -563,6 +571,7 @@ impl IfcRoot {
             multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: meta.ellipsis,
+            line_clamp: meta.line_clamp,
             nowrap: meta.nowrap,
             text_nowrap: meta.text_nowrap,
             letter_styles: meta.letter_styles,
@@ -678,6 +687,7 @@ impl IfcRoot {
             multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: self.ellipsis,
+            line_clamp: self.line_clamp,
             nowrap: self.nowrap,
             text_nowrap: self.text_nowrap.clone(),
             letter_styles: self.letter_styles.clone(),

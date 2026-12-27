@@ -717,6 +717,11 @@ fn non_initial_parent() -> ComputedValues {
         // different from the initial `auto` (as required for non_initial_parent).
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,
+        line_clamp: crate::property::LineClamp::Lines {
+            count: 2,
+            ellipsis: true,
+        },
+        webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
         // CSS Tables 3 §6: border-collapse is inherited, so use a value
         // different from the initial `separate` (as above).
         border_collapse: BorderCollapseValue::Collapse,

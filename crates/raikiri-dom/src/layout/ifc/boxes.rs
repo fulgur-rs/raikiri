@@ -204,6 +204,7 @@ pub(crate) fn layout_with_boxes_in(
             first_block_start: None,
             block_starts: Vec::new(),
             flow_end: 0.0,
+            clamp_height_cap: None,
             block_ends: Vec::new(),
             block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(), // cov:ignore: empty IFC fallback has no runtime placement to measure.
@@ -433,6 +434,7 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
             first_block_start: None,
             block_starts: Vec::new(),
             flow_end: 0.0,
+            clamp_height_cap: None,
             block_ends: Vec::new(),
             block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(),
@@ -643,6 +645,7 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         first_block_start: None,
         block_starts: Vec::new(),
         flow_end: 0.0,
+        clamp_height_cap: None,
         block_ends: Vec::new(),
         block_boxes: Vec::new(),
         shifts,
@@ -804,6 +807,18 @@ fn run_boxes(
         None,
         LineStart::PARAGRAPH,
     );
+    if root.line_clamp.is_clamped() {
+        with_state(tree, |state| {
+            super::flow::clamp_lines(
+                root,
+                &mut outcome.lines,
+                &mut state.layout_cx,
+                geometry.width,
+                geometry.height_cap,
+                perform,
+            );
+        });
+    }
     if perform {
         truncate_for_text_overflow(tree, root, &mut outcome.lines.lines, geometry.width);
         let mut atomic_candidates = place_atomics(
@@ -1975,6 +1990,7 @@ fn run_boxes_segment(
             first_block_start: first_block_start.filter(|_| !leading_unordered),
             block_starts,
             flow_end,
+            clamp_height_cap: None,
             block_ends,
             block_boxes,
             shifts: super::root::LineShifts::default(),
@@ -2211,8 +2227,14 @@ fn narrowed_by_floats(
         open,
         width,
     );
-    space.inline_size < room.inline_size
+    // A space that differs from the room only by float rounding of the
+    // same width is not narrowed.
+    space.inline_size < room.inline_size - NARROWING_SLACK
 }
+
+/// The least amount, in CSS pixels, by which floats must narrow a line for
+/// [`narrowed_by_floats`] to count it.
+const NARROWING_SLACK: f32 = 0.001;
 
 /// The most lines the lines of a generated block are measured over: more than
 /// any paragraph has, so that only an engine that stops advancing reaches it.

@@ -627,7 +627,9 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | FontFeatureSettings
         | InlineSize
         | BlockSize
-        | TextOverflow => {
+        | TextOverflow
+        | LineClamp
+        | WebkitBoxOrient => {
             return KeyClass::Longhand;
         }
     };
@@ -1152,6 +1154,8 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::Filter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
+        | PropertyValue::LineClamp(_)
+        | PropertyValue::WebkitBoxOrient(_)
         | PropertyValue::BorderCollapse(_)
         | PropertyValue::BorderSpacing(_)
         | PropertyValue::CaptionSide(_)

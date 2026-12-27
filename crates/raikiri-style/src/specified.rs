@@ -48,9 +48,9 @@ use crate::property::{
     GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
     HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
     Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
-    LineBreak, LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit,
-    Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue,
-    PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
+    LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode,
+    ObjectFit, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
+    PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
     SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
     TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
     TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
@@ -58,13 +58,13 @@ use crate::property::{
     TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
     TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
     TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
-    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace, WhiteSpaceCollapse, WillChange,
-    WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue,
-    empty_box_shadow_list, empty_content_list, empty_counter_entries, empty_counter_reset_entries,
-    empty_filter_list, empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list,
-    empty_transform_list, initial_font_family, initial_grid_auto_track_list,
-    resolve_display_for_float, resolve_overflow, resolve_text_align_internal_center,
-    resolve_text_align_match_parent, resolve_writing_mode,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    empty_text_shadow_list, empty_transform_list, initial_font_family,
+    initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
+    resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
     ComputedBoxShadowItem, ComputedCssPosition, ComputedLength, ComputedLengthPercentageOrAuto,
@@ -745,6 +745,12 @@ pub struct SpecifiedValues {
     /// (CSS Overflow 3 §5.1). The computed value is the specified keyword, as for
     /// [`Self::table_layout`].
     pub text_overflow: TextOverflowValue,
+    /// **Specified** `line-clamp`; **non-inherited**, initially [`LineClamp::None`]
+    /// (CSS Overflow 4 §4.1). The computed value is the specified value.
+    pub line_clamp: LineClamp,
+    /// **Specified** `-webkit-box-orient`; **non-inherited**, initially
+    /// [`WebkitBoxOrient::Horizontal`]. The computed value is the specified value.
+    pub webkit_box_orient: WebkitBoxOrient,
     /// **Specified** `border-collapse`; **inherited**, initially
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>). Its computed value is the
@@ -1255,6 +1261,8 @@ impl SpecifiedValues {
             table_layout: TableLayoutValue::Auto,
             // CSS Overflow 3 §5.1: text-overflow is initially `clip` and is not inherited.
             text_overflow: TextOverflowValue::Clip,
+            line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
             // CSS Tables 3 §6: border-collapse is initially `separate`. For nodes with a parent,
             // `Self::inherit_from` replaces it with the inherited value.
             border_collapse: BorderCollapseValue::Separate,
@@ -1653,7 +1661,10 @@ impl SpecifiedValues {
             table_layout: TableLayoutValue::Auto,
             // non-inherited (CSS Overflow 3 §5.1), initially `clip`.
             text_overflow: TextOverflowValue::Clip,
-            // Only table_layout and text_overflow belong in the non-inherited group. border_collapse is inherited
+            line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
+            // table_layout, text_overflow, line_clamp and webkit_box_orient are the
+            // non-inherited members of this group. border_collapse is inherited
             // and was seeded in the inherited section above, like visibility.
         }
     }
@@ -3015,6 +3026,8 @@ impl SpecifiedValues {
             // non-inherited seed.
             table_layout: self.table_layout,
             text_overflow: self.text_overflow,
+            line_clamp: self.line_clamp,
+            webkit_box_orient: self.webkit_box_orient,
             // The computed value is the specified keyword (see BorderCollapseValue docs);
             // likewise, pass through this node's winner or the inherited parent value.
             border_collapse: self.border_collapse,

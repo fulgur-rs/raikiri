@@ -25,18 +25,19 @@ use crate::property::{
     FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
     FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
     GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
-    HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, ListStylePosition,
-    ListStyleType, MaskImage, MixBlendMode, ObjectFit, OutlineColor, OutlineStyle, OverflowValue,
-    OverflowWrap, OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides,
-    TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
-    TextDecorationColor, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
-    TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
-    TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
-    TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
-    TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WhiteSpace,
-    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, initial_font_family,
+    HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
+    ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit, OutlineColor,
+    OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue, RubyPosition,
+    SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
+    TextCombineUpright, TextDecorationColor, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition,
+    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation,
+    TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode,
+    TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
+    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
+    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -2088,6 +2089,13 @@ pub struct ComputedValues {
     /// (CSS Overflow 3 §5.1). Computed value = specified keyword. Inline
     /// layout reads it on block containers whose `overflow` is not `visible`.
     pub text_overflow: TextOverflowValue,
+    /// `line-clamp`. **non-inherited**, initial: [`LineClamp::None`]
+    /// (CSS Overflow 4 §4.1). Computed value = specified value. Inline
+    /// layout reads it on block containers.
+    pub line_clamp: LineClamp,
+    /// `-webkit-box-orient`. **non-inherited**, initial:
+    /// [`WebkitBoxOrient::Horizontal`]. Computed value = specified value.
+    pub webkit_box_orient: WebkitBoxOrient,
     /// `border-collapse`. **inherited**, initial:
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6 "Borders"
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>,
@@ -2634,6 +2642,8 @@ impl ComputedValues {
             table_layout: TableLayoutValue::Auto,
             // CSS Overflow 3 §5.1: initial text-overflow is `clip` (not inherited).
             text_overflow: TextOverflowValue::Clip,
+            line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
             // CSS Tables 3 §6: initial border-collapse is `separate`
             // (inherited; used to seed the root).
             border_collapse: BorderCollapseValue::Separate,

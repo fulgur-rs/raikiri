@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 211;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 213;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5436,6 +5436,8 @@ property_key_samples! {
     // above uses the same rationale).
     TableLayout => PropertyValue::TableLayout(TableLayoutValue::Fixed),
     TextOverflow => PropertyValue::TextOverflow(crate::property::TextOverflowValue::Ellipsis),
+    LineClamp => PropertyValue::LineClamp(crate::property::LineClamp::Lines { count: 2, ellipsis: true }),
+    WebkitBoxOrient => PropertyValue::WebkitBoxOrient(crate::property::WebkitBoxOrient::Vertical),
     // CSS Tables 3 §6 border-collapse — non-initial (`collapse`, not
     // `separate`), same rationale as `TableLayout` above.
     BorderCollapse => PropertyValue::BorderCollapse(BorderCollapseValue::Collapse),
@@ -5974,6 +5976,8 @@ property_value_variant_registry! {
     Scale,
     TableLayout,
     TextOverflow,
+    LineClamp,
+    WebkitBoxOrient,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6896,6 +6900,8 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // above use the same reasoning).
             | PropertyValue::TableLayout(_)
             | PropertyValue::TextOverflow(_)
+            | PropertyValue::LineClamp(_)
+            | PropertyValue::WebkitBoxOrient(_)
             | PropertyValue::BorderCollapse(_)
             | PropertyValue::CaptionSide(_)
             | PropertyValue::EmptyCells(_) => None,
