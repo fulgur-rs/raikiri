@@ -925,3 +925,78 @@ fn prepared_borders_key_on_the_merged_columns() {
         super::super::cache::prepared_borders(&mut tree, table, &kept_all, None, Edges::ZERO);
     assert!(!std::rc::Rc::ptr_eq(&first, &other));
 }
+
+#[test]
+fn unchanged_cell_borders_respect_an_enclosing_width_override() {
+    use raikiri_layout_style::{LengthProperty, OwnedPropertyOverride};
+
+    let (mut doc, cascade, table, cells) = fixture(&[0, 0, 0], false);
+    let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+    let prepared = prepared_state(&mut tree, table);
+    let state = prepared.borders.as_ref().unwrap();
+    assert!(state.entries(&tree).is_empty());
+
+    // One cell's effective edge differs even though its authored border
+    // still matches the other cells. The inner scope must restore it.
+    let cell = cells[1];
+    let key = tree.nodes.box_key(cell).unwrap();
+    let outer = OwnedPropertyOverride::length(
+        LengthProperty::BorderLeft,
+        ComputedLengthPercentageOrAuto::Px(7.0),
+        true,
+    )
+    .unwrap();
+    tree.with_overrides(vec![(key, outer)], |tree| {
+        let entries = state.entries(tree);
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().all(|(id, _)| *id == key));
+        super::super::border_scopes::with_table_borders(tree, state, |tree| -> Result<(), ()> {
+            assert_eq!(
+                tree.table_style(cell).border().left,
+                LengthPercentage::length(0.0)
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            tree.table_style(cell).border().left,
+            LengthPercentage::length(7.0)
+        );
+    });
+    assert_eq!(tree.override_checkpoint(), 0);
+    assert!(state.entries(&tree).is_empty());
+}
+
+#[test]
+fn unchanged_cell_borders_leave_the_winning_neighbor_in_paint() {
+    let (mut doc, cascade, table, cells) = fixture(&[0, 0, 8], false);
+    let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+    let prepared = prepared_state(&mut tree, table);
+    let state = prepared.borders.as_ref().unwrap();
+    let first = tree.nodes.box_key(cells[0]).unwrap();
+    let entries = state.entries(&tree);
+    assert_eq!(entries.len(), 8);
+    assert!(entries.iter().all(|(id, _)| *id != first));
+    super::super::border_scopes::with_table_borders(&mut tree, state, |tree| -> Result<(), ()> {
+        assert_eq!(
+            tree.table_style(cells[1]).border().right,
+            LengthPercentage::length(4.0)
+        );
+        assert_eq!(
+            tree.table_style(cells[2]).border().left,
+            LengthPercentage::length(4.0)
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        tree.nodes[cells[1]]
+            .collapsed_border
+            .unwrap()
+            .right
+            .width()
+            .px(),
+        8.0
+    );
+    assert_eq!(tree.override_checkpoint(), 0);
+}
