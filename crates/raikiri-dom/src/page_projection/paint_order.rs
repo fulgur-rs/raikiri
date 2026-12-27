@@ -14,7 +14,7 @@ use crate::{
 use raikiri_style::property::{ColumnCountValue, DisplayValue, PositionValue};
 use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -354,7 +354,7 @@ struct PageItems<'a> {
     #[cfg(test)]
     full_paragraph_listing: bool,
     paragraph_listings: RefCell<ParagraphListings<'a>>,
-    paragraph_nodes: RefCell<Option<HashMap<usize, Arc<HashSet<usize>>>>>,
+    paragraph_nodes: OnceCell<HashMap<usize, HashSet<usize>>>,
     paragraph_slots: RefCell<HashMap<(usize, bool), Arc<structure::PageParagraphSlots>>>,
 }
 
