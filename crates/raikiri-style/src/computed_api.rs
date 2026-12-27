@@ -25,9 +25,7 @@
 //! lengths), a later release may replace the alias with a dedicated computed
 //! type; that is a breaking change for code that names the variant payloads.
 
-pub use crate::computed::{
-    ComputedBackgroundLayer, ComputedBorderImage, ComputedMaskLayer, ComputedValues,
-};
+pub use crate::computed::{ComputedBackgroundLayer, ComputedBorderImage, ComputedValues};
 pub use crate::property::{CornerRadius, CssColor, Sides};
 pub use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBoxShadowItem,

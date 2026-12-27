@@ -3089,15 +3089,16 @@ fn parse_mask_layer(input: &mut Parser<'_, '_>) -> Option<MaskLayerSpec> {
             break;
         }
     }
-    match boxes.as_slice() {
-        [] if !(image || position || repeat || composite || mode) => return None,
-        [] => {}
-        [MaskBox::NoClip] => layer.clip = MaskBox::NoClip,
-        [one] => (layer.origin, layer.clip) = (*one, *one),
-        [MaskBox::NoClip, MaskBox::NoClip] => return None,
-        [MaskBox::NoClip, origin] => (layer.origin, layer.clip) = (*origin, MaskBox::NoClip),
-        [origin, clip] => (layer.origin, layer.clip) = (*origin, *clip),
-        _ => return None,
+    match (boxes.first().copied(), boxes.get(1).copied()) {
+        (None, _) if !(image || position || repeat || composite || mode) => return None,
+        (None, _) => {}
+        (Some(MaskBox::NoClip), None) => layer.clip = MaskBox::NoClip,
+        (Some(one), None) => (layer.origin, layer.clip) = (one, one),
+        (Some(MaskBox::NoClip), Some(MaskBox::NoClip)) => return None,
+        (Some(MaskBox::NoClip), Some(origin)) => {
+            (layer.origin, layer.clip) = (origin, MaskBox::NoClip)
+        }
+        (Some(origin), Some(clip)) => (layer.origin, layer.clip) = (origin, clip),
     }
     Some(layer)
 }

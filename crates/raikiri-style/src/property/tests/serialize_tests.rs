@@ -980,6 +980,28 @@ fn background_layer_lists_serialize_canonically() {
             "auto, 10px auto, cover",
         ),
         ("background-size", "auto 1px, contain", "auto 1px, contain"),
+        (
+            "mask-size",
+            "auto auto, 10px, cover",
+            "auto, 10px auto, cover",
+        ),
+        (
+            "mask-repeat",
+            "repeat-x, space round",
+            "repeat-x, space round",
+        ),
+        (
+            "mask-origin",
+            "CONTENT-BOX, view-box",
+            "content-box, view-box",
+        ),
+        ("mask-clip", "no-clip, fill-box", "no-clip, fill-box"),
+        ("mask-composite", "Add, exclude", "add, exclude"),
+        (
+            "mask-mode",
+            "luminance, match-source",
+            "luminance, match-source",
+        ),
     ] {
         assert_eq!(
             serialized(name, source).as_deref(),

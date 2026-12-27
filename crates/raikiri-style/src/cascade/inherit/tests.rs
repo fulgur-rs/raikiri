@@ -14484,3 +14484,17 @@ fn image_rendering_inherits_and_resets() {
         ImageRendering::CrispEdges
     );
 }
+
+#[test]
+fn applying_a_mask_shorthand_directly_sets_its_longhands() {
+    use crate::property::MaskComposite;
+    let mut input = cssparser::ParserInput::new("none, none subtract");
+    let mut parser = cssparser::Parser::new(&mut input);
+    let value = crate::property::parse_value("mask", &mut parser).expect("valid value");
+    let mut target = SpecifiedValues::initial();
+    apply_value(value, &mut target);
+    assert_eq!(
+        target.mask_composite.as_deref(),
+        Some(&[MaskComposite::Add, MaskComposite::Subtract][..])
+    );
+}
