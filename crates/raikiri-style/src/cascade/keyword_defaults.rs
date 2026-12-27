@@ -242,7 +242,7 @@ keyword_defaults! {
         source.mask_images().cloned().collect()
     );
     MaskPosition, false => PropertyValue::MaskPosition(
-        mask_items(source, |lists| lists.position.as_ref(), |layer| layer.position.clone())
+        mask_items(source, |lists| lists.position.as_ref(), |layer| layer.position)
             .into_iter()
             .map(lift_css_position)
             .collect()
@@ -254,34 +254,19 @@ keyword_defaults! {
             .collect()
     );
     MaskRepeat, false => PropertyValue::MaskRepeat(
-        mask_items(source, |lists| lists.repeat.as_ref(), |layer| layer.repeat.clone())
-            .into_iter()
-            .map(std::convert::identity)
-            .collect()
+        mask_items(source, |lists| lists.repeat.as_ref(), |layer| layer.repeat).into()
     );
     MaskOrigin, false => PropertyValue::MaskOrigin(
-        mask_items(source, |lists| lists.origin.as_ref(), |layer| layer.origin.clone())
-            .into_iter()
-            .map(std::convert::identity)
-            .collect()
+        mask_items(source, |lists| lists.origin.as_ref(), |layer| layer.origin).into()
     );
     MaskClip, false => PropertyValue::MaskClip(
-        mask_items(source, |lists| lists.clip.as_ref(), |layer| layer.clip.clone())
-            .into_iter()
-            .map(std::convert::identity)
-            .collect()
+        mask_items(source, |lists| lists.clip.as_ref(), |layer| layer.clip).into()
     );
     MaskComposite, false => PropertyValue::MaskComposite(
-        mask_items(source, |lists| lists.composite.as_ref(), |layer| layer.composite.clone())
-            .into_iter()
-            .map(std::convert::identity)
-            .collect()
+        mask_items(source, |lists| lists.composite.as_ref(), |layer| layer.composite).into()
     );
     MaskMode, false => PropertyValue::MaskMode(
-        mask_items(source, |lists| lists.mode.as_ref(), |layer| layer.mode.clone())
-            .into_iter()
-            .map(std::convert::identity)
-            .collect()
+        mask_items(source, |lists| lists.mode.as_ref(), |layer| layer.mode).into()
     );
     ClipPath, false => PropertyValue::ClipPath(dup(&source.clip_path));
     Filter, false => PropertyValue::Filter(dup(&source.filter));

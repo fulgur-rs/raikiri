@@ -10786,6 +10786,7 @@ impl MaskLayerSpec {
 /// The `mask` shorthand (CSS Masking 1 §7.10): `<mask-layer>#`, which sets
 /// every mask layer longhand, one item per layer.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MaskShorthand {
     /// The layers in declaration order. Never empty.
     pub layers: Box<[MaskLayerSpec]>,
