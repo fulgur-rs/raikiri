@@ -82,6 +82,9 @@ pub(super) struct BoxPiece {
     pub source_owner: Option<usize>,
     pub line: usize,
     pub rect: PaintRect,
+    /// The border and padding widths of the whole box, from its border box
+    /// to its content box.
+    pub edges: raikiri_traits::PaintInsets,
     pub has_start_edge: bool,
     pub has_end_edge: bool,
     pub has_block_start_edge: bool,
@@ -200,6 +203,7 @@ pub(super) fn prepare(
                     root.y + offset.1 + top + height,
                 );
                 let mut rect = piece.border_box;
+                let mut content = piece.content_box;
                 let mut block_edges = block.unwrap_or((true, true));
                 if block.is_some() && !root.is_repeat && page.flow_axis == FlowAxis::Y {
                     // The page holds the part of a block box in its slice of
@@ -211,6 +215,13 @@ pub(super) fn prepare(
                     }
                     rect.y += low - line_top;
                     rect.height = high - low;
+                    // The content box is cut by the same slice, as the
+                    // painter cuts it.
+                    let content_top = line_top + (content.y - piece.border_box.y);
+                    let content_bottom = content_top + content.height;
+                    let content_low = content_top.max(low);
+                    content.y += content_low - content_top;
+                    content.height = (content_bottom.min(high) - content_low).max(0.0);
                     block_edges.0 &= low == line_top;
                     block_edges.1 &= high == line_bottom;
                 } else if !root.is_repeat
@@ -273,6 +284,7 @@ pub(super) fn prepare(
                         rect.width,
                         rect.height,
                     ),
+                    edges: rect.insets_to(content),
                     has_start_edge: piece.has_start_edge,
                     has_end_edge: piece.has_end_edge,
                     has_block_start_edge: block_edges.0,

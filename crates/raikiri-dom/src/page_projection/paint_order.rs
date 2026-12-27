@@ -1115,7 +1115,7 @@ fn pseudo_box(
     root: usize,
     group: usize,
     part: LinePart,
-) -> Option<PaintRect> {
+) -> Option<(PaintRect, raikiri_traits::PaintInsets)> {
     let (owner, pseudo) = crate::generated_content::generated_origin(group)?;
     let kind = match pseudo {
         PseudoElem::Before => GeneratedKind::Before,
@@ -1127,7 +1127,7 @@ fn pseudo_box(
         .get(&(root, owner, kind))?
         .iter()
         .find(|piece| part.admits(piece.line))
-        .map(|piece| piece.rect)
+        .map(|piece| (piece.rect, piece.edges))
 }
 
 /// The group the `::before` or `::after` of `element` forms in paragraph

@@ -21,6 +21,20 @@ pub struct BoxRect {
     pub height: f32,
 }
 
+impl BoxRect {
+    /// How far `inner` lies inside `self` on each side, as the border and
+    /// padding widths of a box whose border box is `self` and whose content
+    /// box is `inner`.
+    pub fn insets_to(self, inner: BoxRect) -> raikiri_traits::PaintInsets {
+        raikiri_traits::PaintInsets::new(
+            inner.y - self.y,
+            (self.x + self.width) - (inner.x + inner.width),
+            (self.y + self.height) - (inner.y + inner.height),
+            inner.x - self.x,
+        )
+    }
+}
+
 /// The part of an inline element on one line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InlineBoxPiece {

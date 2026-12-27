@@ -95,13 +95,13 @@ fn transform_and_opacity_changes_keep_the_layout() {
 }
 
 #[test]
-fn individual_transform_changes_keep_the_layout() {
+fn individual_transform_and_transform_box_changes_keep_the_layout() {
     let (mut document, before) = laid_out(PAGE);
     let after = restyle(
         &mut document,
         &[(
             "card",
-            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2",
+            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2;transform-box:content-box",
         )],
     );
     assert!(document.dom.keep_layout_for_restyle(&before, &after));
@@ -111,7 +111,7 @@ fn individual_transform_changes_keep_the_layout() {
         &mut fresh,
         &[(
             "card",
-            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2",
+            "transform:translateX(5px) rotate(5deg);opacity:.8;translate:4px 2px;rotate:10deg;scale:1.2;transform-box:content-box",
         )],
     );
     raikiri_dom::layout_single_page(&mut fresh.dom, &fresh_after, page_box()).expect("layout");

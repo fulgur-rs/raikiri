@@ -123,6 +123,7 @@ pub type ComputedMixBlendMode = property::MixBlendMode;
 
 /// Computed `isolation` ([`ComputedValues::isolation`]).
 pub type ComputedIsolation = property::Isolation;
+
 /// Computed value of `box-decoration-break`.
 pub type ComputedBoxDecorationBreak = property::BoxDecorationBreak;
 
