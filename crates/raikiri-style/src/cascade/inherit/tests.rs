@@ -7103,13 +7103,19 @@ fn an_inherited_mask_list_keeps_the_items_past_the_parents_images() {
         "p",
         Some(
             "mask-image: url(a.png); mask-position: 10px 0, 20px 0; \
-             mask-clip: content-box, padding-box",
+             mask-clip: content-box, padding-box; mask-repeat: repeat, no-repeat; \
+             mask-origin: content-box, padding-box; mask-composite: add, subtract; \
+             mask-mode: alpha, luminance",
         ),
     );
     let span = doc.push_element(
         p,
         "span",
-        Some("mask-image: url(a.png), url(b.png); mask-position: inherit; mask-clip: inherit"),
+        Some(
+            "mask-image: url(a.png), url(b.png); mask-position: inherit; mask-clip: inherit; \
+             mask-repeat: inherit; mask-origin: inherit; mask-composite: inherit; \
+             mask-mode: inherit",
+        ),
     );
     let tree = build_rule_tree(&doc);
     let r = cascade(&doc, &tree).expect("cascade Ok");
@@ -7126,6 +7132,11 @@ fn an_inherited_mask_list_keeps_the_items_past_the_parents_images() {
         layers.iter().map(|layer| layer.clip).collect::<Vec<_>>(),
         [MaskBox::ContentBox, MaskBox::PaddingBox]
     );
+    let second = &layers[1];
+    assert_eq!(second.origin, MaskBox::PaddingBox);
+    assert_eq!(second.composite, crate::property::MaskComposite::Subtract);
+    assert_eq!(second.mode, crate::property::MaskMode::Luminance);
+    assert_ne!(second.repeat, layers[0].repeat);
 }
 
 #[test]
