@@ -72,6 +72,7 @@ pub struct InlineSvg {
 /// One laid-out page, borrowed from a [`super::DocumentLayout`].
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
+    pub(super) caches: Option<&'a super::DocumentCaches>,
     pub(super) document_index: u32,
     pub(super) window_node_ids: bool,
     pub(super) slice: &'a raikiri_dom::PageSlice,
@@ -1051,10 +1052,10 @@ impl<'a> Page<'a> {
     /// not a group here: its line is listed with the rest of its paragraph
     /// and drawn opaque. [`Self::paint_order_for_text_runs`] lists the group.
     pub fn paint_order(&self) -> Vec<PaintEvent<'a>> {
-        self.project_events(self.document.page_paint_order(
+        self.project_events(self.document.page_paint_order_cached(
             self.cascade,
             self.slice.page_index,
-            self.slice.page_name.as_deref(),
+            self.caches.map(|c| &c.negative_levels),
         ))
     }
 
@@ -1110,17 +1111,14 @@ impl<'a> Page<'a> {
         &self,
         runs: &[PositionedGlyphRun<'a>],
     ) -> Vec<PaintEvent<'a>> {
-        if self.window_node_ids {
-            self.project_events(self.document.page_paint_order_with_node_map(
-                self.cascade,
-                self.slice.page_index,
-                runs,
-                |node| self.local_id(node),
-            ))
-        } else {
-            self.document
-                .page_paint_order_for_text_runs(self.cascade, self.slice.page_index, runs)
-        }
+        let events = self.document.page_paint_order_with_cached_runs(
+            self.cascade,
+            self.slice.page_index,
+            runs,
+            |node| self.local_id(node),
+            self.caches.map(|c| &c.run_negative_levels),
+        );
+        self.project_events(events)
     }
 
     /// The element whose inline opacity group draws `run`, a run of
