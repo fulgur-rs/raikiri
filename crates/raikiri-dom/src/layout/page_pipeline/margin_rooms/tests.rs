@@ -70,6 +70,30 @@ fn siblings_add_in_reverse_tree_order_through_a_single_child() {
 }
 
 #[test]
+fn a_flow_root_inside_flex_or_grid_excludes_the_entire_subtree() {
+    for css in ["display:flex", "display:grid"] {
+        let (mut doc, body) = tree();
+        let container = doc.append_element(Some(body), "div", Some(css));
+        let root = block(&mut doc, container);
+        let inner = block(&mut doc, root);
+        block(&mut doc, inner);
+        block(&mut doc, inner);
+        let cascade = prepare(&mut doc);
+        set_gap(&mut doc, inner, 10.0);
+        let session = LayoutSession::resumed(&mut doc, &cascade);
+        let parents = register(&session, &cascade, root);
+        assert_eq!(parents, vec![inner]);
+        assert_eq!(
+            margins_between_children(&session, &cascade, root, inner),
+            10.0
+        );
+        let rooms = from_parents(&session, &cascade, root, &parents).unwrap();
+        assert!(rooms.is_empty());
+        assert_eq!(rooms, collect(&session, &cascade, root, None, &[]));
+    }
+}
+
+#[test]
 fn constraints_and_item_boundaries_stop_propagation() {
     for css in [
         "display:block;height:100px",
