@@ -227,3 +227,42 @@ fn a_layout_after_ratio_percentage_scope_rebuilds_descendant_geometry() {
     assert_eq!(tree.compute_child_layout(node, inputs).size.height, 150.0);
     assert_eq!(tree.nodes[grandchild].layout.size.height, 75.0);
 }
+
+#[test]
+fn block_percent_basis_distinguishes_known_and_definite_axes() {
+    let (mut doc, cascade, child, _) = fixture_with_styles(
+        "display:block",
+        "box-sizing:content-box;width:50%;height:20px;min-height:30px;padding:3px 5px;border:2px solid",
+    );
+    let tree = LayoutSession::bridged(&mut doc, &cascade);
+    let mut input = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        parent_size: Size {
+            width: Some(200.0),
+            height: Some(300.0),
+        },
+        ..LayoutInput::HIDDEN
+    };
+    let basis = |input: &LayoutInput| tree.block_percent_basis(child, input);
+    assert_eq!(
+        basis(&input),
+        Size {
+            width: Some(100.0),
+            height: Some(30.0)
+        }
+    );
+    input.known_dimensions = Size {
+        width: Some(150.0),
+        height: Some(90.0),
+    };
+    for (width, height) in [(true, true), (true, false), (false, true), (false, false)] {
+        input.known_dimensions_are_definite = Size { width, height };
+        assert_eq!(
+            basis(&input),
+            Size {
+                width: width.then_some(136.0),
+                height: Some(if height { 80.0 } else { 30.0 }),
+            }
+        );
+    }
+}
