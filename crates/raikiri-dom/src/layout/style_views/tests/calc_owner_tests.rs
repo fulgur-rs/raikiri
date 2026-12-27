@@ -322,3 +322,49 @@ fn indexed_calc_owners_preserve_exact_bits_ranges_and_first_legacy_owner() {
         }
     }
 }
+
+#[test]
+fn shared_computed_values_keep_box_local_bindings_and_overrides() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let a = doc.append_element(Some(root), "p", None::<&str>);
+    let t = doc.append_text(a, "first");
+    let b = doc.append_element(Some(root), "p", None::<&str>);
+    let u = doc.append_text(b, "second");
+    doc.mark_in_document_flags();
+    let mut rules = build_rule_tree(&doc);
+    rules.add_stylesheet(
+        "p { display:block; width: calc(50% + 5px) }",
+        raikiri_style::Origin::Author,
+    );
+    let mut cascade = cascade(&doc, &rules).unwrap();
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+    let old = {
+        let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+        apply_computed_to_style_in_session(&mut session, &cascade).unwrap();
+        let first = session.style_view(a).size().width;
+        let second = session.style_view(b).size().width;
+        assert_ne!(first.identity(), second.identity());
+        assert_eq!(first.resolve(Some(100.0)), Some(55.0));
+        session.record_pass_override(t, width(44.0).pop().unwrap());
+        session.prepare_style_views();
+        assert_eq!(session.style_view(t).size().width, Dimension::length(44.0));
+        assert_eq!(session.style_view(u).size().width, Dimension::auto());
+        second
+    };
+    cascade.computed[b].width = L::Calc(CalcLengthPercentage {
+        px: 8.0,
+        percent: 25.0,
+    });
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    assert_eq!(
+        session.style_view(a).size().width.resolve(Some(100.0)),
+        Some(55.0)
+    );
+    assert_eq!(
+        session.style_view(b).size().width.resolve(Some(100.0)),
+        Some(33.0)
+    );
+    assert_eq!(old.resolve(Some(100.0)), Some(55.0));
+}

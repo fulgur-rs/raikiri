@@ -689,3 +689,40 @@ fn failed_rebinding_keeps_replaced_prepared_data_until_full_recovery() {
     let width = session.style_view(child).size().width;
     assert_eq!(width.resolve(Some(100.0)), Some(45.0));
 }
+
+#[test]
+fn shared_empty_bindings_do_not_mix_source_and_recipe_validation() {
+    let (mut doc, cascade, child, text) = fixture();
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    let source = session.box_style_data.get(BoxKey::Source(child)).unwrap();
+    let recipe = session.box_style_data.get(BoxKey::Source(text)).unwrap();
+    assert!(matches!(source.base, LayoutBase::Source(_)));
+    assert!(matches!(recipe.base, LayoutBase::Synthetic(_)));
+    assert!(Arc::ptr_eq(&source.prepared, &recipe.prepared));
+    assert!(!session.style_views.same_inputs(source, recipe));
+    assert!(!session.style_views.same_inputs(recipe, source));
+}
+
+#[test]
+fn shared_empty_bindings_preserve_per_box_visibility() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let a = doc.append_element(Some(root), "p", None::<&str>);
+    let b = doc.append_element(Some(root), "p", None::<&str>);
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+    doc.nodes[a].formatting_context = crate::node::FormattingContext::Block;
+    doc.nodes[b].formatting_context = crate::node::FormattingContext::None;
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    assert_eq!(
+        session.style_view(a).box_generation_mode(),
+        BoxGenerationMode::Normal
+    );
+    assert_eq!(
+        session.style_view(b).box_generation_mode(),
+        BoxGenerationMode::None
+    );
+}

@@ -180,6 +180,19 @@ impl<'a> StyleViews<'a> {
         }
     }
 
+    // A validation covers exactly one immutable pair of values and bindings.
+    // Keep borrowed and recipe-owned values in separate lifetime domains.
+    fn same_inputs(&self, a: &BoxStyleData, b: &BoxStyleData) -> bool {
+        Arc::ptr_eq(&a.prepared, &b.prepared)
+            && match (&a.base, &b.base) {
+                (LayoutBase::Source(x), LayoutBase::Source(y)) => {
+                    std::ptr::eq(&self.cascade.computed[*x], &self.cascade.computed[*y])
+                }
+                (LayoutBase::Synthetic(x), LayoutBase::Synthetic(y)) => Arc::ptr_eq(x, y),
+                _ => false,
+            }
+    }
+
     fn prepare(&mut self, doc: &mut Document, scoped: &ScopedOverrides) {
         scoped.assert_inactive();
         doc.layout_cache_context.publish_metadata();
@@ -188,25 +201,40 @@ impl<'a> StyleViews<'a> {
         self.prepare_foundations(doc);
         self.boxes.clear();
         self.boxes.source.reserve(doc.nodes.len());
+        // Text recipes often alternate with elements sharing a computed style.
+        let mut last_source = None::<(&BoxStyleData, usize)>;
+        let mut last_recipe = None::<(&BoxStyleData, usize)>;
         for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).expect("prepared layout key exists");
             let record = doc
                 .box_style_data
                 .get(key)
                 .expect("box foundation is prepared");
-            let prepared = match &record.base {
-                LayoutBase::Source(source) => PreparedStyle::from_data(
-                    &self.cascade.computed[*source],
-                    record.metadata,
-                    record.prepared.clone(),
-                ),
-                LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
-                    values.clone(),
-                    record.metadata,
-                    record.prepared.clone(),
-                ),
-            }
-            .expect("foundation data is checked against the current computed values");
+            let last = match record.base {
+                LayoutBase::Source(_) => &mut last_source,
+                LayoutBase::Synthetic(_) => &mut last_recipe,
+            };
+            let prepared = if let Some((previous, index)) = *last
+                && self.same_inputs(previous, record)
+            {
+                let mut prepared = self.boxes.source[index].prepared.clone();
+                prepared.set_metadata(record.metadata);
+                prepared
+            } else {
+                match &record.base {
+                    LayoutBase::Source(source) => PreparedStyle::from_data(
+                        &self.cascade.computed[*source],
+                        record.metadata,
+                        record.prepared.clone(),
+                    ),
+                    LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
+                        values.clone(),
+                        record.metadata,
+                        record.prepared.clone(),
+                    ),
+                }
+                .expect("foundation data is checked against the current computed values")
+            };
             let entry = PreparedBox {
                 prepared,
                 context: ViewContext::default(),
@@ -214,6 +242,7 @@ impl<'a> StyleViews<'a> {
             };
             if let BoxKey::Source(index) = key {
                 debug_assert_eq!(index, self.boxes.source.len());
+                *last = Some((record, index));
                 self.boxes.source.push(entry);
             } else {
                 self.boxes.generated.insert(key, entry);
@@ -232,6 +261,8 @@ impl<'a> StyleViews<'a> {
         // Every live box needs a foundation even when Taffy never queries its view.
         // The range iterator owns indices; source values stay externally borrowed.
         let inline_boxes = metadata::inline_boxes(doc, self.cascade);
+        let mut last_empty: Option<&ComputedValues> = None;
+        let mut last_recipe = None;
         for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).expect("foundation key is live");
             if doc.box_style_data.get(key).is_none()
@@ -257,6 +288,7 @@ impl<'a> StyleViews<'a> {
             }
             match doc.box_style_data.get(key) {
                 Some(record) => {
+                    let is_recipe = record.recipe.is_some();
                     assert_eq!(
                         matches!(record.base, LayoutBase::Synthetic(_)),
                         record.recipe.is_some(),
@@ -296,6 +328,9 @@ impl<'a> StyleViews<'a> {
                             );
                         }
                     } else if let LayoutBase::Synthetic(values) = &record.base
+                        && !last_recipe
+                            .and_then(|old| doc.box_style_data.get(old))
+                            .is_some_and(|old| self.same_inputs(old, record))
                         && PreparedStyle::from_shared_data(
                             values.clone(),
                             record.metadata,
@@ -323,6 +358,9 @@ impl<'a> StyleViews<'a> {
                             },
                         );
                     }
+                    if is_recipe {
+                        last_recipe = Some(key);
+                    }
                 }
                 None => {
                     let BoxKey::Source(source) = key else {
@@ -341,7 +379,17 @@ impl<'a> StyleViews<'a> {
                         idx,
                         inline_boxes.get(idx).copied().unwrap_or(false),
                     );
-                    let prepared = self.prepare_data(doc, &self.cascade.computed[source]);
+                    // Only empty bindings can be reused across new boxes.
+                    let values = &self.cascade.computed[source];
+                    let prepared = if last_empty.is_some_and(|old| std::ptr::eq(old, values)) {
+                        recipes::empty_prepared_data()
+                    } else {
+                        let data = self.prepare_data(doc, values);
+                        if data.owners().len() == 0 {
+                            last_empty = Some(values);
+                        }
+                        data
+                    };
                     doc.box_style_data.insert(
                         key,
                         BoxStyleData {
