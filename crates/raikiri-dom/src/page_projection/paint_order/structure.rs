@@ -282,9 +282,8 @@ impl Document {
 
 impl PageItems<'_> {
     /// Page-local candidates, partitioned by paragraph before any listing.
-    pub(super) fn active_paragraph_nodes(&self, root: usize) -> Arc<HashSet<usize>> {
-        let mut cache = self.paragraph_nodes.borrow_mut();
-        let nodes = cache.get_or_insert_with(|| {
+    pub(super) fn active_paragraph_nodes(&self, root: usize) -> Option<&HashSet<usize>> {
+        let nodes = self.paragraph_nodes.get_or_init(|| {
             let mut nodes: HashMap<usize, HashSet<usize>> = HashMap::new();
             let mut add = |root, node| {
                 nodes.entry(root).or_default().insert(node);
@@ -336,11 +335,8 @@ impl PageItems<'_> {
             }
 
             nodes
-                .into_iter()
-                .map(|(root, nodes)| (root, Arc::new(nodes)))
-                .collect()
         });
-        nodes.get(&root).cloned().unwrap_or_default()
+        nodes.get(&root)
     }
 
     pub(super) fn page_paragraph_slots(
@@ -355,7 +351,7 @@ impl PageItems<'_> {
                 .or_insert_with(|| {
                     let mut selected = PageParagraphSlots::default();
                     let mut active = HashSet::new();
-                    for node in self.active_paragraph_nodes(root).iter() {
+                    for node in self.active_paragraph_nodes(root).into_iter().flatten() {
                         #[cfg(test)]
                         crate::page_projection::work_tests::paragraph_node();
                         if let Some((group, positions)) = structure.slots.get(node) {

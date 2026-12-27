@@ -151,6 +151,19 @@ pub(super) fn push_paragraph<'a>(
     part: LinePart,
     events: &mut Vec<PaintEvent<'a>>,
 ) -> Vec<usize> {
+    // Only the split first-line walk probes group contents before painting.
+    // Emit a whole paragraph directly without caching and replaying its events.
+    if part == LinePart::All {
+        return list_paragraph_content(
+            document,
+            items,
+            root,
+            group,
+            items.source_lines.as_ref(),
+            part,
+            events,
+        );
+    }
     let listed = listed_paragraph(document, items, root, group, part);
     events.extend_from_slice(&listed.events);
     listed.nested.clone()
@@ -208,15 +221,15 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
             return Vec::new();
         };
         let first = self.group.unwrap_or(self.root);
-        let page_slots = self.items.page_paragraph_slots(self.root, &structure);
+        let page_slots = || self.items.page_paragraph_slots(self.root, &structure);
         let mut nested = match self.part {
             LinePart::All => content.nested.clone(),
-            LinePart::First => page_slots
+            LinePart::First => page_slots()
                 .first_nested
                 .get(&self.group)
                 .cloned()
                 .unwrap_or_default(),
-            LinePart::Rest => page_slots
+            LinePart::Rest => page_slots()
                 .rest_nested
                 .get(&self.group)
                 .cloned()
@@ -229,6 +242,18 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
         #[cfg(test)]
         for _ in &nested {
             crate::page_projection::work_tests::paragraph_node();
+        }
+        // An off-page paragraph still contributes its nested opacity groups
+        // in document order. Ungrouped lines can also be supplied independently
+        // of page fragments. Neither requires building an index of paint slots.
+        let inactive = self.part == LinePart::All
+            && !self.items.by_node.contains_key(&first)
+            && self.items.active_paragraph_nodes(self.root).is_none();
+        #[cfg(test)]
+        let inactive = inactive && !self.items.full_paragraph_listing;
+        if inactive {
+            self.push_lines(events);
+            return nested;
         }
         let pieces = first_letter_pieces(self.document, self.items, self.root);
         let letters = self.held_letters(&pieces, first);
@@ -264,7 +289,7 @@ impl<'x, 'a> ParagraphListing<'x, 'a> {
         if self.lines.is_some() {
             self.push_lines(events);
         } else {
-            let slots = self.items.page_paragraph_slots(self.root, &structure);
+            let slots = page_slots();
             let positions = slots.texts.get(&self.group).cloned().unwrap_or_default();
             #[cfg(test)]
             let positions = if self.items.full_paragraph_listing {
