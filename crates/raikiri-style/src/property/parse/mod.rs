@@ -1580,7 +1580,9 @@ pub(crate) fn parse_property_grammar(
         // CSS Masking 1 §7.2-§7.9: the other per-layer longhands, with the
         // grammars of the matching background longhands where they share one.
         "mask-position" => {
-            parse_layer_list(input, parse_bg_position).map(PropertyValue::MaskPosition)
+            // `<position>#`, which has no three-value form, unlike
+            // `background-position`'s `<bg-position>`.
+            parse_layer_list(input, parse_position_strict).map(PropertyValue::MaskPosition)
         }
         "mask-size" => parse_layer_list(input, parse_background_size).map(PropertyValue::MaskSize),
         "mask-repeat" => {

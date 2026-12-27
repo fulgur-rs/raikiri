@@ -5269,3 +5269,10 @@ fn mask_shorthand_sets_each_longhand_by_layer() {
     assert_eq!(shorthand.longhand(PropertyKey::Color), None);
     assert_eq!(PropertyValue::Mask(shorthand).key(), PropertyKey::Mask);
 }
+
+#[test]
+fn mask_position_takes_no_three_value_form() {
+    assert_eq!(parse("left 4px top", "mask-position"), None);
+    assert_eq!(parse("url(a.png) left 4px top", "mask"), None);
+    assert!(parse("left 4px top 2px, center", "mask-position").is_some());
+}

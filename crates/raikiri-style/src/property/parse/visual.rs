@@ -3012,13 +3012,18 @@ pub(crate) fn parse_background_position_and_size(
     input: &mut Parser<'_, '_>,
 ) -> Option<(CssPosition, Option<BackgroundSize>)> {
     let position = parse_bg_position(input)?;
-    let size = input
+    Some((position, parse_size_after_position(input)))
+}
+
+/// The `/ <bg-size>` that may follow a position in a layer of the
+/// `background` or `mask` shorthand.
+fn parse_size_after_position(input: &mut Parser<'_, '_>) -> Option<BackgroundSize> {
+    input
         .try_parse(|i| -> Result<BackgroundSize, ParseError<'_, ()>> {
             i.expect_delim('/')?;
             parse_background_size(i).ok_or_else(|| i.new_custom_error(()))
         })
-        .ok();
-    Some((position, size))
+        .ok()
 }
 
 /// `mask: <mask-layer>#` (CSS Masking 1 §7.10).
@@ -3055,7 +3060,11 @@ fn parse_mask_layer(input: &mut Parser<'_, '_>) -> Option<MaskLayerSpec> {
     loop {
         if !image && let Some(v) = slot(input, parse_mask_image) {
             (layer.image, image) = (v, true);
-        } else if !position && let Some((p, size)) = slot(input, parse_background_position_and_size)
+        } else if !position
+            && let Some((p, size)) = slot(input, |i| {
+                let position = parse_position_strict(i)?;
+                Some((position, parse_size_after_position(i)))
+            })
         {
             layer.position = p;
             layer.size = size.unwrap_or(layer.size);
