@@ -56,11 +56,11 @@ pub use property::{
     ColumnsShorthand, CounterResetValue, CssColor, CssPosition, CssPositionOffset, DisplayValue,
     EllipseShape, FillRule, FontFamilyKind, FontFamilyName, GeometryBox, ImageRendering,
     InsetBorderRadius, InsetShape, Length, LengthOrAuto, LengthOrNormal, LetterSpacingValue,
-    ListStylePosition, ListStyleType, ObjectFit, Outline, OutlineColor, OutlineStyle, PathShape,
-    PolygonShape, PropertyKey, PropertyValue, ShapeRadius, Sides, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextOrientation, TextShadowColor, TextShadowItem, TextShadowLength,
-    TextSpacingTrim, TextUnderlineOffset, TransformBox, ViewportSize, ViewportUnit, VisualBox,
-    WordSpaceTransform, WordSpacingValue,
+    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskMode, ObjectFit, Outline,
+    OutlineColor, OutlineStyle, PathShape, PolygonShape, PropertyKey, PropertyValue, ShapeRadius,
+    Sides, TextDecorationSkipInk, TextDecorationSkipSpaces, TextOrientation, TextShadowColor,
+    TextShadowItem, TextShadowLength, TextSpacingTrim, TextUnderlineOffset, TransformBox,
+    ViewportSize, ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue,
 };
 
 mod layer;
@@ -109,8 +109,9 @@ pub use ruletree::{
 
 pub mod computed;
 pub use computed::{
-    ChFontKey, ComputedBackgroundLayer, ComputedBorderImage, ComputedProperty, ComputedValues,
-    ContentSizeKeyword, FontSizeKeywordInfo, MAX_PAINTED_BACKGROUND_LAYERS, VerticalLogicalSize,
+    ChFontKey, ComputedBackgroundLayer, ComputedBorderImage, ComputedMaskLayer, ComputedProperty,
+    ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo, MAX_PAINTED_BACKGROUND_LAYERS,
+    VerticalLogicalSize,
 };
 pub use triomphe::Arc as PseudoValueArc;
 pub mod computed_api;

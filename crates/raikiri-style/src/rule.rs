@@ -20,7 +20,7 @@ use crate::property::{
     FontKerning, FontLanguageOverride, FontOpticalSizing, FontShorthand, FontShorthandSize,
     FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures, FontVariantNumeric,
     FontVariantPosition, FontVariationSettings, GapShorthand, GridAreaShorthand, GridAutoFlowValue,
-    GridLineShorthand, GridShorthand, Length, LengthOrAuto, Outline, OverflowXY,
+    GridLineShorthand, GridShorthand, Length, LengthOrAuto, MaskShorthand, Outline, OverflowXY,
     PlaceContentShorthand, PlaceItemsShorthand, PlaceSelfShorthand, PropertyKey, PropertyValue,
     Sides, StartEnd, TextDecorationShorthand, TextEmphasisShorthand, consume_deferred_value,
     initial_grid_auto_track_list, parse_consumer_text_value,
@@ -380,6 +380,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         // `BackgroundShorthand`'s own field order. Each key lands in its own
         // `SpecifiedValues` field, so the order does not affect the result.
         BackgroundPosition => &[BackgroundPositionX, BackgroundPositionY],
+        Mask => &MaskShorthand::LONGHANDS,
         Background => &[
             BackgroundColor,
             BackgroundImage,
@@ -531,6 +532,13 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | ContainerType
         | WillChange
         | MaskImage
+        | MaskPosition
+        | MaskSize
+        | MaskRepeat
+        | MaskOrigin
+        | MaskClip
+        | MaskComposite
+        | MaskMode
         | ClipPath
         | Transform
         | Translate
@@ -1144,6 +1152,13 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // shape as isolation/mix-blend-mode above (`mask`/`mask-border`
         // shorthands stay unimplemented, pre-existing silent drop).
         | PropertyValue::MaskImage(_)
+        | PropertyValue::MaskPosition(_)
+        | PropertyValue::MaskSize(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — same shape as mask-image/clip-path above.
@@ -1245,6 +1260,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // `Sides<..>`/`FlexShorthand`/`GapShorthand` by-value pattern the
         // other shorthand arms use.
         PropertyValue::Background(ref shorthand) => expand_background(shorthand, push_longhand),
+        PropertyValue::Mask(ref shorthand) => expand_mask(shorthand, push_longhand),
     }
 }
 
@@ -2103,6 +2119,17 @@ pub(crate) fn expand_font(shorthand: &FontShorthand, mut push: impl FnMut(Proper
     push(PropertyValue::FontFeatureSettings(
         FontFeatureSettings::Normal,
     ));
+}
+
+/// Cold helper expanding `mask` into the mask layer longhands (CSS Masking 1
+/// §7.10), one item per layer each.
+#[inline(never)]
+pub(crate) fn expand_mask(shorthand: &MaskShorthand, mut push: impl FnMut(PropertyValue)) {
+    for key in MaskShorthand::LONGHANDS {
+        if let Some(value) = shorthand.longhand(key) {
+            push(value);
+        }
+    }
 }
 
 /// Cold helper expanding `background` into nine longhands (color/image/repeat/

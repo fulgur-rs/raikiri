@@ -66,7 +66,7 @@ fn plain_block(c: &ComputedValues, initial: &ComputedValues) -> bool {
         && c.opacity == initial.opacity
         && c.filter.is_empty()
         && c.clip_path == initial.clip_path
-        && c.mask_image == initial.mask_image
+        && !c.has_mask_image()
         && c.contain == initial.contain
         && c.container_type == initial.container_type
         && c.mix_blend_mode == initial.mix_blend_mode

@@ -3021,6 +3021,78 @@ pub(crate) fn parse_background_position_and_size(
     Some((position, size))
 }
 
+/// `mask: <mask-layer>#` (CSS Masking 1 §7.10).
+pub(crate) fn parse_mask_shorthand(input: &mut Parser<'_, '_>) -> Option<MaskShorthand> {
+    let layers = parse_comma_list_before_important(input, |i| {
+        parse_mask_layer(i).ok_or_else(|| i.new_custom_error::<_, ()>(()))
+    })
+    .ok()?;
+    Some(MaskShorthand {
+        layers: layers.into_boxed_slice(),
+    })
+}
+
+/// One `<mask-layer>`: `<mask-reference> || <position> [ / <bg-size> ]? ||
+/// <repeat-style> || <geometry-box> || [ <geometry-box> | no-clip ] ||
+/// <compositing-operator> || <masking-mode>`, in any order and at least one
+/// of them, read with the slot loop of `parse_background_layer`. One box sets
+/// both `mask-origin` and `mask-clip`; with two, the first is the origin and
+/// the second the clip. `no-clip`, which only the clip takes, sets the clip
+/// wherever it stands.
+fn parse_mask_layer(input: &mut Parser<'_, '_>) -> Option<MaskLayerSpec> {
+    fn slot<'i, T>(
+        input: &mut Parser<'i, '_>,
+        parse: impl FnOnce(&mut Parser<'i, '_>) -> Option<T>,
+    ) -> Option<T> {
+        input
+            .try_parse(|i| parse(i).ok_or_else(|| i.new_custom_error::<_, ()>(())))
+            .ok()
+    }
+    let mut layer = MaskLayerSpec::initial();
+    let (mut image, mut position, mut repeat, mut composite, mut mode) =
+        (false, false, false, false, false);
+    let mut boxes: Vec<MaskBox> = Vec::new();
+    loop {
+        if !image && let Some(v) = slot(input, parse_mask_image) {
+            (layer.image, image) = (v, true);
+        } else if !position && let Some((p, size)) = slot(input, parse_background_position_and_size)
+        {
+            layer.position = p;
+            layer.size = size.unwrap_or(layer.size);
+            position = true;
+        } else if !repeat && let Some(v) = slot(input, parse_background_repeat) {
+            (layer.repeat, repeat) = (v, true);
+        } else if boxes.len() < 2
+            && let Some(v) = slot(input, |i| MaskBox::from_css_ident(i.expect_ident().ok()?))
+        {
+            boxes.push(v);
+        } else if !composite
+            && let Some(v) = slot(input, |i| {
+                MaskComposite::from_css_ident(i.expect_ident().ok()?)
+            })
+        {
+            (layer.composite, composite) = (v, true);
+        } else if !mode
+            && let Some(v) = slot(input, |i| MaskMode::from_css_ident(i.expect_ident().ok()?))
+        {
+            (layer.mode, mode) = (v, true);
+        } else {
+            break;
+        }
+    }
+    match boxes.as_slice() {
+        [] if !(image || position || repeat || composite || mode) => return None,
+        [] => {}
+        [MaskBox::NoClip] => layer.clip = MaskBox::NoClip,
+        [one] => (layer.origin, layer.clip) = (*one, *one),
+        [MaskBox::NoClip, MaskBox::NoClip] => return None,
+        [MaskBox::NoClip, origin] => (layer.origin, layer.clip) = (*origin, MaskBox::NoClip),
+        [origin, clip] => (layer.origin, layer.clip) = (*origin, *clip),
+        _ => return None,
+    }
+    Some(layer)
+}
+
 /// Parse the `background` shorthand (see the grammar section of the
 /// [`BackgroundShorthand`] docs): comma-separated layers, each parsed by
 /// [`parse_background_layer`]. Only the final layer may carry a color.

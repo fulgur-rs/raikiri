@@ -1576,7 +1576,32 @@ pub(crate) fn parse_property_grammar(
         // CSS Masking Level 1 §7.1 <https://www.w3.org/TR/css-masking-1/#the-mask-image>.
         // Grammar (single-layer subset — see `MaskImage` doc's scope
         // carving note): `none | <image> | <mask-source>`.
-        "mask-image" => parse_mask_image(input).map(PropertyValue::MaskImage),
+        "mask-image" => parse_layer_list(input, parse_mask_image).map(PropertyValue::MaskImage),
+        // CSS Masking 1 §7.2-§7.9: the other per-layer longhands, with the
+        // grammars of the matching background longhands where they share one.
+        "mask-position" => {
+            parse_layer_list(input, parse_bg_position).map(PropertyValue::MaskPosition)
+        }
+        "mask-size" => parse_layer_list(input, parse_background_size).map(PropertyValue::MaskSize),
+        "mask-repeat" => {
+            parse_layer_list(input, parse_background_repeat).map(PropertyValue::MaskRepeat)
+        }
+        "mask-origin" => parse_layer_list(input, |i| {
+            MaskBox::from_css_ident(i.expect_ident().ok()?).filter(|b| *b != MaskBox::NoClip)
+        })
+        .map(PropertyValue::MaskOrigin),
+        "mask-clip" => parse_layer_list(input, |i| MaskBox::from_css_ident(i.expect_ident().ok()?))
+            .map(PropertyValue::MaskClip),
+        "mask-composite" => parse_layer_list(input, |i| {
+            MaskComposite::from_css_ident(i.expect_ident().ok()?)
+        })
+        .map(PropertyValue::MaskComposite),
+        "mask-mode" => {
+            parse_layer_list(input, |i| MaskMode::from_css_ident(i.expect_ident().ok()?))
+                .map(PropertyValue::MaskMode)
+        }
+        // CSS Masking 1 §7.10: `<mask-layer>#`.
+        "mask" => parse_mask_shorthand(input).map(|v| PropertyValue::Mask(Box::new(v))),
         // CSS Masking Level 1 §5.1 <https://www.w3.org/TR/css-masking-1/#the-clip-path>.
         // Grammar (`<basic-shape>`-free subset — see `ClipPath` doc's
         // scope carving note): `<clip-source> | <geometry-box> | none`.

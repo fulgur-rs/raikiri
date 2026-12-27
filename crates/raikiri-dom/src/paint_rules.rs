@@ -1088,7 +1088,7 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
 /// with the lines of the paragraph.
 pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     (cv.clip_path != raikiri_style::property::ClipPath::None
-        || cv.mask_image != raikiri_style::property::MaskImage::None
+        || cv.has_mask_image()
         || !cv.filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)

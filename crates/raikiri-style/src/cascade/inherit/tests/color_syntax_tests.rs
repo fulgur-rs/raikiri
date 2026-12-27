@@ -250,7 +250,7 @@ fn mask_and_border_image_gradients_settle_the_same_way() {
                  border-image-source: linear-gradient(currentcolor, #1e88e5)"
             )),
         );
-        for image in [&values.mask_image, &values.border_image.source] {
+        for image in [&values.mask_layers[0].image, &values.border_image.source] {
             let space = interpolation(image);
             assert_eq!(space.color_space, expected_space(modern), "{color}");
             assert!(!space.follows_current_color, "{color}");

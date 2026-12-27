@@ -8563,6 +8563,7 @@ impl PropertyKey {
                 | PropertyKey::TextEmphasis
                 | PropertyKey::Background
                 | PropertyKey::BackgroundPosition
+                | PropertyKey::Mask
                 | PropertyKey::BorderColor
                 | PropertyKey::BorderStyle
                 | PropertyKey::BorderWidth
@@ -10645,12 +10646,7 @@ pub enum ClipPath {
 /// `<mask-source> = <url>`, `<image> = <url> | <gradient>`.
 /// **Non-inherited**.
 ///
-/// # Scope limit — only one layer
-///
-/// Comma-separated lists of multiple `<mask-reference>#` layers are not
-/// supported: `mask-image` holds a single [`BackgroundImage`]. Multiple mask
-/// layers would wrap it in a list, as [`PropertyValue::BackgroundImage`]
-/// does for background layers.
+/// [`PropertyValue::MaskImage`] holds one per mask layer.
 ///
 /// # `<mask-source>` and the `<image>` `url` alternative share concrete syntax
 ///
@@ -10669,6 +10665,167 @@ pub enum ClipPath {
 /// so this is a type alias rather than a duplicate enum. It picks up any
 /// extension to [`BackgroundImage`] automatically, avoiding drift.
 pub type MaskImage = BackgroundImage;
+
+/// One item of `mask-origin` or `mask-clip` (CSS Masking 1 §7.6, §7.7):
+/// `<coord-box>`, or for `mask-clip` also `no-clip`. An element with a CSS
+/// layout box uses its content box for `content-box` and `fill-box` and its
+/// border box for `border-box`, `stroke-box` and `view-box`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskBox {
+    /// `content-box`.
+    ContentBox,
+    /// `padding-box`.
+    PaddingBox,
+    /// `border-box`: the initial value of both properties.
+    BorderBox,
+    /// `fill-box`: the object bounding box.
+    FillBox,
+    /// `stroke-box`: the stroke bounding box.
+    StrokeBox,
+    /// `view-box`: the nearest SVG viewport.
+    ViewBox,
+    /// `no-clip` (`mask-clip` only): the painted content is not clipped.
+    NoClip,
+}
+
+css_keywords!(MaskBox {
+    ContentBox => "content-box",
+    PaddingBox => "padding-box",
+    BorderBox => "border-box",
+    FillBox => "fill-box",
+    StrokeBox => "stroke-box",
+    ViewBox => "view-box",
+    NoClip => "no-clip",
+});
+
+/// One item of `mask-composite` (CSS Masking 1 §7.8): how a mask layer
+/// combines with the layers below it. Initial `add`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskComposite {
+    /// `add`: the layer is placed over the layers below.
+    Add,
+    /// `subtract`: the layer is kept where the layers below are not.
+    Subtract,
+    /// `intersect`: the layer is kept where the layers below are.
+    Intersect,
+    /// `exclude`: the layer and the layers below are kept where the other is
+    /// not.
+    Exclude,
+}
+
+css_keywords!(MaskComposite {
+    Add => "add",
+    Subtract => "subtract",
+    Intersect => "intersect",
+    Exclude => "exclude",
+});
+
+/// One item of `mask-mode` (CSS Masking 1 §7.2): which values of a mask
+/// layer image mask. Initial `match-source`, which is `alpha` for an image
+/// and `luminance` for an SVG `<mask>` element.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskMode {
+    /// `alpha`: the alpha channel.
+    Alpha,
+    /// `luminance`: the luminance of the color, times the alpha.
+    Luminance,
+    /// `match-source`: by the kind of mask source.
+    MatchSource,
+}
+
+css_keywords!(MaskMode {
+    Alpha => "alpha",
+    Luminance => "luminance",
+    MatchSource => "match-source",
+});
+
+/// One comma-separated layer of the `mask` shorthand (CSS Masking 1 §7.10),
+/// each component at its longhand's initial value when omitted.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MaskLayerSpec {
+    /// `mask-image`.
+    pub image: MaskImage,
+    /// `mask-position`.
+    pub position: CssPosition,
+    /// `mask-size`, which can occur only directly after the position,
+    /// separated by `/`.
+    pub size: BackgroundSize,
+    /// `mask-repeat`.
+    pub repeat: BackgroundRepeat,
+    /// `mask-origin`.
+    pub origin: MaskBox,
+    /// `mask-clip`.
+    pub clip: MaskBox,
+    /// `mask-composite`.
+    pub composite: MaskComposite,
+    /// `mask-mode`.
+    pub mode: MaskMode,
+}
+
+impl MaskLayerSpec {
+    /// A layer with every component at its longhand's initial value.
+    pub fn initial() -> Self {
+        let background = BackgroundLayerSpec::initial();
+        Self {
+            image: MaskImage::None,
+            position: background.position,
+            size: background.size,
+            repeat: background.repeat,
+            origin: MaskBox::BorderBox,
+            clip: MaskBox::BorderBox,
+            composite: MaskComposite::Add,
+            mode: MaskMode::MatchSource,
+        }
+    }
+}
+
+/// The `mask` shorthand (CSS Masking 1 §7.10): `<mask-layer>#`, which sets
+/// every mask layer longhand, one item per layer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskShorthand {
+    /// The layers in declaration order. Never empty.
+    pub layers: Box<[MaskLayerSpec]>,
+}
+
+impl MaskShorthand {
+    /// The longhands the shorthand sets, in the order they are applied.
+    pub(crate) const LONGHANDS: [PropertyKey; 8] = [
+        PropertyKey::MaskImage,
+        PropertyKey::MaskPosition,
+        PropertyKey::MaskSize,
+        PropertyKey::MaskRepeat,
+        PropertyKey::MaskOrigin,
+        PropertyKey::MaskClip,
+        PropertyKey::MaskComposite,
+        PropertyKey::MaskMode,
+    ];
+
+    fn column<T>(&self, item: impl Fn(&MaskLayerSpec) -> T) -> Arc<[T]> {
+        self.layers.iter().map(item).collect()
+    }
+
+    /// The longhand declaration the shorthand sets for `key`, or `None` when
+    /// `key` is not one of its longhands.
+    pub(crate) fn longhand(&self, key: PropertyKey) -> Option<PropertyValue> {
+        Some(match key {
+            PropertyKey::MaskImage => PropertyValue::MaskImage(self.column(|l| l.image.clone())),
+            PropertyKey::MaskPosition => PropertyValue::MaskPosition(self.column(|l| l.position)),
+            PropertyKey::MaskSize => PropertyValue::MaskSize(self.column(|l| l.size.clone())),
+            PropertyKey::MaskRepeat => PropertyValue::MaskRepeat(self.column(|l| l.repeat)),
+            PropertyKey::MaskOrigin => PropertyValue::MaskOrigin(self.column(|l| l.origin)),
+            PropertyKey::MaskClip => PropertyValue::MaskClip(self.column(|l| l.clip)),
+            PropertyKey::MaskComposite => {
+                PropertyValue::MaskComposite(self.column(|l| l.composite))
+            }
+            PropertyKey::MaskMode => PropertyValue::MaskMode(self.column(|l| l.mode)),
+            _ => return None,
+        })
+    }
+}
 
 /// One `transform` function (CSS Transforms Level 1 §9.1 "Two-dimensional
 /// Subset" <https://www.w3.org/TR/css-transforms-1/#two-d-transform-functions>).
@@ -12402,10 +12559,32 @@ pub enum PropertyValue {
     /// see [`MixBlendMode`]). Appended as a new 1:1 disjoint field under the
     /// placement rule in [`PropertyKey`].
     MixBlendMode(MixBlendMode),
-    /// `mask-image` — **non-inherited**, initial: [`MaskImage::None`] (CSS
-    /// Masking Level 1 §7.1; see [`MaskImage`]). Appended as a new 1:1
-    /// disjoint field under the placement rule in [`PropertyKey`].
-    MaskImage(MaskImage),
+    /// `mask-image` — **non-inherited**, initial: one [`MaskImage::None`]
+    /// (CSS Masking Level 1 §7.1; see [`MaskImage`]). One item per
+    /// comma-separated mask layer; the other mask longhands are repeated or
+    /// cut to its length, as background layers are.
+    MaskImage(Arc<[MaskImage]>),
+    /// `mask-position` (CSS Masking 1 §7.5), one position per layer, with the
+    /// grammar of `background-position`. Initial `0% 0%`.
+    MaskPosition(Arc<[CssPosition]>),
+    /// `mask-size` (CSS Masking 1 §7.9), with the grammar of
+    /// `background-size`. Initial `auto`.
+    MaskSize(Arc<[BackgroundSize]>),
+    /// `mask-repeat` (CSS Masking 1 §7.4), with the grammar of
+    /// `background-repeat`. Initial `repeat`.
+    MaskRepeat(Arc<[BackgroundRepeat]>),
+    /// `mask-origin` (CSS Masking 1 §7.6). Initial `border-box`; never
+    /// [`MaskBox::NoClip`].
+    MaskOrigin(Arc<[MaskBox]>),
+    /// `mask-clip` (CSS Masking 1 §7.7). Initial `border-box`.
+    MaskClip(Arc<[MaskBox]>),
+    /// `mask-composite` (CSS Masking 1 §7.8). Initial `add`.
+    MaskComposite(Arc<[MaskComposite]>),
+    /// `mask-mode` (CSS Masking 1 §7.2). Initial `match-source`.
+    MaskMode(Arc<[MaskMode]>),
+    /// The `mask` shorthand (CSS Masking 1 §7.10), expanded into the mask
+    /// layer longhands (see [`MaskShorthand`]).
+    Mask(Box<MaskShorthand>),
     /// `clip-path` — **non-inherited**, initial: [`ClipPath::None`] (CSS
     /// Masking Level 1 §5.1; see [`ClipPath`]). Appended as a new 1:1
     /// disjoint field under the placement rule in [`PropertyKey`].
@@ -13261,6 +13440,15 @@ pub enum PropertyKey {
     // new fields disjoint one-to-one from existing fields.
     MaskImage,
     ClipPath,
+    // The other mask layer longhands (CSS Masking 1 §7).
+    MaskPosition,
+    MaskSize,
+    MaskRepeat,
+    MaskOrigin,
+    MaskClip,
+    MaskComposite,
+    MaskMode,
+    Mask,
     // transform / filter (CSS Transforms Level 1 §4, CSS Filter Effects
     // Level 1 §5, semantics on the matching PropertyValue::Transform /
     // PropertyValue::Filter variants; sibling PropertyKey variants carry
@@ -13812,6 +14000,14 @@ impl PropertyValue {
             PropertyValue::ContainerType(_) => PropertyKey::ContainerType,
             PropertyValue::WillChange(_) => PropertyKey::WillChange,
             PropertyValue::MaskImage(_) => PropertyKey::MaskImage,
+            PropertyValue::MaskPosition(_) => PropertyKey::MaskPosition,
+            PropertyValue::MaskSize(_) => PropertyKey::MaskSize,
+            PropertyValue::MaskRepeat(_) => PropertyKey::MaskRepeat,
+            PropertyValue::MaskOrigin(_) => PropertyKey::MaskOrigin,
+            PropertyValue::MaskClip(_) => PropertyKey::MaskClip,
+            PropertyValue::MaskComposite(_) => PropertyKey::MaskComposite,
+            PropertyValue::MaskMode(_) => PropertyKey::MaskMode,
+            PropertyValue::Mask(_) => PropertyKey::Mask,
             PropertyValue::ClipPath(_) => PropertyKey::ClipPath,
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
@@ -15033,6 +15229,14 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "container-type" => PropertyKey::ContainerType,
         "will-change" => PropertyKey::WillChange,
         "mask-image" => PropertyKey::MaskImage,
+        "mask-position" => PropertyKey::MaskPosition,
+        "mask-size" => PropertyKey::MaskSize,
+        "mask-repeat" => PropertyKey::MaskRepeat,
+        "mask-origin" => PropertyKey::MaskOrigin,
+        "mask-clip" => PropertyKey::MaskClip,
+        "mask-composite" => PropertyKey::MaskComposite,
+        "mask-mode" => PropertyKey::MaskMode,
+        "mask" => PropertyKey::Mask,
         "clip-path" => PropertyKey::ClipPath,
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,

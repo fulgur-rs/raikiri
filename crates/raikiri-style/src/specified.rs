@@ -28,8 +28,8 @@ use smol_str::SmolStr;
 
 use crate::computed::{
     ChFontKey, ComputedBackgroundLayer, ComputedBackgroundLists, ComputedBorderImage,
-    ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo, RunningTemplate, VerticalLogicalSize,
-    initial_background_layers,
+    ComputedMaskLayer, ComputedMaskLists, ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo,
+    RunningTemplate, VerticalLogicalSize, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
     AlignSelfValue, AspectRatioValue, BORDER_IMAGE_OUTSET_INITIAL, BORDER_IMAGE_WIDTH_INITIAL,
@@ -48,22 +48,22 @@ use crate::property::{
     GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
     HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
     Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
-    LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode,
-    ObjectFit, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
-    PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
-    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
-    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
-    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
-    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
-    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
-    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
-    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
-    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
-    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    empty_text_shadow_list, empty_transform_list, initial_font_family,
-    initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
+    LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite,
+    MaskImage, MaskMode, MixBlendMode, ObjectFit, Outline, OutlineColor, OutlineStyle,
+    OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
+    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
+    TextDecorationColor, TextDecorationInset, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge,
+    TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
+    TextIndentLength, TextJustify, TextOrientation, TextOverflowValue, TextShadowItem,
+    TextSpacingTrim, TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode,
+    TextWrapStyle, TransformBox, TransformFunction, UnicodeBidi, VerticalAlign, Visibility,
+    VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
+    WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list,
+    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
+    empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list, empty_transform_list,
+    initial_font_family, initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
     resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
@@ -704,10 +704,26 @@ pub struct SpecifiedValues {
     pub container_type: ContainerType,
     /// **Specified** `will-change`; same pass-through shape as `isolation`.
     pub will_change: WillChange,
-    /// **Specified** `mask-image`; `None` / `Url(String)` are computed-equivalent. As for
-    /// `background_image`, phase 3 absolutizes font-relative parts of `<length-percentage>` in
-    /// `Gradient(..)` but leaves percentages unchanged (see the `resolve_background_image` docs).
-    pub mask_image: MaskImage,
+    /// **Specified** `mask-image`, one item per mask layer; `None` is the initial single
+    /// `none` layer. As for `background_image`, phase 3 absolutizes font-relative parts of
+    /// `<length-percentage>` in `Gradient(..)` but leaves percentages unchanged (see the
+    /// `resolve_background_image` docs).
+    pub mask_image: Option<Arc<[MaskImage]>>,
+    /// **Specified** `mask-position`; `None` is its initial value, as for the other mask
+    /// layer lists below.
+    pub mask_position: Option<Arc<[CssPosition]>>,
+    /// **Specified** `mask-size`.
+    pub mask_size: Option<Arc<[BackgroundSize]>>,
+    /// **Specified** `mask-repeat`.
+    pub mask_repeat: Option<Arc<[BackgroundRepeat]>>,
+    /// **Specified** `mask-origin`.
+    pub mask_origin: Option<Arc<[MaskBox]>>,
+    /// **Specified** `mask-clip`.
+    pub mask_clip: Option<Arc<[MaskBox]>>,
+    /// **Specified** `mask-composite`.
+    pub mask_composite: Option<Arc<[MaskComposite]>>,
+    /// **Specified** `mask-mode`.
+    pub mask_mode: Option<Arc<[MaskMode]>>,
     /// **Specified** `clip-path`; has the same shape as `mask_image`. Embedded `<url>` values are
     /// not absolutized (see [`ClipPath`]).
     pub clip_path: ClipPath,
@@ -1239,8 +1255,15 @@ impl SpecifiedValues {
             container_type: ContainerType::Normal,
             // CSS Will Change 1 §3: will-change is initially `auto`.
             will_change: WillChange::AUTO,
-            // CSS Masking Level 1 §7.1: mask-image is initially `none`.
-            mask_image: MaskImage::None,
+            // CSS Masking Level 1 §7: every mask layer list is at its initial value.
+            mask_image: None,
+            mask_position: None,
+            mask_size: None,
+            mask_repeat: None,
+            mask_origin: None,
+            mask_clip: None,
+            mask_composite: None,
+            mask_mode: None,
             // CSS Masking Level 1 §5.1: clip-path is initially `none`.
             clip_path: ClipPath::None,
             // CSS Transforms Level 1 §4: transform is initially `none` (an empty list).
@@ -1638,8 +1661,15 @@ impl SpecifiedValues {
             container_type: ContainerType::Normal,
             // non-inherited (CSS Will Change 1 §3 "Inherited: no").
             will_change: WillChange::AUTO,
-            // non-inherited (CSS Masking Level 1 §7.1 "Inherited: no").
-            mask_image: MaskImage::None,
+            // non-inherited (CSS Masking Level 1 §7 "Inherited: no").
+            mask_image: None,
+            mask_position: None,
+            mask_size: None,
+            mask_repeat: None,
+            mask_origin: None,
+            mask_clip: None,
+            mask_composite: None,
+            mask_mode: None,
             // non-inherited (CSS Masking Level 1 §5.1 "Inherited: no").
             clip_path: ClipPath::None,
             // non-inherited (CSS Transforms Level 1 §4 "Inherited: no").
@@ -2448,6 +2478,23 @@ impl SpecifiedValues {
             own_line_height,
             ctx,
         );
+        // CSS Masking 1 §7: one mask layer per `mask-image` item, made as
+        // background layers are.
+        let (mask_layers, mask_lists) = computed_mask_layers(
+            &MaskLists {
+                image: self.mask_image.as_deref(),
+                position: self.mask_position.as_deref(),
+                size: self.mask_size.as_deref(),
+                repeat: self.mask_repeat.as_deref(),
+                origin: self.mask_origin.as_deref(),
+                clip: self.mask_clip.as_deref(),
+                composite: self.mask_composite.as_deref(),
+                mode: self.mask_mode.as_deref(),
+            },
+            font_size,
+            own_line_height,
+            ctx,
+        );
         ComputedValues {
             color: self.color,
             color_modern: self.color_modern,
@@ -2972,11 +3019,8 @@ impl SpecifiedValues {
             contain: self.contain,
             container_type: self.container_type,
             will_change: self.will_change,
-            // CSS Masking Level 1 §7.1: `None` and `Url(String)` are computed-equivalent. As for
-            // background_image, phase 3 absolutizes font-relative parts of `<length-percentage>`
-            // in `Gradient(..)` but leaves percentages unchanged (see resolve_background_image
-            // docs).
-            mask_image: resolve_background_image(self.mask_image, font_size, own_line_height, ctx),
+            mask_layers,
+            mask_lists,
             // CSS Masking Level 1 §5.1: same shape as `mask_image` above
             // (`ClipPath` doc's scope note).
             clip_path: self.clip_path,
@@ -3271,20 +3315,6 @@ pub(crate) fn computed_background_layers(
             layer
         })
         .collect();
-    // A list outlives the layers made from it only when a node with another
-    // number of images would read it differently from the layers: not when it
-    // has one item per layer, one value throughout, or repeats evenly over
-    // the layers.
-    fn whole<T: Clone + PartialEq>(list: Option<&[T]>, count: usize) -> Option<Arc<[T]>> {
-        list.filter(|list| {
-            let len = list.len();
-            len != 0
-                && len != count
-                && !(len < count && count.is_multiple_of(len))
-                && list.windows(2).any(|pair| pair[0] != pair[1])
-        })
-        .map(Arc::from)
-    }
     let kept = ComputedBackgroundLists {
         position_x: whole(position_x.as_deref(), count),
         position_y: whole(position_y.as_deref(), count),
@@ -3297,6 +3327,123 @@ pub(crate) fn computed_background_layers(
     };
     let kept = (kept != ComputedBackgroundLists::default()).then(|| Arc::new(kept));
     let shared = initial_background_layers();
+    let layers = if *layers == *shared { shared } else { layers };
+    (layers, kept)
+}
+
+/// The whole of `list` when it outlives the `count` layers made from it: only
+/// when a node with another number of images would read it differently from
+/// the layers, not when it has one item per layer, one value throughout, or
+/// repeats evenly over the layers.
+fn whole<T: Clone + PartialEq>(list: Option<&[T]>, count: usize) -> Option<Arc<[T]>> {
+    list.filter(|list| {
+        let len = list.len();
+        len != 0
+            && len != count
+            && !(len < count && count.is_multiple_of(len))
+            && list.windows(2).any(|pair| pair[0] != pair[1])
+    })
+    .map(Arc::from)
+}
+
+/// Borrowed specified mask layer lists; `None` is a property's initial
+/// single-layer list.
+pub(crate) struct MaskLists<'a> {
+    pub(crate) image: Option<&'a [MaskImage]>,
+    pub(crate) position: Option<&'a [CssPosition]>,
+    pub(crate) size: Option<&'a [BackgroundSize]>,
+    pub(crate) repeat: Option<&'a [BackgroundRepeat]>,
+    pub(crate) origin: Option<&'a [MaskBox]>,
+    pub(crate) clip: Option<&'a [MaskBox]>,
+    pub(crate) composite: Option<&'a [MaskComposite]>,
+    pub(crate) mode: Option<&'a [MaskMode]>,
+}
+
+/// The computed mask layers of `lists` (CSS Masking 1 §7): one per
+/// `mask-image` item, every other list repeated from its start or cut to that
+/// number, as for background layers. The image, position, size and repeat of
+/// each layer are computed as a background layer's.
+pub(crate) fn computed_mask_layers(
+    lists: &MaskLists<'_>,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> (Arc<[ComputedMaskLayer]>, Option<Arc<ComputedMaskLists>>) {
+    if lists.image.is_none()
+        && lists.position.is_none()
+        && lists.size.is_none()
+        && lists.repeat.is_none()
+        && lists.origin.is_none()
+        && lists.clip.is_none()
+        && lists.composite.is_none()
+        && lists.mode.is_none()
+    {
+        return (initial_mask_layers(), None);
+    }
+    let axis = |pick: fn(&CssPosition) -> CssPositionOffset| {
+        lists
+            .position
+            .map(|list| list.iter().map(pick).collect::<Vec<_>>())
+    };
+    let position_x = axis(|position| position.horizontal);
+    let position_y = axis(|position| position.vertical);
+    let (backgrounds, background_lists) = computed_background_layers(
+        &BackgroundLists {
+            image: lists.image,
+            position_x: position_x.as_deref(),
+            position_y: position_y.as_deref(),
+            size: lists.size,
+            repeat: lists.repeat,
+            attachment: None,
+            origin: None,
+            clip: None,
+            blend_mode: None,
+        },
+        font_size,
+        own_line_height,
+        ctx,
+    );
+    let initial = ComputedMaskLayer::initial();
+    fn item<T: Copy>(list: Option<&[T]>, index: usize, fallback: T) -> T {
+        match list {
+            Some(list) if !list.is_empty() => list[index % list.len()],
+            _ => fallback,
+        }
+    }
+    let layers: Arc<[ComputedMaskLayer]> = backgrounds
+        .iter()
+        .enumerate()
+        .map(|(index, background)| {
+            let mut layer = initial.clone();
+            layer.image = background.image.clone();
+            layer.position = background.position;
+            layer.size = background.size.clone();
+            layer.repeat = background.repeat;
+            layer.origin = item(lists.origin, index, initial.origin);
+            layer.clip = item(lists.clip, index, initial.clip);
+            layer.composite = item(lists.composite, index, initial.composite);
+            layer.mode = item(lists.mode, index, initial.mode);
+            layer
+        })
+        .collect();
+    let count = layers.len();
+    let position = lists.position.map(|list| {
+        list.iter()
+            .map(|position| resolve_css_position(*position, font_size, own_line_height, ctx))
+            .collect::<Vec<_>>()
+    });
+    let background_lists = background_lists.as_deref();
+    let kept = ComputedMaskLists {
+        position: whole(position.as_deref(), count),
+        size: background_lists.and_then(|lists| lists.size.clone()),
+        repeat: background_lists.and_then(|lists| lists.repeat.clone()),
+        origin: whole(lists.origin, count),
+        clip: whole(lists.clip, count),
+        composite: whole(lists.composite, count),
+        mode: whole(lists.mode, count),
+    };
+    let kept = (kept != ComputedMaskLists::default()).then(|| Arc::new(kept));
+    let shared = initial_mask_layers();
     let layers = if *layers == *shared { shared } else { layers };
     (layers, kept)
 }

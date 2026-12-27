@@ -945,9 +945,9 @@ fn a_mask_image_keeps_the_group_where_the_mask_is_opaque() {
          mask-image:linear-gradient(black, transparent)\"></div>",
     );
     // The group of the element, its background, then the mask over it,
-    // composed destination-in and clipped to its tile, before the group
-    // closes.
-    assert!(shape(&scene).ends_with("[FDcF]]]"), "{}", shape(&scene));
+    // composed destination-in, with its one layer clipped to its tile,
+    // before the group closes.
+    assert!(shape(&scene).ends_with("[FD[cF]]]]"), "{}", shape(&scene));
     let mask = scene
         .commands
         .iter()
@@ -978,7 +978,10 @@ fn a_mask_that_does_not_load_or_has_no_area_masks_everything() {
          <div style=\"height:50px;background:green\"></div></div>",
     ] {
         let (scene, _) = painted(body);
-        assert!(shape(&scene).ends_with("D]]"), "{body}: {}", shape(&scene));
+        // Nothing is drawn inside the destination-in group.
+        let shape = shape(&scene);
+        let mask = &shape[shape.rfind('D').expect("a mask") + 1..];
+        assert!(!mask.contains('F'), "{body}: {shape}");
     }
 }
 
@@ -1041,7 +1044,7 @@ fn a_masked_element_is_filtered_before_its_mask() {
     );
     // The group, the filtered layer inside it and its background, then the
     // mask over the filtered paint.
-    assert!(shape(&scene).ends_with("[[F]DcF]]]"), "{}", shape(&scene));
+    assert!(shape(&scene).ends_with("[[F]D[cF]]]]"), "{}", shape(&scene));
     let filters: Vec<bool> = scene
         .commands
         .iter()
@@ -1050,7 +1053,11 @@ fn a_masked_element_is_filtered_before_its_mask() {
             _ => None,
         })
         .collect();
-    assert!(filters.ends_with(&[false, true, false]), "{filters:?}");
+    // The group, the filter, the mask and its one layer, which has no filter.
+    assert!(
+        filters.ends_with(&[false, true, false, false]),
+        "{filters:?}"
+    );
 }
 
 #[test]
@@ -1220,5 +1227,85 @@ fn a_translucent_first_letter_keeps_its_opacity_in_the_mask_around_it() {
         brushes,
         [0.0, 1.0].map(|alpha| anyrender::Paint::Solid(peniko::Color::BLACK.with_alpha(alpha))),
         "{shape}"
+    );
+}
+
+#[test]
+fn mask_layers_compose_bottom_first_by_their_operators() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:linear-gradient(black, black), linear-gradient(black, black),\
+         linear-gradient(black, black), linear-gradient(black, transparent);\
+         mask-composite:exclude, intersect, subtract, add;\
+         mask-mode:alpha, alpha, luminance, alpha;\
+         mask-clip:padding-box, content-box, no-clip, fill-box;\
+         mask-origin:view-box\"></div>",
+    );
+    let inside: Vec<(Compose, bool)> = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .skip(1)
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => Some((layer.blend.compose, layer.filter.is_some())),
+            _ => None,
+        })
+        .collect();
+    // The last layer is the bottom one, drawn first over nothing; each layer
+    // above composes with what is below it. Only the luminance layer is
+    // filtered.
+    assert_eq!(
+        inside,
+        [
+            (Compose::SrcOver, false),
+            (Compose::SrcOut, true),
+            (Compose::SrcIn, false),
+            (Compose::Xor, false),
+        ]
+    );
+}
+
+#[test]
+fn a_none_mask_layer_still_composes_with_the_layers_below() {
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:none, linear-gradient(black, black);mask-composite:intersect\"></div>",
+    );
+    let shape = shape(&scene);
+    // The gradient, then the empty `none` layer, which keeps nothing of it.
+    assert!(shape.ends_with("D[cF]][]]]"), "{shape}");
+    // A document `<mask>` reference is left out, and the other layers drawn.
+    let (scene, _) = painted(
+        "<div style=\"width:100px;height:50px;background:green;\
+         mask-image:url(#m), linear-gradient(black, black)\"></div>",
+    );
+    let shape = super::tests::shape(&scene);
+    assert!(shape.ends_with("D[cF]]]]"), "{shape}");
+}
+
+#[test]
+fn only_the_top_mask_layers_are_painted() {
+    let images =
+        vec!["linear-gradient(black, black)"; raikiri_style::MAX_PAINTED_BACKGROUND_LAYERS + 1];
+    let (scene, warnings) = painted(&format!(
+        "<div style=\"width:10px;height:10px;background:green;mask-image:{}\"></div>",
+        images.join(",")
+    ));
+    let pushed = scene
+        .commands
+        .iter()
+        .skip_while(|command| {
+            !matches!(command, RenderCommand::PushLayer(layer) if layer.blend.compose == Compose::DestIn)
+        })
+        .filter(|command| matches!(command, RenderCommand::PushLayer(_)))
+        .count();
+    assert_eq!(pushed, 1 + raikiri_style::MAX_PAINTED_BACKGROUND_LAYERS);
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.details.contains("65 mask layers")),
+        "{warnings:?}"
     );
 }

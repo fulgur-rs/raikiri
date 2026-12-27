@@ -26,14 +26,14 @@ use crate::property::{
     FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
     GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
     HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
-    ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit, OutlineColor,
-    OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue, RubyPosition,
-    SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
-    TextCombineUpright, TextDecorationColor, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition,
-    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation,
-    TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
+    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
+    ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue,
+    RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast,
+    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge,
+    TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify,
+    TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition,
+    TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
     WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
     WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
@@ -554,6 +554,55 @@ pub(crate) fn initial_background_layers() -> Arc<[ComputedBackgroundLayer]> {
         .clone()
 }
 
+/// One computed mask layer: the item of each mask longhand for one
+/// `mask-image` item (CSS Masking 1 §7), the other lists repeated or cut to
+/// the number of images as for background layers.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComputedMaskLayer {
+    /// `mask-image`, with the computed form of `background-image`.
+    pub image: MaskImage,
+    /// `mask-position`, initial `0% 0%`.
+    pub position: ComputedCssPosition,
+    /// `mask-size`, initial `auto`.
+    pub size: ComputedBackgroundSize,
+    /// `mask-repeat`, initial `repeat`.
+    pub repeat: BackgroundRepeat,
+    /// `mask-origin`, initial `border-box`.
+    pub origin: MaskBox,
+    /// `mask-clip`, initial `border-box`.
+    pub clip: MaskBox,
+    /// `mask-composite`, initial `add`.
+    pub composite: MaskComposite,
+    /// `mask-mode`, initial `match-source`.
+    pub mode: MaskMode,
+}
+
+impl ComputedMaskLayer {
+    /// A layer with every mask longhand at its initial value.
+    pub fn initial() -> Self {
+        let background = ComputedBackgroundLayer::initial();
+        Self {
+            image: MaskImage::None,
+            position: background.position,
+            size: background.size,
+            repeat: background.repeat,
+            origin: MaskBox::BorderBox,
+            clip: MaskBox::BorderBox,
+            composite: MaskComposite::Add,
+            mode: MaskMode::MatchSource,
+        }
+    }
+}
+
+/// The shared initial mask layer list: one initial layer.
+pub(crate) fn initial_mask_layers() -> Arc<[ComputedMaskLayer]> {
+    static INITIAL: OnceLock<Arc<[ComputedMaskLayer]>> = OnceLock::new();
+    INITIAL
+        .get_or_init(|| Arc::from([ComputedMaskLayer::initial()]))
+        .clone()
+}
+
 /// The computed per-layer lists that a node keeps whole because their item
 /// count is not the node's number of background layers (see
 /// [`ComputedValues::background_lists`]). A list that is `None` has one item
@@ -576,6 +625,27 @@ pub(crate) struct ComputedBackgroundLists {
     pub(crate) clip: Option<Arc<[VisualBox]>>,
     /// `background-blend-mode`.
     pub(crate) blend_mode: Option<Arc<[MixBlendMode]>>,
+}
+
+/// The computed mask layer lists that a node keeps whole because their item
+/// count is not the node's number of mask layers (see
+/// [`ComputedValues::mask_lists`]), as for [`ComputedBackgroundLists`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ComputedMaskLists {
+    /// `mask-position`.
+    pub(crate) position: Option<Arc<[ComputedCssPosition]>>,
+    /// `mask-size`.
+    pub(crate) size: Option<Arc<[ComputedBackgroundSize]>>,
+    /// `mask-repeat`.
+    pub(crate) repeat: Option<Arc<[BackgroundRepeat]>>,
+    /// `mask-origin`.
+    pub(crate) origin: Option<Arc<[MaskBox]>>,
+    /// `mask-clip`.
+    pub(crate) clip: Option<Arc<[MaskBox]>>,
+    /// `mask-composite`.
+    pub(crate) composite: Option<Arc<[MaskComposite]>>,
+    /// `mask-mode`.
+    pub(crate) mode: Option<Arc<[MaskMode]>>,
 }
 
 /// Computed `border-image-*` longhands (CSS Backgrounds 3 §6
@@ -2013,17 +2083,17 @@ pub struct ComputedValues {
     /// Will Change 1 §3 <https://www.w3.org/TR/css-will-change-1/#will-change>).
     /// Identity pass-through from `SpecifiedValues::will_change`.
     pub will_change: WillChange,
-    /// `mask-image`. **non-inherited**, initial: [`MaskImage::None`] (CSS
-    /// Masking Level 1 §7.1 "Image Masking: the mask-image property"
-    /// <https://www.w3.org/TR/css-masking-1/#the-mask-image>). Identity
-    /// pass-through from `SpecifiedValues::mask_image`
-    /// — this crate never absolutizes a `<gradient>` payload's embedded
-    /// lengths, same reasoning as [`ComputedBackgroundLayer::image`].
-    pub mask_image: MaskImage,
+    /// The mask layers, top first (CSS Masking 1 §7): one per `mask-image`
+    /// item. **non-inherited**, initially one layer whose image is `none`.
+    /// Never empty.
+    pub mask_layers: Arc<[ComputedMaskLayer]>,
+    /// The mask layer lists whose computed values have another number of
+    /// items than [`Self::mask_layers`], which a CSS-wide keyword hands on
+    /// whole. `None` when every list is read from the layers.
+    pub(crate) mask_lists: Option<Arc<ComputedMaskLists>>,
     /// `clip-path`. **non-inherited**, initial: [`ClipPath::None`] (CSS
     /// Masking Level 1 §5.1 "Basic Shapes: the clip-path property"
-    /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>). Same shape
-    /// as [`Self::mask_image`] above.
+    /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>).
     pub clip_path: ClipPath,
     /// `transform`. **non-inherited**, initial: `none` (empty list,
     /// [`crate::property::empty_transform_list`]) (CSS Transforms Level 1 §4 "The transform
@@ -2266,6 +2336,22 @@ impl ComputedValues {
     /// not `none` on every layer).
     pub fn has_background_image(&self) -> bool {
         self.background_images()
+            .any(|image| !matches!(image, BackgroundImage::None))
+    }
+
+    /// The mask layers, top first (see [`Self::mask_layers`]).
+    pub fn mask_layers(&self) -> &[ComputedMaskLayer] {
+        &self.mask_layers
+    }
+
+    /// The `mask-image` items, one per layer, top first.
+    pub fn mask_images(&self) -> impl Iterator<Item = &MaskImage> + '_ {
+        self.mask_layers.iter().map(|layer| &layer.image)
+    }
+
+    /// Whether any mask layer has an image, which masks the element.
+    pub fn has_mask_image(&self) -> bool {
+        self.mask_images()
             .any(|image| !matches!(image, BackgroundImage::None))
     }
 
@@ -2618,7 +2704,8 @@ impl ComputedValues {
             // CSS Will Change 1 §3: initial will-change is `auto`.
             will_change: WillChange::AUTO,
             // CSS Masking 1 §7.1: initial mask-image is `none`.
-            mask_image: MaskImage::None,
+            mask_layers: initial_mask_layers(),
+            mask_lists: None,
             // CSS Masking 1 §5.1: initial clip-path is `none`.
             clip_path: ClipPath::None,
             // CSS Transforms 1 §4: initial transform is `none` (empty list).
@@ -2688,7 +2775,7 @@ impl ComputedValues {
     /// The field documentation on [`Self`] is the canonical source for each
     /// property's inheritance behavior (currently inherited: color / font-family / font-size / font-weight / text_align / hanging_punctuation / direction / writing_mode / cssom_writing_mode / line_height / font_style / font_kerning / font_optical_sizing / font_variant_emoji / font_language_override / font_variant_ligatures / font_synthesis / font_variant_position / font_palette / font_variant_numeric / font_variant_east_asian / font_variation_settings / font_feature_settings / font_variant_caps / text_transform / text_combine_upright / text_orientation / visibility / text_indent / word_break / overflow_wrap / letter_spacing / word_spacing / white_space / white_space_collapse / text_wrap_style / hyphens / hyphenate_character / hyphenate_limit_chars / tab_size / quotes / text_shadow / text_underline_offset / orphans / widows / border_collapse / border_spacing / caption_side / empty_cells;
     /// non-inherited: background-color / display / counter-* / content /
-    /// string-set / running_templates / padding / margin / border / border_radius / box_shadow / outline / width / height / box_sizing / overflow / text_decoration_line / text_decoration_style / text_decoration_color / text_decoration_inset / unicode_bidi / vertical_align / z_index / break_before / break_after / break_inside / background_layers / object_fit / object_position / opacity / isolation / mix_blend_mode / mask_image / clip_path / transform / filter / table_layout / column_count / column_fill / column_span / column_width).
+    /// string-set / running_templates / padding / margin / border / border_radius / box_shadow / outline / width / height / box_sizing / overflow / text_decoration_line / text_decoration_style / text_decoration_color / text_decoration_inset / unicode_bidi / vertical_align / z_index / break_before / break_after / break_inside / background_layers / object_fit / object_position / opacity / isolation / mix_blend_mode / mask_layers / clip_path / transform / filter / table_layout / column_count / column_fill / column_span / column_width).
     ///
     /// The inherited/non-inherited classification is defined by each field's
     /// documentation. Inherited fields are copied from the parent's computed
