@@ -462,6 +462,11 @@ fn measure(
         .iter()
         .map(|plan| {
             let node = elements[plan.element];
+            // The probe has no fonts, so the box of an element that draws
+            // text is left to the reader rather than measured without it.
+            if draws_text(node, &first_with_id) {
+                return None;
+            }
             // A picture's box is the one its attributes set, whatever the
             // stand-in draws.
             let rect = image_box(node, viewport).or_else(|| {
@@ -487,6 +492,25 @@ fn measure(
             Some((rect.0 + dx, rect.1 + dy, rect.2, rect.3))
         })
         .collect())
+}
+
+/// Whether `node`, an element inside it or an element that a `use` among
+/// them draws is a `text` element.
+fn draws_text(
+    node: roxmltree::Node<'_, '_>,
+    first_with_id: &BTreeMap<&str, roxmltree::Node<'_, '_>>,
+) -> bool {
+    let is_text = |node: &roxmltree::Node<'_, '_>| node.tag_name().name() == "text";
+    node.descendants().any(|inner| {
+        is_text(&inner)
+            || (inner.tag_name().name() == "use"
+                && inner
+                    .attributes()
+                    .filter(|attribute| attribute.name() == "href")
+                    .filter_map(|attribute| href_id(attribute.value()))
+                    .filter_map(|id| first_with_id.get(id))
+                    .any(|target| target.descendants().any(|drawn| is_text(&drawn))))
+    })
 }
 
 /// The box an `image` element sets by its attributes, which this reader

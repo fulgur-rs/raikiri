@@ -595,3 +595,26 @@ fn the_box_of_a_group_holds_its_pictures() {
         Some([2.0, 0.0, 0.0, 2.0, -60.0, -10.0])
     );
 }
+
+#[test]
+fn a_box_with_text_inside_is_left_to_the_reader() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><defs><text id='t'>a</text></defs>\
+         <g id='g'><rect width='20' height='20'/><text x='100'>a</text></g>\
+         <g id='h'><rect width='20' height='20'/><use href='#t'/></g></svg>"
+    );
+    let entries: Vec<_> = [3, 6]
+        .into_iter()
+        .flat_map(|index| {
+            [
+                (index, "transform-box", "fill-box"),
+                (index, "transform", "scale(2,2)"),
+                (index, "transform-origin", "50% 50%"),
+            ]
+        })
+        .collect();
+    let out = resolved(&source, &entries);
+    assert_eq!(matrix_of(&out, "g"), None);
+    assert_eq!(matrix_of(&out, "h"), None);
+    assert!(out.contains("transform-box:fill-box"), "{out}");
+}
