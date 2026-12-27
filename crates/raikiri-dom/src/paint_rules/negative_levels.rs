@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 /// The negative boxes and stacking contexts whose output needs a negative pass.
 /// Contexts without negative flex/grid items keep their existing streaming path.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct NegativeLevels {
     contexts: HashSet<usize>,
     boxes: HashMap<usize, (usize, i32, usize)>,

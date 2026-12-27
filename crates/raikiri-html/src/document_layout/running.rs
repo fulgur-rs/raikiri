@@ -317,6 +317,7 @@ impl RunningElementLayout {
     /// painter that clips to the margin box draws nothing of it.
     pub fn page(&self) -> Page<'_> {
         Page {
+            caches: None,
             window_node_ids: false,
             document_index: self.laid_out.slice.page_index,
             slice: &self.laid_out.slice,

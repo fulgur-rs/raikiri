@@ -2695,3 +2695,52 @@ fn inline_svg_attribute_origin_takes_the_stylesheet_reference_box() {
     assert_eq!(pixel(30, 12), &[0, 0, 255, 255]);
     assert_eq!(pixel(22, 2), &[0, 0, 0, 0]);
 }
+
+#[test]
+fn negative_levels_are_shared_across_pages_but_not_first_line_modes() {
+    let document = dom("<style>@page{size:200px 100px;margin:0}body{margin:0}
+         section{display:flex;height:100px}span{display:contents}
+         i{z-index:-1}b{z-index:-3}i::first-line{opacity:.5}</style>
+         <section><span><i id='a'>A</i></span><b id='b'>B</b></section>
+         <section><i id='c'>C</i><b id='d'>D</b></section>");
+    let layout = completed(
+        layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap(),
+    );
+    let caches = layout.page(0).unwrap().caches.unwrap();
+    assert!(caches.negative_levels.get().is_none());
+    for (index, expected) in [(1, ["d", "c"]), (0, ["b", "a"])] {
+        let page = layout.page(index).unwrap();
+        assert!(std::ptr::eq(caches, page.caches.unwrap()));
+        let events = page.paint_order();
+        assert!(!caches.negative_levels.get().unwrap().is_empty());
+        if index == 1 {
+            assert!(caches.run_negative_levels.get().is_none());
+        }
+        let direct = page.document.page_paint_order(page.cascade, index, None);
+        assert_eq!(format!("{events:?}"), format!("{direct:?}"));
+        let runs = page.text_runs();
+        let with_runs = page.paint_order_for_text_runs(&runs);
+        assert!(!caches.run_negative_levels.get().unwrap().is_empty());
+        let direct = page
+            .document
+            .page_paint_order_for_text_runs(page.cascade, index, &runs);
+        assert_eq!(format!("{with_runs:?}"), format!("{direct:?}"));
+        for list in [events, with_runs] {
+            let view = page.dom();
+            let ids: Vec<_> = list
+                .into_iter()
+                .filter_map(|event| match event {
+                    PaintEvent::Box(f) => view.attr(f.node(), "id"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ids, expected);
+        }
+    }
+}
