@@ -24,12 +24,12 @@ impl NegativeLevels {
     ) -> Self {
         // Only a negative flex or grid item can populate either context
         // set. Pseudo-elements can join an existing pass but cannot start
-        // one. Scan the shared styles before walking the tree for each page.
-        if !cascade
-            .computed
-            .iter()
-            .any(|cv| matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0))
-        {
+        // one. Recheck box parents against this document because a style
+        // snapshot alone cannot identify the parent through display:contents.
+        if !cascade.computed.negative_z_indices().iter().any(|&id| {
+            document.get_node(id).is_some()
+                && is_z_indexed_item(document, cascade, id, &cascade.computed[id])
+        }) {
             return Self::default();
         }
         let mut result = Self::default();
