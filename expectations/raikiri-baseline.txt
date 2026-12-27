@@ -1622,7 +1622,6 @@ css/css-overflow/line-clamp/line-clamp-with-fixed-pos-001.html
 css/css-overflow/line-clamp/line-clamp-with-fixed-pos-003.html
 css/css-overflow/line-clamp/line-clamp-with-fixed-pos-005.html
 css/css-overflow/line-clamp/line-clamp-with-fixed-pos-007.html
-css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-001.html
 css/css-overflow/line-clamp/line-clamp-content-height-with-dynamic-change.html
 css/css-overflow/line-clamp/webkit-line-clamp-005.html
 css/css-overflow/line-clamp/webkit-line-clamp-006.html
