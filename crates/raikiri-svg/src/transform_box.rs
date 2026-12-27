@@ -467,31 +467,45 @@ fn measure(
             if draws_text(node, &first_with_id) {
                 return None;
             }
-            // A picture's box is the one its attributes set, whatever the
-            // stand-in draws.
-            let rect = image_box(node, viewport).or_else(|| {
-                tree.node_by_id(&format!("{base}-{}", plan.element))
-                    .map(|drawn| {
-                        let rect = if plan.reference == Reference::Stroke {
-                            drawn.stroke_bounding_box()
-                        } else {
-                            drawn.bounding_box()
-                        };
-                        (rect.x(), rect.y(), rect.width(), rect.height())
-                    })
-            })?;
-            // The reader moves the content of `use` by its `x` and `y` in the
-            // transform it leaves out of the box.
-            let (dx, dy) = match node.tag_name().name() {
-                "use" => (
-                    length_px(node, "x", viewport),
-                    length_px(node, "y", viewport),
-                ),
-                _ => (0.0, 0.0),
-            };
-            Some((rect.0 + dx, rect.1 + dy, rect.2, rect.3))
+            // The box is read where the reader draws the element, in the
+            // user space of its parent: with the `x` and `y` of a `use` and
+            // the box of a picture, from their attributes or style alike. A
+            // picture without a source draws nothing, so its box is the one
+            // its attributes set.
+            drawn_box(
+                tree.root(),
+                &format!("{base}-{}", plan.element),
+                plan.reference == Reference::Stroke,
+            )
+            .or_else(|| image_box(node, viewport))
         })
         .collect())
+}
+
+/// The box of the node with `id` under `group`, its stroke box when `stroke`,
+/// in the user space of its parent group: the placement that the reader adds
+/// for a `use`, a nested viewport or a picture, which the node's own box
+/// leaves out, is applied to it.
+fn drawn_box(group: &usvg::Group, id: &str, stroke: bool) -> Option<Rect> {
+    group.children().iter().find_map(|child| {
+        if child.id() == id {
+            let rect = if stroke {
+                child.stroke_bounding_box()
+            } else {
+                child.bounding_box()
+            };
+            let placement = group
+                .abs_transform()
+                .invert()?
+                .pre_concat(child.abs_transform());
+            let rect = rect.transform(placement)?;
+            return Some((rect.x(), rect.y(), rect.width(), rect.height()));
+        }
+        match child {
+            usvg::Node::Group(inner) => drawn_box(inner, id, stroke),
+            _ => None,
+        }
+    })
 }
 
 /// Whether `node`, an element inside it or an element that a `use` among

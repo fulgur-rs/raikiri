@@ -618,3 +618,32 @@ fn a_box_with_text_inside_is_left_to_the_reader() {
     assert_eq!(matrix_of(&out, "h"), None);
     assert!(out.contains("transform-box:fill-box"), "{out}");
 }
+
+#[test]
+fn a_use_measures_where_its_style_and_symbol_place_it() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><defs><rect id='r' width='10' height='10'/>\
+         <symbol id='s'><rect width='10' height='10'/></symbol></defs>\
+         <use id='u' href='#r' style='x:100px'/>\
+         <use id='v' href='#s' x='50' width='10' height='10'/></svg>"
+    );
+    let entries: Vec<_> = [5, 6]
+        .into_iter()
+        .flat_map(|index| {
+            [
+                (index, "transform-box", "fill-box"),
+                (index, "transform", "scale(2,2)"),
+                (index, "transform-origin", "50% 50%"),
+            ]
+        })
+        .collect();
+    let out = resolved(&source, &entries);
+    assert_eq!(
+        matrix_of(&out, "u"),
+        Some([2.0, 0.0, 0.0, 2.0, -105.0, -5.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "v"),
+        Some([2.0, 0.0, 0.0, 2.0, -55.0, -5.0])
+    );
+}
