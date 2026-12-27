@@ -1841,7 +1841,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "raikiri-dom"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-js"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -1927,11 +1927,11 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-geometry"
-version = "0.0.21"
+version = "0.0.22"
 
 [[package]]
 name = "raikiri-layout-style"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "raikiri-layout-geometry",
  "raikiri-style",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-style"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "cssparser",
  "precomputed-hash",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-traits"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bytes",
  "libc",
@@ -2221,9 +2221,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.62"
+version = "0.0.63"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "487e378a09768c709416df28fe7da293c085c343f8945d40b83e867103683c02"
+checksum = "e54c27ec7c91f9acaa99a8b663a7ed046689b7addb59507c9df271e72f014a45"
 dependencies = [
  "foldhash",
  "fontique",
