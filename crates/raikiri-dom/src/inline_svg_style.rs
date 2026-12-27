@@ -8,6 +8,10 @@
 use crate::Document;
 use raikiri_style::cascade::SvgStyleProperty;
 use raikiri_style::property::{FontFamilyKind, PropertyKey};
+use raikiri_style::resolve::{
+    ComputedCssPosition, ComputedCssPositionOffset, ComputedLengthPercentageOrCalc,
+    ComputedTransformFunction,
+};
 use raikiri_style::{CascadeResult, ComputedValues, StyleNodeId};
 use raikiri_traits::NodeKind;
 use rustc_hash::FxHashMap;
@@ -619,6 +623,21 @@ fn declared<'a>(
         PropertyKey::FontStyle => "font-style",
         PropertyKey::FontWeight => "font-weight",
         key if key.is_svg_presentation() => svg_presentation_name(key),
+        // The transform of an SVG element is written in a form the SVG
+        // backend resolves against the element's reference box, which only
+        // the rendered geometry tells. None of them is inherited.
+        PropertyKey::Transform => {
+            return Some(("transform", write_transform(&style.transform, scratch)));
+        }
+        PropertyKey::TransformOrigin => {
+            return Some((
+                "transform-origin",
+                write_transform_origin(style.transform_origin, scratch),
+            ));
+        }
+        PropertyKey::TransformBox => {
+            return Some(("transform-box", style.transform_box.as_css_str()));
+        }
         // The geometry of a shape is written only when a declaration gives it
         // a value: it is not inherited, and nothing computed stands for it.
         PropertyKey::Width => "width",
@@ -670,6 +689,98 @@ fn declared<'a>(
         _ => return None,
     };
     Some((name, scratch))
+}
+
+/// Writes the computed `transform` list to `out` in the subset of CSS the SVG
+/// backend reads: `matrix()`, two-argument `translate()`, `scale()` and
+/// `skew()`, and `rotate()`, with lengths in `px`, percentages, or a
+/// `calc()` of both, and angles in `deg`.
+fn write_transform<'a>(functions: &[ComputedTransformFunction], out: &'a mut String) -> &'a str {
+    out.clear();
+    if functions.is_empty() {
+        out.push_str("none");
+    }
+    for (index, function) in functions.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        // Writing to a `String` cannot fail.
+        let _ = match *function {
+            ComputedTransformFunction::Matrix([a, b, c, d, e, f]) => {
+                write!(out, "matrix({a},{b},{c},{d},{e},{f})")
+            }
+            ComputedTransformFunction::Translate(x, y) => write_translate(out, x, y),
+            ComputedTransformFunction::TranslateX(x) => {
+                write_translate(out, x, ComputedLengthPercentageOrCalc::Px(0.0))
+            }
+            ComputedTransformFunction::TranslateY(y) => {
+                write_translate(out, ComputedLengthPercentageOrCalc::Px(0.0), y)
+            }
+            ComputedTransformFunction::Scale(x, y) => write!(out, "scale({x},{y})"),
+            ComputedTransformFunction::ScaleX(x) => write!(out, "scale({x},1)"),
+            ComputedTransformFunction::ScaleY(y) => write!(out, "scale(1,{y})"),
+            ComputedTransformFunction::Rotate(angle) => write!(out, "rotate({}deg)", angle.0),
+            ComputedTransformFunction::Skew(x, y) => {
+                write!(out, "skew({}deg,{}deg)", x.0, y.0)
+            }
+            ComputedTransformFunction::SkewX(x) => write!(out, "skew({}deg,0deg)", x.0),
+            ComputedTransformFunction::SkewY(y) => write!(out, "skew(0deg,{}deg)", y.0),
+        };
+    }
+    out
+}
+
+fn write_translate(
+    out: &mut String,
+    x: ComputedLengthPercentageOrCalc,
+    y: ComputedLengthPercentageOrCalc,
+) -> std::fmt::Result {
+    out.push_str("translate(");
+    write_length_percentage(out, x)?;
+    out.push(',');
+    write_length_percentage(out, y)?;
+    out.push(')');
+    Ok(())
+}
+
+fn write_length_percentage(
+    out: &mut String,
+    value: ComputedLengthPercentageOrCalc,
+) -> std::fmt::Result {
+    match value {
+        ComputedLengthPercentageOrCalc::Px(px) => write!(out, "{px}px"),
+        ComputedLengthPercentageOrCalc::Percent(percent) => write!(out, "{percent}%"),
+        ComputedLengthPercentageOrCalc::Calc(calc) => {
+            write!(out, "calc({}% + {}px)", calc.percent, calc.px)
+        }
+    }
+}
+
+/// Writes the computed `transform-origin` to `out` as two offsets from the
+/// top left corner of the reference box, each a `calc()` of a percentage of
+/// the box and a length in `px`. The box is never empty of size, so an
+/// offset that compares percentages is written for a positive basis.
+fn write_transform_origin(origin: ComputedCssPosition, out: &mut String) -> &str {
+    out.clear();
+    let (x_percent, x_px) = origin_offset(origin.horizontal);
+    let (y_percent, y_px) = origin_offset(origin.vertical);
+    // Writing to a `String` cannot fail.
+    let _ = write!(
+        out,
+        "calc({x_percent}% + {x_px}px) calc({y_percent}% + {y_px}px)"
+    );
+    out
+}
+
+/// The percentage of the box and the length in `px` that an offset of
+/// `transform-origin` adds up to, from the start edge. Every offset is linear
+/// in a positive basis, so its value at no size and at `100px` tells both.
+fn origin_offset(offset: ComputedCssPositionOffset) -> (f64, f64) {
+    let px = crate::image_geometry::position_offset(offset, 0.0);
+    (
+        crate::image_geometry::position_offset(offset, 100.0) - px,
+        px,
+    )
 }
 
 /// The declarations of one element, kept.
