@@ -657,3 +657,21 @@ fn blockified_table_columns_take_their_transform() {
 
 #[path = "paint_transform/pseudo_tests.rs"]
 mod pseudo_tests;
+
+/// An offset path moves the box in both painters: 20% of the way around
+/// a 600px loop (the closing edge is 250px) is 120px along its first edge.
+#[test]
+fn offset_path_moves_the_box() {
+    let body = "<div class=\"b\" style=\"position: absolute; left: 0; top: 0; width: 100px; height: 40px; transform-origin: 0 0; offset-path: path('m 0 0 h 200 v 150 z'); offset-distance: 20%\"></div>";
+    assert_eq!(assert_matches_paint(body, ""), 1);
+    let result = lay_out(body, "");
+    let page = result.pages().next().unwrap();
+    let (fills, _) = painted(&page, result.page_count());
+    // The page margin puts the unmoved box at (20, 20).
+    let moved = |x: f64| [Point::new(x, 20.0), Point::new(x + 100.0, 60.0)];
+    assert!(has_shape(&fills, &moved(140.0)), "fills: {fills:?}");
+    assert!(!has_shape(&fills, &moved(20.0)), "fills: {fills:?}");
+}
+
+#[path = "paint_transform/offset_tests.rs"]
+mod offset_tests;

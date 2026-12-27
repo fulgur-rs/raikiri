@@ -1797,6 +1797,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
             100.2,
             10.4,
             PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+            Affine::IDENTITY,
         );
         let actual = matrix * Point::new(0.0, 0.0);
         assert_eq!(actual, Point::new(expected.0, expected.1));
@@ -1816,6 +1817,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         100.2,
         10.4,
         PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
     ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(101.0, 11.0));
 
@@ -1838,6 +1840,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         100.2,
         10.4,
         PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
     ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(60.5, -13.0));
 }
