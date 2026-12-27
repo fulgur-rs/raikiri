@@ -195,7 +195,9 @@ impl FloatShape {
                 }
             }
         }
-        edge.map(|edge| edge.clamp(0.0, self.size.0))
+        // An area past the side of the margin box still takes room up to it,
+        // as in Chromium. Negative margins can leave the box no width.
+        edge.map(|edge| edge.min(self.size.0).max(0.0))
     }
 }
 

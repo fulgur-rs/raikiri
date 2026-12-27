@@ -314,3 +314,36 @@ fn the_nearer_of_two_right_floats_ends_the_line() {
     assert_eq!(at(&boxes, "b"), [180.0, 10.0]);
     assert_eq!(at(&boxes, "c"), [190.0, 20.0]);
 }
+
+#[test]
+fn a_shape_past_the_margin_box_takes_room_up_to_its_side() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 300px'>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: circle(10px at 200px 50px)'></div>\
+         <i id=a></i><br><i id=b></i><br><i id=c></i><br><i id=d></i><br><i id=e></i></div>",
+    );
+    assert_eq!(at(&boxes, "d"), [0.0, 30.0]);
+    assert_eq!(at(&boxes, "e"), [100.0, 40.0]);
+    let (boxes, _) = layout_of(
+        "<div style='width: 300px'>\
+         <div style='float: right; width: 100px; height: 100px; \
+         shape-outside: circle(10px at -50px 50px)'></div>\
+         <i id=a></i><br><i id=b></i><br><i id=c></i><br><i id=d></i><br>\
+         <i id=e style='width: 250px'></i></div>",
+    );
+    assert_eq!(at(&boxes, "e"), [0.0, 60.0]);
+}
+
+#[test]
+fn a_float_with_no_width_left_by_its_margins_takes_no_room() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 300px'>\
+         <div style='float: left; width: 10px; height: 100px; margin-left: -20px; \
+         shape-outside: circle(50px)'></div>\
+         <i id=a></i><br><i id=b></i><br><i id=c></i><br><i id=d></i><br><i id=e></i></div>",
+    );
+    for id in ["a", "b", "c", "d", "e"] {
+        assert_eq!(at(&boxes, id)[0], 0.0, "{id}");
+    }
+}
