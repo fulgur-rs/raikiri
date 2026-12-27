@@ -269,7 +269,7 @@ fn resolve_round(
             reference,
         });
     }
-    let boxes = measure(source, elements, &plans, budget)?;
+    let boxes = measure(source, elements, &plans, viewport, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut written = BTreeSet::new();
     for (plan, measured) in plans.iter().zip(boxes) {
@@ -386,6 +386,7 @@ fn measure(
     source: &str,
     elements: &[roxmltree::Node<'_, '_>],
     plans: &[Plan],
+    viewport: SvgViewport,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<Vec<Option<Rect>>, SvgError> {
     if plans.iter().all(|plan| plan.reference == Reference::View) {
@@ -439,27 +440,48 @@ fn measure(
         }
         edits.push((at..at, format!(" id=\"{name}\"")));
     }
+    // The probe draws a stand-in for each picture, stretched over the box its
+    // attributes set, so that the box of a group holds its pictures too.
+    for node in elements
+        .iter()
+        .filter(|node| node.tag_name().name() == "image")
+    {
+        for attribute in node
+            .attributes()
+            .filter(|attribute| attribute.namespace().is_none())
+            .filter(|attribute| attribute.name() == "preserveAspectRatio")
+        {
+            edits.push((attribute.range(), String::new()));
+        }
+        let at = tag_insertion_point(source, *node);
+        edits.push((at..at, " preserveAspectRatio=\"none\"".to_owned()));
+    }
     let probe = super::apply_selector_edits(source, edits, budget)?;
-    let tree = super::parse_tree(&probe)?;
+    let tree = super::parse_tree_with_stand_in_images(&probe)?;
     Ok(plans
         .iter()
         .map(|plan| {
             let node = elements[plan.element];
-            let rect = tree
-                .node_by_id(&format!("{base}-{}", plan.element))
-                .map(|drawn| {
-                    let rect = if plan.reference == Reference::Stroke {
-                        drawn.stroke_bounding_box()
-                    } else {
-                        drawn.bounding_box()
-                    };
-                    (rect.x(), rect.y(), rect.width(), rect.height())
-                })
-                .or_else(|| image_box(node))?;
+            // A picture's box is the one its attributes set, whatever the
+            // stand-in draws.
+            let rect = image_box(node, viewport).or_else(|| {
+                tree.node_by_id(&format!("{base}-{}", plan.element))
+                    .map(|drawn| {
+                        let rect = if plan.reference == Reference::Stroke {
+                            drawn.stroke_bounding_box()
+                        } else {
+                            drawn.bounding_box()
+                        };
+                        (rect.x(), rect.y(), rect.width(), rect.height())
+                    })
+            })?;
             // The reader moves the content of `use` by its `x` and `y` in the
             // transform it leaves out of the box.
             let (dx, dy) = match node.tag_name().name() {
-                "use" => (length_px(node, "x"), length_px(node, "y")),
+                "use" => (
+                    length_px(node, "x", viewport),
+                    length_px(node, "y", viewport),
+                ),
                 _ => (0.0, 0.0),
             };
             Some((rect.0 + dx, rect.1 + dy, rect.2, rect.3))
@@ -469,23 +491,34 @@ fn measure(
 
 /// The box an `image` element sets by its attributes, which this reader
 /// draws without the picture.
-fn image_box(node: roxmltree::Node<'_, '_>) -> Option<Rect> {
+fn image_box(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> Option<Rect> {
     (node.tag_name().name() == "image").then(|| {
         (
-            length_px(node, "x"),
-            length_px(node, "y"),
-            length_px(node, "width"),
-            length_px(node, "height"),
+            length_px(node, "x", viewport),
+            length_px(node, "y", viewport),
+            length_px(node, "width", viewport),
+            length_px(node, "height", viewport),
         )
     })
 }
 
-/// The length the attribute `name` of `node` gives in user units, without
-/// its percentages; zero without one.
-fn length_px(node: roxmltree::Node<'_, '_>, name: &str) -> f32 {
-    node.attribute(name)
+/// The length the attribute `name` of `node` gives in user units, a
+/// percentage of the width of its viewport for `x` and `width` and of the
+/// height for `y` and `height`; zero without one.
+fn length_px(node: roxmltree::Node<'_, '_>, name: &str, viewport: SvgViewport) -> f32 {
+    let Some(length) = node
+        .attribute(name)
         .and_then(|text| text.parse::<svgtypes::Length>().ok())
-        .map_or(0.0, |length| svg_offset(length).px)
+    else {
+        return 0.0;
+    };
+    let (width, height) = viewport_size(node, viewport);
+    let basis = if matches!(name, "y" | "height") {
+        height
+    } else {
+        width
+    };
+    svg_offset(length).resolve(0.0, basis)
 }
 
 /// The nearest SVG viewport of `node`: a box at the origin of the user space

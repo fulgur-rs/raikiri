@@ -545,3 +545,53 @@ fn an_element_left_to_the_reader_takes_the_declarations_inline() {
     );
     assert_eq!(style("s").as_deref(), Some("transform-origin:1em 0px;"));
 }
+
+#[test]
+fn percentages_of_a_use_and_an_image_take_the_viewport() {
+    let source = format!(
+        "<svg xmlns='{SVG}' viewBox='0 0 200 100'><defs><rect id='r' width='10' height='10'/></defs>\
+         <use id='u' href='#r' x='50%' y='10%'/>\
+         <image id='i' href='p.png' x='25%' y='50%' width='5%' height='10%'/></svg>"
+    );
+    let entries: Vec<_> = [3, 4]
+        .into_iter()
+        .flat_map(|index| {
+            [
+                (index, "transform-box", "fill-box"),
+                (index, "transform", "scale(2,2)"),
+                (index, "transform-origin", "50% 50%"),
+            ]
+        })
+        .collect();
+    let out = resolved(&source, &entries);
+    assert_eq!(
+        matrix_of(&out, "u"),
+        Some([2.0, 0.0, 0.0, 2.0, -105.0, -15.0])
+    );
+    assert_eq!(
+        matrix_of(&out, "i"),
+        Some([2.0, 0.0, 0.0, 2.0, -55.0, -55.0])
+    );
+}
+
+#[test]
+fn the_box_of_a_group_holds_its_pictures() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><g id='g'>\
+         <rect width='20' height='20'/>\
+         <image href='data:image/png;base64,AAAA' x='100' width='20' height='20' \
+         preserveAspectRatio='xMinYMin slice'/></g></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "scale(2,2)"),
+            (1, "transform-origin", "50% 50%"),
+        ],
+    );
+    assert_eq!(
+        matrix_of(&out, "g"),
+        Some([2.0, 0.0, 0.0, 2.0, -60.0, -10.0])
+    );
+}

@@ -1305,6 +1305,31 @@ fn parse_tree(source: &str) -> Result<usvg::Tree, SvgError> {
     parse_tree_with(source, usvg::FontResolver::default(), no_images())
 }
 
+/// Parses `source` with a stand-in for every picture: a single pixel, which a
+/// picture with `preserveAspectRatio="none"` stretches over the box that its
+/// attributes set, without opening a file or making a request.
+fn parse_tree_with_stand_in_images(source: &str) -> Result<usvg::Tree, SvgError> {
+    let pixel = || {
+        Some(usvg::ImageKind::PNG(std::sync::Arc::new(
+            STAND_IN_PNG.to_vec(),
+        )))
+    };
+    let resolver = usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |_, _, _| pixel()),
+        resolve_string: Box::new(move |_, _| pixel()),
+    };
+    parse_tree_with(source, usvg::FontResolver::default(), resolver)
+}
+
+/// A PNG file of one pixel.
+const STAND_IN_PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f,
+    0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 /// An image resolver that finds no picture, so the parser opens no file and
 /// makes no request.
 fn no_images<'a>() -> usvg::ImageHrefResolver<'a> {
