@@ -16,7 +16,10 @@
 
 use std::sync::{Arc, LazyLock};
 
-use crate::computed::{ComputedBackgroundLayer, ComputedBackgroundLists, ComputedValues};
+use crate::computed::{
+    ComputedBackgroundLayer, ComputedBackgroundLists, ComputedMaskLayer, ComputedMaskLists,
+    ComputedValues,
+};
 use crate::property::{
     BORDER_WIDTH_MEDIUM_PX, ColumnWidthValue, CssWideKeyword, FloatValue, Length, PositionValue,
     PropertyKey, PropertyValue, TextIndentValue, TextSpacingShorthand, TextWrapShorthand,
@@ -106,6 +109,19 @@ fn layer_items<T: Clone>(
     match source.background_lists.as_deref().and_then(whole) {
         Some(list) => list.to_vec(),
         None => source.background_layers().iter().map(from_layer).collect(),
+    }
+}
+
+/// The computed list of one mask layer longhand, as [`layer_items`] gives a
+/// background one.
+fn mask_items<T: Clone>(
+    source: &ComputedValues,
+    whole: impl Fn(&ComputedMaskLists) -> Option<&Arc<[T]>>,
+    from_layer: impl Fn(&ComputedMaskLayer) -> T,
+) -> Vec<T> {
+    match source.mask_lists.as_deref().and_then(whole) {
+        Some(list) => list.to_vec(),
+        None => source.mask_layers().iter().map(from_layer).collect(),
     }
 }
 
@@ -222,7 +238,36 @@ keyword_defaults! {
     ContainerType, false => PropertyValue::ContainerType(dup(&source.container_type));
     WillChange, false => PropertyValue::WillChange(dup(&source.will_change));
     MixBlendMode, false => PropertyValue::MixBlendMode(dup(&source.mix_blend_mode));
-    MaskImage, false => PropertyValue::MaskImage(dup(&source.mask_image));
+    MaskImage, false => PropertyValue::MaskImage(
+        source.mask_images().cloned().collect()
+    );
+    MaskPosition, false => PropertyValue::MaskPosition(
+        mask_items(source, |lists| lists.position.as_ref(), |layer| layer.position)
+            .into_iter()
+            .map(lift_css_position)
+            .collect()
+    );
+    MaskSize, false => PropertyValue::MaskSize(
+        mask_items(source, |lists| lists.size.as_ref(), |layer| layer.size.clone())
+            .into_iter()
+            .map(lift_background_size)
+            .collect()
+    );
+    MaskRepeat, false => PropertyValue::MaskRepeat(
+        mask_items(source, |lists| lists.repeat.as_ref(), |layer| layer.repeat).into()
+    );
+    MaskOrigin, false => PropertyValue::MaskOrigin(
+        mask_items(source, |lists| lists.origin.as_ref(), |layer| layer.origin).into()
+    );
+    MaskClip, false => PropertyValue::MaskClip(
+        mask_items(source, |lists| lists.clip.as_ref(), |layer| layer.clip).into()
+    );
+    MaskComposite, false => PropertyValue::MaskComposite(
+        mask_items(source, |lists| lists.composite.as_ref(), |layer| layer.composite).into()
+    );
+    MaskMode, false => PropertyValue::MaskMode(
+        mask_items(source, |lists| lists.mode.as_ref(), |layer| layer.mode).into()
+    );
     ClipPath, false => PropertyValue::ClipPath(dup(&source.clip_path));
     Filter, false => PropertyValue::Filter(dup(&source.filter));
     TableLayout, false => PropertyValue::TableLayout(dup(&source.table_layout));

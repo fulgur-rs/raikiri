@@ -1617,9 +1617,9 @@ fn image_set_is_accepted_by_the_other_image_properties() {
     );
     assert_eq!(
         parse("image-set(url(a.png) 1x)", "mask-image"),
-        Some(PropertyValue::MaskImage(BackgroundImage::Url(
-            "a.png".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            BackgroundImage::Url("a.png".into())
+        ])))
     );
 }
 
@@ -3830,7 +3830,9 @@ fn mix_blend_mode_key_maps_to_mix_blend_mode_property_key() {
 fn mask_image_parse_none() {
     assert_eq!(
         parse("none", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::None))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::None
+        ])))
     );
 }
 
@@ -3838,9 +3840,9 @@ fn mask_image_parse_none() {
 fn mask_image_parse_url_unquoted_form() {
     assert_eq!(
         parse("url(mask.svg#m)", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Url(
-            "mask.svg#m".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::Url("mask.svg#m".into())
+        ])))
     );
 }
 
@@ -3848,9 +3850,9 @@ fn mask_image_parse_url_unquoted_form() {
 fn mask_image_parse_url_quoted_form() {
     assert_eq!(
         parse("url(\"mask.svg#m\")", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Url(
-            "mask.svg#m".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::Url("mask.svg#m".into())
+        ])))
     );
 }
 
@@ -3862,8 +3864,8 @@ fn mask_image_parse_gradient_reuses_the_shared_gradient_parser() {
     // the `<gradient>` alternative is reachable through `mask-image`.
     assert!(matches!(
         parse("linear-gradient(red, blue)", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Gradient(gradient)))
-            if matches!(*gradient, Gradient::Linear(_))
+        Some(PropertyValue::MaskImage(images))
+            if matches!(&*images, [MaskImage::Gradient(gradient)] if matches!(**gradient, Gradient::Linear(_)))
     ));
 }
 
@@ -3871,7 +3873,9 @@ fn mask_image_parse_gradient_reuses_the_shared_gradient_parser() {
 fn mask_image_is_case_insensitive() {
     assert_eq!(
         parse("NONE", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::None))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::None
+        ])))
     );
 }
 
@@ -3882,7 +3886,7 @@ fn mask_image_retains_css_wide_keywords_for_defaulting() {
 
 #[test]
 fn mask_image_key_maps_to_mask_image_property_key() {
-    let v = PropertyValue::MaskImage(MaskImage::None);
+    let v = PropertyValue::MaskImage(std::sync::Arc::from([MaskImage::None]));
     assert_eq!(v.key(), PropertyKey::MaskImage);
 }
 
@@ -5171,4 +5175,104 @@ fn individual_transform_values_map_to_their_keys() {
     );
     assert_eq!(property_key_for_name("rotate"), Some(PropertyKey::Rotate));
     assert_eq!(property_key_for_name("scale"), Some(PropertyKey::Scale));
+}
+
+// ── mask shorthand (CSS Masking 1 §7.10) ─────────────────────────────
+
+fn mask_layers(css: &str) -> Option<Vec<crate::property::MaskLayerSpec>> {
+    match parse(css, "mask")? {
+        PropertyValue::Mask(shorthand) => Some(shorthand.layers.into_vec()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn mask_shorthand_reads_every_component_in_any_order() {
+    use crate::property::{MaskBox, MaskComposite, MaskLayerSpec, MaskMode};
+    let layers =
+        mask_layers("luminance subtract content-box repeat-x 10px 20px / 5px url(m.png), alpha")
+            .unwrap();
+    let initial = MaskLayerSpec::initial();
+    let first = &layers[0];
+    assert_eq!(first.image, MaskImage::Url("m.png".into()));
+    assert_eq!(
+        first.position,
+        CssPosition {
+            horizontal: CssPositionOffset::Start(Length::Px(10.0)),
+            vertical: CssPositionOffset::Start(Length::Px(20.0)),
+        }
+    );
+    assert_ne!(first.size, initial.size);
+    assert_ne!(first.repeat, initial.repeat);
+    assert_eq!(
+        (first.origin, first.clip),
+        (MaskBox::ContentBox, MaskBox::ContentBox)
+    );
+    assert_eq!(first.composite, MaskComposite::Subtract);
+    assert_eq!(first.mode, MaskMode::Luminance);
+    assert_eq!(
+        layers[1],
+        MaskLayerSpec {
+            mode: MaskMode::Alpha,
+            ..MaskLayerSpec::initial()
+        }
+    );
+}
+
+#[test]
+fn mask_shorthand_boxes_set_the_origin_then_the_clip() {
+    use crate::property::MaskBox;
+    let layers =
+        mask_layers("padding-box no-clip, no-clip, fill-box stroke-box, no-clip view-box").unwrap();
+    assert_eq!(
+        (layers[0].origin, layers[0].clip),
+        (MaskBox::PaddingBox, MaskBox::NoClip)
+    );
+    assert_eq!(
+        (layers[1].origin, layers[1].clip),
+        (MaskBox::BorderBox, MaskBox::NoClip)
+    );
+    assert_eq!(
+        (layers[2].origin, layers[2].clip),
+        (MaskBox::FillBox, MaskBox::StrokeBox)
+    );
+    assert_eq!(
+        (layers[3].origin, layers[3].clip),
+        (MaskBox::ViewBox, MaskBox::NoClip)
+    );
+}
+
+#[test]
+fn mask_shorthand_rejects_invalid_layers() {
+    for css in [
+        "no-clip no-clip",
+        "border-box border-box border-box",
+        "none none",
+        "",
+    ] {
+        assert_eq!(parse(css, "mask"), None, "{css}");
+    }
+}
+
+#[test]
+fn mask_shorthand_sets_each_longhand_by_layer() {
+    let Some(PropertyValue::Mask(shorthand)) = parse("none intersect, url(a.png)", "mask") else {
+        panic!()
+    };
+    assert_eq!(
+        shorthand.longhand(PropertyKey::MaskComposite),
+        Some(PropertyValue::MaskComposite(std::sync::Arc::from([
+            crate::property::MaskComposite::Intersect,
+            crate::property::MaskComposite::Add,
+        ])))
+    );
+    assert_eq!(shorthand.longhand(PropertyKey::Color), None);
+    assert_eq!(PropertyValue::Mask(shorthand).key(), PropertyKey::Mask);
+}
+
+#[test]
+fn mask_position_takes_no_three_value_form() {
+    assert_eq!(parse("left 4px top", "mask-position"), None);
+    assert_eq!(parse("url(a.png) left 4px top", "mask"), None);
+    assert!(parse("left 4px top 2px, center", "mask-position").is_some());
 }

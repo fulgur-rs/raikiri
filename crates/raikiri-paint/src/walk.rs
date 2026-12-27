@@ -851,12 +851,27 @@ fn clip_inset_rect(
 /// The layers of `layers` that are painted, top first: all of them, or the
 /// top [`MAX_PAINTED_BACKGROUND_LAYERS`] with a warning.
 fn painted_background_layers<'a, T>(layers: &'a [T], warnings: &mut Vec<RenderWarning>) -> &'a [T] {
-    warn_unpainted_background_layers(layers.len(), warnings);
+    painted_layers(layers, "background", warnings)
+}
+
+/// The `kind` layers of `layers` that are painted, top first, as for
+/// [`painted_background_layers`].
+fn painted_layers<'a, T>(
+    layers: &'a [T],
+    kind: &str,
+    warnings: &mut Vec<RenderWarning>,
+) -> &'a [T] {
+    warn_unpainted_layers(layers.len(), kind, warnings);
     &layers[..layers.len().min(MAX_PAINTED_BACKGROUND_LAYERS)]
 }
 
 /// Warn when a box declares more background layers than are painted.
 fn warn_unpainted_background_layers(layer_count: usize, warnings: &mut Vec<RenderWarning>) {
+    warn_unpainted_layers(layer_count, "background", warnings);
+}
+
+/// Warn when a box declares more `kind` layers than are painted.
+fn warn_unpainted_layers(layer_count: usize, kind: &str, warnings: &mut Vec<RenderWarning>) {
     if layer_count <= MAX_PAINTED_BACKGROUND_LAYERS {
         return;
     }
@@ -864,7 +879,7 @@ fn warn_unpainted_background_layers(layer_count: usize, warnings: &mut Vec<Rende
             kind: raikiri_traits::ResourceKind::Image,
             url: None,
         }, format!(
-            "a box has {layer_count} background layers; only the top {MAX_PAINTED_BACKGROUND_LAYERS} were painted"
+            "a box has {layer_count} {kind} layers; only the top {MAX_PAINTED_BACKGROUND_LAYERS} were painted"
         )));
 }
 

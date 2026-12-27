@@ -432,6 +432,41 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["preserve", "preserve-breaks", "break-spaces"],
     ),
     ("text-wrap-mode", true, &["nowrap", "wrap", "nowrap"]),
+    (
+        "mask-position",
+        false,
+        &["10px 20px", "30% bottom", "right 5px top, center"],
+    ),
+    (
+        "mask-size",
+        false,
+        &["cover", "contain", "20px 30%, auto 5px"],
+    ),
+    (
+        "mask-repeat",
+        false,
+        &["no-repeat", "repeat-x", "space round, repeat-y"],
+    ),
+    (
+        "mask-origin",
+        false,
+        &["content-box", "fill-box", "view-box, padding-box"],
+    ),
+    (
+        "mask-clip",
+        false,
+        &["content-box", "no-clip", "stroke-box, padding-box"],
+    ),
+    (
+        "mask-composite",
+        false,
+        &["subtract", "intersect", "exclude, add"],
+    ),
+    (
+        "mask-mode",
+        false,
+        &["alpha", "luminance", "alpha, luminance"],
+    ),
 ];
 
 /// The shorthands over properties of the table, with the same three kinds of
@@ -445,6 +480,15 @@ pub(super) const SHORTHAND_CASES: &[(&str, bool, &[&str])] = &[
             "italic small-caps bold 20px/2 serif",
             "oblique 14px/30px monospace",
             "12px sans-serif",
+        ],
+    ),
+    (
+        "mask",
+        false,
+        &[
+            "linear-gradient(red, blue) 10px 20px / 5px repeat-x content-box",
+            "none no-clip luminance subtract",
+            "url(a.png) padding-box border-box, none",
         ],
     ),
     ("flex", false, &["2 3 10px", "1 1 40%", "0 0 content"]),

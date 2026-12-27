@@ -562,6 +562,23 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         PropertyValue::BackgroundBlendMode(list) => Some(serialize_layer_list(list, |value| {
             value.as_css_str().to_owned()
         })),
+        PropertyValue::MaskSize(list) => {
+            Some(serialize_layer_list(list, serialize_background_size))
+        }
+        PropertyValue::MaskRepeat(list) => {
+            Some(serialize_layer_list(list, serialize_background_repeat))
+        }
+        PropertyValue::MaskOrigin(list) | PropertyValue::MaskClip(list) => {
+            Some(serialize_layer_list(list, |value| {
+                value.as_css_str().to_owned()
+            }))
+        }
+        PropertyValue::MaskComposite(list) => Some(serialize_layer_list(list, |value| {
+            value.as_css_str().to_owned()
+        })),
+        PropertyValue::MaskMode(list) => Some(serialize_layer_list(list, |value| {
+            value.as_css_str().to_owned()
+        })),
 
         // Not canonically serialized yet: callers fall back to echoing the
         // raw input. A new variant must be added either to an arm above or
@@ -698,6 +715,8 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::Contain(..)
         | PropertyValue::WillChange(..)
         | PropertyValue::MaskImage(..)
+        | PropertyValue::MaskPosition(..)
+        | PropertyValue::Mask(..)
         | PropertyValue::ClipPath(..)
         | PropertyValue::Transform(..)
         | PropertyValue::Translate(..)

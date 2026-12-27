@@ -684,7 +684,11 @@ fn non_initial_parent() -> ComputedValues {
         // CSS Masking Level 1 §7.1/§5.1: both are non-inherited,
         // so use values different from the initial `none`
         // (as required for non_initial_parent).
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_layers: std::sync::Arc::from([crate::computed::ComputedMaskLayer {
+            image: MaskImage::Url("mask.svg".into()),
+            ..crate::computed::ComputedMaskLayer::initial()
+        }]),
+        mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
         // The transform-origin fields use their initial values in this fixture.
         transform_origin: ComputedValues::initial().transform_origin,
@@ -1040,7 +1044,7 @@ fn inherit_from_copies_inherited_and_resets_non_inherited() {
     assert_eq!(child.container_type, initial.container_type);
     assert_eq!(child.will_change, initial.will_change);
     // CSS Masking Level 1 §7.1/§5.1: both are non-inherited.
-    assert_eq!(child.mask_image, initial.mask_image);
+    assert_eq!(child.mask_layers, initial.mask_layers);
     assert_eq!(child.clip_path, initial.clip_path);
     // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are
     // non-inherited.

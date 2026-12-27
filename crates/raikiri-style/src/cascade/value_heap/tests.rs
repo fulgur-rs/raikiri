@@ -256,3 +256,24 @@ fn background_lists_kept_whole_count_once_and_are_free_when_shared() {
     );
     assert_eq!(own_heap_bytes(&values, &values.clone()), 0);
 }
+
+#[test]
+fn mask_lists_kept_whole_count_once_and_are_free_when_shared() {
+    use crate::computed::ComputedMaskLists;
+    use crate::property::MaskMode;
+    let parent = ComputedValues::initial();
+    let mut values = parent.clone();
+    values.mask_lists = Some(Arc::new(ComputedMaskLists {
+        mode: Some(Arc::from([
+            MaskMode::Alpha,
+            MaskMode::Luminance,
+            MaskMode::Alpha,
+        ])),
+        ..Default::default()
+    }));
+    assert_eq!(
+        own_heap_bytes(&values, &parent),
+        (size_of::<ComputedMaskLists>() + 3 * size_of::<MaskMode>()) as u64
+    );
+    assert_eq!(own_heap_bytes(&values, &values.clone()), 0);
+}

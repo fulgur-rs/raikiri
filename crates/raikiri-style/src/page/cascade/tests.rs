@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 213;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 218;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5397,7 +5397,35 @@ property_key_samples! {
     ContainerType => PropertyValue::ContainerType(crate::property::ContainerType::Size),
     WillChange => PropertyValue::WillChange(crate::property::WillChange::TRANSFORM),
     // CSS Masking Level 1 §7.1 — non-initial (`Url`, not `None`).
-    MaskImage => PropertyValue::MaskImage(MaskImage::Url("mask.svg".into())),
+    MaskImage => PropertyValue::MaskImage(std::sync::Arc::from([MaskImage::Url("mask.svg".into())])),
+    // CSS Masking 1 §7.3-§7.8 — `Em`/`Rem` worst-case payloads, as for the
+    // background layer longhands above.
+    MaskPosition => PropertyValue::MaskPosition(Arc::from([CssPosition {
+        horizontal: CssPositionOffset::Start(Length::Em(1.0)),
+        vertical: CssPositionOffset::End(Length::Rem(2.0)),
+    }])),
+    MaskSize => PropertyValue::MaskSize(Arc::from([BackgroundSize::Explicit {
+        width: LengthOrAuto::Length(Length::Em(2.0)),
+        height: LengthOrAuto::Auto,
+    }])),
+    MaskRepeat => PropertyValue::MaskRepeat(Arc::from([BackgroundRepeat {
+        x: BackgroundRepeatKeyword::Round,
+        y: BackgroundRepeatKeyword::Space,
+    }])),
+    MaskOrigin => PropertyValue::MaskOrigin(Arc::from([crate::property::MaskBox::ContentBox])),
+    MaskClip => PropertyValue::MaskClip(Arc::from([crate::property::MaskBox::NoClip])),
+    MaskComposite => PropertyValue::MaskComposite(Arc::from([crate::property::MaskComposite::Exclude])),
+    MaskMode => PropertyValue::MaskMode(Arc::from([crate::property::MaskMode::Luminance])),
+    // CSS Masking 1 §7.10 — shorthand fall-through, expanded before phase 3.
+    Mask => PropertyValue::Mask(Box::new(crate::property::MaskShorthand {
+        layers: Box::new([crate::property::MaskLayerSpec {
+            size: BackgroundSize::Explicit {
+                width: LengthOrAuto::Length(Length::Em(2.0)),
+                height: LengthOrAuto::Auto,
+            },
+            ..crate::property::MaskLayerSpec::initial()
+        }]),
+    })),
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
@@ -5968,6 +5996,14 @@ property_value_variant_registry! {
     ContainerType,
     WillChange,
     MaskImage,
+    MaskPosition,
+    MaskSize,
+    MaskRepeat,
+    MaskOrigin,
+    MaskClip,
+    MaskComposite,
+    MaskMode,
+    Mask,
     ClipPath,
     Transform,
     Filter,
@@ -6966,7 +7002,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // per axis — same shape as `Width`/`Height` above
             // (`length_or_auto` delegate); `cover`/`contain` carry no
             // length.
-            PropertyValue::BackgroundSize(sizes) => sizes.iter().find_map(|size| match size {
+            PropertyValue::BackgroundSize(sizes) | PropertyValue::MaskSize(sizes) => sizes.iter().find_map(|size| match size {
                 BackgroundSize::Cover | BackgroundSize::Contain => None,
                 BackgroundSize::Explicit { width, height } => {
                     length_or_auto((*width).clone()).or_else(|| length_or_auto((*height).clone()))
@@ -6975,7 +7011,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `background-position` stores a `<length-percentage>` per
             // edge/offset (`CssPositionOffset::Start`/`End` both wrap a
             // plain `Length` — the edge itself carries no length).
-            PropertyValue::BackgroundPosition(pos) => pos.iter().find_map(|pos| {
+            PropertyValue::BackgroundPosition(pos) | PropertyValue::MaskPosition(pos) => pos.iter().find_map(|pos| {
                 position_offset_residue(pos.horizontal)
                     .or_else(|| position_offset_residue(pos.vertical))
             }),
@@ -6990,6 +7026,16 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // above, but now including the gradient payload's font-relative
             // lengths — `Percent` stays symbolic, same split as
             // `BackgroundImage` below).
+            // The `mask` shorthand holds what its longhands hold.
+            PropertyValue::Mask(shorthand) => crate::property::MaskShorthand::LONGHANDS
+                .into_iter()
+                .filter_map(|key| shorthand.longhand(key))
+                .find_map(|longhand| specified_layer_residue(&longhand)),
+            PropertyValue::MaskRepeat(_)
+            | PropertyValue::MaskOrigin(_)
+            | PropertyValue::MaskClip(_)
+            | PropertyValue::MaskComposite(_)
+            | PropertyValue::MaskMode(_) => None,
             PropertyValue::Background(shorthand) => shorthand.layers.iter().find_map(|layer| {
                 let image_residue = {
                     fn gradient_residue(
@@ -7160,12 +7206,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                             .or_else(|| offset_residue(cg.position.vertical)),
                     }
                 }
-                match img {
+                img.iter().find_map(|img| match img {
                     crate::property::BackgroundImage::None
                     | crate::property::BackgroundImage::Url(_)
                     | crate::property::BackgroundImage::DensityUrl { .. } => None,
                     crate::property::BackgroundImage::Gradient(g) => gradient_residue(g, length),
-                }
+                })
             }
             // `object-position` stores a `<length-percentage>` per
             // edge/offset — same shape as `background-position` above (both

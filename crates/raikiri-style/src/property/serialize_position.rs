@@ -22,9 +22,9 @@ pub fn serialize_position_value(name: &str, raw_value: &str) -> Option<String> {
         return None;
     }
     match name {
-        "background-position" => canonical_position_list(raw_value),
+        "background-position" | "mask-position" => canonical_position_list(raw_value),
         "object-position" => canonical_position(raw_value),
-        "background-image" => canonical_image_list(raw_value),
+        "background-image" | "mask-image" => canonical_image_list(raw_value),
         _ => None,
     }
 }

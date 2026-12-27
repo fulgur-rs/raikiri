@@ -3422,3 +3422,20 @@ fn white_space_projection_rejects_an_unrelated_target() {
         None
     );
 }
+
+#[test]
+fn var_in_mask_shorthand_projects_each_deferred_longhand() {
+    use crate::property::{MaskBox, MaskImage, MaskMode};
+    let cv = cascade_doc(
+        "",
+        "div",
+        Some("--m: url(m.png) content-box luminance; mask: var(--m)"),
+    );
+    let layer = &cv.mask_layers()[0];
+    assert_eq!(layer.image, MaskImage::Url("m.png".into()));
+    assert_eq!(
+        (layer.origin, layer.clip),
+        (MaskBox::ContentBox, MaskBox::ContentBox)
+    );
+    assert_eq!(layer.mode, MaskMode::Luminance);
+}
