@@ -3678,30 +3678,23 @@ impl Document {
         // size; layout draws it over the float's content box (CSS Shapes 1
         // §4.1).
         for (element, cv) in cascade.computed.iter().enumerate() {
-            let raikiri_style::property::ShapeOutside::Image(image) = &cv.shape_outside else {
-                continue;
+            let mut request = || {
+                use raikiri_style::property::{FloatValue, ShapeOutside};
+                let ShapeOutside::Image(image) = &cv.shape_outside else {
+                    return None;
+                };
+                (cv.float != FloatValue::None).then_some(())?;
+                let url = image
+                    .url()
+                    .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))?;
+                let intrinsic = source.intrinsic_size(&url)?.at_density(image.density());
+                let size = raikiri_traits::ImageRasterSize {
+                    width: intrinsic.width?.max(1.0),
+                    height: intrinsic.height?.max(1.0),
+                };
+                decode(&url, size)
             };
-            if cv.float == raikiri_style::property::FloatValue::None {
-                continue;
-            }
-            let Some(url) = image
-                .url()
-                .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))
-            else {
-                continue;
-            };
-            let Some(intrinsic) = source.intrinsic_size(&url) else {
-                continue;
-            };
-            let intrinsic = intrinsic.at_density(image.density());
-            let (Some(width), Some(height)) = (intrinsic.width, intrinsic.height) else {
-                continue;
-            };
-            let size = raikiri_traits::ImageRasterSize {
-                width: width.max(1.0),
-                height: height.max(1.0),
-            };
-            if let Some(pixels) = decode(&url, size) {
+            if let Some(pixels) = request() {
                 self.shape_images.insert(element, pixels);
             }
         }

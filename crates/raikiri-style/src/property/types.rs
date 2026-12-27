@@ -10422,6 +10422,7 @@ pub enum GeometryBox {
 
 /// `<shape-box>` (CSS Shapes 1 §4.1): the box of a float that
 /// `shape-outside` takes as its shape, or draws a basic shape in.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShapeBox {
     /// `margin-box`.

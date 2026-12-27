@@ -189,9 +189,9 @@ impl FloatShape {
                 for step in 0..=steps {
                     let t = step as f32 / steps as f32;
                     let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-                    if let Some(reach) = reach(y) {
-                        take(if left { x + reach } else { x - reach });
-                    }
+                    reach(y)
+                        .into_iter()
+                        .for_each(|reach| take(if left { x + reach } else { x - reach }));
                 }
             }
         }
@@ -206,9 +206,6 @@ impl FloatShape {
 fn image_path(image: &raikiri_traits::DecodedImage, rect: Rect, threshold: f32) -> BezPath {
     let (width, height) = (image.width as usize, image.height as usize);
     let mut path = BezPath::new();
-    if width == 0 || height == 0 {
-        return path;
-    }
     let (scale_x, scale_y) = (rect.width() / width as f64, rect.height() / height as f64);
     let limit = threshold.clamp(0.0, 1.0) * 255.0;
     let extent = |row: usize| {
@@ -242,8 +239,7 @@ fn image_path(image: &raikiri_traits::DecodedImage, rect: Rect, threshold: f32) 
 }
 
 /// The box `shape_box` of the float with `boxes`, in the coordinates of its
-/// margin box, and its used corner radii (CSS Shapes 1 §4.1: the radii of
-/// the margin box grow with the margins as a box shadow's spread does).
+/// margin box, and its used corner radii.
 fn reference_box(
     cv: &ComputedValues,
     boxes: &FloatBoxes,
@@ -256,10 +252,6 @@ fn reference_box(
         f64::from(boxes.size.0 - margin.right),
         f64::from(boxes.size.1 - margin.bottom),
     );
-    let radii = cv
-        .border_radius
-        .used(border_box.width() as f32, border_box.height() as f32)
-        .map(|corner| corner.map(f64::from));
     let border = [
         cv.border.top.width().px(),
         cv.border.right.width().px(),
@@ -278,7 +270,8 @@ fn reference_box(
         ShapeBox::MarginBox => [margin.top, margin.right, margin.bottom, margin.left],
         ShapeBox::BorderBox => [0.0; 4],
         ShapeBox::PaddingBox => border.map(|width| -width),
-        ShapeBox::ContentBox => std::array::from_fn(|side| -(border[side] + padding[side])),
+        // `content-box`, the innermost box.
+        _ => std::array::from_fn(|side| -(border[side] + padding[side])),
     };
     let out = out.map(f64::from);
     let rect = Rect::new(
@@ -287,38 +280,14 @@ fn reference_box(
         (border_box.x1 + out[1]).max(border_box.x0 - out[3]),
         (border_box.y1 + out[2]).max(border_box.y0 - out[0]),
     );
-    // The horizontal and vertical offsets at each corner, clockwise from the
-    // top left.
-    let offsets = [
-        [out[3], out[0]],
-        [out[1], out[0]],
-        [out[1], out[2]],
-        [out[3], out[2]],
-    ];
-    let radii = std::array::from_fn(|corner| {
-        let [x, y] = radii[corner];
-        if x <= 0.0 || y <= 0.0 {
-            return [0.0; 2];
-        }
-        let [dx, dy] = offsets[corner];
-        [spread(x, dx), spread(y, dy)]
-    });
+    // The corners keep the used radii of `border-radius` against the box,
+    // as Chromium draws them, rather than the radii CSS Shapes 1 §4.1 grows
+    // or shrinks with the margin, border and padding.
+    let radii = cv
+        .border_radius
+        .used(rect.width() as f32, rect.height() as f32)
+        .map(|corner| corner.map(f64::from));
     (rect, radii)
-}
-
-/// A corner radius `radius` moved out by `offset` (in by a negative one), as
-/// CSS Backgrounds 3 §7.1.1 spreads a box shadow's corners.
-fn spread(radius: f64, offset: f64) -> f64 {
-    if offset <= 0.0 {
-        return (radius + offset).max(0.0);
-    }
-    let ratio = radius / offset;
-    let factor = if ratio < 1.0 {
-        1.0 + (ratio - 1.0).powi(3)
-    } else {
-        1.0
-    };
-    radius + offset * factor
 }
 
 /// The outline of `rect` with the elliptical corner radii `radii`, clockwise
@@ -394,13 +363,13 @@ fn flatten(path: &BezPath) -> Vec<Vec<(f32, f32)>> {
     let point = |p: Point| (p.x as f32, p.y as f32);
     kurbo::flatten(path.iter(), TOLERANCE, |element| match element {
         PathEl::MoveTo(p) => outlines.push(vec![point(p)]),
-        PathEl::LineTo(p) => match outlines.last_mut() {
-            Some(outline) => outline.push(point(p)),
-            None => outlines.push(vec![point(p)]),
-        },
+        // Every outline kurbo flattens starts with a move.
+        PathEl::LineTo(p) => outlines
+            .last_mut()
+            .into_iter()
+            .for_each(|outline| outline.push(point(p))),
         _ => {}
     });
-    outlines.retain(|outline| !outline.is_empty());
     outlines
 }
 
@@ -423,13 +392,9 @@ fn clip_segment(
     if outside {
         return None;
     }
-    let at = |y: f32| {
-        if b.1 == a.1 {
-            a.0
-        } else {
-            a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1)
-        }
-    };
+    // Only a segment that crosses `low` or `high` is cut, so it is not
+    // horizontal.
+    let at = |y: f32| a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
     let start = if a.1 < low { (at(low), low) } else { a };
     let end = if b.1 > high { (at(high), high) } else { b };
     Some((start, end))

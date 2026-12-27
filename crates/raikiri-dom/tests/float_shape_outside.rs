@@ -193,3 +193,124 @@ fn a_vertical_float_in_a_horizontal_flow_keeps_its_shape() {
     );
     assert_eq!(at(&boxes, "a"), [40.0, 0.0]);
 }
+
+#[test]
+fn reference_boxes_keep_the_border_radius() {
+    let float = |style: &str| {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='width: 200px'><div style='float: left; width: 80px; height: 80px; \
+             border: 5px solid; padding: 5px; {style}'></div><i id=a></i></div>"
+        ));
+        at(&boxes, "a")[0]
+    };
+    // Chromium rounds the corners of the margin box and of the padding box
+    // with the radii of the border box: 117.3 and 88.2, here rounded up to
+    // whole pixels.
+    assert_eq!(
+        float("margin: 10px; border-radius: 20px; shape-outside: margin-box"),
+        118.0
+    );
+    assert_eq!(
+        float("margin: 10px; border-radius: 5px; shape-outside: margin-box"),
+        120.0
+    );
+    assert_eq!(
+        float("border-radius: 20px; shape-outside: padding-box"),
+        89.0
+    );
+    assert_eq!(
+        float("border-radius: 1px; shape-outside: border-box"),
+        100.0
+    );
+}
+
+#[test]
+fn a_content_box_starts_inside_the_border_and_padding() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px'>\
+         <div style='float: left; width: 100px; height: 100px; padding-left: 20px; \
+         border-left: 30px solid; shape-outside: content-box'></div>\
+         <i id=a></i></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [150.0, 0.0]);
+    // An empty content box takes no room from the lines.
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px'>\
+         <div style='float: left; width: 0; height: 100px; padding: 0 20px; \
+         shape-outside: content-box'></div><i id=a></i></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [0.0, 0.0]);
+}
+
+#[test]
+fn lines_wrap_around_an_ellipse() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px'>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: ellipse(50px 30px)'></div>\
+         <i id=a></i><br><i id=b></i><br><i id=c></i></div>",
+    );
+    // The ellipse spans 20 to 80 down; Chromium puts the third line at 87.3.
+    assert_eq!(at(&boxes, "a"), [0.0, 0.0]);
+    assert_eq!(at(&boxes, "c"), [88.0, 20.0]);
+}
+
+#[test]
+fn an_image_shape_needs_a_float() {
+    let (boxes, _) = layout_of(&format!(
+        "<div style='width: 120px'><div style='width: 100px; height: 20px; \
+         shape-outside: url({HALF})'></div><i id=a></i></div>"
+    ));
+    assert_eq!(at(&boxes, "a"), [0.0, 20.0]);
+}
+
+#[test]
+fn lines_beside_a_shape_and_a_plain_float() {
+    let html = |side: &str| {
+        format!(
+            "<div style='width: 200px'>\
+             <div style='float: left; width: 100px; height: 20px; \
+             shape-outside: inset(0 90px 0 0)'></div>\
+             <div style='float: {side}; width: 50px; height: 100px'></div>\
+             <i id=a></i><br><i id=b></i><br><i id=c></i></div>"
+        )
+    };
+    // A right float leaves the lines beside the shape where they are.
+    let (boxes, _) = layout_of(&html("right"));
+    assert_eq!(at(&boxes, "a"), [10.0, 0.0]);
+    assert_eq!(at(&boxes, "b"), [10.0, 10.0]);
+    assert_eq!(at(&boxes, "c"), [0.0, 20.0]);
+    // A left float goes beside the margin box of the shaped one, and the
+    // lines start after it.
+    let (boxes, _) = layout_of(&html("left"));
+    for id in ["a", "b", "c"] {
+        assert_eq!(at(&boxes, id)[0], 150.0, "{id}");
+    }
+}
+
+#[test]
+fn a_right_shaped_float_placed_on_a_line_shapes_it() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 120px'><i id=a></i>\
+         <div style='float: right; width: 100px; height: 100px; \
+         shape-outside: inset(0 0 0 50px)'></div>\
+         <i id=b></i><br><i id=c></i></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [0.0, 0.0]);
+    assert_eq!(at(&boxes, "b"), [10.0, 0.0]);
+    assert_eq!(at(&boxes, "c"), [0.0, 10.0]);
+}
+
+#[test]
+fn the_nearer_of_two_right_floats_ends_the_line() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px; text-align: right'>\
+         <div style='float: right; width: 100px; height: 20px; \
+         shape-outside: inset(0 0 0 90px)'></div>\
+         <div style='float: right; width: 50px; height: 10px'></div>\
+         <p style='margin: 0'><i id=a></i><br><i id=b></i><br><i id=c></i></p></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [40.0, 0.0]);
+    assert_eq!(at(&boxes, "b"), [180.0, 10.0]);
+    assert_eq!(at(&boxes, "c"), [190.0, 20.0]);
+}

@@ -1031,10 +1031,8 @@ pub(super) fn parse_shape_outside(input: &mut Parser<'_, '_>) -> Option<ShapeOut
             Err(_) => ShapeOutside::Box(reference),
         });
     }
-    match parse_background_image(input)? {
-        BackgroundImage::None => None,
-        image => Some(ShapeOutside::Image(image)),
-    }
+    let image = parse_background_image(input)?;
+    (!matches!(image, BackgroundImage::None)).then_some(ShapeOutside::Image(image))
 }
 
 /// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.

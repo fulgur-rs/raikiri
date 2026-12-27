@@ -5209,6 +5209,7 @@ fn shape_outside_parses_shapes_boxes_and_images() {
         "path(' ')",
         "path(, 'M0 0')",
         "path(evenodd, 'not-a-path')",
+        "path(evenodd 'M0 0')",
     ] {
         assert_eq!(shape(source), None, "{source}");
     }

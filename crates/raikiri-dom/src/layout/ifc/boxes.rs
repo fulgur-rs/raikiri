@@ -1080,29 +1080,30 @@ fn run_boxes_segment(
             floats_from_bottom,
             width,
         );
+        // The room that the placed floats take from the line by their margin
+        // boxes, which is where a float of the line goes.
+        let box_base = box_space_base(
+            ctx,
+            base,
+            (inline_insets.0, top_edge, width),
+            line_y,
+            assumed_height,
+            floats_from_bottom,
+        );
         let space = narrow_to_block(
-            shorten(base, &tentative, floats_from_bottom, Some(assumed_height)),
+            shorten(
+                base,
+                box_base,
+                &tentative,
+                floats_from_bottom,
+                Some(assumed_height),
+            ),
             open_block.as_ref(),
             width,
         );
-        // The room that floats take from the line by their margin boxes,
-        // which is where a float of the line can go.
         let box_space = if ctx.has_float_shapes() || tentative.iter().any(|f| f.shape.is_some()) {
-            let base = from_line_left(
-                space_beside_floats(
-                    ctx,
-                    inline_insets.0,
-                    top_edge,
-                    width,
-                    line_y,
-                    assumed_height,
-                    false,
-                ),
-                floats_from_bottom,
-                width,
-            );
             narrow_to_block(
-                shorten(base, &tentative, floats_from_bottom, None),
+                shorten(box_base, box_base, &tentative, floats_from_bottom, None),
                 open_block.as_ref(),
                 width,
             )
@@ -1403,8 +1404,22 @@ fn run_boxes_segment(
                     floats_from_bottom,
                     width,
                 );
+                let real_boxes = box_space_base(
+                    ctx,
+                    real_base,
+                    (inline_insets.0, top_edge, width),
+                    line_y,
+                    height,
+                    floats_from_bottom,
+                );
                 let real = narrow_to_block(
-                    shorten(real_base, &tentative, floats_from_bottom, Some(height)),
+                    shorten(
+                        real_base,
+                        real_boxes,
+                        &tentative,
+                        floats_from_bottom,
+                        Some(height),
+                    ),
                     open_block.as_ref(),
                     width,
                 );
@@ -2523,43 +2538,79 @@ fn pushed_below_line(tree: &LayoutSession<'_>, node: usize, line_top: f32) -> bo
         .is_some_and(|top| top > line_top + 0.01)
 }
 
-/// Take the tentative floats' margin boxes off the space of a line: the float
-/// at the start of the space (a left float, or a right float when the floats
-/// are placed `from_bottom`) moves the start on and takes its width off; the
-/// other only takes its width off.
+/// Take the tentative floats off the space of a line. `base` is the space
+/// the placed floats leave a line, `boxes` the space their margin boxes
+/// leave, where the tentative floats go: each goes to the start of the
+/// space (a left float, or a right float when the floats are placed
+/// `from_bottom`) or to its end, beside the ones before it, and the line
+/// starts or ends no closer to it than its float area reaches.
 fn shorten(
     base: LineSpace,
+    boxes: LineSpace,
     tentative: &[TentativeFloat],
     from_bottom: bool,
     height: Option<f32>,
 ) -> LineSpace {
-    let mut space = base;
+    let mut start = base.inline_start;
+    let mut end = base.inline_start + base.inline_size;
+    let mut box_start = boxes.inline_start;
+    let mut box_end = boxes.inline_start + boxes.inline_size;
     for float in tentative {
         let width = float.margin_box.width;
-        // A float with a shape takes the room its float area takes beside
-        // a line of `height`, which starts at the float's top (CSS Shapes 1
-        // §3). Without a height it takes its margin box.
+        let at_start = (float.direction == FloatDirection::Left) != from_bottom;
+        // How far into its margin box, from its outer side, the float takes
+        // room: its float area beside a line of `height`, which starts at
+        // the float's top (CSS Shapes 1 §3), or its margin box without a
+        // height.
         let shape = height.and_then(|height| float.shape.as_ref().map(|shape| (shape, height)));
         let taken = shape.map_or(width, |(shape, height)| {
-            match shape.inline_edge(0.0, height, float.direction) {
-                // Rounded away from the float to whole pixels, as the
-                // edges of placed floats are.
-                Some(edge) if float.direction == FloatDirection::Left => {
-                    (edge - crate::layout::taffy_adapter::SNAP_SLACK).ceil()
-                }
-                Some(edge) => width - (edge + crate::layout::taffy_adapter::SNAP_SLACK).floor(),
-                None => 0.0,
-            }
+            // Rounded away from the float to whole pixels, as the edges of
+            // placed floats are.
+            let slack = crate::layout::taffy_adapter::SNAP_SLACK;
+            shape
+                .inline_edge(0.0, height, float.direction)
+                .map_or(0.0, |edge| match float.direction {
+                    FloatDirection::Left => (edge - slack).ceil(),
+                    FloatDirection::Right => width - (edge + slack).floor(),
+                })
         });
         // Line spaces run from the top of a vertical root, and the line-left
         // edge a left float goes to is the bottom when `from_bottom`.
-        if (float.direction == FloatDirection::Left) != from_bottom {
-            space.inline_start += taken;
+        if at_start {
+            start = start.max(box_start + taken);
+            box_start += width;
+        } else {
+            end = end.min(box_end - taken);
+            box_end -= width;
         }
-        space.inline_size -= taken;
     }
-    space.inline_size = space.inline_size.max(0.0);
-    space
+    LineSpace {
+        inline_start: start,
+        inline_size: (end - start).max(0.0),
+    }
+}
+
+/// The space the margin boxes of the placed floats leave a line of `height`
+/// at `y`, where `base` is the space their float areas leave it: the same
+/// unless a float has a shape. `content` is the inline start, block start and
+/// width of the root's content box.
+fn box_space_base(
+    ctx: &BlockContext<'_>,
+    base: LineSpace,
+    content: (f32, f32, f32),
+    y: f32,
+    height: f32,
+    from_bottom: bool,
+) -> LineSpace {
+    if !ctx.has_float_shapes() {
+        return base;
+    }
+    let (inline_start, block_start, width) = content;
+    from_line_left(
+        space_beside_floats(ctx, inline_start, block_start, width, y, height, false),
+        from_bottom,
+        width,
+    )
 }
 
 /// `space`, measured from the line-left edge that floats are placed from, on

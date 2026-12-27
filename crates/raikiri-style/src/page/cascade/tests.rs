@@ -4385,6 +4385,31 @@ fn absolutize_in_page_context_covers_tab_size_arm() {
     }
 }
 
+/// A length of `shape-margin` becomes pixels; a percentage is left for
+/// layout to resolve against the containing block.
+#[test]
+fn absolutize_in_page_context_covers_shape_margin_arm() {
+    let fs = ComputedLength(20.0);
+    let ctx = ResolveContext::new(ComputedLength(16.0));
+    let styles = Sides::all(BorderStyle::None);
+    for (specified, expected) in [
+        (Length::Em(2.0), Length::Px(40.0)),
+        (Length::Percent(10.0), Length::Percent(10.0)),
+    ] {
+        assert_eq!(
+            absolutize_in_page_context(
+                ResolvedAgainstInherited::for_test(PropertyValue::ShapeMargin(specified)),
+                fs,
+                None,
+                &ctx,
+                PageStyleGates::new(styles, BorderStyle::Solid, OutlineStyle::None),
+                OverflowXY::both(OverflowValue::Visible),
+            ),
+            PropertyValue::ShapeMargin(expected),
+        );
+    }
+}
+
 /// Page context preserves writing modes for standalone margin text.
 #[test]
 fn absolutize_in_page_context_preserves_writing_mode() {
