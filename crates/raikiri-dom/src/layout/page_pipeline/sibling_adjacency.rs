@@ -180,6 +180,8 @@ pub(super) enum FlowBox {
 /// Shared by lazy adjacency and the eager box collectors elsewhere in
 /// pagination, so both walks use the same whitespace and out-of-flow rules.
 pub(super) fn flow_box(document: &Document, cascade: &CascadeResult, node_id: usize) -> FlowBox {
+    #[cfg(test)]
+    super::tests::FLOW_BOX_READS.with(|count| count.set(count.get() + 1));
     let node = &document.nodes[node_id];
     // White space that the style preserves still generates lines.
     let collapse = cascade.computed[node_id].effective_white_space_collapse;

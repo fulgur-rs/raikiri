@@ -10973,17 +10973,33 @@ fn adjoining_margin_extremes(
     {
         return own;
     }
-    let mut boxes = Vec::new();
-    for &child in document.nodes[id].children.iter().rev() {
-        push_in_flow_boxes_rev(document, cascade, child, &mut boxes);
-    }
-    // The boxes in the order the edge meets them: `boxes` runs from the last
-    // in-flow box to the first.
-    if start {
-        boxes.reverse();
-    }
+    // Walk inward only until a box stops margin collapse. Save the rest
+    // of a sibling list only when descending through display: contents.
+    let mut children = document.nodes[id].children.as_slice();
+    let mut pending = Vec::new();
+    let boxes = std::iter::from_fn(|| {
+        loop {
+            while children.is_empty() {
+                children = pending.pop()?;
+            }
+            let (&child, rest) = if start {
+                children.split_first()?
+            } else {
+                children.split_last()?
+            };
+            children = rest;
+            match sibling_adjacency::flow_box(document, cascade, child) {
+                sibling_adjacency::FlowBox::Skip | sibling_adjacency::FlowBox::Phantom => {}
+                sibling_adjacency::FlowBox::Contents => {
+                    pending.push(children);
+                    children = document.nodes[child].children.as_slice();
+                }
+                sibling_adjacency::FlowBox::Box => return Some(child),
+            }
+        }
+    });
     let (mut positive, mut negative) = own;
-    for (index, child) in boxes.into_iter().enumerate() {
+    for (index, child) in boxes.enumerate() {
         let child_layout = &document.nodes[child].layout;
         // A box with used clearance may have been put below a float, which
         // keeps its margin from adjoining this edge once an earlier box is

@@ -7,6 +7,7 @@ mod positioned_followers_tests;
 mod rebreak_context_tests;
 
 thread_local! {
+    pub(super) static FLOW_BOX_READS: Cell<usize> = const { Cell::new(0) };
     pub(super) static PRECEDING_WALKS: Cell<usize> = const { Cell::new(0) };
     pub(super) static GEOMETRY_COMPARISONS: Cell<usize> = const { Cell::new(0) };
     pub(super) static SIBLING_ADJACENCY_WORK: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
