@@ -156,6 +156,11 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["pixelated", "smooth", "crisp-edges"],
     ),
     ("isolation", false, &["isolate", "isolate", "auto"]),
+    (
+        "transform-box",
+        false,
+        &["fill-box", "content-box", "view-box"],
+    ),
     ("contain", false, &["layout", "paint", "strict"]),
     ("container-type", false, &["size", "inline-size", "normal"]),
     (

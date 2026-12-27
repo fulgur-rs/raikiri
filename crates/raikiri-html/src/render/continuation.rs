@@ -1164,11 +1164,33 @@ impl Schedule {
 /// of `used`, the one they were laid out with. Pages of another width are
 /// relaid out by the next continuation, so only heights have to match.
 fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
-    next.len() <= used.len()
-        && next
-            .iter()
-            .zip(used)
-            .all(|(next, used)| (next - used).abs() <= WIDTH_TOLERANCE)
+    let common = next.len().min(used.len());
+    // Even a subpixel step difference can move a break across a boundary.
+    if next[..common] != used[..common] {
+        return false;
+    }
+    if next.len() <= used.len() {
+        return true;
+    }
+
+    // The paginator accumulates repeated steps with the same rounding as
+    // an explicit schedule. Beyond its cache we need an explicit retry.
+    let Some(&step) = used.last() else {
+        return false;
+    };
+    let tail = &next[common..];
+    if tail.len() > PageLayoutControl::MAX_CUMULATIVE_STEPS || tail.iter().any(|&size| size != step)
+    {
+        return false;
+    }
+    // Require a finite, strictly increasing sequence before accepting an
+    // implicit tail. At very large origins a positive step can round away.
+    let mut origin = 0.0;
+    next.iter().all(|&size| {
+        let previous = origin;
+        origin += size;
+        origin.is_finite() && origin > previous
+    })
 }
 
 /// A copy of the document that is laid out again at the content width of a
@@ -1580,6 +1602,7 @@ impl<'a> Relayout<'a> {
                 .saturating_sub(page as u32)
                 .saturating_add(skipped as u32)
         }))
+        .with_cumulative_tail()
         .with_abort_check(self.inputs.abort_check);
         #[cfg(feature = "rendering-diagnostics")]
         let mut changed = false;
@@ -1764,3 +1787,6 @@ impl<'a> Relayout<'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

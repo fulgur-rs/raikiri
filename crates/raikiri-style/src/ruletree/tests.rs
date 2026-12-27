@@ -3691,3 +3691,23 @@ fn namespace_after_other_rules_declares_nothing() {
         assert!(tree.style_rules.is_empty(), "{source:?}");
     }
 }
+
+#[test]
+fn print_reuse_checks_conditional_rules_and_layer_order() {
+    let narrow = MediaContext::print();
+    let wide = MediaContext::with_viewport(crate::MediaType::Print, 800, 1000);
+    for rule in [
+        "p {color:blue}",
+        "@page {margin:2cm}",
+        "@font-face {font-family:wide;src:url(wide.woff)}",
+        "@counter-style c {system:cyclic;symbols:'X'}",
+        "@layer first, second;",
+    ] {
+        let mut tree = RuleTree::empty();
+        tree.add_stylesheet(
+            &format!("@media (min-width:700px) {{{rule}}}"),
+            Origin::Author,
+        );
+        assert!(!tree.same_active_rules(&narrow, &wide), "{rule}");
+    }
+}

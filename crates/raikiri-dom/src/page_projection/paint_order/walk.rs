@@ -620,7 +620,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
         let turn = turned
             .zip(pseudo.and_then(|id| pseudo_box(items, key, id, LinePart::All)))
-            .map(|(cv, rect)| paint_transform::box_transform(cv, rect));
+            .map(|(cv, (rect, edges))| paint_transform::box_transform(cv, rect, edges));
         let alpha = pseudo
             .and_then(|id| crate::generated_content::computed_for_id(cascade, id))
             .and_then(paint_rules::opacity_layer);
@@ -693,7 +693,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
         let turn = turned
             .zip(pseudo_box(items, root, group, part))
-            .map(|(cv, rect)| paint_transform::box_transform(cv, rect));
+            .map(|(cv, (rect, edges))| paint_transform::box_transform(cv, rect, edges));
         if let Some(turn) = turn {
             self.push_transform(turn);
         }

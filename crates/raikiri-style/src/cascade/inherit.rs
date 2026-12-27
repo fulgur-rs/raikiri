@@ -4076,6 +4076,7 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::Rotate(_)
         | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
+        | PropertyValue::TransformBox(_)
         | PropertyValue::Filter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
@@ -4727,6 +4728,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
             target.transform_origin = position;
             target.transform_origin_z = z;
         }
+        PropertyValue::TransformBox(v) => target.transform_box = v,
         PropertyValue::Filter(v) => target.filter = v,
         PropertyValue::TableLayout(v) => target.table_layout = v,
         PropertyValue::TextOverflow(v) => target.text_overflow = v,

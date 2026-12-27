@@ -316,6 +316,7 @@ pub fn supported_property_names() -> &'static [&'static str] {
         "text-wrap-style",
         "top",
         "transform",
+        "transform-box",
         "transform-origin",
         "translate",
         "unicode-bidi",

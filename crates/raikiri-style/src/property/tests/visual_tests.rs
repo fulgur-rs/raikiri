@@ -3614,6 +3614,55 @@ fn isolation_key_maps_to_isolation_property_key() {
     assert_eq!(v.key(), PropertyKey::Isolation);
 }
 
+// ── transform-box (CSS Transforms 1 §6) ─────────────────────────────
+
+#[test]
+fn transform_box_parses_every_keyword() {
+    for (source, value) in [
+        ("content-box", TransformBox::ContentBox),
+        ("border-box", TransformBox::BorderBox),
+        ("FILL-BOX", TransformBox::FillBox),
+        ("stroke-box", TransformBox::StrokeBox),
+        ("view-box", TransformBox::ViewBox),
+    ] {
+        let parsed = parse_entire(source, "transform-box");
+        assert_eq!(parsed, Some(PropertyValue::TransformBox(value)), "{source}");
+        let parsed = parsed.unwrap();
+        assert_eq!(parsed.key(), PropertyKey::TransformBox);
+        assert_eq!(
+            serialize_value(&parsed).as_deref(),
+            Some(source.to_ascii_lowercase().as_str())
+        );
+    }
+    assert_css_wide_keywords_deferred("transform-box");
+}
+
+#[test]
+fn transform_box_rejects_other_boxes_and_extra_tokens() {
+    for source in [
+        "padding-box",
+        "margin-box",
+        "none",
+        "1px",
+        "fill-box view-box",
+    ] {
+        assert_eq!(parse_entire(source, "transform-box"), None, "{source}");
+    }
+}
+
+#[test]
+fn transform_box_maps_fill_box_to_the_content_box_of_a_css_box() {
+    assert!(TransformBox::ContentBox.uses_content_box());
+    assert!(TransformBox::FillBox.uses_content_box());
+    for value in [
+        TransformBox::BorderBox,
+        TransformBox::StrokeBox,
+        TransformBox::ViewBox,
+    ] {
+        assert!(!value.uses_content_box(), "{value:?}");
+    }
+}
+
 // ── contain (CSS Containment 2 §2) ──────────────────────────────────
 
 #[test]

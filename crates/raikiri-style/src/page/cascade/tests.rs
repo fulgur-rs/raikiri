@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 212;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 213;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5386,6 +5386,7 @@ property_key_samples! {
     // (`isolate`, not `auto`) so a would-be pass-through regression
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
+    TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -5960,6 +5961,7 @@ property_value_variant_registry! {
     ObjectPosition,
     Opacity,
     Isolation,
+    TransformBox,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
@@ -6859,6 +6861,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // Level 1 §3.4.2/§3.4.1) carry bare keyword payloads (no
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
+            | PropertyValue::TransformBox(_)
             | PropertyValue::MixBlendMode(_)
             | PropertyValue::BoxDecorationBreak(_)
             | PropertyValue::Contain(_)

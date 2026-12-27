@@ -373,3 +373,21 @@ fn text_group_align_serializes_its_computed_keyword() {
     computed.text_group_align = crate::property::TextGroupAlign::Right;
     assert_eq!(property.serialize(&computed), Some("right".to_owned()));
 }
+
+#[test]
+fn transform_box_serializes_the_computed_keyword() {
+    assert_eq!(
+        ComputedProperty::from_name("transform-box"),
+        Some(ComputedProperty::TransformBox)
+    );
+    let mut computed = ComputedValues::initial();
+    assert_eq!(
+        ComputedProperty::TransformBox.serialize(&computed),
+        Some("view-box".to_owned())
+    );
+    computed.transform_box = crate::property::TransformBox::ContentBox;
+    assert_eq!(
+        ComputedProperty::TransformBox.serialize(&computed),
+        Some("content-box".to_owned())
+    );
+}

@@ -84,6 +84,18 @@ fn has_placed_elements(cascade: &CascadeResult) -> bool {
 }
 
 impl RunningIndex {
+    /// Recover assignments on pages omitted from this projection. The two
+    /// indexes must be snapshots of the same stream with stable source IDs.
+    /// Return None if the confirmed assignments no longer form the same
+    /// document-order prefix for each name. The caller must then paginate
+    /// the full document before delivering any more pages.
+    #[doc(hidden)]
+    pub fn with_confirmed_prefix(mut self, previous: &Self, first_page: u32) -> Option<Self> {
+        restore_pools(&mut self.pools, &previous.pools, first_page)?;
+        restore_pools(&mut self.strings, &previous.strings, first_page)?;
+        Some(self)
+    }
+
     /// Index the running elements of `document`, laid out on `pages`.
     ///
     /// `pages` gives each laid-out page as the projected document that holds
@@ -313,6 +325,49 @@ impl RunningIndex {
     pub fn select_string(&self, name: &str, fetch: StringFetchMode, page: u32) -> Option<NodeId> {
         self.strings.get(name)?.select(fetch, page)
     }
+}
+
+// The suffix projection cannot see rendered neighbours on delivered
+// pages. Keep the complete prefix for final page-count margin rebuilds.
+// Placements on and after the resume page always come from the new layout.
+fn restore_pools(
+    current: &mut HashMap<SmolStr, Pool>,
+    earlier: &HashMap<SmolStr, Pool>,
+    first_page: u32,
+) -> Option<()> {
+    for (name, old) in earlier {
+        let count = old
+            .placements
+            .iter()
+            .take_while(|p| p.page < first_page)
+            .count();
+        // A page-order split through a noncontiguous history would change
+        // the precedence of assignments in document order.
+        if !old.by_page && old.placements[count..].iter().any(|p| p.page < first_page) {
+            return None;
+        }
+        if count == 0 {
+            continue;
+        }
+        let pool = current.get_mut(name)?;
+        let prefix = pool.placements.get_mut(..count)?;
+        for (now, saved) in prefix.iter_mut().zip(&old.placements) {
+            if now.node != saved.node {
+                return None;
+            }
+            *now = *saved;
+        }
+        pool.by_page = pool.placements.is_sorted_by_key(|p| p.page);
+    }
+    // A newly discovered assignment on an omitted page is ambiguous.
+    for (name, pool) in current {
+        for (i, placement) in pool.placements.iter().enumerate() {
+            if placement.page < first_page && earlier.get(name)?.placements.get(i)? != placement {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 impl Pool {

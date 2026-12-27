@@ -1790,7 +1790,14 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         );
         let rules = build_rule_tree(&document);
         let cascade = cascade(&document, &rules).unwrap();
-        let matrix = element_transform(&cascade.computed[1], 0.4, 0.4, 100.2, 10.4);
+        let matrix = element_transform(
+            &cascade.computed[1],
+            0.4,
+            0.4,
+            100.2,
+            10.4,
+            PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        );
         let actual = matrix * Point::new(0.0, 0.0);
         assert_eq!(actual, Point::new(expected.0, expected.1));
     }
@@ -1802,8 +1809,14 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
     );
     let rules = build_rule_tree(&document);
     let cascade = cascade(&document, &rules).unwrap();
-    let actual =
-        element_transform(&cascade.computed[1], 0.4, 0.4, 100.2, 10.4) * Point::new(0.0, 0.0);
+    let actual = element_transform(
+        &cascade.computed[1],
+        0.4,
+        0.4,
+        100.2,
+        10.4,
+        PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+    ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(101.0, 11.0));
 
     // A mixed calc resolves its percentage against the same paint box.
@@ -1818,7 +1831,14 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
     );
     let rules = build_rule_tree(&document);
     let computed = raikiri_style::cascade(&document, &rules).unwrap().computed;
-    let actual = element_transform(&computed[1], 0.4, 0.4, 100.2, 10.4) * Point::new(0.0, 0.0);
+    let actual = element_transform(
+        &computed[1],
+        0.4,
+        0.4,
+        100.2,
+        10.4,
+        PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+    ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(60.5, -13.0));
 }
 

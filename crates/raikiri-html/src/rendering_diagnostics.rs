@@ -40,7 +40,7 @@ impl RenderingDiagnostics {
             + r.compact_fallback
     }
 
-    /// Compare initial estimates on successful streaming resumes only.
+    /// Compare explicit step counts with pages on successful streaming resumes.
     /// Later passes already know the result of an earlier attempt.
     pub fn resume_accuracy(&self) -> PredictionAccuracy {
         let mut result = PredictionAccuracy::default();
@@ -55,7 +55,7 @@ impl RenderingDiagnostics {
     }
 }
 
-/// Initial stream schedule length errors, independent of height mismatches.
+/// Explicit schedule lengths. A shorter schedule can succeed by repeating its last step.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PredictionAccuracy {
@@ -63,9 +63,9 @@ pub struct PredictionAccuracy {
     pub samples: u64,
     /// Observations with exactly the required number of steps.
     pub exact: u64,
-    /// Observations with too few steps.
+    /// Observations that used pages beyond the explicit steps.
     pub short: u64,
-    /// Total missing steps in short schedules.
+    /// Total pages beyond the explicit steps.
     pub missing_pages: u64,
     /// Total unused steps in long schedules.
     pub excess_pages: u64,
@@ -75,9 +75,9 @@ pub struct PredictionAccuracy {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Retries {
-    /// The preceding schedule ran out of steps.
+    /// The implicit tail could not represent all remaining pages.
     pub schedule_short: u64,
-    /// At least one supplied block extent differed beyond tolerance.
+    /// At least one supplied block extent differed from the resolved step.
     pub height_changed: u64,
     /// The measuring pages ended before reaching the token.
     pub measure_limit: u64,
@@ -108,7 +108,7 @@ pub struct SchedulePass {
     pub predicted: usize,
     /// Number of steps required by the resulting pages.
     pub actual: usize,
-    /// Whether a supplied extent differed beyond tolerance.
+    /// Whether a supplied extent differed from the resolved step.
     pub height_changed: bool,
     /// Input since the previous stream layout, only on initial resume passes.
     pub input_bytes: Option<u64>,

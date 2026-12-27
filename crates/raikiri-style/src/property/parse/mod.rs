@@ -1552,6 +1552,9 @@ pub(crate) fn parse_property_grammar(
         // <https://www.w3.org/TR/compositing-1/#isolation>. Grammar:
         // `auto | isolate`.
         "isolation" => parse_isolation(input).map(PropertyValue::Isolation),
+        // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
+        "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
+            .map(PropertyValue::TransformBox),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)

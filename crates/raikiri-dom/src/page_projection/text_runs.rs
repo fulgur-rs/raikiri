@@ -827,8 +827,12 @@ pub(super) fn box_paint_shift(
             general: true,
         });
     }
-    // Percentages resolve against the border box (CSS Transforms 1 §6).
-    let size = node.layout.size;
+    // Percentages resolve against the reference box (CSS Transforms 1 §6).
+    let insets = super::paint_transform::layout_reference_insets(cv, &node.layout);
+    let size = raikiri_layout_geometry::Size {
+        width: (node.layout.size.width - insets.left - insets.right).max(0.0),
+        height: (node.layout.size.height - insets.top - insets.bottom).max(0.0),
+    };
     // A fragment's percentages resolve against that fragment, which the
     // runs of a paragraph do not know.
     if fragmented
@@ -2061,15 +2065,18 @@ fn pseudo_turn(
     };
     let id = crate::generated_content::generated_node_id(owner, pseudo);
     let cv = crate::paint_rules::pseudo_transform(cascade, id)?;
-    let rect = document
+    let piece = document
         .page_projection
         .generated_boxes
         .get(&page.page_index)?
         .get(&(root, owner, kind))?
         .iter()
-        .find(|piece| piece.line == line)?
-        .rect;
-    Some(super::paint_transform::box_transform(cv, rect))
+        .find(|piece| piece.line == line)?;
+    Some(super::paint_transform::box_transform(
+        cv,
+        piece.rect,
+        piece.edges,
+    ))
 }
 
 /// The id of the `::before` or `::after` that the generated node `node`

@@ -1079,9 +1079,13 @@ fn collect_generated_boxes(
             let blocks = node.ifc_generated_block_pieces();
             let pieces = inline
                 .iter()
-                .map(|piece| (piece.node, piece.border_box))
-                .chain(blocks.iter().map(|piece| (piece.node, piece.border_box)));
-            for (id, piece) in pieces {
+                .map(|piece| (piece.node, piece.border_box, piece.content_box))
+                .chain(
+                    blocks
+                        .iter()
+                        .map(|piece| (piece.node, piece.border_box, piece.content_box)),
+                );
+            for (id, piece, content) in pieces {
                 let Some((
                     owner,
                     raikiri_style::PseudoElem::Before | raikiri_style::PseudoElem::After,
@@ -1105,12 +1109,16 @@ fn collect_generated_boxes(
                     area.width as f32,
                     area.height as f32,
                 );
-                let area =
-                    match raikiri_dom::paint_rules::pseudo_box_transform(cascade, id, paint_rect) {
-                        None => area,
-                        Some(None) => continue,
-                        Some(Some(transform)) => transform_rect(transform, area),
-                    };
+                let area = match raikiri_dom::paint_rules::pseudo_box_transform(
+                    cascade,
+                    id,
+                    paint_rect,
+                    piece.insets_to(content),
+                ) {
+                    None => area,
+                    Some(None) => continue,
+                    Some(Some(transform)) => transform_rect(transform, area),
+                };
                 boxes.entry(owner).or_default().push(area);
             }
         }

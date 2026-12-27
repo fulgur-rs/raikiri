@@ -80,6 +80,7 @@ pub enum ComputedProperty {
     WordSpacing,
     ColumnSpan,
     AspectRatio,
+    TransformBox,
 }
 
 impl ComputedProperty {
@@ -147,6 +148,7 @@ impl ComputedProperty {
         Self::WordSpacing,
         Self::ColumnSpan,
         Self::AspectRatio,
+        Self::TransformBox,
     ];
 
     /// Looks up a property by name, ASCII case-insensitively. Legacy aliases
@@ -218,6 +220,7 @@ impl ComputedProperty {
             "word-spacing" => Self::WordSpacing,
             "column-span" => Self::ColumnSpan,
             "aspect-ratio" => Self::AspectRatio,
+            "transform-box" => Self::TransformBox,
             _ => return None,
         })
     }
@@ -229,6 +232,7 @@ impl ComputedProperty {
     pub fn serialize(self, computed: &ComputedValues) -> Option<String> {
         let value = match self {
             ComputedProperty::Direction => computed.direction.as_css_str(),
+            ComputedProperty::TransformBox => computed.transform_box.as_css_str(),
             ComputedProperty::Font => return serialize_font_shorthand(computed),
             ComputedProperty::FontKerning => computed.font_kerning.as_css_str(),
             ComputedProperty::FontVariantCaps => computed.font_variant_caps.as_css_str(),
