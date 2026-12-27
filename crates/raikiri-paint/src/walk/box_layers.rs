@@ -176,6 +176,18 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 filter,
                 None,
             );
+            if layer.mode == MaskMode::Luminance {
+                // Color matrices read unpremultiplied RGB. Over opaque black
+                // the input is alpha * RGB, so the matrix produces alpha
+                // times luminance (CSS Masking 1 §7.2).
+                mask.fill(
+                    peniko::Fill::NonZero,
+                    Affine::IDENTITY,
+                    peniko::Color::BLACK,
+                    None,
+                    &area,
+                );
+            }
             mask.append_scene(content, Affine::IDENTITY);
             mask.pop_layer();
         }

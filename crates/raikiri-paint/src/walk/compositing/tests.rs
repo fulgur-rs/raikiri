@@ -1231,6 +1231,44 @@ fn a_translucent_first_letter_keeps_its_opacity_in_the_mask_around_it() {
 }
 
 #[test]
+fn translucent_mask_gradients_preserve_source_alpha() {
+    let center_alpha = |mode: &str, color: &str| {
+        let mut scene = painted_scene(&format!(
+            "<div style=\"width:20px;height:20px;background:green;mask-mode:{mode};\
+             mask-image:linear-gradient({color}, {color})\"></div>"
+        ));
+        // Omit the white paper so the masked element's alpha is observable.
+        assert!(matches!(
+            scene.commands.remove(0),
+            RenderCommand::Fill(fill) if fill.brush == Paint::Solid(Color::WHITE)
+        ));
+        let pixels = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+            |target| {
+                anyrender::PaintScene::append_scene(
+                    &mut crate::ShadowImageScene::new(target),
+                    scene,
+                    kurbo::Affine::IDENTITY,
+                );
+            },
+            20,
+            20,
+        );
+        pixels[(10 * 20 + 10) * 4 + 3]
+    };
+    let white = "rgb(255 255 255 / .5)";
+    let gray = "rgb(128 128 128 / .5)";
+    let actual = [
+        center_alpha("luminance", white),
+        center_alpha("luminance", gray),
+        center_alpha("alpha", gray),
+    ];
+    // Allow one byte of rounding in the rasterizer.
+    for (alpha, expected) in actual.into_iter().zip([128, 64, 128]) {
+        assert!(alpha.abs_diff(expected) <= 1, "mask alphas: {actual:?}");
+    }
+}
+
+#[test]
 fn mask_layers_compose_bottom_first_by_their_operators() {
     let (scene, _) = painted(
         "<div style=\"width:100px;height:50px;background:green;\
