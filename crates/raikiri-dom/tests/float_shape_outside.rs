@@ -347,3 +347,14 @@ fn a_float_with_no_width_left_by_its_margins_takes_no_room() {
         assert_eq!(at(&boxes, id)[0], 0.0, "{id}");
     }
 }
+
+#[test]
+fn a_huge_shape_with_a_margin_is_clipped_before_it_is_sampled() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px'>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: polygon(0 0, 1000000000px 0, 0 100px); shape-margin: 1px'></div>\
+         <i id=a></i></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [100.0, 0.0]);
+}

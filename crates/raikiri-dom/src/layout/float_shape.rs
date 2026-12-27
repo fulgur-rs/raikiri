@@ -17,6 +17,10 @@ const TOLERANCE: f64 = 0.002;
 /// rounds, in px.
 const MARGIN_STEP: f32 = 0.25;
 
+/// The most points one segment of an outline is sampled at for
+/// `shape-margin`, which bounds the work a very wide margin box takes.
+const MAX_MARGIN_STEPS: f32 = 4096.0;
+
 /// The float area of one float, in the coordinates of its margin box.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FloatShape {
@@ -181,8 +185,20 @@ impl FloatShape {
                 let Some((a, b)) = clip_segment(start, end, low, high) else {
                     continue;
                 };
+                // Past a side of the margin box by more than the margin, a
+                // segment takes room up to that side whatever its length, so
+                // only the part across the box is sampled.
+                let (lo, hi) = (-margin, self.size.0.max(0.0) + margin);
+                let (across, below, above) = clip_across(a, b, lo, hi);
+                below.then(|| take(lo));
+                above.then(|| take(hi));
+                let Some((a, b)) = across else {
+                    continue;
+                };
                 let steps = if margin > 0.0 {
-                    ((b.0 - a.0).hypot(b.1 - a.1) / MARGIN_STEP).ceil().max(1.0) as usize
+                    ((b.0 - a.0).hypot(b.1 - a.1) / MARGIN_STEP)
+                        .ceil()
+                        .clamp(1.0, MAX_MARGIN_STEPS) as usize
                 } else {
                     1
                 };
@@ -373,6 +389,28 @@ fn flatten(path: &BezPath) -> Vec<Vec<(f32, f32)>> {
         _ => {}
     });
     outlines
+}
+
+/// The part of the segment from `a` to `b` between `lo` and `hi` across, if
+/// any, and whether parts of it lie before `lo` and after `hi`.
+#[allow(clippy::type_complexity)]
+fn clip_across(
+    a: (f32, f32),
+    b: (f32, f32),
+    lo: f32,
+    hi: f32,
+) -> (Option<((f32, f32), (f32, f32))>, bool, bool) {
+    let (l, r) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+    let (below, above) = (l.0 < lo, r.0 > hi);
+    if r.0 < lo || l.0 > hi {
+        return (None, below, above);
+    }
+    // A segment cut here is not vertical: one end is past a side and the
+    // other is not.
+    let at = |x: f32| (x, l.1 + (r.1 - l.1) * (x - l.0) / (r.0 - l.0));
+    let start = if below { at(lo) } else { l };
+    let end = if above { at(hi) } else { r };
+    (Some((start, end)), below, above)
 }
 
 /// The part of the segment from `a` to `b` between the heights `low` and
