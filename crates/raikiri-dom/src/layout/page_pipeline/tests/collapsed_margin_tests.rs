@@ -352,3 +352,66 @@ fn the_margin_above_an_empty_box_is_found_past_a_contents_wrapper() {
     assert!(empty_box_in_contents_stays("5px"));
     assert!(!empty_box_in_contents_stays("0"));
 }
+
+#[test]
+fn adjoining_margins_stop_at_the_first_solid_box_from_each_edge() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    let parent = doc.append_element(Some(body), "div", Some("display:block"));
+    for _ in 0..256 {
+        doc.append_element(Some(parent), "div", Some("display:block;height:10px"));
+    }
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(&doc);
+    let cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+    layout_single_page(&mut doc, &cascade, raikiri_traits::PageBox::new()).unwrap();
+    let first = doc.nodes[parent].children[0];
+    let last = *doc.nodes[parent].children.last().unwrap();
+    doc.nodes[first].layout.margin.top = 13.0;
+    doc.nodes[last].layout.margin.bottom = -7.0;
+    let session = crate::layout::context::LayoutSession::resumed(&mut doc, &cascade);
+    for (start, expected) in [(true, (13.0, 0.0)), (false, (0.0, -7.0))] {
+        FLOW_BOX_READS.set(0);
+        assert_eq!(
+            adjoining_margin_extremes(&session, &cascade, parent, start, None),
+            expected
+        );
+        assert_eq!(FLOW_BOX_READS.get(), 1);
+    }
+}
+
+#[test]
+fn adjoining_margins_resume_after_nested_contents_in_both_directions() {
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    let parent = doc.append_element(Some(body), "div", Some("display:block"));
+    let empty_edge = |doc: &mut Document| {
+        let outer = doc.append_element(Some(parent), "div", Some("display:contents"));
+        let inner = doc.append_element(Some(outer), "div", Some("display:contents"));
+        doc.append_element(Some(inner), "div", Some("display:none;margin:90px"));
+        doc.append_element(Some(inner), "span", Some("display:inline"));
+        doc.append_element(Some(inner), "div", Some("display:block"))
+    };
+    let before = empty_edge(&mut doc);
+    let middle = doc.append_element(Some(parent), "div", Some("display:block;height:10px"));
+    let after = empty_edge(&mut doc);
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(&doc);
+    let cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+    layout_single_page(&mut doc, &cascade, raikiri_traits::PageBox::new()).unwrap();
+    doc.nodes[before].layout.margin.bottom = -4.0;
+    doc.nodes[middle].layout.margin.top = 12.0;
+    doc.nodes[middle].layout.margin.bottom = -6.0;
+    doc.nodes[after].layout.margin.top = 8.0;
+    let session = crate::layout::context::LayoutSession::resumed(&mut doc, &cascade);
+    assert_eq!(
+        adjoining_margin_extremes(&session, &cascade, parent, true, None),
+        (12.0, -4.0)
+    );
+    assert_eq!(
+        adjoining_margin_extremes(&session, &cascade, parent, false, None),
+        (8.0, -6.0)
+    );
+}
