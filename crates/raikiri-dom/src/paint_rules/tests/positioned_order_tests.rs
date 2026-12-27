@@ -310,3 +310,63 @@ fn late_insertions_preserve_legacy_permutations_and_nested_clips() {
         }
     }
 }
+
+#[test]
+fn positioned_queue_preserves_tree_order_and_clips_after_handing_on_boxes() {
+    use PositionedFrame::{Box, Close, Open};
+
+    let mut document = Document::new();
+    let mut element = |level| {
+        document.append_element(
+            Some(0),
+            "div",
+            Some(&format!("position:relative;z-index:{level}")),
+        )
+    };
+    let [outer, inner, first, child, grandchild, sibling, last, high] =
+        [0, 0, 0, 1, 1, 1, 2, 3].map(&mut element);
+    document.mark_in_document_flags();
+    let cascade = cascaded(&document);
+    let frames = vec![Open(outer), Box(first), Close, Box(sibling), Box(last)];
+    let mut queue = PositionedQueue::new(&document, &cascade, frames, |f| *f);
+    assert_eq!(queue.next(Close), [Open(outer), Box(first)]);
+
+    // A later sibling is already waiting at the child's level. The child
+    // must come first and the higher box must reopen both clips at the end.
+    queue.hand_on(
+        &document,
+        &cascade,
+        vec![Open(inner), Box(child), Box(high), Close],
+        |f| *f,
+    );
+    assert_eq!(queue.next(Close), [Open(inner), Box(child)]);
+    queue.hand_on(&document, &cascade, vec![Box(grandchild)], |f| *f);
+    assert_eq!(queue.next(Close), [Box(grandchild)]);
+    assert_eq!(queue.next(Close), [Close, Close, Box(sibling)]);
+    assert_eq!(queue.next(Close), [Box(last)]);
+    assert_eq!(queue.next(Close), [Open(outer), Open(inner), Box(high)]);
+    assert_eq!(queue.next(Close), [Close, Close]);
+    assert!(queue.next(Close).is_empty());
+}
+
+#[test]
+fn positioned_queue_orders_an_inversion_between_equal_level_siblings() {
+    use PositionedFrame::{Box, Close};
+
+    let mut document = Document::new();
+    let [a, b, c, d, e] = [1, 2, 1, 0, 2].map(|level| {
+        document.append_element(
+            Some(0),
+            "div",
+            Some(&format!("position:relative;z-index:{level}")),
+        )
+    });
+    document.mark_in_document_flags();
+    let cascade = cascaded(&document);
+    let frames = [a, b, c, d, e].map(Box).to_vec();
+    let mut queue = PositionedQueue::new(&document, &cascade, frames, |f| *f);
+    for id in [d, a, c, b, e] {
+        assert_eq!(queue.next(Close), [Box(id)]);
+    }
+    assert!(queue.next(Close).is_empty());
+}
