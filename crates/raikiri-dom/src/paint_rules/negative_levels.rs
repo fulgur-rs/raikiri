@@ -26,9 +26,13 @@ impl NegativeLevels {
         // set. Pseudo-elements can join an existing pass but cannot start
         // one. Recheck box parents against this document because a style
         // snapshot alone cannot identify the parent through display:contents.
+        // Skip boxless candidates before looking up ancestors: otherwise a
+        // chain of negative display:contents nodes takes quadratic time.
         if !cascade.computed.negative_z_indices().iter().any(|&id| {
+            let cv = &cascade.computed[id];
             document.get_node(id).is_some()
-                && is_z_indexed_item(document, cascade, id, &cascade.computed[id])
+                && element_generates_box(document, id, cv)
+                && is_z_indexed_item(document, cascade, id, cv)
         }) {
             return Self::default();
         }
