@@ -664,3 +664,45 @@ fn a_use_measures_where_its_style_and_symbol_place_it() {
         Some([2.0, 0.0, 0.0, 2.0, -55.0, -5.0])
     );
 }
+
+#[test]
+fn a_group_box_leaves_out_the_groups_own_inline_transform() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><g id='g' style='transform:scale(2);fill:red'>\
+         <rect width='20' height='20'/></g></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "scale(2,2)"),
+            (1, "transform-origin", "50% 50%"),
+        ],
+    );
+    assert_eq!(
+        matrix_of(&out, "g"),
+        Some([2.0, 0.0, 0.0, 2.0, -10.0, -10.0])
+    );
+}
+
+#[test]
+fn a_group_waits_for_what_a_use_inside_it_references() {
+    let source = format!(
+        "<svg xmlns='{SVG}'><g id='g'><use href='#r'/></g>\
+         <rect id='r' width='20' height='20' transform='translate(100 0)'/></svg>"
+    );
+    let out = resolved(
+        &source,
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "scale(2,2)"),
+            (1, "transform-origin", "50% 50%"),
+            (3, "transform-box", "fill-box"),
+        ],
+    );
+    assert_eq!(matrix_of(&out, "r"), Some([1.0, 0.0, 0.0, 1.0, 100.0, 0.0]));
+    assert_eq!(
+        matrix_of(&out, "g"),
+        Some([2.0, 0.0, 0.0, 2.0, -110.0, -10.0])
+    );
+}

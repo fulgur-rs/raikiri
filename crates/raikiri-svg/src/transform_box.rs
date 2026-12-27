@@ -163,6 +163,27 @@ pub(crate) fn resolve(
             .as_deref()
             .is_some_and(|text| Reference::parse(text) != Reference::View)
     };
+    // The elements whose subtrees a measured element's box draws: its own,
+    // and those of what a `use` in any of them references, in turn.
+    let mut reach = BTreeMap::<usize, Vec<usize>>::new();
+    for &index in declared.keys().filter(|&&index| measured(index)) {
+        let mut starts = vec![index];
+        let mut seen = BTreeSet::from([index]);
+        let mut next = 0;
+        while let Some(&start) = starts.get(next) {
+            next += 1;
+            let end = ends.get(start).copied().unwrap_or(start);
+            SelectorFreezeBudget::consume(&mut budget.checks, end + 1 - start)?;
+            for element in start..=end {
+                if let Some(target) = targets.get(element).copied().flatten()
+                    && seen.insert(target)
+                {
+                    starts.push(target);
+                }
+            }
+        }
+        reach.insert(index, starts);
+    }
     // An element is resolved once what its box depends on is, each round on
     // the source the rounds before it wrote. A `use` that draws itself, which
     // the reader refuses to draw, cannot wait on itself for ever.
@@ -174,8 +195,9 @@ pub(crate) fn resolve(
                 let end = ends.get(start).copied().unwrap_or(start);
                 pending.range(start..=end).any(|&other| other != index)
             };
-            measured(index)
-                && (inside(index) || targets.get(index).copied().flatten().is_some_and(inside))
+            reach
+                .get(&index)
+                .is_some_and(|starts| starts.iter().any(|&start| inside(start)))
         };
         let mut ready: Vec<usize> = pending
             .iter()
@@ -415,11 +437,25 @@ fn measure(
         let node = elements[plan.element];
         // Another element may share an `id`, so each measured one is named
         // anew.
-        for attribute in node.attributes().filter(|attribute| {
-            attribute.namespace().is_none()
-                && matches!(attribute.name(), "transform" | "transform-origin" | "id")
-        }) {
-            edits.push((attribute.range(), String::new()));
+        for attribute in node
+            .attributes()
+            .filter(|attribute| attribute.namespace().is_none())
+        {
+            match attribute.name() {
+                "transform" | "transform-origin" | "id" => {
+                    edits.push((attribute.range(), String::new()));
+                }
+                // The element's own transform in its `style` attribute is
+                // left out of its box too.
+                "style" => {
+                    budget.bytes(attribute.value().len().saturating_mul(8))?;
+                    let style =
+                        super::strip_inline_style_properties(attribute.value(), &PROPERTIES);
+                    let style = super::escape_xml_attribute(&style);
+                    edits.push((attribute.range(), format!("style=\"{style}\"")));
+                }
+                _ => {}
+            }
         }
         let at = tag_insertion_point(source, node);
         let name = format!("{base}-{}", plan.element);
