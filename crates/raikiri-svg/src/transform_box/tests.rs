@@ -502,14 +502,19 @@ fn a_use_waits_for_the_element_it_draws() {
 }
 
 #[test]
-fn a_use_of_itself_does_not_wait_for_ever() {
-    let source = format!("<svg xmlns='{SVG}'><use id='u' href='#u'/></svg>");
+fn uses_of_each_other_do_not_wait_for_ever() {
+    let source = format!("<svg xmlns='{SVG}'><use id='u' href='#v'/><use id='v' href='#u'/></svg>");
     let out = resolved(
         &source,
-        &[(1, "transform-box", "fill-box"), (1, "transform", "none")],
+        &[
+            (1, "transform-box", "fill-box"),
+            (1, "transform", "none"),
+            (2, "transform-box", "fill-box"),
+            (2, "transform", "none"),
+        ],
     );
     assert!(
-        out.contains("transform:none;transform-box:fill-box;"),
+        matrix_of(&out, "u").is_some() && matrix_of(&out, "v").is_some(),
         "{out}"
     );
 }

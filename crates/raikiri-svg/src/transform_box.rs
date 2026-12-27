@@ -345,12 +345,8 @@ fn resolve_round(
             .filter_map(|(name, value)| Some(format!("{name}:{};", value.as_deref()?)))
             .collect();
         let existing = node.attribute("style");
-        budget.bytes(
-            restored
-                .len()
-                .saturating_add(existing.map_or(0, str::len))
-                .saturating_mul(8),
-        )?;
+        let cost = restored.len().saturating_add(existing.map_or(0, str::len));
+        budget.bytes(cost.saturating_mul(8))?;
         let style = super::escape_xml_attribute(&super::append_inline_declarations(
             existing.unwrap_or_default(),
             &restored,
