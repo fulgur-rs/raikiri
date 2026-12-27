@@ -605,6 +605,33 @@ impl RuleTree {
                 })
     }
 
+    /// Whether both contexts activate the same rules. This does not
+    /// account for viewport units in the declarations themselves.
+    #[doc(hidden)]
+    pub fn same_active_rules(&self, a: &MediaContext, b: &MediaContext) -> bool {
+        // Conditional layer declarations can reorder otherwise identical rules.
+        let pages = self
+            .page_rules
+            .iter()
+            .filter_map(|r| r.media_condition.as_ref());
+        let fonts = self
+            .font_face_log
+            .iter()
+            .filter_map(|r| r.condition.as_ref());
+        let counters = self
+            .counter_style_log
+            .iter()
+            .filter_map(|r| r.condition.as_ref());
+        self.media_rules
+            .iter()
+            .map(|r| &r.condition)
+            .chain(self.layers.media_conditions())
+            .chain(pages)
+            .chain(fonts)
+            .chain(counters)
+            .all(|condition| condition.matches(a) == condition.matches(b))
+    }
+
     pub(crate) fn layer_order(&self, context: &MediaContext) -> LayerOrder<'_> {
         self.layers.order(Some(context))
     }
