@@ -470,3 +470,34 @@ fn a_picture_is_clipped_in_the_box_its_attributes_set() {
         Some([40.0, 10.0, 60.0, 20.0])
     );
 }
+
+#[test]
+fn an_invalid_inline_clip_leaves_the_valid_one_before_it() {
+    assert_eq!(
+        bounds_of(
+            r#"<rect id="a" x="20" y="10" width="100" height="50" style="clip-path:inset(4px);clip-path:garbage"/>"#
+        ),
+        Some([24.0, 14.0, 116.0, 56.0])
+    );
+    // A valid value this reader leaves alone still wins over the attribute.
+    assert_eq!(
+        bounds_of(
+            r#"<rect id="a" x="20" y="10" width="100" height="50" style="clip-path:none" clip-path="inset(4px)"/>"#
+        ),
+        None
+    );
+    // An invalid one alone leaves the attribute.
+    assert_eq!(
+        bounds_of(
+            r#"<rect id="a" x="20" y="10" width="100" height="50" style="clip-path:garbage" clip-path="inset(4px)"/>"#
+        ),
+        Some([24.0, 14.0, 116.0, 56.0])
+    );
+    // An important declaration wins over a later one that is not.
+    assert_eq!(
+        bounds_of(
+            r#"<rect id="a" x="20" y="10" width="100" height="50" style="clip-path:inset(4px)!important;clip-path:none"/>"#
+        ),
+        Some([24.0, 14.0, 116.0, 56.0])
+    );
+}

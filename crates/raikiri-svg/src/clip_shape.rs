@@ -180,23 +180,48 @@ pub(crate) fn resolve(
 
 /// The basic-shape `clip-path` that `node` declares, and for one that its
 /// `style` attribute declares, whether it is important. The last of the most
-/// important declarations of `style` wins over the presentation attribute;
-/// one that is not a clip this module reads leaves the attribute to apply
-/// beneath it, as the SVG reader keeps that declaration.
+/// important valid declarations of `style` wins over the presentation
+/// attribute, whether or not it is a basic shape.
 fn declared_clip(node: roxmltree::Node<'_, '_>) -> Option<(ShapeClip, Option<bool>)> {
-    let inline = super::css::declarations(node.attribute("style").unwrap_or_default())
+    // The declaration that wins among the valid ones of the `style`
+    // attribute: an important one over the rest, else the last. An invalid
+    // one is dropped (CSS Syntax 3 §5.4.6), and a valid one this reader
+    // leaves to the SVG renderer, such as `none` or `url()`, still wins.
+    let mut winner: Option<(Option<ShapeClip>, bool)> = None;
+    for declaration in super::css::declarations(node.attribute("style").unwrap_or_default())
         .into_iter()
         .filter(|declaration| declaration.name == "clip-path")
-        .max_by_key(|declaration| declaration.important);
-    match inline {
-        Some(declaration) => parse_clip_path(declaration.value, false)
-            .map(|clip| (clip, Some(declaration.important)))
-            .or_else(|| {
-                let clip = parse_clip_path(node.attribute("clip-path")?, true)?;
-                Some((clip, None))
-            }),
+    {
+        let clip = match parse_clip_path(declaration.value, false) {
+            Some(clip) => Some(clip),
+            None if other_clip_value(declaration.value) => None,
+            None => continue,
+        };
+        if winner
+            .as_ref()
+            .is_none_or(|(_, important)| declaration.important || !important)
+        {
+            winner = Some((clip, declaration.important));
+        }
+    }
+    match winner {
+        Some((clip, important)) => clip.map(|clip| (clip, Some(important))),
         None => Some((parse_clip_path(node.attribute("clip-path")?, true)?, None)),
     }
+}
+
+/// Whether `value` is a valid `clip-path` that names no basic shape this
+/// reader writes out: `none`, a reference, a shape it leaves to the SVG
+/// renderer, a CSS-wide keyword or a value with a variable in it.
+fn other_clip_value(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    matches!(
+        value.as_str(),
+        "none" | "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+    ) || ["url(", "path(", "shape("]
+        .iter()
+        .any(|start| value.starts_with(start))
+        || value.contains("var(")
 }
 
 /// Reads `<basic-shape> || <geometry-box>` (CSS Masking 1 §6.1). A box alone
