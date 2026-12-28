@@ -403,6 +403,34 @@ fn a_huge_curved_shape_flattens_into_a_bounded_outline() {
 }
 
 #[test]
+fn a_shape_with_no_area_takes_no_room() {
+    let first = |shape: &str| {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='width: 200px'>\
+             <div style='float: left; width: 100px; height: 100px; \
+             shape-outside: {shape}'></div><i id=a></i></div>"
+        ));
+        at(&boxes, "a")
+    };
+    // The lines Chromium lays out beside these shapes.
+    for shape in [
+        "circle(0px at 50px 5px)",
+        "ellipse(0px 20px at 50px 5px)",
+        "polygon(0 0, 50px 0, 60px 0)",
+        "inset(5px 100px 5px 0)",
+    ] {
+        assert_eq!(first(shape), [0.0, 0.0], "{shape}");
+    }
+    // A margin widens the empty shape into an area, and a polygon with an
+    // area keeps it.
+    assert_eq!(
+        first("circle(0px at 50px 5px); shape-margin: 5px"),
+        [55.0, 0.0]
+    );
+    assert_eq!(first("polygon(0 0, 50px 5px, 0 10px)"), [50.0, 0.0]);
+}
+
+#[test]
 fn an_image_with_no_natural_size_takes_it_from_the_content_box() {
     let svg = |attrs: &str, content: &str| {
         format!(

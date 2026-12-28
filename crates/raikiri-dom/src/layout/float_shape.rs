@@ -138,8 +138,17 @@ impl FloatShape {
         let margin = lengths
             .px(cv.shape_margin, f64::from(boxes.containing_width))
             .max(0.0) as f32;
+        // A shape with no area and no margin to widen it, as a circle of
+        // radius zero or a polygon on a line, is an empty float area that takes no room from the
+        // lines (Chromium leaves them where they would be with no float).
+        let bounds = kurbo::Shape::bounding_box(&path);
+        let outlines = if margin == 0.0 && (bounds.width() < 1e-6 || bounds.height() < 1e-6) {
+            Vec::new()
+        } else {
+            flatten(&path)
+        };
         Some(Self {
-            outlines: flatten(&path),
+            outlines,
             margin,
             size: boxes.size,
         })
