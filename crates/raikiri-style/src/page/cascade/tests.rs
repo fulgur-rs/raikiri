@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 229;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 232;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5398,6 +5398,15 @@ property_key_samples! {
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
     TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
+    TextBoxTrim => PropertyValue::TextBoxTrim(crate::property::TextBoxTrim::TrimStart),
+    TextBoxEdge => PropertyValue::TextBoxEdge(crate::property::TextBoxEdge::Edges {
+        over: crate::property::TextEdge::Cap,
+        under: crate::property::TextEdge::Alphabetic,
+    }),
+    TextBox => PropertyValue::TextBox(crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    }),
     // CSS Motion Path 1 §2 — non-initial values; the lengths are relative
     // so that page absolutization has work to do.
     OffsetPath => PropertyValue::OffsetPath(crate::property::OffsetPath::Ray {
@@ -6075,6 +6084,9 @@ property_value_variant_registry! {
     Opacity,
     Isolation,
     TransformBox,
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
     OffsetPath,
     OffsetDistance,
     OffsetPosition,
@@ -6563,6 +6575,9 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             PropertyValue::TextEmphasisStyle(_)
             | PropertyValue::TextEmphasisColor(_)
             | PropertyValue::TextEmphasis(_) => None,
+            PropertyValue::TextBoxTrim(_)
+            | PropertyValue::TextBoxEdge(_)
+            | PropertyValue::TextBox(_) => None,
             PropertyValue::TextSpacingTrim(_) | PropertyValue::TextSpacingShorthand(_) => None,
             PropertyValue::LineBreak(_) => None,
             PropertyValue::TextJustify(_) => None,

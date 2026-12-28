@@ -161,6 +161,8 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         false,
         &["fill-box", "content-box", "view-box"],
     ),
+    ("text-box-trim", false, &["trim-start", "trim-both", "none"]),
+    ("text-box-edge", true, &["cap alphabetic", "ex", "auto"]),
     (
         "offset-path",
         false,
