@@ -3,11 +3,12 @@
 
 use kurbo::{BezPath, Point, Rect};
 use raikiri_style::property::{
-    BasicShape, CssPosition, FillRule, InsetBorderRadius, Length, ShapeRadius,
+    BasicShape, CssPosition, FillRule, InsetBorderRadius, Length, LengthPercentageOrCalc,
+    ShapeRadius,
 };
 use raikiri_style::{
     ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ResolveContext,
-    resolve_css_position, resolve_length_percentage,
+    resolve_css_position, resolve_length_percentage, resolve_length_percentage_or_calc,
 };
 
 /// What resolves the lengths of a basic shape.
@@ -32,8 +33,21 @@ impl ShapeLengths<'_> {
         if value.is_finite() { value } else { 0.0 }
     }
 
+    /// `length`, which may be a `calc()` of a length and a percentage, in
+    /// px, a percentage of `basis`. It keeps its sign.
+    pub(crate) fn signed_px(&self, length: LengthPercentageOrCalc, basis: f64) -> f64 {
+        let value = resolve_length_percentage_or_calc(
+            length,
+            self.font_size,
+            self.line_height,
+            self.context,
+        )
+        .resolve_signed(basis);
+        if value.is_finite() { value } else { 0.0 }
+    }
+
     /// The point `position` names in `rect`, its center when `None`.
-    fn point(&self, position: Option<CssPosition>, rect: Rect) -> Point {
+    pub(crate) fn point(&self, position: Option<CssPosition>, rect: Rect) -> Point {
         let Some(position) = position else {
             return rect.center();
         };

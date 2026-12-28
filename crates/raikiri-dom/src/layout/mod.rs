@@ -43,6 +43,7 @@ pub(crate) mod context;
 pub(crate) mod dispatch;
 pub(crate) mod float_shape;
 pub(crate) mod protocol;
+mod shape_gradient;
 pub(crate) mod style_views;
 pub(crate) mod table;
 #[doc(hidden)]

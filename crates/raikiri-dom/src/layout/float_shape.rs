@@ -5,7 +5,7 @@
 use crate::shape_geometry::{ResolvedShape, ShapeLengths, resolve_basic_shape};
 use kurbo::{BezPath, PathEl, Point, Rect, Shape};
 use raikiri_layout_geometry::Edges;
-use raikiri_style::property::{ShapeBox, ShapeOutside};
+use raikiri_style::property::{BackgroundImage, ShapeBox, ShapeOutside};
 use raikiri_style::{ComputedValues, ResolveContext, used_line_height_length};
 
 use super::protocol::FloatDirection;
@@ -167,6 +167,14 @@ impl FloatShape {
                         path
                     }
                 }
+            }
+            ShapeOutside::Image(BackgroundImage::Gradient(gradient)) => {
+                // A gradient is drawn over the content box, whose size it
+                // takes as it has no natural size (CSS Shapes 1 §4.1).
+                let (rect, _) = reference_box(cv, boxes, ShapeBox::ContentBox);
+                let raster =
+                    super::shape_gradient::alpha_raster(gradient, rect, &lengths, cv.color)?;
+                image_path(&raster, rect, cv.shape_image_threshold)
             }
             ShapeOutside::Image(_) => {
                 let image = image?;
