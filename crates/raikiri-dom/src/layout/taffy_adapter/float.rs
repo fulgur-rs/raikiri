@@ -24,6 +24,22 @@ pub(crate) struct FloatContext {
     /// knows nothing of them, so neither floats nor boxes placed after them
     /// move for them (see [`Self::extend_for_lines`]).
     line_extensions: Vec<LineExtension>,
+    /// Every float placed, so that the lines beside a float with
+    /// `shape-outside` can be broken against its float area rather than
+    /// the margin box the library knows.
+    areas: Vec<FloatArea>,
+    /// Whether any of [`Self::areas`] has a shape.
+    has_shapes: bool,
+}
+
+/// The margin box of a placed float, in the coordinates of the floats, and
+/// its float area when `shape-outside` gives it one.
+#[derive(Debug, Clone)]
+struct FloatArea {
+    direction: FloatDirection,
+    origin: Point<f32>,
+    size: Size<f32>,
+    shape: Option<std::sync::Arc<crate::layout::float_shape::FloatShape>>,
 }
 
 /// A band below a float that the lines of the flow are broken against as if
@@ -39,6 +55,10 @@ pub(crate) struct LineExtension {
     pub(crate) bottom: f32,
 }
 
+/// How far past a whole pixel, in px, a shape edge may reach and still
+/// round to it: more than the error of the flattened curves.
+pub(crate) const SNAP_SLACK: f32 = 0.01;
+
 impl FloatContext {
     /// A context that holds no float and has no width.
     #[inline]
@@ -47,7 +67,83 @@ impl FloatContext {
             inner: taffy::FloatContext::new(),
             width: 0.0,
             line_extensions: Vec::new(),
+            areas: Vec::new(),
+            has_shapes: false,
         }
+    }
+
+    /// Gives the float placed last the float area `shape`, in the
+    /// coordinates of its margin box.
+    pub(crate) fn shape_last_float(
+        &mut self,
+        shape: std::sync::Arc<crate::layout::float_shape::FloatShape>,
+    ) {
+        if let Some(area) = self.areas.last_mut() {
+            area.shape = Some(shape);
+            self.has_shapes = true;
+        }
+    }
+
+    /// Whether a float placed in the context has a shape.
+    pub(crate) fn has_shapes(&self) -> bool {
+        self.has_shapes
+    }
+
+    /// The inline edges that the floats leave a line from `top` to `bottom`,
+    /// in the coordinates of the floats, when a float with a shape is beside
+    /// it: the start the left floats push it past and the end the right ones
+    /// pull it before, each `None` when no float on that side takes room
+    /// there. `None` when no float with a shape is beside the line, and the
+    /// library's segments hold the room.
+    pub(crate) fn shaped_line_edges(&self, top: f32, bottom: f32) -> Option<[Option<f32>; 2]> {
+        if !self.has_shapes {
+            return None;
+        }
+        let beside = |area: &&FloatArea| {
+            area.origin.y < bottom.max(top + 0.001) && area.origin.y + area.size.height > top
+        };
+        if !self
+            .areas
+            .iter()
+            .filter(beside)
+            .any(|area| area.shape.is_some())
+        {
+            return None;
+        }
+        let mut edges = [None::<f32>; 2];
+        for area in self.areas.iter().filter(beside) {
+            let left = area.direction == FloatDirection::Left;
+            let edge = match &area.shape {
+                Some(shape) => {
+                    let Some(edge) = shape.inline_edge(
+                        top - area.origin.y,
+                        bottom - area.origin.y,
+                        area.direction,
+                    ) else {
+                        continue;
+                    };
+                    // The edge rounds to a whole pixel away from the float,
+                    // so that the text beside a curve starts on the pixel
+                    // grid whatever the flattening of the curve, as it does
+                    // beside a box.
+                    let edge = area.origin.x + edge;
+                    if left {
+                        (edge - SNAP_SLACK).ceil()
+                    } else {
+                        (edge + SNAP_SLACK).floor()
+                    }
+                }
+                None if left => area.origin.x + area.size.width,
+                None => area.origin.x,
+            };
+            let slot = &mut edges[area.direction as usize];
+            *slot = Some(match *slot {
+                None => edge,
+                Some(other) if left => other.max(edge),
+                Some(other) => other.min(edge),
+            });
+        }
+        Some(edges)
     }
 
     /// Breaks the lines between `top` and `bottom` against the float placed
@@ -142,13 +238,20 @@ impl FloatContext {
         direction: FloatDirection,
         clear: Clear,
     ) -> Point<f32> {
-        Point::from_taffy(self.inner.place_floated_box(
+        let origin = Point::from_taffy(self.inner.place_floated_box(
             floated_box.into_taffy(),
             self.clearance_floor(min_y, clear),
             containing_block_insets,
             direction.into_taffy(),
             taffy::Clear::None,
-        ))
+        ));
+        self.areas.push(FloatArea {
+            direction,
+            origin,
+            size: floated_box,
+            shape: None,
+        });
+        origin
     }
 
     /// The room for a box that establishes a formatting context, starting no

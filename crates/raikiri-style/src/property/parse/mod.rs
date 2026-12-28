@@ -1647,6 +1647,14 @@ pub(crate) fn parse_property_grammar(
         // Grammar (`<basic-shape>`-free subset — see `ClipPath` doc's
         // scope carving note): `<clip-source> | <geometry-box> | none`.
         "clip-path" => parse_clip_path(input).map(PropertyValue::ClipPath),
+        // CSS Shapes 1 §4.
+        "shape-outside" => parse_shape_outside(input).map(PropertyValue::ShapeOutside),
+        "shape-margin" => {
+            let length = parse_length_value(input, true)?;
+            (length.payload() >= 0.0).then_some(PropertyValue::ShapeMargin(length))
+        }
+        "shape-image-threshold" => parse_opacity_value(input)
+            .map(|value| PropertyValue::ShapeImageThreshold(value.clamp(0.0, 1.0))),
         // CSS Transforms Level 1 §4 <https://www.w3.org/TR/css-transforms-1/#transform-property>.
         // `none` empty list convention — see `PropertyValue::Transform` doc.
         "transform" => parse_transform(input).map(|v| {

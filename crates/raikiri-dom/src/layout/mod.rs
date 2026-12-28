@@ -41,6 +41,7 @@ pub(crate) mod block_axis_style;
 pub(crate) mod box_style_data;
 pub(crate) mod context;
 pub(crate) mod dispatch;
+pub(crate) mod float_shape;
 pub(crate) mod protocol;
 pub(crate) mod style_views;
 pub(crate) mod table;
