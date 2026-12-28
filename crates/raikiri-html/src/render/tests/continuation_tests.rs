@@ -149,16 +149,28 @@ fn a_vertical_paragraph_continues_at_the_height_of_later_pages() {
 fn a_vertical_body_cannot_restart_the_document_after_a_narrow_page() {
     // The 224px body fits on the first page. After the first 32px article
     // the remaining 192px can extend 2px beyond the next 190px page.
+    assert_alternating_article_pages("writing-mode:vertical-rl", 16.0, 7);
+}
+
+#[test]
+fn a_negative_body_margin_cannot_leave_sideways_text_below_the_page() {
+    // Restarting at the body can silently reuse a 171px inline size on
+    // the 150px pages, putting the bottom-to-top runs outside the sheet.
+    // Give that retry room to finish so the test also checks placement.
+    assert_alternating_article_pages("writing-mode:sideways-lr;margin-block-start:-1px", 15.0, 64);
+}
+
+fn assert_alternating_article_pages(body_style: &str, first_width: f32, limit: u32) {
     let articles: String = (0..7)
         .map(|i| format!("<article><h2>A{i}</h2><p>B{i}</p></article>"))
         .collect();
     let html = format!(
         "<!doctype html><style>@page{{size:240px 150px;margin:0}}\
          @page:left{{size:190px 171px}}body,h2,p{{margin:0;font:12px/16px Ahem}}\
-         body{{writing-mode:vertical-rl}}div{{display:flow-root}}\
+         body{{{body_style}}}div{{display:flow-root}}\
          article+article{{break-before:page}}</style><div>{articles}</div>"
     );
-    let out = run_with_page_limit(&html, 7);
+    let out = run_with_page_limit(&html, limit);
     assert_eq!(out.slices.len(), 7);
     for page in 0..7 {
         let (doc, cascade) = out.layout_for_page(page);
@@ -166,7 +178,16 @@ fn a_vertical_body_cannot_restart_the_document_after_a_narrow_page() {
         let words: Vec<_> = runs.iter().map(|r| r.text.to_owned()).collect();
         assert_eq!(words, [format!("A{page}"), format!("B{page}")]);
         let height = if page % 2 == 0 { 150.0 } else { 171.0 };
-        assert_eq!(text_sizes(&out, page), [(16.0, height); 2]);
+        for run in runs {
+            assert!(
+                (0.0..=height).contains(&run.origin.1),
+                "page {page} at {:?}",
+                run.origin
+            );
+        }
+        // A negative start margin clips only the very first column.
+        let width = if page == 0 { first_width } else { 16.0 };
+        assert_eq!(text_sizes(&out, page), [(width, height), (16.0, height)]);
     }
 }
 
