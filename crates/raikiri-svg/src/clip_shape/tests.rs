@@ -445,3 +445,18 @@ fn inset_radii_are_percentages_of_the_reference_box() {
         resolved(&rect_with("inset(10px round 10px / 5px)"))
     );
 }
+
+#[test]
+fn a_clipped_use_is_measured_with_the_transform_of_what_it_draws() {
+    let source = resolved(
+        r##"<rect id="r" width="10" height="10" transform="translate(50 0)" clip-path="inset(0)"/><use id="a" href="#r" y="10" clip-path="inset(0)"/>"##,
+    );
+    assert_eq!(
+        clip_of(&source, "a").map(|(bounds, _)| bounds),
+        Some([50.0, 0.0, 60.0, 10.0])
+    );
+    assert_eq!(
+        clip_of(&source, "r").map(|(bounds, _)| bounds),
+        Some([0.0, 0.0, 10.0, 10.0])
+    );
+}

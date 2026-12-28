@@ -220,6 +220,71 @@ pub(crate) fn resolve(
     Ok(source)
 }
 
+/// The requests at `indices` of `elements`, every element in preorder, by
+/// their positions in `indices`, in rounds in which no element's box is
+/// drawn from another's: neither lies inside the other, or inside what a
+/// `use` inside the other draws.
+pub(crate) fn measurement_rounds(
+    elements: &[roxmltree::Node<'_, '_>],
+    indices: &[usize],
+    budget: &mut SelectorFreezeBudget,
+) -> Result<Vec<Vec<usize>>, SvgError> {
+    let first_with_id = first_with_id(elements);
+    let ends: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .map(|(index, node)| index + node.descendants().filter(|n| n.is_element()).count() - 1)
+        .collect();
+    let target = |element: usize| {
+        let id = elements[element]
+            .attributes()
+            .find(|attribute| attribute.name() == "href")
+            .and_then(|attribute| href_id(attribute.value()))?;
+        let target = first_with_id.get(id)?;
+        elements.iter().position(|node| node == target)
+    };
+    // The elements whose subtrees each requested element's box draws.
+    let mut reach = Vec::with_capacity(indices.len());
+    for &index in indices {
+        let mut starts = vec![index];
+        let mut seen = BTreeSet::from([index]);
+        let mut next = 0;
+        while let Some(&start) = starts.get(next) {
+            next += 1;
+            let end = ends[start];
+            SelectorFreezeBudget::consume(&mut budget.checks, end + 1 - start)?;
+            for element in start..=end {
+                if let Some(target) = target(element)
+                    && seen.insert(target)
+                {
+                    starts.push(target);
+                }
+            }
+        }
+        reach.push(starts);
+    }
+    let draws_from = |from: usize, other: usize| {
+        indices[from] != indices[other]
+            && reach[from]
+                .iter()
+                .any(|&start| (start..=ends[start]).contains(&indices[other]))
+    };
+    let mut rounds: Vec<Vec<usize>> = Vec::new();
+    for position in 0..indices.len() {
+        SelectorFreezeBudget::consume(&mut budget.checks, indices.len())?;
+        let round = rounds.iter_mut().find(|round| {
+            round
+                .iter()
+                .all(|&other| !draws_from(position, other) && !draws_from(other, position))
+        });
+        match round {
+            Some(round) => round.push(position),
+            None => rounds.push(vec![position]),
+        }
+    }
+    Ok(rounds)
+}
+
 /// The first element of `elements` with each `id`, which a reference to the
 /// `id` names.
 fn first_with_id<'a, 'input>(

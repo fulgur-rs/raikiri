@@ -103,18 +103,12 @@ pub(crate) fn resolve(
         .map(|(&index, (clip, _))| (index, clip.reference))
         .collect();
     // The probe drops the transform of each element it measures, so an
-    // element and one inside it are measured apart, each with the other's
-    // transform in place. Elements at one depth are never inside each other.
-    let mut depths = BTreeMap::<usize, Vec<usize>>::new();
-    for (position, &(index, _)) in requests.iter().enumerate() {
-        let depth = elements[index]
-            .ancestors()
-            .filter(|node| node.is_element())
-            .count();
-        depths.entry(depth).or_default().push(position);
-    }
+    // element is measured apart from those its box is drawn from: the
+    // elements inside it and what a `use` among them draws.
+    let indices: Vec<usize> = requests.iter().map(|&(index, _)| index).collect();
+    let rounds = transform_box::measurement_rounds(&elements, &indices, budget)?;
     let mut boxes = vec![None; requests.len()];
-    for positions in depths.values() {
+    for positions in &rounds {
         let round: Vec<_> = positions
             .iter()
             .map(|&position| requests[position])
