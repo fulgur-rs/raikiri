@@ -388,3 +388,16 @@ fn a_tentative_shape_that_misses_the_line_takes_none_of_it() {
         assert!(x <= 20.0 && y == 0.0, "{id}: {x}, {y}");
     }
 }
+
+#[test]
+fn a_huge_curved_shape_flattens_into_a_bounded_outline() {
+    for shape in ["circle(1e30px)", "ellipse(1e30px 1e29px)"] {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='width: 200px'>\
+             <div style='float: left; width: 100px; height: 100px; \
+             shape-outside: {shape}'></div><i id=a></i></div>"
+        ));
+        // The shape covers the whole margin box, so the line starts after it.
+        assert_eq!(at(&boxes, "a"), [100.0, 0.0], "{shape}");
+    }
+}

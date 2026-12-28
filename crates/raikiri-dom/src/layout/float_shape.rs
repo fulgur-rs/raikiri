@@ -13,6 +13,14 @@ use super::protocol::FloatDirection;
 /// How far apart the points of a curve are flattened, in px.
 const TOLERANCE: f64 = 0.002;
 
+/// The flattening tolerance for a curve `extent` px across: [`TOLERANCE`],
+/// relaxed for a huge curve so that it flattens into a bounded number of
+/// points (a millionth of its size, under a pixel for any shape a page can
+/// show whole).
+fn tolerance(extent: f64) -> f64 {
+    TOLERANCE.max(extent.abs() * 1e-6)
+}
+
 /// The longest step between the points of an outline that `shape-margin`
 /// rounds, in px.
 const MARGIN_STEP: f32 = 0.25;
@@ -83,10 +91,11 @@ impl FloatShape {
                 match resolve_basic_shape(shape, rect, &lengths)? {
                     ResolvedShape::Inset { rect, radii } => rounded_rect(rect, radii),
                     ResolvedShape::Circle { center, radius } => {
-                        kurbo::Circle::new(center, radius).to_path(TOLERANCE)
+                        kurbo::Circle::new(center, radius).to_path(tolerance(radius))
                     }
                     ResolvedShape::Ellipse { center, radii } => {
-                        kurbo::Ellipse::new(center, radii, 0.0).to_path(TOLERANCE)
+                        kurbo::Ellipse::new(center, radii, 0.0)
+                            .to_path(tolerance(radii.0.max(radii.1)))
                     }
                     ResolvedShape::Polygon(points, _) => polygon(&points),
                     resolved => {
@@ -379,7 +388,9 @@ fn polygon(points: &[Point]) -> BezPath {
 fn flatten(path: &BezPath) -> Vec<Vec<(f32, f32)>> {
     let mut outlines: Vec<Vec<(f32, f32)>> = Vec::new();
     let point = |p: Point| (p.x as f32, p.y as f32);
-    kurbo::flatten(path.iter(), TOLERANCE, |element| match element {
+    let bounds = path.control_box();
+    let tolerance = tolerance(bounds.width().max(bounds.height()));
+    kurbo::flatten(path.iter(), tolerance, |element| match element {
         PathEl::MoveTo(p) => outlines.push(vec![point(p)]),
         // Every outline kurbo flattens starts with a move.
         PathEl::LineTo(p) => outlines
