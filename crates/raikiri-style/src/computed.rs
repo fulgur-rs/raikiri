@@ -27,17 +27,17 @@ use crate::property::{
     GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
     HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
-    ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue,
-    RubyPosition, SelfAlignmentValue, ShapeOutside, Sides, TableLayoutValue, TextAlign,
-    TextAlignLast, TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify,
-    TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition,
-    TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
-    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
-    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    initial_font_family,
+    ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
+    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, ShapeOutside, Sides,
+    TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
+    TextDecorationColor, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
+    TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
+    TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
+    TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
+    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
+    empty_quotes_entries, empty_string_set_entries, initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -45,12 +45,12 @@ use crate::resolve::{
     ComputedCssPositionOffset, ComputedFlexBasis, ComputedGridTemplateTracks,
     ComputedGridTrackSize, ComputedLength, ComputedLengthPercentage,
     ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
-    ComputedLengthPercentageOrNormal, ComputedLetterSpacing, ComputedLineHeight, ComputedOutline,
-    ComputedOverflowClipMargin, ComputedTabSize, ComputedTextDecorationInset,
-    ComputedTextDecorationThickness, ComputedTextIndent, ComputedTextShadow,
-    ComputedTextUnderlineOffset, ComputedTransformFunction, ComputedWordSpacing,
-    empty_computed_box_shadow_list, empty_computed_text_shadow_list, empty_computed_transform_list,
-    initial_computed_grid_auto_track_list,
+    ComputedLengthPercentageOrNormal, ComputedLetterSpacing, ComputedLineHeight,
+    ComputedOffsetAnchor, ComputedOffsetPosition, ComputedOutline, ComputedOverflowClipMargin,
+    ComputedTabSize, ComputedTextDecorationInset, ComputedTextDecorationThickness,
+    ComputedTextIndent, ComputedTextShadow, ComputedTextUnderlineOffset, ComputedTransformFunction,
+    ComputedWordSpacing, empty_computed_box_shadow_list, empty_computed_text_shadow_list,
+    empty_computed_transform_list, initial_computed_grid_auto_track_list,
 };
 
 /// Pixel value corresponding to the CSS initial `font-size` value (`medium`).
@@ -2140,6 +2140,24 @@ pub struct ComputedValues {
     /// `shape-image-threshold` (CSS Shapes 1 §4.2). **non-inherited**,
     /// initial `0`, within `0..=1`.
     pub shape_image_threshold: f32,
+    /// `offset-path` (CSS Motion Path 1 §2.1). **non-inherited**, initial
+    /// `none`. As specified, like [`Self::clip_path`]: the painter resolves
+    /// its lengths against the containing block. When it is not `none`,
+    /// [`Self::transform`] holds [`ComputedTransformFunction::OffsetPath`]
+    /// where the offset transform applies.
+    pub offset_path: OffsetPath,
+    /// `offset-distance` (CSS Motion Path 1 §2.3). **non-inherited**,
+    /// initial `0`; a percentage is of the path's length.
+    pub offset_distance: ComputedLengthPercentageOrCalc,
+    /// `offset-position` (CSS Motion Path 1 §2.2). **non-inherited**,
+    /// initial `normal`.
+    pub offset_position: ComputedOffsetPosition,
+    /// `offset-anchor` (CSS Motion Path 1 §2.5). **non-inherited**, initial
+    /// `auto`.
+    pub offset_anchor: ComputedOffsetAnchor,
+    /// `offset-rotate` (CSS Motion Path 1 §2.4). **non-inherited**, initial
+    /// `auto`.
+    pub offset_rotate: OffsetRotate,
     /// `filter`. **non-inherited**, initial: `none` (empty list,
     /// [`empty_filter_list`]) (CSS Filter Effects Level 1 §5 "The filter
     /// property" <https://www.w3.org/TR/filter-effects-1/#FilterProperty>,
@@ -2149,6 +2167,10 @@ pub struct ComputedValues {
     /// implementation gap). Same `Arc<Vec<..>>` payload shape as
     /// [`Self::transform`] otherwise.
     pub filter: Arc<Vec<FilterFunction>>,
+    /// `backdrop-filter`. **non-inherited**, initial `none` (an empty list),
+    /// computed as specified (Filter Effects 2 §3); the shape of
+    /// [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// `table-layout`. **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4 "Table Layout Algorithm"
     /// <https://www.w3.org/TR/css-tables-3/#table-layout-property>,
@@ -2175,6 +2197,9 @@ pub struct ComputedValues {
     /// `-webkit-box-orient`. **non-inherited**, initial:
     /// [`WebkitBoxOrient::Horizontal`]. Computed value = specified value.
     pub webkit_box_orient: WebkitBoxOrient,
+    /// The gap decorations other than `column-rule-*` (CSS Gaps 1).
+    /// **non-inherited**, initial: [`ComputedGapRules::INITIAL`].
+    pub gap_rules: ComputedGapRules,
     /// `border-collapse`. **inherited**, initial:
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6 "Borders"
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>,
@@ -2273,7 +2298,8 @@ impl ComputedValues {
         let individual = [self.translate, self.rotate, self.scale]
             .iter()
             .filter(|f| f.is_some())
-            .count();
+            .count()
+            + usize::from(self.offset_path != OffsetPath::None);
         self.transform.get(individual..).unwrap_or_default()
     }
 
@@ -2733,9 +2759,15 @@ impl ComputedValues {
             shape_outside: ShapeOutside::None,
             shape_margin: crate::Length::Px(0.0),
             shape_image_threshold: 0.0,
+            offset_path: OffsetPath::None,
+            offset_distance: ComputedLengthPercentageOrCalc::Px(0.0),
+            offset_position: ComputedOffsetPosition::Normal,
+            offset_anchor: ComputedOffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // CSS Filter Effects Level 1 §5: initial filter is `none`
             // (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: initial table-layout is `auto`
             // (not inherited).
             table_layout: TableLayoutValue::Auto,
@@ -2743,6 +2775,7 @@ impl ComputedValues {
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
             webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: ComputedGapRules::INITIAL,
             // CSS Tables 3 §6: initial border-collapse is `separate`
             // (inherited; used to seed the root).
             border_collapse: BorderCollapseValue::Separate,
@@ -2825,3 +2858,50 @@ pub use cssom::ComputedProperty;
 
 #[cfg(test)]
 mod tests;
+
+/// The computed gap decorations other than `column-rule-*` (CSS Gaps 1
+/// <https://drafts.csswg.org/css-gaps-1/>). All of them are non-inherited.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComputedGapRules {
+    /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
+    pub row_rule: ComputedBorder,
+    /// `column-rule-break`.
+    pub column_break: crate::property::RuleBreak,
+    /// `row-rule-break`.
+    pub row_break: crate::property::RuleBreak,
+    /// The insets in [`crate::property::GapRuleInsetSlot::ALL`] order, with
+    /// relative lengths absolutized; `Normal` is `overlap-join`.
+    pub insets: [ComputedLengthPercentageOrNormal; 8],
+    /// `column-rule-visibility-items`.
+    pub column_visibility: crate::property::RuleVisibilityItems,
+    /// `row-rule-visibility-items`.
+    pub row_visibility: crate::property::RuleVisibilityItems,
+    /// `rule-overlap`.
+    pub overlap: crate::property::RuleOverlap,
+}
+
+impl ComputedGapRules {
+    /// The initial values.
+    pub const INITIAL: Self = Self {
+        row_rule: ComputedBorder {
+            width: ComputedLength::ZERO,
+            style: BorderStyle::None,
+            color: BorderColor::CurrentColor,
+        },
+        column_break: crate::property::RuleBreak::Normal,
+        row_break: crate::property::RuleBreak::Normal,
+        insets: [ComputedLengthPercentageOrNormal::Px(0.0); 8],
+        column_visibility: crate::property::RuleVisibilityItems::Normal,
+        row_visibility: crate::property::RuleVisibilityItems::Normal,
+        overlap: crate::property::RuleOverlap::RowOverColumn,
+    };
+
+    /// The inset of `slot`.
+    pub fn inset(
+        &self,
+        slot: crate::property::GapRuleInsetSlot,
+    ) -> ComputedLengthPercentageOrNormal {
+        self.insets[slot.index()]
+    }
+}

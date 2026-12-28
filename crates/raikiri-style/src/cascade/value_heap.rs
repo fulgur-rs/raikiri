@@ -25,7 +25,7 @@ use crate::property::{
     BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
     FilterFunction, FontFeatureSettings, FontLanguageOverride, FontPaletteValue,
     FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue, HyphenateCharacter,
-    ListStyleType, PositionValue, ShapeOutside, TextEmphasisStyle,
+    ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -212,11 +212,18 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         shape_outside,
         shape_margin: _,
         shape_image_threshold: _,
+        offset_path,
+        offset_distance: _,
+        offset_position: _,
+        offset_anchor: _,
+        offset_rotate: _,
         filter,
+        backdrop_filter,
         table_layout: _,
         text_overflow: _,
         line_clamp: _,
         webkit_box_orient: _,
+        gap_rules: _,
         border_collapse: _,
         border_spacing: _,
         caption_side: _,
@@ -280,8 +287,18 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
         + shape_outside_heap(shape_outside)
+        + offset_path_heap(offset_path)
         + list(transform, &parent.transform, |_| 0)
-        + list(filter, &parent.filter, |filter| match filter { FilterFunction::Url(url) => url.capacity() as u64, _ => 0 })
+        + list(filter, &parent.filter, filter_heap)
+        + list(backdrop_filter, &parent.backdrop_filter, filter_heap)
+}
+
+/// The heap of one filter function: the text of a `url()`.
+fn filter_heap(filter: &FilterFunction) -> u64 {
+    match filter {
+        FilterFunction::Url(url) => url.capacity() as u64,
+        _ => 0,
+    }
 }
 
 /// The heap of a string, which a short one keeps inline.
@@ -577,6 +594,16 @@ fn shape_outside_heap(value: &ShapeOutside) -> u64 {
     }
 }
 
+/// `offset-path` is not inherited either.
+fn offset_path_heap(value: &OffsetPath) -> u64 {
+    match value {
+        OffsetPath::Url { url, .. } => url.capacity() as u64,
+        OffsetPath::Shape { shape, .. } => basic_shape_heap(shape),
+        _ => 0,
+    }
+}
+
+/// The heap a boxed `<basic-shape>` holds.
 fn basic_shape_heap(shape: &BasicShape) -> u64 {
     size_of::<BasicShape>() as u64
         + match shape {

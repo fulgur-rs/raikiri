@@ -187,7 +187,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         } = placement;
         if placement.transformable
             && !translation_only(cv)
-            && !self.push_transform(cv, layout, paint_x, paint_y)
+            && !self.push_transform(node_id, cv, layout, paint_x, paint_y)
         {
             return None;
         }
@@ -348,7 +348,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             (has_border
                 || cv.background_color.a > 0
                 || cv.has_background_image()
-                || !cv.box_shadow.is_empty())
+                || !cv.box_shadow.is_empty()
+                || !cv.backdrop_filter.is_empty())
                 && raikiri_dom::paint_rules::border_radius_applies(cv),
         );
         let own_shift = self.own_vertical_align_shift(node, node_id, cv, parent_font_size);
@@ -540,6 +541,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     /// and its subtree.
     fn push_transform(
         &mut self,
+        node_id: usize,
         cv: &ComputedValues,
         layout: BoxLayout,
         paint_x: f32,
@@ -552,6 +554,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             layout.size.width,
             layout.size.height,
             reference_insets(cv, layout),
+            Affine::new(raikiri_dom::paint_rules::offset_transform(
+                self.document,
+                self.cascade,
+                node_id,
+            )),
         );
         // spec: https://www.w3.org/TR/css-transforms-1/#transform-function-lists
         // A singular matrix hides the element and its subtree.

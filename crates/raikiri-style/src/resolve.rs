@@ -179,11 +179,11 @@ use crate::property::{
     FlexBasisValue, Gradient, GradientColorInterpolation, GradientColorStop, GridInflexibleBreadth,
     GridRepeatCount, GridTemplateTracks, GridTrackBreadth, GridTrackList, GridTrackListComponent,
     GridTrackRepeat, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, LetterSpacingValue, LineHeight, LinearGradient, MixColorSpace, Outline,
-    OutlineColor, OutlineStyle, RadialGradient, RadialSize, RelativeCalcLengthPercentage,
-    RelativeCalcUnit, TabSize, TextDecorationInset, TextDecorationThickness, TextIndentLength,
-    TextShadowColor, TextShadowItem, TextShadowLength, TextUnderlineOffset, TransformFunction,
-    VerticalAlign, WordSpacingValue,
+    LengthPercentageOrCalc, LetterSpacingValue, LineHeight, LinearGradient, MixColorSpace,
+    OffsetAnchor, OffsetPosition, Outline, OutlineColor, OutlineStyle, RadialGradient, RadialSize,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, TabSize, TextDecorationInset,
+    TextDecorationThickness, TextIndentLength, TextShadowColor, TextShadowItem, TextShadowLength,
+    TextUnderlineOffset, TransformFunction, VerticalAlign, WordSpacingValue,
 };
 
 // ---------------------------------------------------------------------------
@@ -621,6 +621,30 @@ pub struct ComputedCssPosition {
     pub horizontal: ComputedCssPositionOffset,
     /// Vertical-axis offset.
     pub vertical: ComputedCssPositionOffset,
+}
+
+/// Computed `offset-position` (counterpart of
+/// [`crate::property::OffsetPosition`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ComputedOffsetPosition {
+    /// `normal`.
+    Normal,
+    /// `auto`.
+    Auto,
+    /// A position in the reference box.
+    Position(ComputedCssPosition),
+}
+
+/// Computed `offset-anchor` (counterpart of
+/// [`crate::property::OffsetAnchor`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ComputedOffsetAnchor {
+    /// `auto`.
+    Auto,
+    /// A position in the element's reference box.
+    Position(ComputedCssPosition),
 }
 
 /// Computed `background-size` (the computed counterpart of
@@ -1467,6 +1491,11 @@ pub enum ComputedTransformFunction {
     SkewX(Angle),
     /// `skewY(<angle>)`.
     SkewY(Angle),
+    /// Where the offset transform of `offset-path` applies (CSS Transforms
+    /// Level 2 §6). It depends on the containing block, so the painter
+    /// works it out from the element's `offset-*` values and layout; on
+    /// its own it is the identity.
+    OffsetPath,
 }
 
 impl ComputedTransformFunction {
@@ -4350,7 +4379,7 @@ pub(crate) fn lift_transform(
         computed
             .iter()
             .copied()
-            .map(lift_transform_function)
+            .filter_map(lift_transform_function)
             .collect(),
     )
 }
@@ -4359,11 +4388,13 @@ pub(crate) fn lift_transform(
 pub(crate) fn lift_individual_transform(
     computed: Option<ComputedTransformFunction>,
 ) -> Option<TransformFunction> {
-    computed.map(lift_transform_function)
+    computed.and_then(lift_transform_function)
 }
 
-fn lift_transform_function(function: ComputedTransformFunction) -> TransformFunction {
-    match function {
+/// The specified form of a computed transform function; `None` for the
+/// offset transform, which no specified function stands for.
+fn lift_transform_function(function: ComputedTransformFunction) -> Option<TransformFunction> {
+    Some(match function {
         ComputedTransformFunction::Matrix(m) => TransformFunction::Matrix(m),
         ComputedTransformFunction::Translate(x, y) => TransformFunction::Translate(
             lift_length_percentage_or_calc(x),
@@ -4382,6 +4413,28 @@ fn lift_transform_function(function: ComputedTransformFunction) -> TransformFunc
         ComputedTransformFunction::Skew(x, y) => TransformFunction::Skew(x, y),
         ComputedTransformFunction::SkewX(x) => TransformFunction::SkewX(x),
         ComputedTransformFunction::SkewY(y) => TransformFunction::SkewY(y),
+        ComputedTransformFunction::OffsetPath => return None,
+    })
+}
+
+/// Lift a computed `offset-position` back to its specified form.
+pub(crate) fn lift_offset_position(computed: ComputedOffsetPosition) -> OffsetPosition {
+    match computed {
+        ComputedOffsetPosition::Normal => OffsetPosition::Normal,
+        ComputedOffsetPosition::Auto => OffsetPosition::Auto,
+        ComputedOffsetPosition::Position(position) => {
+            OffsetPosition::Position(lift_css_position(position))
+        }
+    }
+}
+
+/// Lift a computed `offset-anchor` back to its specified form.
+pub(crate) fn lift_offset_anchor(computed: ComputedOffsetAnchor) -> OffsetAnchor {
+    match computed {
+        ComputedOffsetAnchor::Auto => OffsetAnchor::Auto,
+        ComputedOffsetAnchor::Position(position) => {
+            OffsetAnchor::Position(lift_css_position(position))
+        }
     }
 }
 

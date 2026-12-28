@@ -443,7 +443,8 @@ pub struct Document {
     /// Fragments emitted by the active multicol strategy for this layout pass.
     pub(crate) fragment_tree: FragmentTree,
     /// Column rules retained from final placements, relative to each owner.
-    pub(crate) column_rules: std::collections::BTreeMap<usize, Vec<raikiri_traits::PaintRect>>,
+    pub(crate) column_rules:
+        std::collections::BTreeMap<usize, Vec<crate::gap_decorations::GapRuleRect>>,
     /// HTML5 quirks mode for this whole document. Default
     /// [`QuirksMode::NoQuirks`] (matching the type's own `#[default]`) for
     /// `Document`s built by hand (raikiri-dom unit tests, raikiri-paint

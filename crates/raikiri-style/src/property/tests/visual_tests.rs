@@ -3723,7 +3723,8 @@ fn will_change_reduces_features_to_containing_block_effects() {
     for (source, expected) in [
         ("auto", WillChange::AUTO),
         ("scroll-position, contents", WillChange::AUTO),
-        ("opacity", WillChange::AUTO),
+        ("opacity", WillChange::BACKDROP_ROOT),
+        ("Clip-Path, mask-border", WillChange::BACKDROP_ROOT),
         ("position", WillChange::POSITION),
         ("Transform", WillChange::TRANSFORM),
         ("perspective", WillChange::TRANSFORM),
@@ -4433,6 +4434,21 @@ fn filter_parse_none() {
     assert_eq!(
         parse("none", "filter"),
         Some(PropertyValue::Filter(empty_filter_list()))
+    );
+}
+
+#[test]
+fn backdrop_filter_parses_the_filter_grammar() {
+    assert_eq!(
+        parse("none", "backdrop-filter"),
+        Some(PropertyValue::BackdropFilter(empty_filter_list()))
+    );
+    assert_eq!(
+        parse("invert(1) blur(2px)", "backdrop-filter"),
+        Some(PropertyValue::BackdropFilter(Arc::new(vec![
+            FilterFunction::Invert(1.0),
+            FilterFunction::Blur(Length::Px(2.0)),
+        ])))
     );
 }
 

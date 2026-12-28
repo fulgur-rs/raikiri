@@ -482,7 +482,9 @@ fn image_resolution(transform: Affine) -> f64 {
 /// A raster scene that draws blurred box shadows from cached images instead
 /// of evaluating the blur model for every pixel.
 pub struct ShadowImageScene<'a, S> {
-    scene: &'a mut S,
+    /// The wrapped scene, which records what is drawn into it while the
+    /// page has a backdrop filter (see [`crate::backdrop_raster`]).
+    scene: crate::backdrop_raster::Recording<'a, S>,
     /// The filtered layer whose content is being recorded.
     filtered: Option<FilteredLayer>,
     /// The filter work asked for so far, in pixels times weighted filter
@@ -513,6 +515,9 @@ const MAX_FILTER_IMAGE_PIXELS: f64 = (1u64 << 24) as f64;
 /// that a short list of filter functions on many or large elements cannot
 /// keep the renderer busy for minutes.
 const MAX_FILTER_WORK: f64 = (1u64 << 30) as f64;
+
+/// The filter work of drawing one recorded command again for a backdrop.
+const REPLAY_WORK: f64 = 1024.0;
 
 /// The passes over its image one filter effect makes: a blur runs three box
 /// blurs along each axis, or a kernel of up to a dozen taps for a small
@@ -547,12 +552,108 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
     }
 
     /// Wrap `scene`, with `filter_work` of the scene's filter work spent.
-    fn with_filter_work(scene: &'a mut S, filter_work: f64) -> Self {
+    pub(crate) fn with_filter_work(scene: &'a mut S, filter_work: f64) -> Self {
         Self {
-            scene,
+            scene: crate::backdrop_raster::Recording {
+                scene,
+                backdrops: None,
+            },
             filtered: None,
             filter_work,
         }
+    }
+
+    /// The backdrop of a layer pushed through `transform` and clipped to
+    /// `clip`, filtered by `filter`, as an image brush, the transform that
+    /// places it and the rectangle it fills; `None` when nothing is drawn.
+    /// `own_group` tells whether the layer last pushed is the group of the
+    /// element itself, which is no part of its backdrop. The backdrop is
+    /// rendered within the bounds of the clip and mirrored past them before
+    /// it is filtered, so that a blur reads no color from outside it.
+    fn backdrop_image(
+        &mut self,
+        transform: Affine,
+        clip: &impl Shape,
+        filter: &Filter,
+        own_group: bool,
+    ) -> Option<(peniko::ImageBrush, Affine, Rect)> {
+        // A filter that moves no color runs in the device space, where the
+        // backdrop is rendered as it was drawn, not resampled.
+        let mut space = crate::filter_raster::filter_space(transform);
+        let reach = crate::filter_raster::device_reach(filter, space).ceil();
+        if reach == 0.0 {
+            space = transform;
+        }
+        if transform.determinant() == 0.0 || space.determinant() == 0.0 {
+            return None;
+        }
+        let to_space = space * transform.inverse();
+        let area = space.transform_rect_bbox(clip.bounding_box()).expand();
+        let padded = area.inflate(reach + 1.0, reach + 1.0);
+        if area.width() < 1.0
+            || area.height() < 1.0
+            || padded.width() > f64::from(u16::MAX)
+            || padded.height() > f64::from(u16::MAX)
+            || padded.area() > MAX_FILTER_IMAGE_PIXELS
+        {
+            return None;
+        }
+        let passes: f64 = filter
+            .nodes()
+            .iter()
+            .map(|node| effect_work(&node.effect))
+            .sum();
+        self.filter_work += padded.area() * passes;
+        if self.filter_work > MAX_FILTER_WORK {
+            return None;
+        }
+        let backdrop = self.scene.backdrops.as_ref()?.backdrop(own_group);
+        // Each command drawn again counts as a block of pixels, so that many
+        // small backdrops over a long page also meet the limit.
+        self.filter_work += backdrop.commands.len() as f64 * REPLAY_WORK;
+        if self.filter_work > MAX_FILTER_WORK {
+            return None;
+        }
+        let (width, height) = (area.width() as u16, area.height() as u16);
+        let mut painter = anyrender_vello_cpu::VelloCpuScenePainter {
+            render_ctx: vello_cpu::RenderContext::new_with(
+                width,
+                height,
+                vello_cpu::RenderSettings {
+                    num_threads: 0,
+                    ..vello_cpu::RenderSettings::default()
+                },
+            ),
+            resources: vello_cpu::Resources::new(),
+        };
+        painter.append_scene(backdrop, Affine::translate((-area.x0, -area.y0)) * to_space);
+        let pixmap = painter.finish();
+        let image = crate::filter_raster::FilterImage::from_premultiplied(
+            pixmap.data_as_u8_slice(),
+            usize::from(width),
+            usize::from(height),
+        );
+        // The image keeps a pixel of the mirrored backdrop on every side, so
+        // that the edge of the clip reads no transparent pixel past the
+        // image where the image is drawn rotated or scaled.
+        let reach = reach as usize;
+        let mut padded = crate::backdrop_raster::mirrored(&image, reach + 1);
+        crate::filter_raster::apply_filter(&mut padded, filter, space);
+        let image = crate::backdrop_raster::cropped(&padded, reach);
+        let (width, height) = (image.width as u32, image.height as u32);
+        let brush = peniko::ImageBrush::new(peniko::ImageData {
+            data: peniko::Blob::new(Arc::new(image.to_premultiplied())),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::AlphaPremultiplied,
+            width,
+            height,
+        });
+        let place = transform * space.inverse() * Affine::translate((area.x0 - 1.0, area.y0 - 1.0));
+        Some((
+            brush,
+            place,
+            Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        ))
     }
 
     /// Render the content of `layer` to an image, run its filter over the
@@ -621,6 +722,9 @@ impl<'a, S: PaintScene> ShadowImageScene<'a, S> {
         // Filtered layers and shadows inside the content are drawn as here,
         // and their filters count toward the work of this scene.
         let mut inner = ShadowImageScene::with_filter_work(&mut painter, self.filter_work);
+        if self.scene.backdrops.is_some() {
+            inner.scene.backdrops = Some(crate::backdrop_raster::Backdrops::default());
+        }
         inner.append_scene(content, Affine::translate((-area.x0, -area.y0)) * to_space);
         self.filter_work = inner.filter_work;
         let pixmap = painter.finish();
@@ -819,6 +923,27 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
         filter: Option<Arc<Filter>>,
         backdrop_filter: Option<Arc<Filter>>,
     ) {
+        // Filter Effects 2 §3: the backdrop, filtered, is drawn first in the
+        // layer, within its clip. Pushed first in a filtered layer, the layer
+        // is the element's own and its backdrop lies outside.
+        if let Some(backdrop) = &backdrop_filter
+            && self.scene.backdrops.is_some()
+            && crate::filter_raster::runs_filter(backdrop)
+        {
+            let own_group = match &self.filtered {
+                None => Some(true),
+                Some(layer) if layer.depth == 0 && layer.content.commands.is_empty() => Some(false),
+                Some(_) => None,
+            };
+            if let Some(own_group) = own_group {
+                let image = self.backdrop_image(transform, clip, backdrop, own_group);
+                self.push_layer(blend, alpha, transform, clip, filter, None);
+                if let Some((brush, place, rect)) = image {
+                    self.fill(Fill::NonZero, place, brush.as_ref(), None, &rect);
+                }
+                return;
+            }
+        }
         if let Some(layer) = &mut self.filtered {
             layer.depth += 1;
             layer
@@ -893,6 +1018,20 @@ impl<S: PaintScene> PaintScene for ShadowImageScene<'_, S> {
                 .content
                 .fill(style, transform, brush, brush_transform, shape);
             return;
+        }
+        let brush = brush.into();
+        match crate::backdrop_raster::marker(&brush, shape) {
+            Some(crate::backdrop_raster::Mark::Record) => {
+                self.scene.backdrops.get_or_insert_with(Default::default);
+                return;
+            }
+            Some(crate::backdrop_raster::Mark::Root) => {
+                if let Some(backdrops) = &mut self.scene.backdrops {
+                    backdrops.mark_root();
+                }
+                return;
+            }
+            None => {}
         }
         self.scene
             .fill(style, transform, brush, brush_transform, shape);
