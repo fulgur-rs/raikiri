@@ -6252,6 +6252,7 @@ css/css-gaps/flex/flex-gap-decorations-058.html
 css/css-gaps/flex/flex-gap-decorations-059.html
 css/css-gaps/flex/flex-gap-decorations-060.html
 css/css-gaps/flex/flex-gap-decorations-061.html
+css/css-gaps/flex/flex-gap-decorations-064.html
 css/css-gaps/flex/flex-gap-decorations-direction-inset.html
 css/css-gaps/flex/flex-gap-decorations-multi-value-direction.html
 css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-002.html
@@ -6306,8 +6307,15 @@ css/css-gaps/grid/grid-gap-decorations-065.html
 css/css-gaps/grid/grid-gap-decorations-066.html
 css/css-gaps/grid/grid-gap-decorations-067.html
 css/css-gaps/grid/grid-gap-decorations-068.html
+css/css-gaps/grid/grid-gap-decorations-069.html
+css/css-gaps/grid/grid-gap-decorations-070.html
+css/css-gaps/grid/grid-gap-decorations-071.html
+css/css-gaps/grid/grid-gap-decorations-072.html
 css/css-gaps/grid/grid-gap-decorations-073.html
 css/css-gaps/grid/grid-gap-decorations-074.html
+css/css-gaps/grid/grid-gap-decorations-075.html
+css/css-gaps/grid/grid-gap-decorations-076.html
+css/css-gaps/grid/grid-gap-decorations-077.html
 css/css-gaps/grid/grid-gap-decorations-direction-inset.html
 css/css-gaps/grid/grid-gap-decorations-multi-value-direction.html
 css/css-gaps/grid/grid-gap-decorations-writing-mode.html
@@ -6332,6 +6340,7 @@ css/css-gaps/multicol/multicol-gap-decorations-023.html
 css/css-gaps/multicol/multicol-gap-decorations-025.html
 css/css-gaps/multicol/multicol-gap-decorations-028.html
 css/css-gaps/multicol/multicol-gap-decorations-032.html
+css/css-gaps/multicol/multicol-gap-decorations-033.html
 css/css-gaps/multicol/multicol-gap-decorations-direction-inset.html
 css/css-gaps/multicol/multicol-gap-decorations-multi-value-direction.html
 css/css-gaps/parsing/gap-decorations-color-invalid.html

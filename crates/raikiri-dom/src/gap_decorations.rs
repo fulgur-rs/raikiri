@@ -348,7 +348,7 @@ impl FlexLinePlacement {
             ),
             cross_gap: match gap {
                 ComputedLengthPercentageOrNormal::Normal => 0.0,
-                gap => inset_offset(gap, Some((cross_size, 0.0))),
+                gap => inset_offset(gap, Some(Crossing::painted(cross_size, 0.0))),
             },
         }
     }
@@ -480,6 +480,42 @@ struct Piece {
     /// this piece, for `overlap-join` (meaningful for all but the last
     /// piece).
     crossing_after: f32,
+    /// A painted segment of the crossing gap touches the junction after this
+    /// piece (meaningful for all but the last piece).
+    crossed_after: bool,
+}
+
+impl Piece {
+    /// Whether this piece paints in a gap whose rule has a width and breaks
+    /// under `rule_break`: an item spanning the gap hides it unless the rule
+    /// runs unbroken.
+    fn painted(&self, rule_break: RuleBreak) -> bool {
+        self.visible && (!self.covered || rule_break == RuleBreak::None)
+    }
+}
+
+/// A junction that an endpoint of a segment lies at.
+#[derive(Debug, Clone, Copy)]
+struct Crossing {
+    /// The size of the junction along the gap.
+    width: f32,
+    /// The used width of the rule of the crossing gap.
+    rule: f32,
+    /// Another painted segment touches the junction, which makes the endpoint
+    /// a junction endpoint rather than a cap.
+    joined: bool,
+}
+
+impl Crossing {
+    /// A junction crossed by a gap whose rule is `rule` wide, which is
+    /// painted across the junction wherever it has a width.
+    fn painted(width: f32, rule: f32) -> Self {
+        Self {
+            width,
+            rule,
+            joined: rule > 0.0,
+        }
+    }
 }
 
 /// A gap: its centerline and its pieces in increasing order along it.
@@ -536,20 +572,20 @@ fn axis_rules(values: &ComputedValues, axis: GapAxis, reversed: bool) -> AxisRul
 }
 
 /// The used offset of an endpoint inward (toward the other end of its
-/// segment): `crossing` is the width of the junction it lies at and the used
-/// width of the rule that crosses there, or `None` at an edge of the
-/// container.
-fn inset_offset(inset: ComputedLengthPercentageOrNormal, crossing: Option<(f32, f32)>) -> f32 {
-    let basis = crossing.map_or(0.0, |(width, _)| width);
+/// segment): `crossing` is the junction it lies at, or `None` at an edge of
+/// the container.
+fn inset_offset(inset: ComputedLengthPercentageOrNormal, crossing: Option<Crossing>) -> f32 {
+    // Percentages resolve against the junction, cap or not.
+    let basis = crossing.map_or(0.0, |crossing| crossing.width);
     match inset {
         ComputedLengthPercentageOrNormal::Px(px) => px,
         ComputedLengthPercentageOrNormal::Percent(percent) => percent / 100.0 * basis,
         ComputedLengthPercentageOrNormal::Calc(calc) => calc.px + calc.percent / 100.0 * basis,
         // `overlap-join` reaches into a junction by half of it and half the
-        // rule crossing it, and is zero at an edge.
+        // rule crossing it, and is zero at a cap (CSS Gaps 1 section 5.4).
         ComputedLengthPercentageOrNormal::Normal => match crossing {
-            Some((crossing, rule)) => -(crossing / 2.0 + rule / 2.0),
-            None => 0.0,
+            Some(crossing) if crossing.joined => -(crossing.width / 2.0 + crossing.rule / 2.0),
+            _ => 0.0,
         },
     }
 }
@@ -600,14 +636,31 @@ fn gap_segments(gap: &Gap, rules: &AxisRules) -> Vec<(f32, f32)> {
     painted
         .into_iter()
         .filter_map(|(first, last)| {
+            // An end at a junction joins there when the crossing gap or the
+            // rest of this one paints at it.
+            // Only a crossing rule that paints there adds its width.
+            let crossing = |piece: &Piece, width: f32, rest_painted: bool| Crossing {
+                width,
+                rule: if piece.crossed_after {
+                    piece.crossing_after
+                } else {
+                    0.0
+                },
+                joined: piece.crossed_after || rest_painted,
+            };
             let low_crossing = (first > 0).then(|| {
                 let before = &pieces[first - 1];
-                (pieces[first].start - before.end, before.crossing_after)
+                crossing(
+                    before,
+                    pieces[first].start - before.end,
+                    before.painted(rules.rule_break),
+                )
             });
             let high_crossing = (last + 1 < pieces.len()).then(|| {
-                (
+                crossing(
+                    &pieces[last],
                     pieces[last + 1].start - pieces[last].end,
-                    pieces[last].crossing_after,
+                    pieces[last + 1].painted(rules.rule_break),
                 )
             });
             inset_range(
@@ -621,21 +674,22 @@ fn gap_segments(gap: &Gap, rules: &AxisRules) -> Vec<(f32, f32)> {
 }
 
 /// Apply the insets of `rules` to the extent `range` of a segment whose ends
-/// lie at junctions as wide as `low_crossing` and `high_crossing`, each with
-/// the used width of the rule that crosses it, or at an edge of the
-/// container where those are `None`.
+/// lie at the junctions `low_crossing` and `high_crossing`, or at an edge of
+/// the container where those are `None`.
 fn inset_range(
     (low, high): (f32, f32),
-    low_crossing: Option<(f32, f32)>,
-    high_crossing: Option<(f32, f32)>,
+    low_crossing: Option<Crossing>,
+    high_crossing: Option<Crossing>,
     rules: &AxisRules,
 ) -> Option<(f32, f32)> {
     // The physically lower end is the start of the gap unless the gap runs
     // backward.
     let (low_side, high_side) = if rules.reversed { (1, 0) } else { (0, 1) };
-    // Edge insets apply at the ends of the gap, interior insets at junctions.
-    let slot = |side: usize, crossing: Option<(f32, f32)>| {
-        rules.insets[side + if crossing.is_some() { 2 } else { 0 }]
+    // Interior insets apply at junctions that another painted segment
+    // touches, edge insets at the other ends (CSS Gaps 1 section 5.4).
+    let slot = |side: usize, crossing: Option<Crossing>| {
+        let joined = crossing.is_some_and(|crossing| crossing.joined);
+        rules.insets[side + if joined { 2 } else { 0 }]
     };
     let low = low + inset_offset(slot(low_side, low_crossing), low_crossing);
     let high = high - inset_offset(slot(high_side, high_crossing), high_crossing);
@@ -643,8 +697,7 @@ fn inset_range(
 }
 
 /// Push the rectangle of the single segment along `gap` whose ends lie at
-/// junctions as wide as `low_crossing` and `high_crossing`, each with the
-/// used width of the rule that crosses it.
+/// the junctions `low_crossing` and `high_crossing`.
 #[allow(clippy::too_many_arguments)]
 fn push_segment(
     out: &mut Vec<GapRuleRect>,
@@ -652,8 +705,8 @@ fn push_segment(
     rules: &AxisRules,
     axis: GapAxis,
     vertical: bool,
-    low_crossing: Option<(f32, f32)>,
-    high_crossing: Option<(f32, f32)>,
+    low_crossing: Option<Crossing>,
+    high_crossing: Option<Crossing>,
 ) {
     let pieces = &gap.pieces;
     let width = rules.width_at(gap.index);
@@ -807,6 +860,7 @@ pub(crate) fn multicol_rows_rules<'a>(
                 visible: multicol_gap_visible(values, gap.occupied),
                 flanked_after: false,
                 crossing_after: 0.0,
+                crossed_after: false,
             };
             // Gaps above that this row does not go on end above it.
             while let Some(ended) = above.next_if(|open| open.center < gap.middle - SAME) {
@@ -820,6 +874,7 @@ pub(crate) fn multicol_rows_rules<'a>(
                         .map_or(0.0, |join| row_rules.width_at(row_gap_index[join]));
                     if let Some(last) = column_gap.pieces.last_mut() {
                         last.crossing_after = crossing;
+                        last.crossed_after = crossing > 0.0;
                     }
                     column_gap.pieces.push(piece);
                     open.push(column_gap);
@@ -861,7 +916,17 @@ pub(crate) fn multicol_rows_rules<'a>(
             .flat_map(|row| {
                 row.iter().enumerate().map(|(position, gap)| {
                     let gap_index = GapIndex::new(position, row.len(), rtl);
-                    (gap.middle, column_rules.width_at(gap_index))
+                    // Only a gap whose rule paints next to the junction
+                    // meets this one there.
+                    let painted = multicol_gap_visible(values, gap.occupied);
+                    (
+                        gap.middle,
+                        if painted {
+                            column_rules.width_at(gap_index)
+                        } else {
+                            0.0
+                        },
+                    )
                 })
             })
             .collect();
@@ -916,21 +981,23 @@ fn push_row_gap(
             .iter()
             .enumerate()
             .map(|(position, &(start, end))| {
-                // The widest of the rules that meet the junction after this
-                // piece, from the rows on either side.
+                // The gaps between columns of the rows on either side abut
+                // this gap rather than cross it, so `overlap-join` takes
+                // this rule only to the middle of a junction, where it meets
+                // its continuation; a junction joins when any of their rules
+                // paints.
                 let next = extents.get(position + 1).map_or(end, |next| next.0);
-                let crossing_after = crossings
-                    .iter()
-                    .filter(|&&(middle, _)| middle > end - SAME && middle < next + SAME)
-                    .map(|&(_, width)| width)
-                    .fold(0.0, f32::max);
+                let crossed_after = crossings.iter().any(|&(middle, width)| {
+                    middle > end - SAME && middle < next + SAME && width > 0.0
+                });
                 Piece {
                     start,
                     end,
                     covered: false,
                     visible: true,
                     flanked_after: false,
-                    crossing_after,
+                    crossing_after: 0.0,
+                    crossed_after,
                 }
             })
             .collect(),
@@ -1064,7 +1131,8 @@ fn visible(visibility: RuleVisibilityItems, before: bool, after: bool) -> bool {
 }
 
 /// The gaps between consecutive `tracks` in one axis of a grid, crossed by
-/// the `cross` tracks of the other axis; `along` gives, for an item, its
+/// the `cross` tracks of the other axis, each in the place of the gutter it
+/// lies in and `None` for a collapsed one; `along` gives, for an item, its
 /// tracks in the axis of `tracks`, and `across` those in the axis of `cross`.
 fn grid_axis_gaps(
     tracks: &[(f32, f32)],
@@ -1074,7 +1142,7 @@ fn grid_axis_gaps(
     across: impl Fn(&GridItemTracks) -> (usize, usize),
     visibility: RuleVisibilityItems,
     (numbers, crossing): (&[Option<GapIndex>], &[f32]),
-) -> Vec<Gap> {
+) -> Vec<Option<Gap>> {
     let (count, cross_count) = (tracks.len(), cross.len());
     let spans = || items.iter().map(|item| (along(item), across(item)));
     // Each item is charged once to each table, so the cost grows with the
@@ -1104,8 +1172,8 @@ fn grid_axis_gaps(
     tracks
         .windows(2)
         .enumerate()
-        .filter_map(|(gap, pair)| Some((gap, pair, numbers[gap]?)))
-        .map(|(gap, pair, number)| {
+        .map(|(gap, pair)| {
+            let number = numbers[gap]?;
             let center = (pair[0].1 + pair[1].0) / 2.0;
             let pieces = cross
                 .iter()
@@ -1122,15 +1190,42 @@ fn grid_axis_gaps(
                     // Items on both sides span the junction after this piece.
                     flanked_after: cell(&ends, gap, index) && cell(&starts, gap, index),
                     crossing_after: crossing.get(index).copied().unwrap_or(0.0),
+                    // Filled in by `mark_crossed` once the crossing gaps
+                    // are known.
+                    crossed_after: false,
                 })
                 .collect();
-            Gap {
+            Some(Gap {
                 center,
                 pieces,
                 index: number,
-            }
+            })
         })
         .collect()
+}
+
+/// Mark the junctions of `gaps` that a painted segment of the crossing
+/// gaps touches, where the gap after track `g` of `gaps` meets the crossing
+/// gap `i` between pieces `g` and `g + 1` of that gap.
+fn mark_crossed(
+    gaps: &mut [Option<Gap>],
+    crossing: &[Option<Gap>],
+    (widths, rule_break): (&[f32], RuleBreak),
+) {
+    for (track, gap) in gaps.iter_mut().enumerate() {
+        let Some(gap) = gap else { continue };
+        for (index, piece) in gap.pieces.iter_mut().enumerate() {
+            piece.crossed_after = widths.get(index).is_some_and(|&width| width > 0.0)
+                && crossing
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|cross| {
+                        cross.pieces[track..=track + 1]
+                            .iter()
+                            .any(|piece| piece.painted(rule_break))
+                    });
+        }
+    }
 }
 
 /// Whether a track list holds a `repeat(auto-fit, ...)`, whose empty tracks
@@ -1262,7 +1357,7 @@ fn grid_rules(
         crossing(&x_numbers, &x_rules),
         crossing(&y_numbers, &y_rules),
     );
-    for gap in grid_axis_gaps(
+    let mut x_gaps = grid_axis_gaps(
         xs,
         ys,
         items,
@@ -1270,10 +1365,8 @@ fn grid_rules(
         |item| item.rows,
         normal_is_all(visibility(x_axis)),
         (&x_numbers, &y_crossing),
-    ) {
-        push_gap(out, &gap, &x_rules, x_axis, true);
-    }
-    for gap in grid_axis_gaps(
+    );
+    let mut y_gaps = grid_axis_gaps(
         ys,
         xs,
         items,
@@ -1281,8 +1374,14 @@ fn grid_rules(
         |item| item.columns,
         normal_is_all(visibility(y_axis)),
         (&y_numbers, &x_crossing),
-    ) {
-        push_gap(out, &gap, &y_rules, y_axis, false);
+    );
+    mark_crossed(&mut x_gaps, &y_gaps, (&y_crossing, y_rules.rule_break));
+    mark_crossed(&mut y_gaps, &x_gaps, (&x_crossing, x_rules.rule_break));
+    for gap in x_gaps.iter().flatten() {
+        push_gap(out, gap, &x_rules, x_axis, true);
+    }
+    for gap in y_gaps.iter().flatten() {
+        push_gap(out, gap, &y_rules, y_axis, false);
     }
 }
 
@@ -1356,14 +1455,14 @@ fn flex_rules(
         // with the gaps between lines, except at the ends of the container.
         let (start, end) = cross(line);
         let before = (index > 0).then(|| {
-            (
+            Crossing::painted(
                 start - cross(&lines[index - 1]).1,
                 line_rules.width_at(line_index(index - 1)),
             )
         });
-        let after = lines
-            .get(index + 1)
-            .map(|next| (cross(next).0 - end, line_rules.width_at(line_index(index))));
+        let after = lines.get(index + 1).map(|next| {
+            Crossing::painted(cross(next).0 - end, line_rules.width_at(line_index(index)))
+        });
         for &(gap_start, gap_end, gap_index, _) in &numbered[index] {
             let gap = Gap {
                 center: (gap_start + gap_end) / 2.0,
@@ -1374,6 +1473,7 @@ fn flex_rules(
                     visible: true,
                     flanked_after: false,
                     crossing_after: 0.0,
+                    crossed_after: false,
                 }],
                 index: gap_index,
             };
@@ -1383,8 +1483,10 @@ fn flex_rules(
     for (position, pair) in numbered.windows(2).enumerate() {
         let center = (cross(&lines[position]).1 + cross(&lines[position + 1]).0) / 2.0;
         // The junctions are where gaps between items of either line meet
-        // this gap; overlapping ones join, crossed by the widest of their
-        // rules.
+        // this gap; overlapping ones join. Those gaps abut this one rather
+        // than cross it, so `overlap-join` takes this rule only to the
+        // middle of a junction, where it meets its continuation; a junction
+        // joins when any of their rules paints.
         let mut junctions: Vec<(f32, f32, f32)> = pair
             .iter()
             .flatten()
@@ -1410,7 +1512,8 @@ fn flex_rules(
                 covered: false,
                 visible: true,
                 flanked_after: false,
-                crossing_after: width,
+                crossing_after: 0.0,
+                crossed_after: width > 0.0,
             });
             cursor = end;
         }
@@ -1421,6 +1524,7 @@ fn flex_rules(
             visible: true,
             flanked_after: false,
             crossing_after: 0.0,
+            crossed_after: false,
         });
         let gap = Gap {
             center,
