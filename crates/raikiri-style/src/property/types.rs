@@ -8216,7 +8216,7 @@ pub struct GapRuleListItem<T> {
 }
 
 /// A list of gap rule values, as `column-rule-color: red, repeat(auto,
-/// blue)` declares; it holds at most one [`GapRuleRepeat::Auto`] item.
+/// blue)` declares; it holds at most one `GapRuleRepeat::Auto` item.
 pub type GapRuleValueList<T> = Arc<[GapRuleListItem<T>]>;
 
 /// The value one gap takes from `list` when the axis has `count` gaps and
