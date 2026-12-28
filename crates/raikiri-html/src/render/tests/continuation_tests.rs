@@ -271,6 +271,48 @@ fn pages_of_one_width_keep_a_single_layout() {
 }
 
 #[test]
+fn alternating_widths_reuse_whole_paragraphs_inside_articles() {
+    let articles: String = (0..16)
+        .map(|i| {
+            format!("<article><p>Job {i}</p><p>Line item <strong>{i}</strong> pieces</p></article>")
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{size: 240px 160px; margin: 10px}}\
+         @page:left {{margin-right: 60px}} body {{margin:0}}\
+         p {{font:10px/14px Ahem; margin:4px 0}} strong {{color:green}}\
+         article+article {{break-before:page}}</style><body>{articles}"
+    );
+    #[cfg(feature = "rendering-diagnostics")]
+    let (out, work) = crate::rendering_diagnostics::measure(|| run(&html));
+    #[cfg(not(feature = "rendering-diagnostics"))]
+    let out = run(&html);
+
+    assert_eq!(out.slices.len(), 16);
+    assert_eq!(out.continuations.len(), 15);
+    assert!(
+        out.continuations
+            .iter()
+            .all(|copy| copy.document.is_continuation_window())
+    );
+    for page in 0..16 {
+        let number = page.to_string();
+        let mut expected = vec![vec!["Job", &number], vec!["Line", "item", &number]];
+        let width = if page % 2 == 0 {
+            expected[1].push("pieces");
+            220.0
+        } else {
+            expected.push(vec!["pieces"]);
+            170.0
+        };
+        assert_eq!(page_lines(&out, page), expected);
+        assert_eq!(out.geometries[page as usize].content_box.width, width);
+    }
+    #[cfg(feature = "rendering-diagnostics")]
+    assert_eq!(work.layout.paragraphs, 32);
+}
+
+#[test]
 fn alternating_widths_continue_once_per_change() {
     let expected = words(200);
     let out = run(&format!(
@@ -396,16 +438,53 @@ fn narrower_later_pages_count_toward_the_page_limit() {
         </style><p>{}</p>",
         words(200).join(" ")
     );
+    assert_page_limit_exceeded(&html, 2);
+}
+
+#[test]
+fn a_short_last_page_cannot_hide_overflow_after_the_width_changes() {
+    // Each word after the cover and any named page occupies one line.
+    // Successive pages hold five and twenty lines. A larger page budget
+    // must leave every word on the same page.
+    let intro = "<div style='break-after:page'>open</div><div style='page:intro'>intro</div>";
+    for (prefix, first, count, pages) in [("", 1, 100, 9), ("", 1, 180, 16), (intro, 3, 180, 18)] {
+        let expected = words(count);
+        let html = format!(
+            "<style>@page {{size:50px 200px; margin:0}}\
+             @page:left {{size:50px 50px}} @page:first {{size:500px 200px}}\
+             @page intro {{size:50px 60px}}\
+             body,p,div {{margin:0; font:10px/10px Ahem}} p {{orphans:1; widows:1}}\
+             </style><div style='height:30px;break-after:page'>cover</div>{prefix}<p>{}</p>",
+            expected.join(" ")
+        );
+        for limit in [pages + 5, pages] {
+            let PipelineRun::Completed(out) = layout_with_page_limit(&html, limit).unwrap() else {
+                panic!("expected a completed layout");
+            };
+            assert_eq!(out.slices.len(), pages as usize);
+            let mut actual = Vec::new();
+            for index in first..pages {
+                let lines = page_lines(&out, index);
+                assert_eq!(lines.len(), if index % 2 == 1 { 5 } else { 20 });
+                actual.extend(lines.into_iter().flatten());
+            }
+            assert_eq!(actual, expected);
+        }
+        assert_page_limit_exceeded(&html, pages - 1);
+    }
+}
+
+fn layout_with_page_limit(html: &str, limit: u32) -> Result<PipelineRun, RenderError> {
     let resources = RenderResources::new().fonts(super::ahem_fonts());
     let config = LayoutConfig::builder()
         .limits(
             raikiri_traits::RenderLimits::builder()
-                .max_document_pages(Some(2))
+                .max_document_pages(Some(limit))
                 .build(),
         )
         .build();
-    let result = run_pipeline(
-        &parse(&html),
+    run_pipeline(
+        &parse(html),
         PageDefaults::default(),
         &config,
         PipelineInputs {
@@ -416,14 +495,18 @@ fn narrower_later_pages_count_toward_the_page_limit() {
             resume: None,
             shared_fetches: None,
         },
-    );
+    )
+}
+
+fn assert_page_limit_exceeded(html: &str, limit: u32) {
+    let result = layout_with_page_limit(html, limit);
     assert!(matches!(
         result,
         Err(RenderError::LimitExceeded {
             kind: raikiri_traits::LimitKind::Pages,
-            limit: 2,
-            actual: 3,
-        })
+            limit: cap,
+            actual,
+        }) if cap == u64::from(limit) && actual == u64::from(limit) + 1
     ));
 }
 

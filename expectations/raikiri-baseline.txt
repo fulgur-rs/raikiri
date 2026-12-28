@@ -6355,6 +6355,8 @@ css/css-gaps/multicol/multicol-gap-decorations-032.html
 css/css-gaps/multicol/multicol-gap-decorations-033.html
 css/css-gaps/multicol/multicol-gap-decorations-direction-inset.html
 css/css-gaps/multicol/multicol-gap-decorations-multi-value-direction.html
+css/css-gaps/parsing/gap-decorations-bidirectional-shorthands.html
+css/css-gaps/parsing/gap-decorations-col-rule-width.html
 css/css-gaps/parsing/gap-decorations-color-invalid.html
 css/css-gaps/parsing/gap-decorations-color-valid.html
 css/css-gaps/parsing/gap-decorations-rule-shorthand-invalid.html
@@ -7875,6 +7877,37 @@ css/motion/offset-rotate-002.html
 css/motion/offset-rotate-003.html
 css/motion/offset-rotate-004.html
 css/motion/offset-rotate-005.html
+css/css-inline/initial-letter/initial-letter-block-position-drop-under-ruby-tall.html
+css/css-inline/initial-letter/initial-letter-block-position-drop-under-ruby.html
+css/css-inline/initial-letter/initial-letter-block-position-margins-rtl.html
+css/css-inline/initial-letter/initial-letter-block-position-margins-slr.html
+css/css-inline/initial-letter/initial-letter-block-position-margins-srl.html
+css/css-inline/initial-letter/initial-letter-block-position-margins-vlr.html
+css/css-inline/initial-letter/initial-letter-block-position-margins-vrl.html
+css/css-inline/initial-letter/initial-letter-block-position-margins.html
+css/css-inline/initial-letter/initial-letter-block-position-raise-under-ruby-tall.html
+css/css-inline/initial-letter/initial-letter-block-position-raise-under-ruby.html
+css/css-inline/initial-letter/initial-letter-drop-initial-rtl.html
+css/css-inline/initial-letter/initial-letter-drop-initial-slr.html
+css/css-inline/initial-letter/initial-letter-drop-initial-srl.html
+css/css-inline/initial-letter/initial-letter-drop-initial-vlr.html
+css/css-inline/initial-letter/initial-letter-drop-initial-vrl.html
+css/css-inline/initial-letter/initial-letter-drop-initial.html
+css/css-inline/initial-letter/initial-letter-float-001-rtl.html
+css/css-inline/initial-letter/initial-letter-float-001-slr.html
+css/css-inline/initial-letter/initial-letter-float-001-srl.html
+css/css-inline/initial-letter/initial-letter-float-001-vlr.html
+css/css-inline/initial-letter/initial-letter-float-001.html
+css/css-inline/initial-letter/initial-letter-raise-initial-slr.html
+css/css-inline/initial-letter/initial-letter-raise-initial-srl.html
+css/css-inline/initial-letter/initial-letter-raise-initial.html
+css/css-inline/initial-letter/initial-letter-raised-sunken-caps-raise.html
+css/css-inline/initial-letter/initial-letter-raised-sunken-caps-sunken.html
+css/css-inline/initial-letter/initial-letter-short-para-initial-letter-wraps.html
+css/css-inline/initial-letter/initial-letter-sunk-initial-slr.html
+css/css-inline/initial-letter/initial-letter-sunk-initial-srl.html
+css/css-inline/initial-letter/initial-letter-sunk-initial.html
+css/css-inline/initial-letter/initial-letter-with-first-line.html
 
 # --- corner-shape (CSS Borders 4 section 5.1, WPT pin 97ea26e2, EXACT, Linux, 2026-12-28) ---
 # Pass once corner-*-shape shapes the background, borders, overflow clips, the content of replaced elements and box shadows. KEEP in an audit-vacuous-passes run, except corner-shape-img-border and corner-shape-svg-border, which are VACUOUS-UNSTYLED; they stay as negative guards, since they failed while overlapping corner cuts filled their overlap. corner-shape-noop-keyframe is VACUOUS-UNSTYLED and passed before, so it stays out.

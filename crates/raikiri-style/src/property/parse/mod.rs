@@ -1595,6 +1595,8 @@ pub(crate) fn parse_property_grammar(
         }
         "offset-anchor" => motion::parse_offset_anchor(input).map(PropertyValue::OffsetAnchor),
         "offset-rotate" => motion::parse_offset_rotate(input).map(PropertyValue::OffsetRotate),
+        // CSS Inline 3 §7.2 <https://drafts.csswg.org/css-inline-3/#sizing-drop-initials>.
+        "initial-letter" => text::parse_initial_letter(input).map(PropertyValue::InitialLetter),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)

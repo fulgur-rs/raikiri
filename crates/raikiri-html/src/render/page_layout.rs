@@ -8,7 +8,7 @@ use super::{
     page_geometry_schedule, page_query_for_slice, resolve_page_geometries,
 };
 use raikiri_dom::{
-    Document, PageContentInsets, PageMargins, PageSlice, ResolvedPageGeometry,
+    Document, PageContentInsets, PageLayoutControl, PageMargins, PageSlice, ResolvedPageGeometry,
     layout_pages_with_options, resolve_page_geometry,
 };
 use raikiri_style::property::{FloatValue, PageValue};
@@ -94,6 +94,34 @@ impl PageLayout<'_, '_> {
     /// page area, which is what makes the pages be laid out again.
     fn page_geometries_can_differ(&self) -> bool {
         self.page_geometries_of_the_run().is_none_or(differ) || (self.run.is_aborted)()
+    }
+
+    // Use a periodic schedule only when the three unnamed contexts cover
+    // the entire run. A selected name can change the size of any later page.
+    fn page_sides(&self, document: &Document) -> Option<[ResolvedPageGeometry; 3]> {
+        let mut contexts = self.page_geometries_of_the_run()?;
+        let sides = [contexts.next()?, contexts.next()?, contexts.next()?];
+        if contexts.next().is_some()
+            || sides.iter().any(|geometry| {
+                let area = geometry.content_box;
+                !area.width.is_finite()
+                    || area.width <= 0.0
+                    || !area.height.is_finite()
+                    || area.height <= 0.0
+            })
+        {
+            return None;
+        }
+        // A resolver may change intrinsic sizes or cancel a scheduled pass.
+        // Keep the normal sequence of calls for replaced images.
+        if (0..document.node_count()).any(|id| {
+            document
+                .get_node(id)
+                .is_some_and(|node| node.tag_name() == Some("img"))
+        }) {
+            return None;
+        }
+        Some(sides)
     }
 
     /// The geometry of every page context the run can ask for, or `None`
@@ -278,6 +306,22 @@ impl PageLayout<'_, '_> {
         if keep_paragraphs {
             document.set_ifc_retain_paragraphs(true);
         }
+        let sides = if keep_paragraphs {
+            self.page_sides(&document)
+        } else {
+            None
+        };
+        let side_control =
+            PageLayoutControl::for_geometry_discovery(run.config.limits.max_document_pages)
+                .with_abort_check(run.is_aborted)
+                .with_page_sides();
+        let discovery = if sides.is_some() {
+            &side_control
+        } else {
+            run.discovery_control
+        };
+        let heights = sides.map(|pages| pages.map(|p| p.content_box.height));
+        let widths = sides.map(|pages| pages.map(|p| p.content_box.width));
         let mut slices = layout_pages_with_options(
             &mut document,
             self.first_cascade,
@@ -287,14 +331,22 @@ impl PageLayout<'_, '_> {
                     resolver: run.resolver,
                     base_url: run.base_url,
                 }),
-                control: Some(run.discovery_control),
-                ..Default::default()
+                control: Some(discovery),
+                page_steps: heights.as_ref().map_or(&[], |s| s.as_slice()),
+                page_widths: widths.as_ref().map_or(&[], |s| s.as_slice()),
             },
         )?;
-        let pagination_truncated = run.discovery_control.page_limit_reached();
+        let pagination_truncated = discovery.page_limit_reached();
         run.check_aborted()?;
-        let geometry_converged =
-            self.settle_page_geometries(&mut document, &mut slices, pagination_truncated)?;
+        // The first, left and right contexts determine every boundary until
+        // the cumulative cache ends. Confirm a partial or longer run with
+        // the actual page sequence before it can be projected.
+        let exact = sides.is_some()
+            && !pagination_truncated
+            && slices.len() <= PageLayoutControl::MAX_CUMULATIVE_STEPS
+            && slices.iter().all(|slice| slice.page_name.is_none());
+        let geometry_converged = exact
+            || self.settle_page_geometries(&mut document, &mut slices, pagination_truncated)?;
         document.set_ifc_retain_paragraphs(false);
         require_settled(geometry_converged)?;
         let total_pages = u64::try_from(slices.len()).unwrap_or(u64::MAX);

@@ -2100,6 +2100,9 @@ pub struct ComputedValues {
     /// (CSS Borders 4 §7 <https://drafts.csswg.org/css-borders-4/#border-shape>).
     /// As specified, like [`Self::clip_path`].
     pub border_shape: BorderShape,
+    /// `initial-letter` (CSS Inline 3 §7.2). **non-inherited**, initial
+    /// `normal`.
+    pub initial_letter: crate::property::InitialLetter,
     /// `transform`. **non-inherited**, initial: `none` (empty list,
     /// [`crate::property::empty_transform_list`]) (CSS Transforms Level 1 §4 "The transform
     /// property" <https://www.w3.org/TR/css-transforms-1/#transform-property>).
@@ -2755,6 +2758,7 @@ impl ComputedValues {
             // CSS Masking 1 §5.1: initial clip-path is `none`.
             clip_path: ClipPath::None,
             border_shape: BorderShape::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // CSS Transforms 1 §4: initial transform is `none` (empty list).
             transform: empty_computed_transform_list(),
             translate: None,
@@ -2880,6 +2884,12 @@ mod tests;
 pub struct ComputedGapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: ComputedBorder,
+    /// The single `column-rule-width` and `row-rule-width`, absolutized and
+    /// snapped but not zeroed by a `none` or `hidden` style: CSS Gaps 1
+    /// computes them as specified, whatever the style, which is what
+    /// `getComputedStyle` reads. The rule widths in `column_rule` and
+    /// [`Self::row_rule`] stay zero for a rule that does not show.
+    pub widths: [ComputedLength; 2],
     /// `column-rule-break`.
     pub column_break: crate::property::RuleBreak,
     /// `row-rule-break`.
@@ -2920,6 +2930,8 @@ impl ComputedGapRules {
             style: BorderStyle::None,
             color: BorderColor::CurrentColor,
         },
+        // `medium`.
+        widths: [ComputedLength(3.0); 2],
         column_break: crate::property::RuleBreak::Normal,
         row_break: crate::property::RuleBreak::Normal,
         insets: [ComputedLengthPercentageOrNormal::Px(0.0); 8],

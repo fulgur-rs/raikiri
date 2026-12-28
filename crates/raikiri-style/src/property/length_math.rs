@@ -171,6 +171,43 @@ impl ComputedLengthMath {
     pub fn to_css(&self) -> String {
         self.root.css(&super::serialize_calc_length_percentage)
     }
+
+    /// The finite length-percentage `value` as an expression.
+    pub fn from_length(value: CalcLengthPercentage) -> Arc<Self> {
+        Arc::new(Self {
+            root: Node::Leaf(value),
+        })
+    }
+
+    /// The expression, or zero when it is negative.
+    pub fn non_negative(&self) -> Arc<Self> {
+        Arc::new(Self {
+            root: Node::Max(Box::new([
+                self.root.clone(),
+                Node::Leaf(CalcLengthPercentage {
+                    px: 0.0,
+                    percent: 0.0,
+                }),
+            ])),
+        })
+    }
+
+    /// The expression with `other` subtracted from it.
+    pub fn minus(&self, other: &Self) -> Arc<Self> {
+        Arc::new(Self {
+            root: Node::Sum(Box::new([
+                self.root.clone(),
+                Node::Scale(Box::new(other.root.clone()), -1.0),
+            ])),
+        })
+    }
+
+    /// The expression with the finite `offset` added to it.
+    pub fn offset_by(&self, offset: CalcLengthPercentage) -> Arc<Self> {
+        Arc::new(Self {
+            root: Node::Sum(Box::new([self.root.clone(), Node::Leaf(offset)])),
+        })
+    }
 }
 
 impl Node<CalcLengthPercentage> {

@@ -562,6 +562,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | MaskMode
         | ClipPath
         | BorderShape
+        | InitialLetter
         | Transform
         | Translate
         | Rotate
@@ -1247,6 +1248,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
         | PropertyValue::BorderShape(_)
+        | PropertyValue::InitialLetter(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — same shape as mask-image/clip-path above.
         | PropertyValue::Transform(_)

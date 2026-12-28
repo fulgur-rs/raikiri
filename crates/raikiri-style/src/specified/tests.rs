@@ -592,6 +592,10 @@ fn parent_fixture() -> ComputedValues {
             mode: crate::property::OffsetRotateMode::Reverse,
             angle: crate::property::Angle(10.0),
         },
+        initial_letter: crate::property::InitialLetter::Letter {
+            size: 3.0,
+            sink: crate::property::InitialLetterSink::Lines(2),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
         // The used list leads with the individual transforms below.

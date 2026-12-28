@@ -227,3 +227,36 @@ fn computed_comparisons_roundtrip_every_serialized_node_kind() {
     }
     assert!(specified("calc((1e38 + 1e38 + 1e38 + 1e38) * min(10px, 5%))").is_none());
 }
+
+#[test]
+fn an_offset_is_added_to_every_branch_outcome() {
+    let offset = computed("max(10px, 5%)").offset_by(CalcLengthPercentage {
+        px: -3.0,
+        percent: 1.0,
+    });
+    assert_eq!(offset.resolve(0.0), 7.0);
+    assert_eq!(offset.resolve(400.0), 21.0);
+    assert!(offset.has_percentage());
+}
+
+#[test]
+fn a_comparison_is_subtracted_from_a_length() {
+    let base = ComputedLengthMath::from_length(CalcLengthPercentage {
+        px: 30.0,
+        percent: 0.0,
+    });
+    let difference = base.minus(&computed("max(10px, 10%)"));
+    assert_eq!(difference.resolve(0.0), 20.0);
+    assert_eq!(difference.resolve(230.0), 7.0);
+}
+
+#[test]
+fn a_negative_outcome_is_held_at_zero() {
+    let clamped = computed("min(-3px, 5%)").non_negative();
+    assert_eq!(clamped.resolve(0.0), 0.0);
+    assert_eq!(clamped.resolve(-100.0), 0.0);
+    assert_eq!(
+        computed("max(10px, 5%)").non_negative().resolve(400.0),
+        20.0
+    );
+}

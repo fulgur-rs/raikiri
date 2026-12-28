@@ -6047,3 +6047,25 @@ fn text_box_keywords_roundtrip_through_all() {
         assert_eq!(TextEdge::from_css_ident(edge.as_css_str()), Some(*edge));
     }
 }
+
+#[test]
+fn initial_letter_parses_and_serializes_its_size_and_sink() {
+    for (source, expected) in [
+        ("normal", "normal"),
+        ("3", "3"),
+        ("2.5 2", "2.5 2"),
+        ("3 drop", "3 drop"),
+        ("drop 3", "3 drop"),
+        ("raise 3", "3 raise"),
+    ] {
+        let value = parse_entire(source, "initial-letter").expect(source);
+        assert_eq!(
+            super::super::serialize_value(&value).as_deref(),
+            Some(expected),
+            "{source:?}"
+        );
+    }
+    for invalid in ["0", "3 0", "drop 3 raise", "3 2 drop"] {
+        assert_eq!(parse_entire(invalid, "initial-letter"), None, "{invalid:?}");
+    }
+}

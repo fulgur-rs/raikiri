@@ -2811,6 +2811,7 @@ fn page_column_rule_width_snaps_authored_values_and_preserves_inherit() {
 
     let mut root = ComputedValues::initial();
     root.column_rule.width = crate::resolve::ComputedLength(74.0 / 1.5);
+    root.gap_rules.widths[0] = root.column_rule.width;
     root.column_rule.style = BorderStyle::Solid;
     let mut tree = RuleTree::empty();
     tree.add_stylesheet(
@@ -5462,6 +5463,11 @@ property_key_samples! {
         mode: crate::property::OffsetRotateMode::Reverse,
         angle: crate::property::Angle(30.0),
     }),
+    // CSS Inline 3 §7.2 — non-initial (`3 drop`, not `normal`).
+    InitialLetter => PropertyValue::InitialLetter(crate::property::InitialLetter::Letter {
+        size: 3.0,
+        sink: crate::property::InitialLetterSink::Drop,
+    }),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -6150,6 +6156,7 @@ property_value_variant_registry! {
     OffsetPosition,
     OffsetAnchor,
     OffsetRotate,
+    InitialLetter,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
@@ -7093,6 +7100,8 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `offset-rotate` holds only an angle; the lengths of an
             // `offset-path` shape are resolved where the path is laid out.
             | PropertyValue::OffsetRotate(_)
+            // `initial-letter` holds only numbers.
+            | PropertyValue::InitialLetter(_)
             | PropertyValue::OffsetPath(_)
             | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Normal)
             | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Auto)
