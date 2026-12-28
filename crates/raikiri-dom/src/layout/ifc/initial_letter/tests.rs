@@ -100,12 +100,12 @@ fn every_box_of_the_letter_takes_its_size() {
 }
 
 #[test]
-fn the_letter_floats_at_the_inline_start() {
+fn the_letter_floats_at_the_inline_start_of_its_paragraph() {
     let mut cv = ComputedValues::initial();
-    float_at_start(&mut cv);
-    assert_eq!(cv.float, FloatValue::Left);
     cv.direction = Direction::Rtl;
-    float_at_start(&mut cv);
+    float_at_start(&mut cv, Direction::Ltr);
+    assert_eq!(cv.float, FloatValue::Left);
+    float_at_start(&mut cv, Direction::Rtl);
     assert_eq!(cv.float, FloatValue::Right);
 }
 

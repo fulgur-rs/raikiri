@@ -199,3 +199,12 @@ fn the_letter_border_and_padding_do_not_move_its_glyph() {
         [[0.0, 66.0], [80.0, 18.0], [80.0, 90.0]]
     );
 }
+
+#[test]
+fn the_letter_sits_at_the_line_start_of_its_paragraph() {
+    // The letter inherits `rtl` from its span, but the start of the
+    // paragraph's lines is on the left (CSS Inline 3 §7.6).
+    let body = "<style>p::first-letter { initial-letter: 3 drop }</style>\
+                <p style='margin: 0; width: 230px'><span dir=rtl>Abc</span><br>def</p>";
+    assert_eq!(origins(body, &["A", "def"]), [[0.0, 66.0], [80.0, 42.0]]);
+}

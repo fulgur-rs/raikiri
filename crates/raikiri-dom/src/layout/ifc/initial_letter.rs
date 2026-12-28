@@ -164,9 +164,11 @@ impl InitialLetter {
 }
 
 /// Float `cv`, the style of an initial letter, at the inline start of its
-/// paragraph (CSS Inline 3 §7.6).
-pub(crate) fn float_at_start(cv: &mut ComputedValues) {
-    cv.float = if cv.direction == Direction::Rtl {
+/// paragraph (CSS Inline 3 §7.6), whose direction is `direction`: the
+/// letter's own direction, which it may inherit from an element inside the
+/// paragraph, only orders its text.
+pub(crate) fn float_at_start(cv: &mut ComputedValues, direction: Direction) {
+    cv.float = if direction == Direction::Rtl {
         FloatValue::Right
     } else {
         FloatValue::Left

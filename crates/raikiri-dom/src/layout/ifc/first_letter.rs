@@ -637,10 +637,11 @@ impl FirstLetter {
                 {
                     // Without the metrics to size it, the letter still
                     // floats, at its own size.
-                    super::initial_letter::float_at_start(&mut style.computed);
+                    let root = &cascade.computed[self.origin];
+                    super::initial_letter::float_at_start(&mut style.computed, root.direction);
                     let initial = super::initial_letter::initial_letter(
                         &style.computed,
-                        &cascade.computed[self.origin],
+                        root,
                         &text[range.clone()],
                         fonts,
                     );
