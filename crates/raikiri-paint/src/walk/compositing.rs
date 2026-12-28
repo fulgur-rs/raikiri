@@ -436,11 +436,9 @@ pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
 /// fills under `rule`, its curves flattened. The outline is first cut where
 /// its edges cross, and only the pieces with the inside on one side are
 /// kept: these bound the region, whatever way its parts wind, cross
-/// themselves or overlap. A part of the inside the moved edges close up is
-/// left out.
+/// themselves or overlap. A part of the inside the moved edges close up,
+/// and a part where moved loops overlap outside the region, is left out.
 pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
-    // Past this many edges, the edges are not cut where they cross.
-    const MAX_CUT_EDGES: usize = 2048;
     let mut parts: Vec<Vec<Point>> = Vec::new();
     kurbo::flatten(path, 0.1, |element| match element {
         PathEl::MoveTo(point) => parts.push(vec![point]),
@@ -464,13 +462,33 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
         })
         .filter(|part| part.len() >= 3)
         .collect();
-    let filled = |point: Point| {
-        let winding: i32 = parts.iter().map(|part| winding_number(part, point)).sum();
-        match rule {
-            Fill::NonZero => winding != 0,
-            Fill::EvenOdd => winding % 2 != 0,
-        }
-    };
+    let loops = bounding_loops(&parts, |winding| match rule {
+        Fill::NonZero => winding != 0,
+        Fill::EvenOdd => winding % 2 != 0,
+    });
+    // Each loop moves on its own, so loops that end up crossing, such as
+    // two holes that grow into each other, overlap. The region is where the
+    // moved loops wind the way a bounding loop winds around its inside, so
+    // their overlaps are resolved the same way once more.
+    let moved: Vec<Vec<Point>> = loops
+        .iter()
+        .map(|corners| offset_polygon(corners, shrink))
+        .collect();
+    let mut shrunk = BezPath::new();
+    for corners in bounding_loops(&moved, |winding| winding > 0) {
+        add_polygon(&mut shrunk, &corners);
+    }
+    shrunk
+}
+
+/// The loops that bound the region of `parts` where `filled` holds for the
+/// summed winding number, each turned to have that region on its left, the
+/// side [`offset_polygon`] moves an edge to, so that it winds once around
+/// it. Edges are cut where they cross unless there are too many of them.
+fn bounding_loops(parts: &[Vec<Point>], filled: impl Fn(i32) -> bool) -> Vec<Vec<Point>> {
+    // Past this many edges, the edges are not cut where they cross.
+    const MAX_CUT_EDGES: usize = 2048;
+    let filled = |point: Point| filled(parts.iter().map(|part| winding_number(part, point)).sum());
     let edges: Vec<(Point, Point)> = parts
         .iter()
         .flat_map(|part| (0..part.len()).map(|index| (part[index], part[(index + 1) % part.len()])))
@@ -485,11 +503,20 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
                     cuts[first].push((along_first, point));
                     cuts[second].push((along_second, point));
                 }
+                // An edge also ends on another, where moved loops meet along
+                // a line.
+                for (on, other) in [(first, second), (second, first)] {
+                    for point in [edges[other].0, edges[other].1] {
+                        if let Some(along) = lies_within(edges[on], point) {
+                            cuts[on].push((along, point));
+                        }
+                    }
+                }
             }
         }
     }
     // Each piece that bounds the region, turned to have the inside on its
-    // left, the side `offset_polygon` moves an edge to.
+    // left.
     let mut pieces: Vec<(Point, Point)> = Vec::new();
     for (&(start, end), mut cut) in edges.iter().zip(cuts) {
         cut.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -510,13 +537,16 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
     }
     // The pieces join end to end into the loops that bound the region.
     let key = |point: Point| (point.x.to_bits(), point.y.to_bits());
+    // Edges along one line leave the piece they share once for each.
+    let mut seen = std::collections::HashSet::new();
+    pieces.retain(|piece| seen.insert((key(piece.0), key(piece.1))));
     let mut starting: std::collections::HashMap<(u64, u64), Vec<usize>> =
         std::collections::HashMap::new();
     for (index, piece) in pieces.iter().enumerate() {
         starting.entry(key(piece.0)).or_default().push(index);
     }
     let mut used = vec![false; pieces.len()];
-    let mut shrunk = BezPath::new();
+    let mut loops = Vec::new();
     for first in 0..pieces.len() {
         if used[first] {
             continue;
@@ -535,14 +565,10 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
             at = pieces[next].1;
         }
         // The boundary of a region comes into each corner as often as it
-        // leaves it, so the chain comes back to its start. Fewer than three
-        // corners leave nothing to move.
-        add_polygon(
-            &mut shrunk,
-            &offset_polygon(&polygon_corners(corners), shrink),
-        );
+        // leaves it, so the chain comes back to its start.
+        loops.push(polygon_corners(corners));
     }
-    shrunk
+    loops
 }
 
 /// Where the edges `first` and `second` cross, as the fraction of each that
@@ -558,6 +584,17 @@ fn crossing(first: (Point, Point), second: (Point, Point)) -> Option<(f64, f64, 
         let along_second = (c - a).cross(b - a) / denominator;
         (along_first, along_second, a + (b - a) * along_first)
     })
+}
+
+/// How far along `edge` the `point` lies, when it lies on the edge within a
+/// hair and short of either end.
+fn lies_within(edge: (Point, Point), point: Point) -> Option<f64> {
+    let (start, end) = edge;
+    let along = end - start;
+    let length = along.hypot();
+    let at = (point - start).dot(along) / (length * length);
+    let off = along.cross(point - start).abs() / length;
+    (off < 1e-6 && at * length > 1e-6 && (1.0 - at) * length > 1e-6).then_some(at)
 }
 
 /// How many times the polygon `corners` winds around `point`, counted the

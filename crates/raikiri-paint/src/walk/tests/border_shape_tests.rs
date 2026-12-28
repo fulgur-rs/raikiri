@@ -521,3 +521,18 @@ fn elliptical_corners_move_inward_along_their_normals() {
         &[((50, 50), GREEN), ((50, 4), BLACK)],
     );
 }
+
+#[test]
+fn holes_that_grow_into_each_other_leave_no_inside_between_them() {
+    let path =
+        kurbo::BezPath::from_svg("M0 0H100V100H0Z M20 20V80H48V20Z M52 20V80H80V20Z").unwrap();
+    let shrunk = super::compositing::shrink_path(&path, 3.0, peniko::Fill::NonZero);
+    let inside = |x: f64, y: f64| kurbo::Shape::winding(&shrunk, Point::new(x, y)) != 0;
+    // The stroke between the holes is 4px wide, so 3px off either side of
+    // it covers it.
+    assert!(!inside(50.0, 50.0));
+    assert!(!inside(30.0, 50.0));
+    assert!(inside(10.0, 50.0));
+    assert!(inside(50.0, 90.0));
+    assert!(!inside(1.0, 50.0));
+}
