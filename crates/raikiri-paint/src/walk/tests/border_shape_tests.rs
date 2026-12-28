@@ -243,12 +243,10 @@ fn background_runs_clipped_apart_warn_of_a_blend_across_them() {
     // The runs of layers paint in one group, so the stroke of a margin-box
     // shape past the border box still shows; a layer of an upper run blends
     // only within its run, with a warning.
-    let markup = format!(
-        "<body style='margin:0'><div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(yellow,yellow),linear-gradient(cyan,cyan);background-clip:border-box,border-area;background-blend-mode:multiply,normal;border-shape:circle() margin-box'></div></body>"
-    );
-    corner_shape_pixel(&markup, &[((50, 2), [0, 255, 255, 255])]);
+    let markup = "<body style='margin:0'><div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(yellow,yellow),linear-gradient(cyan,cyan);background-clip:border-box,border-area;background-blend-mode:multiply,normal;border-shape:circle() margin-box'></div></body>";
+    corner_shape_pixel(markup, &[((50, 2), [0, 255, 255, 255])]);
     assert_eq!(
-        image_warning_details(&markup, &SizedPixels { at_size: None }),
+        image_warning_details(markup, &SizedPixels { at_size: None }),
         [
             "background-blend-mode on a box with border-shape blends a layer only with the layers clipped alike next to it; the layers clipped otherwise under it were left out"
         ]

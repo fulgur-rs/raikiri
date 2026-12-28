@@ -11168,6 +11168,7 @@ pub enum BorderShapeBox {
 /// One shape of `border-shape`: a `<basic-shape>` and the reference box it
 /// was given, if any.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BorderShapeItem {
     /// The `<basic-shape>`.
     pub shape: BasicShape,
@@ -11177,6 +11178,7 @@ pub struct BorderShapeItem {
 
 /// The shapes of a `border-shape` other than `none`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BorderShapes {
     /// The first shape: the path a single shape strokes, or the outer
     /// boundary of the border between two shapes.

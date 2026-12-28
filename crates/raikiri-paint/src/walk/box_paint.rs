@@ -183,6 +183,10 @@ pub(super) fn push_split_line_clip(
     true
 }
 
+/// A run of background layers painted under one clip: the text clip pass,
+/// the range of layers it paints, and whether they clip to the border area.
+type BackgroundRun = (TextClipPass, Option<(usize, usize)>, bool);
+
 /// Whether `layer` is clipped to the border area.
 fn is_border_area(layer: &raikiri_style::ComputedBackgroundLayer) -> bool {
     layer.clip == raikiri_style::property::VisualBox::BorderArea
@@ -923,12 +927,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // A shaped border area clips the `border-area` layers apart from
         // the others: each pass splits into runs of layers clipped alike.
         let border_area = shape.map(|paths| super::border_shape::border_area_bounds(cv, paths));
-        let runs: Vec<(TextClipPass, Option<(usize, usize)>, bool)> = match border_area {
+        let runs: Vec<BackgroundRun> = match border_area {
             Some(_) if layers.iter().any(is_border_area) => passes
                 .iter()
                 .flat_map(|&(pass, range)| {
                     let (first, last) = range.unwrap_or((0, layers.len() - 1));
-                    let mut runs: Vec<(TextClipPass, Option<(usize, usize)>, bool)> = Vec::new();
+                    let mut runs: Vec<BackgroundRun> = Vec::new();
                     for index in (first..=last).rev() {
                         let area = is_border_area(&layers[index]);
                         match runs.last_mut() {
