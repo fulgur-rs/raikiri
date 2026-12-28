@@ -40,6 +40,7 @@ mod percent_column_width_tests;
 mod row_extra_size_tests;
 mod rowspan_tests;
 mod sparse_border_tests;
+mod vertical_cell_size_tests;
 mod vertical_row_measurement_tests;
 mod vertical_static_position_tests;
 mod visibility_collapse_column_tests;
