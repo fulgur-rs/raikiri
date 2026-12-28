@@ -137,28 +137,33 @@ pub(super) fn shaped_outline_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: &Ra
     if x1 <= x0 || y1 <= y0 {
         return path;
     }
+    let edge = Rect::new(x0, y0, x1, y1);
     let clamp = |point: Point| Point::new(point.x.clamp(x0, x1), point.y.clamp(y0, y1));
     // The points each corner's outline passes, from the edge before it to
-    // the edge after it: its curve, or its corner when it cuts nothing.
+    // the edge after it: the part of its curve inside the edge, or its
+    // corner when it cuts nothing.
     let mut runs: Vec<Vec<Point>> = Vec::with_capacity(4);
     for (index, (corner, to_start, to_end, start_inset, end_inset)) in
         corners(x0, y0, x1, y1, radii).into_iter().enumerate()
     {
         let shape = radii.shapes[index];
-        let run = match corner_region(corner, to_start, to_end, shape, start_inset, end_inset) {
+        let mut run = match corner_region(corner, to_start, to_end, shape, start_inset, end_inset) {
             Some(mut region) => {
                 region.pop();
-                region
+                trim_to_rect(&region, edge)
             }
-            None => vec![inner_corner(
+            None => Vec::new(),
+        };
+        if run.is_empty() {
+            run.push(clamp(inner_corner(
                 corner,
                 to_start,
                 to_end,
                 start_inset,
                 end_inset,
-            )],
-        };
-        runs.push(run.into_iter().map(clamp).collect());
+            )));
+        }
+        runs.push(run);
     }
     let (first, rest) = runs.split_first().expect("four corners");
     let start = *first.last().expect("a corner has a point");
@@ -478,6 +483,45 @@ fn clip_to_rect(mut points: Vec<Point>, rect: Rect) -> Vec<Point> {
         }
     }
     points
+}
+
+/// The parts of the line through `points` inside `rect`, in order. A curve
+/// offset inside the borders starts and ends outside the edge, and only the
+/// stretch between where it crosses the edge belongs to the outline.
+fn trim_to_rect(points: &[Point], rect: Rect) -> Vec<Point> {
+    let mut trimmed: Vec<Point> = Vec::with_capacity(points.len());
+    for pair in points.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        let delta = end - start;
+        // Liang-Barsky: the span of the segment, from 0 to 1, that lies on
+        // the inner side of every side of the rectangle.
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for (towards, room) in [
+            (-delta.x, start.x - rect.x0),
+            (delta.x, rect.x1 - start.x),
+            (-delta.y, start.y - rect.y0),
+            (delta.y, rect.y1 - start.y),
+        ] {
+            if towards == 0.0 {
+                if room < 0.0 {
+                    high = -1.0;
+                }
+            } else if towards < 0.0 {
+                low = low.max(room / towards);
+            } else {
+                high = high.min(room / towards);
+            }
+        }
+        if low > high {
+            continue;
+        }
+        let (from, to) = (start + delta * low, start + delta * high);
+        if trimmed.last() != Some(&from) {
+            trimmed.push(from);
+        }
+        trimmed.push(to);
+    }
+    trimmed
 }
 
 /// The points of the outline at one corner, from the edge before it to the

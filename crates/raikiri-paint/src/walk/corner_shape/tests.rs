@@ -279,3 +279,46 @@ fn corner_extents_reach_past_the_border_widths_for_offset_curves() {
     }
     assert_eq!(extents[1], [0.0; 2]);
 }
+
+#[test]
+fn an_inset_outline_runs_from_edge_to_edge_without_doubling_back() {
+    // The centerline of 40px borders around a 400px box with 100px bevels:
+    // each corner is the line x + y = 100 + 20 * sqrt(2), cut where it
+    // meets the centerline edge, with no stretch past the crossings.
+    let radii =
+        Radii::new([[100.0; 2]; 4], [0.0; 4]).inset([[80.0; 2]; 4], (20.0, 20.0, 20.0, 20.0));
+    let path = shaped_outline_path(20.0, 20.0, 380.0, 380.0, &radii);
+    let cut = 100.0 + 20.0 * std::f64::consts::SQRT_2 - 20.0;
+    let bevel = (cut - 20.0) * std::f64::consts::SQRT_2;
+    let side = 400.0 - 2.0 * cut;
+    assert!(
+        (path.perimeter(1e-6) - 4.0 * (bevel + side)).abs() < 1e-6,
+        "{}",
+        path.perimeter(1e-6)
+    );
+}
+
+#[test]
+fn trimming_keeps_only_the_parts_inside() {
+    let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+    // A line that dips outside and back in keeps both inside stretches.
+    let points = [
+        Point::new(-5.0, 5.0),
+        Point::new(5.0, 5.0),
+        Point::new(5.0, 15.0),
+        Point::new(8.0, 15.0),
+        Point::new(8.0, 5.0),
+    ];
+    assert_eq!(
+        trim_to_rect(&points, rect),
+        [
+            Point::new(0.0, 5.0),
+            Point::new(5.0, 5.0),
+            Point::new(5.0, 10.0),
+            Point::new(8.0, 10.0),
+            Point::new(8.0, 5.0),
+        ]
+    );
+    // A line along an outside parallel misses the rectangle.
+    assert!(trim_to_rect(&[Point::new(-1.0, 0.0), Point::new(-1.0, 5.0)], rect).is_empty());
+}
