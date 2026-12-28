@@ -125,18 +125,19 @@ fn outset(rect: Rect, edges: Edges<f32>) -> Rect {
     )
 }
 
-/// The `filter` of `cv` as the filter of the layer its group paints in, the
-/// functions applied one after the other (Filter Effects 1 §5), with lengths
-/// in the space of the element. `None` when it has no filter, or when the
+/// The `filter` (or `backdrop-filter`) `functions` of `cv` as the filter of
+/// a layer, the functions applied one after the other (Filter Effects 1 §5),
+/// with lengths in the space of the element. `None` when it has no filter, or when the
 /// chain references an SVG filter, which is not supported: a reference to a
 /// filter that does not exist leaves the element unfiltered, which is also
 /// what this draws.
 pub(super) fn css_filter(
     cv: &ComputedValues,
+    functions: &[FilterFunction],
     root: &ComputedValues,
     viewport: (f32, f32),
 ) -> Option<Arc<Filter>> {
-    if cv.filter.is_empty() {
+    if functions.is_empty() {
         return None;
     }
     let context = ResolveContext::with_root_line_height(
@@ -152,7 +153,7 @@ pub(super) fn css_filter(
     // current function: Gaussian blurs one after the other are one blur whose
     // variance is the sum of theirs, which runs once over the image.
     let mut variance: Option<f64> = None;
-    for function in cv.filter.iter() {
+    for function in functions {
         if let FilterFunction::Blur(length) = function {
             let px = resolve_length_percentage(*length, cv.font_size, line_height, &context);
             #[rustfmt::skip]

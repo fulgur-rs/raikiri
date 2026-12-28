@@ -1779,6 +1779,7 @@ fn prepare_page_root(
         state.multicol_rows.clear();
         state.vertical_column_gaps.clear();
         state.row_column_gaps = None;
+        state.column_row_gaps.clear();
     }
 
     let (icb, available_space, content_width, content_height, body_id) = document
@@ -24540,7 +24541,7 @@ fn shift_columns_after_spanner(
         .flatten()
         .skip(first_rule)
     {
-        rule.y += delta;
+        rule.rect.y += delta;
     }
     // The spanner's record holds the content that a break inside it moved;
     // a spanner that moved whole keeps its height.

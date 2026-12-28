@@ -8012,6 +8012,223 @@ pub enum WebkitBoxOrient {
     Vertical,
 }
 
+/// The value of `column-rule-break` and `row-rule-break`.
+///
+/// CSS Gaps 1 §3.2 <https://drafts.csswg.org/css-gaps-1/#break>.
+/// Value: `none | normal | intersection`; Initial: `normal`; Inherited: **no**.
+/// It decides where a gap decoration stops at the junctions with crossing gaps.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleBreak {
+    /// `none`: one segment from one end of the gap to the other.
+    None,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+    /// `intersection`: segments stop at every visible junction.
+    Intersection,
+}
+
+css_keywords!(RuleBreak {
+    None => "none",
+    Normal => "normal",
+    Intersection => "intersection",
+});
+
+/// The value of `column-rule-visibility-items` and `row-rule-visibility-items`.
+///
+/// CSS Gaps 1 §3.4 <https://drafts.csswg.org/css-gaps-1/#visibility>.
+/// Value: `all | around | between | normal`; Initial: `normal`;
+/// Inherited: **no**. It decides whether a gap segment next to an empty area
+/// is painted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleVisibilityItems {
+    /// `all`: every gap segment is painted.
+    All,
+    /// `around`: a segment with an item on at least one side is painted.
+    Around,
+    /// `between`: a segment with items on both sides is painted.
+    Between,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+}
+
+css_keywords!(RuleVisibilityItems {
+    All => "all",
+    Around => "around",
+    Between => "between",
+    Normal => "normal",
+});
+
+/// The value of `rule-overlap`.
+///
+/// CSS Gaps 1 §3.5 <https://drafts.csswg.org/css-gaps-1/#overlap>.
+/// Value: `row-over-column | column-over-row`; Initial: `row-over-column`;
+/// Inherited: **no**.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleOverlap {
+    /// `row-over-column` — spec initial value: row rules paint above column rules.
+    #[default]
+    RowOverColumn,
+    /// `column-over-row`: column rules paint above row rules.
+    ColumnOverRow,
+}
+
+css_keywords!(RuleOverlap {
+    RowOverColumn => "row-over-column",
+    ColumnOverRow => "column-over-row",
+});
+
+/// One of the eight gap decoration inset longhands
+/// `{column,row}-rule-{edge,interior}-inset-{start,end}` (CSS Gaps 1 §3.3
+/// <https://drafts.csswg.org/css-gaps-1/#inset>).
+///
+/// An edge inset applies to a segment endpoint at the content edge of the
+/// container, and an interior inset to one at a junction with crossing gaps.
+/// The value of each is `<length-percentage> | overlap-join`, initial `0`,
+/// carried by [`PropertyValue::GapRuleInset`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GapRuleInsetSlot {
+    /// `column-rule-edge-inset-start`.
+    ColumnEdgeStart,
+    /// `column-rule-edge-inset-end`.
+    ColumnEdgeEnd,
+    /// `column-rule-interior-inset-start`.
+    ColumnInteriorStart,
+    /// `column-rule-interior-inset-end`.
+    ColumnInteriorEnd,
+    /// `row-rule-edge-inset-start`.
+    RowEdgeStart,
+    /// `row-rule-edge-inset-end`.
+    RowEdgeEnd,
+    /// `row-rule-interior-inset-start`.
+    RowInteriorStart,
+    /// `row-rule-interior-inset-end`.
+    RowInteriorEnd,
+}
+
+impl GapRuleInsetSlot {
+    /// Every slot, in the index order of [`Self::index`].
+    pub const ALL: [Self; 8] = [
+        Self::ColumnEdgeStart,
+        Self::ColumnEdgeEnd,
+        Self::ColumnInteriorStart,
+        Self::ColumnInteriorEnd,
+        Self::RowEdgeStart,
+        Self::RowEdgeEnd,
+        Self::RowInteriorStart,
+        Self::RowInteriorEnd,
+    ];
+
+    /// The position of the slot in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The cascade key of the longhand.
+    pub const fn key(self) -> PropertyKey {
+        match self {
+            Self::ColumnEdgeStart => PropertyKey::ColumnRuleEdgeInsetStart,
+            Self::ColumnEdgeEnd => PropertyKey::ColumnRuleEdgeInsetEnd,
+            Self::ColumnInteriorStart => PropertyKey::ColumnRuleInteriorInsetStart,
+            Self::ColumnInteriorEnd => PropertyKey::ColumnRuleInteriorInsetEnd,
+            Self::RowEdgeStart => PropertyKey::RowRuleEdgeInsetStart,
+            Self::RowEdgeEnd => PropertyKey::RowRuleEdgeInsetEnd,
+            Self::RowInteriorStart => PropertyKey::RowRuleInteriorInsetStart,
+            Self::RowInteriorEnd => PropertyKey::RowRuleInteriorInsetEnd,
+        }
+    }
+
+    /// The longhand's property name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ColumnEdgeStart => "column-rule-edge-inset-start",
+            Self::ColumnEdgeEnd => "column-rule-edge-inset-end",
+            Self::ColumnInteriorStart => "column-rule-interior-inset-start",
+            Self::ColumnInteriorEnd => "column-rule-interior-inset-end",
+            Self::RowEdgeStart => "row-rule-edge-inset-start",
+            Self::RowEdgeEnd => "row-rule-edge-inset-end",
+            Self::RowInteriorStart => "row-rule-interior-inset-start",
+            Self::RowInteriorEnd => "row-rule-interior-inset-end",
+        }
+    }
+}
+
+/// A gap decoration shorthand (CSS Gaps 1
+/// <https://drafts.csswg.org/css-gaps-1/>): `row-rule`, `rule`, the
+/// bidirectional `rule-color`, `rule-style`, `rule-width`, `rule-break` and
+/// `rule-visibility-items`, and the inset shorthands. It holds the longhand
+/// declarations it expands to, in order.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleShorthand {
+    /// The shorthand's own cascade key.
+    pub key: PropertyKey,
+    /// The longhand declarations the shorthand sets.
+    pub longhands: Arc<[PropertyValue]>,
+}
+
+impl GapRuleShorthand {
+    /// The shorthand `key` setting `longhands`.
+    pub fn new(key: PropertyKey, longhands: Vec<PropertyValue>) -> Self {
+        Self {
+            key,
+            longhands: Arc::from(longhands),
+        }
+    }
+
+    /// The longhand of the shorthand whose key is `key`.
+    pub(crate) fn longhand(&self, key: PropertyKey) -> Option<PropertyValue> {
+        self.longhands
+            .iter()
+            .find(|value| value.key() == key)
+            .cloned()
+    }
+}
+
+/// The specified gap decoration values other than `column-rule-*`
+/// (CSS Gaps 1). All of them are non-inherited.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GapRules {
+    /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
+    pub row_rule: Border,
+    /// `column-rule-break`.
+    pub column_break: RuleBreak,
+    /// `row-rule-break`.
+    pub row_break: RuleBreak,
+    /// The insets in [`GapRuleInsetSlot::ALL`] order;
+    /// [`LengthOrNormal::Normal`] is `overlap-join`.
+    pub insets: [LengthOrNormal; 8],
+    /// `column-rule-visibility-items`.
+    pub column_visibility: RuleVisibilityItems,
+    /// `row-rule-visibility-items`.
+    pub row_visibility: RuleVisibilityItems,
+    /// `rule-overlap`.
+    pub overlap: RuleOverlap,
+}
+
+/// The initial inset: `0`.
+pub(crate) const INITIAL_GAP_RULE_INSET: LengthOrNormal = LengthOrNormal::Length(Length::Px(0.0));
+
+impl GapRules {
+    /// The initial values.
+    pub const INITIAL: Self = Self {
+        row_rule: crate::specified::INITIAL_BORDER,
+        column_break: RuleBreak::Normal,
+        row_break: RuleBreak::Normal,
+        insets: [INITIAL_GAP_RULE_INSET; 8],
+        column_visibility: RuleVisibilityItems::Normal,
+        row_visibility: RuleVisibilityItems::Normal,
+        overlap: RuleOverlap::RowOverColumn,
+    };
+}
+
 impl LineClamp {
     /// Whether the value clamps the lines of a block container: `none` and
     /// the legacy `-webkit-line-clamp` form do not.
@@ -8500,7 +8717,9 @@ impl PropertyKey {
     /// to one marker per longhand. The tests of `keyword_default_tests` check
     /// that last condition for the shorthands listed here.
     pub(crate) const fn takes_cascade_css_wide_keyword(self) -> bool {
-        if crate::cascade::keyword_defaults::covers(self) {
+        if crate::cascade::keyword_defaults::covers(self)
+            || super::gap_rule_shorthand_longhands(self).is_some()
+        {
             return true;
         }
         matches!(
@@ -10432,7 +10651,7 @@ impl Contain {
 }
 
 /// Specified and computed value of `will-change`, reduced to the named
-/// properties that can make a box a containing block.
+/// properties that can make a box a containing block or a backdrop root.
 ///
 /// CSS Will Change 1 §3 "Hinting at Future Behavior: the will-change
 /// property" <https://www.w3.org/TR/css-will-change-1/#will-change>.
@@ -10459,6 +10678,10 @@ impl WillChange {
     /// `contain`, which makes a box that layout containment applies to the
     /// containing block of its absolutely and fixed positioned descendants.
     pub const CONTAIN: Self = Self(1 << 3);
+    /// `opacity`, `clip-path`, `mask`, `mask-image`, `mask-border` or
+    /// `mix-blend-mode`, whose non-initial values make the box a backdrop
+    /// root (Filter Effects 2 §3.1), as `filter` and `backdrop-filter` do.
+    pub const BACKDROP_ROOT: Self = Self(1 << 4);
 
     /// Whether every feature of `other` is named.
     pub const fn contains(self, other: Self) -> bool {
@@ -10756,6 +10979,16 @@ pub enum BasicShape {
     Path(PathShape),
 }
 
+impl BasicShape {
+    /// The SVG path data of a `path()`, `None` for any other shape.
+    pub fn path_data(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(&path.path),
+            _ => None,
+        }
+    }
+}
+
 /// Specified value of `clip-path`.
 ///
 /// CSS Masking Level 1 §5.1 "Basic Shapes: the clip-path property"
@@ -10822,6 +11055,141 @@ pub enum ClipPath {
 /// so this is a type alias rather than a duplicate enum. It picks up any
 /// extension to [`BackgroundImage`] automatically, avoiding drift.
 pub type MaskImage = BackgroundImage;
+
+/// `<ray-size>` of `ray()` (CSS Motion Path 1 §2.1.1): how long the ray is,
+/// measured from its starting position to the containing block's reference
+/// box. `closest-side` when omitted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaySize {
+    /// To the closest side of the box.
+    ClosestSide,
+    /// To the closest corner of the box.
+    ClosestCorner,
+    /// To the farthest side of the box.
+    FarthestSide,
+    /// To the farthest corner of the box.
+    FarthestCorner,
+    /// To where the ray leaves the box.
+    Sides,
+}
+
+css_keywords!(RaySize {
+    ClosestSide => "closest-side",
+    ClosestCorner => "closest-corner",
+    FarthestSide => "farthest-side",
+    FarthestCorner => "farthest-corner",
+    Sides => "sides",
+});
+
+/// `ray( <angle> && <ray-size>? && contain? && [at <position>]? )` (CSS
+/// Motion Path 1 §2.1.1).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayFunction {
+    /// The direction of the ray: `0deg` points up and angles turn
+    /// clockwise.
+    pub angle: Angle,
+    /// How long the ray is.
+    pub size: RaySize,
+    /// Whether the ray is shortened so the box stays inside the circle it
+    /// sweeps.
+    pub contain: bool,
+    /// Where the ray starts; `offset-position` decides when `None`.
+    pub position: Option<CssPosition>,
+}
+
+/// Specified and computed value of `offset-path` (CSS Motion Path 1 §2.1):
+/// `none | <offset-path> || <coord-box>`, `<offset-path> = <ray()> | <url> |
+/// <basic-shape>`. **Non-inherited**. Like [`ClipPath`], the lengths inside
+/// stay as specified and are resolved against the reference box when the
+/// element is painted.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum OffsetPath {
+    /// `none`: the element does not move along a path.
+    None,
+    /// `ray()`, with an optional `<coord-box>`.
+    Ray {
+        /// The ray.
+        ray: RayFunction,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<basic-shape>`, with an optional `<coord-box>`.
+    Shape {
+        /// The shape.
+        shape: Box<BasicShape>,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<url>` naming an SVG shape, with an optional `<coord-box>`.
+    Url {
+        /// The reference, as written.
+        url: String,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// `<coord-box>` alone: the outline of the containing block's box with
+    /// its `border-radius`.
+    CoordBox(GeometryBox),
+}
+
+/// How `offset-rotate` turns the element (CSS Motion Path 1 §2.4).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetRotateMode {
+    /// `auto`: along the direction of the path.
+    Auto,
+    /// `reverse`: against the direction of the path.
+    Reverse,
+    /// An `<angle>` alone: a fixed rotation.
+    Fixed,
+}
+
+/// Specified and computed value of `offset-rotate: [auto | reverse] ||
+/// <angle>` (CSS Motion Path 1 §2.4). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OffsetRotate {
+    /// Whether the rotation follows the path.
+    pub mode: OffsetRotateMode,
+    /// The angle added to the path's direction, or the whole rotation for
+    /// [`OffsetRotateMode::Fixed`].
+    pub angle: Angle,
+}
+
+impl OffsetRotate {
+    /// The initial value, `auto`.
+    pub const AUTO: Self = Self {
+        mode: OffsetRotateMode::Auto,
+        angle: Angle(0.0),
+    };
+}
+
+/// Specified value of `offset-position: normal | auto | <position>` (CSS
+/// Motion Path 1 §2.2). **Non-inherited**, initial `normal`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetPosition {
+    /// `normal`: the center of the reference box.
+    Normal,
+    /// `auto`: the top left corner of the border box where layout put it.
+    Auto,
+    /// A position in the reference box.
+    Position(CssPosition),
+}
+
+/// Specified value of `offset-anchor: auto | <position>` (CSS Motion Path 1
+/// §2.5). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetAnchor {
+    /// `auto`: the `transform-origin`.
+    Auto,
+    /// A position in the element's reference box.
+    Position(CssPosition),
+}
 
 /// One item of `mask-origin` or `mask-clip` (CSS Masking 1 §7.6, §7.7):
 /// `<coord-box>`, or for `mask-clip` also `no-clip`. An element with a CSS
@@ -12761,6 +13129,10 @@ pub enum PropertyValue {
     /// convention as `Transform` ([`empty_filter_list`]). Appended as a new
     /// 1:1 disjoint field under the placement rule in [`PropertyKey`].
     Filter(Arc<Vec<FilterFunction>>),
+    /// `backdrop-filter` — **non-inherited**, initial: `none` (Filter
+    /// Effects 2 §3), the same filter functions as [`Self::Filter`], applied
+    /// to what is painted behind the element.
+    BackdropFilter(Arc<Vec<FilterFunction>>),
     /// `translate` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 2 §5.1). `None` is `none`; otherwise a
     /// [`TransformFunction::Translate`]. A Z length parses but is dropped:
@@ -12789,6 +13161,21 @@ pub enum PropertyValue {
     TextBoxEdge(TextBoxEdge),
     /// `text-box` shorthand, expanded into its two longhands before cascade.
     TextBox(TextBoxShorthand),
+    /// `offset-path` — **non-inherited**, initial `none` (CSS Motion Path 1
+    /// §2.1; see [`OffsetPath`]).
+    OffsetPath(OffsetPath),
+    /// `offset-distance: <length-percentage>` — **non-inherited**, initial
+    /// `0` (CSS Motion Path 1 §2.3). A percentage is of the path's length.
+    OffsetDistance(LengthPercentageOrCalc),
+    /// `offset-position` — **non-inherited**, initial `normal` (CSS Motion
+    /// Path 1 §2.2; see [`OffsetPosition`]).
+    OffsetPosition(OffsetPosition),
+    /// `offset-anchor` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.5; see [`OffsetAnchor`]).
+    OffsetAnchor(OffsetAnchor),
+    /// `offset-rotate` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.4; see [`OffsetRotate`]).
+    OffsetRotate(OffsetRotate),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -13142,6 +13529,33 @@ pub enum PropertyValue {
     /// `-webkit-box-orient` — **non-inherited**, initial
     /// [`WebkitBoxOrient::Horizontal`] (see [`WebkitBoxOrient`]).
     WebkitBoxOrient(WebkitBoxOrient),
+    /// `row-rule-width` — **non-inherited**, initial `medium`; same grammar
+    /// as [`Self::ColumnRuleWidth`] (CSS Gaps 1 §4.3).
+    RowRuleWidth(Length),
+    /// `row-rule-style` — **non-inherited**, initial `none` (CSS Gaps 1 §4.2).
+    RowRuleStyle(BorderStyle),
+    /// `row-rule-color` — **non-inherited**, initial `currentcolor`
+    /// (CSS Gaps 1 §4.1).
+    RowRuleColor(BorderColor),
+    /// `column-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    ColumnRuleBreak(RuleBreak),
+    /// `row-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    RowRuleBreak(RuleBreak),
+    /// One of the gap decoration inset longhands (see [`GapRuleInsetSlot`]) —
+    /// **non-inherited**, initial `0`. [`LengthOrNormal::Normal`] is
+    /// `overlap-join`, and lengths may be negative.
+    GapRuleInset(GapRuleInsetSlot, LengthOrNormal),
+    /// `column-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    ColumnRuleVisibilityItems(RuleVisibilityItems),
+    /// `row-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    RowRuleVisibilityItems(RuleVisibilityItems),
+    /// `rule-overlap` — **non-inherited**, initial
+    /// [`RuleOverlap::RowOverColumn`].
+    RuleOverlap(RuleOverlap),
+    /// A gap decoration shorthand; see [`GapRuleShorthand`].
+    GapRuleShorthand(GapRuleShorthand),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13623,6 +14037,7 @@ pub enum PropertyKey {
     Transform,
     TransformOrigin,
     Filter,
+    BackdropFilter,
     // line-break (CSS Text 3 §5.2, semantics on PropertyValue::LineBreak).
     LineBreak,
     // text-justify (CSS Text 3 §6.2, semantics on PropertyValue::TextJustify).
@@ -13854,6 +14269,55 @@ pub enum PropertyKey {
     TextBoxTrim,
     TextBoxEdge,
     TextBox,
+    // CSS Gaps 1 gap decoration longhands (semantics on the matching
+    // PropertyValue variants); disjoint one-to-one fields.
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleEdgeInsetStart,
+    ColumnRuleEdgeInsetEnd,
+    ColumnRuleInteriorInsetStart,
+    ColumnRuleInteriorInsetEnd,
+    RowRuleEdgeInsetStart,
+    RowRuleEdgeInsetEnd,
+    RowRuleInteriorInsetStart,
+    RowRuleInteriorInsetEnd,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    // CSS Gaps 1 gap decoration shorthands, all carried by
+    // `PropertyValue::GapRuleShorthand`.
+    RowRule,
+    Rule,
+    RuleColor,
+    RuleStyle,
+    RuleWidth,
+    RuleBreak,
+    RuleVisibilityItems,
+    ColumnRuleEdgeInset,
+    ColumnRuleInteriorInset,
+    RowRuleEdgeInset,
+    RowRuleInteriorInset,
+    ColumnRuleInsetStart,
+    ColumnRuleInsetEnd,
+    RowRuleInsetStart,
+    RowRuleInsetEnd,
+    ColumnRuleInset,
+    RowRuleInset,
+    RuleEdgeInset,
+    RuleInteriorInset,
+    RuleInsetStart,
+    RuleInsetEnd,
+    RuleInset,
+    // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
+    // variants); disjoint one-to-one fields.
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
 }
 
 impl PropertyValue {
@@ -14183,6 +14647,7 @@ impl PropertyValue {
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
+            PropertyValue::BackdropFilter(_) => PropertyKey::BackdropFilter,
             PropertyValue::Translate(_) => PropertyKey::Translate,
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
@@ -14190,6 +14655,11 @@ impl PropertyValue {
             PropertyValue::TextBoxTrim(_) => PropertyKey::TextBoxTrim,
             PropertyValue::TextBoxEdge(_) => PropertyKey::TextBoxEdge,
             PropertyValue::TextBox(_) => PropertyKey::TextBox,
+            PropertyValue::OffsetPath(_) => PropertyKey::OffsetPath,
+            PropertyValue::OffsetDistance(_) => PropertyKey::OffsetDistance,
+            PropertyValue::OffsetPosition(_) => PropertyKey::OffsetPosition,
+            PropertyValue::OffsetAnchor(_) => PropertyKey::OffsetAnchor,
+            PropertyValue::OffsetRotate(_) => PropertyKey::OffsetRotate,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -14249,6 +14719,16 @@ impl PropertyValue {
             PropertyValue::TextOverflow(_) => PropertyKey::TextOverflow,
             PropertyValue::LineClamp(_) => PropertyKey::LineClamp,
             PropertyValue::WebkitBoxOrient(_) => PropertyKey::WebkitBoxOrient,
+            PropertyValue::RowRuleWidth(_) => PropertyKey::RowRuleWidth,
+            PropertyValue::RowRuleStyle(_) => PropertyKey::RowRuleStyle,
+            PropertyValue::RowRuleColor(_) => PropertyKey::RowRuleColor,
+            PropertyValue::ColumnRuleBreak(_) => PropertyKey::ColumnRuleBreak,
+            PropertyValue::RowRuleBreak(_) => PropertyKey::RowRuleBreak,
+            PropertyValue::GapRuleInset(slot, _) => slot.key(),
+            PropertyValue::ColumnRuleVisibilityItems(_) => PropertyKey::ColumnRuleVisibilityItems,
+            PropertyValue::RowRuleVisibilityItems(_) => PropertyKey::RowRuleVisibilityItems,
+            PropertyValue::RuleOverlap(_) => PropertyKey::RuleOverlap,
+            PropertyValue::GapRuleShorthand(shorthand) => shorthand.key,
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -15229,6 +15709,44 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "text-overflow" => PropertyKey::TextOverflow,
         "line-clamp" | "-webkit-line-clamp" => PropertyKey::LineClamp,
         "-webkit-box-orient" => PropertyKey::WebkitBoxOrient,
+        "row-rule-width" => PropertyKey::RowRuleWidth,
+        "row-rule-style" => PropertyKey::RowRuleStyle,
+        "row-rule-color" => PropertyKey::RowRuleColor,
+        "column-rule-break" => PropertyKey::ColumnRuleBreak,
+        "row-rule-break" => PropertyKey::RowRuleBreak,
+        "column-rule-edge-inset-start" => PropertyKey::ColumnRuleEdgeInsetStart,
+        "column-rule-edge-inset-end" => PropertyKey::ColumnRuleEdgeInsetEnd,
+        "column-rule-interior-inset-start" => PropertyKey::ColumnRuleInteriorInsetStart,
+        "column-rule-interior-inset-end" => PropertyKey::ColumnRuleInteriorInsetEnd,
+        "row-rule-edge-inset-start" => PropertyKey::RowRuleEdgeInsetStart,
+        "row-rule-edge-inset-end" => PropertyKey::RowRuleEdgeInsetEnd,
+        "row-rule-interior-inset-start" => PropertyKey::RowRuleInteriorInsetStart,
+        "row-rule-interior-inset-end" => PropertyKey::RowRuleInteriorInsetEnd,
+        "column-rule-visibility-items" => PropertyKey::ColumnRuleVisibilityItems,
+        "row-rule-visibility-items" => PropertyKey::RowRuleVisibilityItems,
+        "rule-overlap" => PropertyKey::RuleOverlap,
+        "row-rule" => PropertyKey::RowRule,
+        "rule" => PropertyKey::Rule,
+        "rule-color" => PropertyKey::RuleColor,
+        "rule-style" => PropertyKey::RuleStyle,
+        "rule-width" => PropertyKey::RuleWidth,
+        "rule-break" => PropertyKey::RuleBreak,
+        "rule-visibility-items" => PropertyKey::RuleVisibilityItems,
+        "column-rule-edge-inset" => PropertyKey::ColumnRuleEdgeInset,
+        "column-rule-interior-inset" => PropertyKey::ColumnRuleInteriorInset,
+        "row-rule-edge-inset" => PropertyKey::RowRuleEdgeInset,
+        "row-rule-interior-inset" => PropertyKey::RowRuleInteriorInset,
+        "column-rule-inset-start" => PropertyKey::ColumnRuleInsetStart,
+        "column-rule-inset-end" => PropertyKey::ColumnRuleInsetEnd,
+        "row-rule-inset-start" => PropertyKey::RowRuleInsetStart,
+        "row-rule-inset-end" => PropertyKey::RowRuleInsetEnd,
+        "column-rule-inset" => PropertyKey::ColumnRuleInset,
+        "row-rule-inset" => PropertyKey::RowRuleInset,
+        "rule-edge-inset" => PropertyKey::RuleEdgeInset,
+        "rule-interior-inset" => PropertyKey::RuleInteriorInset,
+        "rule-inset-start" => PropertyKey::RuleInsetStart,
+        "rule-inset-end" => PropertyKey::RuleInsetEnd,
+        "rule-inset" => PropertyKey::RuleInset,
         "max-width" => PropertyKey::MaxWidth,
         "max-height" => PropertyKey::MaxHeight,
         "min-width" => PropertyKey::MinWidth,
@@ -15415,6 +15933,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,
+        "backdrop-filter" => PropertyKey::BackdropFilter,
         "translate" => PropertyKey::Translate,
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
@@ -15422,6 +15941,11 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "text-box-trim" => PropertyKey::TextBoxTrim,
         "text-box-edge" => PropertyKey::TextBoxEdge,
         "text-box" => PropertyKey::TextBox,
+        "offset-path" => PropertyKey::OffsetPath,
+        "offset-distance" => PropertyKey::OffsetDistance,
+        "offset-position" => PropertyKey::OffsetPosition,
+        "offset-anchor" => PropertyKey::OffsetAnchor,
+        "offset-rotate" => PropertyKey::OffsetRotate,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

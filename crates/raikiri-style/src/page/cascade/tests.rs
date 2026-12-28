@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 221;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 232;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -4765,6 +4765,17 @@ macro_rules! property_key_samples {
             }
         };
     }
+
+/// A sample of the gap decoration shorthand `key`: its longhands with their
+/// initial values.
+fn gap_rule_shorthand_sample(key: PropertyKey) -> PropertyValue {
+    let longhands = crate::property::gap_rule_shorthand_longhands(key)
+        .expect("gap decoration shorthand")
+        .iter()
+        .map(|&longhand| sample_for(longhand))
+        .collect::<Vec<_>>();
+    PropertyValue::GapRuleShorthand(crate::property::GapRuleShorthand::new(key, longhands))
+}
 
 property_key_samples! {
     All => PropertyValue::All(CssWideKeyword::RevertLayer),    Color => PropertyValue::Color(RED),
@@ -5396,6 +5407,30 @@ property_key_samples! {
         trim: crate::property::TextBoxTrim::TrimEnd,
         edge: crate::property::TextBoxEdge::Auto,
     }),
+    // CSS Motion Path 1 §2 — non-initial values; the lengths are relative
+    // so that page absolutization has work to do.
+    OffsetPath => PropertyValue::OffsetPath(crate::property::OffsetPath::Ray {
+        ray: crate::property::RayFunction {
+            angle: crate::property::Angle(30.0),
+            size: crate::property::RaySize::Sides,
+            contain: true,
+            position: None,
+        },
+        coord_box: Some(GeometryBox::PaddingBox),
+    }),
+    OffsetDistance => PropertyValue::OffsetDistance(LengthPercentageOrCalc::Length(Length::Em(2.0))),
+    OffsetPosition => PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(CssPosition {
+        horizontal: CssPositionOffset::Start(Length::Em(2.0)),
+        vertical: CssPositionOffset::End(Length::Rem(1.0)),
+    })),
+    OffsetAnchor => PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(CssPosition {
+        horizontal: CssPositionOffset::End(Length::Em(1.0)),
+        vertical: CssPositionOffset::Start(Length::Rem(2.0)),
+    })),
+    OffsetRotate => PropertyValue::OffsetRotate(crate::property::OffsetRotate {
+        mode: crate::property::OffsetRotateMode::Reverse,
+        angle: crate::property::Angle(30.0),
+    }),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -5449,6 +5484,8 @@ property_key_samples! {
     // CSS Filter Effects Level 1 §5 — non-initial (a `blur()` with an
     // `Em` payload), same rationale as `Transform` above.
     Filter => PropertyValue::Filter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
+    // Filter Effects 2 §3 — the shape of `filter`.
+    BackdropFilter => PropertyValue::BackdropFilter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
     // CSS Transforms Level 2 §5.1 — non-initial values; `translate` holds an
     // `Em` payload like `Transform` above.
     Translate => PropertyValue::Translate(Some(TransformFunction::Translate(
@@ -5475,6 +5512,44 @@ property_key_samples! {
     TextOverflow => PropertyValue::TextOverflow(crate::property::TextOverflowValue::Ellipsis),
     LineClamp => PropertyValue::LineClamp(crate::property::LineClamp::Lines { count: 2, ellipsis: true }),
     WebkitBoxOrient => PropertyValue::WebkitBoxOrient(crate::property::WebkitBoxOrient::Vertical),
+    RowRuleWidth => PropertyValue::RowRuleWidth(Length::Em(2.0)),
+    RowRuleStyle => PropertyValue::RowRuleStyle(BorderStyle::Dashed),
+    RowRuleColor => PropertyValue::RowRuleColor(BorderColor::Resolved(RED)),
+    ColumnRuleBreak => PropertyValue::ColumnRuleBreak(crate::property::RuleBreak::Intersection),
+    RowRuleBreak => PropertyValue::RowRuleBreak(crate::property::RuleBreak::None),
+    ColumnRuleVisibilityItems => PropertyValue::ColumnRuleVisibilityItems(crate::property::RuleVisibilityItems::Between),
+    RowRuleVisibilityItems => PropertyValue::RowRuleVisibilityItems(crate::property::RuleVisibilityItems::Around),
+    RuleOverlap => PropertyValue::RuleOverlap(crate::property::RuleOverlap::ColumnOverRow),
+    ColumnRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRule => gap_rule_shorthand_sample(PropertyKey::RowRule),
+    Rule => gap_rule_shorthand_sample(PropertyKey::Rule),
+    RuleColor => gap_rule_shorthand_sample(PropertyKey::RuleColor),
+    RuleStyle => gap_rule_shorthand_sample(PropertyKey::RuleStyle),
+    RuleWidth => gap_rule_shorthand_sample(PropertyKey::RuleWidth),
+    RuleBreak => gap_rule_shorthand_sample(PropertyKey::RuleBreak),
+    RuleVisibilityItems => gap_rule_shorthand_sample(PropertyKey::RuleVisibilityItems),
+    ColumnRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleEdgeInset),
+    ColumnRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInteriorInset),
+    RowRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RowRuleEdgeInset),
+    RowRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInteriorInset),
+    ColumnRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetStart),
+    ColumnRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetEnd),
+    RowRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetStart),
+    RowRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetEnd),
+    ColumnRuleInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInset),
+    RowRuleInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInset),
+    RuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RuleEdgeInset),
+    RuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RuleInteriorInset),
+    RuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RuleInsetStart),
+    RuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RuleInsetEnd),
+    RuleInset => gap_rule_shorthand_sample(PropertyKey::RuleInset),
     // CSS Tables 3 §6 border-collapse — non-initial (`collapse`, not
     // `separate`), same rationale as `TableLayout` above.
     BorderCollapse => PropertyValue::BorderCollapse(BorderCollapseValue::Collapse),
@@ -5720,8 +5795,16 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
 /// `page_corpus_covers_every_registered_property_value_variant` below
 /// provide the separate guarantee.
 fn page_corpus() -> Vec<PropertyValue> {
-    let mut corpus: Vec<PropertyValue> =
-        ALL_PROPERTY_KEYS.iter().copied().map(sample_for).collect();
+    let mut corpus: Vec<PropertyValue> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // The gap decoration insets and shorthands carry several keys on one
+    // variant (`GapRuleInset`, `GapRuleShorthand`); the corpus keeps one
+    // sample per variant.
+    for value in ALL_PROPERTY_KEYS.iter().copied().map(sample_for) {
+        if seen.insert(std::mem::discriminant(&value)) {
+            corpus.push(value);
+        }
+    }
     corpus.extend(key_sharing_extras());
     corpus
 }
@@ -5765,7 +5848,8 @@ macro_rules! property_value_variant_registry {
             const PROPERTY_VALUE_VARIANT_COUNT: usize = [$(stringify!($variant)),+,
                 "All", "MarginTopInherit", "MarginRightInherit",
                 "MarginBottomInherit", "MarginLeftInherit", "MarginInherit",
-                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin"].len();
+                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin",
+                "GapRuleInset"].len();
 
             fn property_value_variant_name(value: &PropertyValue) -> &'static str {
                 match value {
@@ -5780,6 +5864,7 @@ macro_rules! property_value_variant_registry {
                     PropertyValue::GridArea(_) => "GridArea",
                     PropertyValue::Grid(_) => "Grid",
                     PropertyValue::TransformOrigin(..) => "TransformOrigin",
+                    PropertyValue::GapRuleInset(..) => "GapRuleInset",
                     $(PropertyValue::$variant(_) => stringify!($variant),)+
                 }
             }
@@ -6002,6 +6087,11 @@ property_value_variant_registry! {
     TextBoxTrim,
     TextBoxEdge,
     TextBox,
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
@@ -6019,6 +6109,7 @@ property_value_variant_registry! {
     ClipPath,
     Transform,
     Filter,
+    BackdropFilter,
     Translate,
     Rotate,
     Scale,
@@ -6026,6 +6117,15 @@ property_value_variant_registry! {
     TextOverflow,
     LineClamp,
     WebkitBoxOrient,
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    GapRuleShorthand,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6544,7 +6644,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                     _ => None,
                 }),
             PropertyValue::ColumnRule(rule) => length(rule.width),
-            PropertyValue::ColumnRuleWidth(width) => length(*width),
+            PropertyValue::ColumnRuleWidth(width) | PropertyValue::RowRuleWidth(width) => {
+                length(*width)
+            }
+            PropertyValue::GapRuleInset(_, inset) => length_or_normal(*inset),
             // cov:ignore: auto width has no length residue to report.
             PropertyValue::ColumnWidth(ColumnWidthValue::Auto) => None,
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {
@@ -6913,6 +7016,13 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
             | PropertyValue::TransformBox(_)
+            // `offset-rotate` holds only an angle; the lengths of an
+            // `offset-path` shape are resolved where the path is laid out.
+            | PropertyValue::OffsetRotate(_)
+            | PropertyValue::OffsetPath(_)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Normal)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Auto)
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Auto)
             | PropertyValue::MixBlendMode(_)
             | PropertyValue::BoxDecorationBreak(_)
             | PropertyValue::Contain(_)
@@ -6943,7 +7053,14 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 length_percentage_or_calc(*tx).or_else(|| length_percentage_or_calc(*ty))
             }
             PropertyValue::Translate(_) | PropertyValue::Rotate(_) | PropertyValue::Scale(_) => None,
-            | PropertyValue::Filter(_) => None,
+            PropertyValue::OffsetDistance(distance) => length_percentage_or_calc(*distance),
+            PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(pos))
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(pos)) => {
+                position_offset_residue(pos.horizontal)
+                    .or_else(|| position_offset_residue(pos.vertical))
+            }
+            | PropertyValue::Filter(_)
+            | PropertyValue::BackdropFilter(_) => None,
             // `table-layout` (CSS Tables 3 §4) / `border-collapse` (CSS
             // Tables 3 §6) / `caption-side` (§7) / `empty-cells` (§8) carry
             // bare keyword payloads (no `Length` at all, unlike `Opacity`'s
@@ -6953,6 +7070,14 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             | PropertyValue::TextOverflow(_)
             | PropertyValue::LineClamp(_)
             | PropertyValue::WebkitBoxOrient(_)
+            | PropertyValue::RowRuleStyle(_)
+            | PropertyValue::RowRuleColor(_)
+            | PropertyValue::ColumnRuleBreak(_)
+            | PropertyValue::RowRuleBreak(_)
+            | PropertyValue::ColumnRuleVisibilityItems(_)
+            | PropertyValue::RowRuleVisibilityItems(_)
+            | PropertyValue::RuleOverlap(_)
+            | PropertyValue::GapRuleShorthand(_)
             | PropertyValue::BorderCollapse(_)
             | PropertyValue::CaptionSide(_)
             | PropertyValue::EmptyCells(_) => None,

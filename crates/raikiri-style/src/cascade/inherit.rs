@@ -4098,11 +4098,29 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::TextBoxTrim(_)
         | PropertyValue::TextBoxEdge(_)
         | PropertyValue::TextBox(_)
+        | PropertyValue::OffsetPath(_)
+        | PropertyValue::OffsetDistance(_)
+        | PropertyValue::OffsetPosition(_)
+        | PropertyValue::OffsetAnchor(_)
+        | PropertyValue::OffsetRotate(_)
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)
         | PropertyValue::WebkitBoxOrient(_)
+        // Gap decorations: keywords, and lengths resolved against the
+        // declaring node's own font-size in phase 3.
+        | PropertyValue::RowRuleWidth(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::GapRuleInset(..)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
+        | PropertyValue::GapRuleShorthand(_)
         | PropertyValue::BorderCollapse(_)
         // `border-spacing` (CSS Tables 3 §6.1): absolutizing `<length>{1,2}`
         // needs the declaring node's own font-size, so it belongs in phase 3
@@ -4766,11 +4784,33 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
             target.text_box_trim = shorthand.trim;
             target.text_box_edge = shorthand.edge;
         }
+        PropertyValue::OffsetPath(v) => target.offset_path = v,
+        PropertyValue::OffsetDistance(v) => target.offset_distance = v,
+        PropertyValue::OffsetPosition(v) => target.offset_position = v,
+        PropertyValue::OffsetAnchor(v) => target.offset_anchor = v,
+        PropertyValue::OffsetRotate(v) => target.offset_rotate = v,
         PropertyValue::Filter(v) => target.filter = v,
+        PropertyValue::BackdropFilter(v) => target.backdrop_filter = v,
         PropertyValue::TableLayout(v) => target.table_layout = v,
         PropertyValue::TextOverflow(v) => target.text_overflow = v,
         PropertyValue::LineClamp(v) => target.line_clamp = v,
         PropertyValue::WebkitBoxOrient(v) => target.webkit_box_orient = v,
+        PropertyValue::RowRuleWidth(v) => target.gap_rules.row_rule.width = v,
+        PropertyValue::RowRuleStyle(v) => target.gap_rules.row_rule.style = v,
+        PropertyValue::RowRuleColor(v) => target.gap_rules.row_rule.color = v,
+        PropertyValue::ColumnRuleBreak(v) => target.gap_rules.column_break = v,
+        PropertyValue::RowRuleBreak(v) => target.gap_rules.row_break = v,
+        PropertyValue::GapRuleInset(slot, v) => target.gap_rules.insets[slot.index()] = v,
+        PropertyValue::ColumnRuleVisibilityItems(v) => target.gap_rules.column_visibility = v,
+        PropertyValue::RowRuleVisibilityItems(v) => target.gap_rules.row_visibility = v,
+        PropertyValue::RuleOverlap(v) => target.gap_rules.overlap = v,
+        // Shorthands are expanded before they are applied; this keeps a
+        // direct application consistent with the expansion.
+        PropertyValue::GapRuleShorthand(shorthand) => {
+            for longhand in shorthand.longhands.iter() {
+                apply_value(longhand.clone(), target);
+            }
+        }
         PropertyValue::BorderCollapse(v) => target.border_collapse = v,
         PropertyValue::BorderSpacing(v) => target.border_spacing = v,
         PropertyValue::CaptionSide(v) => target.caption_side = v,

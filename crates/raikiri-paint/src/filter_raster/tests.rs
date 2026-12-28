@@ -1,4 +1,5 @@
 use super::*;
+use anyrender::PaintScene;
 use anyrender::filters::FilterEffect;
 use peniko::color::{AlphaColor, Srgb};
 
@@ -274,6 +275,15 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         &Rect::new(0.0, 0.0, 5.0, 5.0),
     );
     assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
+    // A fill without area draws nothing, wherever it lies.
+    scene.fill(
+        peniko::Fill::NonZero,
+        Affine::translate((-50.0, -50.0)),
+        black,
+        None,
+        &Rect::ZERO,
+    );
+    assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
     scene.stroke(
         &kurbo::Stroke::new(2.0),
         Affine::IDENTITY,
@@ -326,6 +336,31 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
     );
     scene.pop_layer();
     assert_eq!(drawn_bounds(&scene).x1, 150.0);
+}
+
+#[test]
+fn a_backdrop_filter_layer_covers_its_clip() {
+    let mut scene = anyrender::Scene::new();
+    scene.fill(
+        peniko::Fill::NonZero,
+        Affine::IDENTITY,
+        AlphaColor::new([1.0, 0.0, 0.0, 1.0]),
+        None,
+        &Rect::new(0.0, 0.0, 5.0, 5.0),
+    );
+    // The filtered backdrop is drawn within the clip of the empty layer.
+    scene.push_layer(
+        peniko::BlendMode::default(),
+        1.0,
+        Affine::translate((10.0, 0.0)),
+        &Rect::new(0.0, 0.0, 50.0, 20.0),
+        None,
+        Some(std::sync::Arc::new(Filter::single(FilterEffect::Flood(
+            AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
+        )))),
+    );
+    scene.pop_layer();
+    assert_eq!(drawn_bounds(&scene), Rect::new(0.0, 0.0, 60.0, 20.0));
 }
 
 #[test]

@@ -260,7 +260,7 @@ css/css-writing-modes/parsing/text-combine-upright-valid.html | text-combine-upr
 css/css-writing-modes/parsing/text-orientation-valid.html | text-orientation Level4 parsing not implemented (not in MVP, FAIL 3/3) (2026-09-14 goal G)
 css/css-writing-modes/parsing/unicode-bidi-valid.html | unicode-bidi Level4 parsing not implemented (not in MVP, FAIL 6/6) (2026-09-14 goal G)
 css/cssom-view/parsing/scroll-behavior-valid.html | scroll-behavior Level4 parsing not implemented (not in MVP, FAIL 2/2) (2026-09-14 goal G)
-css/filter-effects/parsing/backdrop-filter-parsing-valid.html | backdrop-filter Level4 parsing not implemented (not in MVP, FAIL 37/37) (2026-09-14 goal G)
+css/filter-effects/parsing/backdrop-filter-parsing-valid.html | backdrop-filter shares the filter parser, whose serializations of some values differ (FAIL 8/37, as filter-parsing-valid) (2026-12-28)
 css/filter-effects/parsing/color-interpolation-filters-parsing-valid.html | color-interpolation-filters Level4 parsing not implemented (not in MVP, FAIL 4/4) (2026-09-14 goal G)
 css/filter-effects/parsing/filter-parsing-valid.html | filter Level4 parsing not implemented (not in MVP, FAIL 32/87) (2026-09-14 goal G)
 css/filter-effects/parsing/flood-color-valid.html | flood-color Level4 parsing not implemented (not in MVP, FAIL 8/8) (2026-09-14 goal G)

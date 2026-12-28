@@ -10,7 +10,9 @@ mod box_model;
 mod color;
 mod common;
 mod content;
+mod gap_rules;
 mod layout;
+mod motion;
 mod percent_comparison;
 mod svg;
 mod text;
@@ -23,6 +25,10 @@ pub use color::*;
 pub(crate) use common::*;
 pub use content::parse_consumer_text_value;
 pub(crate) use content::*;
+pub(crate) use gap_rules::{
+    GAP_RULE_PROPERTY_NAMES, gap_rule_longhand_keys, gap_rule_property_name,
+    gap_rule_shorthand_longhands, parse_gap_rule_property,
+};
 pub(crate) use layout::*;
 pub use text::*;
 pub use visual::*;
@@ -1213,6 +1219,9 @@ pub(crate) fn parse_property_grammar(
         "column-rule-width" => parse_border_width_side(input).map(PropertyValue::ColumnRuleWidth),
         "column-rule-style" => parse_border_style_side(input).map(PropertyValue::ColumnRuleStyle),
         "column-rule-color" => parse_border_color(input).map(PropertyValue::ColumnRuleColor),
+        // CSS Gaps 1 row rules, rule breaks, insets, visibility, overlap and
+        // their shorthands.
+        name if GAP_RULE_PROPERTY_NAMES.contains(&name) => parse_gap_rule_property(name, input),
         // CSS Box Alignment Module Level 3 §5.2
         // <https://www.w3.org/TR/css-align-3/#propdef-place-content>.
         "place-content" => parse_place_content_shorthand(input).map(PropertyValue::PlaceContent),
@@ -1561,6 +1570,16 @@ pub(crate) fn parse_property_grammar(
         // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
         "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::TransformBox),
+        // CSS Motion Path 1 §2 <https://www.w3.org/TR/motion-1/#motion-paths-overview>.
+        "offset-path" => motion::parse_offset_path(input).map(PropertyValue::OffsetPath),
+        "offset-distance" => {
+            motion::parse_offset_distance(input).map(PropertyValue::OffsetDistance)
+        }
+        "offset-position" => {
+            motion::parse_offset_position(input).map(PropertyValue::OffsetPosition)
+        }
+        "offset-anchor" => motion::parse_offset_anchor(input).map(PropertyValue::OffsetAnchor),
+        "offset-rotate" => motion::parse_offset_rotate(input).map(PropertyValue::OffsetRotate),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)
@@ -1635,6 +1654,15 @@ pub(crate) fn parse_property_grammar(
             } else {
                 PropertyValue::Filter(Arc::new(v))
             }
+        }),
+        // Filter Effects 2 §3 <https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty>:
+        // the grammar of `filter`.
+        "backdrop-filter" => parse_filter(input).map(|v| {
+            PropertyValue::BackdropFilter(if v.is_empty() {
+                empty_filter_list()
+            } else {
+                Arc::new(v)
+            })
         }),
         _ => None,
     }

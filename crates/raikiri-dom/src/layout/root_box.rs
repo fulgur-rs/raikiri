@@ -390,7 +390,7 @@ fn root_transform(
         y + crate::image_geometry::position_offset(computed.transform_origin.vertical, height),
     );
     let matrix = Affine::translate(origin.0, origin.1)
-        .then(function_matrix(computed, width, height))
+        .then(function_matrix(computed, width, height, Affine::IDENTITY))
         .then(Affine::translate(-origin.0, -origin.1));
     let [a, b, c, d, e, f] = matrix.0.map(|value| value as f32);
     PaintTransform::new(a, b, c, d, e, f)

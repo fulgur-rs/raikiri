@@ -163,6 +163,27 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
     ),
     ("text-box-trim", false, &["trim-start", "trim-both", "none"]),
     ("text-box-edge", true, &["cap alphabetic", "ex", "auto"]),
+    (
+        "offset-path",
+        false,
+        &["ray(45deg sides)", "path('m 0 0 h 10')", "padding-box"],
+    ),
+    (
+        "offset-distance",
+        false,
+        &["2em", "25%", "calc(10px + 1em)"],
+    ),
+    (
+        "offset-position",
+        false,
+        &["auto", "left 2em top 3px", "normal"],
+    ),
+    (
+        "offset-anchor",
+        false,
+        &["right 1em bottom 2em", "center", "auto"],
+    ),
+    ("offset-rotate", false, &["reverse 10deg", "30deg", "auto"]),
     ("contain", false, &["layout", "paint", "strict"]),
     ("container-type", false, &["size", "inline-size", "normal"]),
     (
@@ -182,6 +203,11 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["circle(10px)", "inset(2px)", "polygon(0 0, 10px 0, 0 10px)"],
     ),
     ("filter", false, &["blur(2px)", "grayscale(1)", "sepia(1)"]),
+    (
+        "backdrop-filter",
+        false,
+        &["blur(2px)", "invert(1)", "opacity(0.5)"],
+    ),
     ("table-layout", false, &["fixed", "fixed", "auto"]),
     ("text-overflow", false, &["ellipsis", "ellipsis", "clip"]),
     ("line-clamp", false, &["2", "3", "4"]),
@@ -190,6 +216,61 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         false,
         &["vertical", "vertical", "horizontal"],
     ),
+    ("row-rule-style", false, &["dotted", "dashed", "solid"]),
+    ("row-rule-color", false, &["red", "lime", "blue"]),
+    (
+        "column-rule-break",
+        false,
+        &["none", "none", "intersection"],
+    ),
+    (
+        "row-rule-break",
+        false,
+        &["intersection", "intersection", "none"],
+    ),
+    (
+        "column-rule-visibility-items",
+        false,
+        &["between", "around", "all"],
+    ),
+    (
+        "row-rule-visibility-items",
+        false,
+        &["around", "between", "all"],
+    ),
+    (
+        "rule-overlap",
+        false,
+        &["column-over-row", "column-over-row", "row-over-column"],
+    ),
+    (
+        "column-rule-edge-inset-start",
+        false,
+        &["1px", "2px", "3px"],
+    ),
+    (
+        "column-rule-edge-inset-end",
+        false,
+        &["1px", "2px", "overlap-join"],
+    ),
+    (
+        "column-rule-interior-inset-start",
+        false,
+        &["-1px", "2px", "3%"],
+    ),
+    (
+        "column-rule-interior-inset-end",
+        false,
+        &["1px", "-2px", "3px"],
+    ),
+    ("row-rule-edge-inset-start", false, &["1px", "2px", "3px"]),
+    ("row-rule-edge-inset-end", false, &["1px", "2px", "3px"]),
+    (
+        "row-rule-interior-inset-start",
+        false,
+        &["1px", "2px", "3px"],
+    ),
+    ("row-rule-interior-inset-end", false, &["1px", "2px", "3px"]),
     ("column-count", false, &["2", "3", "4"]),
     ("column-fill", false, &["auto", "auto", "balance"]),
     ("column-wrap", false, &["wrap", "wrap", "auto"]),
@@ -619,7 +700,7 @@ pub(super) fn same(left: &ComputedValues, right: &ComputedValues) -> bool {
 
 /// Rows with a test of their own: the computed value depends on another
 /// property, so a case that sets only this one cannot tell the keywords apart.
-pub(super) const SEPARATE_TESTS: &[&str] = &["outline-width", "white-space"];
+pub(super) const SEPARATE_TESTS: &[&str] = &["outline-width", "row-rule-width", "white-space"];
 
 #[test]
 fn every_table_row_has_a_case() {
@@ -1842,4 +1923,53 @@ fn white_space_var_css_wide_fallbacks_project_into_each_half() {
         "#target { text-wrap-style: balance; white-space: var(--missing, pre) }",
     );
     assert_eq!(values.text_wrap_style, TextWrapStyle::Balance);
+}
+
+#[test]
+fn row_rule_width_keywords_take_the_computed_width() {
+    // Like `outline-width`, a rule width computes to zero while its style is
+    // `none`, so the parent needs a visible rule for `inherit` to carry one.
+    let visible = "row-rule-width: 4px; row-rule-style: solid";
+    let width = |parent: &str, css: &str| child(parent, &[], css).gap_rules.row_rule.width().0;
+    let with =
+        |keyword: &str| format!("#target {{ row-rule-style: dashed; row-rule-width: {keyword} }}");
+    assert_eq!(width(visible, &with("inherit")), 4.0);
+    // `medium`, the initial width, is 3px.
+    assert_eq!(width(visible, &with("initial")), 3.0);
+    assert_eq!(width(visible, &with("unset")), 3.0);
+    assert_eq!(width("row-rule-width: 4px", &with("inherit")), 0.0);
+}
+
+#[test]
+fn a_gap_rule_shorthand_applied_directly_sets_its_longhands() {
+    use crate::property::{GapRuleShorthand, PropertyKey, PropertyValue, RuleBreak};
+    let mut target = crate::specified::SpecifiedValues::initial();
+    let shorthand = GapRuleShorthand::new(
+        PropertyKey::RuleBreak,
+        vec![
+            PropertyValue::ColumnRuleBreak(RuleBreak::None),
+            PropertyValue::RowRuleBreak(RuleBreak::Intersection),
+        ],
+    );
+    crate::cascade::inherit::apply_value(PropertyValue::GapRuleShorthand(shorthand), &mut target);
+    assert_eq!(target.gap_rules.column_break, RuleBreak::None);
+    assert_eq!(target.gap_rules.row_break, RuleBreak::Intersection);
+}
+
+#[test]
+fn gap_rule_insets_resolve_relative_calc() {
+    let inset = |value: &str| {
+        child(
+            "",
+            &[],
+            &format!("#target {{ column-rule-edge-inset-start: {value} }}"),
+        )
+        .gap_rules
+        .insets[0]
+    };
+    assert_eq!(format!("{:?}", inset("calc(1em + 2px)")), "Px(18.0)");
+    assert_eq!(
+        format!("{:?}", inset("calc(10% + 1px)")),
+        "Calc(CalcLengthPercentage { percent: 10.0, px: 1.0 })"
+    );
 }

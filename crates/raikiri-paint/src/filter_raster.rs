@@ -475,7 +475,9 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
                 let filter = layer.filter.as_deref();
                 // A layer whose filter paints from nothing covers its clip
                 // without any drawing inside it.
-                if filter.is_some_and(paints_from_nothing) {
+                // So does a layer with a backdrop filter, whose filtered
+                // backdrop is drawn within its clip.
+                if filter.is_some_and(paints_from_nothing) || layer.backdrop_filter.is_some() {
                     let clip = layer.clip.bounding_box();
                     add(layer.transform.transform_rect_bbox(clip), &reaches);
                 }
@@ -486,6 +488,9 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
             RenderCommand::PopLayer => {
                 reaches.pop();
             }
+            // A fill without area paints nothing, such as the markers of
+            // the backdrop recording.
+            RenderCommand::Fill(fill) if fill.shape.bounding_box().area() == 0.0 => {}
             RenderCommand::Fill(fill) => {
                 add(
                     fill.transform

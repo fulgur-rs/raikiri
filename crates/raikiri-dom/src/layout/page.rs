@@ -989,6 +989,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
+            state.gap_layout = None;
         }
     } else if grid_details_stale {
         // A DOM mutation will invalidate layout caches in Taffy's normal path;
@@ -1001,6 +1002,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
+            state.gap_layout = None;
         }
     }
 }

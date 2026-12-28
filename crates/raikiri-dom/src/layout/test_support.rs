@@ -385,7 +385,7 @@ pub(crate) fn ahem_paragraph_with_atomic(
 
 /// `html > body` with `display:block` on both, ready for a test's own content.
 /// Returns `(doc, body)`.
-fn html_body() -> (Document, usize) {
+pub(crate) fn html_body() -> (Document, usize) {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let body = doc.append_element(Some(html), "body", Some("display:block"));

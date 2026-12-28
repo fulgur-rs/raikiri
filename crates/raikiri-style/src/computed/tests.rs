@@ -696,6 +696,18 @@ fn non_initial_parent() -> ComputedValues {
         transform_box: crate::property::TransformBox::ViewBox,
         text_box_trim: crate::property::TextBoxTrim::None,
         text_box_edge: crate::property::TextBoxEdge::Auto,
+        // CSS Motion Path 1 §2: every offset property is non-inherited;
+        // values other than the initial ones.
+        offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),
+        offset_distance: ComputedLengthPercentageOrCalc::Percent(25.0),
+        offset_position: crate::resolve::ComputedOffsetPosition::Auto,
+        offset_anchor: crate::resolve::ComputedOffsetAnchor::Position(
+            ComputedValues::initial().transform_origin,
+        ),
+        offset_rotate: crate::property::OffsetRotate {
+            mode: crate::property::OffsetRotateMode::Reverse,
+            angle: crate::property::Angle(10.0),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5:
         // transform and filter are non-inherited, so use values different
         // from their initial `none` (empty lists) in non_initial_parent.
@@ -707,6 +719,7 @@ fn non_initial_parent() -> ComputedValues {
             ),
             ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
             ComputedTransformFunction::Scale(2.0, 3.0),
+            ComputedTransformFunction::OffsetPath,
             ComputedTransformFunction::TranslateX(ComputedLengthPercentageOrCalc::Px(32.0)),
         ]),
         // CSS Transforms Level 2 §5.1: non-inherited; values other than `none`.
@@ -719,6 +732,7 @@ fn non_initial_parent() -> ComputedValues {
         ))),
         scale: Some(ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited, so use a value
         // different from the initial `auto` (as required for non_initial_parent).
         table_layout: TableLayoutValue::Fixed,
@@ -728,6 +742,7 @@ fn non_initial_parent() -> ComputedValues {
             ellipsis: true,
         },
         webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited, so use a value
         // different from the initial `separate` (as above).
         border_collapse: BorderCollapseValue::Collapse,

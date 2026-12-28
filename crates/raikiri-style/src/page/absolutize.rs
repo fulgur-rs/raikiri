@@ -9,10 +9,10 @@ use crate::property::{
     BorderStyle, BoxShadowItem, ColumnWidthValue, ColumnsShorthand, CssPosition, CssPositionOffset,
     FlexBasisValue, FlexShorthand, FontShorthand, FontShorthandSize, GapShorthand, GridShorthand,
     GridTemplateTracks, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, Outline, OutlineColor, OutlineStyle, OverflowXY, PaddingValue,
-    PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand, TextDecorationThickness,
-    TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength, TextUnderlineOffset,
-    TransformFunction, resolve_overflow,
+    LengthPercentageOrCalc, OffsetAnchor, OffsetPosition, Outline, OutlineColor, OutlineStyle,
+    OverflowXY, PaddingValue, PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand,
+    TextDecorationThickness, TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength,
+    TextUnderlineOffset, TransformFunction, resolve_overflow,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedLength, ComputedLengthPercentage,
@@ -588,6 +588,14 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::AspectRatio(_)
         | PropertyValue::ColumnRuleStyle(_)
         | PropertyValue::ColumnRuleColor(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
+        | PropertyValue::GapRuleShorthand(_)
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
         | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
@@ -649,6 +657,7 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::ClipPath(_)
         // `filter`'s computed value is as specified: embedded lengths stay untouched.
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)
@@ -683,6 +692,12 @@ pub(super) fn absolutize_in_page_context(
                 .width
                 .px(),
             ))
+        }
+        PropertyValue::RowRuleWidth(width) => PropertyValue::RowRuleWidth(Length::Px(
+            resolve_length(width, font_size, own_line_height, ctx).px(),
+        )),
+        PropertyValue::GapRuleInset(slot, inset) => {
+            PropertyValue::GapRuleInset(slot, basis.lpn(inset))
         }
         PropertyValue::ColumnWidth(ColumnWidthValue::Length(length)) => {
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(Length::Px(
@@ -1240,5 +1255,15 @@ pub(super) fn absolutize_in_page_context(
         // Only `translate` carries lengths; `rotate` and `scale` pass through.
         PropertyValue::Translate(f) => PropertyValue::Translate(f.map(|f| basis.transform_function(f))),
         v @ (PropertyValue::Rotate(_) | PropertyValue::Scale(_)) => v,
+        // `offset-path` keeps its lengths for the painter, like `clip-path`.
+        v @ (PropertyValue::OffsetPath(_) | PropertyValue::OffsetRotate(_)) => v,
+        PropertyValue::OffsetDistance(v) => PropertyValue::OffsetDistance(basis.signed_lpc(v)),
+        PropertyValue::OffsetPosition(OffsetPosition::Position(v)) => {
+            PropertyValue::OffsetPosition(OffsetPosition::Position(basis.css_position(v)))
+        }
+        PropertyValue::OffsetAnchor(OffsetAnchor::Position(v)) => {
+            PropertyValue::OffsetAnchor(OffsetAnchor::Position(basis.css_position(v)))
+        }
+        v @ (PropertyValue::OffsetPosition(_) | PropertyValue::OffsetAnchor(_)) => v,
     }
 }

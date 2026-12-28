@@ -537,7 +537,7 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::MaskClip => "mask-clip",
         PropertyKey::MaskComposite => "mask-composite",
         PropertyKey::MaskMode => "mask-mode",
-        _ => return None,
+        _ => return crate::property::gap_rule_property_name(key),
     })
 }
 
@@ -1123,6 +1123,7 @@ pub(crate) fn project_deferred_value(
             PropertyKey::ColumnRuleColor => PropertyValue::ColumnRuleColor(rule.color),
             _ => return None,
         },
+        PropertyValue::GapRuleShorthand(shorthand) => shorthand.longhand(key)?,
         PropertyValue::Gap(shorthand) => match key {
             crate::property::PropertyKey::RowGap => PropertyValue::RowGap(shorthand.row),
             crate::property::PropertyKey::ColumnGap => PropertyValue::ColumnGap(shorthand.column),
