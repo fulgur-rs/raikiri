@@ -22672,11 +22672,20 @@ fn page_sides_bound_distant_probes_and_require_all_three_entries() {
 #[test]
 fn page_sides_scale_percentage_widths_after_the_first_pair() {
     for steps in [&[600.0, 300.0, 400.0][..], &[]] {
-        check_page_side_widths(steps);
+        check_page_side_widths(
+            steps,
+            &[800.0, 400.0, 600.0],
+            [400.0, 200.0, 300.0, 200.0, 300.0],
+        );
+        check_page_side_widths(
+            steps,
+            &[800.0, 500.0, 400.0, 600.0],
+            [400.0, 250.0, 200.0, 300.0, 200.0],
+        );
     }
 }
 
-fn check_page_side_widths(steps: &[f32]) {
+fn check_page_side_widths(steps: &[f32], widths: &[f32], expected: [f32; 5]) {
     use raikiri_style::{build_rule_tree, cascade};
 
     let mut document = Document::new();
@@ -22701,7 +22710,7 @@ fn check_page_side_widths(steps: &[f32]) {
         page_box_800x600(),
         crate::PageLayoutOptions {
             page_steps: steps,
-            page_widths: &[800.0, 400.0, 600.0],
+            page_widths: widths,
             control: Some(&control),
             ..Default::default()
         },
@@ -22713,7 +22722,7 @@ fn check_page_side_widths(steps: &[f32]) {
             .iter()
             .map(|&id| document.nodes[id].layout.size.width)
             .collect::<Vec<_>>(),
-        [400.0, 200.0, 300.0, 200.0, 300.0]
+        expected
     );
 }
 
