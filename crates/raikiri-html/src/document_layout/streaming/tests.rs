@@ -283,6 +283,72 @@ fn completed(status: StreamStatus<StreamSummary>) -> StreamSummary {
 }
 
 #[test]
+fn fractional_page_ends_hold_after_flushing_on_alternating_pages() {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Ahem",
+            include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf").as_slice(),
+        )
+        .build()
+        .unwrap();
+    let resources = RenderResources::new().fonts(fonts);
+    // Each page holds five lines. The last line ends exactly at the
+    // bottom of a left page, even after a checkpoint inside the main box.
+    let mut html = String::from(
+        "<!doctype html><style>@page{size:200px 119.995px;margin:0}\
+             @page:left{size:200px 100px}body,p{margin:0;font:10px/20px Ahem}</style><body><main>",
+    );
+    let mut stop = 0;
+    for n in 0..240 {
+        html.push_str(&format!("<p>{n:04}</p>"));
+        if n == 22 {
+            stop = html.len();
+        }
+    }
+    html.push_str("</main>");
+    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+    let LayoutStatus::Completed(batch) = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .unwrap() else {
+        panic!("aborted")
+    };
+    assert_eq!(batch.page_count(), 48);
+
+    let expected: PageLog = batch
+        .pages()
+        .map(|page| {
+            let runs = page.text_runs();
+            assert_eq!(runs.len(), 5);
+            for (i, run) in runs.iter().enumerate() {
+                let n = page.index() as usize * 5 + i;
+                assert_eq!(run.text, format!("{n:04}"));
+            }
+            (page.index(), page.fragments().map(|f| f.node()).collect())
+        })
+        .collect();
+    let sink = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        sink.clone(),
+    );
+    let (prefix, tail) = html.as_bytes().split_at(stop);
+    stream.feed(prefix).unwrap();
+    stream.flush_pages().unwrap();
+    assert!(!sink.0.borrow().is_empty());
+    stream.feed(tail).unwrap();
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count, 48);
+    assert_eq!(*sink.0.borrow(), expected);
+}
+
+#[test]
 fn streamed_pages_match_batch_layout_for_any_chunk_size() {
     let expected = batch_pages(PAGED);
     assert_eq!(expected.len(), 3);
