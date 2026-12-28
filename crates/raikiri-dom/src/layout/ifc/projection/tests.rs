@@ -393,6 +393,39 @@ fn language_is_inherited_normalized_and_stopped_by_an_empty_value() {
 }
 
 #[test]
+fn language_follows_the_lang_and_xml_lang_rules_of_the_cascade() {
+    // HTML LS §3.2.6.2, as `:lang()` resolves it: `xml:lang` counts on any
+    // element and wins over `lang`; `lang` counts on HTML and SVG elements
+    // only, so a MathML `lang` falls through to the parent.
+    const XML: &str = "http://www.w3.org/XML/1998/namespace";
+    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+    let mut doc = crate::Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    doc.set_element_attribute(html, "lang", "en")
+        .expect("set language");
+    let math = doc.append_element(Some(html), "math", None::<&str>);
+    doc.set_element_namespace(math, Some(MATHML.into()));
+    doc.set_element_attribute(math, "lang", "ja")
+        .expect("set language");
+    let mi = doc.append_element(Some(math), "mi", None::<&str>);
+    doc.set_element_namespace(mi, Some(MATHML.into()));
+    let text = doc.append_text(mi, "x");
+    let stated = doc.append_element(Some(html), "math", None::<&str>);
+    doc.set_element_namespace(stated, Some(MATHML.into()));
+    doc.set_element_namespaced_attribute(stated, XML, Some("xml".into()), "lang", "zh-Hant")
+        .expect("set xml:lang");
+    let both = doc.append_element(Some(html), "p", None::<&str>);
+    doc.set_element_attribute(both, "lang", "fr")
+        .expect("set language");
+    doc.set_element_namespaced_attribute(both, XML, Some("xml".into()), "lang", "de")
+        .expect("set xml:lang");
+    assert_eq!(language_of(&doc, math).as_deref(), Some("en"));
+    assert_eq!(language_of(&doc, text).as_deref(), Some("en"));
+    assert_eq!(language_of(&doc, stated).as_deref(), Some("zh-hant"));
+    assert_eq!(language_of(&doc, both).as_deref(), Some("de"));
+}
+
+#[test]
 fn language_is_unknown_without_any_lang_attribute() {
     let fixture = block_fixture("", |doc, root| {
         doc.append_text(root, "aa");

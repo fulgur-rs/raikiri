@@ -269,7 +269,7 @@ fn list_marker_text_with_ordinal(
 fn marker_content_text<T: AsRef<str>>(
     components: &[ContentComponent],
     quotes: &[(T, T)],
-    quotes_auto: bool,
+    auto: Option<&'static super::QuoteMarks>,
     ordinal: u32,
     counters: &impl CounterSnapshotLookup,
     registry: &CounterStyleRegistry,
@@ -336,7 +336,7 @@ fn marker_content_text<T: AsRef<str>>(
                 ));
             }
             ContentComponent::Quote(keyword) => {
-                text.push_str(depth.apply(*keyword, quotes, quotes_auto));
+                text.push_str(depth.apply(*keyword, quotes, auto));
             }
             _ => {}
         }
@@ -421,7 +421,9 @@ pub(super) fn marker_render_info_impl<'a>(
             marker_content_text(
                 &marker.content,
                 &computed.quotes,
-                computed.quotes_auto,
+                computed
+                    .quotes_auto
+                    .then(|| super::auto_quote_marks(document, node_id)),
                 ordinal,
                 &counters,
                 &cascade.counter_styles,

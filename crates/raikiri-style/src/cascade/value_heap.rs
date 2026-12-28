@@ -18,8 +18,8 @@ use smol_str::SmolStr;
 
 use crate::ComputedValues;
 use crate::computed::{
-    ComputedBackgroundLayer, ComputedBackgroundLists, ComputedMaskLayer, ComputedMaskLists,
-    CustomPropertyEnvironment, initial_background_layers, initial_mask_layers,
+    ComputedBackgroundLayer, ComputedBackgroundLists, ComputedGapRuleLists, ComputedMaskLayer,
+    ComputedMaskLists, CustomPropertyEnvironment, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
     BackgroundImage, BasicShape, BorderShape, BorderShapes, ClipPath, ContentComponent,
@@ -226,7 +226,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         text_overflow: _,
         line_clamp: _,
         webkit_box_orient: _,
-        gap_rules: _,
+        gap_rules,
         border_collapse: _,
         border_spacing: _,
         caption_side: _,
@@ -295,6 +295,31 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + list(transform, &parent.transform, |_| 0)
         + list(filter, &parent.filter, filter_heap)
         + list(backdrop_filter, &parent.backdrop_filter, filter_heap)
+        + gap_rule_lists_heap(gap_rules.lists.as_ref(), parent.gap_rules.lists.as_ref())
+}
+
+/// The heap of gap rule value lists not shared with the parent: the lists
+/// and the values of their items.
+fn gap_rule_lists_heap(
+    value: Option<&Arc<ComputedGapRuleLists>>,
+    parent: Option<&Arc<ComputedGapRuleLists>>,
+) -> u64 {
+    fn items<T>(list: &Option<crate::property::GapRuleValueList<T>>) -> u64 {
+        list.as_deref().map_or(0, |list| {
+            slice_heap(list, |item| {
+                (item.values.capacity() * size_of::<T>()) as u64
+            })
+        })
+    }
+    match value {
+        Some(value) if !parent.is_some_and(|parent| Arc::ptr_eq(value, parent)) => {
+            size_of::<ComputedGapRuleLists>() as u64
+                + value.widths.iter().map(items).sum::<u64>()
+                + value.styles.iter().map(items).sum::<u64>()
+                + value.colors.iter().map(items).sum::<u64>()
+        }
+        _ => 0,
+    }
 }
 
 /// The heap of one filter function: the text of a `url()`.

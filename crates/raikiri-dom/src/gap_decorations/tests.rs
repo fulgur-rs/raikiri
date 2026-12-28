@@ -245,18 +245,39 @@ fn inset_offsets_resolve_against_the_junction() {
     assert_eq!(
         inset_offset(
             ComputedLengthPercentageOrNormal::Calc(calc),
-            Some(10.0),
-            0.0
+            Some(Crossing::painted(10.0, 0.0))
         ),
         6.0
     );
     assert_eq!(
-        inset_offset(ComputedLengthPercentageOrNormal::Percent(50.0), None, 0.0),
+        inset_offset(ComputedLengthPercentageOrNormal::Percent(50.0), None),
         0.0
     );
     assert_eq!(
-        inset_offset(ComputedLengthPercentageOrNormal::Normal, None, 4.0),
+        inset_offset(ComputedLengthPercentageOrNormal::Normal, None),
         0.0
+    );
+    assert_eq!(
+        inset_offset(
+            ComputedLengthPercentageOrNormal::Normal,
+            Some(Crossing::painted(10.0, 4.0))
+        ),
+        -7.0
+    );
+    // A junction that no other painted segment touches is a cap: percentages
+    // still resolve against it, and `overlap-join` is zero.
+    let cap = Some(Crossing {
+        width: 10.0,
+        rule: 4.0,
+        joined: false,
+    });
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Normal, cap),
+        0.0
+    );
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Percent(50.0), cap),
+        5.0
     );
 }
 
@@ -710,4 +731,323 @@ fn only_adjacent_rows_of_columns_join_their_gaps() {
             (GapAxis::Column, [104.0, 0.0, 2.0, 90.0]),
         ]
     );
+}
+
+#[test]
+fn grid_gaps_take_their_values_from_the_lists_in_order() {
+    let grid = "display:grid;grid-template-columns:20px 20px 20px 20px;grid-template-rows:20px;\
+                column-gap:10px;width:110px;column-rule-width:2px, 4px, 6px;\
+                column-rule-style:solid, none, repeat(auto, dotted);\
+                column-rule-color:red, repeat(auto, blue)";
+    let rules = container_rules(grid, &["", "", "", ""]);
+    // The second gap's style is `none`, so it has no rule.
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Column, [82.0, 0.0, 6.0, 20.0]),
+        ]
+    );
+    assert_eq!(
+        rules.iter().map(|rule| rule.gap).collect::<Vec<_>>(),
+        [GapIndex::new(0, 3, false), GapIndex::new(2, 3, false)]
+    );
+    let (container, _) = doc_values(grid);
+    assert_eq!(
+        rule_style_color(&container, GapAxis::Column, rules[1].gap),
+        (
+            BorderStyle::Dotted,
+            BorderColor::Resolved(raikiri_style::property::CssColor {
+                r: 0,
+                g: 0,
+                b: 255,
+                a: 255
+            })
+        )
+    );
+    // Right to left, the first gap is the rightmost.
+    let rules = container_rules(&format!("{grid};direction:rtl"), &["", "", "", ""]);
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [22.0, 0.0, 6.0, 20.0]),
+            (GapAxis::Column, [84.0, 0.0, 2.0, 20.0]),
+        ]
+    );
+}
+
+/// The computed values of a container styled `css`, and its id.
+fn doc_values(css: &str) -> (raikiri_style::ComputedValues, usize) {
+    let (mut doc, body) = html_body();
+    let container = doc.append_element(Some(body), "div", Some(css));
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    (cascade.computed[container].clone(), container)
+}
+
+#[test]
+fn flex_gaps_count_the_items_of_each_line_and_the_lines() {
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;width:80px;gap:10px;column-rule-style:solid;\
+         column-rule-width:2px, 4px;row-rule-style:solid;row-rule-width:1px, 3px",
+        &[
+            "width:20px;height:10px",
+            "width:20px;height:10px",
+            "width:20px;height:10px",
+            "width:20px;height:10px",
+            "width:20px;height:10px",
+            "width:20px;height:10px",
+        ],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 10.0]),
+            (GapAxis::Column, [53.0, 0.0, 4.0, 10.0]),
+            (GapAxis::Column, [24.0, 20.0, 2.0, 10.0]),
+            (GapAxis::Column, [53.0, 20.0, 4.0, 10.0]),
+            (GapAxis::Row, [0.0, 14.5, 80.0, 1.0]),
+        ]
+    );
+}
+
+#[test]
+fn multicol_gaps_take_their_values_from_the_lists() {
+    let columns = |extra: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:block;width:170px;height:40px;column-count:3;column-gap:10px;\
+                 column-fill:auto;column-rule-style:solid;column-rule-width:2px, 4px;{extra}"
+            ),
+            &[BLOCK_40, BLOCK_40, BLOCK_40],
+        ))
+    };
+    assert_eq!(
+        columns(""),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [113.0, 0.0, 4.0, 40.0]),
+        ]
+    );
+    assert_eq!(
+        columns("column-rule-style:none, solid"),
+        [(GapAxis::Column, [113.0, 0.0, 4.0, 40.0])]
+    );
+    // Rows of columns number the gaps of each row, and the gaps between
+    // rows.
+    let rows = summary(&container_rules(
+        "display:block;width:130px;height:200px;column-count:2;column-width:60px;\
+         column-height:40px;column-wrap:wrap;column-fill:auto;gap:10px;\
+         column-rule:2px solid red;row-rule-style:solid;row-rule-width:4px, 2px",
+        &[BLOCK_40, BLOCK_40, BLOCK_40, BLOCK_40, BLOCK_40, BLOCK_40],
+    ));
+    assert_eq!(
+        rows,
+        [
+            (GapAxis::Column, [64.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [64.0, 50.0, 2.0, 40.0]),
+            (GapAxis::Column, [64.0, 100.0, 2.0, 40.0]),
+            (GapAxis::Row, [0.0, 43.0, 130.0, 4.0]),
+            (GapAxis::Row, [0.0, 94.0, 130.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
+fn vertical_multicol_gaps_take_their_values_from_the_lists() {
+    let rules = container_rules(
+        "display:block;writing-mode:vertical-rl;width:40px;height:170px;column-count:3;\
+         column-gap:10px;column-fill:auto;column-rule-style:solid;column-rule-width:2px, 4px",
+        &["display:block;width:120px", "display:block;width:120px"],
+    );
+    // The content runs on into overflow columns, whose gaps the row counts.
+    let count = rules.len();
+    assert_eq!(
+        rules.iter().map(|rule| rule.gap).collect::<Vec<_>>(),
+        (0..count)
+            .map(|index| GapIndex::new(index, count, false))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        summary(&rules)[..2]
+            .iter()
+            .map(|(_, rect)| rect[3])
+            .collect::<Vec<_>>(),
+        [2.0, 4.0]
+    );
+}
+
+#[test]
+fn a_zero_first_width_leaves_the_later_multicol_rules() {
+    assert_eq!(
+        summary(&container_rules(
+            "display:block;width:170px;height:40px;column-count:3;column-gap:10px;\
+             column-fill:auto;column-rule-style:solid;column-rule-width:0px, 4px",
+            &[BLOCK_40, BLOCK_40, BLOCK_40],
+        )),
+        [(GapAxis::Column, [113.0, 0.0, 4.0, 40.0])]
+    );
+}
+
+#[test]
+fn overlap_join_reaches_past_the_rule_of_each_junction() {
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px 20px;\
+         gap:10px;width:50px;column-rule:2px solid red;row-rule-style:solid;\
+         row-rule-width:2px, 6px;column-rule-break:intersection;\
+         column-rule-inset:overlap-join",
+        &["", "", "", "", "", ""],
+    );
+    // Each end reaches half of its 10px junction and half of the row rule
+    // that crosses there: 2px at the first gap, 6px at the second.
+    assert_eq!(
+        summary(&rules)[..3],
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 26.0]),
+            (GapAxis::Column, [24.0, 24.0, 2.0, 34.0]),
+            (GapAxis::Column, [24.0, 52.0, 2.0, 28.0]),
+        ]
+    );
+}
+
+#[test]
+fn ends_at_junctions_without_a_painted_crossing_are_caps() {
+    // The third row is empty, so `between` paints no row rule below the
+    // second row: the column rule ends flush with it, taking the edge inset
+    // there, while it still reaches across the first row gap.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px 20px;\
+         gap:10px;width:50px;height:80px;rule:2px solid red;rule-visibility-items:between;\
+         rule-interior-inset:overlap-join",
+        &["", "", "", ""],
+    );
+    let columns: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Column)
+        .collect();
+    assert_eq!(columns, [(GapAxis::Column, [24.0, 0.0, 2.0, 50.0])]);
+    // An edge inset applies at the cap.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px 20px;\
+         gap:10px;width:50px;height:80px;rule:2px solid red;rule-visibility-items:between;\
+         column-rule-edge-inset:3px;column-rule-interior-inset:overlap-join",
+        &["", "", "", ""],
+    );
+    let columns: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Column)
+        .collect();
+    assert_eq!(columns, [(GapAxis::Column, [24.0, 3.0, 2.0, 44.0])]);
+}
+
+#[test]
+fn unbroken_rules_over_spanning_items_still_join_junctions() {
+    // The column rule runs over the item spanning both columns, so the row
+    // rule below that item joins it.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px;\
+         gap:10px;width:50px;rule:2px solid red;rule-visibility-items:between;\
+         column-rule-break:none;row-rule-interior-inset:overlap-join",
+        &["grid-column:1 / 3", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Row, [0.0, 24.0, 26.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
+fn rules_reach_only_the_middle_of_junctions_without_a_crossing_rule() {
+    // No column rule paints at the junction where the row rule breaks, so
+    // each piece reaches only half of it.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px;\
+         gap:10px;width:50px;row-rule:2px solid red;row-rule-break:intersection;\
+         row-rule-inset:overlap-join;column-rule:2px solid red;\
+         column-rule-visibility-items:between",
+        &["", "grid-column:2;grid-row:2"],
+    );
+    let rows: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Row)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (GapAxis::Row, [0.0, 24.0, 25.0, 2.0]),
+            (GapAxis::Row, [25.0, 24.0, 25.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
+fn rules_between_flex_lines_meet_in_the_middle_of_junctions() {
+    // The gaps between items abut the gap between the lines, so the pieces
+    // of its rule reach only to the middle of each junction.
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;width:110px;gap:10px;align-content:start;\
+         rule:4px solid red;rule-break:intersection;rule-inset:overlap-join",
+        &[
+            "width:50px;height:20px",
+            "width:50px;height:20px",
+            "width:30px;height:20px",
+        ],
+    );
+    let rows: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Row)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (GapAxis::Row, [0.0, 23.0, 55.0, 4.0]),
+            (GapAxis::Row, [55.0, 23.0, 55.0, 4.0]),
+        ]
+    );
+}
+
+#[test]
+fn flex_item_gaps_take_their_values_across_the_lines() {
+    let items = ["width:50px;height:20px"; 4];
+    for (wrap, widths) in [("wrap", [2.0, 4.0]), ("wrap-reverse", [4.0, 2.0])] {
+        let rules = container_rules(
+            &format!(
+                "display:flex;flex-wrap:{wrap};width:110px;gap:10px;align-content:start;\
+                 column-rule-style:solid;column-rule-width:2px, 4px"
+            ),
+            &items,
+        );
+        let mut columns: Vec<_> = summary(&rules)
+            .into_iter()
+            .filter(|(axis, _)| *axis == GapAxis::Column)
+            .map(|(_, rect)| (rect[1], rect[2]))
+            .collect();
+        columns.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(
+            columns.iter().map(|&(_, width)| width).collect::<Vec<_>>(),
+            widths,
+            "{wrap}"
+        );
+        assert!(rules.iter().all(|rule| rule.gap.count == 2), "{wrap}");
+    }
+}
+
+#[test]
+fn zero_sized_tracks_outside_auto_fit_keep_their_gutters() {
+    let rules = container_rules(
+        "display:grid;grid-template-columns:50px 0px 50px;grid-template-rows:20px;gap:0;\
+         width:100px;column-rule:2px solid red",
+        &["", "", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [49.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Column, [49.0, 0.0, 2.0, 20.0]),
+        ]
+    );
+    assert!(rules.iter().all(|rule| rule.gap.count == 2));
 }

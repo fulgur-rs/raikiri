@@ -925,9 +925,8 @@ impl Document {
         // itself from parent.children and move its children to the parent's end.
         // This is the tail-append counterpart of insert_child_before's splice.
         if matches!(self.nodes[child].data, NodeData::DocumentFragment) {
-            // Follow the drain + extend pattern of reparent_children. The fragment
-            // itself is absent from `parent.children` (see contract test (c)).
-            let moved: Vec<usize> = self.nodes[child].children.drain(..).collect();
+            // Only the children move into the parent (see contract test (c)).
+            let moved = std::mem::take(&mut self.nodes[child].children);
             self.nodes[parent].children.extend(moved.iter().copied());
             for moved_child in moved {
                 if let Some(node) = self.nodes.get_mut(moved_child) {
@@ -993,9 +992,7 @@ impl Document {
         // itself from parent.children and splice its children in source order at
         // `before`. This is the positional counterpart of attach_child's append.
         if matches!(self.nodes[child].data, NodeData::DocumentFragment) {
-            // Drain fragment children (move semantics); collect() ends the borrow
-            // before the later &mut borrow of parent.children.
-            let moved: Vec<usize> = self.nodes[child].children.drain(..).collect();
+            let moved = std::mem::take(&mut self.nodes[child].children);
             let kids = &mut self.nodes[parent].children;
             let pos = kids.iter().rposition(|&c| c == before).unwrap_or_else(|| {
                 // The html5ever TreeSink contract rules this out. Panic on a
@@ -1171,7 +1168,7 @@ impl Document {
     pub fn reparent_children(&mut self, from: usize, to: usize) {
         self.reset_stylesheet_source(from);
         self.reset_stylesheet_source(to);
-        let moved: Vec<usize> = self.nodes[from].children.drain(..).collect();
+        let moved = std::mem::take(&mut self.nodes[from].children);
         self.nodes[to].children.extend(moved.iter().copied());
         for moved_child in moved {
             if let Some(node) = self.nodes.get_mut(moved_child) {

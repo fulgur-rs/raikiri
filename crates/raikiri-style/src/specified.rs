@@ -2364,6 +2364,57 @@ impl SpecifiedValues {
                 crate::cascade::apply_value(value, self);
             }
         }
+        self.resolve_gap_rule_color_sources();
+    }
+
+    /// Resolve the color functions of the gap rule color lists that refer to
+    /// `currentcolor` against this element's `color`, and the single color
+    /// that mirrors each list's first value.
+    fn resolve_gap_rule_color_sources(&mut self) {
+        use crate::property::GapRuleListItem;
+        let Some(lists) = self.gap_rules.lists.as_mut() else {
+            return;
+        };
+        if lists.color_sources.iter().all(Option::is_none) {
+            return;
+        }
+        let lists = Arc::make_mut(lists);
+        for axis in 0..2 {
+            let (Some(sources), Some(colors)) = (
+                lists.color_sources[axis].take(),
+                lists.colors[axis].as_ref(),
+            ) else {
+                continue;
+            };
+            let mut sources = sources.iter();
+            let resolved: crate::property::GapRuleValueList<BorderColor> = colors
+                .iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&color| {
+                            sources
+                                .next()
+                                .and_then(Option::as_deref)
+                                .and_then(|source| {
+                                    crate::property::resolve_contextual_color(source, self.color)
+                                })
+                                .map_or(color, BorderColor::Resolved)
+                        })
+                        .collect(),
+                })
+                .collect();
+            let single = if axis == 0 {
+                &mut self.column_rule.color
+            } else {
+                &mut self.gap_rules.row_rule.color
+            };
+            let first = resolved.iter().find_map(|item| item.values.first());
+            *single = first.copied().unwrap_or(*single);
+            lists.colors[axis] = Some(resolved);
+        }
     }
 
     fn absolutize_with(
@@ -3202,12 +3253,17 @@ impl SpecifiedValues {
                 row_rule: {
                     // Snap like `column-rule-width` below.
                     let mut rule = resolve_border_with_width_provenance(
-                        self.gap_rules.row_rule,
+                        gap_rule_width_basis(
+                            self.gap_rules.row_rule,
+                            self.gap_rules.lists.as_deref(),
+                            1,
+                        ),
                         font_size,
                         own_line_height,
-                        false,
+                        self.gap_rules.width_is_computed[1],
                         ctx,
                     );
+                    rule.style = self.gap_rules.row_rule.style;
                     if ctx.border_width_device_scale.is_none() {
                         let width = rule.width.px();
                         rule.width = ComputedLength(if width > 0.0 {
@@ -3226,6 +3282,15 @@ impl SpecifiedValues {
                 column_visibility: self.gap_rules.column_visibility,
                 row_visibility: self.gap_rules.row_visibility,
                 overlap: self.gap_rules.overlap,
+                lists: self.gap_rules.lists.as_deref().map(|lists| {
+                    Arc::new(resolve_gap_rule_lists(
+                        lists,
+                        self.gap_rules.width_is_computed,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    ))
+                }),
             },
             // The computed value is the specified keyword (see BorderCollapseValue docs);
             // likewise, pass through this node's winner or the inherited parent value.
@@ -3254,12 +3319,13 @@ impl SpecifiedValues {
             aspect_ratio: self.aspect_ratio,
             column_rule: {
                 let mut rule = resolve_border_with_width_provenance(
-                    self.column_rule,
+                    gap_rule_width_basis(self.column_rule, self.gap_rules.lists.as_deref(), 0),
                     font_size,
                     own_line_height,
                     self.border_width_is_computed[4],
                     ctx,
                 );
+                rule.style = self.column_rule.style;
                 if ctx.border_width_device_scale.is_none() {
                     // Preserve the output-neutral column-rule snap. Raster
                     // contexts were already snapped to their device scale
@@ -3648,4 +3714,69 @@ pub(crate) fn orthogonal_multicol_root(
         && writing_mode.is_vertical()
         && !matches!(display, DisplayValue::Contents | DisplayValue::None)
         && !is_table_box(display)
+}
+
+/// The computed gap rule value lists: their widths absolutized and snapped
+/// like the single `column-rule-width`, and their styles and colors as
+/// specified.
+fn resolve_gap_rule_lists(
+    lists: &crate::property::GapRuleLists,
+    width_is_computed: [bool; 2],
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> crate::computed::ComputedGapRuleLists {
+    use crate::property::GapRuleListItem;
+    let width = |width: Length, computed: bool| {
+        let px = crate::resolve::resolve_border_width_with_provenance(
+            width,
+            font_size,
+            own_line_height,
+            computed,
+            ctx,
+        )
+        .px();
+        if ctx.border_width_device_scale.is_none() && px > 0.0 {
+            px.floor().max(1.0)
+        } else {
+            px
+        }
+    };
+    let widths = std::array::from_fn(|axis| {
+        lists.widths[axis].as_ref().map(|list| {
+            list.iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&value| width(value, width_is_computed[axis]))
+                        .collect(),
+                })
+                .collect()
+        })
+    });
+    crate::computed::ComputedGapRuleLists {
+        widths,
+        styles: lists.styles.clone(),
+        colors: lists.colors.clone(),
+    }
+}
+
+/// The rule of axis `axis` (0 for columns, 1 for rows) whose width is
+/// computed: with a list of styles, each gap's style decides whether its
+/// rule shows, so the single width is not zeroed by the first style alone.
+fn gap_rule_width_basis(
+    rule: Border,
+    lists: Option<&crate::property::GapRuleLists>,
+    axis: usize,
+) -> Border {
+    if lists.is_some_and(|lists| lists.styles[axis].is_some()) {
+        Border {
+            style: BorderStyle::Solid,
+            ..rule
+        }
+    } else {
+        rule
+    }
 }

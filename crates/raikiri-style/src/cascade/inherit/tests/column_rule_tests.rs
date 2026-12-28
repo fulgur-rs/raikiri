@@ -175,3 +175,51 @@ fn direct_column_rule_values_retain_every_component() {
     apply_value(PropertyValue::ColumnRule(rule), &mut values);
     assert_eq!(values.column_rule, rule);
 }
+
+#[test]
+fn inherited_gap_rule_widths_keep_their_computed_device_pixel_values() {
+    for (parent_css, child_css) in [
+        ("row-rule:3.9px solid red", "row-rule:inherit"),
+        ("row-rule:3.9px solid red", "row-rule-width:inherit"),
+        ("row-rule:3.9px solid red", "rule-width:inherit"),
+        ("rule:3.9px solid red", "rule:inherit"),
+        ("column-rule-width:3.9px, 5px", "column-rule-width:inherit"),
+        ("row-rule-width:3.9px, 5px", "row-rule-width:inherit"),
+        ("rule-width:3.9px, 5px", "rule-width:inherit"),
+        ("rule:3.9px solid red, 5px solid blue", "rule:inherit"),
+    ] {
+        let mut doc = TestDoc::new();
+        // The widths compute to zero without a style.
+        let parent = doc.push_element(0, "div", Some(&format!("rule-style:solid;{parent_css}")));
+        let child = doc.push_element(
+            parent,
+            "div",
+            Some(&format!("rule-style:solid;{child_css}")),
+        );
+        let tree = build_rule_tree(&doc);
+        let options = crate::cascade::CascadeOptions {
+            border_width_device_scale: Some(1.5),
+            ..Default::default()
+        };
+        let result = crate::cascade::cascade_with_options(
+            &doc,
+            &tree,
+            &crate::media::MediaContext::default(),
+            &crate::page::PageContextQuery::default(),
+            &options,
+        )
+        .expect("cascade succeeds");
+        let (parent, child) = (&result.computed[parent], &result.computed[child]);
+        assert_eq!(
+            child.gap_rules.row_rule.width(),
+            parent.gap_rules.row_rule.width(),
+            "{child_css}"
+        );
+        assert_eq!(
+            child.column_rule.width(),
+            parent.column_rule.width(),
+            "{child_css}"
+        );
+        assert_eq!(child.gap_rules.lists, parent.gap_rules.lists, "{child_css}");
+    }
+}

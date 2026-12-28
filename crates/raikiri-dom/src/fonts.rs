@@ -892,6 +892,7 @@ impl WebFontSource {
         // Over-budget files remain usable for the current registration.
         const MAX_RETAINED: usize = 32 * 1024 * 1024;
         let size = data.as_ref().len();
+        #[allow(deprecated, reason = "Atomic::try_update is unstable on Rust 1.89")]
         if self
             .retained
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
@@ -1046,6 +1047,7 @@ impl DecodedFontCache {
         while !entries.list.is_empty() && entries.list.len() >= self.max_entries {
             self.evict(entries, 0);
         }
+        #[allow(deprecated, reason = "Atomic::try_update is unstable on Rust 1.89")]
         let charged = self
             .process
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {

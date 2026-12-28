@@ -519,7 +519,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             return None;
         }
         (node.kind() == NodeKind::Element
-            && node.display() == DisplayValue::Block
+            && matches!(
+                node.display(),
+                DisplayValue::Block | DisplayValue::TableCell
+            )
             && node.is_ifc_root()
             && ifc.boxes.is_empty()
             && text.kind() == NodeKind::Text

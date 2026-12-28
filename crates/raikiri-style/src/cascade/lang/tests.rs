@@ -7,6 +7,105 @@ use crate::test_dom::TestDoc;
 
 mod range_oracle_tests;
 
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+
+/// Whether `:lang(ja)` matches each of `ids`, with `build` adding the
+/// elements under the root. The rule sets `opacity`, which is not inherited,
+/// so a match on an ancestor does not show on its descendants.
+fn lang_ja_matches(build: impl FnOnce(&mut TestDoc) -> Vec<usize>) -> Vec<bool> {
+    let mut doc = TestDoc::new();
+    let s = doc.push_element(0, "style", None);
+    doc.push_text(s, ":lang(ja) { opacity: 0.5 }");
+    let ids = build(&mut doc);
+    let tree = build_rule_tree(&doc);
+    let r = cascade(&doc, &tree).expect("cascade Ok");
+    ids.iter()
+        .map(|&id| r.computed[id].opacity == 0.5)
+        .collect()
+}
+
+#[test]
+fn xml_lang_states_the_language_of_any_element() {
+    // HTML LS §3.2.6.2: `xml:lang` counts on an element of any namespace,
+    // MathML included, and its children inherit it.
+    let matches = lang_ja_matches(|doc| {
+        let html = doc.push_element(0, "html", None);
+        doc.set_attr(html, "lang", "en");
+        let math = doc.push_element(html, "math", None);
+        doc.set_namespace(math, MATHML_NS);
+        doc.set_attr_ns(math, XML_NS, "lang", "ja");
+        let mi = doc.push_element(math, "mi", None);
+        doc.set_namespace(mi, MATHML_NS);
+        vec![math, mi]
+    });
+    assert_eq!(matches, [true, true]);
+}
+
+#[test]
+fn xml_lang_wins_over_lang_on_the_same_element() {
+    let matches = lang_ja_matches(|doc| {
+        let ja = doc.push_element(0, "p", None);
+        doc.set_attr(ja, "lang", "fr");
+        doc.set_attr_ns(ja, XML_NS, "lang", "ja");
+        let fr = doc.push_element(0, "p", None);
+        doc.set_attr(fr, "lang", "ja");
+        doc.set_attr_ns(fr, XML_NS, "lang", "fr");
+        vec![ja, fr]
+    });
+    assert_eq!(matches, [true, false]);
+}
+
+#[test]
+fn empty_xml_lang_stops_inheritance() {
+    let matches = lang_ja_matches(|doc| {
+        let html = doc.push_element(0, "html", None);
+        doc.set_attr(html, "lang", "ja");
+        let unknown = doc.push_element(html, "p", None);
+        doc.set_attr_ns(unknown, XML_NS, "lang", "");
+        vec![unknown]
+    });
+    assert_eq!(matches, [false]);
+}
+
+#[test]
+fn lang_counts_on_xhtml_namespace_elements_but_not_mathml() {
+    let matches = lang_ja_matches(|doc| {
+        let html = doc.push_element(0, "html", None);
+        doc.set_namespace(html, XHTML_NS);
+        doc.set_attr(html, "lang", "ja");
+        let p = doc.push_element(html, "p", None);
+        doc.set_namespace(p, XHTML_NS);
+        let en = doc.push_element(html, "div", None);
+        doc.set_namespace(en, XHTML_NS);
+        doc.set_attr(en, "lang", "en");
+        let math = doc.push_element(en, "math", None);
+        doc.set_namespace(math, MATHML_NS);
+        doc.set_attr(math, "lang", "ja");
+        vec![p, math]
+    });
+    assert_eq!(matches, [true, false]);
+}
+
+#[test]
+fn content_language_walks_up_from_any_node() {
+    // A text node takes its element's language; an ignored MathML `lang`
+    // falls through to the parent; no language anywhere is unknown.
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(0, "p", None);
+    doc.set_attr_ns(p, XML_NS, "lang", "ja");
+    let math = doc.push_element(p, "math", None);
+    doc.set_namespace(math, MATHML_NS);
+    doc.set_attr(math, "lang", "en");
+    let text = doc.push_text(math, "a");
+    let bare = doc.push_element(0, "p", None);
+    let id = |n: usize| StyleNodeId::new(n as u64);
+    assert_eq!(&*content_language(&doc, id(p)), "ja");
+    assert_eq!(&*content_language(&doc, id(text)), "ja");
+    assert_eq!(&*content_language(&doc, id(bare)), "");
+}
+
 #[test]
 fn lang_matches_own_lang_attribute() {
     let mut doc = TestDoc::new();

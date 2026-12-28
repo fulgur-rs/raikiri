@@ -8190,11 +8190,172 @@ impl GapRuleShorthand {
     }
 }
 
+/// How often the values of one item of a gap rule value list repeat
+/// (CSS Gaps 1 section 5.1, `repeat()`).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapRuleRepeat {
+    /// A single value, not inside `repeat()`.
+    Once,
+    /// `repeat(<integer>, ...)`.
+    Count(u32),
+    /// `repeat(auto, ...)`, which fills the gaps the other items leave.
+    Auto,
+}
+
+/// One item of a gap rule value list: a value, or the values of a
+/// `repeat()`.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleListItem<T> {
+    /// How the values repeat.
+    pub repeat: GapRuleRepeat,
+    /// The values, in order; exactly one when `repeat` is
+    /// `GapRuleRepeat::Once`.
+    pub values: Vec<T>,
+}
+
+/// A list of gap rule values, as `column-rule-color: red, repeat(auto,
+/// blue)` declares; it holds at most one `GapRuleRepeat::Auto` item.
+pub type GapRuleValueList<T> = Arc<[GapRuleListItem<T>]>;
+
+/// The value one gap takes from `list` when the axis has `count` gaps and
+/// it is the gap at `index`, counted from the start of the axis (CSS Gaps 1
+/// section 5.1): without an auto repeater the expanded list cycles; with
+/// one, the values before it take the first gaps and those after it the
+/// last gaps, and the auto values cycle over the gaps in between. When the
+/// gaps are too few for both, the values before the auto repeater come
+/// first. `None` when the list holds no value.
+#[doc(hidden)]
+pub fn gap_rule_list_value<T>(
+    list: &[GapRuleListItem<T>],
+    index: usize,
+    count: usize,
+) -> Option<&T> {
+    fn span<T>(item: &GapRuleListItem<T>) -> usize {
+        match item.repeat {
+            GapRuleRepeat::Count(times) => item.values.len().saturating_mul(times as usize),
+            _ => item.values.len(),
+        }
+    }
+    fn expanded<T>(items: &[GapRuleListItem<T>]) -> usize {
+        items.iter().map(span).fold(0, usize::saturating_add)
+    }
+    // The value at `position` of the expansion of `items`, which holds no
+    // auto repeater.
+    fn nth<T>(items: &[GapRuleListItem<T>], mut position: usize) -> Option<&T> {
+        for item in items {
+            let span = span(item);
+            if position < span {
+                return item.values.get(position % item.values.len());
+            }
+            position -= span;
+        }
+        None
+    }
+    match list
+        .iter()
+        .position(|item| item.repeat == GapRuleRepeat::Auto)
+    {
+        None => {
+            let total = expanded(list);
+            (total > 0).then(|| nth(list, index % total)).flatten()
+        }
+        Some(auto) => {
+            let (leading, rest) = list.split_at(auto);
+            let (repeater, trailing) = (&rest[0], &rest[1..]);
+            let (lead, trail) = (expanded(leading), expanded(trailing));
+            if index < lead {
+                return nth(leading, index);
+            }
+            let fill = count.saturating_sub(lead.saturating_add(trail));
+            let index = index - lead;
+            if index < fill {
+                let len = repeater.values.len();
+                return (len > 0).then(|| &repeater.values[index % len]);
+            }
+            nth(trailing, index - fill)
+        }
+    }
+}
+
+/// A gap rule longhand declared as a list of values rather than one value:
+/// `column-rule-*` or `row-rule-*` color, style or width.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum GapRuleList {
+    /// `column-rule-width` or `row-rule-width` (by `row`).
+    Width {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The widths.
+        list: GapRuleValueList<Length>,
+        /// Whether the widths are computed values already, as `inherit`
+        /// takes them, which are not snapped again.
+        computed: bool,
+    },
+    /// `column-rule-style` or `row-rule-style` (by `row`).
+    Style {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The styles.
+        list: GapRuleValueList<BorderStyle>,
+    },
+    /// `column-rule-color` or `row-rule-color` (by `row`).
+    Color {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The colors.
+        list: GapRuleValueList<BorderColor>,
+        /// For each color of `list` in order, the color function that refers
+        /// to `currentcolor`, which the element's `color` resolves; `None`
+        /// when no color does.
+        sources: Option<GapRuleColorSources>,
+    },
+}
+
+impl GapRuleList {
+    /// The longhand's cascade key.
+    pub fn key(&self) -> PropertyKey {
+        match self {
+            Self::Width { row: false, .. } => PropertyKey::ColumnRuleWidth,
+            Self::Width { row: true, .. } => PropertyKey::RowRuleWidth,
+            Self::Style { row: false, .. } => PropertyKey::ColumnRuleStyle,
+            Self::Style { row: true, .. } => PropertyKey::RowRuleStyle,
+            Self::Color { row: false, .. } => PropertyKey::ColumnRuleColor,
+            Self::Color { row: true, .. } => PropertyKey::RowRuleColor,
+        }
+    }
+}
+
+/// The color functions of a list of gap rule colors that refer to
+/// `currentcolor` (see `GapRuleList::Color`).
+#[doc(hidden)]
+pub type GapRuleColorSources = Arc<[Option<SmolStr>]>;
+
+/// The value lists of the gap rule longhands that are declared as lists,
+/// indexed by axis (0 for column rules, 1 for row rules); `None` where the
+/// longhand holds one value, in `column-rule` or `GapRules::row_rule`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GapRuleLists {
+    /// `*-rule-width`.
+    pub widths: [Option<GapRuleValueList<Length>>; 2],
+    /// `*-rule-style`.
+    pub styles: [Option<GapRuleValueList<BorderStyle>>; 2],
+    /// `*-rule-color`.
+    pub colors: [Option<GapRuleValueList<BorderColor>>; 2],
+    /// The color functions of `colors` that refer to `currentcolor`, until
+    /// the element's `color` resolves them.
+    pub color_sources: [Option<GapRuleColorSources>; 2],
+}
+
 /// The specified gap decoration values other than `column-rule-*`
 /// (CSS Gaps 1). All of them are non-inherited.
 #[doc(hidden)]
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: Border,
@@ -8211,6 +8372,13 @@ pub struct GapRules {
     pub row_visibility: RuleVisibilityItems,
     /// `rule-overlap`.
     pub overlap: RuleOverlap,
+    /// The longhands declared as lists of values; `None` when there are
+    /// none.
+    pub lists: Option<Arc<GapRuleLists>>,
+    /// Whether the rule widths of each axis (0 for columns, 1 for rows) are
+    /// computed values already, as `inherit` takes them. The single column
+    /// rule width keeps its own flag with the border widths.
+    pub(crate) width_is_computed: [bool; 2],
 }
 
 /// The initial inset: `0`.
@@ -8226,7 +8394,38 @@ impl GapRules {
         column_visibility: RuleVisibilityItems::Normal,
         row_visibility: RuleVisibilityItems::Normal,
         overlap: RuleOverlap::RowOverColumn,
+        lists: None,
+        width_is_computed: [false; 2],
     };
+
+    /// Sets the list of the longhand `key` to `list` (`None` for a single
+    /// value), dropping the lists when none is left.
+    pub(crate) fn set_list(&mut self, list: Option<GapRuleList>, key: PropertyKey) {
+        use PropertyKey::*;
+        let row = matches!(key, RowRuleWidth | RowRuleStyle | RowRuleColor);
+        if list.is_none() && self.lists.is_none() {
+            return;
+        }
+        let lists = Arc::make_mut(self.lists.get_or_insert_with(Default::default));
+        let axis = usize::from(row);
+        match (key, list) {
+            (_, Some(GapRuleList::Width { list, .. })) => lists.widths[axis] = Some(list),
+            (_, Some(GapRuleList::Style { list, .. })) => lists.styles[axis] = Some(list),
+            (_, Some(GapRuleList::Color { list, sources, .. })) => {
+                lists.colors[axis] = Some(list);
+                lists.color_sources[axis] = sources;
+            }
+            (ColumnRuleWidth | RowRuleWidth, None) => lists.widths[axis] = None,
+            (ColumnRuleStyle | RowRuleStyle, None) => lists.styles[axis] = None,
+            (_, None) => {
+                lists.colors[axis] = None;
+                lists.color_sources[axis] = None;
+            }
+        }
+        if *lists == GapRuleLists::default() {
+            self.lists = None;
+        }
+    }
 }
 
 impl LineClamp {
@@ -10964,7 +11163,8 @@ css_keywords!(FillRule {
 /// <https://www.w3.org/TR/css-shapes-1/#supported-basic-shapes> defines
 /// `circle()` / `ellipse()` as `circle( <radial-size>? [ at <position> ]? )`
 /// where `<radial-size>` is `<length-percentage [0,∞]> | closest-side |
-/// farthest-side` (CSS Images 3 §3.2 `<radial-size>` repurposed for the
+/// farthest-side | closest-corner | farthest-corner` (CSS Images 3 §3.2
+/// `<radial-size>` repurposed for the
 /// reference box). Negative lengths are invalid and cause the whole
 /// `clip-path` declaration to drop.
 #[non_exhaustive]
@@ -10976,6 +11176,12 @@ pub enum ShapeRadius {
     ClosestSide,
     /// `farthest-side`.
     FarthestSide,
+    /// `closest-corner`: the distance from the center to the nearest corner
+    /// of the reference box.
+    ClosestCorner,
+    /// `farthest-corner`: the distance from the center to the farthest
+    /// corner of the reference box.
+    FarthestCorner,
 }
 
 /// `inset()` shape — [`BasicShape::Inset`].
@@ -11018,6 +11224,51 @@ pub struct InsetBorderRadius {
     pub vertical: Option<[Length; 4]>,
 }
 
+/// `rect()` shape — [`BasicShape::Rect`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-rect>:
+/// `rect( [ <length-percentage> | auto ]{4} [ round <'border-radius'> ]? )`.
+/// The top and bottom edges are offsets from the top of the reference box,
+/// the right and left edges offsets from its left; `None` stands for `auto`,
+/// which puts the edge on the reference box's own edge.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RectShape {
+    /// The top edge, `None` for `auto`.
+    pub top: Option<Length>,
+    /// The right edge, `None` for `auto`.
+    pub right: Option<Length>,
+    /// The bottom edge, `None` for `auto`.
+    pub bottom: Option<Length>,
+    /// The left edge, `None` for `auto`.
+    pub left: Option<Length>,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
+/// `xywh()` shape — [`BasicShape::Xywh`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-xywh>:
+/// `xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [ round
+/// <'border-radius'> ]? )`, the offset of the rectangle from the top left of
+/// the reference box and its size.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct XywhShape {
+    /// The offset from the left of the reference box.
+    pub x: Length,
+    /// The offset from the top of the reference box.
+    pub y: Length,
+    /// The width.
+    pub width: Length,
+    /// The height.
+    pub height: Length,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
 /// `circle()` shape — [`BasicShape::Circle`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `circle( <shape-radius>? [ at <position> ]? )`.
@@ -11033,9 +11284,8 @@ pub struct CircleShape {
 /// `ellipse()` shape — [`BasicShape::Ellipse`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `ellipse( <shape-radius>{2}? [ at <position> ]? )`
-/// (0-2 radii — spec `<radial-size>` for ellipse expands to two values, but
-/// 0/1/2 are all valid; single radius leaves the other defaulting per
-/// browser behavior and is accepted as valid here).
+/// (no radius or both; a single radius is invalid, as Chromium and WPT's
+/// `clip-path-invalid.html` have it).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EllipseShape {
@@ -11086,9 +11336,8 @@ pub struct PathShape {
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions> (primary
 /// source for this type) as referenced by CSS Masking Level 1 §5.1
 /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>. Covers
-/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`
-/// — `rect()` / `xywh()` / `shape()` (Level 1 additions / newer drafts) are
-/// intentionally out of scope for this task.
+/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()` / `rect()` /
+/// `xywh()`; `shape()` is not parsed.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BasicShape {
@@ -11102,6 +11351,10 @@ pub enum BasicShape {
     Polygon(PolygonShape),
     /// `path()` — see [`PathShape`].
     Path(PathShape),
+    /// `rect()` — see [`RectShape`].
+    Rect(RectShape),
+    /// `xywh()` — see [`XywhShape`].
+    Xywh(XywhShape),
 }
 
 impl BasicShape {
@@ -11124,9 +11377,8 @@ impl BasicShape {
 /// The `<basic-shape>` grammar is defined by CSS Shapes Module Level 1 §3
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions>, not by
 /// CSS Masking Level 1 itself. That spec is the primary source.
-/// This crate implements five functions: `circle()`, `ellipse()`, `inset()`,
-/// `polygon()`, and `path()`. `rect()`, `xywh()`, and `shape()` are outside
-/// the scope of this task.
+/// This crate implements seven functions: `circle()`, `ellipse()`, `inset()`,
+/// `polygon()`, `path()`, `rect()` and `xywh()`. `shape()` is not parsed.
 ///
 /// # Computed value
 ///
@@ -13779,6 +14031,9 @@ pub enum PropertyValue {
     RuleOverlap(RuleOverlap),
     /// A gap decoration shorthand; see [`GapRuleShorthand`].
     GapRuleShorthand(GapRuleShorthand),
+    /// A gap rule color, style or width longhand declared as a list of
+    /// values; see [`GapRuleList`].
+    GapRuleList(GapRuleList),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -14973,6 +15228,7 @@ impl PropertyValue {
             PropertyValue::RowRuleVisibilityItems(_) => PropertyKey::RowRuleVisibilityItems,
             PropertyValue::RuleOverlap(_) => PropertyKey::RuleOverlap,
             PropertyValue::GapRuleShorthand(shorthand) => shorthand.key,
+            PropertyValue::GapRuleList(list) => list.key(),
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,

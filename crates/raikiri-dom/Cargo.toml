@@ -10,7 +10,7 @@ keywords = ["dom", "layout", "css", "gcpm", "paged-media"]
 categories = ["rendering", "web-programming"]
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "(MIT OR Apache-2.0) AND Unicode-3.0"
 repository.workspace = true
 
 [features]

@@ -4807,7 +4807,7 @@ pub(crate) fn resolve_basic_shape(
 ) -> crate::property::BasicShape {
     use crate::property::{
         BasicShape, CircleShape, EllipseShape, InsetBorderRadius, InsetShape, PolygonShape,
-        ShapeRadius,
+        RectShape, ShapeRadius, XywhShape,
     };
     let length = |specified: Length| match resolve_length_percentage(
         specified,
@@ -4826,16 +4826,33 @@ pub(crate) fn resolve_basic_shape(
         position
             .map(|p| lift_css_position(resolve_css_position(p, font_size, own_line_height, ctx)))
     };
+    let border_radius = |radii: Option<InsetBorderRadius>| {
+        radii.map(|radii| InsetBorderRadius {
+            horizontal: radii.horizontal.map(length),
+            vertical: radii.vertical.map(|vertical| vertical.map(length)),
+        })
+    };
     match shape {
         BasicShape::Inset(inset) => BasicShape::Inset(InsetShape {
             top: length(inset.top),
             right: length(inset.right),
             bottom: length(inset.bottom),
             left: length(inset.left),
-            border_radius: inset.border_radius.map(|radii| InsetBorderRadius {
-                horizontal: radii.horizontal.map(length),
-                vertical: radii.vertical.map(|vertical| vertical.map(length)),
-            }),
+            border_radius: border_radius(inset.border_radius),
+        }),
+        BasicShape::Rect(rect) => BasicShape::Rect(RectShape {
+            top: rect.top.map(length),
+            right: rect.right.map(length),
+            bottom: rect.bottom.map(length),
+            left: rect.left.map(length),
+            border_radius: border_radius(rect.border_radius),
+        }),
+        BasicShape::Xywh(xywh) => BasicShape::Xywh(XywhShape {
+            x: length(xywh.x),
+            y: length(xywh.y),
+            width: length(xywh.width),
+            height: length(xywh.height),
+            border_radius: border_radius(xywh.border_radius),
         }),
         BasicShape::Circle(circle) => BasicShape::Circle(CircleShape {
             radius: radius(circle.radius),

@@ -78,6 +78,66 @@ fn plain_text_paints_like_full_listing_without_caching_structure() {
 }
 
 #[test]
+fn single_text_cells_keep_paint_order_without_storing_paragraph_maps() {
+    use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
+    use crate::page_projection::paint_order::PaintEvent;
+    use raikiri_traits::NodeId;
+
+    let mut cells = Vec::new();
+    let fixture = sheet_fixture(
+        "table{display:table;border-collapse:collapse} tr{display:table-row} \
+         th::before{content:'X';background:blue}",
+        "width:180px;line-height:12px",
+        |doc, root| {
+            let table = doc.append_element(Some(root), "table", None::<&str>);
+            let row = doc.append_element(Some(table), "tr", None::<&str>);
+            for tag in ["td", "span", "th"] {
+                let cell = doc.append_element(
+                    Some(row),
+                    tag,
+                    Some("display:table-cell;border:1px solid;opacity:.75;overflow:hidden"),
+                );
+                doc.append_text(cell, "X");
+                cells.push(cell);
+            }
+        },
+    );
+    let (mut doc, cascade) = (fixture.doc, fixture.cascade);
+    doc.set_font_collection(ahem_fonts());
+    let page = crate::layout::test_support::page_box_800x600();
+    let slices = crate::layout_pages(&mut doc, &cascade, page).unwrap();
+    doc.project_pages(&cascade, page, &slices, &[]).unwrap();
+    let lines = paragraph_lines(&doc, &cascade, 0);
+    for &cell in &cells[..2] {
+        assert_eq!(lines.paragraphs[&NodeId(cell as u64)].len(), 1);
+    }
+    let mut partial = lines.clone();
+    partial
+        .paragraphs
+        .retain(|root, _| root.0 == cells[1] as u64);
+    let empty = TextLines::default();
+    let cache = &doc.page_projection.paragraph_structure.0;
+    for supplied in [None, Some(&lines), Some(&partial), Some(&empty)] {
+        cache.borrow_mut().1.clear();
+        let actual = doc.page_paint_order_impl(&cascade, 0, supplied, true);
+        for &id in &cells[..2] {
+            let listed = actual
+                .iter()
+                .filter(|e| matches!(e, PaintEvent::TextLine(line) if line.root.0 == id as u64))
+                .count();
+            let expected = supplied
+                .and_then(|s| s.paragraphs.get(&NodeId(id as u64)))
+                .map_or(0, Vec::len);
+            assert_eq!(listed, expected);
+            assert!(!cache.borrow().1.contains_key(&(id, false)));
+        }
+        assert!(cache.borrow().1.contains_key(&(cells[2], false)));
+        let full = doc.page_paint_order_impl(&cascade, 0, supplied, false);
+        assert_eq!(format!("{actual:?}"), format!("{full:?}"));
+    }
+}
+
+#[test]
 fn generated_box_before_a_single_text_child_keeps_its_paint_order() {
     use crate::layout::ifc::test_support::{ahem_fonts, sheet_fixture};
     use crate::page_projection::paint_order::PaintEvent;

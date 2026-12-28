@@ -58,10 +58,11 @@ pub use property::{
     FontFamilyName, GeometryBox, ImageRendering, InsetBorderRadius, InsetShape, Length,
     LengthOrAuto, LengthOrNormal, LetterSpacingValue, ListStylePosition, ListStyleType, MaskBox,
     MaskComposite, MaskMode, ObjectFit, Outline, OutlineColor, OutlineStyle, PathShape,
-    PolygonShape, PropertyKey, PropertyValue, ShapeRadius, Sides, TextBoxEdge, TextBoxShorthand,
-    TextBoxTrim, TextDecorationSkipInk, TextDecorationSkipSpaces, TextEdge, TextOrientation,
-    TextShadowColor, TextShadowItem, TextShadowLength, TextSpacingTrim, TextUnderlineOffset,
-    TransformBox, ViewportSize, ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue,
+    PolygonShape, PropertyKey, PropertyValue, RectShape, ShapeRadius, Sides, TextBoxEdge,
+    TextBoxShorthand, TextBoxTrim, TextDecorationSkipInk, TextDecorationSkipSpaces, TextEdge,
+    TextOrientation, TextShadowColor, TextShadowItem, TextShadowLength, TextSpacingTrim,
+    TextUnderlineOffset, TransformBox, ViewportSize, ViewportUnit, VisualBox, WordSpaceTransform,
+    WordSpacingValue, XywhShape,
 };
 
 mod layer;
@@ -234,7 +235,7 @@ impl ToCss for AttrValue {
     fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
         use fmt::Write as _;
         dest.write_char('"')?;
-        write!(cssparser::CssStringWriter::new(dest), "{}", &self.0)?;
+        write!(cssparser::CssStringWriter::new(dest), "{}", self.0)?;
         dest.write_char('"')
     }
 }

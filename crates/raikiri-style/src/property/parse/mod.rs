@@ -27,7 +27,8 @@ pub use content::parse_consumer_text_value;
 pub(crate) use content::*;
 pub(crate) use gap_rules::{
     GAP_RULE_PROPERTY_NAMES, gap_rule_longhand_keys, gap_rule_property_name,
-    gap_rule_shorthand_longhands, parse_gap_rule_property,
+    gap_rule_shorthand_longhands, parse_column_rule_shorthand, parse_gap_rule_longhand,
+    parse_gap_rule_property,
 };
 pub(crate) use layout::*;
 pub use text::*;
@@ -1215,10 +1216,10 @@ pub(crate) fn parse_property_grammar(
         "column-wrap" => ColumnWrapValue::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::ColumnWrap),
         "columns" => parse_columns_shorthand(input).map(PropertyValue::Columns),
-        "column-rule" => parse_border_top_shorthand(input).map(PropertyValue::ColumnRule),
-        "column-rule-width" => parse_border_width_side(input).map(PropertyValue::ColumnRuleWidth),
-        "column-rule-style" => parse_border_style_side(input).map(PropertyValue::ColumnRuleStyle),
-        "column-rule-color" => parse_border_color(input).map(PropertyValue::ColumnRuleColor),
+        "column-rule" => parse_column_rule_shorthand(input),
+        "column-rule-width" => parse_gap_rule_longhand(false, 0, input),
+        "column-rule-style" => parse_gap_rule_longhand(false, 1, input),
+        "column-rule-color" => parse_gap_rule_longhand(false, 2, input),
         // CSS Gaps 1 row rules, rule breaks, insets, visibility, overlap and
         // their shorthands.
         name if GAP_RULE_PROPERTY_NAMES.contains(&name) => parse_gap_rule_property(name, input),

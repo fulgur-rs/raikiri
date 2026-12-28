@@ -215,10 +215,12 @@ base_build_key() {
 # time, which rustc records in their dep-info files.
 declared_environment() {
   local release="$1/release"
+  # Cargo 1.100 moved each build unit under build/<package>/<hash>.
+  # Older merge bases may still select the previous Cargo layout.
   {
-    cat "$release"/build/*/output 2>/dev/null \
+    cat "$release"/build/*/output "$release"/build/*/*/run/stdout 2>/dev/null \
       | sed -n -E 's/^cargo::?rerun-if-env-changed=(.*)$/\1/p' || true
-    cat "$release"/deps/*.d 2>/dev/null \
+    cat "$release"/deps/*.d "$release"/build/*/*/out/*.d 2>/dev/null \
       | sed -n -E 's/^# env-dep:([^=]*).*$/\1/p' || true
   } | LC_ALL=C sort -u
 }

@@ -8,4 +8,4 @@ replace the layout engine of [Fulgur](https://github.com/fulgur-rs/fulgur).
 promise of API stability: any release may change the public API.
 
 - Repository: <https://github.com/fulgur-rs/raikiri>
-- License: MIT OR Apache-2.0
+- License: (MIT OR Apache-2.0) AND Unicode-3.0 (the `quotes: auto` table in `src/generated_content/auto_quotes.rs` is derived from Unicode CLDR data, see `src/generated_content/LICENSE-UNICODE`)

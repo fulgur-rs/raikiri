@@ -72,10 +72,10 @@ pub(crate) fn resolve_directionality<D: StyleDom, E: StyleElement>(
         if let Some(dir) = known(ancestor_id) {
             return Ok((dir, Some(index)));
         }
-        // Same "explicit `if let` nesting instead of `.and_then` chain"
-        // reason as `effective_language`'s sibling loop — `own_explicit_direction`
-        // borrows from `ancestor_elem`, which itself borrows from a `node`
-        // temporary that must stay alive across the call.
+        // Explicit `if let` nesting instead of an `.and_then` chain:
+        // `own_explicit_direction` borrows from `ancestor_elem`, which itself
+        // borrows from a `node` temporary that must stay alive across the
+        // call.
         if let Some(node) = dom.node(ancestor_id)
             && let Some(ancestor_elem) = node.as_element()
         {
@@ -117,23 +117,21 @@ pub(crate) fn resolve_directionality<D: StyleDom, E: StyleElement>(
 ///
 /// so a `dir` attribute on a foreign-namespace element (e.g. inline
 /// `<svg dir="rtl">`) must resolve to `Undefined` here regardless of its
-/// literal value — `elem.namespace_uri().is_none()` is this crate's
-/// established "is an HTML element" proxy — the same one
-/// `resolve_case_sensitivity`'s doc documents and
-/// `resolve_case_sensitivity_non_html_namespace_element_is_case_sensitive`
-/// pins for the analogous case-sensitivity divergence.
+/// literal value. [`is_html_element`] decides what is an HTML element: no
+/// namespace (how the HTML parser's elements reach this crate) or the XHTML
+/// namespace (elements of an XHTML document, or ones a script creates with
+/// that namespace).
 ///
 /// This is a *narrower* allowlist than HTML's `lang` step in the same
 /// algorithm ("If the node is an HTML element **or an element in the SVG
 /// namespace**, and it has a lang in no namespace attribute set" — quoted in
-/// full on [`super::lang::effective_language`]'s doc, gated by that function's own
-/// [`super::lang::own_html_or_svg_lang_attribute`] helper): both `dir` (here) and `lang`
-/// gate on `elem.namespace_uri()`, but `dir` is HTML-only (1-element
-/// allowlist — the "only defined for HTML elements" quote above has no SVG
-/// carve-out) while `lang` is HTML-**or**-SVG (2-element allowlist). The
-/// difference is allowlist *size*, not gate-vs-no-gate — do not widen this
-/// function's allowlist to match [`super::lang::own_html_or_svg_lang_attribute`]'s; `dir`
-/// genuinely has no SVG exception in the quoted algorithm.
+/// full on [`super::lang::effective_language`]'s doc, gated by
+/// [`super::lang::own_language_attribute`]): both gate on the element's
+/// namespace, but `dir` counts on HTML elements only (the "only defined for
+/// HTML elements" quote above has no SVG carve-out) while a plain `lang`
+/// counts on HTML and SVG elements. Do not widen this gate to match
+/// `own_language_attribute`'s; `dir` genuinely has no SVG exception in the
+/// quoted algorithm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirAttributeState {
     /// `dir="ltr"` — HTML LS "LTR" state.
@@ -147,8 +145,17 @@ enum DirAttributeState {
     Undefined,
 }
 
+/// Whether `elem` is an HTML element: in no namespace (how the HTML
+/// parser's elements reach this crate) or in the XHTML namespace.
+fn is_html_element<E: StyleElement>(elem: &E) -> bool {
+    matches!(
+        elem.namespace_uri(),
+        None | Some("http://www.w3.org/1999/xhtml")
+    )
+}
+
 fn own_dir_attribute_state<E: StyleElement>(elem: &E) -> DirAttributeState {
-    if elem.namespace_uri().is_some() {
+    if !is_html_element(elem) {
         return DirAttributeState::Undefined;
     }
     match elem.attr("dir") {
@@ -168,7 +175,7 @@ fn takes_auto_directionality<E: StyleElement>(elem: &E) -> bool {
     let state = own_dir_attribute_state(elem);
     state == DirAttributeState::Auto
         || state == DirAttributeState::Undefined
-            && elem.namespace_uri().is_none()
+            && is_html_element(elem)
             && elem.tag_name().eq_ignore_ascii_case("bdi")
 }
 
@@ -375,9 +382,8 @@ fn contained_text_auto_directionality<D: StyleDom>(
 /// resolves its *own* text scan rather than leaking its text into the
 /// ancestor's).
 ///
-/// The 4 tag names are gated to the HTML namespace
-/// (`elem.namespace_uri().is_none()`, this crate's established "is an HTML
-/// element" proxy — see [`own_dir_attribute_state`]'s doc) since HTML LS's
+/// The 4 tag names are gated to HTML elements ([`is_html_element`]) since
+/// HTML LS's
 /// `bdi`/`script`/`style`/`textarea` dfns denote specifically the HTML
 /// elements of those names, not e.g. SVG's own distinct `script`/`style`
 /// elements. The `dir`-attribute-state check needs no separate namespace
@@ -387,7 +393,7 @@ fn excluded_from_auto_text_scan<E: StyleElement>(elem: &E) -> bool {
     if !matches!(own_dir_attribute_state(elem), DirAttributeState::Undefined) {
         return true;
     }
-    if elem.namespace_uri().is_some() {
+    if !is_html_element(elem) {
         return false;
     }
     const EXCLUDED_TAGS: &[&str] = &["bdi", "script", "style", "textarea"];

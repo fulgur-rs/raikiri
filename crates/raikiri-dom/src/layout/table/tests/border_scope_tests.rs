@@ -733,6 +733,34 @@ fn border_scope_empty_table_keeps_natural_and_assigned_widths() {
 }
 
 #[test]
+fn uncentered_borders_clear_junction_heights_but_keep_corner_owners() {
+    use super::super::border_scopes::with_temporary_borders;
+    use crate::paint_rules::{CollapsedCorners, CornerOwner};
+
+    let (mut doc, cascade, table, cells) = fixture(&[2], false);
+    let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+    let grid = super::super::cache::table_grid(&mut tree, table).unwrap();
+    let mut state =
+        super::super::BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
+    let cell = cells[0];
+    let corners = CollapsedCorners {
+        top_left: CornerOwner::Vertical,
+        junction_heights: [2.0, 4.0, 6.0, 8.0],
+        ..Default::default()
+    };
+    state.set_corners(cell, corners);
+    with_temporary_borders(&mut tree, &state, |tree| {
+        assert_eq!(
+            tree.nodes[cell].collapsed_corners,
+            Some(CollapsedCorners {
+                junction_heights: [0.0; 4],
+                ..corners
+            })
+        );
+    });
+}
+
+#[test]
 fn centered_border_flags_follow_temporary_scopes_and_unwind() {
     use super::super::border_scopes::{with_table_borders, with_temporary_borders};
     for panic_body in [false, true] {
