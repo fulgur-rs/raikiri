@@ -441,3 +441,64 @@ fn stretched_lines_end_where_their_aligned_items_say() {
         1
     );
 }
+
+#[test]
+fn a_generated_flex_item_takes_part_in_the_gaps() {
+    let (mut doc, body) = html_body();
+    let style = doc.append_element(Some(body), "style", Some("display:none"));
+    doc.append_text(
+        style,
+        "body > div { display: flex; flex-wrap: wrap; width: 110px; gap: 10px; \
+                      column-rule: 2px solid red } \
+         body > div::before { content: ''; display: block; width: 50px; height: 20px }",
+    );
+    let flex = doc.append_element(Some(body), "div", None::<&str>);
+    doc.append_element(Some(flex), "div", Some("width:50px;height:20px"));
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    layout_single_page(&mut doc, &cascade, PageBox::default()).unwrap();
+    assert_eq!(
+        summary(&doc.column_rules[&flex]),
+        [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]
+    );
+}
+
+#[test]
+fn vertical_grids_turn_their_rules_onto_physical_axes() {
+    let grid = |mode: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:grid;writing-mode:{mode};grid-template-columns:50px;\
+                 grid-template-rows:20px 30px;gap:10px;\
+                 column-rule:2px solid red;row-rule:4px solid blue"
+            ),
+            &["", ""],
+        ))
+    };
+    // The rows stack along x and their gap holds a vertical row rule; the
+    // single column makes no column gap.
+    assert_eq!(
+        grid("vertical-lr"),
+        [(GapAxis::Row, [23.0, 0.0, 4.0, 50.0])]
+    );
+    assert_eq!(
+        grid("vertical-rl"),
+        [(GapAxis::Row, [33.0, 0.0, 4.0, 50.0])]
+    );
+    let columns = summary(&container_rules(
+        "display:grid;writing-mode:vertical-lr;grid-template-columns:50px 50px;\
+         grid-template-rows:20px;gap:10px;column-rule:2px solid red",
+        &["", ""],
+    ));
+    assert_eq!(columns, [(GapAxis::Column, [0.0, 54.0, 20.0, 2.0])]);
+}
+
+#[test]
+fn a_grid_too_large_for_the_work_left_draws_no_rules() {
+    let rules = container_rules(
+        "display:grid;grid-template-columns:repeat(400, 1px);\
+         grid-template-rows:repeat(400, 1px);column-rule:1px solid red",
+        &[""],
+    );
+    assert!(rules.is_empty());
+}

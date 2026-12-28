@@ -228,8 +228,13 @@ pub(crate) fn prepare(
         let flex_layout = (node.formatting_context == crate::node::FormattingContext::Flex
             && crate::gap_decorations::has_gap_rules(values))
         .then(|| flex_gap_layout(document, cascade, node_id, origin, (content_width, height)));
-        if let Some(gap_layout) = flex_layout.as_ref().or(node.gap_layout.as_deref()) {
-            let rules = crate::gap_decorations::rules(gap_layout, values);
+        // The gaps are built piece by piece before any rule comes out; a
+        // container whose pieces the work left cannot pay for draws none
+        // rather than failing the layout.
+        if let Some(gap_layout) = flex_layout.as_ref().or(node.gap_layout.as_deref())
+            && charge(gap_layout.work()).is_ok()
+        {
+            let rules = crate::gap_decorations::rules(gap_layout, values, layout.size.width);
             charge(rules.len())?;
             if !rules.is_empty() {
                 result.insert(node_id, rules);
@@ -395,15 +400,16 @@ fn flex_gap_layout(
         .map(|child| {
             let node = &document.nodes[child];
             let layout = node.layout;
-            let item = &cascade.computed[child];
+            // An anonymous item, such as the one of a `::before`, has no
+            // computed values of its own here and is placed as one of text.
+            let item = cascade.computed.get(child);
             // A relative offset moves the item without moving its line.
-            let (dx, dy) = if item.position == PositionValue::Relative
-                && !node.needs_relative_block_paint_offset
-            {
-                relative_offset(item, size)
-            } else {
-                (0.0, 0.0)
-            };
+            let (dx, dy) = item
+                .filter(|item| {
+                    item.position == PositionValue::Relative
+                        && !node.needs_relative_block_paint_offset
+                })
+                .map_or((0.0, 0.0), |item| relative_offset(item, size));
             let (left, top) = (layout.location.x - dx, layout.location.y - dy);
             let horizontal = (
                 left - layout.margin.left,

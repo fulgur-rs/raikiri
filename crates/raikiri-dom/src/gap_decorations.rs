@@ -64,14 +64,18 @@ pub(crate) struct FlexLineGeometry {
 /// decorations, relative to its border box.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GapLayout {
-    /// A grid container: the physical extent of each column and row track,
-    /// in increasing order, and the tracks of each item.
+    /// A grid container: the extent of each column and row track, in
+    /// increasing order, and the tracks of each item.
     Grid {
         columns: Vec<(f32, f32)>,
         rows: Vec<(f32, f32)>,
         items: Vec<GridItemTracks>,
         /// Whether the columns run right to left.
         rtl: bool,
+        /// For a container laid out on the axes of a vertical writing mode,
+        /// whose extents are on those axes (the columns along the physical
+        /// y axis), whether its block axis runs right to left.
+        vertical: Option<bool>,
     },
     /// A flex container: its lines in increasing cross order, the main-axis
     /// extent of its content box, and whether the main axis is horizontal.
@@ -88,7 +92,11 @@ pub(crate) enum GapLayout {
 
 /// The record of a grid container laid out as `info`: its tracks in
 /// increasing physical order, whatever the direction of its columns.
-pub(crate) fn grid_layout(info: &crate::layout::taffy_adapter::GridInfo, rtl: bool) -> GapLayout {
+pub(crate) fn grid_layout(
+    info: &crate::layout::taffy_adapter::GridInfo,
+    rtl: bool,
+    vertical: Option<bool>,
+) -> GapLayout {
     let (mut columns, rows) = info.track_extents();
     let count = columns.len();
     let reversed = columns
@@ -118,6 +126,18 @@ pub(crate) fn grid_layout(info: &crate::layout::taffy_adapter::GridInfo, rtl: bo
         rows,
         items,
         rtl,
+        vertical,
+    }
+}
+
+impl GapLayout {
+    /// How many pieces of gaps building the rules takes: one for each pair of
+    /// a grid's tracks in either axis, one for each flex item and line.
+    pub(crate) fn work(&self) -> usize {
+        match self {
+            Self::Grid { columns, rows, .. } => columns.len().saturating_mul(rows.len()),
+            Self::Flex { lines, .. } => lines.iter().map(|line| line.items.len() + 1).sum(),
+        }
     }
 }
 
@@ -131,25 +151,28 @@ pub(crate) struct FlexItemExtents {
     pub(crate) edges: (bool, bool),
 }
 
-/// Whether a flex item with computed `item` values, in a container with
-/// computed `container` values, lies against the low and the high physical
-/// edge of its line along the cross axis (CSS Flexbox 1 §8.3). An item with
-/// an `auto` cross margin, or aligned otherwise than to a line edge, lies
-/// against neither.
+/// Whether a flex item with computed `item` values (`None` for an anonymous
+/// item), in a container with computed `container` values, lies against the
+/// low and the high physical edge of its line along the cross axis (CSS
+/// Flexbox 1 §8.3). An item with an `auto` cross margin, or aligned otherwise
+/// than to a line edge, lies against neither.
 pub(crate) fn flex_item_cross_edges(
     container: &ComputedValues,
-    item: &ComputedValues,
+    item: Option<&ComputedValues>,
     placement: &FlexLinePlacement,
 ) -> (bool, bool) {
     use raikiri_style::property::{AlignSelfValue, FlexWrapValue, SelfAlignmentValue as A};
     use raikiri_style::resolve::ComputedLengthPercentageOrAuto::Auto;
-    let margins = if placement.horizontal {
-        [&item.margin.top, &item.margin.bottom]
-    } else {
-        [&item.margin.left, &item.margin.right]
-    };
-    let align = match item.align_self {
-        AlignSelfValue::Value(align) => align,
+    // An anonymous item takes the initial `align-self` and margins.
+    let margins = item.map_or(Vec::new(), |item| {
+        if placement.horizontal {
+            vec![&item.margin.top, &item.margin.bottom]
+        } else {
+            vec![&item.margin.left, &item.margin.right]
+        }
+    });
+    let align = match item.map(|item| item.align_self) {
+        Some(AlignSelfValue::Value(align)) => align,
         _ => container.align_items,
     };
     // `start` and `end` follow the writing mode, which `wrap-reverse` does
@@ -621,8 +644,8 @@ pub(crate) fn order(values: &ComputedValues, mut rules: Vec<GapRuleRect>) -> Vec
 }
 
 /// The rule rectangles of a container laid out as `layout`, relative to its
-/// border box, for its computed `values`.
-pub(crate) fn rules(layout: &GapLayout, values: &ComputedValues) -> Vec<GapRuleRect> {
+/// border box, which is `width` wide, for its computed `values`.
+pub(crate) fn rules(layout: &GapLayout, values: &ComputedValues, width: f32) -> Vec<GapRuleRect> {
     let mut out = Vec::new();
     match layout {
         GapLayout::Grid {
@@ -630,7 +653,61 @@ pub(crate) fn rules(layout: &GapLayout, values: &ComputedValues) -> Vec<GapRuleR
             rows,
             items,
             rtl,
-        } => grid_rules(&mut out, columns, rows, items, *rtl, values),
+            vertical: None,
+        } => grid_rules(
+            &mut out,
+            (columns, rows),
+            items,
+            values,
+            GapAxis::Column,
+            (false, *rtl),
+        ),
+        GapLayout::Grid {
+            columns,
+            rows,
+            items,
+            rtl,
+            vertical: Some(right_to_left),
+        } => {
+            // On vertical axes the rows stack along the physical x axis,
+            // from the right in `vertical-rl`, and the columns run down it.
+            let count = rows.len();
+            let mut xs: Vec<_> = rows
+                .iter()
+                .map(|&(start, end)| {
+                    if *right_to_left {
+                        (width - end, width - start)
+                    } else {
+                        (start, end)
+                    }
+                })
+                .collect();
+            if *right_to_left {
+                xs.reverse();
+            }
+            let items: Vec<_> = items
+                .iter()
+                .map(|item| GridItemTracks {
+                    columns: if *right_to_left {
+                        (
+                            count - item.rows.1.min(count),
+                            count - item.rows.0.min(count),
+                        )
+                    } else {
+                        item.rows
+                    },
+                    rows: item.columns,
+                })
+                .collect();
+            grid_rules(
+                &mut out,
+                (&xs, columns),
+                &items,
+                values,
+                GapAxis::Row,
+                (*rtl, *right_to_left),
+            );
+        }
         GapLayout::Flex {
             lines,
             main,
@@ -762,41 +839,55 @@ fn marked_cells(
         .collect()
 }
 
+/// The extents of the tracks of a grid along one physical axis.
+type Tracks<'a> = &'a [(f32, f32)];
+
 fn grid_rules(
     out: &mut Vec<GapRuleRect>,
-    columns: &[(f32, f32)],
-    rows: &[(f32, f32)],
+    (xs, ys): (Tracks<'_>, Tracks<'_>),
     items: &[GridItemTracks],
-    rtl: bool,
     values: &ComputedValues,
+    x_axis: GapAxis,
+    (x_reversed, y_reversed): (bool, bool),
 ) {
-    let column_rules = axis_rules(values, GapAxis::Column, false);
-    let row_rules = axis_rules(values, GapAxis::Row, rtl);
+    // The gaps between the tracks along the x axis hold rules of `x_axis`,
+    // which run along y; `x_reversed` and `y_reversed` say whether the rules
+    // in either set of gaps start at their high coordinate end.
+    let y_axis = match x_axis {
+        GapAxis::Column => GapAxis::Row,
+        _ => GapAxis::Column,
+    };
+    let x_rules = axis_rules(values, x_axis, x_reversed);
+    let y_rules = axis_rules(values, y_axis, y_reversed);
+    let visibility = |axis| match axis {
+        GapAxis::Column => values.gap_rules.column_visibility,
+        _ => values.gap_rules.row_visibility,
+    };
     let normal_is_all = |visibility| match visibility {
         RuleVisibilityItems::Normal => RuleVisibilityItems::All,
         other => other,
     };
     for gap in grid_axis_gaps(
-        columns,
-        rows,
+        xs,
+        ys,
         items,
         |item| item.columns,
         |item| item.rows,
-        normal_is_all(values.gap_rules.column_visibility),
-        row_rules.width,
+        normal_is_all(visibility(x_axis)),
+        y_rules.width,
     ) {
-        push_gap(out, &gap, &column_rules, GapAxis::Column, true);
+        push_gap(out, &gap, &x_rules, x_axis, true);
     }
     for gap in grid_axis_gaps(
-        rows,
-        columns,
+        ys,
+        xs,
         items,
         |item| item.rows,
         |item| item.columns,
-        normal_is_all(values.gap_rules.row_visibility),
-        column_rules.width,
+        normal_is_all(visibility(y_axis)),
+        x_rules.width,
     ) {
-        push_gap(out, &gap, &row_rules, GapAxis::Row, false);
+        push_gap(out, &gap, &y_rules, y_axis, false);
     }
 }
 

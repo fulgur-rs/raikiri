@@ -6121,6 +6121,7 @@ css/css-gaps/grid/grid-gap-decorations-068.html
 css/css-gaps/grid/grid-gap-decorations-073.html
 css/css-gaps/grid/grid-gap-decorations-074.html
 css/css-gaps/grid/grid-gap-decorations-direction-inset.html
+css/css-gaps/grid/grid-gap-decorations-writing-mode.html
 css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-003.html
 css/css-gaps/grid/subgrid/subgrid-gap-decorations-009.html
 css/css-gaps/grid/subgrid/subgrid-gap-decorations-010.html

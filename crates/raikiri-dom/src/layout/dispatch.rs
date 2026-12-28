@@ -8221,7 +8221,8 @@ impl LayoutSession<'_> {
             .filter(|values| crate::gap_decorations::has_gap_rules(values))
             .map(|values| {
                 let rtl = values.direction == raikiri_style::property::Direction::Rtl;
-                Box::new(crate::gap_decorations::grid_layout(&info, rtl))
+                let vertical = grid_oof::right_to_left(self, parent);
+                Box::new(crate::gap_decorations::grid_layout(&info, rtl, vertical))
             });
         self.context.grid_layout_info.insert(parent, info);
     }
