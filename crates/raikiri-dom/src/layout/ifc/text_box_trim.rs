@@ -45,19 +45,22 @@ pub(crate) fn generated_block_trim(
 ) -> shodo::style::TextBoxTrim {
     let cv = &cascade.computed[element];
     let (start, end) = inherited(doc, cascade, element);
-    // The box holds the edge on the far side when no child of `element` and
-    // no generated line on that side comes between.
+    // The box holds the edge on its own side unless an inside marker's line
+    // comes first, and on the far side when no child of `element` and no
+    // generated line on that side comes between.
     let holds = |side: Side| {
         let own_side = match side {
             Side::Start => PseudoElem::Before,
             Side::End => PseudoElem::After,
         };
-        pseudo == own_side
-            || (!generated_line(cascade, element, side)
-                && !doc.nodes[element]
-                    .children
-                    .iter()
-                    .any(|&child| takes_space(doc, cascade, child)))
+        if pseudo == own_side {
+            return side == Side::End || !makes_marker_line(cascade, element);
+        }
+        (!generated_line(cascade, element, side)
+            && !doc.nodes[element]
+                .children
+                .iter()
+                .any(|&child| takes_space(doc, cascade, child)))
     };
     // `text-box-trim` applies to block containers: an element with no box,
     // or an inline one, passes on only what its ancestors trim.

@@ -140,6 +140,16 @@ fn a_block_before_pseudo_element_holds_the_first_formatted_line() {
         ),
         50.0
     );
+    // An inside marker's line comes before a block `::before`, so only the
+    // marker's line is trimmed.
+    assert_eq!(
+        height_of(
+            "<style>li::before { content: 'X'; display: block }</style>\
+             <ul style='margin: 0; padding: 0'>\
+             <li style='list-style-position: inside; text-box-trim: trim-start'></li></ul>"
+        ),
+        50.0
+    );
     // An element with no box trims nothing of its own.
     assert_eq!(
         height_of(
