@@ -3317,6 +3317,7 @@ fn measure_ifc_root(
     } else {
         Line::TRUE
     };
+    let swapped_floats = block_right_to_left(tree, idx).is_some();
     let geometry_of = |content_size| {
         let mut geometry = flow::FlowGeometry::new(axes, content_size, measure.insets);
         geometry.definite_height = measure.definite_height;
@@ -3327,6 +3328,7 @@ fn measure_ifc_root(
         // The spanners are laid out across the columns once the lines are
         // placed in them.
         geometry.blocks_apart = spanner_groups && fragmentation.is_some();
+        geometry.swapped_floats = swapped_floats;
         geometry
     };
     // The block extent a vertical root with an auto block size settled on

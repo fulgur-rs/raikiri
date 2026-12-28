@@ -73,6 +73,12 @@ pub(crate) struct FlowGeometry {
     /// the spanners once it knows where the lines end up. Its other blocks
     /// are laid out among the lines.
     pub(crate) blocks_apart: bool,
+    /// Whether a vertical root lays its floats out on swapped axes, as a
+    /// vertical block container does, so that their `shape-outside` areas
+    /// can be turned onto them. A vertical root in a multicol flow or in a
+    /// table box laid out on horizontal axes does not, and its floats keep
+    /// their margin boxes.
+    pub(crate) swapped_floats: bool,
 }
 
 impl FlowGeometry {
@@ -95,6 +101,7 @@ impl FlowGeometry {
             vertical_width: None,
             held_margins: Line::TRUE,
             blocks_apart: false,
+            swapped_floats: true,
         }
     }
 

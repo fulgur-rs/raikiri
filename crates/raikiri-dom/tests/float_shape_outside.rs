@@ -478,3 +478,110 @@ fn an_image_with_no_natural_size_takes_it_from_the_content_box() {
         [20.0, 0.0]
     );
 }
+
+#[test]
+fn lines_of_a_vertical_flow_wrap_around_the_shape() {
+    // The float area covers a 50x40 corner of a 100x100 float: the
+    // block-start side of `vertical-rl` (the right), the block-start side
+    // of `vertical-lr` (the left), and the line-left side of `sideways-lr`,
+    // which is the bottom, in each case at the physical top of the float.
+    let cases = [
+        (
+            "vertical-rl",
+            "inset(0 0 60px 50px)",
+            [[90.0, 40.0], [80.0, 40.0]],
+        ),
+        (
+            "sideways-rl",
+            "inset(0 0 60px 50px)",
+            [[90.0, 40.0], [80.0, 40.0]],
+        ),
+        (
+            "vertical-lr",
+            "inset(0 50px 60px 0)",
+            [[0.0, 40.0], [10.0, 40.0]],
+        ),
+        (
+            "sideways-lr",
+            "inset(0 50px 60px 0)",
+            [[0.0, 10.0], [10.0, 10.0]],
+        ),
+    ];
+    for (mode, shape, expected) in cases {
+        let float = format!(
+            "<div style='float: left; width: 100px; height: 100px; shape-outside: {shape}'></div>"
+        );
+        // The float placed on a line of the paragraph, and by the block
+        // flow before it.
+        for body in [
+            format!("{float}<i id=a></i><br><i id=b></i>"),
+            format!("{float}<p style='margin: 0'><i id=a></i><br><i id=b></i></p>"),
+        ] {
+            let (boxes, _) = layout_of(&format!(
+                "<div style='writing-mode: {mode}; height: 120px'>{body}</div>"
+            ));
+            assert_eq!(
+                [at(&boxes, "a"), at(&boxes, "b")],
+                expected,
+                "{mode}: {body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_vertical_float_from_a_line_shapes_the_paragraph_after_it() {
+    // The float goes on the line after `z` and keeps its float area for
+    // the lines of the next paragraph, which start beside it.
+    let float = "<div style='float: left; width: 100px; height: 100px; \
+                 shape-outside: inset(0 50px 60px 0)'></div>";
+    for (mode, expected) in [
+        ("vertical-lr", [[10.0, 40.0], [20.0, 40.0]]),
+        ("sideways-lr", [[10.0, 10.0], [20.0, 10.0]]),
+    ] {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='writing-mode: {mode}; height: 120px'><div><i id=z></i>{float}</div>\
+             <p style='margin: 0'><i id=a></i><br><i id=b></i></p></div>"
+        ));
+        assert_eq!([at(&boxes, "a"), at(&boxes, "b")], expected, "{mode}");
+    }
+}
+
+#[test]
+fn a_vertical_right_float_and_a_margin_shape_the_lines() {
+    // A right float goes to the line-right side, the bottom (the top in
+    // `sideways-lr`), and its area covers its 50x40 corner at the physical
+    // bottom right. `direction: rtl` starts the lines beside it.
+    let right = "<div style='float: right; width: 100px; height: 100px; \
+                 shape-outside: inset(60px 0 0 50px)'></div>";
+    for (mode, direction, expected) in [
+        ("vertical-rl", "ltr", [[90.0, 0.0], [80.0, 0.0]]),
+        ("vertical-rl", "rtl", [[90.0, 70.0], [80.0, 70.0]]),
+        ("vertical-lr", "ltr", [[0.0, 0.0], [10.0, 0.0]]),
+        ("vertical-lr", "rtl", [[0.0, 110.0], [10.0, 110.0]]),
+        ("sideways-lr", "ltr", [[0.0, 110.0], [10.0, 110.0]]),
+        ("sideways-lr", "rtl", [[0.0, 0.0], [10.0, 0.0]]),
+    ] {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='writing-mode: {mode}; direction: {direction}; height: 120px'>\
+             {right}<i id=a></i><br><i id=b></i></div>"
+        ));
+        assert_eq!(
+            [at(&boxes, "a"), at(&boxes, "b")],
+            expected,
+            "{mode} {direction}"
+        );
+    }
+    // A percentage `shape-margin` takes the container's inline size, its
+    // height: 5% of 120px widens the area by 6px.
+    let (boxes, _) = layout_of(
+        "<div style='writing-mode: vertical-lr; height: 120px'>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: inset(0 50px 60px 0); shape-margin: 5%'></div>\
+         <i id=a></i><br><i id=b></i></div>",
+    );
+    assert_eq!(
+        [at(&boxes, "a"), at(&boxes, "b")],
+        [[0.0, 46.0], [10.0, 46.0]]
+    );
+}

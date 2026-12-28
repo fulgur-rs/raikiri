@@ -63,6 +63,65 @@ pub(crate) struct FloatBoxes {
     pub(crate) containing_width: f32,
 }
 
+/// The axes a block container lays its floats out on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowAxes {
+    /// The physical axes, in `horizontal-tb`.
+    Physical,
+    /// The physical axes swapped, in a vertical writing mode: x is the
+    /// inline axis, down the physical y axis, and y the block axis, from the
+    /// physical right edge when `right_to_left` (as in `vertical-rl`) or from
+    /// the left edge (as in `vertical-lr`). The inline axis runs up from the
+    /// physical bottom instead when `from_bottom`, as the lines of a
+    /// `sideways-lr` paragraph measure it from their line-left edge; a block
+    /// container in `sideways-lr` measures it from the top and moves its
+    /// floats to the other side instead.
+    Swapped {
+        right_to_left: bool,
+        from_bottom: bool,
+    },
+}
+
+impl FloatBoxes {
+    /// The physical boxes of a float laid out on `axes`, where its margin box
+    /// is `size` and its margins `margin` on those axes. On swapped axes the
+    /// top is the block-start side and the left the line-left side of a block
+    /// container, the physical top.
+    pub(crate) fn physical(
+        size: (f32, f32),
+        margin: Edges<f32>,
+        containing_width: f32,
+        axes: FlowAxes,
+    ) -> Self {
+        let FlowAxes::Swapped { right_to_left, .. } = axes else {
+            return Self {
+                size,
+                margin,
+                containing_width,
+            };
+        };
+        let (block_start, block_end) = (margin.top, margin.bottom);
+        Self {
+            size: (size.1, size.0),
+            margin: Edges {
+                top: margin.left,
+                bottom: margin.right,
+                left: if right_to_left {
+                    block_end
+                } else {
+                    block_start
+                },
+                right: if right_to_left {
+                    block_start
+                } else {
+                    block_end
+                },
+            },
+            containing_width,
+        }
+    }
+}
+
 impl FloatShape {
     /// The float area of the float styled `cv`, or `None` when it is the
     /// margin box. `root` is the style of the root element, which `rem` and
@@ -154,6 +213,34 @@ impl FloatShape {
         })
     }
 
+    /// The float area as the lines of a vertical writing mode see it, from
+    /// the area in physical coordinates: the inline axis is the physical y
+    /// axis, and the block axis runs from the physical right edge of the
+    /// margin box when `right_to_left` (as in `vertical-rl`), or from its left
+    /// edge otherwise. Its width is then its inline size (CSS Writing Modes 4
+    /// §7.1), as on the swapped axes a vertical block container lays out its
+    /// floats on.
+    fn transposed(mut self, right_to_left: bool, from_bottom: bool) -> Self {
+        let (width, height) = self.size;
+        for outline in &mut self.outlines {
+            for point in outline.iter_mut() {
+                let block = if right_to_left {
+                    width - point.0
+                } else {
+                    point.0
+                };
+                let inline = if from_bottom {
+                    height - point.1
+                } else {
+                    point.1
+                };
+                *point = (inline, block);
+            }
+        }
+        self.size = (self.size.1, self.size.0);
+        self
+    }
+
     /// [`Self::of`] for the element `node` of `doc`.
     pub(crate) fn of_node(
         cascade: &raikiri_style::CascadeResult,
@@ -175,6 +262,25 @@ impl FloatShape {
             natural: (!stretched).then_some(natural),
         });
         Self::of(cv, root, boxes, image)
+    }
+
+    /// [`Self::of_node`] for a float, whose physical boxes are `boxes`, in
+    /// the coordinates of the `axes` its container lays it out on.
+    pub(crate) fn in_flow(
+        cascade: &raikiri_style::CascadeResult,
+        doc: &crate::Document,
+        node: usize,
+        boxes: &FloatBoxes,
+        axes: FlowAxes,
+    ) -> Option<Self> {
+        let shape = Self::of_node(cascade, doc, node, boxes)?;
+        Some(match axes {
+            FlowAxes::Physical => shape,
+            FlowAxes::Swapped {
+                right_to_left,
+                from_bottom,
+            } => shape.transposed(right_to_left, from_bottom),
+        })
     }
 
     /// The edge of the float area that faces the lines, from the margin-box
