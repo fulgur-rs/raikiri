@@ -371,3 +371,20 @@ fn a_tall_shape_with_no_room_beside_it_moves_the_line_past_its_float() {
     // below the float, which is past the first page.
     assert!(boxes.iter().all(|(id, _)| id != "a"), "{boxes:?}");
 }
+
+#[test]
+fn a_tentative_shape_that_misses_the_line_takes_none_of_it() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 300px'><i id=a></i>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: inset(0 90px 0 0)'></div>\
+         <div style='float: left; width: 100px; height: 100px; \
+         shape-outside: inset(50px 0 0)'></div><i id=b></i></div>",
+    );
+    // The second shape starts below the first line, so the line is not
+    // pushed past its margin box (Chromium keeps it within the first 20px).
+    for id in ["a", "b"] {
+        let [x, y] = at(&boxes, id);
+        assert!(x <= 20.0 && y == 0.0, "{id}: {x}, {y}");
+    }
+}

@@ -2572,26 +2572,33 @@ fn shorten(
         // How far into its margin box, from its outer side, the float takes
         // room: its float area beside a line of `height`, which starts at
         // the float's top (CSS Shapes 1 §3), or its margin box without a
-        // height.
+        // height. A shape that misses the line takes none of it.
         let shape = height.and_then(|height| float.shape.as_ref().map(|shape| (shape, height)));
-        let taken = shape.map_or(width, |(shape, height)| {
-            // Rounded away from the float to whole pixels, as the edges of
-            // placed floats are.
-            let slack = crate::layout::taffy_adapter::SNAP_SLACK;
-            shape
-                .inline_edge(0.0, height, float.direction)
-                .map_or(0.0, |edge| match float.direction {
-                    FloatDirection::Left => (edge - slack).ceil(),
-                    FloatDirection::Right => width - (edge + slack).floor(),
-                })
-        });
+        let taken = match shape {
+            None => Some(width),
+            Some((shape, height)) => {
+                // Rounded away from the float to whole pixels, as the edges
+                // of placed floats are.
+                let slack = crate::layout::taffy_adapter::SNAP_SLACK;
+                shape
+                    .inline_edge(0.0, height, float.direction)
+                    .map(|edge| match float.direction {
+                        FloatDirection::Left => (edge - slack).ceil(),
+                        FloatDirection::Right => width - (edge + slack).floor(),
+                    })
+            }
+        };
         // Line spaces run from the top of a vertical root, and the line-left
         // edge a left float goes to is the bottom when `from_bottom`.
         if at_start {
-            start = start.max(box_start + taken);
+            if let Some(taken) = taken {
+                start = start.max(box_start + taken);
+            }
             box_start += width;
         } else {
-            end = end.min(box_end - taken);
+            if let Some(taken) = taken {
+                end = end.min(box_end - taken);
+            }
             box_end -= width;
         }
     }
