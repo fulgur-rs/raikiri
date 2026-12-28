@@ -11226,7 +11226,8 @@ css_keywords!(FillRule {
 /// <https://www.w3.org/TR/css-shapes-1/#supported-basic-shapes> defines
 /// `circle()` / `ellipse()` as `circle( <radial-size>? [ at <position> ]? )`
 /// where `<radial-size>` is `<length-percentage [0,∞]> | closest-side |
-/// farthest-side` (CSS Images 3 §3.2 `<radial-size>` repurposed for the
+/// farthest-side | closest-corner | farthest-corner` (CSS Images 3 §3.2
+/// `<radial-size>` repurposed for the
 /// reference box). Negative lengths are invalid and cause the whole
 /// `clip-path` declaration to drop.
 #[non_exhaustive]
@@ -11238,6 +11239,12 @@ pub enum ShapeRadius {
     ClosestSide,
     /// `farthest-side`.
     FarthestSide,
+    /// `closest-corner`: the distance from the center to the nearest corner
+    /// of the reference box.
+    ClosestCorner,
+    /// `farthest-corner`: the distance from the center to the farthest
+    /// corner of the reference box.
+    FarthestCorner,
 }
 
 /// `inset()` shape — [`BasicShape::Inset`].
@@ -11280,6 +11287,51 @@ pub struct InsetBorderRadius {
     pub vertical: Option<[Length; 4]>,
 }
 
+/// `rect()` shape — [`BasicShape::Rect`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-rect>:
+/// `rect( [ <length-percentage> | auto ]{4} [ round <'border-radius'> ]? )`.
+/// The top and bottom edges are offsets from the top of the reference box,
+/// the right and left edges offsets from its left; `None` stands for `auto`,
+/// which puts the edge on the reference box's own edge.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RectShape {
+    /// The top edge, `None` for `auto`.
+    pub top: Option<Length>,
+    /// The right edge, `None` for `auto`.
+    pub right: Option<Length>,
+    /// The bottom edge, `None` for `auto`.
+    pub bottom: Option<Length>,
+    /// The left edge, `None` for `auto`.
+    pub left: Option<Length>,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
+/// `xywh()` shape — [`BasicShape::Xywh`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-xywh>:
+/// `xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [ round
+/// <'border-radius'> ]? )`, the offset of the rectangle from the top left of
+/// the reference box and its size.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct XywhShape {
+    /// The offset from the left of the reference box.
+    pub x: Length,
+    /// The offset from the top of the reference box.
+    pub y: Length,
+    /// The width.
+    pub width: Length,
+    /// The height.
+    pub height: Length,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
 /// `circle()` shape — [`BasicShape::Circle`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `circle( <shape-radius>? [ at <position> ]? )`.
@@ -11295,9 +11347,8 @@ pub struct CircleShape {
 /// `ellipse()` shape — [`BasicShape::Ellipse`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `ellipse( <shape-radius>{2}? [ at <position> ]? )`
-/// (0-2 radii — spec `<radial-size>` for ellipse expands to two values, but
-/// 0/1/2 are all valid; single radius leaves the other defaulting per
-/// browser behavior and is accepted as valid here).
+/// (no radius or both; a single radius is invalid, as Chromium and WPT's
+/// `clip-path-invalid.html` have it).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EllipseShape {
@@ -11348,9 +11399,8 @@ pub struct PathShape {
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions> (primary
 /// source for this type) as referenced by CSS Masking Level 1 §5.1
 /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>. Covers
-/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`
-/// — `rect()` / `xywh()` / `shape()` (Level 1 additions / newer drafts) are
-/// intentionally out of scope for this task.
+/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()` / `rect()` /
+/// `xywh()`; `shape()` is not parsed.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BasicShape {
@@ -11364,6 +11414,10 @@ pub enum BasicShape {
     Polygon(PolygonShape),
     /// `path()` — see [`PathShape`].
     Path(PathShape),
+    /// `rect()` — see [`RectShape`].
+    Rect(RectShape),
+    /// `xywh()` — see [`XywhShape`].
+    Xywh(XywhShape),
 }
 
 impl BasicShape {
@@ -11386,9 +11440,8 @@ impl BasicShape {
 /// The `<basic-shape>` grammar is defined by CSS Shapes Module Level 1 §3
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions>, not by
 /// CSS Masking Level 1 itself. That spec is the primary source.
-/// This crate implements five functions: `circle()`, `ellipse()`, `inset()`,
-/// `polygon()`, and `path()`. `rect()`, `xywh()`, and `shape()` are outside
-/// the scope of this task.
+/// This crate implements seven functions: `circle()`, `ellipse()`, `inset()`,
+/// `polygon()`, `path()`, `rect()` and `xywh()`. `shape()` is not parsed.
 ///
 /// # Computed value
 ///
