@@ -284,3 +284,102 @@ fn color_mix_of_red_and_white() -> CssColor {
         other => panic!("{other:?}"),
     }
 }
+
+/// The computed CSSOM value of `property` on the target styled by `css`.
+fn computed(css: &str, property: &str) -> String {
+    let values = target(css);
+    crate::ComputedProperty::from_name(property)
+        .and_then(|property| property.serialize(&values))
+        .expect(property)
+}
+
+#[test]
+fn gap_rule_longhands_read_back_their_computed_values() {
+    let css = "color: rgb(1, 2, 3); column-rule: 2px solid; row-rule-width: 1px, repeat(2, 3px, 4px);\
+               row-rule-style: repeat(auto, dotted); row-rule-color: red, currentcolor;\
+               column-rule-break: intersection; row-rule-visibility-items: between;\
+               rule-overlap: column-over-row";
+    assert_eq!(computed(css, "column-rule-width"), "2px");
+    assert_eq!(computed(css, "column-rule-style"), "solid");
+    assert_eq!(computed(css, "column-rule-color"), "rgb(1, 2, 3)");
+    assert_eq!(computed(css, "row-rule-width"), "1px, repeat(2, 3px, 4px)");
+    assert_eq!(computed(css, "row-rule-style"), "repeat(auto, dotted)");
+    assert_eq!(
+        computed(css, "row-rule-color"),
+        "rgb(255, 0, 0), rgb(1, 2, 3)"
+    );
+    assert_eq!(computed(css, "column-rule-break"), "intersection");
+    assert_eq!(computed(css, "row-rule-visibility-items"), "between");
+    assert_eq!(computed(css, "RULE-OVERLAP"), "column-over-row");
+}
+
+#[test]
+fn gap_rule_shorthands_read_back_when_their_longhands_line_up() {
+    let css = "color: black; column-rule: repeat(auto, 5px solid red); row-rule-width: 5px, 6px;\
+               row-rule-style: solid";
+    assert_eq!(
+        computed(css, "column-rule"),
+        "repeat(auto, 5px solid rgb(255, 0, 0))"
+    );
+    // The row longhands do not line up, so no shorthand value sets them.
+    assert_eq!(computed(css, "row-rule"), "");
+    // The axes differ.
+    assert_eq!(computed(css, "rule"), "");
+    // The initial style is left out.
+    assert_eq!(computed("color: black", "rule"), "0px rgb(0, 0, 0)");
+    assert_eq!(computed("color: black", "rule-width"), "0px");
+    assert_eq!(computed("rule-break: none", "rule-break"), "none");
+    assert_eq!(
+        computed("rule-visibility-items: around", "rule-visibility-items"),
+        "around"
+    );
+    assert_eq!(
+        computed(
+            "column-rule-visibility-items: around",
+            "rule-visibility-items"
+        ),
+        ""
+    );
+    assert_eq!(computed("rule: 3px dashed blue", "rule-style"), "dashed");
+    assert_eq!(
+        computed("rule: 3px dashed blue", "rule-color"),
+        "rgb(0, 0, 255)"
+    );
+}
+
+#[test]
+fn gap_rule_insets_read_back_in_their_shortest_form() {
+    let css = "rule-edge-inset: 10px 5px; rule-interior-inset: overlap-join 50%;\
+               row-rule-interior-inset-end: calc(10% + 2px)";
+    assert_eq!(computed(css, "column-rule-edge-inset-start"), "10px");
+    assert_eq!(computed(css, "column-rule-edge-inset-end"), "5px");
+    assert_eq!(
+        computed(css, "column-rule-interior-inset-start"),
+        "overlap-join"
+    );
+    assert_eq!(computed(css, "column-rule-interior-inset-end"), "50%");
+    assert_eq!(
+        computed(css, "row-rule-interior-inset-end"),
+        "calc(10% + 2px)"
+    );
+    assert_eq!(computed(css, "column-rule-edge-inset"), "10px 5px");
+    assert_eq!(
+        computed(css, "column-rule-inset-start"),
+        "10px overlap-join"
+    );
+    assert_eq!(computed(css, "column-rule-inset-end"), "5px 50%");
+    assert_eq!(
+        computed(css, "column-rule-inset"),
+        "10px 5px / overlap-join 50%"
+    );
+    assert_eq!(computed(css, "rule-edge-inset"), "10px 5px");
+    assert_eq!(computed(css, "rule-interior-inset"), "");
+    assert_eq!(computed(css, "rule-inset"), "");
+    assert_eq!(computed("rule-inset: 4px", "rule-inset"), "4px");
+    assert_eq!(
+        computed("rule-inset: 4px", "row-rule-interior-inset"),
+        "4px"
+    );
+    assert_eq!(computed("rule-inset: 4px", "rule-inset-start"), "4px");
+    assert_eq!(computed("rule-inset: 4px", "rule-inset-end"), "4px");
+}
