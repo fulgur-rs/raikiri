@@ -401,6 +401,32 @@ impl BlockContext<'_> {
         local
     }
 
+    /// Gives the float placed last the float area `shape`, which the lines
+    /// beside it wrap around (CSS Shapes 1 §3).
+    pub(crate) fn shape_last_float(
+        &mut self,
+        shape: std::sync::Arc<crate::layout::float_shape::FloatShape>,
+    ) {
+        Arc::make_mut(&mut self.owner.floats).shape_last_float(shape);
+    }
+
+    /// Whether a float placed in the context has a shape.
+    pub(crate) fn has_float_shapes(&self) -> bool {
+        self.owner.floats.has_shapes()
+    }
+
+    /// The inline edges, from the border-box start, that the floats leave a
+    /// line from `from` that is `height` tall when a float with a shape is
+    /// beside it (see [`FloatContext::shaped_line_edges`]).
+    pub(crate) fn shaped_line_edges(&self, from: f32, height: f32) -> Option<[Option<f32>; 2]> {
+        let top = self.origin + from;
+        let edges = self
+            .owner
+            .floats
+            .shaped_line_edges(top, top + height.max(0.0))?;
+        Some(edges.map(|edge| edge.map(|edge| edge - self.border_insets[0])))
+    }
+
     /// Breaks the lines below the float placed at `position` with the
     /// margin-box `size`, down to `extent` below it, against it as if it
     /// reached that far (see [`FloatContext::extend_for_lines`]).

@@ -462,11 +462,10 @@ pub(crate) fn has_viewport_length(input: &mut Parser<'_, '_>) -> bool {
     fn scan(input: &mut Parser<'_, '_>) -> bool {
         while let Ok(token) = input.next() {
             let nested = match token {
-                Token::Dimension { unit, .. } => {
-                    if viewport_length(&unit.to_ascii_lowercase(), 0.0).is_some() {
-                        return true;
-                    }
-                    false
+                Token::Dimension { unit, .. }
+                    if viewport_length(&unit.to_ascii_lowercase(), 0.0).is_some() =>
+                {
+                    return true;
                 }
                 Token::Function(name) => !name.eq_ignore_ascii_case("var"),
                 Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {

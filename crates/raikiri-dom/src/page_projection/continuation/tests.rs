@@ -98,6 +98,33 @@ fn continuation_break_starts_a_line_at_its_offset() {
 }
 
 #[test]
+fn a_negative_margin_block_remains_a_start_in_a_continuation() {
+    let mut block = 0;
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flow-root", |doc, root| {
+        block = doc.append_element(
+            Some(root),
+            "div",
+            Some("display:block;margin-top:-2px;height:15px"),
+        );
+    });
+    doc.continue_fragments([]);
+    paginate(&mut doc, &cascade, page_box(100.0, 30.0));
+    let item = doc
+        .page_projection
+        .page(0)
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.node_id.0 as usize == block)
+        .unwrap();
+    let body = OnceCell::new();
+    let start = doc.item_start(item, &body).unwrap();
+    assert_eq!(start.token, PageStartToken::Node(block));
+    assert_eq!(start.offset, -2.0);
+    assert_eq!(body.get(), Some(&crate::layout::find_body(&doc)));
+}
+
+#[test]
 fn page_start_names_a_block_that_begins_the_page() {
     let mut blocks = Vec::new();
     let (mut doc, cascade, _) = ahem_paragraph_with("", |doc, root| {

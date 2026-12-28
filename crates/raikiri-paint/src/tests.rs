@@ -4549,3 +4549,79 @@ fn first_line_styles_reach_ruby_white_space_but_not_past_a_block_before() {
     );
     assert_eq!(colors, [blue, red, red]);
 }
+
+/// Floats paint below the inline content of the lines beside them (CSS 2.1
+/// Appendix E steps 5 and 7), which overlaps them where a negative margin or
+/// a float shape lets it in.
+#[test]
+fn an_inline_block_paints_over_the_float_it_overlaps() {
+    let rgba = render_body(100, 60, |doc, body| {
+        let div = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:100px;line-height:0"),
+        );
+        doc.append_element(
+            Some(div),
+            "div",
+            Some("display:block;float:left;width:50px;height:50px;background:red"),
+        );
+        doc.append_element(
+            Some(div),
+            "span",
+            Some("display:inline-block;width:50px;height:50px;margin-left:-50px;background:blue"),
+        );
+    });
+    assert_eq!(rgb_at(&rgba, 100, 25, 25), [0, 0, 255]);
+    assert_eq!(rgb_at(&rgba, 100, 75, 25), [255, 255, 255]);
+}
+
+#[test]
+fn a_float_that_forms_a_stacking_context_paints_over_the_lines() {
+    let rgba = render_body(100, 60, |doc, body| {
+        let div = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:100px;line-height:0"),
+        );
+        doc.append_element(
+            Some(div),
+            "div",
+            Some(
+                "display:block;float:left;width:50px;height:50px;background:red;\
+                 transform:translateX(0)",
+            ),
+        );
+        doc.append_element(
+            Some(div),
+            "span",
+            Some("display:inline-block;width:50px;height:50px;margin-left:-50px;background:blue"),
+        );
+    });
+    assert_eq!(rgb_at(&rgba, 100, 25, 25), [255, 0, 0]);
+}
+
+#[test]
+fn a_float_paints_over_the_blocks_of_a_paragraph_with_negative_content() {
+    let rgba = render_body(100, 60, |doc, body| {
+        let div = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;width:100px;line-height:0"),
+        );
+        doc.append_element(
+            Some(div),
+            "div",
+            Some("display:block;float:left;width:50px;height:50px;background:red"),
+        );
+        doc.append_element(Some(div), "span", Some("position:relative;z-index:-1"));
+        let span = doc.append_element(Some(div), "span", Some("display:inline"));
+        doc.append_element(
+            Some(span),
+            "div",
+            Some("display:block;height:50px;background:blue"),
+        );
+    });
+    assert_eq!(rgb_at(&rgba, 100, 25, 25), [255, 0, 0]);
+    assert_eq!(rgb_at(&rgba, 100, 75, 25), [0, 0, 255]);
+}

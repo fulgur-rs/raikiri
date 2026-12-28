@@ -4385,6 +4385,31 @@ fn absolutize_in_page_context_covers_tab_size_arm() {
     }
 }
 
+/// A length of `shape-margin` becomes pixels; a percentage is left for
+/// layout to resolve against the containing block.
+#[test]
+fn absolutize_in_page_context_covers_shape_margin_arm() {
+    let fs = ComputedLength(20.0);
+    let ctx = ResolveContext::new(ComputedLength(16.0));
+    let styles = Sides::all(BorderStyle::None);
+    for (specified, expected) in [
+        (Length::Em(2.0), Length::Px(40.0)),
+        (Length::Percent(10.0), Length::Percent(10.0)),
+    ] {
+        assert_eq!(
+            absolutize_in_page_context(
+                ResolvedAgainstInherited::for_test(PropertyValue::ShapeMargin(specified)),
+                fs,
+                None,
+                &ctx,
+                PageStyleGates::new(styles, BorderStyle::Solid, OutlineStyle::None),
+                OverflowXY::both(OverflowValue::Visible),
+            ),
+            PropertyValue::ShapeMargin(expected),
+        );
+    }
+}
+
 /// Page context preserves writing modes for standalone margin text.
 #[test]
 fn absolutize_in_page_context_preserves_writing_mode() {
@@ -4712,7 +4737,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 233;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 240;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5398,6 +5423,12 @@ property_key_samples! {
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
     TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
+    // CSS Borders 4 §5.1 — non-initial shapes.
+    CornerShape => PropertyValue::CornerShape([crate::property::CornerShape::Bevel; 4]),
+    CornerTopLeftShape => PropertyValue::CornerTopLeftShape(crate::property::CornerShape::Scoop),
+    CornerTopRightShape => PropertyValue::CornerTopRightShape(crate::property::CornerShape::Notch),
+    CornerBottomRightShape => PropertyValue::CornerBottomRightShape(crate::property::CornerShape::Superellipse(3.0)),
+    CornerBottomLeftShape => PropertyValue::CornerBottomLeftShape(crate::property::CornerShape::Square),
     TextBoxTrim => PropertyValue::TextBoxTrim(crate::property::TextBoxTrim::TrimStart),
     TextBoxEdge => PropertyValue::TextBoxEdge(crate::property::TextBoxEdge::Edges {
         over: crate::property::TextEdge::Cap,
@@ -5478,6 +5509,12 @@ property_key_samples! {
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
+    // CSS Shapes 1 §6 — non-initial.
+    ShapeOutside => PropertyValue::ShapeOutside(crate::property::ShapeOutside::Box(
+        crate::property::ShapeBox::BorderBox,
+    )),
+    ShapeMargin => PropertyValue::ShapeMargin(Length::Em(2.0)),
+    ShapeImageThreshold => PropertyValue::ShapeImageThreshold(0.5),
     // CSS Transforms Level 1 §4 — non-initial (a `translate()` with
     // an `Em`/`Percent` payload, not empty-list `none`) so this
     // sample would exercise a would-be phase-3 absolutization of the
@@ -5723,6 +5760,14 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
     };
     vec![
         PropertyValue::ModernColor(RED),
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row: false,
+            list: std::sync::Arc::from(vec![crate::property::GapRuleListItem {
+                repeat: crate::property::GapRuleRepeat::Auto,
+                values: vec![Length::Em(2.0)],
+            }]),
+            computed: false,
+        }),
         PropertyValue::FontSizeRelative(RelativeFontSize::Larger),
         PropertyValue::FontSizeKeyword(crate::property::AbsoluteFontSize::Small),
         PropertyValue::FontSizeCalc(
@@ -6089,6 +6134,11 @@ property_value_variant_registry! {
     Opacity,
     Isolation,
     TransformBox,
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
     TextBoxTrim,
     TextBoxEdge,
     TextBox,
@@ -6113,6 +6163,9 @@ property_value_variant_registry! {
     MaskMode,
     Mask,
     ClipPath,
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
     Transform,
     Filter,
     BackdropFilter,
@@ -6132,6 +6185,7 @@ property_value_variant_registry! {
     RowRuleVisibilityItems,
     RuleOverlap,
     GapRuleShorthand,
+    GapRuleList,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6654,6 +6708,11 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 length(*width)
             }
             PropertyValue::GapRuleInset(_, inset) => length_or_normal(*inset),
+            PropertyValue::GapRuleList(crate::property::GapRuleList::Width { list, .. }) => list
+                .iter()
+                .flat_map(|item| item.values.iter())
+                .find_map(|width| length(*width)),
+            PropertyValue::GapRuleList(_) => None,
             // cov:ignore: auto width has no length residue to report.
             PropertyValue::ColumnWidth(ColumnWidthValue::Auto) => None,
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {
@@ -7022,6 +7081,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
             | PropertyValue::TransformBox(_)
+            // `corner-*-shape` holds a keyword or a number, no length.
+            | PropertyValue::CornerShape(_)
+            | PropertyValue::CornerTopLeftShape(_)
+            | PropertyValue::CornerTopRightShape(_)
+            | PropertyValue::CornerBottomRightShape(_)
+            | PropertyValue::CornerBottomLeftShape(_)
             // `offset-rotate` holds only an angle; the lengths of an
             // `offset-path` shape are resolved where the path is laid out.
             | PropertyValue::OffsetRotate(_)
@@ -7041,6 +7106,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `<basic-shape>` support, `ClipPath` doc's scope note), so
             // `None` here needs no `BackgroundImage`-style caveat.
             | PropertyValue::ClipPath(_) => None,
+            // `shape-outside` lengths are resolved by layout against the
+            // float's boxes, and `shape-image-threshold` is a number.
+            PropertyValue::ShapeOutside(_) | PropertyValue::ShapeImageThreshold(_) => None,
+            PropertyValue::ShapeMargin(l) => length(*l),
             PropertyValue::Transform(items) => items.iter().find_map(|f| match *f {
                 TransformFunction::Translate(tx, ty) => {
                     length_percentage_or_calc(tx).or_else(|| length_percentage_or_calc(ty))

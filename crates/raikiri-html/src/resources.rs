@@ -890,8 +890,23 @@ impl<'a> RenderResources<'a> {
                 })
                 .take(raikiri_dom::generated_content::MAX_GENERATED_IMAGES)
         });
+        // The images that give floats their shapes.
+        let shape_urls = cascade
+            .computed
+            .iter()
+            .filter_map(|cv| match &cv.shape_outside {
+                raikiri_style::property::ShapeOutside::Image(image)
+                    if cv.float != raikiri_style::property::FloatValue::None =>
+                {
+                    image.url().map(|url| url.as_str())
+                }
+                _ => None,
+            });
         self.preload_background_urls(
-            urls.iter().map(String::as_str).chain(content_urls),
+            urls.iter()
+                .map(String::as_str)
+                .chain(content_urls)
+                .chain(shape_urls),
             base_url,
             warnings,
             preloads,

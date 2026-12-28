@@ -2934,7 +2934,10 @@ fn lang_and_dir_memo_agree_with_direct_resolution() {
         (explicit_ltr, "he", Direction::Ltr),
     ];
     let caches = MatchCaches::default();
-    // `MatchContext` is `Copy`; its hand-written `Clone` must agree.
+    #[expect(
+        clippy::clone_on_copy,
+        reason = "Exercise the manual Clone implementation"
+    )]
     let ctx = Clone::clone(&MatchContext::new(
         &doc,
         StyleQuirksMode::NoQuirks,

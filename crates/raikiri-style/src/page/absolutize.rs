@@ -596,6 +596,9 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::RowRuleVisibilityItems(_)
         | PropertyValue::RuleOverlap(_)
         | PropertyValue::GapRuleShorthand(_)
+        | PropertyValue::GapRuleList(
+            crate::property::GapRuleList::Style { .. } | crate::property::GapRuleList::Color { .. },
+        )
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
         | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
@@ -642,6 +645,13 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::ImageRendering(_)
         | PropertyValue::Isolation(_)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerShape(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
         | PropertyValue::TextBoxTrim(_)
         | PropertyValue::TextBoxEdge(_)
         | PropertyValue::TextBox(_)
@@ -697,6 +707,31 @@ pub(super) fn absolutize_in_page_context(
         PropertyValue::RowRuleWidth(width) => PropertyValue::RowRuleWidth(Length::Px(
             resolve_length(width, font_size, own_line_height, ctx).px(),
         )),
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row,
+            list,
+            computed,
+        }) => {
+            PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+                row,
+                computed,
+                list: list
+                    .iter()
+                    .map(|item| crate::property::GapRuleListItem {
+                        repeat: item.repeat,
+                        values: item
+                            .values
+                            .iter()
+                            .map(|&width| {
+                                Length::Px(
+                                    resolve_length(width, font_size, own_line_height, ctx).px(),
+                                )
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+        }
         PropertyValue::GapRuleInset(slot, inset) => {
             PropertyValue::GapRuleInset(slot, basis.lpn(inset))
         }
@@ -979,6 +1014,12 @@ pub(super) fn absolutize_in_page_context(
                 resolve_length(v, font_size, own_line_height, ctx).px(),
             ))
         }
+        // A percentage of `shape-margin` stays one: it resolves against the
+        // containing block in layout (CSS Shapes 1 §6.3).
+        PropertyValue::ShapeMargin(v) => PropertyValue::ShapeMargin(match v {
+            Length::Percent(_) => v,
+            v => Length::Px(resolve_length(v, font_size, own_line_height, ctx).px()),
+        }),
         PropertyValue::OverflowClipMargin(v) => PropertyValue::OverflowClipMargin(crate::property::OverflowClipMargin {
             visual_box: v.visual_box,
             offset: Length::Px(resolve_length(v.offset, font_size, own_line_height, ctx).px()),

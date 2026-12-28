@@ -122,7 +122,7 @@ CSS / UA stylesheet ──┴──► raikiri-style (cascade)
 
 Requirements:
 
-- Rust **1.95.0** (pinned by `rust-toolchain.toml`; `mise.toml` pins the same version for `mise` users)
+- Rust **1.101.0** (pinned by `rust-toolchain.toml`; `mise.toml` pins the same version for `mise` users)
 - rustup
 - On Linux, `libfontconfig1-dev` and `pkg-config`
 
@@ -219,4 +219,7 @@ The generated page is [`docs/wpt-dashboard.html`](docs/wpt-dashboard.html). See 
 
 ### License
 
-Dual-licensed under the MIT License or Apache License 2.0.
+Dual-licensed under the MIT License or Apache License 2.0. The `quotes: auto`
+table of raikiri-dom is derived from Unicode CLDR data under the
+[Unicode License v3](crates/raikiri-dom/src/generated_content/LICENSE-UNICODE),
+so that crate is published as `(MIT OR Apache-2.0) AND Unicode-3.0`.

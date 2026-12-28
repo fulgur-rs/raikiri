@@ -16,12 +16,12 @@
 #   scripts/semver-checks.sh --base REV      # base: REV (a branch, tag or commit)
 #   scripts/semver-checks.sh --strict        # exit 1 when a breaking change is found
 #
-# Needs cargo-semver-checks 0.49.x, which reads the rustdoc
-# JSON of the pinned toolchain (format 57, see KNOWN_FORMAT_VERSIONS in
+# Needs cargo-semver-checks 0.52.x, which reads the rustdoc
+# JSON of the pinned toolchain (format 61, see KNOWN_FORMAT_VERSIONS in
 # scripts/lib/public_api_lint.py; change them together when the toolchain
 # moves):
 #
-#   cargo install --locked cargo-semver-checks --version 0.49.0
+#   cargo install --locked cargo-semver-checks --version 0.52.0
 #
 # Exit status: 0 no breaking change, or breaking changes without --strict;
 # 1 breaking changes with --strict; 2 on a tooling error (the tool is missing
@@ -66,7 +66,7 @@ done
 
 if ! cargo semver-checks --version >/dev/null 2>&1; then
   echo "semver-checks: cargo-semver-checks is not installed;" >&2
-  echo "  cargo install --locked cargo-semver-checks --version 0.49.0" >&2
+  echo "  cargo install --locked cargo-semver-checks --version 0.52.0" >&2
   exit 2
 fi
 

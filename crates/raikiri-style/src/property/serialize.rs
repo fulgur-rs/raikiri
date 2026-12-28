@@ -92,6 +92,11 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         )),
         PropertyValue::ColumnSpan(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TransformBox(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::CornerTopLeftShape(shape)
+        | PropertyValue::CornerTopRightShape(shape)
+        | PropertyValue::CornerBottomRightShape(shape)
+        | PropertyValue::CornerBottomLeftShape(shape) => Some(shape.to_css_string()),
+        PropertyValue::CornerShape(shapes) => Some(serialize_corner_shapes(shapes)),
         PropertyValue::TextBoxTrim(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TextBoxEdge(value) => Some(value.to_css_string()),
         PropertyValue::TextBox(value) => Some(value.to_css_string()),
@@ -730,6 +735,9 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::MaskPosition(..)
         | PropertyValue::Mask(..)
         | PropertyValue::ClipPath(..)
+        | PropertyValue::ShapeOutside(..)
+        | PropertyValue::ShapeMargin(..)
+        | PropertyValue::ShapeImageThreshold(..)
         | PropertyValue::Transform(..)
         | PropertyValue::Translate(..)
         | PropertyValue::Rotate(..)
@@ -748,6 +756,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::RowRuleWidth(..)
         | PropertyValue::RowRuleStyle(..)
         | PropertyValue::RowRuleColor(..)
+        | PropertyValue::GapRuleList(..)
         | PropertyValue::BorderCollapse(..)
         | PropertyValue::BorderSpacing(..)
         | PropertyValue::CaptionSide(..)
@@ -1617,6 +1626,94 @@ pub(crate) fn serialize_sides<T: PartialEq>(
     }
 }
 
+/// Serializes `column-rule`, `row-rule` or `rule` from its raw text `value`
+/// (CSS Gaps 1 section 5.4): each `<gap-rule>`, inside `repeat()` or not,
+/// lists its width, style and color in that order and leaves out those at
+/// their initial value, or is `medium` when all are. `None` for any other
+/// property or a value that does not parse.
+#[doc(hidden)]
+pub fn serialize_gap_rule_value(name: &str, value: &str) -> Option<String> {
+    if !matches!(name, "column-rule" | "row-rule" | "rule")
+        || !css_component_values_are_bounded(value)
+    {
+        return None;
+    }
+    let mut input = ParserInput::new(value);
+    let mut parser = Parser::new(&mut input);
+    parser.parse_entirely(gap_rule_items).ok()
+}
+
+fn gap_rule_items<'i>(input: &mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>> {
+    let items = input.parse_comma_separated(|item| {
+        if item
+            .try_parse(|i| i.expect_function_matching("repeat"))
+            .is_err()
+        {
+            return gap_rule_text(item);
+        }
+        item.parse_nested_block(|inner| {
+            let count = if inner.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+                "auto".to_owned()
+            } else {
+                inner.expect_integer()?.to_string()
+            };
+            inner.expect_comma()?;
+            let rules = inner.parse_comma_separated(gap_rule_text)?;
+            Ok(format!("repeat({count}, {})", rules.join(", ")))
+        })
+    })?;
+    Ok(items.join(", "))
+}
+
+/// One `<gap-rule>`, its components in canonical order.
+fn gap_rule_text<'i>(input: &mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>> {
+    use super::parse::{parse_border_color, parse_border_style_side, parse_border_width_side};
+    let (mut width, mut style, mut color) = (None, None, None);
+    loop {
+        let start = input.position();
+        let text = |input: &Parser<'_, '_>| input.slice_from(start).trim().to_owned();
+        if width.is_none()
+            && input
+                .try_parse(|i| parse_border_width_side(i).ok_or(()))
+                .is_ok()
+        {
+            width = Some(text(input));
+        } else if style.is_none()
+            && let Ok(value) = input.try_parse(|i| parse_border_style_side(i).ok_or(()))
+        {
+            style = Some(value);
+        } else if color.is_none()
+            && let Ok(value) = input.try_parse(|i| parse_border_color(i).ok_or(()))
+        {
+            let source = text(input);
+            color = Some((value, serialize_one_color(&source).unwrap_or(source)));
+        } else {
+            break;
+        }
+    }
+    input.expect_exhausted()?;
+    if width.is_none() && style.is_none() && color.is_none() {
+        return Err(input.new_custom_error(()));
+    }
+    let mut parts = Vec::new();
+    parts.extend(width.filter(|width| !width.eq_ignore_ascii_case("medium")));
+    parts.extend(
+        style
+            .filter(|style| *style != BorderStyle::None)
+            .map(|style| style.as_css_str().to_owned()),
+    );
+    parts.extend(
+        color
+            .filter(|(color, _)| *color != BorderColor::CurrentColor)
+            .map(|(_, text)| text),
+    );
+    Ok(if parts.is_empty() {
+        "medium".to_owned()
+    } else {
+        parts.join(" ")
+    })
+}
+
 /// Serializes one gap rule inset, or `None` for a `calc()`, which keeps its
 /// authored text.
 fn serialize_gap_rule_inset(inset: &LengthOrNormal) -> Option<String> {
@@ -1700,4 +1797,25 @@ fn serialize_overflow_clip_margin(margin: &OverflowClipMargin) -> String {
         (Some(visual_box), false) => format!("{visual_box} {}", serialize_length(&margin.offset)),
         (None, _) => serialize_length(&margin.offset),
     }
+}
+
+/// `corner-shape` as its shortest form: the bottom left value is left out
+/// when it repeats the top right one, the bottom right when it repeats the
+/// top left, and the top right when it repeats the top left.
+fn serialize_corner_shapes(shapes: &[CornerShape; 4]) -> String {
+    let [top_left, top_right, bottom_right, bottom_left] = *shapes;
+    let count = if bottom_left != top_right {
+        4
+    } else if bottom_right != top_left {
+        3
+    } else if top_right != top_left {
+        2
+    } else {
+        1
+    };
+    shapes[..count]
+        .iter()
+        .map(|shape| shape.to_css_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }

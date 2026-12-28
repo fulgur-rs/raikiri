@@ -344,6 +344,7 @@ fn non_initial_parent() -> ComputedValues {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(3.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         },
         box_shadow: Arc::new(vec![ComputedBoxShadowItem {
             offset_x: ComputedLength(1.0),
@@ -690,6 +691,10 @@ fn non_initial_parent() -> ComputedValues {
         }]),
         mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
+        // CSS Shapes 1 §6: all three are non-inherited.
+        shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),
+        shape_margin: crate::Length::Px(4.0),
+        shape_image_threshold: 0.5,
         // The transform-origin fields use their initial values in this fixture.
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),

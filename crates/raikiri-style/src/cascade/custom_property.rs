@@ -451,6 +451,10 @@ fn radius_corner_property(key: PropertyKey) -> Option<&'static str> {
 /// `text-decoration`, `text-emphasis` and `background`.
 pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
     Some(match key {
+        PropertyKey::CornerTopLeftShape => "corner-top-left-shape",
+        PropertyKey::CornerTopRightShape => "corner-top-right-shape",
+        PropertyKey::CornerBottomRightShape => "corner-bottom-right-shape",
+        PropertyKey::CornerBottomLeftShape => "corner-bottom-left-shape",
         PropertyKey::MarginTop => "margin-top",
         PropertyKey::MarginRight => "margin-right",
         PropertyKey::MarginBottom => "margin-bottom",
@@ -683,6 +687,15 @@ pub(crate) fn project_deferred_value(
             }
         }
 
+        PropertyValue::CornerShape([top_left, top_right, bottom_right, bottom_left]) => match key {
+            PropertyKey::CornerTopLeftShape => PropertyValue::CornerTopLeftShape(top_left),
+            PropertyKey::CornerTopRightShape => PropertyValue::CornerTopRightShape(top_right),
+            PropertyKey::CornerBottomRightShape => {
+                PropertyValue::CornerBottomRightShape(bottom_right)
+            }
+            PropertyKey::CornerBottomLeftShape => PropertyValue::CornerBottomLeftShape(bottom_left),
+            _ => return None,
+        },
         PropertyValue::BorderRadius(radius) => match key {
             PropertyKey::BorderRadiusTopLeft => PropertyValue::BorderRadiusTopLeft(radius.top_left),
             PropertyKey::BorderRadiusTopRight => {
@@ -2254,12 +2267,9 @@ pub(crate) fn substitute_vars_with_budget(
         let (name, fallback) = split_var_arguments(inner)?;
         let replacement = match resolve(name.as_str()) {
             Some(value) => value,
-            None => match fallback {
-                Some(fallback) => {
-                    substitute_vars_with_budget(fallback, resolve, depth.saturating_add(1), budget)?
-                }
-                None => return None,
-            },
+            None => {
+                substitute_vars_with_budget(fallback?, resolve, depth.saturating_add(1), budget)?
+            }
         };
         push_bounded(&mut output, &replacement)?;
         if ends_with_open_hex_escape(&replacement) {

@@ -39,29 +39,30 @@ use crate::property::{
     BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing, BreakBetween,
     BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue, ColumnFillValue,
     ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain, ContainIntrinsicSize,
-    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
-    CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue, EmptyCellsValue,
-    FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyName,
-    FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue,
-    FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
-    FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
-    GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
-    HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
-    Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
-    LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite,
-    MaskImage, MaskMode, MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition,
-    OffsetRotate, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
-    PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
-    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
-    TextBoxEdge, TextBoxTrim, TextCombineUpright, TextDecorationColor, TextDecorationInset,
-    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
-    TextDecorationThickness, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape,
-    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify,
-    TextOrientation, TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform,
-    TextUnderlineOffset, TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox,
-    TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient,
-    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
-    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CornerShape,
+    CounterResetValue, CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue,
+    EmptyCellsValue, FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue,
+    FontFamilyName, FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing,
+    FontPaletteValue, FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian,
+    FontVariantEmoji, FontVariantLigatures, FontVariantNumeric, FontVariantPosition,
+    FontVariationSettings, GridAutoFlowValue, GridLineValue, GridTemplateAreasValue,
+    GridTemplateTracks, GridTrackSize, HangingPunctuation, HyphenateCharacter, HyphenateLimitChars,
+    Hyphens, ImageRendering, Isolation, Length, LengthOrAuto, LengthOrNormal,
+    LengthPercentageOrCalc, LetterSpacingValue, LineBreak, LineClamp, LineHeight,
+    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
+    ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline, OutlineColor,
+    OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, ShapeOutside,
+    Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge,
+    TextBoxTrim, TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     empty_text_shadow_list, empty_transform_list, initial_font_family,
     initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
@@ -751,6 +752,16 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `shape-outside`, non-inherited, initial `none` (CSS Shapes 1 §4.1).
+    pub shape_outside: ShapeOutside,
+    /// `shape-margin`, non-inherited, initial `0` (CSS Shapes 1 §4.3).
+    pub shape_margin: Length,
+    /// `shape-image-threshold`, non-inherited, initial `0` (CSS Shapes 1
+    /// §4.2).
+    pub shape_image_threshold: f32,
+    /// `corner-*-shape` of the top left, top right, bottom right and bottom
+    /// left corners, non-inherited, initial `round` (CSS Borders 4 §5.1).
+    pub corner_shape: [CornerShape; 4],
     /// `text-box-trim`, non-inherited, initial `none` (CSS Inline 3 §4.1).
     pub text_box_trim: TextBoxTrim,
     /// `text-box-edge`, inherited, initial `auto` (CSS Inline 3 §4.2).
@@ -1302,6 +1313,10 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
+            corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: TextBoxEdge::Auto,
             offset_path: OffsetPath::None,
@@ -1718,6 +1733,10 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
+            corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: parent.text_box_edge,
             offset_path: OffsetPath::None,
@@ -2344,6 +2363,57 @@ impl SpecifiedValues {
                 crate::cascade::apply_value(value, self);
             }
         }
+        self.resolve_gap_rule_color_sources();
+    }
+
+    /// Resolve the color functions of the gap rule color lists that refer to
+    /// `currentcolor` against this element's `color`, and the single color
+    /// that mirrors each list's first value.
+    fn resolve_gap_rule_color_sources(&mut self) {
+        use crate::property::GapRuleListItem;
+        let Some(lists) = self.gap_rules.lists.as_mut() else {
+            return;
+        };
+        if lists.color_sources.iter().all(Option::is_none) {
+            return;
+        }
+        let lists = Arc::make_mut(lists);
+        for axis in 0..2 {
+            let (Some(sources), Some(colors)) = (
+                lists.color_sources[axis].take(),
+                lists.colors[axis].as_ref(),
+            ) else {
+                continue;
+            };
+            let mut sources = sources.iter();
+            let resolved: crate::property::GapRuleValueList<BorderColor> = colors
+                .iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&color| {
+                            sources
+                                .next()
+                                .and_then(Option::as_deref)
+                                .and_then(|source| {
+                                    crate::property::resolve_contextual_color(source, self.color)
+                                })
+                                .map_or(color, BorderColor::Resolved)
+                        })
+                        .collect(),
+                })
+                .collect();
+            let single = if axis == 0 {
+                &mut self.column_rule.color
+            } else {
+                &mut self.gap_rules.row_rule.color
+            };
+            let first = resolved.iter().find_map(|item| item.values.first());
+            *single = first.copied().unwrap_or(*single);
+            lists.colors[axis] = Some(resolved);
+        }
     }
 
     fn absolutize_with(
@@ -2639,12 +2709,12 @@ impl SpecifiedValues {
                     ctx,
                 ),
             },
-            border_radius: resolve_border_radius(
-                self.border_radius,
-                font_size,
-                own_line_height,
-                ctx,
-            ),
+            border_radius: {
+                let mut radius =
+                    resolve_border_radius(self.border_radius, font_size, own_line_height, ctx);
+                radius.shape = self.corner_shape.map(CornerShape::computed);
+                radius
+            },
             box_shadow: if self.box_shadow.is_empty() {
                 empty_computed_box_shadow_list()
             } else {
@@ -2747,6 +2817,37 @@ impl SpecifiedValues {
                 ctx,
             ),
             transform_box: self.transform_box,
+            // The image of a shape absolutizes as `mask-image` does, and the
+            // lengths of a basic shape and of `shape-margin` as other
+            // `<length-percentage>` values do.
+            shape_outside: match self.shape_outside {
+                ShapeOutside::Image(image) => ShapeOutside::Image(resolve_background_image(
+                    image,
+                    font_size,
+                    own_line_height,
+                    ctx,
+                )),
+                ShapeOutside::Shape { shape, reference } => ShapeOutside::Shape {
+                    shape: Box::new(crate::resolve::resolve_basic_shape(
+                        *shape,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )),
+                    reference,
+                },
+                other => other,
+            },
+            shape_margin: match crate::resolve::resolve_length_percentage(
+                self.shape_margin,
+                font_size,
+                own_line_height,
+                ctx,
+            ) {
+                crate::resolve::ComputedLengthPercentage::Px(v) => crate::Length::Px(v),
+                crate::resolve::ComputedLengthPercentage::Percent(p) => crate::Length::Percent(p),
+            },
+            shape_image_threshold: self.shape_image_threshold,
             text_box_trim: self.text_box_trim,
             text_box_edge: self.text_box_edge,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
@@ -3151,12 +3252,17 @@ impl SpecifiedValues {
                 row_rule: {
                     // Snap like `column-rule-width` below.
                     let mut rule = resolve_border_with_width_provenance(
-                        self.gap_rules.row_rule,
+                        gap_rule_width_basis(
+                            self.gap_rules.row_rule,
+                            self.gap_rules.lists.as_deref(),
+                            1,
+                        ),
                         font_size,
                         own_line_height,
-                        false,
+                        self.gap_rules.width_is_computed[1],
                         ctx,
                     );
+                    rule.style = self.gap_rules.row_rule.style;
                     if ctx.border_width_device_scale.is_none() {
                         let width = rule.width.px();
                         rule.width = ComputedLength(if width > 0.0 {
@@ -3175,6 +3281,15 @@ impl SpecifiedValues {
                 column_visibility: self.gap_rules.column_visibility,
                 row_visibility: self.gap_rules.row_visibility,
                 overlap: self.gap_rules.overlap,
+                lists: self.gap_rules.lists.as_deref().map(|lists| {
+                    Arc::new(resolve_gap_rule_lists(
+                        lists,
+                        self.gap_rules.width_is_computed,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    ))
+                }),
             },
             // The computed value is the specified keyword (see BorderCollapseValue docs);
             // likewise, pass through this node's winner or the inherited parent value.
@@ -3203,12 +3318,13 @@ impl SpecifiedValues {
             aspect_ratio: self.aspect_ratio,
             column_rule: {
                 let mut rule = resolve_border_with_width_provenance(
-                    self.column_rule,
+                    gap_rule_width_basis(self.column_rule, self.gap_rules.lists.as_deref(), 0),
                     font_size,
                     own_line_height,
                     self.border_width_is_computed[4],
                     ctx,
                 );
+                rule.style = self.column_rule.style;
                 if ctx.border_width_device_scale.is_none() {
                     // Preserve the output-neutral column-rule snap. Raster
                     // contexts were already snapped to their device scale
@@ -3597,4 +3713,69 @@ pub(crate) fn orthogonal_multicol_root(
         && writing_mode.is_vertical()
         && !matches!(display, DisplayValue::Contents | DisplayValue::None)
         && !is_table_box(display)
+}
+
+/// The computed gap rule value lists: their widths absolutized and snapped
+/// like the single `column-rule-width`, and their styles and colors as
+/// specified.
+fn resolve_gap_rule_lists(
+    lists: &crate::property::GapRuleLists,
+    width_is_computed: [bool; 2],
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> crate::computed::ComputedGapRuleLists {
+    use crate::property::GapRuleListItem;
+    let width = |width: Length, computed: bool| {
+        let px = crate::resolve::resolve_border_width_with_provenance(
+            width,
+            font_size,
+            own_line_height,
+            computed,
+            ctx,
+        )
+        .px();
+        if ctx.border_width_device_scale.is_none() && px > 0.0 {
+            px.floor().max(1.0)
+        } else {
+            px
+        }
+    };
+    let widths = std::array::from_fn(|axis| {
+        lists.widths[axis].as_ref().map(|list| {
+            list.iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&value| width(value, width_is_computed[axis]))
+                        .collect(),
+                })
+                .collect()
+        })
+    });
+    crate::computed::ComputedGapRuleLists {
+        widths,
+        styles: lists.styles.clone(),
+        colors: lists.colors.clone(),
+    }
+}
+
+/// The rule of axis `axis` (0 for columns, 1 for rows) whose width is
+/// computed: with a list of styles, each gap's style decides whether its
+/// rule shows, so the single width is not zeroed by the first style alone.
+fn gap_rule_width_basis(
+    rule: Border,
+    lists: Option<&crate::property::GapRuleLists>,
+    axis: usize,
+) -> Border {
+    if lists.is_some_and(|lists| lists.styles[axis].is_some()) {
+        Border {
+            style: BorderStyle::Solid,
+            ..rule
+        }
+    } else {
+        rule
+    }
 }

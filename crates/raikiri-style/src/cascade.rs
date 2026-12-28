@@ -939,6 +939,8 @@ pub(crate) use collect::*;
 mod directionality;
 mod extract;
 pub(crate) mod lang;
+#[doc(hidden)]
+pub use lang::content_language;
 mod query;
 mod rule_index;
 mod selector_match;

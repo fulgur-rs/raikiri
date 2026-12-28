@@ -283,6 +283,88 @@ fn completed(status: StreamStatus<StreamSummary>) -> StreamSummary {
 }
 
 #[test]
+fn resuming_inside_a_clipped_paragraph_keeps_its_forced_page_and_widows() {
+    // Each article takes two pages. The clip hides the end of the
+    // sixth line, which still counts toward the three widows.
+    let head = "<!doctype html><style>@page{size:200px 120px;margin:0}\
+                body,p{margin:0;font:20px/30px serif}\
+                p{height:177px;overflow:hidden;orphans:1;widows:3}\
+                article+article{break-before:page}</style><body>";
+    let article = "<article><p>A<br>B<br>C<br>D<br>E<br>F</p></article>";
+    let html = format!("{head}{}", article.repeat(3));
+    let cut = head.len() + 2 * article.len() + "<article><p>".len();
+    let (pages, early, summary) = stream_with_summary(&html, cut, cut);
+    assert!(early > 0);
+    assert_eq!(summary.page_count, 6);
+    assert_eq!(pages, batch_pages(&html));
+}
+
+#[test]
+fn cloned_padding_cannot_pull_a_visible_line_past_its_ancestor_clip() {
+    // The block before the text makes this a run within a paragraph.
+    // A later break for the cloned bottom padding would move the
+    // indicated line onto a page where the section clips it away.
+    for (height, top, clip, block, count, widows, page, visible) in [
+        (40, 9, 28, 1, 3, 3, 0, "L2"),
+        (52, 26, 78, 9, 8, 2, 1, "L4"),
+    ] {
+        let lines = (0..count)
+            .map(|n| format!("L{n}"))
+            .collect::<Vec<_>>()
+            .join("<br>");
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px {height}px;margin:0}}\
+             body,p{{margin:0;font:8px/10px serif}}section{{overflow:clip;height:{clip}px}}\
+             p{{orphans:2;widows:{widows};padding-bottom:3px;box-decoration-break:clone}}\
+             </style><body><div style='height:{top}px'></div><section><p>\
+             <span style='display:block;height:{block}px'></span>{lines}</p></section>\
+             <div style='height:5px'>Z</div>"
+        );
+        let layout = batch_layout(&html);
+        let pages = layout
+            .pages()
+            .filter(|p| p.text_runs().iter().any(|run| run.text == visible))
+            .map(|p| p.index())
+            .collect::<Vec<_>>();
+        assert_eq!(pages, [page], "line {visible}");
+        let cut = html.find("</section>").unwrap();
+        let (streamed, _, _) = stream_with_summary(&html, cut, cut);
+        assert_eq!(streamed, batch_pages(&html));
+    }
+}
+
+#[test]
+fn moving_a_paragraph_rechecks_its_widows_against_the_clip() {
+    // The opening block ends at the first page edge or 20px before it.
+    // In both cases the orphans move the paragraph onto the next page.
+    // With three widows the third line must follow the last two, even
+    // though the clip then hides all three.
+    for (before, block, owner) in [(60, 40, "section"), (50, 30, "p")] {
+        for (widows, third) in [(1, 1), (3, 2)] {
+            let html = format!(
+                "<!doctype html><style>@page{{size:120px 100px;margin:0}}\
+                 body{{margin:0;font:12px/20px serif}}p{{margin:0;orphans:3;widows:{widows}}}\
+                 {owner}{{height:102px;overflow:hidden}}</style>\
+                 <div style='height:{before}px'>Q</div><section><p><span>\
+                 <span style='display:block;height:{block}px'></span>\
+                 L1<br>L2<br>L3<br>L4<br>L5</span></p></section><div>Z</div>"
+            );
+            let layout = batch_layout(&html);
+            let pages = layout
+                .pages()
+                .filter(|page| page.text_runs().iter().any(|run| run.text == "L3"))
+                .map(|page| page.index())
+                .collect::<Vec<_>>();
+            assert_eq!(pages, [third], "clip on {owner}, widows {widows}");
+            let cut = html.find("</section>").unwrap();
+            let (streamed, _, summary) = stream_with_summary(&html, cut, cut);
+            assert_eq!(summary.page_count, 3);
+            assert_eq!(streamed, batch_pages(&html));
+        }
+    }
+}
+
+#[test]
 fn fractional_page_ends_hold_after_flushing_on_alternating_pages() {
     let fonts = crate::FontCollectionBuilder::new()
         .system_fonts(false)

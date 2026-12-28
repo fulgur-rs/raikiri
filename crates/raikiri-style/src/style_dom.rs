@@ -443,6 +443,15 @@ pub trait StyleElement {
     fn attr_before(&self, _first: &str, _second: &str) -> Option<bool> {
         None
     }
+
+    /// The value of the attribute `local` in the namespace `namespace`,
+    /// such as `xml:lang` (`local` `"lang"` in the XML namespace). Like
+    /// [`Self::attr`], an attribute present with an empty value is
+    /// `Some("")`, not `None`. The default reports no namespaced attributes,
+    /// which suits a DOM that has none.
+    fn attr_ns(&self, _namespace: &str, _local: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// Shared class-token search for [`StyleElement::has_class`] /

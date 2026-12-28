@@ -892,9 +892,8 @@ impl Document {
     /// uses [`Document::shared_compact_counter_snapshots`] instead.
     ///
     /// Counters read only the element cascade, so the snapshots are reused
-    /// for every cascade with the same
-    /// [`CascadeResult::element_generation`]. A layout with a cascade of
-    /// another generation replaces them; outside layout, such a cascade gets
+    /// for every cascade with the same element generation. A layout with
+    /// another generation replaces them. Outside layout, that cascade gets
     /// snapshots of its own, which are not kept. The memory
     /// budget is charged once for the shared build, so a multi-page render no
     /// longer pays it per page.

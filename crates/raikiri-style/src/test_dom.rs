@@ -168,6 +168,15 @@ impl TestDoc {
             .push((name.to_string(), value.to_string()));
     }
 
+    /// Set a namespaced attribute on an existing element. It is kept beside
+    /// the null-namespace ones under a key no plain name can take, so
+    /// [`StyleElement::attr`] never finds it.
+    pub(crate) fn set_attr_ns(&mut self, id: usize, namespace: &str, local: &str, value: &str) {
+        self.nodes[id]
+            .attrs
+            .push((format!("{{{namespace}}}{local}"), value.to_string()));
+    }
+
     /// Override an existing element's namespace URI.
     pub(crate) fn set_namespace(&mut self, id: usize, namespace_uri: &str) {
         self.nodes[id].namespace = Some(namespace_uri.to_string());
@@ -311,6 +320,16 @@ impl<'a> StyleElement for TestElementRef<'a> {
             .find(|(k, _)| k == local)
             .map(|(_, v)| v.as_str())
             .filter(|s| !s.is_empty())
+    }
+    /// Unlike [`Self::attr`], keeps an empty value: tests of `xml:lang=""`
+    /// need presence.
+    fn attr_ns(&self, namespace: &str, local: &str) -> Option<&str> {
+        let key = format!("{{{namespace}}}{local}");
+        self.node
+            .attrs
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_str())
     }
     fn attr_before(&self, first: &str, second: &str) -> Option<bool> {
         let position = |local: &str| self.node.attrs.iter().position(|(k, _)| k == local);

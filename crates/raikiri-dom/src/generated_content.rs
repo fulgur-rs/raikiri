@@ -3,9 +3,12 @@
 //! the inline engine, which lays the text of in-flow pseudo-elements out in
 //! their paragraphs, and the painter, which draws the rest as overlays.
 
+mod auto_quotes;
 /// Marker resolution shared by inline layout and painting.
 #[doc(hidden)]
 pub mod markers;
+
+pub(crate) use auto_quotes::{QuoteMarks, auto_quote_marks, page_quote_marks};
 
 use crate::Document;
 use crate::target::{CompactCounterSnapshots, CounterSnapshot, CounterSnapshots};
@@ -1144,19 +1147,6 @@ pub fn format_counters_component<C: CounterSnapshotLookup + ?Sized>(
     }
 }
 
-/// The `quotes: auto` fallback glyph for one nesting depth: open quotes
-/// use outer marks at depth zero and inner marks below, and likewise for
-/// close quotes.
-fn fallback_quote(depth: usize, open: bool) -> &'static str {
-    if open {
-        if depth == 0 { "“" } else { "‘" }
-    } else if depth == 0 {
-        "”"
-    } else {
-        "’"
-    }
-}
-
 /// The quote nesting depth that generated text has reached, shared by normal
 /// content, list markers and page-margin boxes so the three resolve quotes
 /// alike.
@@ -1207,13 +1197,13 @@ impl QuoteDepth {
     /// [`Self::advance`] says (CSS Content 3 §2.4.2).
     ///
     /// A depth past the last pair of an explicit `quotes` list repeats that
-    /// pair. An empty list is `auto` when `quotes_auto` is set and `none`
-    /// otherwise.
+    /// pair. An empty list is `auto` when `auto` gives that value's marks
+    /// (outer marks at depth zero, inner marks below) and `none` otherwise.
     pub(crate) fn apply<'q, T: AsRef<str>>(
         &mut self,
         keyword: QuoteKeyword,
         quotes: &'q [(T, T)],
-        quotes_auto: bool,
+        auto: Option<&'static QuoteMarks>,
     ) -> &'q str {
         let Some(level) = self.advance(keyword) else {
             return "";
@@ -1222,8 +1212,9 @@ impl QuoteDepth {
         match quotes.get(level).or_else(|| quotes.last()) {
             Some((open, _)) if opens => open.as_ref(),
             Some((_, close)) => close.as_ref(),
-            None if quotes_auto => fallback_quote(level, opens),
-            None => "",
+            None => auto.map_or("", |marks| {
+                marks[usize::from(level > 0) * 2 + usize::from(!opens)]
+            }),
         }
     }
 }
@@ -1317,7 +1308,8 @@ fn content_components_visit<T: AsRef<str>, C: CounterSnapshotLookup + ?Sized>(
                 ));
             }
             ContentComponent::Quote(keyword) => {
-                text.push_str(depth.apply(*keyword, quotes, quotes_auto));
+                let auto = quotes_auto.then(|| auto_quote_marks(document, node_id));
+                text.push_str(depth.apply(*keyword, quotes, auto));
             }
             _ => {}
         }

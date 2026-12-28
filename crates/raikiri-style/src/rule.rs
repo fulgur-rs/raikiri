@@ -246,6 +246,12 @@ impl KeyClass {
 pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
     use PropertyKey::*;
     let longhands: &'static [PropertyKey] = match key {
+        CornerShape => &[
+            CornerTopLeftShape,
+            CornerTopRightShape,
+            CornerBottomRightShape,
+            CornerBottomLeftShape,
+        ],
         BorderRadius => &[
             BorderRadiusTopLeft,
             BorderRadiusTopRight,
@@ -526,6 +532,13 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | Opacity
         | Isolation
         | TransformBox
+        | ShapeOutside
+        | ShapeMargin
+        | ShapeImageThreshold
+        | CornerTopLeftShape
+        | CornerTopRightShape
+        | CornerBottomRightShape
+        | CornerBottomLeftShape
         | TextBoxTrim
         | TextBoxEdge
         | OffsetPath
@@ -853,6 +866,13 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
             push_longhand(PropertyValue::ListStyleType(value.kind.clone()));
             push_longhand(PropertyValue::ListStylePosition(value.position));
             push_longhand(PropertyValue::ListStyleImage(value.image.clone()));
+        }
+        PropertyValue::CornerShape(shapes) => {
+            let [top_left, top_right, bottom_right, bottom_left] = shapes;
+            push_longhand(PropertyValue::CornerTopLeftShape(top_left));
+            push_longhand(PropertyValue::CornerTopRightShape(top_right));
+            push_longhand(PropertyValue::CornerBottomRightShape(bottom_right));
+            push_longhand(PropertyValue::CornerBottomLeftShape(bottom_left));
         }
         PropertyValue::BorderRadius(ref radius) => {
             push_longhand(PropertyValue::BorderRadiusTopLeft(radius.top_left));
@@ -1194,6 +1214,13 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // §3.4.2/§3.4.1) — same shape as object-fit/opacity above.
         | PropertyValue::Isolation(_)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeMargin(_)
+        | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
         | PropertyValue::TextBoxTrim(_)
         | PropertyValue::TextBoxEdge(_)
         | PropertyValue::OffsetPath(_)
@@ -1238,6 +1265,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::ColumnRuleBreak(_)
         | PropertyValue::RowRuleBreak(_)
         | PropertyValue::GapRuleInset(..)
+        | PropertyValue::GapRuleList(_)
         | PropertyValue::ColumnRuleVisibilityItems(_)
         | PropertyValue::RowRuleVisibilityItems(_)
         | PropertyValue::RuleOverlap(_)

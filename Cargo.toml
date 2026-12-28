@@ -39,8 +39,6 @@ raikiri-dom          = { version = "0.0.22", path = "./crates/raikiri-dom" }
 raikiri-html         = { version = "0.0.22", path = "./crates/raikiri-html" }
 raikiri-paint        = { version = "0.0.22", path = "./crates/raikiri-paint" }
 raikiri              = { version = "0.0.22", path = "./crates/raikiri" }
-raikiri-wpt          = { version = "0.0.22", path = "./crates/raikiri-wpt" }
-raikiri-vrt          = { version = "0.0.22", path = "./crates/raikiri-vrt" }
 raikiri-js           = { version = "0.0.22", path = "./crates/raikiri-js" }
 
 # ── Servo (cssparser + selectors) ──────────────────────────────────────
@@ -241,7 +239,9 @@ unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
-# Extend as needed after M1. Keep this empty in M0 to focus on resolver="3" behavior.
+# Pixel operations consume slices. Keep chunks_exact iterators without
+# converting every row into arrays and discarding a separate remainder.
+chunks_exact_to_as_chunks = "allow"
 
 [profile.dev]
 # Keep backtrace locations while reducing build time and disk usage.

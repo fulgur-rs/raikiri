@@ -28,16 +28,17 @@ use crate::property::{
     HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
     ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
-    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue,
-    TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim, TextCombineUpright,
-    TextDecorationColor, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
-    TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
-    TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
-    TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
-    TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
-    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, initial_font_family,
+    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, ShapeOutside, Sides,
+    TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
+    TextCombineUpright, TextDecorationColor, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition,
+    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation,
+    TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode,
+    TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
+    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
+    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -2134,6 +2135,15 @@ pub struct ComputedValues {
     /// `view-box`. Names the reference box of `transform-origin` and of the
     /// percentages in the transform.
     pub transform_box: TransformBox,
+    /// `shape-outside` (CSS Shapes 1 §4.1). **non-inherited**, initial
+    /// `none`. The lengths of a basic shape stay as specified.
+    pub shape_outside: ShapeOutside,
+    /// `shape-margin` (CSS Shapes 1 §4.3). **non-inherited**, initial `0`.
+    /// Stays as specified; a percentage is of the containing block's width.
+    pub shape_margin: crate::Length,
+    /// `shape-image-threshold` (CSS Shapes 1 §4.2). **non-inherited**,
+    /// initial `0`, within `0..=1`.
+    pub shape_image_threshold: f32,
     /// `text-box-trim` (CSS Inline 3 §4.1). **non-inherited**, initial
     /// `none`. Trims the first and last formatted lines of a block container.
     pub text_box_trim: TextBoxTrim,
@@ -2757,6 +2767,9 @@ impl ComputedValues {
             },
             transform_origin_z: ComputedLength(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: crate::Length::Px(0.0),
+            shape_image_threshold: 0.0,
             text_box_trim: TextBoxTrim::None,
             text_box_edge: TextBoxEdge::Auto,
             offset_path: OffsetPath::None,
@@ -2862,7 +2875,7 @@ mod tests;
 /// The computed gap decorations other than `column-rule-*` (CSS Gaps 1
 /// <https://drafts.csswg.org/css-gaps-1/>). All of them are non-inherited.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComputedGapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: ComputedBorder,
@@ -2879,6 +2892,23 @@ pub struct ComputedGapRules {
     pub row_visibility: crate::property::RuleVisibilityItems,
     /// `rule-overlap`.
     pub overlap: crate::property::RuleOverlap,
+    /// The color, style and width longhands declared as lists of values,
+    /// with their widths in px; `None` when there are none.
+    pub lists: Option<Arc<ComputedGapRuleLists>>,
+}
+
+/// The computed gap rule longhands that are lists of values, indexed by
+/// axis (0 for column rules, 1 for row rules); `None` where the longhand
+/// holds one value, in `column_rule` or [`ComputedGapRules::row_rule`].
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComputedGapRuleLists {
+    /// `*-rule-width`, in px.
+    pub widths: [Option<crate::property::GapRuleValueList<f32>>; 2],
+    /// `*-rule-style`.
+    pub styles: [Option<crate::property::GapRuleValueList<BorderStyle>>; 2],
+    /// `*-rule-color`.
+    pub colors: [Option<crate::property::GapRuleValueList<BorderColor>>; 2],
 }
 
 impl ComputedGapRules {
@@ -2895,6 +2925,7 @@ impl ComputedGapRules {
         column_visibility: crate::property::RuleVisibilityItems::Normal,
         row_visibility: crate::property::RuleVisibilityItems::Normal,
         overlap: crate::property::RuleOverlap::RowOverColumn,
+        lists: None,
     };
 
     /// The inset of `slot`.

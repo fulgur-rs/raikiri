@@ -8253,11 +8253,172 @@ impl GapRuleShorthand {
     }
 }
 
+/// How often the values of one item of a gap rule value list repeat
+/// (CSS Gaps 1 section 5.1, `repeat()`).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapRuleRepeat {
+    /// A single value, not inside `repeat()`.
+    Once,
+    /// `repeat(<integer>, ...)`.
+    Count(u32),
+    /// `repeat(auto, ...)`, which fills the gaps the other items leave.
+    Auto,
+}
+
+/// One item of a gap rule value list: a value, or the values of a
+/// `repeat()`.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleListItem<T> {
+    /// How the values repeat.
+    pub repeat: GapRuleRepeat,
+    /// The values, in order; exactly one when `repeat` is
+    /// `GapRuleRepeat::Once`.
+    pub values: Vec<T>,
+}
+
+/// A list of gap rule values, as `column-rule-color: red, repeat(auto,
+/// blue)` declares; it holds at most one `GapRuleRepeat::Auto` item.
+pub type GapRuleValueList<T> = Arc<[GapRuleListItem<T>]>;
+
+/// The value one gap takes from `list` when the axis has `count` gaps and
+/// it is the gap at `index`, counted from the start of the axis (CSS Gaps 1
+/// section 5.1): without an auto repeater the expanded list cycles; with
+/// one, the values before it take the first gaps and those after it the
+/// last gaps, and the auto values cycle over the gaps in between. When the
+/// gaps are too few for both, the values before the auto repeater come
+/// first. `None` when the list holds no value.
+#[doc(hidden)]
+pub fn gap_rule_list_value<T>(
+    list: &[GapRuleListItem<T>],
+    index: usize,
+    count: usize,
+) -> Option<&T> {
+    fn span<T>(item: &GapRuleListItem<T>) -> usize {
+        match item.repeat {
+            GapRuleRepeat::Count(times) => item.values.len().saturating_mul(times as usize),
+            _ => item.values.len(),
+        }
+    }
+    fn expanded<T>(items: &[GapRuleListItem<T>]) -> usize {
+        items.iter().map(span).fold(0, usize::saturating_add)
+    }
+    // The value at `position` of the expansion of `items`, which holds no
+    // auto repeater.
+    fn nth<T>(items: &[GapRuleListItem<T>], mut position: usize) -> Option<&T> {
+        for item in items {
+            let span = span(item);
+            if position < span {
+                return item.values.get(position % item.values.len());
+            }
+            position -= span;
+        }
+        None
+    }
+    match list
+        .iter()
+        .position(|item| item.repeat == GapRuleRepeat::Auto)
+    {
+        None => {
+            let total = expanded(list);
+            (total > 0).then(|| nth(list, index % total)).flatten()
+        }
+        Some(auto) => {
+            let (leading, rest) = list.split_at(auto);
+            let (repeater, trailing) = (&rest[0], &rest[1..]);
+            let (lead, trail) = (expanded(leading), expanded(trailing));
+            if index < lead {
+                return nth(leading, index);
+            }
+            let fill = count.saturating_sub(lead.saturating_add(trail));
+            let index = index - lead;
+            if index < fill {
+                let len = repeater.values.len();
+                return (len > 0).then(|| &repeater.values[index % len]);
+            }
+            nth(trailing, index - fill)
+        }
+    }
+}
+
+/// A gap rule longhand declared as a list of values rather than one value:
+/// `column-rule-*` or `row-rule-*` color, style or width.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum GapRuleList {
+    /// `column-rule-width` or `row-rule-width` (by `row`).
+    Width {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The widths.
+        list: GapRuleValueList<Length>,
+        /// Whether the widths are computed values already, as `inherit`
+        /// takes them, which are not snapped again.
+        computed: bool,
+    },
+    /// `column-rule-style` or `row-rule-style` (by `row`).
+    Style {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The styles.
+        list: GapRuleValueList<BorderStyle>,
+    },
+    /// `column-rule-color` or `row-rule-color` (by `row`).
+    Color {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The colors.
+        list: GapRuleValueList<BorderColor>,
+        /// For each color of `list` in order, the color function that refers
+        /// to `currentcolor`, which the element's `color` resolves; `None`
+        /// when no color does.
+        sources: Option<GapRuleColorSources>,
+    },
+}
+
+impl GapRuleList {
+    /// The longhand's cascade key.
+    pub fn key(&self) -> PropertyKey {
+        match self {
+            Self::Width { row: false, .. } => PropertyKey::ColumnRuleWidth,
+            Self::Width { row: true, .. } => PropertyKey::RowRuleWidth,
+            Self::Style { row: false, .. } => PropertyKey::ColumnRuleStyle,
+            Self::Style { row: true, .. } => PropertyKey::RowRuleStyle,
+            Self::Color { row: false, .. } => PropertyKey::ColumnRuleColor,
+            Self::Color { row: true, .. } => PropertyKey::RowRuleColor,
+        }
+    }
+}
+
+/// The color functions of a list of gap rule colors that refer to
+/// `currentcolor` (see `GapRuleList::Color`).
+#[doc(hidden)]
+pub type GapRuleColorSources = Arc<[Option<SmolStr>]>;
+
+/// The value lists of the gap rule longhands that are declared as lists,
+/// indexed by axis (0 for column rules, 1 for row rules); `None` where the
+/// longhand holds one value, in `column-rule` or `GapRules::row_rule`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GapRuleLists {
+    /// `*-rule-width`.
+    pub widths: [Option<GapRuleValueList<Length>>; 2],
+    /// `*-rule-style`.
+    pub styles: [Option<GapRuleValueList<BorderStyle>>; 2],
+    /// `*-rule-color`.
+    pub colors: [Option<GapRuleValueList<BorderColor>>; 2],
+    /// The color functions of `colors` that refer to `currentcolor`, until
+    /// the element's `color` resolves them.
+    pub color_sources: [Option<GapRuleColorSources>; 2],
+}
+
 /// The specified gap decoration values other than `column-rule-*`
 /// (CSS Gaps 1). All of them are non-inherited.
 #[doc(hidden)]
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: Border,
@@ -8274,6 +8435,13 @@ pub struct GapRules {
     pub row_visibility: RuleVisibilityItems,
     /// `rule-overlap`.
     pub overlap: RuleOverlap,
+    /// The longhands declared as lists of values; `None` when there are
+    /// none.
+    pub lists: Option<Arc<GapRuleLists>>,
+    /// Whether the rule widths of each axis (0 for columns, 1 for rows) are
+    /// computed values already, as `inherit` takes them. The single column
+    /// rule width keeps its own flag with the border widths.
+    pub(crate) width_is_computed: [bool; 2],
 }
 
 /// The initial inset: `0`.
@@ -8289,7 +8457,38 @@ impl GapRules {
         column_visibility: RuleVisibilityItems::Normal,
         row_visibility: RuleVisibilityItems::Normal,
         overlap: RuleOverlap::RowOverColumn,
+        lists: None,
+        width_is_computed: [false; 2],
     };
+
+    /// Sets the list of the longhand `key` to `list` (`None` for a single
+    /// value), dropping the lists when none is left.
+    pub(crate) fn set_list(&mut self, list: Option<GapRuleList>, key: PropertyKey) {
+        use PropertyKey::*;
+        let row = matches!(key, RowRuleWidth | RowRuleStyle | RowRuleColor);
+        if list.is_none() && self.lists.is_none() {
+            return;
+        }
+        let lists = Arc::make_mut(self.lists.get_or_insert_with(Default::default));
+        let axis = usize::from(row);
+        match (key, list) {
+            (_, Some(GapRuleList::Width { list, .. })) => lists.widths[axis] = Some(list),
+            (_, Some(GapRuleList::Style { list, .. })) => lists.styles[axis] = Some(list),
+            (_, Some(GapRuleList::Color { list, sources, .. })) => {
+                lists.colors[axis] = Some(list);
+                lists.color_sources[axis] = sources;
+            }
+            (ColumnRuleWidth | RowRuleWidth, None) => lists.widths[axis] = None,
+            (ColumnRuleStyle | RowRuleStyle, None) => lists.styles[axis] = None,
+            (_, None) => {
+                lists.colors[axis] = None;
+                lists.color_sources[axis] = None;
+            }
+        }
+        if *lists == GapRuleLists::default() {
+            self.lists = None;
+        }
+    }
 }
 
 impl LineClamp {
@@ -8788,6 +8987,7 @@ impl PropertyKey {
         matches!(
             self,
             PropertyKey::Margin
+                | PropertyKey::CornerShape
                 | PropertyKey::MarginTop
                 | PropertyKey::MarginRight
                 | PropertyKey::MarginBottom
@@ -10613,6 +10813,85 @@ css_keywords!(TransformBox {
     ViewBox => "view-box",
 });
 
+/// The shape of one corner of a box, `corner-*-shape` (CSS Borders 4
+/// §5.1 <https://drafts.csswg.org/css-borders-4/#corner-shaping>).
+///
+/// Every shape is a superellipse whose parameter `K` gives the curve
+/// `x^(2^K) + y^(2^K) = 1` within the corner's radii; a negative parameter
+/// curves the other way, into the box. The keywords name the parameters
+/// listed at [`Self::parameter`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum CornerShape {
+    /// `round`: a quarter ellipse, `superellipse(1)` — the initial value.
+    #[default]
+    Round,
+    /// `scoop`: a concave quarter ellipse, `superellipse(-1)`.
+    Scoop,
+    /// `bevel`: a straight line, `superellipse(0)`.
+    Bevel,
+    /// `notch`: a concave square corner, `superellipse(-infinity)`.
+    Notch,
+    /// `square`: a square corner, `superellipse(infinity)`.
+    Square,
+    /// `squircle`: `superellipse(2)`.
+    Squircle,
+    /// `superellipse(<number>)`, with `infinity` and `-infinity` written as
+    /// infinite numbers.
+    Superellipse(f32),
+}
+
+impl CornerShape {
+    /// The superellipse parameter of the shape.
+    pub const fn parameter(self) -> f32 {
+        match self {
+            Self::Round => 1.0,
+            Self::Scoop => -1.0,
+            Self::Bevel => 0.0,
+            Self::Notch => f32::NEG_INFINITY,
+            Self::Square => f32::INFINITY,
+            Self::Squircle => 2.0,
+            Self::Superellipse(parameter) => parameter,
+        }
+    }
+
+    /// The computed value: a superellipse whose parameter a keyword names
+    /// computes to the keyword.
+    pub fn computed(self) -> Self {
+        let parameter = self.parameter();
+        [
+            Self::Round,
+            Self::Scoop,
+            Self::Bevel,
+            Self::Notch,
+            Self::Square,
+            Self::Squircle,
+        ]
+        .into_iter()
+        .find(|keyword| keyword.parameter() == parameter)
+        .unwrap_or(self)
+    }
+
+    /// The value as CSS text.
+    pub fn to_css_string(self) -> String {
+        match self {
+            Self::Round => "round".into(),
+            Self::Scoop => "scoop".into(),
+            Self::Bevel => "bevel".into(),
+            Self::Notch => "notch".into(),
+            Self::Square => "square".into(),
+            Self::Squircle => "squircle".into(),
+            Self::Superellipse(parameter) if parameter == f32::INFINITY => {
+                "superellipse(infinity)".into()
+            }
+            Self::Superellipse(parameter) if parameter == f32::NEG_INFINITY => {
+                "superellipse(-infinity)".into()
+            }
+            Self::Superellipse(parameter) => format!("superellipse({parameter})"),
+        }
+    }
+}
+
 impl TransformBox {
     /// Whether an element with a CSS layout box takes its content box as the
     /// reference box: for `content-box`, and for `fill-box`, which stands for
@@ -10862,6 +11141,51 @@ pub enum GeometryBox {
     StrokeBox,
     /// `view-box` — the nearest SVG viewport.
     ViewBox,
+}
+
+/// `<shape-box>` (CSS Shapes 1 §4.1): the box of a float that
+/// `shape-outside` takes as its shape, or draws a basic shape in.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShapeBox {
+    /// `margin-box`.
+    MarginBox,
+    /// `border-box`.
+    BorderBox,
+    /// `padding-box`.
+    PaddingBox,
+    /// `content-box`.
+    ContentBox,
+}
+
+css_keywords!(ShapeBox {
+    MarginBox => "margin-box",
+    BorderBox => "border-box",
+    PaddingBox => "padding-box",
+    ContentBox => "content-box",
+});
+
+/// Specified and computed value of `shape-outside` (CSS Shapes 1 §4.1):
+/// `none | [ <basic-shape> || <shape-box> ] | <image>`. **Non-inherited**.
+///
+/// Lengths inside a basic shape stay as specified, as they do for
+/// [`ClipPath`]; layout resolves them against the float's reference box.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeOutside {
+    /// `none`: the float area is the margin box.
+    None,
+    /// A `<shape-box>` alone: the box, with its rounded corners.
+    Box(ShapeBox),
+    /// A `<basic-shape>` drawn in `reference`, the margin box when `None`.
+    Shape {
+        /// The basic shape.
+        shape: Box<BasicShape>,
+        /// The reference box that the shape is drawn in.
+        reference: Option<ShapeBox>,
+    },
+    /// An `<image>` whose alpha above `shape-image-threshold` is the shape.
+    Image(BackgroundImage),
 }
 
 css_keywords!(GeometryBox {
@@ -13216,6 +13540,29 @@ pub enum PropertyValue {
     /// `transform-box` — **non-inherited**, initial:
     /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
     TransformBox(TransformBox),
+    /// `shape-outside` — **non-inherited**, initial [`ShapeOutside::None`]
+    /// (CSS Shapes 1 §4.1; see [`ShapeOutside`]).
+    ShapeOutside(ShapeOutside),
+    /// `shape-margin: <length-percentage [0,∞]>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.3). The length stays as specified, as
+    /// the lengths of a basic shape do; a percentage is of the width of the
+    /// containing block.
+    ShapeMargin(Length),
+    /// `shape-image-threshold: <opacity-value>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.2), clamped to `0..=1`.
+    ShapeImageThreshold(f32),
+    /// `corner-shape` shorthand (CSS Borders 4 §5.1): the shapes of the top
+    /// left, top right, bottom right and bottom left corners.
+    CornerShape([CornerShape; 4]),
+    /// `corner-top-left-shape` — **non-inherited**, initial
+    /// [`CornerShape::Round`] (CSS Borders 4 §5.1).
+    CornerTopLeftShape(CornerShape),
+    /// `corner-top-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerTopRightShape(CornerShape),
+    /// `corner-bottom-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomRightShape(CornerShape),
+    /// `corner-bottom-left-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomLeftShape(CornerShape),
     /// `text-box-trim` — **non-inherited**, initial [`TextBoxTrim::None`]
     /// (CSS Inline 3 §4.1; see [`TextBoxTrim`]).
     TextBoxTrim(TextBoxTrim),
@@ -13622,6 +13969,9 @@ pub enum PropertyValue {
     /// `initial-letter` — **non-inherited**, initial
     /// [`InitialLetter::Normal`] (CSS Inline 3 §7.2).
     InitialLetter(InitialLetter),
+    /// A gap rule color, style or width longhand declared as a list of
+    /// values; see [`GapRuleList`].
+    GapRuleList(GapRuleList),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -14330,6 +14680,10 @@ pub enum PropertyKey {
     // transform-box (CSS Transforms 1 §6, semantics on the matching
     // PropertyValue variant); a disjoint one-to-one field.
     TransformBox,
+    // CSS Shapes 1 shape-outside, shape-margin and shape-image-threshold.
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
     // CSS Inline 3 text-box-trim and text-box-edge, and their text-box
     // shorthand.
     TextBoxTrim,
@@ -14377,6 +14731,13 @@ pub enum PropertyKey {
     RuleInsetStart,
     RuleInsetEnd,
     RuleInset,
+    // corner-shape (CSS Borders 4 §5.1) and its corner longhands, which
+    // share one field.
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
     // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
     // variants); disjoint one-to-one fields.
     OffsetPath,
@@ -14720,6 +15081,14 @@ impl PropertyValue {
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
             PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
+            PropertyValue::ShapeOutside(_) => PropertyKey::ShapeOutside,
+            PropertyValue::ShapeMargin(_) => PropertyKey::ShapeMargin,
+            PropertyValue::ShapeImageThreshold(_) => PropertyKey::ShapeImageThreshold,
+            PropertyValue::CornerShape(_) => PropertyKey::CornerShape,
+            PropertyValue::CornerTopLeftShape(_) => PropertyKey::CornerTopLeftShape,
+            PropertyValue::CornerTopRightShape(_) => PropertyKey::CornerTopRightShape,
+            PropertyValue::CornerBottomRightShape(_) => PropertyKey::CornerBottomRightShape,
+            PropertyValue::CornerBottomLeftShape(_) => PropertyKey::CornerBottomLeftShape,
             PropertyValue::TextBoxTrim(_) => PropertyKey::TextBoxTrim,
             PropertyValue::TextBoxEdge(_) => PropertyKey::TextBoxEdge,
             PropertyValue::TextBox(_) => PropertyKey::TextBox,
@@ -14798,6 +15167,7 @@ impl PropertyValue {
             PropertyValue::RowRuleVisibilityItems(_) => PropertyKey::RowRuleVisibilityItems,
             PropertyValue::RuleOverlap(_) => PropertyKey::RuleOverlap,
             PropertyValue::GapRuleShorthand(shorthand) => shorthand.key,
+            PropertyValue::GapRuleList(list) => list.key(),
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -16007,6 +16377,14 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
         "transform-box" => PropertyKey::TransformBox,
+        "shape-outside" => PropertyKey::ShapeOutside,
+        "shape-margin" => PropertyKey::ShapeMargin,
+        "shape-image-threshold" => PropertyKey::ShapeImageThreshold,
+        "corner-shape" => PropertyKey::CornerShape,
+        "corner-top-left-shape" => PropertyKey::CornerTopLeftShape,
+        "corner-top-right-shape" => PropertyKey::CornerTopRightShape,
+        "corner-bottom-right-shape" => PropertyKey::CornerBottomRightShape,
+        "corner-bottom-left-shape" => PropertyKey::CornerBottomLeftShape,
         "text-box-trim" => PropertyKey::TextBoxTrim,
         "text-box-edge" => PropertyKey::TextBoxEdge,
         "text-box" => PropertyKey::TextBox,
