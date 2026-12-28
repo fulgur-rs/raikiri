@@ -406,10 +406,21 @@ fn shape_path(
             (ellipse(c, rx, ry), true)
         }
         BasicShape::Inset(inset) => {
-            let top = lengths.px(inset.top, height);
-            let right = lengths.px(inset.right, width);
-            let bottom = lengths.px(inset.bottom, height);
-            let left = lengths.px(inset.left, width);
+            let mut top = lengths.px(inset.top, height);
+            let mut right = lengths.px(inset.right, width);
+            let mut bottom = lengths.px(inset.bottom, height);
+            let mut left = lengths.px(inset.left, width);
+            // CSS Shapes 1 §3.1: a pair of insets past the dimension scales
+            // down in proportion.
+            let fit = |start: &mut f64, end: &mut f64, size: f64| {
+                let sum = *start + *end;
+                if sum > size && sum > 0.0 {
+                    *start *= size / sum;
+                    *end *= size / sum;
+                }
+            };
+            fit(&mut top, &mut bottom, height);
+            fit(&mut left, &mut right, width);
             let x0 = rect.x0 + left;
             let y0 = rect.y0 + top;
             let inner = Rect::new(
@@ -581,11 +592,16 @@ fn ellipse(center: Point, rx: f64, ry: f64) -> BezPath {
 /// `rect` with elliptical corners `radii` (top left, top right, bottom
 /// right, bottom left), from the end of the top left corner clockwise.
 fn rounded_rect(rect: Rect, radii: [[f64; 2]; 4]) -> BezPath {
+    // A corner with either radius zero is square (CSS Backgrounds 3 §5.1).
+    let radii = radii.map(|radius| match radius[0] > 0.0 && radius[1] > 0.0 {
+        true => radius,
+        false => [0.0; 2],
+    });
     let [tl, tr, br, bl] = radii;
     let mut path = BezPath::new();
     path.move_to((rect.x0 + tl[0], rect.y0));
     let corner = |path: &mut BezPath, center: Point, radius: [f64; 2], start: f64| {
-        if radius[0] > 0.0 && radius[1] > 0.0 {
+        if radius[0] > 0.0 {
             Arc::new(
                 center,
                 (radius[0], radius[1]),

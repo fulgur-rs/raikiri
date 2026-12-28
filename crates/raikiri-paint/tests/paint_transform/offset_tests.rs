@@ -93,6 +93,9 @@ fn svg_shape_elements_lay_their_paths_in_the_reference_box() {
 fn basic_shapes_and_coord_boxes_lay_their_paths_in_the_reference_box() {
     assert_offset(&[
         ("offset-path: inset(10px 20px round 5px)", to(25.0, 10.0)),
+        // Insets past the box scale down in proportion: 75% on both sides
+        // of the 260px box meet in its middle.
+        ("offset-path: inset(0 75%)", to(130.0, 0.0)),
         // Half of 260 + 160 + the 305.3px diagonal.
         (
             "offset-path: polygon(0 0, 100% 0, 100% 100%); offset-distance: 50%",

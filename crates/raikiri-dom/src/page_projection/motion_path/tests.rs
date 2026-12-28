@@ -99,6 +99,10 @@ fn a_rounded_rect_starts_where_its_top_left_corner_ends() {
     let rect = Rect::new(0.0, 0.0, 100.0, 50.0);
     let corners = rounded_rect(rect, [[10.0, 10.0]; 4]);
     assert_near(path_point(&corners, true, &percent(0.0)).0, (10.0, 0.0));
+    // A corner with one radius zero is square.
+    let half = rounded_rect(rect, [[10.0, 0.0]; 4]);
+    assert_near(path_point(&half, true, &percent(0.0)).0, (0.0, 0.0));
+    assert_angle(path_point(&half, true, &percent(0.0)).1, 0.0);
     let square = rounded_rect(rect, [[0.0; 2]; 4]);
     // 300px around: the top edge, then down the right edge.
     let (point, direction) = path_point(&square, true, &px(120.0));
