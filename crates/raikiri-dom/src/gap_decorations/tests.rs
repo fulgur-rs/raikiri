@@ -607,3 +607,107 @@ fn multicol_column_rules_follow_their_visibility() {
         ]
     );
 }
+
+#[test]
+fn rows_of_columns_meet_at_junctions() {
+    let rows = |css: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:block;width:130px;height:200px;column-count:2;column-width:60px;\
+                 column-height:40px;column-wrap:wrap;column-fill:auto;gap:10px;\
+                 column-rule:2px solid red;row-rule:4px solid blue;{css}"
+            ),
+            &[BLOCK_40, BLOCK_40, BLOCK_40, BLOCK_40],
+        ))
+    };
+    // `normal` breaks the column rules at the gap between the rows, where
+    // their interior insets apply; the row rule runs across the row gap.
+    assert_eq!(
+        rows("column-rule-interior-inset:5px"),
+        [
+            (GapAxis::Column, [64.0, 0.0, 2.0, 35.0]),
+            (GapAxis::Column, [64.0, 55.0, 2.0, 35.0]),
+            (GapAxis::Row, [0.0, 43.0, 130.0, 4.0]),
+        ]
+    );
+    // `none` joins them across it.
+    assert_eq!(
+        rows("column-rule-break:none")[0],
+        (GapAxis::Column, [64.0, 0.0, 2.0, 90.0])
+    );
+    // A row rule broken at intersections stops at the gaps between columns.
+    assert_eq!(
+        rows("row-rule-break:intersection;row-rule-inset:0")[2..],
+        [
+            (GapAxis::Row, [0.0, 43.0, 60.0, 4.0]),
+            (GapAxis::Row, [70.0, 43.0, 60.0, 4.0]),
+        ]
+    );
+}
+
+#[test]
+fn only_adjacent_rows_of_columns_join_their_gaps() {
+    use crate::node::RowColumnGap;
+    let (mut doc, body) = html_body();
+    let element = doc.append_element(
+        Some(body),
+        "div",
+        Some("column-rule:2px solid red;row-rule:4px solid blue;column-rule-break:none"),
+    );
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    let values = &cascade.computed[element];
+    let gap = |middle: f32, top: f32| RowColumnGap {
+        middle,
+        top,
+        length: 40.0,
+        fragmentainer: 0,
+        occupied: (true, true),
+        columns: [(middle - 35.0, middle - 5.0), (middle + 5.0, middle + 35.0)],
+    };
+    // The first and third rows overflow into a gap at x=105 that the second
+    // row lacks, so the rules there do not join across it.
+    let gaps = [
+        gap(35.0, 0.0),
+        gap(105.0, 0.0),
+        gap(35.0, 50.0),
+        gap(35.0, 100.0),
+        gap(105.0, 100.0),
+    ];
+    let rules = summary(&multicol_rows_rules(
+        values,
+        gaps.iter(),
+        &[(45.0, 0), (95.0, 0), (160.0, 0)],
+        (0.0, 70.0),
+    ));
+    assert_eq!(
+        rules,
+        [
+            (GapAxis::Column, [104.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [34.0, 0.0, 2.0, 140.0]),
+            (GapAxis::Column, [104.0, 100.0, 2.0, 40.0]),
+            // The row rules cross the columns of the rows on either side.
+            (GapAxis::Row, [0.0, 43.0, 140.0, 4.0]),
+            (GapAxis::Row, [0.0, 93.0, 140.0, 4.0]),
+            // A gap between rows of one column crosses none and spans the
+            // content box.
+            (GapAxis::Row, [0.0, 158.0, 70.0, 4.0]),
+        ]
+    );
+    // A gap of the row above that comes before the gaps of the row below
+    // ends above them.
+    let gaps = [gap(35.0, 0.0), gap(105.0, 0.0), gap(105.0, 50.0)];
+    let rules = summary(&multicol_rows_rules(
+        values,
+        gaps.iter(),
+        &[(45.0, 0)],
+        (0.0, 140.0),
+    ));
+    assert_eq!(
+        rules[..2],
+        [
+            (GapAxis::Column, [34.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [104.0, 0.0, 2.0, 90.0]),
+        ]
+    );
+}

@@ -1889,6 +1889,10 @@ fn record_in(
                 length,
                 fragmentainer: tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
                 occupied: (occupied.contains(&column), occupied.contains(&(column + 1))),
+                columns: [column, column + 1].map(|column| {
+                    let left = column_left(column);
+                    (left, left + column_width)
+                }),
             });
         }
     }
