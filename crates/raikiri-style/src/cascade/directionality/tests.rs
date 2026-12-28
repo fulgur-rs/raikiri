@@ -919,6 +919,33 @@ fn dir_attribute_on_foreign_namespace_element_is_ignored_falls_through_to_ancest
 }
 
 #[test]
+fn dir_counts_on_xhtml_namespace_elements() {
+    // An element in the XHTML namespace is an HTML element, so its `dir`
+    // states its directionality, a `bdi` takes auto directionality, and a
+    // `script` stays out of an ancestor's auto text scan.
+    const XHTML: &str = "http://www.w3.org/1999/xhtml";
+    let mut doc = TestDoc::new();
+    let s = doc.push_element(0, "style", None);
+    doc.push_text(s, ":dir(rtl) { opacity: 0.5 }");
+    let html = doc.push_element_with_namespace(0, "html", XHTML, &[]);
+    let rtl = doc.push_element_with_namespace(html, "p", XHTML, &[("dir", "rtl")]);
+    let bdi = doc.push_element_with_namespace(html, "bdi", XHTML, &[]);
+    doc.push_text(bdi, "\u{5d0}");
+    let auto = doc.push_element_with_namespace(html, "div", XHTML, &[("dir", "auto")]);
+    let script = doc.push_element_with_namespace(auto, "script", XHTML, &[]);
+    doc.push_text(script, "\u{5d0}");
+    doc.push_text(auto, "a");
+
+    let tree = build_rule_tree(&doc);
+    let r = cascade(&doc, &tree).expect("cascade Ok");
+    let rtl_matches: Vec<bool> = [rtl, bdi, auto]
+        .iter()
+        .map(|&id| r.computed[id].opacity == 0.5)
+        .collect();
+    assert_eq!(rtl_matches, [true, true, false]);
+}
+
+#[test]
 fn direction_wired_through_cascade_from_inline_style() {
     use crate::property::Direction;
     let cv = cascade_doc("", "p", Some("direction: rtl"));
