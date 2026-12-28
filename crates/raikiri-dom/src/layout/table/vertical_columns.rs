@@ -125,21 +125,8 @@ pub(super) fn fit(tracks: &mut [f32], minimum: &[f32], target: f32) {
 /// only floors what its content takes; the height it states is left out, as
 /// its columns have already taken it into account.
 pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: f32) -> f32 {
-    let key = doc.nodes.box_key(cell).expect("cell has a box key");
-    let auto = |property| {
-        raikiri_layout_style::OwnedPropertyOverride::length(
-            property,
-            raikiri_style::ComputedLengthPercentageOrAuto::Auto,
-            false,
-        )
-        .expect("physical cell size")
-    };
-    let overrides = vec![
-        (key, auto(raikiri_layout_style::LengthProperty::Width)),
-        (key, auto(raikiri_layout_style::LengthProperty::Height)),
-    ];
     let stated = stated_width(doc, cell, height);
-    let content = doc.with_overrides(overrides, |doc| {
+    let measure = |doc: &mut LayoutSession<'_>| {
         doc.compute_child_layout(
             NodeId::from(cell),
             LayoutInput {
@@ -167,7 +154,32 @@ pub(super) fn width_at_height(doc: &mut LayoutSession<'_>, cell: usize, height: 
         )
         .size
         .width
-    });
+    };
+    let size = doc.table_style(cell).size();
+    // Auto on a physical height can mask an intrinsic keyword. An override
+    // would also change a cell's view in an enclosing vertical block.
+    let content = if size.width.is_auto()
+        && size.height.is_auto()
+        && doc.retained_height_keyword(cell).is_none()
+        && doc.context.transposed_blocks.is_empty()
+    {
+        measure(doc)
+    } else {
+        let key = doc.nodes.box_key(cell).expect("cell has a box key");
+        let auto = |property| {
+            raikiri_layout_style::OwnedPropertyOverride::length(
+                property,
+                raikiri_style::ComputedLengthPercentageOrAuto::Auto,
+                false,
+            )
+            .expect("physical cell size")
+        };
+        let overrides = vec![
+            (key, auto(raikiri_layout_style::LengthProperty::Width)),
+            (key, auto(raikiri_layout_style::LengthProperty::Height)),
+        ];
+        doc.with_overrides(overrides, measure)
+    };
     stated.map_or(content, |stated| content.max(stated))
 }
 
