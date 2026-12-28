@@ -161,6 +161,27 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         false,
         &["fill-box", "content-box", "view-box"],
     ),
+    (
+        "offset-path",
+        false,
+        &["ray(45deg sides)", "path('m 0 0 h 10')", "padding-box"],
+    ),
+    (
+        "offset-distance",
+        false,
+        &["2em", "25%", "calc(10px + 1em)"],
+    ),
+    (
+        "offset-position",
+        false,
+        &["auto", "left 2em top 3px", "normal"],
+    ),
+    (
+        "offset-anchor",
+        false,
+        &["right 1em bottom 2em", "center", "auto"],
+    ),
+    ("offset-rotate", false, &["reverse 10deg", "30deg", "auto"]),
     ("contain", false, &["layout", "paint", "strict"]),
     ("container-type", false, &["size", "inline-size", "normal"]),
     (

@@ -708,3 +708,18 @@ fn an_inherited_stroke_width_is_left_out_only_where_the_source_sets_none() {
     assert!(!declarations(&[], Some("fill: red"), None, true).contains("stroke-width"));
     assert!(!declarations(&[], None, Some("path { fill: red }"), true).contains("stroke-width"));
 }
+
+#[test]
+fn the_offset_path_slot_of_a_transform_list_writes_no_movement() {
+    let mut out = String::new();
+    assert_eq!(
+        write_transform(
+            &[
+                ComputedTransformFunction::OffsetPath,
+                ComputedTransformFunction::Scale(2.0, 3.0),
+            ],
+            &mut out
+        ),
+        "scale(1,1) scale(2,3)"
+    );
+}

@@ -561,6 +561,18 @@ fn parent_fixture() -> ComputedValues {
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,
+        // CSS Motion Path 1 §2: every offset property is non-inherited;
+        // values other than the initial ones.
+        offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),
+        offset_distance: crate::resolve::ComputedLengthPercentageOrCalc::Percent(25.0),
+        offset_position: crate::resolve::ComputedOffsetPosition::Auto,
+        offset_anchor: crate::resolve::ComputedOffsetAnchor::Position(
+            ComputedValues::initial().transform_origin,
+        ),
+        offset_rotate: crate::property::OffsetRotate {
+            mode: crate::property::OffsetRotateMode::Reverse,
+            angle: crate::property::Angle(10.0),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
         // The used list leads with the individual transforms below.
@@ -571,6 +583,7 @@ fn parent_fixture() -> ComputedValues {
             ),
             crate::resolve::ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
             crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0),
+            crate::resolve::ComputedTransformFunction::OffsetPath,
             crate::resolve::ComputedTransformFunction::TranslateX(
                 crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
             ),

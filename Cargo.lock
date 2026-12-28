@@ -2668,6 +2668,7 @@ dependencies = [
  "criterion",
  "cssparser",
  "icu_properties",
+ "kurbo",
  "raikiri-html",
  "raikiri-layout-geometry",
  "raikiri-layout-style",

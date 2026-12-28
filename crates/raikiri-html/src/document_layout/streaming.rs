@@ -1447,7 +1447,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         if let Some(input) = &mut self.table_input {
             if !input.feed(bytes)? {
                 let input = self.table_input.take().expect("active table parser");
-                self.replay_table(input.into_replay().map_err(RenderError::Io)?)?;
+                self.replay_table(input.into_replay().map_err(RenderError::Io)?, false)?;
             }
             return Ok(());
         }
@@ -1493,8 +1493,82 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         Ok(())
     }
 
-    fn replay_table(&mut self, mut file: std::fs::File) -> Result<(), RenderError> {
+    /// Before replaying a table at EOF, see whether the first rows already
+    /// hold back the first page. Use the same watch as a regular checkpoint,
+    /// without delivering pages or committing progress from the prefix.
+    fn watch_replayed_table(&mut self) {
+        if self
+            .settings
+            .config
+            .signal
+            .as_ref()
+            .is_some_and(|s| s.is_aborted())
+        {
+            return;
+        }
+        let traced = self.input.traced_handles();
+        // This copy is never recycled. Only a regular checkpoint needs
+        // to start tracking the changes since its snapshot.
+        let parsed = self.input.sink().snapshot();
+        #[cfg(feature = "streaming-diagnostics")]
+        self.record_snapshot(parsed.dom.node_count(), parsed.dom.node_count());
+        let Some(table) = open_html_elements(&parsed.dom, &traced)
+            .into_iter()
+            .find(|&id| parsed.dom.get_node(id).and_then(|node| node.tag_name()) == Some("table"))
+        else {
+            return;
+        };
+        // An incomplete prefix may fail even though the regular checkpoint
+        // succeeds. Keep the latter responsible for reporting errors.
+        let Ok(Cascaded {
+            document,
+            forward_dependent,
+            ..
+        }) = self.settings.cascade(parsed, true, None, &[])
+        else {
+            return;
+        };
+        let dom = &document.uncascaded.dom;
+        let cascade = &document.cascade;
+        if !cascade
+            .computed
+            .get(table)
+            .is_some_and(|v| v.display == DisplayValue::Table)
+            || stable_frontier(dom, cascade, &traced, forward_dependent) != Frontier::At(table)
+        {
+            return;
+        }
+        // A fragment at the frontier on page zero makes the final page
+        // count zero, even if more sources hold content back.
+        if let Ok(Some((layout, _))) = self.settings.run_layout(&document, None)
+            && layout.pages().next().is_some_and(|page| {
+                page.fragments()
+                    .any(|fragment| fragment.node().0 as usize == table)
+            })
+        {
+            self.input.sink().watch_subtree(table);
+        }
+    }
+
+    fn replay_table(
+        &mut self,
+        mut file: std::fs::File,
+        probe_first_page: bool,
+    ) -> Result<(), RenderError> {
         let mut chunk = [0; 8192];
+        if probe_first_page && !self.no_final_pages {
+            // Probe once near the start of the body. Keep the regular
+            // checkpoint at the same byte even after a long head.
+            let prefix = &mut chunk[..EARLY_HTML_BYTES];
+            for _ in 1..CHECKPOINT_BYTES / EARLY_HTML_BYTES {
+                file.read_exact(prefix).map_err(RenderError::Io)?;
+                self.feed_unchecked(prefix)?;
+                if self.input.sink().has_created_body_candidate() {
+                    self.watch_replayed_table();
+                    break;
+                }
+            }
+        }
         loop {
             let count = file.read(&mut chunk).map_err(RenderError::Io)?;
             if count == 0 {
@@ -1567,6 +1641,16 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         base.max(usize::try_from(grown).unwrap_or(usize::MAX))
     }
 
+    #[cfg(feature = "streaming-diagnostics")]
+    fn record_snapshot(&self, nodes: usize, copied: usize) {
+        self.settings.diagnostics.update(|mut stats| {
+            stats.snapshot_calls += 1;
+            stats.snapshot_nodes += nodes as u64;
+            stats.snapshot_copied_nodes += copied as u64;
+            stats
+        });
+    }
+
     /// Lay out the document parsed so far and deliver its final pages.
     fn checkpoint(&mut self) -> Result<(), RenderError> {
         self.resume_interval = 0;
@@ -1616,13 +1700,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             .sink()
             .snapshot_reusing(self.recycled_snapshot.take());
         #[cfg(feature = "streaming-diagnostics")]
-        self.settings.diagnostics.update(|mut stats| {
-            let nodes = parsed.dom.node_count() as u64;
-            stats.snapshot_calls += 1;
-            stats.snapshot_nodes += nodes;
-            stats.snapshot_copied_nodes += _copied as u64;
-            stats
-        });
+        self.record_snapshot(parsed.dom.node_count(), _copied);
         // The snapshot copies the whole document: space the next one out
         // as for a cascade.
         let previous_bytes = self.cascaded_bytes;
@@ -1772,6 +1850,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         }
         // A compact table can span several windows before the first checkpoint.
         // At EOF the row count is final, so skip tables that fit in one window.
+        // A table selected during feed has a full checkpoint of replay
+        // bytes. A table first selected here is shorter than that.
+        let full_prefix = self.table_input.is_some();
         self.select_table_prefix(TABLE_WINDOW_ROWS + 1)?;
         if let Some(input) = self.table_input.take() {
             let extra = self.settings.resources.extra_stylesheets();
@@ -1824,7 +1905,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                     Ok(StreamStatus::Completed(None)) => {}
                 }
             }
-            self.replay_table(replay)?;
+            self.replay_table(replay, full_prefix)?;
         }
         #[cfg(feature = "rendering-diagnostics")]
         {

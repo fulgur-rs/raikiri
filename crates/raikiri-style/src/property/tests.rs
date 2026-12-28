@@ -56,6 +56,7 @@ mod hyphenate_limit_chars_tests;
 mod keyword_tests;
 mod layout_tests;
 mod misc_tests;
+mod motion_tests;
 mod serialize_tests;
 mod text_indent_calc_tests;
 mod text_tests;

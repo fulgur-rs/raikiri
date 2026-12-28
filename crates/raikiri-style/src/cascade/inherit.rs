@@ -4095,6 +4095,11 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::OffsetPath(_)
+        | PropertyValue::OffsetDistance(_)
+        | PropertyValue::OffsetPosition(_)
+        | PropertyValue::OffsetAnchor(_)
+        | PropertyValue::OffsetRotate(_)
         | PropertyValue::Filter(_)
         | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
@@ -4758,6 +4763,11 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
             target.transform_origin_z = z;
         }
         PropertyValue::TransformBox(v) => target.transform_box = v,
+        PropertyValue::OffsetPath(v) => target.offset_path = v,
+        PropertyValue::OffsetDistance(v) => target.offset_distance = v,
+        PropertyValue::OffsetPosition(v) => target.offset_position = v,
+        PropertyValue::OffsetAnchor(v) => target.offset_anchor = v,
+        PropertyValue::OffsetRotate(v) => target.offset_rotate = v,
         PropertyValue::Filter(v) => target.filter = v,
         PropertyValue::BackdropFilter(v) => target.backdrop_filter = v,
         PropertyValue::TableLayout(v) => target.table_layout = v,
