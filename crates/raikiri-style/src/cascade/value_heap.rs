@@ -210,6 +210,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         transform_origin_z: _,
         transform_box: _,
         filter,
+        backdrop_filter,
         table_layout: _,
         text_overflow: _,
         line_clamp: _,
@@ -277,7 +278,16 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
         + list(transform, &parent.transform, |_| 0)
-        + list(filter, &parent.filter, |filter| match filter { FilterFunction::Url(url) => url.capacity() as u64, _ => 0 })
+        + list(filter, &parent.filter, filter_heap)
+        + list(backdrop_filter, &parent.backdrop_filter, filter_heap)
+}
+
+/// The heap of one filter function: the text of a `url()`.
+fn filter_heap(filter: &FilterFunction) -> u64 {
+    match filter {
+        FilterFunction::Url(url) => url.capacity() as u64,
+        _ => 0,
+    }
 }
 
 /// The heap of a string, which a short one keeps inline.

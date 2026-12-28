@@ -270,6 +270,7 @@ keyword_defaults! {
     );
     ClipPath, false => PropertyValue::ClipPath(dup(&source.clip_path));
     Filter, false => PropertyValue::Filter(dup(&source.filter));
+    BackdropFilter, false => PropertyValue::BackdropFilter(dup(&source.backdrop_filter));
     TableLayout, false => PropertyValue::TableLayout(dup(&source.table_layout));
     BorderCollapse, true => PropertyValue::BorderCollapse(dup(&source.border_collapse));
     CaptionSide, true => PropertyValue::CaptionSide(dup(&source.caption_side));

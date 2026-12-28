@@ -1630,6 +1630,15 @@ pub(crate) fn parse_property_grammar(
                 PropertyValue::Filter(Arc::new(v))
             }
         }),
+        // Filter Effects 2 §3 <https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty>:
+        // the grammar of `filter`.
+        "backdrop-filter" => parse_filter(input).map(|v| {
+            PropertyValue::BackdropFilter(if v.is_empty() {
+                empty_filter_list()
+            } else {
+                Arc::new(v)
+            })
+        }),
         _ => None,
     }
 }

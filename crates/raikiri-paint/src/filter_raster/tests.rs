@@ -274,6 +274,15 @@ fn the_drawn_bounds_cover_every_command_and_nested_filters() {
         &Rect::new(0.0, 0.0, 5.0, 5.0),
     );
     assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
+    // A fill without area draws nothing, wherever it lies.
+    scene.fill(
+        peniko::Fill::NonZero,
+        Affine::translate((-50.0, -50.0)),
+        black,
+        None,
+        &Rect::ZERO,
+    );
+    assert_eq!(drawn_bounds(&scene), Rect::new(10.0, 0.0, 15.0, 5.0));
     scene.stroke(
         &kurbo::Stroke::new(2.0),
         Affine::IDENTITY,

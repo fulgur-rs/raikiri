@@ -717,6 +717,7 @@ fn non_initial_parent() -> ComputedValues {
         ))),
         scale: Some(ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited, so use a value
         // different from the initial `auto` (as required for non_initial_parent).
         table_layout: TableLayoutValue::Fixed,

@@ -726,7 +726,9 @@ pub fn pseudo_establishes_fixed_containing_block(cascade: &CascadeResult, id: us
         return false;
     };
     let transform = !cv.transform.is_empty() || cv.will_change.contains(WillChange::TRANSFORM);
-    let filter = !cv.filter.is_empty() || cv.will_change.contains(WillChange::FILTER);
+    let filter = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER);
     let contain = cv.contain.contains_positioned_descendants()
         || cv.will_change.contains(WillChange::CONTAIN);
     // An image alone in `content` replaces the box, which makes it atomic
@@ -1068,12 +1070,34 @@ fn is_block_container(display: DisplayValue) -> bool {
     )
 }
 
+/// Whether the group of `cv` is a backdrop root, which bounds what the
+/// backdrop filters of its descendants read (Filter Effects 2 §3.1
+/// <https://drafts.fxtf.org/filter-effects-2/#BackdropRoot>): a filter, an
+/// opacity below 1, a mask, a clip path, a backdrop filter or a blend mode
+/// other than `normal`, or a `will-change` that names one of them. A box
+/// with `display: contents` has no group.
+pub fn establishes_backdrop_root(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    let effect = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.opacity < 1.0
+        || cv.has_mask_image()
+        || cv.clip_path != raikiri_style::property::ClipPath::None
+        || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT);
+    effect && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
 /// Whether a non-positioned box still forms a group of its own: an opacity
 /// group, a transform or a filter. A transform on a box that is not
 /// transformable does not apply, so it forms no group (CSS Transforms 1 §3).
+/// A `will-change` that names a property whose other values form a stacking
+/// context forms one too (CSS Will Change 1 §3).
 fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     element_opacity_layer(document, id, cv).is_some()
         || !cv.filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT)
         || crate::layout::has_applied_transform(document, id, cv)
         || element_compositing_group(document, id, cv)
 }
@@ -1090,6 +1114,7 @@ pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedVa
     (cv.clip_path != raikiri_style::property::ClipPath::None
         || cv.has_mask_image()
         || !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
         && !cv.display.is_inline_flow()

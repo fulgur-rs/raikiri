@@ -180,6 +180,11 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["circle(10px)", "inset(2px)", "polygon(0 0, 10px 0, 0 10px)"],
     ),
     ("filter", false, &["blur(2px)", "grayscale(1)", "sepia(1)"]),
+    (
+        "backdrop-filter",
+        false,
+        &["blur(2px)", "invert(1)", "opacity(0.5)"],
+    ),
     ("table-layout", false, &["fixed", "fixed", "auto"]),
     ("text-overflow", false, &["ellipsis", "ellipsis", "clip"]),
     ("line-clamp", false, &["2", "3", "4"]),

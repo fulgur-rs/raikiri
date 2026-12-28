@@ -646,6 +646,7 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::ClipPath(_)
         // `filter`'s computed value is as specified: embedded lengths stay untouched.
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)

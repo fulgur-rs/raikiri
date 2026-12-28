@@ -723,6 +723,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::Rotate(..)
         | PropertyValue::Scale(..)
         | PropertyValue::Filter(..)
+        | PropertyValue::BackdropFilter(..)
         | PropertyValue::TableLayout(..)
         | PropertyValue::TextOverflow(..)
         | PropertyValue::LineClamp(..)

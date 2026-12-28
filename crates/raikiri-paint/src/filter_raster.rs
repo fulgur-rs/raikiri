@@ -486,6 +486,9 @@ pub(crate) fn drawn_bounds(scene: &anyrender::Scene) -> Rect {
             RenderCommand::PopLayer => {
                 reaches.pop();
             }
+            // A fill without area paints nothing, such as the markers of
+            // the backdrop recording.
+            RenderCommand::Fill(fill) if fill.shape.bounding_box().area() == 0.0 => {}
             RenderCommand::Fill(fill) => {
                 add(
                     fill.transform
