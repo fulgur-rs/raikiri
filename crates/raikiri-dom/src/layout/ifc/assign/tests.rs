@@ -2133,6 +2133,12 @@ fn rendering_diagnostics_counts_block_pseudo_intrinsic_paragraphs() {
 
 #[test]
 fn continuation_spans_require_the_complete_original_inline_input() {
+    for tag in [Some("span"), Some("strong"), None] {
+        check_complete_inline_input(tag);
+    }
+}
+
+fn check_complete_inline_input(tag: Option<&str>) {
     let mut target = 0;
     let mut child = 0;
     let mut text = 0;
@@ -2140,10 +2146,15 @@ fn continuation_spans_require_the_complete_original_inline_input() {
     let mut fixture = block_fixture("", |doc, root| {
         skipped = doc.append_element(Some(root), "p", Some("display:block"));
         target = doc.append_element(Some(root), "p", Some("display:block"));
-        doc.append_text(target, "before ");
-        child = span(doc, target, "color:red");
-        text = doc.append_text(child, "word");
-        doc.append_text(target, " after");
+        if let Some(tag) = tag {
+            doc.append_text(target, "before ");
+            child = doc.append_element(Some(target), tag, Some("color:red"));
+            text = doc.append_text(child, "word");
+            doc.append_text(target, " after");
+        } else {
+            child = target;
+            text = doc.append_text(target, "before word after");
+        }
     });
     enable(&mut fixture);
     assign(&mut fixture);

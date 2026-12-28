@@ -243,8 +243,9 @@ impl Document {
         }
     }
 
-    /// Reuse complete text-and-span blocks from the first layout of this
-    /// immutable document. Both layouts must use the same fonts and limits.
+    /// Reuse complete paragraphs of text, spans and strong elements from the
+    /// first layout of this immutable document. Both layouts must use the
+    /// same fonts and limits.
     /// Call after setting the resume token and before laying out the window.
     #[doc(hidden)]
     pub fn inherit_continuation_spans(
@@ -275,7 +276,10 @@ impl Document {
             .map(|window| window.paragraphs)
             .unwrap_or_default();
         for id in 0..self.node_count() {
-            if self.nodes[id].children.len() < 2
+            // A paragraph taken directly from the preceding window already
+            // uses the right local node IDs.
+            if self.nodes[id].children.is_empty()
+                || shared.get(id).is_some_and(Option::is_some)
                 || cascade.computed[id].display != DisplayValue::Block
             {
                 continue;
@@ -344,7 +348,10 @@ impl Document {
         {
             return false;
         }
-        let mut has_span = false;
+        if let [text] = children.as_slice() {
+            return same_text(*text, before[0]);
+        }
+        let mut has_inline = false;
         for (&local, &old) in children.iter().zip(before) {
             if same_text(local, old) {
                 continue;
@@ -353,8 +360,8 @@ impl Document {
             let previous = &first.nodes[old];
             let style = &cascade.computed[local];
             if self.source_node_index(local) != Some(old)
-                || node.tag_name() != Some("span")
-                || previous.tag_name() != Some("span")
+                || !matches!(node.tag_name(), Some("span" | "strong"))
+                || previous.tag_name() != node.tag_name()
                 || style.display != DisplayValue::Inline
                 || style.position != PositionValue::Static
                 || style.float != FloatValue::None
@@ -364,9 +371,9 @@ impl Document {
             {
                 return false;
             }
-            has_span = true;
+            has_inline = true;
         }
-        has_span
+        has_inline
     }
 
     /// The block boundary used to build a compact window, in local IDs.
