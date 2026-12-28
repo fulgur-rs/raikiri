@@ -22,6 +22,7 @@ use crate::layout::dispatch::{
     fit_content_room, measure_against_parent_height, pads_by_percentage_on_physical_axes,
     with_orthogonal_fit_content,
 };
+use crate::layout::float_shape::FlowAxes;
 use crate::layout::protocol::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, CollapsibleMarginSet, FloatDirection,
     LayoutInput, LayoutOutput, NodeId, OofCandidate, OofCandidates, OofPosition,
@@ -2949,21 +2950,34 @@ fn measure_float(
         width: geometry.axes.inline_extent(output_size) + inline_margin,
         height: geometry.axes.block_extent(output_size) + block_margin,
     };
-    let shape = (!vertical)
-        .then(|| {
-            crate::layout::float_shape::FloatShape::of_node(
-                tree.style_views.cascade(),
-                &*tree.document,
-                node,
-                &crate::layout::float_shape::FloatBoxes {
-                    size: (margin_box.width, margin_box.height),
-                    margin,
-                    containing_width: geometry.width,
-                },
-            )
-        })
-        .flatten()
-        .map(std::sync::Arc::new);
+    let axes = match geometry.axes.writing_mode() {
+        WritingMode::HorizontalTb => FlowAxes::Physical,
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => FlowAxes::Swapped {
+            right_to_left: true,
+            from_bottom: false,
+        },
+        // The lines of a `sideways-lr` paragraph and its floats measure
+        // their inline offsets from the line-left edge, the bottom.
+        mode => FlowAxes::Swapped {
+            right_to_left: false,
+            from_bottom: mode == WritingMode::SidewaysLr,
+        },
+    };
+    let shape = crate::layout::float_shape::FloatShape::in_flow(
+        tree.style_views.cascade(),
+        &*tree.document,
+        node,
+        &crate::layout::float_shape::FloatBoxes {
+            size: (
+                output_size.width + margin.left + margin.right,
+                output_size.height + margin.top + margin.bottom,
+            ),
+            margin,
+            containing_width: geometry.width,
+        },
+        axes,
+    )
+    .map(std::sync::Arc::new);
     TentativeFloat {
         node,
         shape,
