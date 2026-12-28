@@ -58,6 +58,14 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         PropertyValue::ContainerType(kind) => Some(kind.as_css_str().to_owned()),
         PropertyValue::ContextualColor(color) => serialize_one_color(color.source.as_ref()),
         PropertyValue::All(keyword) => Some(keyword.as_css_str().to_owned()),
+        PropertyValue::ColumnRuleBreak(value) | PropertyValue::RowRuleBreak(value) => {
+            Some(value.as_css_str().to_owned())
+        }
+        PropertyValue::ColumnRuleVisibilityItems(value)
+        | PropertyValue::RowRuleVisibilityItems(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::RuleOverlap(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::GapRuleInset(_, inset) => serialize_gap_rule_inset(inset),
+        PropertyValue::GapRuleShorthand(shorthand) => serialize_gap_rule_shorthand(shorthand),
         PropertyValue::Fill(text)
         | PropertyValue::Stroke(text)
         | PropertyValue::FillOpacity(text)
@@ -84,6 +92,14 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         )),
         PropertyValue::ColumnSpan(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TransformBox(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::CornerTopLeftShape(shape)
+        | PropertyValue::CornerTopRightShape(shape)
+        | PropertyValue::CornerBottomRightShape(shape)
+        | PropertyValue::CornerBottomLeftShape(shape) => Some(shape.to_css_string()),
+        PropertyValue::CornerShape(shapes) => Some(serialize_corner_shapes(shapes)),
+        PropertyValue::TextBoxTrim(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::TextBoxEdge(value) => Some(value.to_css_string()),
+        PropertyValue::TextBox(value) => Some(value.to_css_string()),
         PropertyValue::ColumnWrap(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::AspectRatio(value) => Some(serialize_aspect_ratio(*value)),
         PropertyValue::ContainIntrinsicWidth(size)
@@ -722,11 +738,20 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::Translate(..)
         | PropertyValue::Rotate(..)
         | PropertyValue::Scale(..)
+        | PropertyValue::OffsetPath(..)
+        | PropertyValue::OffsetDistance(..)
+        | PropertyValue::OffsetPosition(..)
+        | PropertyValue::OffsetAnchor(..)
+        | PropertyValue::OffsetRotate(..)
         | PropertyValue::Filter(..)
+        | PropertyValue::BackdropFilter(..)
         | PropertyValue::TableLayout(..)
         | PropertyValue::TextOverflow(..)
         | PropertyValue::LineClamp(..)
         | PropertyValue::WebkitBoxOrient(..)
+        | PropertyValue::RowRuleWidth(..)
+        | PropertyValue::RowRuleStyle(..)
+        | PropertyValue::RowRuleColor(..)
         | PropertyValue::BorderCollapse(..)
         | PropertyValue::BorderSpacing(..)
         | PropertyValue::CaptionSide(..)
@@ -1596,6 +1621,58 @@ pub(crate) fn serialize_sides<T: PartialEq>(
     }
 }
 
+/// Serializes one gap rule inset, or `None` for a `calc()`, which keeps its
+/// authored text.
+fn serialize_gap_rule_inset(inset: &LengthOrNormal) -> Option<String> {
+    match inset {
+        LengthOrNormal::Length(length) => Some(serialize_length(length)),
+        LengthOrNormal::Normal => Some("overlap-join".to_owned()),
+        LengthOrNormal::Calc(_) => None,
+    }
+}
+
+/// Serializes the inset shorthands of the gap rules (CSS Gaps 1 §4.4). A
+/// pair collapses to one value when its two values are equal, and the full
+/// `edge edge / interior interior` form collapses only when all four are; a
+/// shorthand of both axes needs the same values in each. Other gap rule
+/// shorthands keep their authored text.
+fn serialize_gap_rule_shorthand(shorthand: &GapRuleShorthand) -> Option<String> {
+    let values = shorthand
+        .longhands
+        .iter()
+        .map(|longhand| match longhand {
+            PropertyValue::GapRuleInset(_, inset) => serialize_gap_rule_inset(inset),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let both_axes = matches!(
+        shorthand.key,
+        PropertyKey::RuleEdgeInset
+            | PropertyKey::RuleInteriorInset
+            | PropertyKey::RuleInsetStart
+            | PropertyKey::RuleInsetEnd
+            | PropertyKey::RuleInset
+    );
+    let values = if both_axes {
+        let (column, row) = values.split_at(values.len() / 2);
+        if column != row {
+            return None;
+        }
+        column
+    } else {
+        &values[..]
+    };
+    match values {
+        [start, end] if start == end => Some(start.clone()),
+        [start, end] => Some(format!("{start} {end}")),
+        [first, ..] if values.iter().all(|value| value == first) => Some(first.clone()),
+        [edge_start, edge_end, interior_start, interior_end] => Some(format!(
+            "{edge_start} {edge_end} / {interior_start} {interior_end}"
+        )),
+        _ => None,
+    }
+}
+
 /// Collapses a [`StartEnd`] value using the CSS Logical Properties 2-value
 /// shorthand serialization rule: `start == end` -> one value, else two,
 /// in start/end order.
@@ -1627,4 +1704,25 @@ fn serialize_overflow_clip_margin(margin: &OverflowClipMargin) -> String {
         (Some(visual_box), false) => format!("{visual_box} {}", serialize_length(&margin.offset)),
         (None, _) => serialize_length(&margin.offset),
     }
+}
+
+/// `corner-shape` as its shortest form: the bottom left value is left out
+/// when it repeats the top right one, the bottom right when it repeats the
+/// top left, and the top right when it repeats the top left.
+fn serialize_corner_shapes(shapes: &[CornerShape; 4]) -> String {
+    let [top_left, top_right, bottom_right, bottom_left] = *shapes;
+    let count = if bottom_left != top_right {
+        4
+    } else if bottom_right != top_left {
+        3
+    } else if top_right != top_left {
+        2
+    } else {
+        1
+    };
+    shapes[..count]
+        .iter()
+        .map(|shape| shape.to_css_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }

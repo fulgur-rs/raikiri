@@ -725,6 +725,8 @@ fn write_transform<'a>(functions: &[ComputedTransformFunction], out: &'a mut Str
             }
             ComputedTransformFunction::SkewX(x) => write!(out, "skew({}deg,0deg)", x.0),
             ComputedTransformFunction::SkewY(y) => write!(out, "skew(0deg,{}deg)", y.0),
+            // An SVG element does not move along an `offset-path`.
+            ComputedTransformFunction::OffsetPath => write!(out, "scale(1,1)"),
         };
     }
     out

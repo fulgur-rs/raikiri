@@ -5981,6 +5981,7 @@ fn border_radius_box_shadow_and_outline_compute_through_cascade() {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(32.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(64.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     );
     assert_eq!(
@@ -9266,6 +9267,7 @@ fn apply_winners_direct_border_radius_inherit() {
         top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
         bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Percent(30.0).into(),
         bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+        shape: [crate::property::CornerShape::Round; 4],
     };
     let custom_properties = CustomPropertyEnvironment::from_map(HashMap::new());
     apply_winners(
@@ -14508,4 +14510,30 @@ fn applying_a_mask_shorthand_directly_sets_its_longhands() {
         target.mask_composite.as_deref(),
         Some(&[MaskComposite::Add, MaskComposite::Subtract][..])
     );
+}
+
+#[test]
+fn apply_value_direct_corner_shape_sets_every_corner() {
+    use crate::property::CornerShape;
+    let mut cv = SpecifiedValues::initial();
+    let shapes = [
+        CornerShape::Bevel,
+        CornerShape::Scoop,
+        CornerShape::Notch,
+        CornerShape::Superellipse(3.0),
+    ];
+    apply_value(PropertyValue::CornerShape(shapes), &mut cv);
+    assert_eq!(cv.corner_shape, shapes);
+}
+
+#[test]
+fn apply_value_text_box_shorthand_sets_both_longhands() {
+    let mut cv = SpecifiedValues::initial();
+    let shorthand = crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    };
+    apply_value(PropertyValue::TextBox(shorthand), &mut cv);
+    assert_eq!(cv.text_box_trim, crate::property::TextBoxTrim::TrimEnd);
+    assert_eq!(cv.text_box_edge, crate::property::TextBoxEdge::Auto);
 }

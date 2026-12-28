@@ -34,7 +34,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let opacity = raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv);
         let compositing =
             raikiri_dom::paint_rules::element_compositing_group(self.document, node_id, cv);
-        if opacity.is_none() && !compositing && !self.blend_isolators.contains(&node_id) {
+        // Filter Effects 2 §3.1: a backdrop root bounds the backdrop of the
+        // elements it contains, so it paints as a group of its own, which a
+        // `will-change` alone forms too.
+        let backdrop_root = self.backdrops
+            && raikiri_dom::paint_rules::establishes_backdrop_root(self.document, node_id, cv);
+        if opacity.is_none()
+            && !compositing
+            && !backdrop_root
+            && !self.blend_isolators.contains(&node_id)
+        {
             return;
         }
         let page = self.page_rect();
@@ -50,7 +59,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // a filter, a clip and an opacity. A mask is composed over what the
         // group painted, so with a mask the filter runs in a layer of its own
         // inside the group.
-        let filter = compositing.then(|| self.css_filter(element)).flatten();
+        let filter = compositing
+            .then(|| self.css_filter(element, &cv.filter))
+            .flatten();
         let mask = compositing.then(|| self.mask_scene(element)).flatten();
         let (filter, inner_filter) = match mask {
             Some(_) => (None, filter),
@@ -112,6 +123,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(t) = self.trace.as_deref_mut() {
                 t.push(crate::PaintTraceEvent::PushOpacity(node_id, 1.0));
             }
+        }
+        // The backdrop is the first content of the element, so it is drawn
+        // inside the layer of the filter that a mask moves inward, which
+        // then filters it with the rest of the element.
+        if compositing {
+            self.draw_backdrop_filter(element);
+        }
+        if backdrop_root {
+            crate::backdrop_raster::mark(&mut *self.scene, crate::backdrop_raster::Mark::Root);
         }
     }
 
@@ -341,15 +361,49 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         scene.pop_layer();
     }
 
-    /// The filter of the group of `element`.
-    fn css_filter(&self, element: &ElementBox<'w>) -> Option<std::sync::Arc<anyrender::Filter>> {
+    /// Draw the backdrop of `element` through its `backdrop-filter`, first in
+    /// its group and within its border box with the corners rounded (Filter
+    /// Effects 2 §3), as an empty layer whose backdrop filter a raster scene
+    /// runs.
+    fn draw_backdrop_filter(&mut self, element: &ElementBox<'w>) {
+        // Filter Effects 2 §3: the root element has no backdrop.
+        if element.node_id == self.root_id {
+            return;
+        }
+        let Some(filter) = self.css_filter(element, &element.cv.backdrop_filter) else {
+            return;
+        };
+        let (x, y) = (f64::from(element.paint_x), f64::from(element.paint_y));
+        // The painted part of the box, as its background paints it on this
+        // page or column.
+        let width = f64::from(element.layout.size.width);
+        let height = f64::from(element.paint_background_height);
+        let radii = super::used_border_radii(&element.paint_border_radius, width, height);
+        let clip = super::rounded_rect_path(x, y, x + width, y + height, radii);
+        self.scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &clip,
+            None,
+            Some(filter),
+        );
+        self.scene.pop_layer();
+    }
+
+    /// The filter `functions` of `element` as the filter of a layer.
+    fn css_filter(
+        &self,
+        element: &ElementBox<'w>,
+        functions: &[raikiri_style::property::FilterFunction],
+    ) -> Option<std::sync::Arc<anyrender::Filter>> {
         let root = self
             .cascade
             .computed
             .get(self.root_id)
             .unwrap_or(element.cv);
         let viewport = (self.page_box.width, self.page_box.height);
-        compositing::css_filter(element.cv, root, viewport)
+        compositing::css_filter(element.cv, functions, root, viewport)
     }
 
     /// The shape the `clip-path` of `element` clips its group to.

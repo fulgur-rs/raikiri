@@ -977,6 +977,7 @@ fn paints_whole_box_group(cv: &ComputedValues, initial: &ComputedValues) -> bool
     cv.has_mask_image()
         || cv.clip_path != initial.clip_path
         || !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
         || cv.opacity != initial.opacity
         || cv.mix_blend_mode != initial.mix_blend_mode
 }

@@ -74,10 +74,9 @@ impl ReferenceBoxes {
     /// border radius gives that box (CSS Backgrounds 3 §4.3).
     fn rounded(&self, geometry_box: GeometryBox) -> BezPath {
         let border_box = self.border_box;
-        let radii = self
-            .border_radius
-            .used(border_box.width() as f32, border_box.height() as f32)
-            .map(|corner| corner.map(f64::from));
+        let shaped =
+            super::used_border_radii(&self.border_radius, border_box.width(), border_box.height());
+        let radii = *shaped;
         let rect = self.rect(geometry_box);
         // The edges of `rect` measured outward from the border box.
         let grow = [
@@ -101,6 +100,9 @@ impl ReferenceBoxes {
                 [x, y]
             }
         });
+        // Shaped corners follow the curves of the border box moved to the
+        // edges of `rect`.
+        let radii = shaped.inset(radii, (-grow[0], -grow[1], -grow[2], -grow[3]));
         super::rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, radii)
     }
 }
@@ -125,18 +127,19 @@ fn outset(rect: Rect, edges: Edges<f32>) -> Rect {
     )
 }
 
-/// The `filter` of `cv` as the filter of the layer its group paints in, the
-/// functions applied one after the other (Filter Effects 1 §5), with lengths
-/// in the space of the element. `None` when it has no filter, or when the
+/// The `filter` (or `backdrop-filter`) `functions` of `cv` as the filter of
+/// a layer, the functions applied one after the other (Filter Effects 1 §5),
+/// with lengths in the space of the element. `None` when it has no filter, or when the
 /// chain references an SVG filter, which is not supported: a reference to a
 /// filter that does not exist leaves the element unfiltered, which is also
 /// what this draws.
 pub(super) fn css_filter(
     cv: &ComputedValues,
+    functions: &[FilterFunction],
     root: &ComputedValues,
     viewport: (f32, f32),
 ) -> Option<Arc<Filter>> {
-    if cv.filter.is_empty() {
+    if functions.is_empty() {
         return None;
     }
     let context = ResolveContext::with_root_line_height(
@@ -152,7 +155,7 @@ pub(super) fn css_filter(
     // current function: Gaussian blurs one after the other are one blur whose
     // variance is the sum of theirs, which runs once over the image.
     let mut variance: Option<f64> = None;
-    for function in cv.filter.iter() {
+    for function in functions {
         if let FilterFunction::Blur(length) = function {
             let px = resolve_length_percentage(*length, cv.font_size, line_height, &context);
             #[rustfmt::skip]

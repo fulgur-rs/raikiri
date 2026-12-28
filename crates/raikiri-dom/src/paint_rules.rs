@@ -10,7 +10,7 @@ use raikiri_style::property::{
 };
 use raikiri_style::resolve::ComputedOverflowClipMargin;
 use raikiri_style::{CascadeResult, ComputedColumnWidth, ComputedValues, PseudoElem, StyleNodeId};
-use raikiri_traits::{NodeKind, PaintClip, PaintInsets, PaintRect};
+use raikiri_traits::{NodeKind, PaintClip, PaintCornerShapes, PaintInsets, PaintRect};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 
@@ -321,6 +321,7 @@ pub(crate) struct OverflowClipGeometry {
     edges: PaintInsets,
     overflow: OverflowXY,
     corner_radii: Option<[[f32; 2]; 4]>,
+    corner_shapes: Option<PaintCornerShapes>,
 }
 
 impl OverflowClipGeometry {
@@ -329,6 +330,7 @@ impl OverflowClipGeometry {
         edges: PaintInsets::new(0.0, 0.0, 0.0, 0.0),
         overflow: OverflowXY::new(OverflowValue::Visible, OverflowValue::Visible),
         corner_radii: None,
+        corner_shapes: None,
     };
 
     /// An `overflow: clip` axis clips at the overflow clip edge: the box and
@@ -366,11 +368,23 @@ impl OverflowClipGeometry {
             padding,
             replaced,
         );
+        let mut corner_shapes = None;
         let corner_radii = if overflow.x != OverflowValue::Visible
             && overflow.y != OverflowValue::Visible
             && border_radius_applies(cv)
         {
             let mut radii = cv.border_radius.used(border_box.width, border_box.height);
+            let parameters = cv.border_radius.shape.map(|shape| shape.parameter());
+            // A shaped corner is drawn from the border box radii and the clip
+            // edges, so it can cut the clip edge where the conventional
+            // radii of that edge have shrunk to nothing.
+            if parameters.iter().any(|&parameter| parameter != 1.0)
+                && radii
+                    .iter()
+                    .any(|corner| corner[0] > 0.0 && corner[1] > 0.0)
+            {
+                corner_shapes = Some(PaintCornerShapes::new(parameters, radii, edges));
+            }
             for (corner, [x, y]) in radii.iter_mut().zip([
                 [edges.left, edges.top],
                 [edges.right, edges.top],
@@ -393,6 +407,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii,
+            corner_shapes,
         }
     }
 
@@ -410,6 +425,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii: None,
+            corner_shapes: None,
         }
     }
 
@@ -434,13 +450,12 @@ impl OverflowClipGeometry {
         let overflow = OverflowXY::new(x, y);
         // The element's curves were shaped for its own clip edge, so a trimmed
         // or newly bounded clip takes square corners.
-        let corner_radii = self
-            .corner_radii
-            .filter(|_| edges == self.edges && overflow == self.overflow);
+        let unchanged = edges == self.edges && overflow == self.overflow;
         Self {
             edges,
             overflow,
-            corner_radii,
+            corner_radii: self.corner_radii.filter(|_| unchanged),
+            corner_shapes: self.corner_shapes.filter(|_| unchanged),
         }
     }
 
@@ -481,6 +496,7 @@ impl OverflowClipGeometry {
         clip.clip_x = self.overflow.x != OverflowValue::Visible;
         clip.clip_y = self.overflow.y != OverflowValue::Visible;
         clip.corner_radii = self.corner_radii;
+        clip.corner_shapes = self.corner_shapes;
         clip
     }
 }
@@ -726,7 +742,9 @@ pub fn pseudo_establishes_fixed_containing_block(cascade: &CascadeResult, id: us
         return false;
     };
     let transform = !cv.transform.is_empty() || cv.will_change.contains(WillChange::TRANSFORM);
-    let filter = !cv.filter.is_empty() || cv.will_change.contains(WillChange::FILTER);
+    let filter = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER);
     let contain = cv.contain.contains_positioned_descendants()
         || cv.will_change.contains(WillChange::CONTAIN);
     // An image alone in `content` replaces the box, which makes it atomic
@@ -762,6 +780,17 @@ pub fn pseudo_box_transform(
     use crate::page_projection::paint_transform::{box_transform, is_singular};
     let cv = pseudo_transform(cascade, id)?;
     Some((!is_singular(cv)).then(|| box_transform(cv, rect, edges)))
+}
+
+/// The offset transform that `offset-path` gives element `id` (CSS Motion
+/// Path 1 §4), as the matrix `[a, b, c, d, e, f]` about the element's
+/// transform origin, which stands for
+/// [`ComputedTransformFunction::OffsetPath`] in its transform list: the
+/// identity when the element has no `offset-path` or no layout.
+///
+/// [`ComputedTransformFunction::OffsetPath`]: raikiri_style::resolve::ComputedTransformFunction::OffsetPath
+pub fn offset_transform(document: &Document, cascade: &CascadeResult, id: usize) -> [f64; 6] {
+    crate::page_projection::motion_path::offset_matrix(document, cascade, id).0
 }
 
 /// Whether the pseudo-element with generated id `id` composites its boxes,
@@ -1068,12 +1097,34 @@ fn is_block_container(display: DisplayValue) -> bool {
     )
 }
 
+/// Whether the group of `cv` is a backdrop root, which bounds what the
+/// backdrop filters of its descendants read (Filter Effects 2 §3.1
+/// <https://drafts.fxtf.org/filter-effects-2/#BackdropRoot>): a filter, an
+/// opacity below 1, a mask, a clip path, a backdrop filter or a blend mode
+/// other than `normal`, or a `will-change` that names one of them. A box
+/// with `display: contents` has no group.
+pub fn establishes_backdrop_root(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    let effect = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.opacity < 1.0
+        || cv.has_mask_image()
+        || cv.clip_path != raikiri_style::property::ClipPath::None
+        || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT);
+    effect && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
 /// Whether a non-positioned box still forms a group of its own: an opacity
 /// group, a transform or a filter. A transform on a box that is not
 /// transformable does not apply, so it forms no group (CSS Transforms 1 §3).
+/// A `will-change` that names a property whose other values form a stacking
+/// context forms one too (CSS Will Change 1 §3).
 fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     element_opacity_layer(document, id, cv).is_some()
         || !cv.filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT)
         || crate::layout::has_applied_transform(document, id, cv)
         || element_compositing_group(document, id, cv)
 }
@@ -1090,6 +1141,7 @@ pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedVa
     (cv.clip_path != raikiri_style::property::ClipPath::None
         || cv.has_mask_image()
         || !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
         && !cv.display.is_inline_flow()

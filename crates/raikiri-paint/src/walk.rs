@@ -53,6 +53,8 @@ mod box_layers;
 mod box_paint;
 mod child_frames;
 mod compositing;
+mod corner_shape;
+use corner_shape::Radii;
 mod element_background;
 mod element_border;
 mod element_box;
@@ -2439,6 +2441,10 @@ fn walk_document(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
+        backdrops: cascade
+            .computed
+            .iter()
+            .any(|cv| !cv.backdrop_filter.is_empty()),
         clip_outlines: svg_clip::SvgClipOutlines::default(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
@@ -3650,16 +3656,43 @@ fn pixel_crop(
     (x1 > x0 && y1 > y0).then_some(PixelCrop { x0, y0, x1, y1 })
 }
 
-fn used_border_radii(radius: &ComputedBorderRadius, width: f64, height: f64) -> [[f64; 2]; 4] {
-    radius
-        .used(width as f32, height as f32)
-        .map(|corner| corner.map(f64::from))
+fn used_border_radii(radius: &ComputedBorderRadius, width: f64, height: f64) -> Radii {
+    Radii::new(
+        radius
+            .used(width as f32, height as f32)
+            .map(|corner| corner.map(f64::from)),
+        radius.shape.map(|shape| f64::from(shape.parameter())),
+    )
 }
 
-fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f64; 2]; 4] {
+/// The corners of a clip edge with the used radii `radii` and, when one of
+/// them is not `round`, the shapes `shapes` of the border box around it.
+fn clip_radii(radii: [[f32; 2]; 4], shapes: Option<raikiri_traits::PaintCornerShapes>) -> Radii {
+    let radii = radii.map(|corner| corner.map(f64::from));
+    let Some(shapes) = shapes else {
+        return radii.into();
+    };
+    let insets = shapes.insets;
+    Radii::new(
+        shapes.border_radii.map(|corner| corner.map(f64::from)),
+        shapes.parameters.map(f64::from),
+    )
+    .inset(
+        radii,
+        (
+            f64::from(insets.left),
+            f64::from(insets.top),
+            f64::from(insets.right),
+            f64::from(insets.bottom),
+        ),
+    )
+}
+
+fn inset_border_radii(radii: impl Into<Radii>, inset: (f64, f64, f64, f64)) -> Radii {
+    let radii = radii.into();
     let (left, top, right, bottom) = inset;
     let insets = [[left, top], [right, top], [right, bottom], [left, bottom]];
-    std::array::from_fn(|index| {
+    let inner = std::array::from_fn(|index| {
         let x = (radii[index][0] - insets[index][0]).max(0.0);
         let y = (radii[index][1] - insets[index][1]).max(0.0);
         if x == 0.0 || y == 0.0 {
@@ -3667,7 +3700,20 @@ fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f6
         } else {
             [x, y]
         }
-    })
+    });
+    radii.inset(inner, inset)
+}
+
+/// The outline of a box with the corners `radii` as one closed line to
+/// stroke: [`rounded_rect_path`] for round corners, which is a single
+/// contour, and a contour through the shaped curves otherwise.
+fn outline_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: impl Into<Radii>) -> BezPath {
+    let radii = radii.into();
+    if radii.shaped() {
+        corner_shape::shaped_outline_path(x0, y0, x1, y1, &radii)
+    } else {
+        rounded_rect_path(x0, y0, x1, y1, radii)
+    }
 }
 
 /// A CSS rounded rectangle with used corner pairs.
@@ -3677,7 +3723,12 @@ fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f6
 /// section 4.2), rather than rescaling the curve to the smaller rectangle.
 /// When cropped diagonal curves cross, use their common convex outline.
 /// Ordinary and single-corner paths retain their cubic arcs.
-fn rounded_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: [[f64; 2]; 4]) -> BezPath {
+fn rounded_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: impl Into<Radii>) -> BezPath {
+    let radii = radii.into();
+    if radii.shaped() {
+        return corner_shape::shaped_rect_path(x0, y0, x1, y1, &radii);
+    }
+    let radii = *radii;
     let mut path = BezPath::new();
     if x1 <= x0 || y1 <= y0 {
         return path;
@@ -4044,7 +4095,13 @@ pub(crate) fn paint_element_box_shadows(
         // pixel more covers antialiasing at its edge.
         let extent = 2.5 * std_dev + 1.0;
         reach = reach.union(rect.inflate(extent, extent));
-        painted.push((rect, color, spread_radius(radius, spread), std_dev));
+        // A shadow of shaped corners without blur is the shape outside the
+        // border box by the spread.
+        let shape = (radii.shaped() && std_dev == 0.0).then(|| {
+            let spread_radii = radii.map(|corner| corner.map(|r| spread_radius(r, spread)));
+            radii.inset(spread_radii, (-spread, -spread, -spread, -spread))
+        });
+        painted.push((rect, color, spread_radius(radius, spread), std_dev, shape));
     }
     if painted.is_empty() {
         return;
@@ -4064,14 +4121,14 @@ pub(crate) fn paint_element_box_shadows(
         .reverse_subpaths(),
     );
     scene.push_clip_layer(Affine::IDENTITY, &clip);
-    for (rect, color, radius, std_dev) in painted {
-        scene.draw_box_shadow(
-            Affine::IDENTITY,
-            rect,
-            Color::from_rgba8(color.r, color.g, color.b, color.a),
-            radius,
-            std_dev,
-        );
+    for (rect, color, radius, std_dev, shape) in painted {
+        let color = Color::from_rgba8(color.r, color.g, color.b, color.a);
+        if let Some(shape) = shape {
+            let path = rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, shape);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+        } else {
+            scene.draw_box_shadow(Affine::IDENTITY, rect, color, radius, std_dev);
+        }
     }
     scene.pop_layer();
 }
@@ -4215,6 +4272,17 @@ pub(crate) fn paint_element_inset_box_shadows(
             let mut path = BezPath::new();
             path.extend(kurbo::Shape::path_elements(&padding_box, 0.1));
             if open {
+                // Shaped corners of the hole follow the curves of the
+                // padding edge moved inwards by the spread.
+                let hole_radii = radii.inset(
+                    hole_radii,
+                    (
+                        spread - past(cut_left, offset_x),
+                        spread - past(cut_top, offset_y),
+                        spread - past(cut_right, -offset_x),
+                        spread - past(cut_bottom, -offset_y),
+                    ),
+                );
                 path.extend(
                     rounded_rect_path(hole.x0, hole.y0, hole.x1, hole.y1, hole_radii)
                         .reverse_subpaths(),
@@ -4330,10 +4398,11 @@ pub(crate) fn paint_element_border_rounded(
 fn fill_rounded_border_ring(
     scene: &mut impl PaintScene,
     (abs_x, abs_y, width, height): (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<Radii>,
     stroke_width: f64,
     color: Color,
 ) {
+    let radii = radii.into();
     // Chromium paints a border on the edges of the box snapped to whole
     // pixels.
     let (left, top) = ((abs_x as f64).round(), (abs_y as f64).round());
@@ -5156,6 +5225,7 @@ pub(crate) fn element_transform(
     width: f32,
     height: f32,
     insets: PaintInsets,
+    offset: Affine,
 ) -> Affine {
     // Border backgrounds and borders use this same snapped paint box.
     let border_x = (x as f64).round();
@@ -5201,6 +5271,7 @@ pub(crate) fn element_transform(
             ComputedTransformFunction::SkewY(y) => {
                 Affine::new([1.0, (y.0 as f64).to_radians().tan(), 0.0, 1.0, 0.0, 0.0])
             }
+            ComputedTransformFunction::OffsetPath => offset,
         };
     }
     matrix * Affine::translate((-origin.0, -origin.1))
@@ -5580,13 +5651,18 @@ fn push_overflow_clip(
             clip.y1 = bounds.y1;
         }
     }
-    let rounded = resolved.corner_radii.map(|radii| {
+    // Shaped corners can cut the clip edge even where its conventional
+    // radii are all zero.
+    let radii = resolved
+        .corner_radii
+        .or_else(|| resolved.corner_shapes.map(|_| [[0.0; 2]; 4]));
+    let rounded = radii.map(|radii| {
         rounded_rect_path(
             clip.x0,
             clip.y0,
             clip.x1,
             clip.y1,
-            radii.map(|corner| corner.map(f64::from)),
+            clip_radii(radii, resolved.corner_shapes),
         )
     });
     if let Some(rounded) = rounded {

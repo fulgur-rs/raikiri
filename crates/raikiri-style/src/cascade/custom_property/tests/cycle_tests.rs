@@ -180,7 +180,10 @@ fn work_counts_input_bytes_and_nonlocal_references_too() {
     let mut work = CycleWork::default();
     assert!(find_cycle_members_with_work(&local, &mut work).is_empty());
     assert_eq!(work.references, 128);
-    assert_eq!(work.input_bytes, local.values().map(SmolStr::len).sum());
+    assert_eq!(
+        work.input_bytes,
+        local.values().map(SmolStr::len).sum::<usize>()
+    );
     assert!(work.steps <= 16 * (local.len() + work.references));
 }
 

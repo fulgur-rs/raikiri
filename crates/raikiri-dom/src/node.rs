@@ -746,12 +746,16 @@ pub struct BoxState {
     /// border box. Column rules are drawn in them.
     pub(crate) vertical_column_gaps: Vec<(f32, f32, f32)>,
     /// The gaps between the columns of the rows of a horizontal container
-    /// that `column-height` or `column-wrap` gives rows: for each pair of
-    /// columns that both hold content, the physical x of the middle of the
-    /// gap, the top of the row and its block size, from the border box of
-    /// the container's box that holds the row, with the fragmentainer of that
-    /// box; `None` when the columns of the container do not form rows.
-    pub(crate) row_column_gaps: Option<Vec<(f32, f32, f32, usize)>>,
+    /// that `column-height` or `column-wrap` gives rows, every gap of every
+    /// row; `None` when the columns of the container do not form rows.
+    pub(crate) row_column_gaps: Option<Vec<RowColumnGap>>,
+    /// The gaps between the rows of columns of such a container that lie in
+    /// the same box: the physical y of the middle of the gap, from the border
+    /// box of that box, with its fragmentainer. Row rules are drawn in them.
+    pub(crate) column_row_gaps: Vec<(f32, usize)>,
+    /// Where the tracks, lines and items of a grid or flex container that
+    /// paints gap decorations lie, from its last layout.
+    pub(crate) gap_layout: Option<Box<crate::gap_decorations::GapLayout>>,
     /// Authored writing mode retained for layout features that need the logical axes.
     pub(crate) authored_writing_mode: Option<WritingMode>,
     /// Writing mode inherited through the current DOM at the last style bridge.
@@ -892,6 +896,8 @@ impl BoxState {
             multicol_rows: Vec::new(),
             vertical_column_gaps: Vec::new(),
             row_column_gaps: None,
+            column_row_gaps: Vec::new(),
+            gap_layout: None,
             authored_writing_mode: None,
             used_writing_mode: WritingMode::HorizontalTb,
             under_vertical_writing: false,
@@ -1951,3 +1957,21 @@ pub(crate) mod arena;
 
 #[cfg(test)]
 mod tests;
+
+/// A gap between two columns of a row of columns of a multicol container.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowColumnGap {
+    /// The physical x of the middle of the gap, from the border box of the
+    /// container's box that holds the row.
+    pub(crate) middle: f32,
+    /// The top of the row in that box.
+    pub(crate) top: f32,
+    /// The block size of the row.
+    pub(crate) length: f32,
+    /// The fragmentainer of that box.
+    pub(crate) fragmentainer: usize,
+    /// Whether the columns before and after the gap hold content.
+    pub(crate) occupied: (bool, bool),
+    /// The physical x extents of the columns before and after the gap.
+    pub(crate) columns: [(f32, f32); 2],
+}

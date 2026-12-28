@@ -1664,6 +1664,19 @@ fn run_boxes_segment(
                     let (generated_blocks::Token::Start(block)
                     | generated_blocks::Token::End(block)) = edge;
                     if horizontal || block.on_root_axes {
+                        // The last line of a box whose `text-box-trim` trims
+                        // its end is its last formatted line (CSS Inline 3
+                        // §4.1), though more of the paragraph follows.
+                        if let generated_blocks::Token::End(_) = edge
+                            && open_block
+                                .as_ref()
+                                .is_some_and(|open| open.trims_end_of(lines.len()))
+                            && let Some(last) = lines.last_mut()
+                        {
+                            let end = last.block_offset() + last.block_size();
+                            last.trim_text_box_end();
+                            y -= end - (last.block_offset() + last.block_size());
+                        }
                         let at_start = leading_margin_open
                             && lines.is_empty()
                             && y == 0.0

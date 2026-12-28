@@ -75,6 +75,7 @@ pub mod document;
 pub mod dom_impl;
 #[doc(hidden)]
 pub mod fonts;
+mod gap_decorations;
 pub mod layout;
 #[doc(hidden)]
 pub mod paint_rules;

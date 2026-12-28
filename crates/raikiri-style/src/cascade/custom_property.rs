@@ -451,6 +451,10 @@ fn radius_corner_property(key: PropertyKey) -> Option<&'static str> {
 /// `text-decoration`, `text-emphasis` and `background`.
 pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
     Some(match key {
+        PropertyKey::CornerTopLeftShape => "corner-top-left-shape",
+        PropertyKey::CornerTopRightShape => "corner-top-right-shape",
+        PropertyKey::CornerBottomRightShape => "corner-bottom-right-shape",
+        PropertyKey::CornerBottomLeftShape => "corner-bottom-left-shape",
         PropertyKey::MarginTop => "margin-top",
         PropertyKey::MarginRight => "margin-right",
         PropertyKey::MarginBottom => "margin-bottom",
@@ -518,6 +522,8 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::TextDecorationColor => "text-decoration-color",
         PropertyKey::TextEmphasisStyle => "text-emphasis-style",
         PropertyKey::TextEmphasisColor => "text-emphasis-color",
+        PropertyKey::TextBoxTrim => "text-box-trim",
+        PropertyKey::TextBoxEdge => "text-box-edge",
         PropertyKey::BackgroundColor => "background-color",
         PropertyKey::BackgroundImage => "background-image",
         PropertyKey::BackgroundRepeat => "background-repeat",
@@ -535,7 +541,7 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::MaskClip => "mask-clip",
         PropertyKey::MaskComposite => "mask-composite",
         PropertyKey::MaskMode => "mask-mode",
-        _ => return None,
+        _ => return crate::property::gap_rule_property_name(key),
     })
 }
 
@@ -681,6 +687,15 @@ pub(crate) fn project_deferred_value(
             }
         }
 
+        PropertyValue::CornerShape([top_left, top_right, bottom_right, bottom_left]) => match key {
+            PropertyKey::CornerTopLeftShape => PropertyValue::CornerTopLeftShape(top_left),
+            PropertyKey::CornerTopRightShape => PropertyValue::CornerTopRightShape(top_right),
+            PropertyKey::CornerBottomRightShape => {
+                PropertyValue::CornerBottomRightShape(bottom_right)
+            }
+            PropertyKey::CornerBottomLeftShape => PropertyValue::CornerBottomLeftShape(bottom_left),
+            _ => return None,
+        },
         PropertyValue::BorderRadius(radius) => match key {
             PropertyKey::BorderRadiusTopLeft => PropertyValue::BorderRadiusTopLeft(radius.top_left),
             PropertyKey::BorderRadiusTopRight => {
@@ -1073,6 +1088,11 @@ pub(crate) fn project_deferred_value(
             PropertyKey::ListStyleImage => PropertyValue::ListStyleImage(value.image),
             _ => return None,
         },
+        PropertyValue::TextBox(shorthand) => match key {
+            PropertyKey::TextBoxTrim => PropertyValue::TextBoxTrim(shorthand.trim),
+            PropertyKey::TextBoxEdge => PropertyValue::TextBoxEdge(shorthand.edge),
+            _ => return None,
+        },
         PropertyValue::TextEmphasis(shorthand) => match key {
             crate::property::PropertyKey::TextEmphasisStyle => {
                 PropertyValue::TextEmphasisStyle(shorthand.style)
@@ -1116,6 +1136,7 @@ pub(crate) fn project_deferred_value(
             PropertyKey::ColumnRuleColor => PropertyValue::ColumnRuleColor(rule.color),
             _ => return None,
         },
+        PropertyValue::GapRuleShorthand(shorthand) => shorthand.longhand(key)?,
         PropertyValue::Gap(shorthand) => match key {
             crate::property::PropertyKey::RowGap => PropertyValue::RowGap(shorthand.row),
             crate::property::PropertyKey::ColumnGap => PropertyValue::ColumnGap(shorthand.column),

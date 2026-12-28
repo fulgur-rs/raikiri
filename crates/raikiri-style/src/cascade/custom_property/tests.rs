@@ -739,6 +739,11 @@ fn deferred_projection_covers_supported_shorthands() {
                 PropertyKey::FontFeatureSettings,
             ],
         ),
+        (
+            "text-box",
+            "trim-both cap alphabetic",
+            vec![PropertyKey::TextBoxTrim, PropertyKey::TextBoxEdge],
+        ),
     ];
 
     for (name, source, keys) in cases {
@@ -3438,4 +3443,24 @@ fn var_in_mask_shorthand_projects_each_deferred_longhand() {
         (MaskBox::ContentBox, MaskBox::ContentBox)
     );
     assert_eq!(layer.mode, MaskMode::Luminance);
+}
+
+#[test]
+fn a_corner_shape_projects_onto_its_longhands_only() {
+    let mut input = ParserInput::new("bevel scoop");
+    let shapes = parse_value("corner-shape", &mut Parser::new(&mut input)).unwrap();
+    for (key, shape) in [
+        (PropertyKey::CornerTopLeftShape, "bevel"),
+        (PropertyKey::CornerTopRightShape, "scoop"),
+        (PropertyKey::CornerBottomRightShape, "bevel"),
+        (PropertyKey::CornerBottomLeftShape, "scoop"),
+    ] {
+        let projected = project_deferred_value(shapes.clone(), key).unwrap();
+        assert_eq!(projected.key(), key);
+        assert_eq!(
+            crate::property::serialize_value(&projected).as_deref(),
+            Some(shape)
+        );
+    }
+    assert!(project_deferred_value(shapes, PropertyKey::Color).is_none());
 }

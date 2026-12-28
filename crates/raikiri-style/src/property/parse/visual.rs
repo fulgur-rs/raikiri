@@ -952,7 +952,7 @@ pub(crate) fn parse_mask_image(input: &mut Parser<'_, '_>) -> Option<MaskImage> 
 
 /// Parse `<geometry-box>` (see the [`GeometryBox`] grammar: seven
 /// keywords).
-fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Option<GeometryBox> {
+pub(super) fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Option<GeometryBox> {
     GeometryBox::from_css_ident(input.expect_ident().ok()?)
 }
 
@@ -1003,7 +1003,7 @@ pub(super) fn parse_clip_path(input: &mut Parser<'_, '_>) -> Option<ClipPath> {
 }
 
 /// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.
-fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
+pub(super) fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
     let name = input
         .try_parse(|i| -> Result<String, ParseError<'_, ()>> {
             let token = i.next()?.clone();
@@ -1615,8 +1615,10 @@ pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<Transfor
 }
 
 /// The `<angle>` of `rotate`. Unlike the `rotate()` function, the property
-/// takes no unitless zero.
-fn parse_rotate_angle<'i>(input: &mut Parser<'i, '_>) -> Result<Angle, ParseError<'i, ()>> {
+/// takes no unitless zero; neither do `ray()` and `offset-rotate`.
+pub(super) fn parse_rotate_angle<'i>(
+    input: &mut Parser<'i, '_>,
+) -> Result<Angle, ParseError<'i, ()>> {
     let start = input.state();
     if matches!(input.next(), Ok(Token::Number { .. })) {
         return Err(input.new_custom_error(()));
@@ -2877,6 +2879,10 @@ pub(super) fn parse_will_change(input: &mut Parser<'_, '_>) -> Option<WillChange
             "transform" | "translate" | "rotate" | "scale" | "perspective" => WillChange::TRANSFORM,
             "filter" | "backdrop-filter" => WillChange::FILTER,
             "contain" => WillChange::CONTAIN,
+            // spec: https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+            "opacity" | "clip-path" | "mask" | "mask-image" | "mask-border" | "mix-blend-mode" => {
+                WillChange::BACKDROP_ROOT
+            }
             _ => WillChange::AUTO,
         })
     })

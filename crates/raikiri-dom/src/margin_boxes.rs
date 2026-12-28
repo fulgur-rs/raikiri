@@ -833,7 +833,7 @@ fn finite_or_zero(value: f32) -> f32 {
 
 /// The used px of a box length against `basis`; `None` for `auto` and the
 /// intrinsic sizing keywords, which size the box to its content.
-fn length_or_auto_px(value: &ComputedLengthPercentageOrAuto, basis: f32) -> Option<f32> {
+pub(crate) fn length_or_auto_px(value: &ComputedLengthPercentageOrAuto, basis: f32) -> Option<f32> {
     let px = match value {
         ComputedLengthPercentageOrAuto::Px(px) => *px,
         ComputedLengthPercentageOrAuto::Percent(percent) => basis * percent / 100.0,

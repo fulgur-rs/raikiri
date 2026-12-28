@@ -137,6 +137,7 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
     let specified = SpecifiedValues {
         transform: transform.clone(),
         filter: filter.clone(),
+        backdrop_filter: filter.clone(),
         ..SpecifiedValues::initial()
     };
     let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
@@ -149,6 +150,7 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
         )])
     );
     assert_eq!(computed.filter, filter);
+    assert_eq!(computed.backdrop_filter, filter);
 }
 
 /// CSS Transforms Level 2 §6: translate, rotate and scale apply, in that order, before the
@@ -272,6 +274,7 @@ fn parent_fixture() -> ComputedValues {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(3.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         },
         box_shadow: Arc::new(vec![ComputedBoxShadowItem {
             offset_x: ComputedLength(1.0),
@@ -559,6 +562,20 @@ fn parent_fixture() -> ComputedValues {
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
+        // CSS Motion Path 1 §2: every offset property is non-inherited;
+        // values other than the initial ones.
+        offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),
+        offset_distance: crate::resolve::ComputedLengthPercentageOrCalc::Percent(25.0),
+        offset_position: crate::resolve::ComputedOffsetPosition::Auto,
+        offset_anchor: crate::resolve::ComputedOffsetAnchor::Position(
+            ComputedValues::initial().transform_origin,
+        ),
+        offset_rotate: crate::property::OffsetRotate {
+            mode: crate::property::OffsetRotateMode::Reverse,
+            angle: crate::property::Angle(10.0),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
         // The used list leads with the individual transforms below.
@@ -569,6 +586,7 @@ fn parent_fixture() -> ComputedValues {
             ),
             crate::resolve::ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
             crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0),
+            crate::resolve::ComputedTransformFunction::OffsetPath,
             crate::resolve::ComputedTransformFunction::TranslateX(
                 crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
             ),
@@ -583,6 +601,7 @@ fn parent_fixture() -> ComputedValues {
         )),
         scale: Some(crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited; set a value other than the initial `auto`.
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,
@@ -591,6 +610,7 @@ fn parent_fixture() -> ComputedValues {
             ellipsis: true,
         },
         webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited; set a value other than the initial `separate`.
         border_collapse: BorderCollapseValue::Collapse,
         // CSS Tables 3 §6.1: border-spacing is inherited; set values other than the initial `0px`

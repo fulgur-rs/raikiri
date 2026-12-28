@@ -487,7 +487,7 @@ fn paint_list_marker_emits_text_and_honors_display_none() {
 #[test]
 fn border_radius_normalization_scales_adjacent_edges() {
     assert_eq!(
-        used_border_radii(
+        *used_border_radii(
             &ComputedBorderRadius::all(ComputedLength(80.0)),
             100.0,
             100.0
@@ -1797,6 +1797,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
             100.2,
             10.4,
             PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+            Affine::IDENTITY,
         );
         let actual = matrix * Point::new(0.0, 0.0);
         assert_eq!(actual, Point::new(expected.0, expected.1));
@@ -1816,6 +1817,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         100.2,
         10.4,
         PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
     ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(101.0, 11.0));
 
@@ -1838,6 +1840,7 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         100.2,
         10.4,
         PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
     ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(60.5, -13.0));
 }
@@ -9110,4 +9113,116 @@ fn an_out_of_flow_pseudo_element_box_paints_inside_its_opacity() {
         }
         assert_eq!(red_alphas, [0.5], "{style}");
     }
+}
+
+/// Assert the colors of the pixels `points` of `markup` rendered at
+/// 100x100.
+fn corner_shape_pixel(markup: &str, points: &[((usize, usize), [u8; 4])]) {
+    let scene = transform_markup_scene(markup);
+    let rgba = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |out| out.append_scene(scene, Affine::IDENTITY),
+        100,
+        100,
+    );
+    for &((x, y), expected) in points {
+        let offset = (y * 100 + x) * 4;
+        assert_eq!(
+            &rgba[offset..offset + 4],
+            &expected,
+            "({x}, {y}) in {markup}"
+        );
+    }
+}
+
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const GREEN: [u8; 4] = [0, 128, 0, 255];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+#[test]
+fn an_overflow_clip_follows_shaped_corners() {
+    // A bevel of 50px cuts the corners of a 100px box along x + y = 50.
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;overflow:clip;border-radius:50px;corner-shape:bevel'><div style='width:100px;height:100px;background:green'></div></div></body>",
+        &[((20, 20), WHITE), ((30, 30), GREEN), ((50, 2), GREEN)],
+    );
+}
+
+#[test]
+fn an_overflow_clip_follows_shaped_corners_inside_wide_borders() {
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, yet the bevel moved 20px inwards cuts it along x + y = 20 + 20 *
+    // sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid transparent;overflow:hidden;border-radius:20px;corner-shape:bevel'><div style='width:60px;height:60px;background:green'></div></div></body>",
+        &[((22, 22), WHITE), ((27, 27), GREEN), ((50, 22), GREEN)],
+    );
+}
+
+#[test]
+fn a_spread_shadow_follows_shaped_corners() {
+    // The shadow is the bevel of the box moved outwards by the spread along
+    // its normal: the box's cut lies along x + y = 75, the shadow's along
+    // x + y = 75 - 10 * sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:25px;top:25px;width:50px;height:50px;border-radius:25px;corner-shape:bevel;box-shadow:0 0 0 10px black'></div></body>",
+        &[
+            ((18, 18), WHITE),
+            ((28, 28), WHITE),
+            ((33, 33), BLACK),
+            ((50, 17), BLACK),
+        ],
+    );
+}
+
+#[test]
+fn an_inset_shadow_hole_follows_shaped_corners() {
+    // The hole is the padding edge moved inwards by the spread along the
+    // bevel's normal: its cut lies along x + y = 50 + 10 * sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;background:green;border-radius:50px;corner-shape:bevel;box-shadow:inset 0 0 0 10px black'></div></body>",
+        &[
+            ((20, 20), WHITE),
+            ((30, 30), BLACK),
+            ((40, 40), GREEN),
+            ((50, 5), BLACK),
+        ],
+    );
+}
+
+#[test]
+fn a_clip_path_reference_box_follows_shaped_corners() {
+    // The content box takes the bevel moved 10px inwards: x + y = 50 + 10 *
+    // sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;box-sizing:border-box;width:100px;height:100px;padding:10px;background:green;border-radius:50px;corner-shape:bevel;clip-path:content-box'></div></body>",
+        &[
+            ((30, 30), WHITE),
+            ((34, 34), GREEN),
+            ((50, 12), WHITE),
+            ((50, 16), GREEN),
+        ],
+    );
+}
+
+#[test]
+fn solid_sides_share_a_shaped_corner_reaching_past_the_widths() {
+    // The inner bevel lies along x + y = 20 + 20 * sqrt(2), so the border
+    // reaches past the 20px corner box; each side paints its half of it.
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid black;border-left-color:green;border-radius:20px;corner-shape:bevel'></div></body>",
+        &[
+            ((24, 21), BLACK),
+            ((21, 24), GREEN),
+            ((5, 5), WHITE),
+            ((30, 30), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn a_dashed_border_follows_shaped_corners() {
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;box-sizing:border-box;width:100px;height:100px;border:4px dashed black;border-radius:40px;corner-shape:bevel'></div></body>",
+        &[((2, 2), WHITE), ((50, 50), WHITE)],
+    );
 }

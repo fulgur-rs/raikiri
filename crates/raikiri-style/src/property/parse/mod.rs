@@ -10,7 +10,9 @@ mod box_model;
 mod color;
 mod common;
 mod content;
+mod gap_rules;
 mod layout;
+mod motion;
 mod percent_comparison;
 mod svg;
 mod text;
@@ -23,6 +25,10 @@ pub use color::*;
 pub(crate) use common::*;
 pub use content::parse_consumer_text_value;
 pub(crate) use content::*;
+pub(crate) use gap_rules::{
+    GAP_RULE_PROPERTY_NAMES, gap_rule_longhand_keys, gap_rule_property_name,
+    gap_rule_shorthand_longhands, parse_gap_rule_property,
+};
 pub(crate) use layout::*;
 pub use text::*;
 pub use visual::*;
@@ -1213,6 +1219,9 @@ pub(crate) fn parse_property_grammar(
         "column-rule-width" => parse_border_width_side(input).map(PropertyValue::ColumnRuleWidth),
         "column-rule-style" => parse_border_style_side(input).map(PropertyValue::ColumnRuleStyle),
         "column-rule-color" => parse_border_color(input).map(PropertyValue::ColumnRuleColor),
+        // CSS Gaps 1 row rules, rule breaks, insets, visibility, overlap and
+        // their shorthands.
+        name if GAP_RULE_PROPERTY_NAMES.contains(&name) => parse_gap_rule_property(name, input),
         // CSS Box Alignment Module Level 3 §5.2
         // <https://www.w3.org/TR/css-align-3/#propdef-place-content>.
         "place-content" => parse_place_content_shorthand(input).map(PropertyValue::PlaceContent),
@@ -1552,9 +1561,39 @@ pub(crate) fn parse_property_grammar(
         // <https://www.w3.org/TR/compositing-1/#isolation>. Grammar:
         // `auto | isolate`.
         "isolation" => parse_isolation(input).map(PropertyValue::Isolation),
+        // CSS Borders 4 §5.1 <https://drafts.csswg.org/css-borders-4/#corner-shaping>.
+        "corner-shape" => parse_corner_shapes(input).map(PropertyValue::CornerShape),
+        "corner-top-left-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerTopLeftShape)
+        }
+        "corner-top-right-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerTopRightShape)
+        }
+        "corner-bottom-right-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerBottomRightShape)
+        }
+        "corner-bottom-left-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerBottomLeftShape)
+        }
+        // CSS Inline 3 §4.1-§4.3 <https://drafts.csswg.org/css-inline-3/#text-box-trim>.
+        "text-box-trim" => {
+            TextBoxTrim::from_css_ident(input.expect_ident().ok()?).map(PropertyValue::TextBoxTrim)
+        }
+        "text-box-edge" => parse_text_box_edge(input).map(PropertyValue::TextBoxEdge),
+        "text-box" => parse_text_box_shorthand(input).map(PropertyValue::TextBox),
         // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
         "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::TransformBox),
+        // CSS Motion Path 1 §2 <https://www.w3.org/TR/motion-1/#motion-paths-overview>.
+        "offset-path" => motion::parse_offset_path(input).map(PropertyValue::OffsetPath),
+        "offset-distance" => {
+            motion::parse_offset_distance(input).map(PropertyValue::OffsetDistance)
+        }
+        "offset-position" => {
+            motion::parse_offset_position(input).map(PropertyValue::OffsetPosition)
+        }
+        "offset-anchor" => motion::parse_offset_anchor(input).map(PropertyValue::OffsetAnchor),
+        "offset-rotate" => motion::parse_offset_rotate(input).map(PropertyValue::OffsetRotate),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)
@@ -1629,6 +1668,15 @@ pub(crate) fn parse_property_grammar(
             } else {
                 PropertyValue::Filter(Arc::new(v))
             }
+        }),
+        // Filter Effects 2 §3 <https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty>:
+        // the grammar of `filter`.
+        "backdrop-filter" => parse_filter(input).map(|v| {
+            PropertyValue::BackdropFilter(if v.is_empty() {
+                empty_filter_list()
+            } else {
+                Arc::new(v)
+            })
         }),
         _ => None,
     }
@@ -1725,4 +1773,72 @@ pub(crate) fn contains_function_in_source(input: &str, wanted: &str) -> bool {
     let mut parser_input = ParserInput::new(input);
     let mut parser = Parser::new(&mut parser_input);
     scan(&mut parser, wanted)
+}
+
+/// One `<corner-shape-value>`: `round | scoop | bevel | notch | square |
+/// squircle | superellipse(<number> | infinity | -infinity)` (CSS Borders 4
+/// §5.1).
+fn parse_corner_shape(input: &mut Parser<'_, '_>) -> Option<CornerShape> {
+    let location = input.current_source_location();
+    match input.next().ok()?.clone() {
+        Token::Ident(name) => cssparser::match_ignore_ascii_case! { &name,
+            "round" => Some(CornerShape::Round),
+            "scoop" => Some(CornerShape::Scoop),
+            "bevel" => Some(CornerShape::Bevel),
+            "notch" => Some(CornerShape::Notch),
+            "square" => Some(CornerShape::Square),
+            "squircle" => Some(CornerShape::Squircle),
+            _ => None,
+        },
+        Token::Function(name) if name.eq_ignore_ascii_case("superellipse") => input
+            .parse_nested_block(|input| {
+                let parameter = match input.try_parse(expect_number_stable) {
+                    // A number that is not one has no shape.
+                    Ok(number) => Some(number)
+                        .filter(|number| !number.is_nan())
+                        .ok_or(location.new_custom_error(()))?,
+                    Err(_) => {
+                        let ident = input.expect_ident()?.clone();
+                        cssparser::match_ignore_ascii_case! { &ident,
+                            "infinity" => f32::INFINITY,
+                            "-infinity" => f32::NEG_INFINITY,
+                            _ => return Err(location.new_custom_error(())),
+                        }
+                    }
+                };
+                input.expect_exhausted()?;
+                Ok::<_, ParseError<'_, ()>>(CornerShape::Superellipse(parameter))
+            })
+            .ok(),
+        _ => None,
+    }
+}
+
+/// A `corner-*-shape` longhand: one shape and nothing after it.
+fn parse_entire_corner_shape(input: &mut Parser<'_, '_>) -> Option<CornerShape> {
+    let shape = parse_corner_shape(input)?;
+    input.expect_exhausted().ok()?;
+    Some(shape)
+}
+
+/// `corner-shape`: one to four shapes, for the top left, top right, bottom
+/// right and bottom left corners, the missing ones copied from the opposite
+/// corner as `border-radius` does (CSS Borders 4 §5.1).
+fn parse_corner_shapes(input: &mut Parser<'_, '_>) -> Option<[CornerShape; 4]> {
+    let mut shapes = Vec::with_capacity(4);
+    while !input.is_exhausted() {
+        if shapes.len() == 4 {
+            return None;
+        }
+        shapes.push(parse_corner_shape(input)?);
+    }
+    Some(match shapes[..] {
+        [all] => [all; 4],
+        [diagonal, other] => [diagonal, other, diagonal, other],
+        [top_left, other, bottom_right] => [top_left, other, bottom_right, other],
+        [top_left, top_right, bottom_right, bottom_left] => {
+            [top_left, top_right, bottom_right, bottom_left]
+        }
+        _ => return None,
+    })
 }

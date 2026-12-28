@@ -119,6 +119,10 @@ pub(super) struct PaintWalk<'w, S> {
     /// The stacking contexts that isolate an element that blends with
     /// their content (see [`raikiri_dom::paint_rules::blend_isolating_contexts`]).
     pub(super) blend_isolators: HashSet<usize>,
+    /// Whether an element of the page has a backdrop filter, so that the
+    /// groups that are backdrop roots are marked as such (see
+    /// [`crate::backdrop_raster`]).
+    pub(super) backdrops: bool,
     /// The outlines of the SVG clip paths that `clip-path: url()` names,
     /// found once per reference.
     pub(super) clip_outlines: super::svg_clip::SvgClipOutlines,
