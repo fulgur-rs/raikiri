@@ -23,6 +23,9 @@ fn offset(style: &str, extra: &str) -> [f64; 6] {
 
 const SVG: &str = "<svg width=\"0\" height=\"0\">\
     <rect id=\"r\" x=\"10\" y=\"20\" width=\"100\" height=\"50\"/>\
+    <rect id=\"rr\" width=\"100\" height=\"50\" rx=\"10\"/>\
+    <rect id=\"rc\" width=\"100\" height=\"50\" rx=\"80\" ry=\"8\"/>\
+    <rect id=\"rb\" width=\"100\" height=\"50\" rx=\"-1\" ry=\"oops\"/>\
     <line id=\"l\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"40\"/>\
     <polyline id=\"pl\" points=\"0,0 30,0 30,40\"/>\
     <polygon id=\"pg\" points=\"0,0 40,0 40,30\"/>\
@@ -57,6 +60,11 @@ fn svg_shape_elements_lay_their_paths_in_the_reference_box() {
             "offset-path: url(#r); offset-distance: 110px",
             to(110.0, 30.0),
         ),
+        // A missing radius takes the other's value; a radius stops at half
+        // its side; an invalid one is missing.
+        ("offset-path: url(#rr)", to(10.0, 0.0)),
+        ("offset-path: url(#rc)", to(50.0, 0.0)),
+        ("offset-path: url(#rb)", to(0.0, 0.0)),
         ("offset-path: url(#l); offset-distance: 50%", to(0.0, 20.0)),
         (
             "offset-path: url(#pl); offset-distance: 50px",

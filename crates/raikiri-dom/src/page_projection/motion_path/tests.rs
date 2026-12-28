@@ -62,6 +62,11 @@ fn a_closed_path_wraps_and_an_open_one_stops_at_its_ends() {
     assert_near(path_point(&open, false, &px(500.0)).0, (100.0, 100.0));
     assert_angle(path_point(&open, false, &px(500.0)).1, 90.0);
     assert_near(path_point(&open, false, &px(-20.0)).0, (0.0, 0.0));
+    // Where two segments meet, the direction is that of the one that starts
+    // there.
+    let (point, direction) = path_point(&open, false, &px(100.0));
+    assert_near(point, (100.0, 0.0));
+    assert_angle(direction, 90.0);
 }
 
 #[test]
@@ -179,4 +184,20 @@ fn segments_without_length_are_skipped_and_curves_have_tangents() {
     let curve = BezPath::from_svg("M0,0 Q10,0 10,10").unwrap();
     assert_angle(path_point(&curve, false, &percent(0.0)).1, 0.0);
     assert_angle(path_point(&curve, false, &percent(100.0)).1, 90.0);
+}
+
+#[test]
+fn a_control_point_on_an_end_gives_the_direction_of_the_next_one() {
+    for (source, start, end) in [
+        // The first control point on the start, the last on the end.
+        ("M0,0 C0,0 0,100 0,100", 90.0, 90.0),
+        ("M0,0 C0,0 0,0 100,0", 0.0, 0.0),
+        ("M0,0 C100,0 100,0 100,0", 0.0, 0.0),
+        ("M0,0 Q0,0 0,10", 90.0, 90.0),
+        ("M0,0 Q10,10 10,10", 45.0, 45.0),
+    ] {
+        let curve = BezPath::from_svg(source).unwrap();
+        assert_angle(path_point(&curve, false, &percent(0.0)).1, start);
+        assert_angle(path_point(&curve, false, &percent(100.0)).1, end);
+    }
 }

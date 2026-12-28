@@ -520,16 +520,24 @@ fn svg_shape_path(
             let closed = matches!(path.elements().last(), Some(PathEl::ClosePath));
             (path, closed)
         }
-        "rect" => (
-            rounded_rect(
-                Rect::from_origin_size(
-                    (number("x")?, number("y")?),
-                    (number("width")?.max(0.0), number("height")?.max(0.0)),
-                ),
-                [[0.0; 2]; 4],
-            ),
-            true,
-        ),
+        "rect" => {
+            let size = (number("width")?.max(0.0), number("height")?.max(0.0));
+            // SVG 2 §10.2: a missing or invalid radius is `auto`, which takes
+            // the other's value; each is at most half its side.
+            let radius = |attribute: &str| {
+                let value = document.element_attribute(id, attribute)?;
+                let value = value.trim().trim_end_matches("px").parse::<f64>().ok();
+                value.filter(|value| value.is_finite() && *value >= 0.0)
+            };
+            let (rx, ry) = match (radius("rx"), radius("ry")) {
+                (Some(rx), Some(ry)) => (rx, ry),
+                (Some(r), None) | (None, Some(r)) => (r, r),
+                (None, None) => (0.0, 0.0),
+            };
+            let corner = [rx.min(size.0 / 2.0), ry.min(size.1 / 2.0)];
+            let rect = Rect::from_origin_size((number("x")?, number("y")?), size);
+            (rounded_rect(rect, [corner; 4]), true)
+        }
         "circle" => {
             let r = number("r")?.max(0.0);
             (
@@ -647,8 +655,10 @@ fn path_point(path: &BezPath, closed: bool, cv: &ComputedValues) -> (Point, f64)
     } else {
         distance.clamp(0.0, total)
     };
+    // A point where two segments meet takes the direction of the one that
+    // starts there (SVG 2 §9.5.1 path directionality).
     for &(segment, length) in init {
-        if remaining <= length {
+        if remaining < length {
             let t = segment.inv_arclen(remaining, ACCURACY);
             return (segment.eval(t), direction(segment, t));
         }
@@ -661,10 +671,37 @@ fn path_point(path: &BezPath, closed: bool, cv: &ComputedValues) -> (Point, f64)
 
 /// The direction of `segment` at `t`, in degrees clockwise from the x axis.
 fn direction(segment: PathSeg, t: f64) -> f64 {
-    let tangent = match segment {
-        PathSeg::Line(line) => line.p1 - line.p0,
-        PathSeg::Quad(quad) => quad.deriv().eval(t).to_vec2(),
-        PathSeg::Cubic(cubic) => cubic.deriv().eval(t).to_vec2(),
+    let (tangent, points) = match segment {
+        PathSeg::Line(line) => (line.p1 - line.p0, vec![line.p0, line.p1]),
+        PathSeg::Quad(quad) => (
+            quad.deriv().eval(t).to_vec2(),
+            vec![quad.p0, quad.p1, quad.p2],
+        ),
+        PathSeg::Cubic(cubic) => (
+            cubic.deriv().eval(t).to_vec2(),
+            vec![cubic.p0, cubic.p1, cubic.p2, cubic.p3],
+        ),
+    };
+    // A control point on an end of a curve leaves no derivative there; the
+    // direction is then toward the nearest other control point (SVG 2
+    // §9.5.1 path directionality).
+    let tangent = if tangent.hypot2() > 0.0 {
+        tangent
+    } else if t < 0.5 {
+        let start = points[0];
+        points[1..]
+            .iter()
+            .map(|point| *point - start)
+            .find(|offset| offset.hypot2() > 0.0)
+            .unwrap_or_default()
+    } else {
+        let end = points[points.len() - 1];
+        points[..points.len() - 1]
+            .iter()
+            .rev()
+            .map(|point| end - *point)
+            .find(|offset| offset.hypot2() > 0.0)
+            .unwrap_or_default()
     };
     tangent.y.atan2(tangent.x).to_degrees()
 }
