@@ -1267,8 +1267,13 @@ fn scale_percent_widths(
                 continue;
             }
             let page_index = page_origins.page_index_for_y(current_abs_y(document, node_id));
+            let index = if page_widths.len() == 3 {
+                page_origins.slot(page_index as usize)
+            } else {
+                page_index as usize
+            };
             let Some(target_width) = page_widths
-                .get(page_index as usize)
+                .get(index)
                 .copied()
                 .filter(|width| width.is_finite() && *width > 0.0)
             else {
@@ -1984,6 +1989,9 @@ pub struct PageImageOptions<'a> {
 }
 
 /// Borrowed settings for [`layout_pages_with_options`].
+///
+/// [`PageLayoutControl::with_page_sides`] opts into three entries for the
+/// first, left and right pages in place of the default tail rules below.
 #[derive(Default)]
 #[doc(hidden)]
 pub struct PageLayoutOptions<'a> {
@@ -2017,7 +2025,14 @@ pub struct PageLayoutControl<'a> {
     abort_check: Option<&'a dyn Fn() -> bool>,
     truncate_at_page_limit: bool,
     page_limit_reached: Cell<bool>,
-    cumulative_tail: bool,
+    tail: PageTail,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageTail {
+    Fixed,
+    Cumulative,
+    Sides,
 }
 
 impl<'a> PageLayoutControl<'a> {
@@ -2028,7 +2043,7 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: false,
             page_limit_reached: Cell::new(false),
-            cumulative_tail: false,
+            tail: PageTail::Fixed,
         }
     }
 
@@ -2044,11 +2059,11 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: true,
             page_limit_reached: Cell::new(false),
-            cumulative_tail: false,
+            tail: PageTail::Fixed,
         }
     }
 
-    /// Maximum additional boundaries cached for a continuation. Limit a
+    /// Maximum additional boundaries cached for a schedule. Limit a
     /// distant coordinate lookup to 64 KiB of extra origins per paginator.
     pub const MAX_CUMULATIVE_STEPS: usize = 16_384;
 
@@ -2056,7 +2071,16 @@ impl<'a> PageLayoutControl<'a> {
     /// matching the rounding of an explicit schedule. Callers must confirm
     /// longer tails than [`Self::MAX_CUMULATIVE_STEPS`] with explicit steps.
     pub fn with_cumulative_tail(mut self) -> Self {
-        self.cumulative_tail = true;
+        self.tail = PageTail::Cumulative;
+        self
+    }
+
+    /// Take the first page, left page and right page from a three-entry
+    /// schedule, then alternate the last two sizes. Other lengths keep the
+    /// default behavior. Confirm a longer tail than
+    /// [`Self::MAX_CUMULATIVE_STEPS`] with an explicit schedule.
+    pub fn with_page_sides(mut self) -> Self {
+        self.tail = PageTail::Sides;
         self
     }
 
@@ -2137,6 +2161,7 @@ impl Default for PageLayoutControl<'_> {
 
 struct PageOrigins {
     fixed_step: f32,
+    repeat_sides: bool,
     scheduled_steps: Vec<f32>,
     scheduled_origins: Vec<f32>,
     tail: Option<RefCell<Vec<f32>>>,
@@ -2164,15 +2189,37 @@ impl PageOrigins {
         let fixed_step = scheduled_steps.last().copied().unwrap_or(fixed_step);
         Self {
             fixed_step,
+            repeat_sides: false,
             scheduled_steps,
             scheduled_origins,
             tail: None,
         }
     }
 
+    fn with_tail(mut self, tail: PageTail) -> Self {
+        self.repeat_sides = tail == PageTail::Sides && self.scheduled_steps.len() == 3;
+        if self.repeat_sides {
+            // Use the mean only for the initial page-index estimate. The
+            // boundary checks below use each actual step, including ties.
+            self.fixed_step = self.scheduled_steps[1].midpoint(self.scheduled_steps[2]);
+        }
+        if self.repeat_sides || (tail == PageTail::Cumulative && !self.scheduled_steps.is_empty()) {
+            self.tail = Some(RefCell::default());
+        }
+        self
+    }
+
+    fn slot(&self, page: usize) -> usize {
+        if self.repeat_sides && page > 2 {
+            1 + (page - 1) % 2
+        } else {
+            page
+        }
+    }
+
     fn step_at(&self, page_index: u32) -> f32 {
         self.scheduled_steps
-            .get(page_index as usize)
+            .get(self.slot(page_index as usize))
             .copied()
             .unwrap_or(self.fixed_step)
     }
@@ -2195,12 +2242,31 @@ impl PageOrigins {
         let needed = extra.min(PageLayoutControl::MAX_CUMULATIVE_STEPS);
         while tail.len() < needed {
             let last = tail.last().copied().unwrap_or(scheduled_end);
-            tail.push(last + self.fixed_step);
+            let step = if self.repeat_sides {
+                self.scheduled_steps[self.slot(scheduled_pages + tail.len())]
+            } else {
+                self.fixed_step
+            };
+            tail.push(last + step);
         }
         if needed == extra {
             return tail[needed - 1];
         }
         // Extrapolate from the last cached boundary to keep lookups monotone.
+        if self.repeat_sides {
+            // Distant probes must not allocate one entry per page. Count
+            // complete pairs and the possible final unmatched step.
+            let left = f64::from(self.scheduled_steps[1]);
+            let right = f64::from(self.scheduled_steps[2]);
+            let remaining = extra - needed;
+            let pairs = (remaining / 2) as f64 * (left + right);
+            let last = if remaining.is_multiple_of(2) {
+                0.0
+            } else {
+                f64::from(self.scheduled_steps[self.slot(scheduled_pages + needed)])
+            };
+            return (f64::from(tail[needed - 1]) + pairs + last) as f32;
+        }
         tail[needed - 1] + (extra - needed) as f32 * self.fixed_step
     }
 
@@ -2391,6 +2457,13 @@ impl PageOrigins {
     fn page_index_for_end(&self, end: f32) -> u32 {
         if !end.is_finite() || end <= 0.0 {
             return 0;
+        }
+        if self.repeat_sides {
+            // Adjacent origins can round to the same coordinate when one
+            // side is very small. Find the first unadjusted boundary at
+            // or after this end before testing the preceding page for
+            // rounding, just as an explicit schedule does.
+            return self.correct_page_index_for_end(self.page_index_for_y(end.next_down()), end);
         }
         if self.scheduled_steps.is_empty() {
             let tail_page = (f64::from(end) / f64::from(self.fixed_step)).ceil() - 1.0;
@@ -6093,10 +6166,7 @@ fn paginate_flow(
     // page.  The default API supplies no schedule and therefore follows the
     // fixed first-page height used historically.
     let page_step = fixed_page_step;
-    let mut page_origins = PageOrigins::new(page_steps, fixed_page_step);
-    if control.cumulative_tail && !page_steps.is_empty() {
-        page_origins.tail = Some(RefCell::default());
-    }
+    let page_origins = PageOrigins::new(page_steps, fixed_page_step).with_tail(control.tail);
     let page_step_at = |page_index: u32| page_origins.step_at(page_index);
     let page_origin = |page_index: u32| page_origins.origin(page_index);
     let page_index_for_y = |y: f32| page_origins.page_index_for_y(y);

@@ -22598,6 +22598,116 @@ fn generated_prefix_walks_stay_bounded_for_plain_block_siblings() {
 }
 
 #[test]
+fn page_sides_repeat_the_pair_without_reassociating_fractional_steps() {
+    let steps: Vec<_> = (0..2048)
+        .map(|page| match page {
+            0 => 37.5,
+            p if p % 2 == 1 => 143.1,
+            _ => 200.125,
+        })
+        .collect();
+    let explicit = PageOrigins::new(&steps, 100.0);
+    let sides = PageOrigins::new(&steps[..3], 100.0).with_tail(PageTail::Sides);
+    let cached = || sides.tail.as_ref().unwrap().borrow().len();
+    assert_eq!(cached(), 0);
+    assert_eq!(sides.origin(8), explicit.origin(8));
+    assert_eq!(cached(), 5);
+    for page in 0..2000 {
+        let start = explicit.origin(page);
+        assert_eq!(sides.origin(page), start);
+        assert_eq!(sides.step_at(page), explicit.step_at(page));
+        for y in [start.next_down(), start, start.next_up()] {
+            assert_eq!(sides.page_index_for_y(y), explicit.page_index_for_y(y));
+            assert_eq!(sides.page_index_for_end(y), explicit.page_index_for_end(y));
+        }
+    }
+    assert!(cached() < 4096);
+}
+
+#[test]
+fn page_sides_bound_distant_probes_and_require_all_three_entries() {
+    let steps = [50.0, 125.0, 150.0];
+    let sides = PageOrigins::new(&steps, 100.0).with_tail(PageTail::Sides);
+    let limit = PageLayoutControl::MAX_CUMULATIVE_STEPS;
+    let last = (steps.len() + limit) as u32;
+    let end = sides.origin(last);
+    assert_eq!(sides.origin(last + 1), end + 125.0);
+    assert_eq!(sides.origin(last + 2), end + 275.0);
+    assert_eq!(sides.page_index_for_y(end + 125.0), last + 1);
+    assert_eq!(sides.page_index_for_end(end + 125.0), last);
+    assert!(sides.origin(u32::MAX).is_finite());
+    assert_eq!(sides.tail.as_ref().unwrap().borrow().len(), limit);
+
+    let short = PageOrigins::new(&steps[..2], 100.0).with_tail(PageTail::Sides);
+    assert_eq!(short.step_at(4), 125.0);
+    assert_eq!(short.origin(5), 550.0);
+    assert!(short.tail.is_none());
+}
+
+#[test]
+fn page_sides_scale_percentage_widths_after_the_first_pair() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut document = Document::new();
+    let html = document.append_element(Some(0), "html", Some("display:block"));
+    let body = document.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let blocks = (0..5)
+        .map(|page| {
+            let style = if page == 0 {
+                "display:block;width:50%;height:50px"
+            } else {
+                "display:block;width:50%;height:50px;break-before:page"
+            };
+            document.append_element(Some(body), "div", Some(style))
+        })
+        .collect::<Vec<_>>();
+    let rules = build_rule_tree(&document);
+    let styles = cascade(&document, &rules).expect("cascade");
+    let control = PageLayoutControl::new(None).with_page_sides();
+    let pages = layout_pages_with_options(
+        &mut document,
+        &styles,
+        page_box_800x600(),
+        crate::PageLayoutOptions {
+            page_steps: &[600.0, 300.0, 400.0],
+            page_widths: &[800.0, 400.0, 600.0],
+            control: Some(&control),
+            ..Default::default()
+        },
+    )
+    .expect("alternating page sizes");
+    assert_eq!(pages.len(), 5);
+    assert_eq!(
+        blocks
+            .iter()
+            .map(|&id| document.nodes[id].layout.size.width)
+            .collect::<Vec<_>>(),
+        [400.0, 200.0, 300.0, 200.0, 300.0]
+    );
+}
+
+#[test]
+fn page_sides_check_the_unrounded_end_when_successive_origins_coincide() {
+    let left = 1_048_576.0;
+    let right = 0.125;
+    let steps = [
+        128.0, left, right, left, right, left, right, left, right, left,
+    ];
+    let explicit = PageOrigins::new(&steps, 128.0);
+    let sides = PageOrigins::new(&steps[..3], 128.0).with_tail(PageTail::Sides);
+    // Earlier lookups must not depend on how far the cache has grown.
+    assert_eq!(sides.origin(10), explicit.origin(10));
+    // The short right page no longer advances the rounded coordinate.
+    // The previous left page can tolerate one more ULP, but this right
+    // page cannot. Check the boundary next to the actual end first.
+    let boundary = explicit.origin(6);
+    assert_eq!(boundary, explicit.origin(7));
+    let end = boundary.next_up();
+    assert_eq!(explicit.page_index_for_end(end), 7);
+    assert_eq!(sides.page_index_for_end(end), 7);
+}
+
+#[test]
 fn cumulative_tail_matches_explicit_fractional_boundaries_in_both_directions() {
     let mut pages = PageOrigins::new(&[37.5, 605.31], 100.0);
     pages.tail = Some(RefCell::default());

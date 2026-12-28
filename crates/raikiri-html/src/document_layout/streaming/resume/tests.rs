@@ -1094,6 +1094,37 @@ fn long_uniform_resume_uses_one_pass_and_keeps_the_actual_page_count() {
 }
 
 #[test]
+fn alternating_page_heights_can_extend_a_five_article_checkpoint() {
+    let first = "<!doctype html><style>@page { size:240px 160px; margin:0 }\
+        @page :left { size:180px 140px } body { margin:0; font:12px/18px serif }\
+        article { height:150px; overflow:clip } article + article { break-before:page }\
+        </style><body><article>A</article><article>B</article><article>C</article>\
+        <article>D</article><article>E</article>";
+    let rest = "<article>F</article><article>G</article>";
+    let resources = RenderResources::new();
+    let pages = Digests::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        pages.clone(),
+    );
+    stream.feed(first.as_bytes()).expect("first five articles");
+    stream.flush_pages().expect("five-article checkpoint");
+    let delivered = pages.0.borrow().clone();
+    assert!(!delivered.is_empty());
+    stream.feed(rest.as_bytes()).expect("last two articles");
+    let StreamStatus::Completed(summary) = stream.finish().expect("finish") else {
+        panic!("aborted");
+    };
+    let (expected, _) = batch(&format!("{first}{rest}"));
+    assert_eq!(summary.page_count, 13);
+    assert_eq!(expected.len(), 13);
+    assert!(expected.starts_with(&delivered));
+    assert_eq!(*pages.0.borrow(), expected);
+}
+
+#[test]
 fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
     let blocks: String = (0..40)
         .map(|id| {
