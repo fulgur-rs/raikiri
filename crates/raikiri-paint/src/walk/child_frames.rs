@@ -121,6 +121,9 @@ pub(super) struct ChildFrames<'w> {
     pub(super) children: Vec<PaintFrame<'w>>,
     pub(super) below_lines: Vec<PaintFrame<'w>>,
     pub(super) blocks: Vec<PaintFrame<'w>>,
+    /// Floats beside the paragraph's lines, which paint after its in-flow
+    /// blocks and before its lines.
+    pub(super) floats: Vec<PaintFrame<'w>>,
 }
 
 /// How far the generated inline text before each child pushes it along the
@@ -499,6 +502,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // Frames of the children, last child first.
         let mut child_frames = Vec::new();
         let mut below_lines_frames = Vec::new();
+        // Floats beside the paragraph's lines, which paint above its blocks
+        // and the boxes with a negative stack level and below the lines
+        // (CSS 2.1 Appendix E steps 4, 5 and 7): a shape can let the lines
+        // over a float.
+        let mut float_frames = Vec::new();
         // In-flow blocks inside the paragraph's inline content, whose
         // backgrounds paint before its lines.
         let mut block_frames = Vec::new();
@@ -627,10 +635,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 && raikiri_dom::paint_rules::paints_before_paragraph_lines(
                     document, cascade, node_id, child,
                 );
+            let float_box = node.is_ifc_root()
+                && !below_lines
+                && !block
+                && raikiri_dom::paint_rules::paints_as_plain_float(document, cascade, child);
             let frames = if block {
                 &mut block_frames
             } else if below_lines {
                 &mut below_lines_frames
+            } else if float_box {
+                &mut float_frames
             } else {
                 &mut child_frames
             };
@@ -642,7 +656,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 frames.push(PaintFrame::EndBox {
                     root: node_id,
                     node_id: child,
-                    early: below_lines || block,
+                    early: below_lines || block || float_box,
                 });
             }
             frames.extend(inline_opacities.iter().map(|_| PaintFrame::PopOpacity));
@@ -662,7 +676,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 frames.push(PaintFrame::BeginBox {
                     root: node_id,
                     node_id: child,
-                    early: below_lines || block,
+                    early: below_lines || block || float_box,
                 });
             }
         }
@@ -670,6 +684,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             children: child_frames,
             below_lines: below_lines_frames,
             blocks: block_frames,
+            floats: float_frames,
         }
     }
 

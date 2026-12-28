@@ -227,6 +227,13 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
             "polygon(0 0, 10px 0, 0 10px)",
         ],
     ),
+    (
+        "shape-outside",
+        false,
+        &["circle(10px)", "border-box", "inset(2px) content-box"],
+    ),
+    ("shape-margin", false, &["2px", "3px", "10%"]),
+    ("shape-image-threshold", false, &["0.5", "0.25", "1"]),
     ("filter", false, &["blur(2px)", "grayscale(1)", "sepia(1)"]),
     (
         "backdrop-filter",

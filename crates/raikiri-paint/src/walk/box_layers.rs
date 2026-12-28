@@ -639,6 +639,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             children: child_frames,
             below_lines: below_lines_frames,
             blocks: mut block_frames,
+            floats: float_frames,
         } = frames;
         let finish_lines = hold_lines.then_some(PaintFrame::FinishLines { root: node_id });
         // While the glyph masks are recorded, a box with `background-clip:
@@ -678,6 +679,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     pending.push(PaintFrame::TraceBelowBlocks { root: node_id });
                     pending.extend(std::mem::take(&mut block_frames).into_iter().rev());
                 }
+                pending.extend(float_frames.into_iter().rev());
                 pending.extend(lines_frame);
                 pending.extend(child_frames.into_iter().rev());
                 pending.extend(finish_lines);
@@ -691,6 +693,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             stack.extend(finish_lines);
             stack.extend(child_frames);
             stack.extend(lines_frame);
+            stack.extend(float_frames);
             if negative_content && !block_frames.is_empty() {
                 stack.extend(std::mem::take(&mut block_frames));
                 stack.push(PaintFrame::TraceBelowBlocks { root: node_id });

@@ -532,6 +532,9 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | Opacity
         | Isolation
         | TransformBox
+        | ShapeOutside
+        | ShapeMargin
+        | ShapeImageThreshold
         | CornerTopLeftShape
         | CornerTopRightShape
         | CornerBottomRightShape
@@ -1211,6 +1214,9 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // §3.4.2/§3.4.1) — same shape as object-fit/opacity above.
         | PropertyValue::Isolation(_)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeMargin(_)
+        | PropertyValue::ShapeImageThreshold(_)
         | PropertyValue::CornerTopLeftShape(_)
         | PropertyValue::CornerTopRightShape(_)
         | PropertyValue::CornerBottomRightShape(_)

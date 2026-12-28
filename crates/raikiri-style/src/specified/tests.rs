@@ -571,6 +571,10 @@ fn parent_fixture() -> ComputedValues {
                 inner: None,
             },
         )),
+        // CSS Shapes 1 §6: all three are non-inherited.
+        shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),
+        shape_margin: crate::Length::Px(4.0),
+        shape_image_threshold: 0.5,
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,

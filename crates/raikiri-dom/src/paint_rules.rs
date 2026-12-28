@@ -2131,6 +2131,18 @@ pub fn paints_before_paragraph_lines(
         && !atomic_on_first_line(document, root, id)
 }
 
+/// Whether element `id` paints as a float beside the lines of its
+/// paragraph: a float that is not positioned and forms no stacking context
+/// (CSS 2.1 Appendix E step 5). A float that forms one paints with the
+/// positioned boxes of stack level 0 instead.
+pub fn paints_as_plain_float(document: &Document, cascade: &CascadeResult, id: usize) -> bool {
+    cascade.computed.get(id).is_some_and(|cv| {
+        cv.float != FloatValue::None
+            && cv.position == PositionValue::Static
+            && !forms_stacking_context(document, cascade, id, cv)
+    })
+}
+
 /// Whether the inline content of paragraph `root` holds a box, an inline
 /// element or a `::before` or `::after` positioned with a negative
 /// `z-index`.

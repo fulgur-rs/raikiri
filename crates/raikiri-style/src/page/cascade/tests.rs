@@ -4385,6 +4385,31 @@ fn absolutize_in_page_context_covers_tab_size_arm() {
     }
 }
 
+/// A length of `shape-margin` becomes pixels; a percentage is left for
+/// layout to resolve against the containing block.
+#[test]
+fn absolutize_in_page_context_covers_shape_margin_arm() {
+    let fs = ComputedLength(20.0);
+    let ctx = ResolveContext::new(ComputedLength(16.0));
+    let styles = Sides::all(BorderStyle::None);
+    for (specified, expected) in [
+        (Length::Em(2.0), Length::Px(40.0)),
+        (Length::Percent(10.0), Length::Percent(10.0)),
+    ] {
+        assert_eq!(
+            absolutize_in_page_context(
+                ResolvedAgainstInherited::for_test(PropertyValue::ShapeMargin(specified)),
+                fs,
+                None,
+                &ctx,
+                PageStyleGates::new(styles, BorderStyle::Solid, OutlineStyle::None),
+                OverflowXY::both(OverflowValue::Visible),
+            ),
+            PropertyValue::ShapeMargin(expected),
+        );
+    }
+}
+
 /// Page context preserves writing modes for standalone margin text.
 #[test]
 fn absolutize_in_page_context_preserves_writing_mode() {
@@ -4712,7 +4737,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 238;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 240;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5487,6 +5512,12 @@ property_key_samples! {
                 },
                 inner: None,
             }))),
+    // CSS Shapes 1 §6 — non-initial.
+    ShapeOutside => PropertyValue::ShapeOutside(crate::property::ShapeOutside::Box(
+        crate::property::ShapeBox::BorderBox,
+    )),
+    ShapeMargin => PropertyValue::ShapeMargin(Length::Em(2.0)),
+    ShapeImageThreshold => PropertyValue::ShapeImageThreshold(0.5),
     // CSS Transforms Level 1 §4 — non-initial (a `translate()` with
     // an `Em`/`Percent` payload, not empty-list `none`) so this
     // sample would exercise a would-be phase-3 absolutization of the
@@ -6127,6 +6158,9 @@ property_value_variant_registry! {
     Mask,
     ClipPath,
     BorderShape,
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
     Transform,
     Filter,
     BackdropFilter,
@@ -7062,6 +7096,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `border-shape` keeps its lengths for the painter, as
             // `clip-path` does.
             | PropertyValue::BorderShape(_) => None,
+            // `shape-outside` lengths are resolved by layout against the
+            // float's boxes, and `shape-image-threshold` is a number.
+            PropertyValue::ShapeOutside(_) | PropertyValue::ShapeImageThreshold(_) => None,
+            PropertyValue::ShapeMargin(l) => length(*l),
             PropertyValue::Transform(items) => items.iter().find_map(|f| match *f {
                 TransformFunction::Translate(tx, ty) => {
                     length_percentage_or_calc(tx).or_else(|| length_percentage_or_calc(ty))

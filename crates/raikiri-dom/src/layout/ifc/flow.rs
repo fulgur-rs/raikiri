@@ -205,11 +205,45 @@ pub(crate) fn line_space(
     y: f32,
     height: f32,
 ) -> LineSpace {
+    space_beside_floats(
+        ctx,
+        content_inline_start,
+        content_block_start,
+        content_width,
+        y,
+        height,
+        true,
+    )
+}
+
+/// [`line_space`] with the margin boxes of the floats in place of their
+/// float areas when `shapes` is false: floats go beside floats by their
+/// margin boxes whatever their shapes (CSS Shapes 1 §3).
+pub(crate) fn space_beside_floats(
+    ctx: &BlockContext<'_>,
+    content_inline_start: f32,
+    content_block_start: f32,
+    content_width: f32,
+    y: f32,
+    height: f32,
+    shapes: bool,
+) -> LineSpace {
     let y = content_block_start + y;
     let mut start = 0.0_f32;
     let mut end = content_width;
+    // Beside a float with a shape the lines wrap around its float area,
+    // which the library's segments do not know (CSS Shapes 1 §3).
+    let shaped = shapes.then(|| ctx.shaped_line_edges(y, height)).flatten();
+    if let Some([left, right]) = shaped {
+        if let Some(edge) = left {
+            start = start.max(edge - content_inline_start);
+        }
+        if let Some(edge) = right {
+            end = end.min(edge - content_inline_start);
+        }
+    }
     let mut slot = ctx.find_content_slot(y, Clear::None, None);
-    loop {
+    while shaped.is_none() {
         start = start.max(slot.x - content_inline_start);
         end = end.min(slot.x - content_inline_start + slot.width);
         // Without an active float the slot has no segment to continue from.

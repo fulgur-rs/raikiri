@@ -7,15 +7,15 @@ use anyrender::recording::{GlyphRunCommand, LayerCommand, RenderCommand};
 use anyrender::{Paint, Scene};
 use kurbo::{BezPath, Point, Rect, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
+use raikiri_dom::shape_geometry::{ResolvedShape, ShapeLengths, resolve_basic_shape};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
-    BasicShape, BorderShape, BorderShapeBox, BorderShapeItem, ClipPath, CssPosition, FillRule,
-    FilterFunction, GeometryBox, Length, MixBlendMode, ShapeRadius, TextShadowColor,
+    BasicShape, BorderShape, BorderShapeBox, BorderShapeItem, ClipPath, FillRule, FilterFunction,
+    GeometryBox, MixBlendMode, TextShadowColor,
 };
 use raikiri_style::{
-    ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ComputedValues, ResolveContext,
-    resolve_css_position, resolve_length_percentage, resolve_text_shadow_item,
-    used_line_height_length,
+    ComputedBorderRadius, ComputedLengthPercentage, ComputedValues, ResolveContext,
+    resolve_length_percentage, resolve_text_shadow_item, used_line_height_length,
 };
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ impl ReferenceBoxes {
 
     /// The box `reference` of `border-shape` names: `half-border-box` lies
     /// halfway between the border box and the padding box (CSS Borders 4
-    /// §6.3).
+    /// §7.3).
     fn shape_box(&self, reference: BorderShapeBox) -> Rect {
         match reference {
             BorderShapeBox::HalfBorderBox => {
@@ -220,61 +220,6 @@ pub(super) fn css_filter(
     Some(Arc::new(Filter::linear_list(effects.into_iter())))
 }
 
-/// What resolves the lengths of a `clip-path` shape.
-struct Lengths<'a> {
-    font_size: ComputedLength,
-    /// The used line height that `lh` lengths resolve against.
-    line_height: Option<ComputedLength>,
-    context: &'a ResolveContext,
-}
-
-impl<'a> Lengths<'a> {
-    /// The lengths of an element with the style `cv`.
-    fn of(cv: &ComputedValues, context: &'a ResolveContext) -> Self {
-        Self {
-            font_size: cv.font_size,
-            line_height: used_line_height_length(cv.line_height, cv.font_size),
-            context,
-        }
-    }
-
-    /// `length` in px, a percentage of `basis`.
-    fn px(&self, length: Length, basis: f64) -> f64 {
-        let value =
-            match resolve_length_percentage(length, self.font_size, self.line_height, self.context)
-            {
-                ComputedLengthPercentage::Px(px) => f64::from(px),
-                ComputedLengthPercentage::Percent(percent) => basis * f64::from(percent) / 100.0,
-            };
-        if value.is_finite() { value } else { 0.0 }
-    }
-
-    /// The point `position` names in `rect`, its center when `None`.
-    fn point(&self, position: Option<CssPosition>, rect: Rect) -> Point {
-        let Some(position) = position else {
-            return rect.center();
-        };
-        let position =
-            resolve_css_position(position, self.font_size, self.line_height, self.context);
-        Point::new(
-            rect.x0
-                + raikiri_dom::image_geometry::position_offset(position.horizontal, rect.width()),
-            rect.y0
-                + raikiri_dom::image_geometry::position_offset(position.vertical, rect.height()),
-        )
-    }
-
-    /// The used radius `radius` names along one axis, from `center` to the
-    /// sides `near` and `far` of the reference box, a percentage of `basis`.
-    fn radius(&self, radius: Option<ShapeRadius>, sides: [f64; 2], basis: f64) -> f64 {
-        match radius {
-            Some(ShapeRadius::Length(length)) => self.px(length, basis).max(0.0),
-            Some(ShapeRadius::FarthestSide) => sides[0].max(sides[1]),
-            _ => sides[0].min(sides[1]),
-        }
-    }
-}
-
 /// A clip shape and the rule that fills it.
 pub(super) type ClipShape = (BezPath, Fill);
 
@@ -320,7 +265,7 @@ pub(super) fn clip_path_shape(
     };
     let rect = boxes.rect(geometry_box);
     let context = resolve_context(root, viewport);
-    let lengths = Lengths::of(cv, &context);
+    let lengths = shape_lengths(cv, &context);
     basic_shape_path(shape, rect, &lengths, 0.0)
 }
 
@@ -337,7 +282,7 @@ pub(super) fn border_shape_paths(
         return None;
     };
     let context = resolve_context(root, viewport);
-    let lengths = Lengths::of(cv, &context);
+    let lengths = shape_lengths(cv, &context);
     let path = |item: &BorderShapeItem, reference, shrink| {
         basic_shape_path(&item.shape, boxes.shape_box(reference), &lengths, shrink)
             .unwrap_or_else(|| (BezPath::new(), Fill::NonZero))
@@ -376,6 +321,8 @@ pub(super) struct BorderShapePaths {
     pub(super) content: ClipShape,
 }
 
+/// The root and viewport lengths of a shape on a page of the size
+/// `viewport` whose root element has the style `root`.
 fn resolve_context(root: &ComputedValues, viewport: (f32, f32)) -> ResolveContext {
     ResolveContext::with_root_line_height(
         root.font_size,
@@ -384,112 +331,49 @@ fn resolve_context(root: &ComputedValues, viewport: (f32, f32)) -> ResolveContex
     .with_viewport(viewport.0, viewport.1)
 }
 
+/// What resolves the lengths of a shape on an element with the style `cv`.
+fn shape_lengths<'a>(cv: &ComputedValues, context: &'a ResolveContext) -> ShapeLengths<'a> {
+    ShapeLengths {
+        font_size: cv.font_size,
+        line_height: used_line_height_length(cv.line_height, cv.font_size),
+        context,
+    }
+}
+
 /// The outline of `shape` in the reference box `rect`, moved `shrink` inward
 /// along its normals, and its fill rule, or `None` for a shape that the
 /// parser does not produce. A `path()` does not move.
 fn basic_shape_path(
     shape: &BasicShape,
     rect: Rect,
-    lengths: &Lengths<'_>,
+    lengths: &ShapeLengths<'_>,
     shrink: f64,
 ) -> Option<ClipShape> {
-    let (width, height) = (rect.width(), rect.height());
-    let path = match shape {
-        BasicShape::Inset(inset) => {
-            let mut top = lengths.px(inset.top, height);
-            let mut bottom = lengths.px(inset.bottom, height);
-            let mut left = lengths.px(inset.left, width);
-            let mut right = lengths.px(inset.right, width);
-            // CSS Shapes 1 §3.1: a pair of insets past the dimension scales
-            // down in proportion.
-            let fit = |start: &mut f64, end: &mut f64, size: f64| {
-                let sum = *start + *end;
-                if sum > size && sum > 0.0 {
-                    *start *= size / sum;
-                    *end *= size / sum;
-                }
-            };
-            fit(&mut top, &mut bottom, height);
-            fit(&mut left, &mut right, width);
-            let inner = Rect::new(
-                rect.x0 + left,
-                rect.y0 + top,
-                (rect.x1 - right).max(rect.x0 + left),
-                (rect.y1 - bottom).max(rect.y0 + top),
-            );
-            let shrunk = shrink_rect(inner, shrink);
-            let radii = inset
-                .border_radius
-                .as_ref()
-                .map_or([[0.0; 2]; 4], |radius| {
-                    // Percentages of the radii resolve against the reference
-                    // box, as the insets do. A radius without its own vertical
-                    // value uses the same length against the height.
-                    let horizontal = radius
-                        .horizontal
-                        .map(|length| lengths.px(length, width) as f32);
-                    let vertical = radius
-                        .vertical
-                        .unwrap_or(radius.horizontal)
-                        .map(|length| lengths.px(length, height) as f32);
-                    ComputedBorderRadius::elliptical(
-                        horizontal.map(ComputedLengthPercentage::Px),
-                        vertical.map(ComputedLengthPercentage::Px),
-                    )
-                    .used(inner.width() as f32, inner.height() as f32)
-                    .map(|corner| corner.map(f64::from))
-                })
-                .map(|corner| corner.map(|radius| (radius - shrink).max(0.0)));
-            super::rounded_rect_path(shrunk.x0, shrunk.y0, shrunk.x1, shrunk.y1, radii)
+    let (path, rule) = match resolve_basic_shape(shape, rect, lengths)? {
+        ResolvedShape::Inset { rect, radii } => {
+            let rect = shrink_rect(rect, shrink);
+            let radii = radii.map(|corner| corner.map(|radius| (radius - shrink).max(0.0)));
+            (
+                super::rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, radii),
+                FillRule::NonZero,
+            )
         }
-        BasicShape::Circle(circle) => {
-            let center = lengths.point(circle.position, rect);
-            let horizontal = [(center.x - rect.x0).abs(), (rect.x1 - center.x).abs()];
-            let vertical = [(center.y - rect.y0).abs(), (rect.y1 - center.y).abs()];
-            let radius = match circle.radius {
-                Some(ShapeRadius::Length(length)) => lengths
-                    .px(length, width.hypot(height) / std::f64::consts::SQRT_2)
-                    .max(0.0),
-                Some(ShapeRadius::FarthestSide) => horizontal[0]
-                    .max(horizontal[1])
-                    .max(vertical[0].max(vertical[1])),
-                _ => horizontal[0]
-                    .min(horizontal[1])
-                    .min(vertical[0].min(vertical[1])),
-            };
-            kurbo::Circle::new(center, (radius - shrink).max(0.0)).to_path(0.1)
-        }
-        BasicShape::Ellipse(ellipse) => {
-            let center = lengths.point(ellipse.position, rect);
-            let radius_x = lengths.radius(
-                ellipse.radius_x,
-                [(center.x - rect.x0).abs(), (rect.x1 - center.x).abs()],
-                width,
-            );
-            let radius_y = lengths.radius(
-                ellipse.radius_y,
-                [(center.y - rect.y0).abs(), (rect.y1 - center.y).abs()],
-                height,
-            );
+        ResolvedShape::Circle { center, radius } => (
+            kurbo::Circle::new(center, (radius - shrink).max(0.0)).to_path(0.1),
+            FillRule::NonZero,
+        ),
+        ResolvedShape::Ellipse { center, radii } => {
             // The inner parallel of an ellipse is close to the ellipse with
             // shorter radii.
-            let radii = ((radius_x - shrink).max(0.0), (radius_y - shrink).max(0.0));
-            kurbo::Ellipse::new(center, radii, 0.0).to_path(0.1)
+            let radii = ((radii.0 - shrink).max(0.0), (radii.1 - shrink).max(0.0));
+            (
+                kurbo::Ellipse::new(center, radii, 0.0).to_path(0.1),
+                FillRule::NonZero,
+            )
         }
-        BasicShape::Polygon(polygon) => {
-            let points: Vec<Point> = polygon
-                .points
-                .iter()
-                .map(|&(x, y)| {
-                    Point::new(
-                        rect.x0 + lengths.px(x, width),
-                        rect.y0 + lengths.px(y, height),
-                    )
-                })
-                .collect();
-            let points = shrink_polygon(points, shrink);
+        ResolvedShape::Polygon(points, rule) => {
             let mut path = BezPath::new();
-            for (index, &point) in points.iter().enumerate() {
+            for (index, point) in shrink_polygon(points, shrink).into_iter().enumerate() {
                 if index == 0 {
                     path.move_to(point);
                 } else {
@@ -497,26 +381,15 @@ fn basic_shape_path(
                 }
             }
             path.close_path();
-            path
+            (path, rule)
         }
-        // `path()` is the last shape that is parsed; a shape the parser
-        // does not produce clips nothing.
-        shape => {
+        resolved => {
             // Kept on one line: its `else` only serves shapes that a later
-            // parser may add.
+            // version may add.
             #[rustfmt::skip]
-            let BasicShape::Path(path) = shape else { return None };
-            // An invalid path string clips everything away, as an empty
-            // shape does.
-            let mut path = BezPath::from_svg(&path.path).unwrap_or_default();
-            path.apply_affine(kurbo::Affine::translate((rect.x0, rect.y0)));
-            path
+            let ResolvedShape::Path(path, rule) = resolved else { return None };
+            (path, rule)
         }
-    };
-    let rule = match shape {
-        BasicShape::Polygon(polygon) => polygon.fill_rule,
-        BasicShape::Path(path) => path.fill_rule,
-        _ => FillRule::NonZero,
     };
     Some((path, fill(rule)))
 }

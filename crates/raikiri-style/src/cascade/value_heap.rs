@@ -25,7 +25,7 @@ use crate::property::{
     BackgroundImage, BasicShape, BorderShape, BorderShapes, ClipPath, ContentComponent,
     ContentList, CounterStyle, FilterFunction, FontFeatureSettings, FontLanguageOverride,
     FontPaletteValue, FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue,
-    HyphenateCharacter, ListStyleType, OffsetPath, PositionValue, TextEmphasisStyle,
+    HyphenateCharacter, ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -210,6 +210,9 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         transform_origin: _,
         transform_origin_z: _,
         transform_box: _,
+        shape_outside,
+        shape_margin: _,
+        shape_image_threshold: _,
         text_box_trim: _,
         text_box_edge: _,
         offset_path,
@@ -287,6 +290,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
         + border_shape_heap(border_shape)
+        + shape_outside_heap(shape_outside)
         + offset_path_heap(offset_path)
         + list(transform, &parent.transform, |_| 0)
         + list(filter, &parent.filter, filter_heap)
@@ -594,6 +598,15 @@ fn border_shape_heap(value: &BorderShape) -> u64 {
     size_of::<BorderShapes>() as u64
         + shape(&shapes.outer.shape)
         + shapes.inner.as_ref().map_or(0, |inner| shape(&inner.shape))
+}
+
+/// `shape-outside` is not inherited, and the node holds its own copy.
+fn shape_outside_heap(value: &ShapeOutside) -> u64 {
+    match value {
+        ShapeOutside::Shape { shape, .. } => basic_shape_heap(shape),
+        ShapeOutside::Image(source) => image(source, &BackgroundImage::None),
+        _ => 0,
+    }
 }
 
 /// `offset-path` is not inherited either.

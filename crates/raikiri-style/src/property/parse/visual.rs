@@ -1003,7 +1003,7 @@ pub(super) fn parse_clip_path(input: &mut Parser<'_, '_>) -> Option<ClipPath> {
 }
 
 /// `border-shape: none | [ <basic-shape> <geometry-box>? ]{1,2}` (CSS Borders
-/// 4 §6.1), where the box may also be `half-border-box` (see the
+/// 4 §7.1), where the box may also be `half-border-box` (see the
 /// [`BorderShape`] docs).
 pub(super) fn parse_border_shape(input: &mut Parser<'_, '_>) -> Option<BorderShape> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
@@ -1029,6 +1029,39 @@ pub(super) fn parse_border_shape(input: &mut Parser<'_, '_>) -> Option<BorderSha
     let outer = item(input)?;
     let inner = item(input);
     Some(BorderShape::Shapes(Box::new(BorderShapes { outer, inner })))
+}
+
+/// `shape-outside: none | [ <basic-shape> || <shape-box> ] | <image>` (CSS
+/// Shapes 1 §4.1).
+pub(super) fn parse_shape_outside(input: &mut Parser<'_, '_>) -> Option<ShapeOutside> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(ShapeOutside::None);
+    }
+    fn shape_box<'i>(i: &mut Parser<'i, '_>) -> Result<ShapeBox, ParseError<'i, ()>> {
+        let ident = i.expect_ident()?.clone();
+        ShapeBox::from_css_ident(&ident).ok_or_else(|| i.new_custom_error(()))
+    }
+    fn basic_shape<'i>(i: &mut Parser<'i, '_>) -> Result<BasicShape, ParseError<'i, ()>> {
+        parse_basic_shape(i).ok_or_else(|| i.new_custom_error(()))
+    }
+    if let Ok(shape) = input.try_parse(basic_shape) {
+        let reference = input.try_parse(shape_box).ok();
+        return Some(ShapeOutside::Shape {
+            shape: Box::new(shape),
+            reference,
+        });
+    }
+    if let Ok(reference) = input.try_parse(shape_box) {
+        return Some(match input.try_parse(basic_shape) {
+            Ok(shape) => ShapeOutside::Shape {
+                shape: Box::new(shape),
+                reference: Some(reference),
+            },
+            Err(_) => ShapeOutside::Box(reference),
+        });
+    }
+    let image = parse_background_image(input)?;
+    (!matches!(image, BackgroundImage::None)).then_some(ShapeOutside::Image(image))
 }
 
 /// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.
@@ -1319,15 +1352,17 @@ fn parse_path_shape(input: &mut Parser<'_, '_>) -> Option<PathShape> {
         fill_rule = fr;
         consumed = true;
     }
-    if consumed {
-        if input.try_parse(|i| i.expect_comma()).is_err() {
-            return None;
-        }
-    } else {
-        let _ = input.try_parse(|i| i.expect_comma()).ok();
+    if consumed && input.try_parse(|i| i.expect_comma()).is_err() {
+        return None;
     }
     let path_str = input.expect_string().ok()?.as_ref().to_string();
     if !input.is_exhausted() {
+        return None;
+    }
+    // The string is SVG path data with at least one command (CSS Shapes 1
+    // §3.1 `path()`): an empty or broken one makes the function invalid.
+    let mut segments = svgtypes::PathParser::from(path_str.as_str()).peekable();
+    if segments.peek().is_none() || !segments.all(|segment| segment.is_ok()) {
         return None;
     }
     Some(PathShape {

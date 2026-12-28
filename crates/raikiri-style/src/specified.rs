@@ -52,9 +52,9 @@ use crate::property::{
     LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode,
     MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline,
     OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
-    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
-    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
-    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, ShapeOutside,
+    Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge,
+    TextBoxTrim, TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
     TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
     TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
     TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
@@ -753,6 +753,13 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `shape-outside`, non-inherited, initial `none` (CSS Shapes 1 §4.1).
+    pub shape_outside: ShapeOutside,
+    /// `shape-margin`, non-inherited, initial `0` (CSS Shapes 1 §4.3).
+    pub shape_margin: Length,
+    /// `shape-image-threshold`, non-inherited, initial `0` (CSS Shapes 1
+    /// §4.2).
+    pub shape_image_threshold: f32,
     /// `corner-*-shape` of the top left, top right, bottom right and bottom
     /// left corners, non-inherited, initial `round` (CSS Borders 4 §5.1).
     pub corner_shape: [CornerShape; 4],
@@ -1307,6 +1314,9 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
             corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: TextBoxEdge::Auto,
@@ -1724,6 +1734,9 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
             corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: parent.text_box_edge,
@@ -2754,6 +2767,37 @@ impl SpecifiedValues {
                 ctx,
             ),
             transform_box: self.transform_box,
+            // The image of a shape absolutizes as `mask-image` does, and the
+            // lengths of a basic shape and of `shape-margin` as other
+            // `<length-percentage>` values do.
+            shape_outside: match self.shape_outside {
+                ShapeOutside::Image(image) => ShapeOutside::Image(resolve_background_image(
+                    image,
+                    font_size,
+                    own_line_height,
+                    ctx,
+                )),
+                ShapeOutside::Shape { shape, reference } => ShapeOutside::Shape {
+                    shape: Box::new(crate::resolve::resolve_basic_shape(
+                        *shape,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )),
+                    reference,
+                },
+                other => other,
+            },
+            shape_margin: match crate::resolve::resolve_length_percentage(
+                self.shape_margin,
+                font_size,
+                own_line_height,
+                ctx,
+            ) {
+                crate::resolve::ComputedLengthPercentage::Px(v) => crate::Length::Px(v),
+                crate::resolve::ComputedLengthPercentage::Percent(p) => crate::Length::Percent(p),
+            },
+            shape_image_threshold: self.shape_image_threshold,
             text_box_trim: self.text_box_trim,
             text_box_edge: self.text_box_edge,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize

@@ -4096,6 +4096,9 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeMargin(_)
+        | PropertyValue::ShapeImageThreshold(_)
         | PropertyValue::CornerShape(_)
         | PropertyValue::CornerTopLeftShape(_)
         | PropertyValue::CornerTopRightShape(_)
@@ -4785,6 +4788,9 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
             target.transform_origin_z = z;
         }
         PropertyValue::TransformBox(v) => target.transform_box = v,
+        PropertyValue::ShapeOutside(v) => target.shape_outside = v,
+        PropertyValue::ShapeMargin(v) => target.shape_margin = v,
+        PropertyValue::ShapeImageThreshold(v) => target.shape_image_threshold = v,
         PropertyValue::CornerShape(v) => target.corner_shape = v,
         PropertyValue::CornerTopLeftShape(v) => target.corner_shape[0] = v,
         PropertyValue::CornerTopRightShape(v) => target.corner_shape[1] = v,
