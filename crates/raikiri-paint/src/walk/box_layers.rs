@@ -95,12 +95,6 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 .scene
                 .push_layer(blend, alpha, Affine::IDENTITY, &page, None, None),
         }
-        if compositing {
-            self.draw_backdrop_filter(element);
-        }
-        if backdrop_root {
-            crate::backdrop_raster::mark(&mut *self.scene, crate::backdrop_raster::Mark::Root);
-        }
         // This frame is pushed first so it closes after the
         // optional overflow clip and generated `::after` paint.
         self.stack.push(PaintFrame::PopOpacity);
@@ -129,6 +123,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             if let Some(t) = self.trace.as_deref_mut() {
                 t.push(crate::PaintTraceEvent::PushOpacity(node_id, 1.0));
             }
+        }
+        // The backdrop is the first content of the element, so it is drawn
+        // inside the layer of the filter that a mask moves inward, which
+        // then filters it with the rest of the element.
+        if compositing {
+            self.draw_backdrop_filter(element);
+        }
+        if backdrop_root {
+            crate::backdrop_raster::mark(&mut *self.scene, crate::backdrop_raster::Mark::Root);
         }
     }
 

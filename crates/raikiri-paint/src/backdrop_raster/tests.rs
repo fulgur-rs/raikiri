@@ -469,3 +469,17 @@ fn the_root_element_has_no_backdrop_filter() {
     );
     assert_eq!(pixel(&image, 40, 40), [255, 0, 0, 255]);
 }
+
+#[test]
+fn a_masked_element_filters_its_backdrop_with_the_rest() {
+    let image = page(
+        "display:block",
+        &[
+            RED_BOX,
+            "display:block;position:absolute;left:20px;top:20px;width:40px;height:40px;\
+             mask-image:linear-gradient(black,black);filter:invert(1);backdrop-filter:invert(1)",
+        ],
+    );
+    // The backdrop is inverted, then inverted again by the element's filter.
+    assert_eq!(pixel(&image, 40, 40), [255, 0, 0, 255]);
+}
