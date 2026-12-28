@@ -111,3 +111,16 @@ fn a_sunk_letter_rises_by_the_lines_it_does_not_sink() {
         [[0.0, 66.0], [80.0, 42.0], [80.0, 66.0], [80.0, 90.0]]
     );
 }
+
+#[test]
+fn the_letter_sinks_into_the_lines_of_its_paragraph() {
+    // The `::first-letter` comes from the outer block, but the letter spans
+    // the 24px lines of the paragraph that holds it.
+    let body = "<style>div::first-letter { initial-letter: 3 }</style>\
+                <div style='line-height: 30px'><p style='margin: 0; width: 230px; \
+                line-height: 24px'>Abc<br>def<br>ghi<br>jkl</p></div>";
+    assert_eq!(
+        origins(body, &["A", "bc", "ghi", "jkl"]),
+        [[0.0, 66.0], [80.0, 18.0], [80.0, 66.0], [80.0, 90.0]]
+    );
+}

@@ -46,7 +46,8 @@ pub(crate) fn initial_letter(
     fonts: &FontCollection,
 ) -> Option<InitialLetter> {
     let (size, sink) = letter.initial_letter.used()?;
-    let root_metrics = super::ch::text_font_metrics(fonts, root, text)?;
+    // The paragraph's lines are measured in its first available font.
+    let root_metrics = super::ch::text_font_metrics(fonts, root, " ")?;
     // The letter's metrics for each px of its font size, read at a size
     // large enough that their rounding does not matter.
     const REFERENCE: f32 = 1000.0;
@@ -87,15 +88,17 @@ pub(crate) fn initial_letter(
 }
 
 impl InitialLetter {
-    /// Give `cv`, the style of the letter, the size and place of the
-    /// initial letter: a float at the inline start of the paragraph.
-    pub(crate) fn apply(&self, cv: &mut ComputedValues) {
-        cv.font_size = ComputedLength(self.font_size);
-        cv.line_height = ComputedLineHeight::Length(ComputedLength(self.line_height));
-        cv.float = if cv.direction == Direction::Rtl {
-            FloatValue::Right
-        } else {
-            FloatValue::Left
+    /// Give `styles`, those of the letter's boxes from the outermost in, the
+    /// size and place of the initial letter: the letter's font size and line
+    /// height for every box, so that none of them makes its line taller, and
+    /// for the innermost, the float's offset along the block axis.
+    pub(crate) fn apply(&self, styles: &mut [&mut ComputedValues]) {
+        for cv in styles.iter_mut() {
+            cv.font_size = ComputedLength(self.font_size);
+            cv.line_height = ComputedLineHeight::Length(ComputedLength(self.line_height));
+        }
+        let Some(cv) = styles.last_mut() else {
+            return;
         };
         // The letter moves along the block axis, from the side its lines
         // start on.
@@ -106,10 +109,44 @@ impl InitialLetter {
             WritingMode::SidewaysLr => (&mut cv.margin.left, self.top),
             _ => (&mut cv.margin.top, self.top),
         };
-        let margin = match *side {
-            ComputedLengthPercentageOrAuto::Px(margin) => margin,
-            _ => 0.0,
-        };
-        *side = ComputedLengthPercentageOrAuto::Px(margin + offset);
+        *side = offset_margin(side, offset);
     }
 }
+
+/// Float `cv`, the style of an initial letter, at the inline start of its
+/// paragraph (CSS Inline 3 §7.6).
+pub(crate) fn float_at_start(cv: &mut ComputedValues) {
+    cv.float = if cv.direction == Direction::Rtl {
+        FloatValue::Right
+    } else {
+        FloatValue::Left
+    };
+}
+
+/// The margin `margin` moved `offset` px further, keeping its percentage.
+/// An `auto` margin of a float is zero.
+fn offset_margin(
+    margin: &ComputedLengthPercentageOrAuto,
+    offset: f32,
+) -> ComputedLengthPercentageOrAuto {
+    use raikiri_style::property::CalcLengthPercentage;
+    match margin {
+        ComputedLengthPercentageOrAuto::Px(px) => ComputedLengthPercentageOrAuto::Px(px + offset),
+        ComputedLengthPercentageOrAuto::Percent(percent) => {
+            ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+                percent: *percent,
+                px: offset,
+            })
+        }
+        ComputedLengthPercentageOrAuto::Calc(calc) => {
+            ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+                px: calc.px + offset,
+                ..*calc
+            })
+        }
+        _ => ComputedLengthPercentageOrAuto::Px(offset),
+    }
+}
+
+#[cfg(test)]
+mod tests;

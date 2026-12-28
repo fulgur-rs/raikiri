@@ -1,0 +1,86 @@
+use super::*;
+use raikiri_style::property::CalcLengthPercentage;
+
+const LETTER: InitialLetter = InitialLetter {
+    font_size: 80.0,
+    line_height: 80.0,
+    top: 2.0,
+    central_top: -4.0,
+    first_baseline: None,
+};
+
+fn applied(cv: ComputedValues) -> ComputedValues {
+    let mut cv = cv;
+    LETTER.apply(&mut [&mut cv]);
+    cv
+}
+
+#[test]
+fn the_letter_keeps_its_authored_block_start_margin() {
+    let mut cv = ComputedValues::initial();
+    cv.margin.top = ComputedLengthPercentageOrAuto::Percent(5.0);
+    assert_eq!(
+        applied(cv.clone()).margin.top,
+        ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+            percent: 5.0,
+            px: 2.0
+        })
+    );
+    cv.margin.top = ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+        percent: 5.0,
+        px: 3.0,
+    });
+    assert_eq!(
+        applied(cv.clone()).margin.top,
+        ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+            percent: 5.0,
+            px: 5.0
+        })
+    );
+    cv.margin.top = ComputedLengthPercentageOrAuto::Auto;
+    assert_eq!(
+        applied(cv).margin.top,
+        ComputedLengthPercentageOrAuto::Px(2.0)
+    );
+}
+
+#[test]
+fn the_letter_moves_from_the_block_start_side_of_its_writing_mode() {
+    let side = |mode| {
+        let mut cv = ComputedValues::initial();
+        cv.cssom_writing_mode = mode;
+        let cv = applied(cv);
+        [cv.margin.top, cv.margin.right, cv.margin.left]
+    };
+    let px = ComputedLengthPercentageOrAuto::Px;
+    assert_eq!(side(WritingMode::VerticalRl), [px(0.0), px(-4.0), px(0.0)]);
+    assert_eq!(side(WritingMode::VerticalLr), [px(0.0), px(0.0), px(-4.0)]);
+    assert_eq!(side(WritingMode::SidewaysRl), [px(0.0), px(2.0), px(0.0)]);
+    assert_eq!(side(WritingMode::SidewaysLr), [px(0.0), px(0.0), px(2.0)]);
+}
+
+#[test]
+fn every_box_of_the_letter_takes_its_size() {
+    let mut outer = ComputedValues::initial();
+    let mut inner = ComputedValues::initial();
+    inner.direction = Direction::Rtl;
+    LETTER.apply(&mut [&mut outer, &mut inner]);
+    assert_eq!(outer.font_size, ComputedLength(80.0));
+    assert_eq!(outer.margin.top, ComputedLengthPercentageOrAuto::Px(0.0));
+    assert_eq!(
+        inner.line_height,
+        ComputedLineHeight::Length(ComputedLength(80.0))
+    );
+    assert_eq!(inner.margin.top, ComputedLengthPercentageOrAuto::Px(2.0));
+    LETTER.apply(&mut []);
+}
+
+#[test]
+fn the_letter_floats_at_the_inline_start() {
+    let mut cv = ComputedValues::initial();
+    float_at_start(&mut cv);
+    assert_eq!(cv.float, FloatValue::Left);
+    cv.direction = Direction::Rtl;
+    float_at_start(&mut cv);
+    assert_eq!(cv.float, FloatValue::Right);
+}
