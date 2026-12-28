@@ -3455,6 +3455,7 @@ fn valid_root_font(size: f32, family: &str) -> bool {
     has_name
 }
 
+#[allow(clippy::too_many_arguments)]
 fn with_root_style_overrides(
     source: &str,
     inherited_root_opacity: f32,
