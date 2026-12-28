@@ -221,7 +221,9 @@ pub(super) fn anonymous_table_style(
 /// The content language of `node` as raikiri-style resolves it for
 /// `:lang()` (`lang` and `xml:lang`, see
 /// [`raikiri_style::cascade::content_language`]), trimmed and lowercased for
-/// shaping. `None` when the language is unknown.
+/// shaping. Only this text form differs from what `:lang()` reads, where a
+/// tag with surrounding spaces is ill-formed and matches nothing. `None`
+/// when the language is unknown.
 pub(crate) fn language_of(doc: &Document, node: usize) -> Option<String> {
     let lang =
         raikiri_style::cascade::content_language(doc, raikiri_style::StyleNodeId::new(node as u64));

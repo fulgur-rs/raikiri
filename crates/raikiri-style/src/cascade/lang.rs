@@ -118,9 +118,9 @@ pub(crate) fn effective_language<D: StyleDom, E: StyleElement>(
 }
 
 /// The content language of `node` (see [`effective_language`] for the
-/// algorithm), for consumers outside selector matching such as text shaping
-/// and generated quotes, so that they resolve the same language `:lang()`
-/// matches against. A non-element node, such as a text node, takes the
+/// algorithm), for consumers outside selector matching such as text
+/// shaping, so that they start from the same language `:lang()` matches
+/// against. A non-element node, such as a text node, takes the
 /// language of its parent element. The walk follows
 /// [`StyleDom::parent_id`]; a DOM that does not report parents resolves only
 /// the node's own attribute. The empty string means the language is
