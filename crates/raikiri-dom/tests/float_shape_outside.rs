@@ -585,3 +585,185 @@ fn a_vertical_right_float_and_a_margin_shape_the_lines() {
         [[0.0, 46.0], [10.0, 46.0]]
     );
 }
+
+/// The left of the first box on each of the ten lines beside a 100px
+/// square left float whose shape is the gradient `gradient`.
+fn lines_beside_gradient(gradient: &str) -> Vec<f32> {
+    let lines: String = (0..10).map(|n| format!("<i id=l{n}></i><br>")).collect();
+    let (boxes, _) = layout_of(&format!(
+        "<div style='width: 200px'><div style='float: left; width: 100px; height: 100px; \
+         shape-outside: {gradient}'></div>{lines}</div>"
+    ));
+    (0..10).map(|n| at(&boxes, &format!("l{n}"))[0]).collect()
+}
+
+#[test]
+fn a_linear_gradient_shapes_the_lines_by_its_alpha() {
+    // A float too long to sample at one pixel to a CSS pixel still takes
+    // its shape.
+    let (boxes, _) = layout_of(
+        "<div style='width: 200px'><div style='float: left; width: 100px; height: 3000px; \
+         shape-outside: linear-gradient(black 50%, transparent 50%)'></div>\
+         <i id=a></i></div>",
+    );
+    assert_eq!(at(&boxes, "a"), [100.0, 0.0]);
+    let flat = |x: f32| vec![x; 10];
+    let cases: [(&str, Vec<f32>); 10] = [
+        (
+            "linear-gradient(to right, black 30%, transparent 30%)",
+            flat(30.0),
+        ),
+        (
+            "linear-gradient(45deg, black 50%, transparent 50%)",
+            vec![9.0, 19.0, 29.0, 39.0, 49.0, 59.0, 69.0, 79.0, 89.0, 99.0],
+        ),
+        (
+            "linear-gradient(to bottom right, black 50%, transparent 50%)",
+            vec![99.0, 89.0, 79.0, 69.0, 59.0, 49.0, 39.0, 29.0, 19.0, 9.0],
+        ),
+        // Stops without a position spread between the ones around them.
+        (
+            "linear-gradient(to right, black, black, transparent 60%, transparent)",
+            flat(60.0),
+        ),
+        // A transition hint bends the ramp, and a stop or hint before an
+        // earlier one moves up to it.
+        (
+            "linear-gradient(to right, black 20%, 30%, transparent 60%)",
+            flat(60.0),
+        ),
+        (
+            "linear-gradient(to right, black 20%, 90%, transparent 60%)",
+            flat(90.0),
+        ),
+        (
+            "linear-gradient(to right, black 40%, 0%, transparent 60%)",
+            flat(40.0),
+        ),
+        (
+            "linear-gradient(to right, transparent 20px, currentcolor 20px, \
+             currentcolor 70px, transparent 70px)",
+            flat(70.0),
+        ),
+        (
+            "linear-gradient(to right, lab(50 0 0 / 0.9) 50%, transparent 50%)",
+            flat(50.0),
+        ),
+        (
+            "linear-gradient(to right, rgba(0, 0, 0, 0.8), transparent calc(50% + 10px))",
+            flat(60.0),
+        ),
+    ];
+    for (gradient, expected) in cases {
+        assert_eq!(lines_beside_gradient(gradient), expected, "{gradient}");
+    }
+}
+
+#[test]
+fn a_repeating_gradient_with_no_period_takes_its_last_stop() {
+    let cases = [
+        (
+            "repeating-linear-gradient(to right, black 10px, transparent 10px)",
+            0.0,
+        ),
+        (
+            "repeating-linear-gradient(to right, transparent 10px, black 10px)",
+            100.0,
+        ),
+        (
+            "repeating-linear-gradient(to right, transparent 0 10px, black 10px 20px)",
+            100.0,
+        ),
+        (
+            "repeating-radial-gradient(black 10px, transparent 10px)",
+            0.0,
+        ),
+        (
+            "repeating-radial-gradient(transparent 10px, black 10px)",
+            100.0,
+        ),
+    ];
+    for (gradient, x) in cases {
+        assert_eq!(lines_beside_gradient(gradient), vec![x; 10], "{gradient}");
+    }
+}
+
+#[test]
+fn a_radial_gradient_shapes_the_lines_by_its_ending_shape() {
+    let cases: [(&str, [f32; 10]); 8] = [
+        (
+            "radial-gradient(30px circle at 0 0, black 99%, transparent 99%)",
+            [30.0, 28.0, 21.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            "radial-gradient(closest-side circle at 20px 50%, black 99%, transparent 99%)",
+            [0.0, 0.0, 0.0, 37.0, 40.0, 40.0, 37.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            "radial-gradient(40px 20px at 0 50%, black 99%, transparent 99%)",
+            [0.0, 0.0, 0.0, 34.0, 40.0, 40.0, 34.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            "radial-gradient(black 50%, transparent 50%)",
+            [0.0, 68.0, 79.0, 84.0, 85.0, 85.0, 84.0, 79.0, 68.0, 0.0],
+        ),
+        (
+            "radial-gradient(closest-side at 30% 50%, black 99%, transparent 99%)",
+            [47.0, 53.0, 57.0, 59.0, 60.0, 60.0, 59.0, 57.0, 53.0, 47.0],
+        ),
+        (
+            "radial-gradient(farthest-side at 30% 50%, black 99%, transparent 99%)",
+            [70.0, 85.0, 93.0, 98.0, 99.0, 99.0, 98.0, 93.0, 85.0, 70.0],
+        ),
+        (
+            "radial-gradient(closest-corner circle at 20% 20%, black 99%, transparent 99%)",
+            [46.0, 48.0, 48.0, 46.0, 39.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            "radial-gradient(farthest-side circle at 20% 50%, black 50%, transparent 50%)",
+            [0.0, 46.0, 54.0, 59.0, 60.0, 60.0, 59.0, 54.0, 46.0, 0.0],
+        ),
+    ];
+    for (gradient, expected) in cases {
+        assert_eq!(lines_beside_gradient(gradient), expected, "{gradient}");
+    }
+}
+
+#[test]
+fn a_radial_gradient_with_no_ending_shape_takes_its_last_stop() {
+    let cases = [
+        ("radial-gradient(0px circle, black, transparent)", 0.0),
+        (
+            "radial-gradient(0px circle, black 10px, transparent 10px)",
+            0.0,
+        ),
+        ("radial-gradient(0px circle, transparent, black)", 100.0),
+        ("radial-gradient(0px 20px, transparent, black)", 100.0),
+        ("radial-gradient(20px 0px, black, transparent)", 0.0),
+    ];
+    for (gradient, x) in cases {
+        assert_eq!(lines_beside_gradient(gradient), vec![x; 10], "{gradient}");
+    }
+}
+
+#[test]
+fn a_conic_gradient_shapes_the_lines_by_its_angles() {
+    let (top, bottom) = ([100.0; 5], [0.0; 5]);
+    let cases = [
+        (
+            "conic-gradient(black 25%, transparent 25%)",
+            [top, bottom].concat(),
+        ),
+        (
+            "conic-gradient(from 90deg, black 0.25turn, transparent 0)",
+            [bottom, top].concat(),
+        ),
+        (
+            "conic-gradient(at 0 0, transparent 90deg, black 90deg 135deg, transparent 135deg)",
+            vec![100.0; 10],
+        ),
+    ];
+    for (gradient, expected) in cases {
+        assert_eq!(lines_beside_gradient(gradient), expected, "{gradient}");
+    }
+}
