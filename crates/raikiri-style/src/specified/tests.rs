@@ -565,6 +565,8 @@ fn parent_fixture() -> ComputedValues {
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
         transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
         // CSS Motion Path 1 §2: every offset property is non-inherited;
         // values other than the initial ones.
         offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),

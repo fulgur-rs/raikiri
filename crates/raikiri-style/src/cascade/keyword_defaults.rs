@@ -246,6 +246,8 @@ keyword_defaults! {
     ShapeOutside, false => PropertyValue::ShapeOutside(dup(&source.shape_outside));
     ShapeMargin, false => PropertyValue::ShapeMargin(dup(&source.shape_margin));
     ShapeImageThreshold, false => PropertyValue::ShapeImageThreshold(dup(&source.shape_image_threshold));
+    TextBoxTrim, false => PropertyValue::TextBoxTrim(dup(&source.text_box_trim));
+    TextBoxEdge, true => PropertyValue::TextBoxEdge(dup(&source.text_box_edge));
     OffsetPath, false => PropertyValue::OffsetPath(dup(&source.offset_path));
     OffsetDistance, false => {
         PropertyValue::OffsetDistance(lift_length_percentage_or_calc(source.offset_distance))

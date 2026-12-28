@@ -53,17 +53,17 @@ use crate::property::{
     OffsetRotate, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
     PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
     SelfAlignmentValue, ShapeOutside, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast,
-    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationInset,
-    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
-    TextDecorationThickness, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape,
-    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify,
-    TextOrientation, TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform,
-    TextUnderlineOffset, TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox,
-    TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient,
-    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
-    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    empty_text_shadow_list, empty_transform_list, initial_font_family,
+    TextAutospace, TextBoxEdge, TextBoxTrim, TextCombineUpright, TextDecorationColor,
+    TextDecorationInset, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
+    TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge, TextEmphasisPosition,
+    TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextIndentLength,
+    TextJustify, TextOrientation, TextOverflowValue, TextShadowItem, TextSpacingTrim,
+    TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
+    TransformBox, TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
+    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
+    WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list,
+    empty_counter_entries, empty_counter_reset_entries, empty_filter_list, empty_quotes_entries,
+    empty_string_set_entries, empty_text_shadow_list, empty_transform_list, initial_font_family,
     initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
     resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
@@ -756,6 +756,10 @@ pub struct SpecifiedValues {
     /// `shape-image-threshold`, non-inherited, initial `0` (CSS Shapes 1
     /// §4.2).
     pub shape_image_threshold: f32,
+    /// `text-box-trim`, non-inherited, initial `none` (CSS Inline 3 §4.1).
+    pub text_box_trim: TextBoxTrim,
+    /// `text-box-edge`, inherited, initial `auto` (CSS Inline 3 §4.2).
+    pub text_box_edge: TextBoxEdge,
     /// `offset-path`, non-inherited, initial `none` (CSS Motion Path 1 §2.1).
     pub offset_path: OffsetPath,
     /// `offset-distance`, non-inherited, initial `0` (CSS Motion Path 1 §2.3).
@@ -1305,6 +1309,8 @@ impl SpecifiedValues {
             shape_outside: ShapeOutside::None,
             shape_margin: Length::Px(0.0),
             shape_image_threshold: 0.0,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::Auto,
             offset_path: OffsetPath::None,
             offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
             offset_position: OffsetPosition::Normal,
@@ -1721,6 +1727,8 @@ impl SpecifiedValues {
             shape_outside: ShapeOutside::None,
             shape_margin: Length::Px(0.0),
             shape_image_threshold: 0.0,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: parent.text_box_edge,
             offset_path: OffsetPath::None,
             offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
             offset_position: OffsetPosition::Normal,
@@ -2779,6 +2787,8 @@ impl SpecifiedValues {
                 crate::resolve::ComputedLengthPercentage::Percent(p) => crate::Length::Percent(p),
             },
             shape_image_threshold: self.shape_image_threshold,
+            text_box_trim: self.text_box_trim,
+            text_box_edge: self.text_box_edge,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
             // it like background_position using the same resolve_css_position function.
             object_position: resolve_css_position(

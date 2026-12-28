@@ -409,6 +409,7 @@ pub(crate) fn is_computed_shorthand(name: &str) -> bool {
             | "outline"
             | "text-decoration"
             | "text-emphasis"
+            | "text-box"
             | "text-spacing"
             | "place-content"
             | "place-items"

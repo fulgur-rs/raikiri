@@ -212,6 +212,8 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         shape_outside,
         shape_margin: _,
         shape_image_threshold: _,
+        text_box_trim: _,
+        text_box_edge: _,
         offset_path,
         offset_distance: _,
         offset_position: _,
