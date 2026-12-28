@@ -619,33 +619,190 @@ fn push_gap(
     }
 }
 
-/// The row rules of a multicolumn container whose rows of columns have gaps
-/// centered at `centers`, across its content box from `inline.0` to
-/// `inline.1`. A row rule runs across the whole row gap: the gaps between the
-/// columns do not break it.
-pub(crate) fn multicol_row_rules(
+/// The column and row rules of the rows of columns of a multicolumn
+/// container. `gaps` are the gaps between the columns of its rows and
+/// `row_gaps` the centers of the gaps between rows that lie in the same box,
+/// each with the fragmentainer of that box; `inline` spans its content box.
+///
+/// The gaps between the columns of a row end at the gaps between rows, which
+/// are junctions for both: a column rule takes its interior insets there,
+/// and a row rule meets the gaps between the columns above and below it.
+pub(crate) fn multicol_rows_rules<'a>(
     values: &ComputedValues,
-    centers: impl Iterator<Item = f32>,
+    gaps: impl Iterator<Item = &'a crate::node::RowColumnGap>,
+    row_gaps: &[(f32, usize)],
     inline: (f32, f32),
 ) -> Vec<GapRuleRect> {
     use raikiri_style::property::Direction;
-    let rules = axis_rules(values, GapAxis::Row, values.direction == Direction::Rtl);
+    const SAME: f32 = 0.01;
+    let mut column_rules = axis_rules(values, GapAxis::Column, false);
+    let mut row_rules = axis_rules(values, GapAxis::Row, values.direction == Direction::Rtl);
+    // `normal` breaks a column rule at each gap between rows, and leaves a
+    // row rule whole across the gaps between columns.
+    if column_rules.rule_break == RuleBreak::Normal {
+        column_rules.rule_break = RuleBreak::Intersection;
+    }
+    if row_rules.rule_break == RuleBreak::Normal {
+        row_rules.rule_break = RuleBreak::None;
+    }
+    // The gaps of each row, the rows in order down their box and the boxes
+    // in order.
+    let mut gaps: Vec<_> = gaps.collect();
+    gaps.sort_by(|a, b| {
+        a.fragmentainer
+            .cmp(&b.fragmentainer)
+            .then(a.top.total_cmp(&b.top))
+            .then(a.middle.total_cmp(&b.middle))
+    });
+    let mut rows: Vec<&[&crate::node::RowColumnGap]> = Vec::new();
+    let mut rest = gaps.as_slice();
+    while let Some(first) = rest.first() {
+        let len = rest
+            .iter()
+            .take_while(|gap| {
+                gap.fragmentainer == first.fragmentainer && (gap.top - first.top).abs() < SAME
+            })
+            .count();
+        rows.push(&rest[..len]);
+        rest = &rest[len..];
+    }
+    let mut row_gaps: Vec<(f32, usize)> = row_gaps.to_vec();
+    row_gaps.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    // The row gap that lies between each row and the next row of its box.
+    let mut joins: Vec<Option<usize>> = vec![None; rows.len()];
+    let mut next_gap = 0;
+    for (index, pair) in rows.windows(2).enumerate() {
+        let (above, below) = (pair[0][0], pair[1][0]);
+        if above.fragmentainer != below.fragmentainer {
+            continue;
+        }
+        let end = above.top + above.length;
+        while row_gaps
+            .get(next_gap)
+            .is_some_and(|&(center, fragmentainer)| {
+                (fragmentainer, center) < (above.fragmentainer, end - SAME)
+            })
+        {
+            next_gap += 1;
+        }
+        if row_gaps
+            .get(next_gap)
+            .is_some_and(|&(center, fragmentainer)| {
+                fragmentainer == above.fragmentainer && center < below.top + SAME
+            })
+        {
+            joins[index] = Some(next_gap);
+        }
+    }
     let mut out = Vec::new();
-    for center in centers {
-        let gap = Gap {
+    // A gap between two columns runs down the rows that the gaps between
+    // rows join, as long as each of them has a gap there.
+    // The gaps still open below the last row, in order across it.
+    let mut open: Vec<Gap> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let joined_above = index > 0 && joins[index - 1].is_some();
+        let mut above = std::mem::take(&mut open).into_iter().peekable();
+        for gap in row.iter() {
+            let piece = Piece {
+                start: gap.top,
+                end: gap.top + gap.length,
+                covered: false,
+                visible: multicol_gap_visible(values, gap.occupied),
+                flanked_after: false,
+            };
+            // Gaps above that this row does not go on end above it.
+            while let Some(ended) = above.next_if(|open| open.center < gap.middle - SAME) {
+                push_gap(&mut out, &ended, &column_rules, GapAxis::Column, true);
+            }
+            match above.next_if(|open| joined_above && (open.center - gap.middle).abs() < SAME) {
+                Some(mut column_gap) => {
+                    column_gap.pieces.push(piece);
+                    open.push(column_gap);
+                }
+                None => open.push(Gap {
+                    center: gap.middle,
+                    pieces: vec![piece],
+                    crossing_rule_width: row_rules.width,
+                }),
+            }
+        }
+        for ended in above {
+            push_gap(&mut out, &ended, &column_rules, GapAxis::Column, true);
+        }
+        if joins[index].is_none() {
+            for column_gap in open.drain(..) {
+                push_gap(&mut out, &column_gap, &column_rules, GapAxis::Column, true);
+            }
+        }
+    }
+    // A gap between rows crosses the gaps between the columns of the rows on
+    // either side; it spans the whole gap, so `*-rule-visibility-items`
+    // leaves its pieces alone.
+    let mut joined = vec![false; row_gaps.len()];
+    for (index, join) in joins.iter().enumerate() {
+        let Some(join) = *join else { continue };
+        joined[join] = true;
+        let mut columns: Vec<(f32, f32)> = rows[index]
+            .iter()
+            .chain(rows[index + 1].iter())
+            .flat_map(|gap| gap.columns)
+            .collect();
+        columns.sort_by(|a, b| a.0.total_cmp(&b.0));
+        columns.dedup_by(|a, b| (a.0 - b.0).abs() < SAME);
+        push_row_gap(
+            &mut out,
+            row_gaps[join].0,
+            &columns,
+            inline,
+            &row_rules,
+            column_rules.width,
+        );
+    }
+    // Rows of a single column have no gaps of their own to find.
+    for (&(center, _), _) in row_gaps.iter().zip(&joined).filter(|(_, joined)| !**joined) {
+        push_row_gap(
+            &mut out,
             center,
-            pieces: vec![Piece {
-                start: inline.0,
-                end: inline.1,
+            &[],
+            inline,
+            &row_rules,
+            column_rules.width,
+        );
+    }
+    out
+}
+
+/// Push the row rules of the gap between two rows of columns centered at
+/// `center`, crossing the gaps between `columns`, or spanning `inline`
+/// where it crosses none.
+fn push_row_gap(
+    out: &mut Vec<GapRuleRect>,
+    center: f32,
+    columns: &[(f32, f32)],
+    inline: (f32, f32),
+    rules: &AxisRules,
+    crossing_rule_width: f32,
+) {
+    let extents = if columns.is_empty() {
+        std::slice::from_ref(&inline)
+    } else {
+        columns
+    };
+    let row_gap = Gap {
+        center,
+        pieces: extents
+            .iter()
+            .map(|&(start, end)| Piece {
+                start,
+                end,
                 covered: false,
                 visible: true,
                 flanked_after: false,
-            }],
-            crossing_rule_width: 0.0,
-        };
-        push_segment(&mut out, &gap, &rules, GapAxis::Row, false, None, None);
-    }
-    out
+            })
+            .collect(),
+        crossing_rule_width,
+    };
+    push_gap(out, &row_gap, rules, GapAxis::Row, false);
 }
 
 /// The extent of a column rule of a multicolumn container that runs `extent`
