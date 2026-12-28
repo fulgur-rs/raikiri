@@ -374,6 +374,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         PropertyValue::WordSpaceTransform(value) => Some(value.as_css_str().to_owned()),
 
         PropertyValue::TextSpacingTrim(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::InitialLetter(value) => Some(value.to_css_string()),
 
         PropertyValue::FontKerning(value) => Some(value.as_css_str().to_owned()),
 

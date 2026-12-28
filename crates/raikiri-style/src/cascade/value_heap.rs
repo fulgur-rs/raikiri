@@ -202,6 +202,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         mask_layers,
         mask_lists,
         clip_path,
+        initial_letter: _,
         transform,
         translate: _,
         rotate: _,

@@ -2718,3 +2718,43 @@ pub(super) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Option<FontSho
         family: Arc::new(family),
     })
 }
+
+/// `initial-letter: normal | <number [1,∞]> [<integer [1,∞]> | drop | raise]?`
+/// (CSS Inline 3 §7.2), where `drop` or `raise` may also come first.
+pub(super) fn parse_initial_letter(input: &mut Parser<'_, '_>) -> Option<InitialLetter> {
+    if input
+        .try_parse(|i| i.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Some(InitialLetter::Normal);
+    }
+    let keyword = |input: &mut Parser<'_, '_>| {
+        if input.try_parse(|i| i.expect_ident_matching("drop")).is_ok() {
+            Some(InitialLetterSink::Drop)
+        } else if input
+            .try_parse(|i| i.expect_ident_matching("raise"))
+            .is_ok()
+        {
+            Some(InitialLetterSink::Raise)
+        } else {
+            None
+        }
+    };
+    let leading = keyword(input);
+    let size = expect_number_stable(input)
+        .ok()
+        .filter(|size| size.is_finite() && *size >= 1.0)?;
+    let sink = match leading {
+        Some(sink) => sink,
+        None => match keyword(input) {
+            Some(sink) => sink,
+            None => match input.try_parse(|i| i.expect_integer()) {
+                Ok(lines) => {
+                    InitialLetterSink::Lines(u32::try_from(lines).ok().filter(|n| *n >= 1)?)
+                }
+                Err(_) => InitialLetterSink::Omitted,
+            },
+        },
+    };
+    Some(InitialLetter::Letter { size, sink })
+}
