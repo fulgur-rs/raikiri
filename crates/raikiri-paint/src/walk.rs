@@ -5651,7 +5651,12 @@ fn push_overflow_clip(
             clip.y1 = bounds.y1;
         }
     }
-    let rounded = resolved.corner_radii.map(|radii| {
+    // Shaped corners can cut the clip edge even where its conventional
+    // radii are all zero.
+    let radii = resolved
+        .corner_radii
+        .or_else(|| resolved.corner_shapes.map(|_| [[0.0; 2]; 4]));
+    let rounded = radii.map(|radii| {
         rounded_rect_path(
             clip.x0,
             clip.y0,

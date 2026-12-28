@@ -205,10 +205,18 @@ pub(super) fn shaped_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: &Radii
             continue;
         }
         // A round corner keeps its arc a curve, drawn as an unshaped rounded
-        // box draws it; its ellipse lies inside the edge.
+        // box draws it, when its ellipse lies inside the edge; one that
+        // reaches past the edge is cut as its clipped region.
         let curve = (shape == 1.0)
             .then(|| round_corner_arc(corner, to_start, to_end, start_inset, end_inset))
             .flatten()
+            .filter(|arc| {
+                let arc = kurbo::Shape::bounding_box(arc);
+                arc.x0 >= x0 - 1e-9
+                    && arc.y0 >= y0 - 1e-9
+                    && arc.x1 <= x1 + 1e-9
+                    && arc.y1 <= y1 + 1e-9
+            })
             .map(|arc| {
                 let mut cut = BezPath::new();
                 cut.extend(kurbo::Shape::path_elements(&arc, 0.1));

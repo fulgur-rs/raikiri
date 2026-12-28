@@ -1157,4 +1157,21 @@ fn a_clip_carries_the_shapes_of_its_corners() {
     // A shaped box whose clip has square corners carries no shapes either.
     let square = clip_of("display:block;overflow:clip;corner-shape:bevel", false);
     assert_eq!(square.corner_shapes, None);
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, but the offset bevel still cuts across its corners.
+    let mut doc = Document::new();
+    let node = doc.append_element(
+        Some(doc.root_index()),
+        "div",
+        Some("display:block;overflow:hidden;border-radius:20px;corner-shape:bevel"),
+    );
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    let border = PaintInsets::new(20.0, 20.0, 20.0, 20.0);
+    let thick = overflow_clip(&doc, &cascade, node, border_box, border).unwrap();
+    assert_eq!(thick.corner_radii, None);
+    assert_eq!(
+        thick.corner_shapes,
+        Some(PaintCornerShapes::new([0.0; 4], [[20.0; 2]; 4], border))
+    );
 }

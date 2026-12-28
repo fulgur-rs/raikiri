@@ -375,7 +375,14 @@ impl OverflowClipGeometry {
         {
             let mut radii = cv.border_radius.used(border_box.width, border_box.height);
             let parameters = cv.border_radius.shape.map(|shape| shape.parameter());
-            if parameters.iter().any(|&parameter| parameter != 1.0) {
+            // A shaped corner is drawn from the border box radii and the clip
+            // edges, so it can cut the clip edge where the conventional
+            // radii of that edge have shrunk to nothing.
+            if parameters.iter().any(|&parameter| parameter != 1.0)
+                && radii
+                    .iter()
+                    .any(|corner| corner[0] > 0.0 && corner[1] > 0.0)
+            {
                 corner_shapes = Some(PaintCornerShapes::new(parameters, radii, edges));
             }
             for (corner, [x, y]) in radii.iter_mut().zip([
@@ -400,7 +407,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii,
-            corner_shapes: corner_shapes.filter(|_| corner_radii.is_some()),
+            corner_shapes,
         }
     }
 

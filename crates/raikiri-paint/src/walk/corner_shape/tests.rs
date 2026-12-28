@@ -77,6 +77,22 @@ fn an_inset_edge_follows_the_shape_inside_the_borders() {
 }
 
 #[test]
+fn a_round_cut_reaching_past_the_edge_is_clipped_to_it() {
+    // A 100x100 border box with an 80px top left radius and an 80px right
+    // border: the padding edge ends at x = 20, inside the round corner's
+    // ellipse, so its arc cannot be cut out as a curve.
+    let mut shapes = [1.0; 4];
+    shapes[2] = f64::INFINITY;
+    let mut outer = [[0.0; 2]; 4];
+    outer[0] = [80.0, 80.0];
+    let radii = Radii::new(outer, shapes).inset([[0.0; 2]; 4], (0.0, 0.0, 80.0, 0.0));
+    let path = shaped_rect_path(0.0, 0.0, 20.0, 100.0, &radii);
+    assert!(!contains(&path, 40.0, 5.0));
+    assert!(!contains(&path, 5.0, 5.0));
+    assert!(contains(&path, 10.0, 95.0));
+}
+
+#[test]
 fn an_outset_edge_moves_the_shape_outwards() {
     let radii = Radii::new([[50.0; 2]; 4], [0.0; 4]);
     let outer = radii.inset([[60.0; 2]; 4], (-10.0, -10.0, -10.0, -10.0));

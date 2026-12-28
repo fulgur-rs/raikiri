@@ -9148,6 +9148,17 @@ fn an_overflow_clip_follows_shaped_corners() {
 }
 
 #[test]
+fn an_overflow_clip_follows_shaped_corners_inside_wide_borders() {
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, yet the bevel moved 20px inwards cuts it along x + y = 20 + 20 *
+    // sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid transparent;overflow:hidden;border-radius:20px;corner-shape:bevel'><div style='width:60px;height:60px;background:green'></div></div></body>",
+        &[((22, 22), WHITE), ((27, 27), GREEN), ((50, 22), GREEN)],
+    );
+}
+
+#[test]
 fn a_spread_shadow_follows_shaped_corners() {
     // The shadow is the bevel of the box moved outwards by the spread along
     // its normal: the box's cut lies along x + y = 75, the shadow's along
