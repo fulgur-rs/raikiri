@@ -271,6 +271,48 @@ fn pages_of_one_width_keep_a_single_layout() {
 }
 
 #[test]
+fn alternating_widths_reuse_whole_paragraphs_inside_articles() {
+    let articles: String = (0..16)
+        .map(|i| {
+            format!("<article><p>Job {i}</p><p>Line item <strong>{i}</strong> pieces</p></article>")
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{size: 240px 160px; margin: 10px}}\
+         @page:left {{margin-right: 60px}} body {{margin:0}}\
+         p {{font:10px/14px Ahem; margin:4px 0}} strong {{color:green}}\
+         article+article {{break-before:page}}</style><body>{articles}"
+    );
+    #[cfg(feature = "rendering-diagnostics")]
+    let (out, work) = crate::rendering_diagnostics::measure(|| run(&html));
+    #[cfg(not(feature = "rendering-diagnostics"))]
+    let out = run(&html);
+
+    assert_eq!(out.slices.len(), 16);
+    assert_eq!(out.continuations.len(), 15);
+    assert!(
+        out.continuations
+            .iter()
+            .all(|copy| copy.document.is_continuation_window())
+    );
+    for page in 0..16 {
+        let number = page.to_string();
+        let mut expected = vec![vec!["Job", &number], vec!["Line", "item", &number]];
+        let width = if page % 2 == 0 {
+            expected[1].push("pieces");
+            220.0
+        } else {
+            expected.push(vec!["pieces"]);
+            170.0
+        };
+        assert_eq!(page_lines(&out, page), expected);
+        assert_eq!(out.geometries[page as usize].content_box.width, width);
+    }
+    #[cfg(feature = "rendering-diagnostics")]
+    assert_eq!(work.layout.paragraphs, 32);
+}
+
+#[test]
 fn alternating_widths_continue_once_per_change() {
     let expected = words(200);
     let out = run(&format!(
