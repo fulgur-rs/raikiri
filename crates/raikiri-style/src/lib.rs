@@ -57,11 +57,11 @@ pub use property::{
     EllipseShape, FillRule, FontFamilyKind, FontFamilyName, GeometryBox, ImageRendering,
     InsetBorderRadius, InsetShape, Length, LengthOrAuto, LengthOrNormal, LetterSpacingValue,
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskMode, ObjectFit, Outline,
-    OutlineColor, OutlineStyle, PathShape, PolygonShape, PropertyKey, PropertyValue, ShapeRadius,
-    Sides, TextBoxEdge, TextBoxShorthand, TextBoxTrim, TextDecorationSkipInk,
+    OutlineColor, OutlineStyle, PathShape, PolygonShape, PropertyKey, PropertyValue, RectShape,
+    ShapeRadius, Sides, TextBoxEdge, TextBoxShorthand, TextBoxTrim, TextDecorationSkipInk,
     TextDecorationSkipSpaces, TextEdge, TextOrientation, TextShadowColor, TextShadowItem,
     TextShadowLength, TextSpacingTrim, TextUnderlineOffset, TransformBox, ViewportSize,
-    ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue,
+    ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue, XywhShape,
 };
 
 mod layer;
