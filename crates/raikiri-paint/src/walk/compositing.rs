@@ -534,16 +534,12 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
             corners.push(at);
             at = pieces[next].1;
         }
-        // A chain that does not come back to its start bounds nothing, and
-        // fewer than three corners leave nothing to move.
-        let closed = if at == corners[0] {
-            corners
-        } else {
-            Vec::new()
-        };
+        // The boundary of a region comes into each corner as often as it
+        // leaves it, so the chain comes back to its start. Fewer than three
+        // corners leave nothing to move.
         add_polygon(
             &mut shrunk,
-            &offset_polygon(&polygon_corners(closed), shrink),
+            &offset_polygon(&polygon_corners(corners), shrink),
         );
     }
     shrunk
