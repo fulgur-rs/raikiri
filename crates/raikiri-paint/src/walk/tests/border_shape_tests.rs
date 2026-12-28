@@ -485,3 +485,39 @@ fn an_ellipse_moves_inward_along_its_normals() {
         );
     }
 }
+
+#[test]
+fn an_outline_of_many_edges_still_moves_inward() {
+    // Past the edges it cuts where they cross, a simple outline moves as
+    // one with fewer.
+    let mut path = kurbo::BezPath::new();
+    for step in 0..3000 {
+        let angle = f64::from(step) / 3000.0 * std::f64::consts::TAU;
+        let point = Point::new(50.0 + 40.0 * angle.cos(), 50.0 + 40.0 * angle.sin());
+        if step == 0 {
+            path.move_to(point);
+        } else {
+            path.line_to(point);
+        }
+    }
+    path.close_path();
+    let bounds = kurbo::Shape::bounding_box(&super::compositing::shrink_path(
+        &path,
+        10.0,
+        peniko::Fill::NonZero,
+    ));
+    assert!(
+        (bounds.x0 - 20.0).abs() < 0.1 && (bounds.x1 - 80.0).abs() < 0.1,
+        "{bounds:?}"
+    );
+}
+
+#[test]
+fn elliptical_corners_move_inward_along_their_normals() {
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:inset(0 round 50px / 20px)'><div style='height:200px;margin:-50px;background:green'></div></div>"
+        ),
+        &[((50, 50), GREEN), ((50, 4), BLACK)],
+    );
+}

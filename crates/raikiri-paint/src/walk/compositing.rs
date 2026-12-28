@@ -496,14 +496,14 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
         let along = end - start;
         let left = kurbo::Vec2::new(-along.y, along.x).normalize() * 1e-3;
         let mut from = start;
+        // Crossings at one point leave a piece of no length, which joins
+        // the loop it lies on at no corner of its own.
         for to in cut.into_iter().map(|(_, point)| point).chain([end]) {
-            if from != to {
-                let middle = from.midpoint(to);
-                match (filled(middle + left), filled(middle - left)) {
-                    (true, false) => pieces.push((from, to)),
-                    (false, true) => pieces.push((to, from)),
-                    _ => {}
-                }
+            let middle = from.midpoint(to);
+            match (filled(middle + left), filled(middle - left)) {
+                (true, false) => pieces.push((from, to)),
+                (false, true) => pieces.push((to, from)),
+                _ => {}
             }
             from = to;
         }
@@ -524,21 +524,27 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
         used[first] = true;
         let mut corners = vec![pieces[first].0];
         let mut at = pieces[first].1;
-        while at != corners[0] {
-            let Some(next) = starting
+        let next = |at: Point, used: &[bool]| {
+            starting
                 .get(&key(at))
                 .and_then(|next| next.iter().copied().find(|&next| !used[next]))
-            else {
-                break;
-            };
+        };
+        while let Some(next) = (at != corners[0]).then(|| next(at, &used)).flatten() {
             used[next] = true;
             corners.push(at);
             at = pieces[next].1;
         }
-        let corners = polygon_corners(corners);
-        if at == pieces[first].0 && corners.len() >= 3 {
-            add_polygon(&mut shrunk, &offset_polygon(&corners, shrink));
-        }
+        // A chain that does not come back to its start bounds nothing, and
+        // fewer than three corners leave nothing to move.
+        let closed = if at == corners[0] {
+            corners
+        } else {
+            Vec::new()
+        };
+        add_polygon(
+            &mut shrunk,
+            &offset_polygon(&polygon_corners(closed), shrink),
+        );
     }
     shrunk
 }
@@ -608,12 +614,12 @@ fn signed_area(corners: &[Point]) -> f64 {
         .sum()
 }
 
-/// The polygon `corners`, three or more, with each edge moved `left` to its
+/// The polygon `corners` with each edge moved `left` to its
 /// left, a negative `left` to its right, and the new corners where the moved
 /// edges meet. An edge that the moved edges beside it pass over turns
 /// around; it is dropped and the corners found again, so that a part of the
 /// inside the moved edges close up is gone. Nothing is left when fewer than
-/// three edges stay or the polygon turns inside out.
+/// three edges stay, from the start or after, or the polygon turns inside out.
 fn offset_polygon(corners: &[Point], left: f64) -> Vec<Point> {
     let count = corners.len();
     // Each edge as a point moved to its left and its direction.
