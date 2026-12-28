@@ -8095,8 +8095,7 @@ fn resolve_collapsed_table_edges(
 ) {
     let last_row = grid.rows.len() as u16;
     let last_col = grid.n_cols;
-    for index in 0..grid.cells.len() {
-        let cell = &grid.cells[index];
+    for cell in &grid.cells {
         let (node_id, sides) = (
             cell.node_id,
             [

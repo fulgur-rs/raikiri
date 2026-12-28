@@ -39,8 +39,8 @@ fn laid_out_with_natural_box(
             && let crate::node::NodeData::Element(element) = &mut node.data
         {
             let mut intrinsic = raikiri_traits::IntrinsicBox::new(natural.0, natural.1);
-            intrinsic.aspect_ratio =
-                (ratio_known && natural.0 > 0.0 && natural.1 > 0.0).then(|| natural.0 / natural.1);
+            intrinsic.aspect_ratio = (ratio_known && natural.0 > 0.0 && natural.1 > 0.0)
+                .then_some(natural.0 / natural.1);
             element.image_intrinsic_size = Some(intrinsic);
         }
     }

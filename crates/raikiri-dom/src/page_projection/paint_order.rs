@@ -778,7 +778,7 @@ impl Document {
                 .collect();
             // Pseudo-element groups are found after the element groups of
             // the same pass; tree order puts them among those.
-            groups.sort_by_key(|&(at, _)| at.map_or((usize::MAX, u8::MAX), |at| at));
+            groups.sort_by_key(|&(at, _)| at.unwrap_or((usize::MAX, u8::MAX)));
             // The first entry beyond a tree position is found from prefix
             // maxima, even when the original boxes are not in tree order.
             // Previously inserted groups are sorted and cannot be that

@@ -292,6 +292,7 @@ impl SvgWorkBudget {
     /// Takes `work` pixel operations from the budget, or, when fewer are
     /// left, takes what is left and fails.
     pub fn spend(&self, work: u64) -> Result<(), SvgError> {
+        #[allow(deprecated, reason = "Atomic::try_update is unstable on Rust 1.89")]
         let before = self
             .left
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
@@ -2432,7 +2433,7 @@ fn preflight_initial_svg_xml_with_limits(
     }
 
     let bytes = source.as_bytes();
-    for marker in [b'<', b'='] {
+    for marker in *b"<=" {
         let mut occurrences = 0u64;
         for _ in bytes.iter().filter(|byte| **byte == marker) {
             occurrences = occurrences.saturating_add(1);

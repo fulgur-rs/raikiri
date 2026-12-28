@@ -234,7 +234,7 @@ impl ToCss for AttrValue {
     fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
         use fmt::Write as _;
         dest.write_char('"')?;
-        write!(cssparser::CssStringWriter::new(dest), "{}", &self.0)?;
+        write!(cssparser::CssStringWriter::new(dest), "{}", self.0)?;
         dest.write_char('"')
     }
 }

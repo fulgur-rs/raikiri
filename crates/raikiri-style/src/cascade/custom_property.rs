@@ -2267,12 +2267,9 @@ pub(crate) fn substitute_vars_with_budget(
         let (name, fallback) = split_var_arguments(inner)?;
         let replacement = match resolve(name.as_str()) {
             Some(value) => value,
-            None => match fallback {
-                Some(fallback) => {
-                    substitute_vars_with_budget(fallback, resolve, depth.saturating_add(1), budget)?
-                }
-                None => return None,
-            },
+            None => {
+                substitute_vars_with_budget(fallback?, resolve, depth.saturating_add(1), budget)?
+            }
         };
         push_bounded(&mut output, &replacement)?;
         if ends_with_open_hex_escape(&replacement) {
