@@ -1117,11 +1117,8 @@ fn parse_rect_shape(input: &mut Parser<'_, '_>) -> Option<RectShape> {
             .try_parse(|i| i.expect_ident_matching("auto"))
             .is_err()
         {
-            let length = parse_length_value(input, true)?;
-            if length.payload().is_nan() {
-                return None;
-            }
-            *edge = Some(length);
+            *edge =
+                Some(parse_length_value(input, true).filter(|length| !length.payload().is_nan())?);
         }
     }
     let [top, right, bottom, left] = edges;
