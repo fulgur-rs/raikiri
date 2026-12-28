@@ -274,6 +274,7 @@ fn parent_fixture() -> ComputedValues {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(3.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         },
         box_shadow: Arc::new(vec![ComputedBoxShadowItem {
             offset_x: ComputedLength(1.0),

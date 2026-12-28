@@ -243,6 +243,10 @@ keyword_defaults! {
     ImageRendering, true => PropertyValue::ImageRendering(dup(&source.image_rendering));
     Isolation, false => PropertyValue::Isolation(dup(&source.isolation));
     TransformBox, false => PropertyValue::TransformBox(dup(&source.transform_box));
+    CornerTopLeftShape, false => PropertyValue::CornerTopLeftShape(source.border_radius.shape[0]);
+    CornerTopRightShape, false => PropertyValue::CornerTopRightShape(source.border_radius.shape[1]);
+    CornerBottomRightShape, false => PropertyValue::CornerBottomRightShape(source.border_radius.shape[2]);
+    CornerBottomLeftShape, false => PropertyValue::CornerBottomLeftShape(source.border_radius.shape[3]);
     OffsetPath, false => PropertyValue::OffsetPath(dup(&source.offset_path));
     OffsetDistance, false => {
         PropertyValue::OffsetDistance(lift_length_percentage_or_calc(source.offset_distance))

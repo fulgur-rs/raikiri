@@ -5292,3 +5292,136 @@ fn mask_position_takes_no_three_value_form() {
     assert_eq!(parse("url(a.png) left 4px top", "mask"), None);
     assert!(parse("left 4px top 2px, center", "mask-position").is_some());
 }
+
+// ── corner-shape (CSS Borders 4 §5.1) ───────────────────────────────
+
+#[test]
+fn corner_shape_longhands_parse_every_shape() {
+    for (source, value, serialized) in [
+        ("round", CornerShape::Round, "round"),
+        ("SCOOP", CornerShape::Scoop, "scoop"),
+        ("bevel", CornerShape::Bevel, "bevel"),
+        ("notch", CornerShape::Notch, "notch"),
+        ("square", CornerShape::Square, "square"),
+        ("squircle", CornerShape::Squircle, "squircle"),
+        (
+            "superellipse(3)",
+            CornerShape::Superellipse(3.0),
+            "superellipse(3)",
+        ),
+        (
+            "superellipse(-0.5)",
+            CornerShape::Superellipse(-0.5),
+            "superellipse(-0.5)",
+        ),
+        (
+            "Superellipse(infinity)",
+            CornerShape::Superellipse(f32::INFINITY),
+            "superellipse(infinity)",
+        ),
+        (
+            "superellipse(-INFINITY)",
+            CornerShape::Superellipse(f32::NEG_INFINITY),
+            "superellipse(-infinity)",
+        ),
+    ] {
+        for (name, wrap) in [
+            (
+                "corner-top-left-shape",
+                PropertyValue::CornerTopLeftShape as fn(_) -> _,
+            ),
+            ("corner-top-right-shape", PropertyValue::CornerTopRightShape),
+            (
+                "corner-bottom-right-shape",
+                PropertyValue::CornerBottomRightShape,
+            ),
+            (
+                "corner-bottom-left-shape",
+                PropertyValue::CornerBottomLeftShape,
+            ),
+        ] {
+            let parsed = parse_entire(source, name);
+            assert_eq!(parsed, Some(wrap(value)), "{name}: {source}");
+            assert_eq!(
+                serialize_value(&parsed.unwrap()).as_deref(),
+                Some(serialized)
+            );
+        }
+    }
+    assert_css_wide_keywords_deferred("corner-top-left-shape");
+}
+
+#[test]
+fn corner_shape_rejects_other_values() {
+    for source in [
+        "none",
+        "1px",
+        "superellipse()",
+        "superellipse(1 2)",
+        "superellipse(auto)",
+        "superellipse(1px)",
+        "bevel(1)",
+        "round round",
+    ] {
+        assert_eq!(
+            parse_entire(source, "corner-top-left-shape"),
+            None,
+            "{source}"
+        );
+    }
+    for source in ["", "round round round round round", "round 1px"] {
+        assert_eq!(parse_entire(source, "corner-shape"), None, "{source}");
+    }
+}
+
+#[test]
+fn corner_shape_shorthand_copies_missing_corners_and_serializes_shortest() {
+    use CornerShape::{Bevel, Notch, Round, Scoop};
+    for (source, shapes, serialized) in [
+        ("bevel", [Bevel; 4], "bevel"),
+        ("bevel scoop", [Bevel, Scoop, Bevel, Scoop], "bevel scoop"),
+        (
+            "bevel scoop notch",
+            [Bevel, Scoop, Notch, Scoop],
+            "bevel scoop notch",
+        ),
+        (
+            "bevel scoop notch round",
+            [Bevel, Scoop, Notch, Round],
+            "bevel scoop notch round",
+        ),
+        ("bevel bevel bevel bevel", [Bevel; 4], "bevel"),
+        (
+            "round scoop round scoop",
+            [Round, Scoop, Round, Scoop],
+            "round scoop",
+        ),
+    ] {
+        let parsed = parse_entire(source, "corner-shape");
+        assert_eq!(parsed, Some(PropertyValue::CornerShape(shapes)), "{source}");
+        assert_eq!(
+            serialize_value(&parsed.unwrap()).as_deref(),
+            Some(serialized)
+        );
+    }
+    assert_css_wide_keywords_deferred("corner-shape");
+}
+
+#[test]
+fn a_superellipse_computes_to_the_keyword_of_its_parameter() {
+    for (parameter, keyword) in [
+        (1.0, CornerShape::Round),
+        (-1.0, CornerShape::Scoop),
+        (0.0, CornerShape::Bevel),
+        (f32::NEG_INFINITY, CornerShape::Notch),
+        (f32::INFINITY, CornerShape::Square),
+        (2.0, CornerShape::Squircle),
+    ] {
+        assert_eq!(CornerShape::Superellipse(parameter).computed(), keyword);
+        assert_eq!(keyword.parameter(), parameter);
+    }
+    assert_eq!(
+        CornerShape::Superellipse(3.0).computed(),
+        CornerShape::Superellipse(3.0)
+    );
+}

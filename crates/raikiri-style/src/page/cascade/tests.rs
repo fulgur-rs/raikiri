@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 229;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 234;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5398,6 +5398,12 @@ property_key_samples! {
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
     TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
+    // CSS Borders 4 §5.1 — non-initial shapes.
+    CornerShape => PropertyValue::CornerShape([crate::property::CornerShape::Bevel; 4]),
+    CornerTopLeftShape => PropertyValue::CornerTopLeftShape(crate::property::CornerShape::Scoop),
+    CornerTopRightShape => PropertyValue::CornerTopRightShape(crate::property::CornerShape::Notch),
+    CornerBottomRightShape => PropertyValue::CornerBottomRightShape(crate::property::CornerShape::Superellipse(3.0)),
+    CornerBottomLeftShape => PropertyValue::CornerBottomLeftShape(crate::property::CornerShape::Square),
     // CSS Motion Path 1 §2 — non-initial values; the lengths are relative
     // so that page absolutization has work to do.
     OffsetPath => PropertyValue::OffsetPath(crate::property::OffsetPath::Ray {
@@ -6075,6 +6081,11 @@ property_value_variant_registry! {
     Opacity,
     Isolation,
     TransformBox,
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
     OffsetPath,
     OffsetDistance,
     OffsetPosition,
@@ -7001,6 +7012,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
             | PropertyValue::TransformBox(_)
+            // `corner-*-shape` holds a keyword or a number, no length.
+            | PropertyValue::CornerShape(_)
+            | PropertyValue::CornerTopLeftShape(_)
+            | PropertyValue::CornerTopRightShape(_)
+            | PropertyValue::CornerBottomRightShape(_)
+            | PropertyValue::CornerBottomLeftShape(_)
             // `offset-rotate` holds only an angle; the lengths of an
             // `offset-path` shape are resolved where the path is laid out.
             | PropertyValue::OffsetRotate(_)

@@ -1405,6 +1405,7 @@ fn border_radius_and_box_shadow_resolve_all_length_components() {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(8.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(16.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(20.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     );
 
