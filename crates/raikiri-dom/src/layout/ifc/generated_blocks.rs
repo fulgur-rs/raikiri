@@ -950,6 +950,16 @@ impl OpenBlock {
         (options, first)
     }
 
+    /// Whether the box's lines trim their end and the box has a line among
+    /// the paragraph's first `lines`.
+    pub(crate) fn trims_end_of(&self, lines: usize) -> bool {
+        lines > self.lines_before
+            && matches!(
+                self.own_options.text_box_trim,
+                shodo::style::TextBoxTrim::TrimEnd | shodo::style::TextBoxTrim::TrimBoth
+            )
+    }
+
     /// Whether the box was placed clear of the floats before it, so that no
     /// float narrows its lines or moves them down.
     pub(crate) fn avoids_floats(&self) -> bool {

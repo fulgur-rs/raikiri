@@ -32,8 +32,9 @@ pub(crate) fn effective_trim(
 /// The engine's trim of the lines of a block `::before` (or `::after`) of
 /// `element`: its own `text-box-trim`, with the start (or end) that
 /// `element`'s lines take, since the box holds `element`'s first (or last)
-/// formatted line. A border or padding of the box on that side stops the
-/// trim of `element`'s, as it does for a block child; `generated` is the
+/// formatted line, and the other side too when nothing else of `element`
+/// makes a line. A border or padding of the box on a side stops the trim of
+/// `element`'s there, as it does for a block child; `generated` is the
 /// pseudo-element's style.
 pub(crate) fn generated_block_trim(
     doc: &Document,
@@ -44,11 +45,25 @@ pub(crate) fn generated_block_trim(
 ) -> shodo::style::TextBoxTrim {
     let cv = &cascade.computed[element];
     let (start, end) = inherited(doc, cascade, element);
+    // The box holds the edge on the far side when no child of `element` and
+    // no generated line on that side comes between.
+    let holds = |side: Side| {
+        let own_side = match side {
+            Side::Start => PseudoElem::Before,
+            Side::End => PseudoElem::After,
+        };
+        pseudo == own_side
+            || (!generated_line(cascade, element, side)
+                && !doc.nodes[element]
+                    .children
+                    .iter()
+                    .any(|&child| takes_space(doc, cascade, child)))
+    };
     let start = (start || cv.text_box_trim.trims_start())
-        && pseudo == PseudoElem::Before
+        && holds(Side::Start)
         && !has_edge(generated, Side::Start);
     let end = (end || cv.text_box_trim.trims_end())
-        && pseudo == PseudoElem::After
+        && holds(Side::End)
         && !has_edge(generated, Side::End);
     let own = generated.text_box_trim;
     engine_trim(start || own.trims_start(), end || own.trims_end())

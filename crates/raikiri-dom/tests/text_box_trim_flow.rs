@@ -108,6 +108,46 @@ fn a_block_before_pseudo_element_holds_the_first_formatted_line() {
         ),
         51.0
     );
+    // A block `::before` or `::after` that is all the element holds has both
+    // its first and its last formatted line.
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block }</style>\
+             <div class=g style='text-box-trim: trim-both'></div>"
+        ),
+        10.0
+    );
+    assert_eq!(
+        height_of(
+            "<style>.g::after { content: 'X'; display: block }</style>\
+             <div class=g style='text-box-trim: trim-both'></div>"
+        ),
+        10.0
+    );
+    // The box's own trim of its end applies to its last line, though more
+    // of the paragraph follows it.
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block; text-box-trim: trim-end }</style>\
+             <div class=g></div>"
+        ),
+        20.0
+    );
+    assert_eq!(
+        height_of(
+            "<style>.g::after { content: 'X'; display: block; text-box-trim: trim-end }</style>\
+             <div class=g>Y</div>"
+        ),
+        50.0
+    );
+    // Content of the element after the `::before` keeps its end.
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block }</style>\
+             <div class=g style='text-box-trim: trim-both'><p>X</p></div>"
+        ),
+        40.0
+    );
     // Likewise a border on the block-end of a block `::after`.
     assert_eq!(
         height_of(
