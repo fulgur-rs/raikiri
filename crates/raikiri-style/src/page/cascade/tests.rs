@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 221;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 229;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -4765,6 +4765,17 @@ macro_rules! property_key_samples {
             }
         };
     }
+
+/// A sample of the gap decoration shorthand `key`: its longhands with their
+/// initial values.
+fn gap_rule_shorthand_sample(key: PropertyKey) -> PropertyValue {
+    let longhands = crate::property::gap_rule_shorthand_longhands(key)
+        .expect("gap decoration shorthand")
+        .iter()
+        .map(|&longhand| sample_for(longhand))
+        .collect::<Vec<_>>();
+    PropertyValue::GapRuleShorthand(crate::property::GapRuleShorthand::new(key, longhands))
+}
 
 property_key_samples! {
     All => PropertyValue::All(CssWideKeyword::RevertLayer),    Color => PropertyValue::Color(RED),
@@ -5492,6 +5503,44 @@ property_key_samples! {
     TextOverflow => PropertyValue::TextOverflow(crate::property::TextOverflowValue::Ellipsis),
     LineClamp => PropertyValue::LineClamp(crate::property::LineClamp::Lines { count: 2, ellipsis: true }),
     WebkitBoxOrient => PropertyValue::WebkitBoxOrient(crate::property::WebkitBoxOrient::Vertical),
+    RowRuleWidth => PropertyValue::RowRuleWidth(Length::Em(2.0)),
+    RowRuleStyle => PropertyValue::RowRuleStyle(BorderStyle::Dashed),
+    RowRuleColor => PropertyValue::RowRuleColor(BorderColor::Resolved(RED)),
+    ColumnRuleBreak => PropertyValue::ColumnRuleBreak(crate::property::RuleBreak::Intersection),
+    RowRuleBreak => PropertyValue::RowRuleBreak(crate::property::RuleBreak::None),
+    ColumnRuleVisibilityItems => PropertyValue::ColumnRuleVisibilityItems(crate::property::RuleVisibilityItems::Between),
+    RowRuleVisibilityItems => PropertyValue::RowRuleVisibilityItems(crate::property::RuleVisibilityItems::Around),
+    RuleOverlap => PropertyValue::RuleOverlap(crate::property::RuleOverlap::ColumnOverRow),
+    ColumnRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRule => gap_rule_shorthand_sample(PropertyKey::RowRule),
+    Rule => gap_rule_shorthand_sample(PropertyKey::Rule),
+    RuleColor => gap_rule_shorthand_sample(PropertyKey::RuleColor),
+    RuleStyle => gap_rule_shorthand_sample(PropertyKey::RuleStyle),
+    RuleWidth => gap_rule_shorthand_sample(PropertyKey::RuleWidth),
+    RuleBreak => gap_rule_shorthand_sample(PropertyKey::RuleBreak),
+    RuleVisibilityItems => gap_rule_shorthand_sample(PropertyKey::RuleVisibilityItems),
+    ColumnRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleEdgeInset),
+    ColumnRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInteriorInset),
+    RowRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RowRuleEdgeInset),
+    RowRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInteriorInset),
+    ColumnRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetStart),
+    ColumnRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetEnd),
+    RowRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetStart),
+    RowRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetEnd),
+    ColumnRuleInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInset),
+    RowRuleInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInset),
+    RuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RuleEdgeInset),
+    RuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RuleInteriorInset),
+    RuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RuleInsetStart),
+    RuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RuleInsetEnd),
+    RuleInset => gap_rule_shorthand_sample(PropertyKey::RuleInset),
     // CSS Tables 3 §6 border-collapse — non-initial (`collapse`, not
     // `separate`), same rationale as `TableLayout` above.
     BorderCollapse => PropertyValue::BorderCollapse(BorderCollapseValue::Collapse),
@@ -5737,8 +5786,16 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
 /// `page_corpus_covers_every_registered_property_value_variant` below
 /// provide the separate guarantee.
 fn page_corpus() -> Vec<PropertyValue> {
-    let mut corpus: Vec<PropertyValue> =
-        ALL_PROPERTY_KEYS.iter().copied().map(sample_for).collect();
+    let mut corpus: Vec<PropertyValue> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // The gap decoration insets and shorthands carry several keys on one
+    // variant (`GapRuleInset`, `GapRuleShorthand`); the corpus keeps one
+    // sample per variant.
+    for value in ALL_PROPERTY_KEYS.iter().copied().map(sample_for) {
+        if seen.insert(std::mem::discriminant(&value)) {
+            corpus.push(value);
+        }
+    }
     corpus.extend(key_sharing_extras());
     corpus
 }
@@ -5782,7 +5839,8 @@ macro_rules! property_value_variant_registry {
             const PROPERTY_VALUE_VARIANT_COUNT: usize = [$(stringify!($variant)),+,
                 "All", "MarginTopInherit", "MarginRightInherit",
                 "MarginBottomInherit", "MarginLeftInherit", "MarginInherit",
-                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin"].len();
+                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin",
+                "GapRuleInset"].len();
 
             fn property_value_variant_name(value: &PropertyValue) -> &'static str {
                 match value {
@@ -5797,6 +5855,7 @@ macro_rules! property_value_variant_registry {
                     PropertyValue::GridArea(_) => "GridArea",
                     PropertyValue::Grid(_) => "Grid",
                     PropertyValue::TransformOrigin(..) => "TransformOrigin",
+                    PropertyValue::GapRuleInset(..) => "GapRuleInset",
                     $(PropertyValue::$variant(_) => stringify!($variant),)+
                 }
             }
@@ -6046,6 +6105,15 @@ property_value_variant_registry! {
     TextOverflow,
     LineClamp,
     WebkitBoxOrient,
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    GapRuleShorthand,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6561,7 +6629,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                     _ => None,
                 }),
             PropertyValue::ColumnRule(rule) => length(rule.width),
-            PropertyValue::ColumnRuleWidth(width) => length(*width),
+            PropertyValue::ColumnRuleWidth(width) | PropertyValue::RowRuleWidth(width) => {
+                length(*width)
+            }
+            PropertyValue::GapRuleInset(_, inset) => length_or_normal(*inset),
             // cov:ignore: auto width has no length residue to report.
             PropertyValue::ColumnWidth(ColumnWidthValue::Auto) => None,
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {
@@ -6984,6 +7055,14 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             | PropertyValue::TextOverflow(_)
             | PropertyValue::LineClamp(_)
             | PropertyValue::WebkitBoxOrient(_)
+            | PropertyValue::RowRuleStyle(_)
+            | PropertyValue::RowRuleColor(_)
+            | PropertyValue::ColumnRuleBreak(_)
+            | PropertyValue::RowRuleBreak(_)
+            | PropertyValue::ColumnRuleVisibilityItems(_)
+            | PropertyValue::RowRuleVisibilityItems(_)
+            | PropertyValue::RuleOverlap(_)
+            | PropertyValue::GapRuleShorthand(_)
             | PropertyValue::BorderCollapse(_)
             | PropertyValue::CaptionSide(_)
             | PropertyValue::EmptyCells(_) => None,

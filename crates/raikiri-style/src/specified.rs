@@ -781,6 +781,9 @@ pub struct SpecifiedValues {
     /// **Specified** `-webkit-box-orient`; **non-inherited**, initially
     /// [`WebkitBoxOrient::Horizontal`]. The computed value is the specified value.
     pub webkit_box_orient: WebkitBoxOrient,
+    /// **Specified** gap decorations other than `column-rule-*`
+    /// (CSS Gaps 1); **non-inherited**, initially [`GapRules::INITIAL`].
+    pub gap_rules: crate::property::GapRules,
     /// **Specified** `border-collapse`; **inherited**, initially
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>). Its computed value is the
@@ -1306,6 +1309,7 @@ impl SpecifiedValues {
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
             webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: crate::property::GapRules::INITIAL,
             // CSS Tables 3 §6: border-collapse is initially `separate`. For nodes with a parent,
             // `Self::inherit_from` replaces it with the inherited value.
             border_collapse: BorderCollapseValue::Separate,
@@ -1719,6 +1723,7 @@ impl SpecifiedValues {
             text_overflow: TextOverflowValue::Clip,
             line_clamp: LineClamp::None,
             webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: crate::property::GapRules::INITIAL,
             // table_layout, text_overflow, line_clamp and webkit_box_orient are the
             // non-inherited members of this group. border_collapse is inherited
             // and was seeded in the inherited section above, like visibility.
@@ -3127,6 +3132,35 @@ impl SpecifiedValues {
             text_overflow: self.text_overflow,
             line_clamp: self.line_clamp,
             webkit_box_orient: self.webkit_box_orient,
+            gap_rules: crate::computed::ComputedGapRules {
+                row_rule: {
+                    // Snap like `column-rule-width` below.
+                    let mut rule = resolve_border_with_width_provenance(
+                        self.gap_rules.row_rule,
+                        font_size,
+                        own_line_height,
+                        false,
+                        ctx,
+                    );
+                    if ctx.border_width_device_scale.is_none() {
+                        let width = rule.width.px();
+                        rule.width = ComputedLength(if width > 0.0 {
+                            width.floor().max(1.0)
+                        } else {
+                            0.0
+                        });
+                    }
+                    rule
+                },
+                column_break: self.gap_rules.column_break,
+                row_break: self.gap_rules.row_break,
+                insets: self.gap_rules.insets.map(|inset| {
+                    resolve_length_percentage_or_normal(inset, font_size, own_line_height, ctx)
+                }),
+                column_visibility: self.gap_rules.column_visibility,
+                row_visibility: self.gap_rules.row_visibility,
+                overlap: self.gap_rules.overlap,
+            },
             // The computed value is the specified keyword (see BorderCollapseValue docs);
             // likewise, pass through this node's winner or the inherited parent value.
             border_collapse: self.border_collapse,

@@ -8012,6 +8012,223 @@ pub enum WebkitBoxOrient {
     Vertical,
 }
 
+/// The value of `column-rule-break` and `row-rule-break`.
+///
+/// CSS Gaps 1 §3.2 <https://drafts.csswg.org/css-gaps-1/#break>.
+/// Value: `none | normal | intersection`; Initial: `normal`; Inherited: **no**.
+/// It decides where a gap decoration stops at the junctions with crossing gaps.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleBreak {
+    /// `none`: one segment from one end of the gap to the other.
+    None,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+    /// `intersection`: segments stop at every visible junction.
+    Intersection,
+}
+
+css_keywords!(RuleBreak {
+    None => "none",
+    Normal => "normal",
+    Intersection => "intersection",
+});
+
+/// The value of `column-rule-visibility-items` and `row-rule-visibility-items`.
+///
+/// CSS Gaps 1 §3.4 <https://drafts.csswg.org/css-gaps-1/#visibility>.
+/// Value: `all | around | between | normal`; Initial: `normal`;
+/// Inherited: **no**. It decides whether a gap segment next to an empty area
+/// is painted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleVisibilityItems {
+    /// `all`: every gap segment is painted.
+    All,
+    /// `around`: a segment with an item on at least one side is painted.
+    Around,
+    /// `between`: a segment with items on both sides is painted.
+    Between,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+}
+
+css_keywords!(RuleVisibilityItems {
+    All => "all",
+    Around => "around",
+    Between => "between",
+    Normal => "normal",
+});
+
+/// The value of `rule-overlap`.
+///
+/// CSS Gaps 1 §3.5 <https://drafts.csswg.org/css-gaps-1/#overlap>.
+/// Value: `row-over-column | column-over-row`; Initial: `row-over-column`;
+/// Inherited: **no**.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleOverlap {
+    /// `row-over-column` — spec initial value: row rules paint above column rules.
+    #[default]
+    RowOverColumn,
+    /// `column-over-row`: column rules paint above row rules.
+    ColumnOverRow,
+}
+
+css_keywords!(RuleOverlap {
+    RowOverColumn => "row-over-column",
+    ColumnOverRow => "column-over-row",
+});
+
+/// One of the eight gap decoration inset longhands
+/// `{column,row}-rule-{edge,interior}-inset-{start,end}` (CSS Gaps 1 §3.3
+/// <https://drafts.csswg.org/css-gaps-1/#inset>).
+///
+/// An edge inset applies to a segment endpoint at the content edge of the
+/// container, and an interior inset to one at a junction with crossing gaps.
+/// The value of each is `<length-percentage> | overlap-join`, initial `0`,
+/// carried by [`PropertyValue::GapRuleInset`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GapRuleInsetSlot {
+    /// `column-rule-edge-inset-start`.
+    ColumnEdgeStart,
+    /// `column-rule-edge-inset-end`.
+    ColumnEdgeEnd,
+    /// `column-rule-interior-inset-start`.
+    ColumnInteriorStart,
+    /// `column-rule-interior-inset-end`.
+    ColumnInteriorEnd,
+    /// `row-rule-edge-inset-start`.
+    RowEdgeStart,
+    /// `row-rule-edge-inset-end`.
+    RowEdgeEnd,
+    /// `row-rule-interior-inset-start`.
+    RowInteriorStart,
+    /// `row-rule-interior-inset-end`.
+    RowInteriorEnd,
+}
+
+impl GapRuleInsetSlot {
+    /// Every slot, in the index order of [`Self::index`].
+    pub const ALL: [Self; 8] = [
+        Self::ColumnEdgeStart,
+        Self::ColumnEdgeEnd,
+        Self::ColumnInteriorStart,
+        Self::ColumnInteriorEnd,
+        Self::RowEdgeStart,
+        Self::RowEdgeEnd,
+        Self::RowInteriorStart,
+        Self::RowInteriorEnd,
+    ];
+
+    /// The position of the slot in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The cascade key of the longhand.
+    pub const fn key(self) -> PropertyKey {
+        match self {
+            Self::ColumnEdgeStart => PropertyKey::ColumnRuleEdgeInsetStart,
+            Self::ColumnEdgeEnd => PropertyKey::ColumnRuleEdgeInsetEnd,
+            Self::ColumnInteriorStart => PropertyKey::ColumnRuleInteriorInsetStart,
+            Self::ColumnInteriorEnd => PropertyKey::ColumnRuleInteriorInsetEnd,
+            Self::RowEdgeStart => PropertyKey::RowRuleEdgeInsetStart,
+            Self::RowEdgeEnd => PropertyKey::RowRuleEdgeInsetEnd,
+            Self::RowInteriorStart => PropertyKey::RowRuleInteriorInsetStart,
+            Self::RowInteriorEnd => PropertyKey::RowRuleInteriorInsetEnd,
+        }
+    }
+
+    /// The longhand's property name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ColumnEdgeStart => "column-rule-edge-inset-start",
+            Self::ColumnEdgeEnd => "column-rule-edge-inset-end",
+            Self::ColumnInteriorStart => "column-rule-interior-inset-start",
+            Self::ColumnInteriorEnd => "column-rule-interior-inset-end",
+            Self::RowEdgeStart => "row-rule-edge-inset-start",
+            Self::RowEdgeEnd => "row-rule-edge-inset-end",
+            Self::RowInteriorStart => "row-rule-interior-inset-start",
+            Self::RowInteriorEnd => "row-rule-interior-inset-end",
+        }
+    }
+}
+
+/// A gap decoration shorthand (CSS Gaps 1
+/// <https://drafts.csswg.org/css-gaps-1/>): `row-rule`, `rule`, the
+/// bidirectional `rule-color`, `rule-style`, `rule-width`, `rule-break` and
+/// `rule-visibility-items`, and the inset shorthands. It holds the longhand
+/// declarations it expands to, in order.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleShorthand {
+    /// The shorthand's own cascade key.
+    pub key: PropertyKey,
+    /// The longhand declarations the shorthand sets.
+    pub longhands: Arc<[PropertyValue]>,
+}
+
+impl GapRuleShorthand {
+    /// The shorthand `key` setting `longhands`.
+    pub fn new(key: PropertyKey, longhands: Vec<PropertyValue>) -> Self {
+        Self {
+            key,
+            longhands: Arc::from(longhands),
+        }
+    }
+
+    /// The longhand of the shorthand whose key is `key`.
+    pub(crate) fn longhand(&self, key: PropertyKey) -> Option<PropertyValue> {
+        self.longhands
+            .iter()
+            .find(|value| value.key() == key)
+            .cloned()
+    }
+}
+
+/// The specified gap decoration values other than `column-rule-*`
+/// (CSS Gaps 1). All of them are non-inherited.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GapRules {
+    /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
+    pub row_rule: Border,
+    /// `column-rule-break`.
+    pub column_break: RuleBreak,
+    /// `row-rule-break`.
+    pub row_break: RuleBreak,
+    /// The insets in [`GapRuleInsetSlot::ALL`] order;
+    /// [`LengthOrNormal::Normal`] is `overlap-join`.
+    pub insets: [LengthOrNormal; 8],
+    /// `column-rule-visibility-items`.
+    pub column_visibility: RuleVisibilityItems,
+    /// `row-rule-visibility-items`.
+    pub row_visibility: RuleVisibilityItems,
+    /// `rule-overlap`.
+    pub overlap: RuleOverlap,
+}
+
+/// The initial inset: `0`.
+pub(crate) const INITIAL_GAP_RULE_INSET: LengthOrNormal = LengthOrNormal::Length(Length::Px(0.0));
+
+impl GapRules {
+    /// The initial values.
+    pub const INITIAL: Self = Self {
+        row_rule: crate::specified::INITIAL_BORDER,
+        column_break: RuleBreak::Normal,
+        row_break: RuleBreak::Normal,
+        insets: [INITIAL_GAP_RULE_INSET; 8],
+        column_visibility: RuleVisibilityItems::Normal,
+        row_visibility: RuleVisibilityItems::Normal,
+        overlap: RuleOverlap::RowOverColumn,
+    };
+}
+
 impl LineClamp {
     /// Whether the value clamps the lines of a block container: `none` and
     /// the legacy `-webkit-line-clamp` form do not.
@@ -8500,7 +8717,9 @@ impl PropertyKey {
     /// to one marker per longhand. The tests of `keyword_default_tests` check
     /// that last condition for the shorthands listed here.
     pub(crate) const fn takes_cascade_css_wide_keyword(self) -> bool {
-        if crate::cascade::keyword_defaults::covers(self) {
+        if crate::cascade::keyword_defaults::covers(self)
+            || super::gap_rule_shorthand_longhands(self).is_some()
+        {
             return true;
         }
         matches!(
@@ -13145,6 +13364,33 @@ pub enum PropertyValue {
     /// `-webkit-box-orient` — **non-inherited**, initial
     /// [`WebkitBoxOrient::Horizontal`] (see [`WebkitBoxOrient`]).
     WebkitBoxOrient(WebkitBoxOrient),
+    /// `row-rule-width` — **non-inherited**, initial `medium`; same grammar
+    /// as [`Self::ColumnRuleWidth`] (CSS Gaps 1 §4.3).
+    RowRuleWidth(Length),
+    /// `row-rule-style` — **non-inherited**, initial `none` (CSS Gaps 1 §4.2).
+    RowRuleStyle(BorderStyle),
+    /// `row-rule-color` — **non-inherited**, initial `currentcolor`
+    /// (CSS Gaps 1 §4.1).
+    RowRuleColor(BorderColor),
+    /// `column-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    ColumnRuleBreak(RuleBreak),
+    /// `row-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    RowRuleBreak(RuleBreak),
+    /// One of the gap decoration inset longhands (see [`GapRuleInsetSlot`]) —
+    /// **non-inherited**, initial `0`. [`LengthOrNormal::Normal`] is
+    /// `overlap-join`, and lengths may be negative.
+    GapRuleInset(GapRuleInsetSlot, LengthOrNormal),
+    /// `column-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    ColumnRuleVisibilityItems(RuleVisibilityItems),
+    /// `row-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    RowRuleVisibilityItems(RuleVisibilityItems),
+    /// `rule-overlap` — **non-inherited**, initial
+    /// [`RuleOverlap::RowOverColumn`].
+    RuleOverlap(RuleOverlap),
+    /// A gap decoration shorthand; see [`GapRuleShorthand`].
+    GapRuleShorthand(GapRuleShorthand),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13853,6 +14099,48 @@ pub enum PropertyKey {
     // transform-box (CSS Transforms 1 §6, semantics on the matching
     // PropertyValue variant); a disjoint one-to-one field.
     TransformBox,
+    // CSS Gaps 1 gap decoration longhands (semantics on the matching
+    // PropertyValue variants); disjoint one-to-one fields.
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleEdgeInsetStart,
+    ColumnRuleEdgeInsetEnd,
+    ColumnRuleInteriorInsetStart,
+    ColumnRuleInteriorInsetEnd,
+    RowRuleEdgeInsetStart,
+    RowRuleEdgeInsetEnd,
+    RowRuleInteriorInsetStart,
+    RowRuleInteriorInsetEnd,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    // CSS Gaps 1 gap decoration shorthands, all carried by
+    // `PropertyValue::GapRuleShorthand`.
+    RowRule,
+    Rule,
+    RuleColor,
+    RuleStyle,
+    RuleWidth,
+    RuleBreak,
+    RuleVisibilityItems,
+    ColumnRuleEdgeInset,
+    ColumnRuleInteriorInset,
+    RowRuleEdgeInset,
+    RowRuleInteriorInset,
+    ColumnRuleInsetStart,
+    ColumnRuleInsetEnd,
+    RowRuleInsetStart,
+    RowRuleInsetEnd,
+    ColumnRuleInset,
+    RowRuleInset,
+    RuleEdgeInset,
+    RuleInteriorInset,
+    RuleInsetStart,
+    RuleInsetEnd,
+    RuleInset,
     // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
     // variants); disjoint one-to-one fields.
     OffsetPath,
@@ -14258,6 +14546,16 @@ impl PropertyValue {
             PropertyValue::TextOverflow(_) => PropertyKey::TextOverflow,
             PropertyValue::LineClamp(_) => PropertyKey::LineClamp,
             PropertyValue::WebkitBoxOrient(_) => PropertyKey::WebkitBoxOrient,
+            PropertyValue::RowRuleWidth(_) => PropertyKey::RowRuleWidth,
+            PropertyValue::RowRuleStyle(_) => PropertyKey::RowRuleStyle,
+            PropertyValue::RowRuleColor(_) => PropertyKey::RowRuleColor,
+            PropertyValue::ColumnRuleBreak(_) => PropertyKey::ColumnRuleBreak,
+            PropertyValue::RowRuleBreak(_) => PropertyKey::RowRuleBreak,
+            PropertyValue::GapRuleInset(slot, _) => slot.key(),
+            PropertyValue::ColumnRuleVisibilityItems(_) => PropertyKey::ColumnRuleVisibilityItems,
+            PropertyValue::RowRuleVisibilityItems(_) => PropertyKey::RowRuleVisibilityItems,
+            PropertyValue::RuleOverlap(_) => PropertyKey::RuleOverlap,
+            PropertyValue::GapRuleShorthand(shorthand) => shorthand.key,
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -15238,6 +15536,44 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "text-overflow" => PropertyKey::TextOverflow,
         "line-clamp" | "-webkit-line-clamp" => PropertyKey::LineClamp,
         "-webkit-box-orient" => PropertyKey::WebkitBoxOrient,
+        "row-rule-width" => PropertyKey::RowRuleWidth,
+        "row-rule-style" => PropertyKey::RowRuleStyle,
+        "row-rule-color" => PropertyKey::RowRuleColor,
+        "column-rule-break" => PropertyKey::ColumnRuleBreak,
+        "row-rule-break" => PropertyKey::RowRuleBreak,
+        "column-rule-edge-inset-start" => PropertyKey::ColumnRuleEdgeInsetStart,
+        "column-rule-edge-inset-end" => PropertyKey::ColumnRuleEdgeInsetEnd,
+        "column-rule-interior-inset-start" => PropertyKey::ColumnRuleInteriorInsetStart,
+        "column-rule-interior-inset-end" => PropertyKey::ColumnRuleInteriorInsetEnd,
+        "row-rule-edge-inset-start" => PropertyKey::RowRuleEdgeInsetStart,
+        "row-rule-edge-inset-end" => PropertyKey::RowRuleEdgeInsetEnd,
+        "row-rule-interior-inset-start" => PropertyKey::RowRuleInteriorInsetStart,
+        "row-rule-interior-inset-end" => PropertyKey::RowRuleInteriorInsetEnd,
+        "column-rule-visibility-items" => PropertyKey::ColumnRuleVisibilityItems,
+        "row-rule-visibility-items" => PropertyKey::RowRuleVisibilityItems,
+        "rule-overlap" => PropertyKey::RuleOverlap,
+        "row-rule" => PropertyKey::RowRule,
+        "rule" => PropertyKey::Rule,
+        "rule-color" => PropertyKey::RuleColor,
+        "rule-style" => PropertyKey::RuleStyle,
+        "rule-width" => PropertyKey::RuleWidth,
+        "rule-break" => PropertyKey::RuleBreak,
+        "rule-visibility-items" => PropertyKey::RuleVisibilityItems,
+        "column-rule-edge-inset" => PropertyKey::ColumnRuleEdgeInset,
+        "column-rule-interior-inset" => PropertyKey::ColumnRuleInteriorInset,
+        "row-rule-edge-inset" => PropertyKey::RowRuleEdgeInset,
+        "row-rule-interior-inset" => PropertyKey::RowRuleInteriorInset,
+        "column-rule-inset-start" => PropertyKey::ColumnRuleInsetStart,
+        "column-rule-inset-end" => PropertyKey::ColumnRuleInsetEnd,
+        "row-rule-inset-start" => PropertyKey::RowRuleInsetStart,
+        "row-rule-inset-end" => PropertyKey::RowRuleInsetEnd,
+        "column-rule-inset" => PropertyKey::ColumnRuleInset,
+        "row-rule-inset" => PropertyKey::RowRuleInset,
+        "rule-edge-inset" => PropertyKey::RuleEdgeInset,
+        "rule-interior-inset" => PropertyKey::RuleInteriorInset,
+        "rule-inset-start" => PropertyKey::RuleInsetStart,
+        "rule-inset-end" => PropertyKey::RuleInsetEnd,
+        "rule-inset" => PropertyKey::RuleInset,
         "max-width" => PropertyKey::MaxWidth,
         "max-height" => PropertyKey::MaxHeight,
         "min-width" => PropertyKey::MinWidth,

@@ -1457,7 +1457,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             for mut rule in document.fragment_column_rules(cascade, node_id, fragment_id) {
                 rule.rect.x += paint_x;
                 rule.rect.y += paint_y;
-                rule.pattern_origin += paint_y;
+                rule.pattern_origin += if rule.vertical { paint_y } else { paint_x };
                 let content_top = margins.top + insets.top;
                 let start = rule.rect.y.max(content_top);
                 let end = (rule.rect.y + rule.rect.height).min(content_top + content_height);

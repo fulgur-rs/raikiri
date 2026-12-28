@@ -727,3 +727,14 @@ fn every_inline_box_is_classified_whatever_it_holds() {
         assert!(!boxes[node], "node {node} is not an inline box");
     }
 }
+
+#[test]
+fn source_computed_answers_only_for_boxes_of_source_elements() {
+    let (mut doc, cascade, child, _) = fixture_with_styles("display:block", "display:grid");
+    let mut tree = LayoutSession::with_cascade(&mut doc, &cascade);
+    apply_computed_to_style_in_session(&mut tree, &cascade).unwrap();
+    prepare_for_inspection(&mut tree);
+    // The document root's box has a neutral recipe rather than a source.
+    assert!(tree.source_computed(0).is_none());
+    assert!(tree.source_computed(child).is_some());
+}

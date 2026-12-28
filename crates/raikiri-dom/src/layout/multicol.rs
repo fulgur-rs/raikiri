@@ -278,6 +278,7 @@ fn clear_vertical_gaps(tree: &mut LayoutSession<'_>, index: usize, inputs: Layou
     if inputs.run_mode == RunMode::PerformLayout {
         tree.nodes[index].vertical_column_gaps.clear();
         tree.nodes[index].row_column_gaps = None;
+        tree.nodes[index].column_row_gaps.clear();
     }
 }
 

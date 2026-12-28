@@ -588,6 +588,14 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::AspectRatio(_)
         | PropertyValue::ColumnRuleStyle(_)
         | PropertyValue::ColumnRuleColor(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
+        | PropertyValue::GapRuleShorthand(_)
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
         | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
@@ -681,6 +689,12 @@ pub(super) fn absolutize_in_page_context(
                 .width
                 .px(),
             ))
+        }
+        PropertyValue::RowRuleWidth(width) => PropertyValue::RowRuleWidth(Length::Px(
+            resolve_length(width, font_size, own_line_height, ctx).px(),
+        )),
+        PropertyValue::GapRuleInset(slot, inset) => {
+            PropertyValue::GapRuleInset(slot, basis.lpn(inset))
         }
         PropertyValue::ColumnWidth(ColumnWidthValue::Length(length)) => {
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(Length::Px(
