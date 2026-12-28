@@ -885,6 +885,45 @@ fn pipeline_counts_distant_absolute_boxes_as_pages() {
 }
 
 #[test]
+fn alternating_page_heights_do_not_depend_on_the_initial_page_count() {
+    let html = "<!doctype html><style> @page { size:240px 160px; margin:0 } \
+        @page :left { size:240px 140px } body { margin:0; font:12px/18px serif } \
+        article { height:150px } article + article { break-before:page } </style>\
+        <article>A</article><article>B</article><article>C</article>\
+        <article>D</article><article>E</article>";
+    let out = run(&parse(html));
+    // The first article fits on a right page. Each remaining article
+    // starts on the left, with its last ten pixels on the following right.
+    assert_eq!(
+        out.slices
+            .iter()
+            .map(|s| s.content_origin_y)
+            .collect::<Vec<_>>(),
+        [
+            0.0, 160.0, 300.0, 460.0, 600.0, 760.0, 900.0, 1060.0, 1200.0
+        ]
+    );
+    for (index, expected) in ["A", "B", "", "C", "", "D", "", "E", ""].iter().enumerate() {
+        let page = index as u32;
+        let (document, cascade) = out.layout_for_page(page);
+        let text: String = document
+            .page_text_runs(cascade, page)
+            .into_iter()
+            .map(|run| run.text.to_owned())
+            .collect();
+        assert_eq!(&text, expected);
+    }
+    assert!(matches!(
+        pipeline_error_under_page_limit(html, 8),
+        RenderError::LimitExceeded {
+            kind: raikiri_traits::LimitKind::Pages,
+            limit: 8,
+            actual: 9,
+        }
+    ));
+}
+
+#[test]
 fn converged_schedule_keeps_page_content_origins() {
     let doc = parse(
         "<style>@page{size:100px 100px;margin:0} @page :left{size:100px 240px;margin:0} @page wide{size:100px 180px;margin:0}</style><div style='height:200px'>first</div><div style='page:wide;break-before:page;height:10px'>wide</div><div style='height:300px'>tail</div>",
@@ -2653,12 +2692,25 @@ fn pages_of_one_geometry_keep_no_paragraphs_for_a_later_pass() {
 }
 
 #[test]
-fn pages_that_differ_only_in_margins_reuse_the_paragraphs_of_the_first_pass() {
-    // Both page areas are 180px by 80px; only where they sit differs, which
-    // is enough for the pages to be laid out again.
+fn known_first_page_margins_need_only_one_paragraph_build() {
+    for margin in ["20px 10px 0", "30px"] {
+        let (_, last_build) = paragraph_reuse(&format!(
+            "<style>@page {{ size: 200px 100px; margin: 10px }}\
+             @page :first {{ margin: {margin} }}\
+             p {{ height: 150px }}</style><p>one</p><p>two</p>"
+        ));
+        // A scheduled second pass would consume the retained paragraphs.
+        assert_eq!(last_build, Some(raikiri_dom::IfcBuildMode::Sequential));
+    }
+}
+
+#[test]
+fn named_pages_that_differ_only_in_margins_reuse_the_paragraphs_of_the_first_pass() {
+    // Both page areas are 180px by 80px. The page where the second
+    // paragraph starts depends on placement and needs a scheduled pass.
     let (kept, last_build) = paragraph_reuse(
         "<style>@page { size: 200px 100px; margin: 10px }\
-             @page :first { margin: 20px 10px 0 }\
+             @page later { margin: 20px 10px 0 } p + p { page: later }\
              p { height: 150px }</style><p>one</p><p>two</p>",
     );
     assert_eq!(kept, Some(true));
@@ -2666,10 +2718,10 @@ fn pages_that_differ_only_in_margins_reuse_the_paragraphs_of_the_first_pass() {
 }
 
 #[test]
-fn pages_of_different_areas_reuse_the_paragraphs_of_the_first_pass() {
+fn named_pages_of_different_areas_reuse_the_paragraphs_of_the_first_pass() {
     let (kept, last_build) = paragraph_reuse(
         "<style>@page { size: 200px 100px; margin: 10px }\
-             @page :first { margin: 30px }\
+             @page later { margin: 30px } p + p { page: later }\
              p { height: 150px }</style><p>one</p><p>two</p>",
     );
     assert_eq!(kept, Some(true));
