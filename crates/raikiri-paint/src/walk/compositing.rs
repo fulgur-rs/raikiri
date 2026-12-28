@@ -476,7 +476,7 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
 
 /// The polygon `corners` cut where its edges cross into loops whose edges
 /// do not, which together wind around each point as it does. Past
-/// [`MAX_LOOPS`] loops the rest are left as they are.
+/// a few hundred loops the rest are left as they are.
 fn simple_loops(corners: Vec<Point>) -> Vec<Vec<Point>> {
     const MAX_LOOPS: usize = 256;
     let mut pending = vec![corners];
