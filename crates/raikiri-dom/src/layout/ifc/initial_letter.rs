@@ -56,7 +56,11 @@ pub(crate) fn initial_letter(
 ) -> Option<InitialLetter> {
     let (size, sink) = letter.initial_letter.used()?;
     // The paragraph's lines are measured in its first available font.
-    let (root_metrics, _) = super::ch::text_font_metrics(fonts, root, " ")?;
+    let (root_metrics, _) = super::ch::text_font_metrics(fonts, root, " ", root.font_size.0)?;
+    let line = line_height(root, &root_metrics);
+    // The letter's cap height spans `size` lines, from the cap height of the
+    // first to the baseline of the last (CSS Inline 3 §7.3).
+    let cap = (size - 1.0) * line + root_metrics.cap_height;
     // The letter is measured as it is drawn, after `text-transform`.
     let text = match letter.text_transform {
         TextTransform::Uppercase | TextTransform::Capitalize => text.to_uppercase(),
@@ -64,24 +68,30 @@ pub(crate) fn initial_letter(
         _ => text.to_owned(),
     };
     // The letter's metrics for each px of its font size, read at a size
-    // large enough that their rounding does not matter.
+    // large enough that their rounding does not matter, in the instance
+    // that automatic optical sizing picks for `optical_size`, and the font
+    // size that makes its cap height span the lines.
     const REFERENCE: f32 = 1000.0;
     let mut reference = letter.clone();
     reference.font_size = ComputedLength(REFERENCE);
-    let (metrics, ink_descent) = super::ch::text_font_metrics(fonts, &reference, &text)?;
-    let ink_descent = ink_descent.unwrap_or(metrics.descent) / REFERENCE;
-    let unit_metrics = shodo::font::FontMetrics {
-        ascent: metrics.ascent / REFERENCE,
-        descent: metrics.descent / REFERENCE,
-        cap_height: metrics.cap_height / REFERENCE,
-        ..metrics
+    let measure = |optical_size: f32| {
+        let (metrics, ink_descent) =
+            super::ch::text_font_metrics(fonts, &reference, &text, optical_size)?;
+        let unit_metrics = shodo::font::FontMetrics {
+            ascent: metrics.ascent / REFERENCE,
+            descent: metrics.descent / REFERENCE,
+            cap_height: metrics.cap_height / REFERENCE,
+            ..metrics
+        };
+        (unit_metrics.cap_height > 0.0).then_some(())?;
+        let ink_descent = ink_descent.unwrap_or(metrics.descent) / REFERENCE;
+        Some((unit_metrics, ink_descent, cap / unit_metrics.cap_height))
     };
-    (unit_metrics.cap_height > 0.0).then_some(())?;
-    let line = line_height(root, &root_metrics);
-    // The letter's cap height spans `size` lines, from the cap height of the
-    // first to the baseline of the last (CSS Inline 3 §7.3).
-    let cap = (size - 1.0) * line + root_metrics.cap_height;
-    let font_size = cap / unit_metrics.cap_height;
+    // The optical size is the size the letter is drawn at, which depends on
+    // the instance's cap height: measured once at the letter's own size,
+    // then again at the size that gives.
+    let (_, _, first_size) = measure(letter.font_size.0)?;
+    let (unit_metrics, ink_descent, font_size) = measure(first_size)?;
     let ascent = unit_metrics.ascent * font_size;
     let descent = unit_metrics.descent * font_size;
     // The cap height of the first line, from its top.
@@ -197,8 +207,8 @@ fn padding_length(padding: &ComputedPadding) -> CalcLengthPercentage {
     }
 }
 
-/// The margin `margin` moved by `offset`, keeping its percentage. An
-/// `auto` margin of a float is zero.
+/// The margin `margin` moved by `offset`, keeping its percentage and any
+/// comparison it holds. An `auto` margin of a float is zero.
 fn offset_margin(
     margin: &ComputedLengthPercentageOrAuto,
     offset: CalcLengthPercentage,
@@ -207,6 +217,9 @@ fn offset_margin(
         ComputedLengthPercentageOrAuto::Px(px) => (0.0, *px),
         ComputedLengthPercentageOrAuto::Percent(percent) => (*percent, 0.0),
         ComputedLengthPercentageOrAuto::Calc(calc) => (calc.percent, calc.px),
+        ComputedLengthPercentageOrAuto::Math(math) => {
+            return ComputedLengthPercentageOrAuto::Math(math.offset_by(offset));
+        }
         _ => (0.0, 0.0),
     };
     let moved = CalcLengthPercentage {

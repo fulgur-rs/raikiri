@@ -208,3 +208,13 @@ fn the_letter_sits_at_the_line_start_of_its_paragraph() {
                 <p style='margin: 0; width: 230px'><span dir=rtl>Abc</span><br>def</p>";
     assert_eq!(origins(body, &["A", "def"]), [[0.0, 66.0], [80.0, 42.0]]);
 }
+
+#[test]
+fn the_letter_keeps_a_comparison_in_its_margin() {
+    // `max(10px, 1%)` resolves to 10px against the 230px paragraph and
+    // moves the glyph down by it, as a 10px margin does.
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                margin-top: max(10px, 1%) }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 76.0], [80.0, 18.0]]);
+}

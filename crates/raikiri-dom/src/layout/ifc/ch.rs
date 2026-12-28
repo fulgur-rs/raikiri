@@ -127,11 +127,13 @@ mod tests;
 /// selects for `text`, at the variation instance it renders `text` in, and
 /// how far below the baseline the glyphs of `text` reach in it: the bottom
 /// of their ink, `None` when no glyph has an outline. `None` when no face
-/// is selected.
+/// is selected. Automatic optical sizing picks the instance for text drawn
+/// at `optical_size` px.
 pub(crate) fn text_font_metrics(
     fonts: &FontCollection,
     cv: &raikiri_style::ComputedValues,
     text: &str,
+    optical_size: f32,
 ) -> Option<(shodo::font::FontMetrics, Option<f32>)> {
     use skrifa::MetadataProvider;
     use skrifa::raw::TableProvider;
@@ -145,9 +147,10 @@ pub(crate) fn text_font_metrics(
     let face = fonts.match_cluster(&font_query(&key)?, text)?;
     let data = fonts.font_data(face.id)?;
     let font = skrifa::FontRef::from_index(data.data.as_ref(), data.index).ok()?;
-    // The axes the match sets, then those `font-variation-settings` sets,
-    // as the inline engine applies them.
-    let authored = match &cv.font_variation_settings {
+    // The axes the match sets, then automatic optical sizing unless
+    // `font-variation-settings` sets `opsz`, then the axes it sets, as the
+    // inline engine applies them.
+    let authored: Vec<([u8; 4], f32)> = match &cv.font_variation_settings {
         raikiri_style::property::FontVariationSettings::Settings(values) => values
             .iter()
             .filter_map(|value| {
@@ -156,10 +159,14 @@ pub(crate) fn text_font_metrics(
             .collect(),
         _ => Vec::new(),
     };
+    let optical = (cv.font_optical_sizing == raikiri_style::property::FontOpticalSizing::Auto
+        && authored.iter().all(|(tag, _)| tag != b"opsz"))
+    .then_some((*b"opsz", optical_size));
     let location = font.axes().location(
         face.variations
             .iter()
             .map(|variation| (variation.tag, variation.value))
+            .chain(optical)
             .chain(authored)
             .map(|(tag, value)| (skrifa::Tag::new(&tag), value)),
     );

@@ -227,3 +227,14 @@ fn computed_comparisons_roundtrip_every_serialized_node_kind() {
     }
     assert!(specified("calc((1e38 + 1e38 + 1e38 + 1e38) * min(10px, 5%))").is_none());
 }
+
+#[test]
+fn an_offset_is_added_to_every_branch_outcome() {
+    let offset = computed("max(10px, 5%)").offset_by(CalcLengthPercentage {
+        px: -3.0,
+        percent: 1.0,
+    });
+    assert_eq!(offset.resolve(0.0), 7.0);
+    assert_eq!(offset.resolve(400.0), 21.0);
+    assert!(offset.has_percentage());
+}
