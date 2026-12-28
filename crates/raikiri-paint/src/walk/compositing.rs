@@ -5,7 +5,7 @@
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::recording::{GlyphRunCommand, LayerCommand, RenderCommand};
 use anyrender::{Paint, Scene};
-use kurbo::{BezPath, Point, Rect, Shape};
+use kurbo::{BezPath, PathEl, Point, Rect, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use raikiri_dom::shape_geometry::{ResolvedShape, ShapeLengths, resolve_basic_shape};
 use raikiri_layout_geometry::Edges;
@@ -342,7 +342,7 @@ fn shape_lengths<'a>(cv: &ComputedValues, context: &'a ResolveContext) -> ShapeL
 
 /// The outline of `shape` in the reference box `rect`, moved `shrink` inward
 /// along its normals, and its fill rule, or `None` for a shape that the
-/// parser does not produce. A `path()` does not move.
+/// parser does not produce. A `path()` that moves has its curves flattened.
 fn basic_shape_path(
     shape: &BasicShape,
     rect: Rect,
@@ -373,14 +373,7 @@ fn basic_shape_path(
         }
         ResolvedShape::Polygon(points, rule) => {
             let mut path = BezPath::new();
-            for (index, point) in shrink_polygon(points, shrink).into_iter().enumerate() {
-                if index == 0 {
-                    path.move_to(point);
-                } else {
-                    path.line_to(point);
-                }
-            }
-            path.close_path();
+            add_polygon(&mut path, &shrink_polygon(points, shrink));
             (path, rule)
         }
         resolved => {
@@ -388,7 +381,11 @@ fn basic_shape_path(
             // version may add.
             #[rustfmt::skip]
             let ResolvedShape::Path(path, rule) = resolved else { return None };
-            (path, rule)
+            if shrink == 0.0 {
+                (path, rule)
+            } else {
+                (shrink_path(&path, shrink), rule)
+            }
         }
     };
     Some((path, fill(rule)))
@@ -407,48 +404,131 @@ fn shrink_rect(rect: Rect, shrink: f64) -> Rect {
 
 /// The polygon `points` with each edge moved `shrink` toward its inside,
 /// with the new corners where neighbouring edges meet, as a mitred stroke
-/// along it has its inside edge.
+/// along it has its inside edge. An inside that the moved edges close up is
+/// empty.
 pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
-    let mut corners = points;
-    corners.dedup();
-    if corners.len() > 1 && corners.first() == corners.last() {
-        corners.pop();
-    }
+    let corners = polygon_corners(points);
     if shrink == 0.0 || corners.len() < 3 {
         return corners;
     }
-    // Twice the signed area: positive when the inside is on the left of
-    // each edge, in the coordinates the points are in.
-    let area: f64 = (0..corners.len())
+    // Positive area: the inside is on the left of each edge, in the
+    // coordinates the points are in.
+    let side = if signed_area(&corners) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    offset_polygon(&corners, shrink * side)
+}
+
+/// The outline `path` with each of its closed parts moved `shrink` toward the
+/// inside of the whole outline, its curves flattened. A part whose inside the
+/// moved edges close up is left out.
+fn shrink_path(path: &BezPath, shrink: f64) -> BezPath {
+    let mut parts: Vec<Vec<Point>> = Vec::new();
+    kurbo::flatten(path, 0.1, |element| match element {
+        PathEl::MoveTo(point) => parts.push(vec![point]),
+        // A path always starts with a move.
+        PathEl::LineTo(point) => parts
+            .last_mut()
+            .into_iter()
+            .for_each(|part| part.push(point)),
+        _ => {}
+    });
+    let parts: Vec<Vec<Point>> = parts.into_iter().map(polygon_corners).collect();
+    // The inside is on the same side of every part, whichever way it
+    // winds: a part that winds the other way is a hole, which grows.
+    let area: f64 = parts.iter().map(|part| signed_area(part)).sum();
+    let left = if area < 0.0 { -shrink } else { shrink };
+    let mut shrunk = BezPath::new();
+    for part in parts.iter().filter(|part| part.len() >= 3) {
+        add_polygon(&mut shrunk, &offset_polygon(part, left));
+    }
+    shrunk
+}
+
+/// Adds the closed polygon `points` to `path`, nothing when it has none.
+fn add_polygon(path: &mut BezPath, points: &[Point]) {
+    let Some((&first, rest)) = points.split_first() else {
+        return;
+    };
+    path.move_to(first);
+    for &point in rest {
+        path.line_to(point);
+    }
+    path.close_path();
+}
+
+/// The corners of the polygon `points`, without repeated points and without
+/// a last point that closes it.
+fn polygon_corners(mut points: Vec<Point>) -> Vec<Point> {
+    points.dedup();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    points
+}
+
+/// Twice the signed area of the polygon `corners`.
+fn signed_area(corners: &[Point]) -> f64 {
+    (0..corners.len())
         .map(|index| {
             let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
             a.to_vec2().cross(b.to_vec2())
         })
-        .sum();
-    let side = if area < 0.0 { -1.0 } else { 1.0 };
+        .sum()
+}
+
+/// The polygon `corners`, three or more, with each edge moved `left` to its
+/// left, a negative `left` to its right, and the new corners where the moved
+/// edges meet. An edge that the moved edges beside it pass over turns
+/// around; it is dropped and the corners found again, so that a part of the
+/// inside the moved edges close up is gone. Nothing is left when fewer than
+/// three edges stay or the polygon turns inside out.
+fn offset_polygon(corners: &[Point], left: f64) -> Vec<Point> {
     let count = corners.len();
-    // Each edge as a point moved inward and its direction.
-    let edges: Vec<(Point, kurbo::Vec2)> = (0..count)
+    // Each edge as a point moved to its left and its direction.
+    let mut edges: Vec<(Point, kurbo::Vec2)> = (0..count)
         .map(|index| {
             let (a, b) = (corners[index], corners[(index + 1) % count]);
             let direction = (b - a).normalize();
-            let inward = kurbo::Vec2::new(-direction.y, direction.x) * side;
-            (a + inward * shrink, direction)
+            (
+                a + kurbo::Vec2::new(-direction.y, direction.x) * left,
+                direction,
+            )
         })
         .collect();
-    (0..count)
-        .map(|index| {
-            let (start, direction) = edges[(index + count - 1) % count];
-            let (next, next_direction) = edges[index];
-            let cross = direction.cross(next_direction);
-            if cross.abs() < 1e-9 {
-                // Straight on: the corner moves inward with the edges.
-                return next;
-            }
-            let along = (next - start).cross(next_direction) / cross;
-            start + direction * along
-        })
-        .collect()
+    loop {
+        let count = edges.len();
+        if count < 3 {
+            return Vec::new();
+        }
+        let points: Vec<Point> = (0..count)
+            .map(|index| {
+                let (start, direction) = edges[(index + count - 1) % count];
+                let (next, next_direction) = edges[index];
+                let cross = direction.cross(next_direction);
+                if cross.abs() < 1e-9 {
+                    // Straight on: the corner moves with the edges.
+                    return next;
+                }
+                let along = (next - start).cross(next_direction) / cross;
+                start + direction * along
+            })
+            .collect();
+        let turned: Vec<bool> = (0..count)
+            .map(|index| (points[(index + 1) % count] - points[index]).dot(edges[index].1) < -1e-9)
+            .collect();
+        if !turned.contains(&true) {
+            let kept = signed_area(&points) * signed_area(corners) > 0.0;
+            return if kept { points } else { Vec::new() };
+        }
+        edges = edges
+            .into_iter()
+            .zip(turned)
+            .filter_map(|(edge, turned)| (!turned).then_some(edge))
+            .collect();
+    }
 }
 
 #[cfg(test)]

@@ -155,6 +155,27 @@ fn the_overflow_clip_moves_each_shape_inward() {
         ),
         &[((50, 16), GREEN), ((50, 8), BLACK), ((50, 50), GREEN)],
     );
+    // A path moves inward too, curves and all. Its coordinates start at the
+    // half border box, 5px inside the box.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:path(\"M10 10 H90 V90 H10 Z\")'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[((17, 50), BLACK), ((22, 50), GREEN), ((50, 50), GREEN)],
+    );
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:path(\"M50 10 A40 40 0 1 1 50 90 A40 40 0 1 1 50 10 Z\")'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[((55, 17), BLACK), ((55, 22), GREEN), ((55, 55), GREEN)],
+    );
+    // A strip thinner than the stroke has no inside left.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:polygon(0 0, 100% 0, 100% 8px, 0 8px)'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[((50, 9), BLACK), ((50, 30), WHITE)],
+    );
 }
 
 #[test]
@@ -206,6 +227,36 @@ fn a_polygon_moves_inward_on_either_winding() {
         [(1.0, 1.0), (5.0, 1.0), (9.0, 1.0), (9.0, 9.0), (1.0, 9.0)]
             .map(|(x, y)| Point::new(x, y))
             .to_vec()
+    );
+    // Edges that pass over each other leave no inside.
+    assert_eq!(
+        super::compositing::shrink_polygon(
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+                .map(|(x, y)| Point::new(x, y))
+                .to_vec(),
+            10.0,
+        ),
+        Vec::new()
+    );
+    // A corner cut off by the moved edges beside it goes, and the rest
+    // stays: the sharp tip of this arrow is past the inside of its stem.
+    let arrow = super::compositing::shrink_polygon(
+        [
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (100.0, 40.0),
+            (102.0, 41.0),
+            (100.0, 42.0),
+            (100.0, 82.0),
+            (0.0, 82.0),
+        ]
+        .map(|(x, y)| Point::new(x, y))
+        .to_vec(),
+        4.0,
+    );
+    assert!(
+        arrow.len() >= 4 && arrow.iter().all(|point| point.x <= 96.0 + 1e-9),
+        "{arrow:?}"
     );
     // Too few corners to have an inside stay as they are.
     assert_eq!(square(&[(0.0, 0.0), (10.0, 0.0)]).len(), 2);
