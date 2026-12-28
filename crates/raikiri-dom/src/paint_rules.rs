@@ -1136,7 +1136,9 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
 /// `isolation: isolate` (§3.4.2). Each of them makes the element a stacking
 /// context. Inline
 /// boxes of a paragraph do not form such a group here: their pieces paint
-/// with the lines of the paragraph.
+/// with the lines of the paragraph. An element the cascade leaves `inline`
+/// but layout gives a box of its own (a replaced element, an absolutely
+/// positioned box, a flex or grid item) does.
 pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     (cv.clip_path != raikiri_style::property::ClipPath::None
         || cv.has_mask_image()
@@ -1144,7 +1146,8 @@ pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedVa
         || !cv.backdrop_filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
-        && !cv.display.is_inline_flow()
+        && (!cv.display.is_inline_flow()
+            || crate::layout::ifc::assign::generates_own_layout_box(document, id))
         && painted_display(document, id, cv) != DisplayValue::Contents
 }
 

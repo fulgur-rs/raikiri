@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod clip_outline;
+mod clip_shape;
 mod css;
 mod drawing;
 mod filter_source;
@@ -841,6 +842,9 @@ impl SvgDocument {
         // The boxes of the transformed elements are measured in the viewport
         // the source is drawn in.
         let source = transform_box::resolve(source, &transforms, viewport, &mut rewrite_budget)?;
+        // A basic shape in `clip-path` is resolved against the element's box
+        // where it is drawn, after its transform is written out.
+        let source = clip_shape::resolve(source, viewport, &mut rewrite_budget)?;
         let source = if root_style.neutralize_root_opacity {
             normalize_svg_opacity_cascade(&source, rewrite_stylesheets, &mut rewrite_budget)?
         } else {

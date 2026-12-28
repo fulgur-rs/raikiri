@@ -1342,3 +1342,19 @@ fn a_stroke_width_attribute_with_an_upper_case_unit_follows_each_instance() {
         "<svg width=50 height=50><path d='M0 10h50' stroke=black stroke-width=10 /><path d='M0 40h50' stroke=black stroke-width=20 /></svg>",
     );
 }
+
+#[test]
+fn a_basic_shape_clip_path_attribute_clips_a_shape_to_its_box() {
+    assert_paints_like(
+        "<svg width=20 height=20><rect x=2 y=2 width=16 height=16 fill=blue clip-path='inset(4px)' /></svg>",
+        "<svg width=20 height=20><rect x=6 y=6 width=8 height=8 fill=blue /></svg>",
+    );
+}
+
+#[test]
+fn an_absolutely_positioned_svg_root_is_clipped_by_its_clip_path() {
+    assert_paints_like(
+        "<svg width=20 height=20 style='position:absolute;left:0;top:0;clip-path:inset(4px)'><rect width=20 height=20 fill=blue /></svg>",
+        "<svg width=20 height=20 style='position:absolute;left:0;top:0'><rect x=4 y=4 width=12 height=12 fill=blue /></svg>",
+    );
+}
