@@ -1267,8 +1267,8 @@ fn scale_percent_widths(
                 continue;
             }
             let page_index = page_origins.page_index_for_y(current_abs_y(document, node_id));
-            let index = if page_widths.len() == 3 {
-                page_origins.slot(page_index as usize)
+            let index = if control.tail == PageTail::Sides && page_widths.len() == 3 {
+                page_side_slot(page_index as usize)
             } else {
                 page_index as usize
             };
@@ -2076,7 +2076,8 @@ impl<'a> PageLayoutControl<'a> {
     }
 
     /// Take the first page, left page and right page from a three-entry
-    /// schedule, then alternate the last two sizes. Other lengths keep the
+    /// schedule, then alternate the last two sizes. Apply this rule to
+    /// widths and heights independently. Other schedule lengths keep the
     /// default behavior. Confirm a longer tail than
     /// [`Self::MAX_CUMULATIVE_STEPS`] with an explicit schedule.
     pub fn with_page_sides(mut self) -> Self {
@@ -2159,6 +2160,10 @@ impl Default for PageLayoutControl<'_> {
     }
 }
 
+fn page_side_slot(page: usize) -> usize {
+    if page > 2 { 1 + (page - 1) % 2 } else { page }
+}
+
 struct PageOrigins {
     fixed_step: f32,
     repeat_sides: bool,
@@ -2209,17 +2214,15 @@ impl PageOrigins {
         self
     }
 
-    fn slot(&self, page: usize) -> usize {
-        if self.repeat_sides && page > 2 {
-            1 + (page - 1) % 2
+    fn step_at(&self, page_index: u32) -> f32 {
+        let page = page_index as usize;
+        let index = if self.repeat_sides {
+            page_side_slot(page)
         } else {
             page
-        }
-    }
-
-    fn step_at(&self, page_index: u32) -> f32 {
+        };
         self.scheduled_steps
-            .get(self.slot(page_index as usize))
+            .get(index)
             .copied()
             .unwrap_or(self.fixed_step)
     }
@@ -2243,7 +2246,7 @@ impl PageOrigins {
         while tail.len() < needed {
             let last = tail.last().copied().unwrap_or(scheduled_end);
             let step = if self.repeat_sides {
-                self.scheduled_steps[self.slot(scheduled_pages + tail.len())]
+                self.scheduled_steps[page_side_slot(scheduled_pages + tail.len())]
             } else {
                 self.fixed_step
             };
@@ -2263,7 +2266,7 @@ impl PageOrigins {
             let last = if remaining.is_multiple_of(2) {
                 0.0
             } else {
-                f64::from(self.scheduled_steps[self.slot(scheduled_pages + needed)])
+                f64::from(self.scheduled_steps[page_side_slot(scheduled_pages + needed)])
             };
             return (f64::from(tail[needed - 1]) + pairs + last) as f32;
         }

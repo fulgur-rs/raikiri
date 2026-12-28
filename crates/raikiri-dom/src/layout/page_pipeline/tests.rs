@@ -22646,6 +22646,12 @@ fn page_sides_bound_distant_probes_and_require_all_three_entries() {
 
 #[test]
 fn page_sides_scale_percentage_widths_after_the_first_pair() {
+    for steps in [&[600.0, 300.0, 400.0][..], &[]] {
+        check_page_side_widths(steps);
+    }
+}
+
+fn check_page_side_widths(steps: &[f32]) {
     use raikiri_style::{build_rule_tree, cascade};
 
     let mut document = Document::new();
@@ -22669,7 +22675,7 @@ fn page_sides_scale_percentage_widths_after_the_first_pair() {
         &styles,
         page_box_800x600(),
         crate::PageLayoutOptions {
-            page_steps: &[600.0, 300.0, 400.0],
+            page_steps: steps,
             page_widths: &[800.0, 400.0, 600.0],
             control: Some(&control),
             ..Default::default()
