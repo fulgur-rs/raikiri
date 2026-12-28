@@ -564,13 +564,8 @@ pub(super) fn push_generated(
         Some(end) => {
             let (mut options, indent) = style::line_options(cv, element, fonts)?;
             if !item {
-                options.text_box_trim = super::text_box_trim::generated_block_trim(
-                    doc,
-                    cascade,
-                    element,
-                    pseudo,
-                    cv.text_box_trim,
-                );
+                options.text_box_trim =
+                    super::text_box_trim::generated_block_trim(doc, cascade, element, pseudo, cv);
             }
             let rtl = cv.direction == Direction::Rtl;
             if rtl != images.rtl {

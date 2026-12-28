@@ -91,6 +91,31 @@ fn a_block_before_pseudo_element_holds_the_first_formatted_line() {
         ),
         50.0
     );
+    // Padding on the box's block-start stops the trim, as for a block child,
+    // and the box's own trim still applies.
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block; padding-top: 1px }</style>\
+             <div class=g style='text-box-trim: trim-start'><p>X</p></div>"
+        ),
+        61.0
+    );
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block; padding-top: 1px; \
+             text-box-trim: trim-start }</style>\
+             <div class=g style='text-box-trim: trim-start'><p>X</p></div>"
+        ),
+        51.0
+    );
+    // Likewise a border on the block-end of a block `::after`.
+    assert_eq!(
+        height_of(
+            "<style>.g::after { content: 'X'; display: block; border-bottom: 1px solid }</style>\
+             <div class=g style='text-box-trim: trim-end'><p>X</p></div>"
+        ),
+        61.0
+    );
 }
 
 #[test]
