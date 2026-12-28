@@ -482,11 +482,31 @@ pub(in crate::render) fn try_windows(
         (groups.units.len() * lookahead).div_ceil(slices.len() - first_page) + extra;
     let mut context = shodo::LayoutContext::new();
     let mut recent = [[0; 2]; 2];
+    let mut covers_tail = false;
+    let mut whole_blocks = !floats;
     while page < trial.len() {
         let (doc, styles) = copies
             .last()
             .map_or((first, original), |copy| (&copy.document, &copy.cascade));
-        let mut start = doc.page_start(styles, page as u32).ok_or(Fallback)?;
+        let Some(mut start) = doc.page_start(styles, page as u32) else {
+            // The full pass also keeps the preceding layout for a final
+            // page with no start. A window can do so only if it includes
+            // the rest of the document and no split content was replayed.
+            require(covers_tail && whole_blocks && page + 1 == trial.len())?;
+            // Running elements force the full pass to keep the entire
+            // document, including its root fragment counts. Use the same
+            // omission rules here. The bridge also uses the writing modes
+            // from before horizontal normalization to place those boxes.
+            require(left_out::may_leave_content_out(inputs.pristine, original))?;
+            require(
+                original
+                    .authored_writing_modes
+                    .iter()
+                    .flatten()
+                    .all(|mode| *mode == WritingMode::HorizontalTb),
+            )?;
+            break;
+        };
         let before = doc.page_content_before(styles, page as u32, start.token);
         // A preceding sibling could be absent from the extracted group.
         require(before.is_empty())?;
@@ -499,6 +519,14 @@ pub(in crate::render) fn try_windows(
         // A tall descendant can paint beyond its group's block. Do not
         // discard that group even if the break itself names the next one.
         let crossing = doc.crossing_boxes(page as u32);
+        // Replaying a split box can shift the origin of its decorations.
+        // Only the unpainted document shell may cross an earlier cut.
+        whole_blocks = whole_blocks
+            && matches!(token, PageStartToken::Node(_))
+            && crossing.iter().all(|item| {
+                doc.source_node_index(item.node.0 as usize)
+                    .is_some_and(|id| groups.shell.contains(&id))
+            });
         let omitted = |local: usize| {
             let owner = generated_origin(local).map_or(local, |(owner, _)| owner);
             doc.source_node_index(owner)
@@ -650,6 +678,7 @@ pub(in crate::render) fn try_windows(
             if let Some(last) = last_group {
                 *history = [last.saturating_sub(group) + 1 + extra, history[0]];
             }
+            covers_tail = guard.is_none();
             #[cfg(test)]
             count_left_out(group > 0, guard.is_some());
             break (copy, pages, resolved);

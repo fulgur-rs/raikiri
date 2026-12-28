@@ -78,12 +78,11 @@ fn paragraph_anchors(anchors: &AnchorIndex) -> Vec<String> {
         .collect()
 }
 
-/// Page digests and paragraph anchors of a batch layout.
-fn batch(html: &str) -> (Vec<String>, Vec<String>) {
+fn batch_document(html: &str) -> (HtmlDocument, DocumentLayout) {
     let resources = RenderResources::new();
-    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let document = crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
     let LayoutStatus::Completed(laid_out) = layout(
-        &doc,
+        &document,
         PageDefaults::default(),
         LayoutConfig::default(),
         LayoutOptions::new().resources(&resources),
@@ -91,6 +90,12 @@ fn batch(html: &str) -> (Vec<String>, Vec<String>) {
     .expect("layout") else {
         panic!("aborted");
     };
+    (document, laid_out)
+}
+
+/// Page digests and paragraph anchors of a batch layout.
+fn batch(html: &str) -> (Vec<String>, Vec<String>) {
+    let (_, laid_out) = batch_document(html);
     (
         laid_out.pages().map(|page| digest(&page)).collect(),
         paragraph_anchors(laid_out.anchors()),
@@ -504,17 +509,7 @@ fn a_canvas_that_ignores_the_root_box_still_resumes() {
 /// The parsed `html`, and the first page start at or after page `page`
 /// that its batch layout could resume at.
 fn resume_point_of(html: &str, page: u32) -> (HtmlDocument, ResumePoint) {
-    let resources = RenderResources::new();
-    let document = crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
-    let LayoutStatus::Completed(laid_out) = layout(
-        &document,
-        PageDefaults::default(),
-        LayoutConfig::default(),
-        LayoutOptions::new().resources(&resources),
-    )
-    .expect("layout") else {
-        panic!("aborted");
-    };
+    let (document, laid_out) = batch_document(html);
     let point = (1..laid_out.page_count())
         .filter(|&index| index >= page)
         .find_map(|index| {
@@ -1461,6 +1456,43 @@ fn alternating_windows_resume_at_blocks_with_inline_spans() {
         "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{rows}</main>"
     );
     assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn a_final_page_without_a_start_cannot_reuse_the_start_of_its_window() {
+    let blocks = "<article>line</article>".repeat(8);
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 100px;margin:0}}@page:left{{margin-right:50px}}\
+         body{{margin:0;font:12px/20px serif}}article+article{{break-before:page}}</style>\
+         <body>{blocks}<article>"
+    );
+    let (document, laid_out) = batch_document(&html);
+    assert_eq!(laid_out.page_count(), 9);
+    let last = laid_out.out.continuations.last().unwrap();
+    assert_eq!(last.first_page, 7);
+    assert!(last.document.window_block_start().is_some());
+    // Both pages share a layout. The saved start belongs to page index 7.
+    let names = [const { None }; 8];
+    assert!(resume_point(&document, &laid_out, 7, &names[..7]).is_some());
+    assert!(resume_point(&document, &laid_out, 8, &names).is_none());
+}
+
+#[test]
+fn completing_an_empty_block_after_a_width_change_keeps_every_page() {
+    let blocks: String = (0..16)
+        .map(|i| format!("<article id=p{i}>A{i}<br>B{i}</article>"))
+        .collect();
+    let prefix = format!(
+        "<!doctype html><style>@page{{size:200px 100px;margin:0}}@page:left{{margin-right:50px}}\
+         body{{margin:0;font:12px/20px serif}}article+article{{break-before:page}}</style>\
+         <body>{blocks}<article id=p16>"
+    );
+    let html = format!("{prefix}last</article><article id=p17>end</article>");
+    let (expected, anchors) = batch(&html);
+    assert_eq!(expected.len(), 18);
+    let (actual, summary, _) = stream(&html, prefix.len());
+    assert_eq!(actual, expected);
+    assert_eq!(paragraph_anchors(&summary.anchors), anchors);
 }
 
 #[test]
