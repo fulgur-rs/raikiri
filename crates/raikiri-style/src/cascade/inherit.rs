@@ -3125,7 +3125,6 @@ fn retained_shorthand_keyword(
     }
 }
 
-/// Resolve defaulting markers shared by the element and page inheritance paths.
 /// The gap rule value list that `inherit` takes for the longhand `key` from
 /// `inherited`, when its value there is a list.
 fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Option<PropertyValue> {
@@ -3164,6 +3163,7 @@ fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Opti
     }))
 }
 
+/// Resolve defaulting markers shared by the element and page inheritance paths.
 pub(crate) fn resolve_defaulting_value(
     value: PropertyValue,
     inherited: &ComputedValues,

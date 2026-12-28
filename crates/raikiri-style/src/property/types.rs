@@ -8192,6 +8192,7 @@ impl GapRuleShorthand {
 
 /// How often the values of one item of a gap rule value list repeat
 /// (CSS Gaps 1 section 5.1, `repeat()`).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GapRuleRepeat {
     /// A single value, not inside `repeat()`.
@@ -8204,6 +8205,7 @@ pub enum GapRuleRepeat {
 
 /// One item of a gap rule value list: a value, or the values of a
 /// `repeat()`.
+#[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct GapRuleListItem<T> {
     /// How the values repeat.
@@ -8224,6 +8226,7 @@ pub type GapRuleValueList<T> = Arc<[GapRuleListItem<T>]>;
 /// last gaps, and the auto values cycle over the gaps in between. When the
 /// gaps are too few for both, the values before the auto repeater come
 /// first. `None` when the list holds no value.
+#[doc(hidden)]
 pub fn gap_rule_list_value<T>(
     list: &[GapRuleListItem<T>],
     index: usize,

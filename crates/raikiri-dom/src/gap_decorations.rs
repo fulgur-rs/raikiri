@@ -493,7 +493,8 @@ struct AxisRules<'a> {
     values: &'a ComputedValues,
     axis: GapAxis,
     /// The width of the rules that cross the other axis's gaps, for their
-    /// `overlap-join` insets: the single or first `*-rule-width`.
+    /// `overlap-join` insets: the single `*-rule-width`, or the widest value
+    /// of its list.
     width: f32,
     rule_break: RuleBreak,
     /// Insets in the order edge-start, edge-end, interior-start, interior-end.
@@ -528,6 +529,23 @@ fn axis_rules(values: &ComputedValues, axis: GapAxis, reversed: bool) -> AxisRul
             rules.row_break,
             [RowEdgeStart, RowEdgeEnd, RowInteriorStart, RowInteriorEnd],
         ),
+    };
+    // A list of widths crosses with its widest rule, when any shows.
+    let row = usize::from(axis == GapAxis::Row);
+    let lists = rules.lists.as_deref();
+    let single_style = match axis {
+        GapAxis::Column => values.column_rule.style(),
+        GapAxis::Row => rules.row_rule.style(),
+    };
+    let shows = lists.is_some_and(|lists| lists.styles[row].is_some())
+        || !matches!(single_style, BorderStyle::None | BorderStyle::Hidden);
+    let width = match lists.and_then(|lists| lists.widths[row].as_deref()) {
+        Some(list) if shows => list
+            .iter()
+            .flat_map(|item| item.values.iter().copied())
+            .fold(0.0, f32::max),
+        Some(_) => 0.0,
+        None => width,
     };
     AxisRules {
         values,
@@ -772,6 +790,11 @@ pub(crate) fn multicol_rows_rules<'a>(
     }
     let mut row_gaps: Vec<(f32, usize)> = row_gaps.to_vec();
     row_gaps.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    // The gaps between rows are counted in the box of each fragmentainer.
+    let mut row_gap_index = Vec::with_capacity(row_gaps.len());
+    for run in row_gaps.chunk_by(|a, b| a.1 == b.1) {
+        row_gap_index.extend((0..run.len()).map(|index| GapIndex::new(index, run.len(), false)));
+    }
     // The row gap that lies between each row and the next row of its box.
     let mut joins: Vec<Option<usize>> = vec![None; rows.len()];
     let mut next_gap = 0;
@@ -856,7 +879,7 @@ pub(crate) fn multicol_rows_rules<'a>(
         columns.dedup_by(|a, b| (a.0 - b.0).abs() < SAME);
         push_row_gap(
             &mut out,
-            (row_gaps[join].0, GapIndex::new(join, row_gaps.len(), false)),
+            (row_gaps[join].0, row_gap_index[join]),
             &columns,
             inline,
             &row_rules,
@@ -872,7 +895,7 @@ pub(crate) fn multicol_rows_rules<'a>(
     {
         push_row_gap(
             &mut out,
-            (center, GapIndex::new(index, row_gaps.len(), false)),
+            (center, row_gap_index[index]),
             &[],
             inline,
             &row_rules,

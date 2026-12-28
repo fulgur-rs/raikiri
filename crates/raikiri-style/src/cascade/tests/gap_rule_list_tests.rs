@@ -133,3 +133,69 @@ fn inherit_takes_the_parent_list() {
     );
     assert!(values_.gap_rules.lists.is_none());
 }
+
+#[test]
+fn inherit_takes_the_parent_column_lists_and_leaves_other_properties_alone() {
+    let parent = "width: 30px; column-rule-width: 0px, 2px; column-rule-style: solid, dotted; \
+                  column-rule-color: red, blue";
+    let values_ = child(
+        parent,
+        &[],
+        "#target { column-rule-width: inherit; column-rule-style: inherit; \
+         column-rule-color: inherit; width: inherit }",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.widths[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![0.0]),
+            (GapRuleRepeat::Once, vec![2.0]),
+        ]
+    );
+    assert_eq!(lists.styles[0].as_ref().unwrap().len(), 2);
+    assert_eq!(lists.colors[0].as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn a_list_applied_directly_sets_the_list_and_its_first_value() {
+    use crate::property::{GapRuleList, GapRuleListItem, Length, PropertyValue};
+    use std::sync::Arc;
+    fn list<T>(value: T) -> Arc<[GapRuleListItem<T>]> {
+        Arc::from(vec![GapRuleListItem {
+            repeat: GapRuleRepeat::Auto,
+            values: vec![value],
+        }])
+    }
+    let mut target = crate::specified::SpecifiedValues::initial();
+    for row in [false, true] {
+        for value in [
+            GapRuleList::Width {
+                row,
+                list: list(Length::Px(7.0)),
+            },
+            GapRuleList::Style {
+                row,
+                list: list(BorderStyle::Groove),
+            },
+            GapRuleList::Color {
+                row,
+                list: list(BorderColor::Resolved(CssColor {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 255,
+                })),
+            },
+        ] {
+            crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
+        }
+    }
+    for rule in [target.column_rule, target.gap_rules.row_rule] {
+        assert_eq!(rule.width, Length::Px(7.0));
+        assert_eq!(rule.style, BorderStyle::Groove);
+        assert!(matches!(rule.color, BorderColor::Resolved(_)));
+    }
+    let lists = target.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.widths.iter().all(Option::is_some));
+    assert!(lists.colors.iter().all(Option::is_some));
+}

@@ -183,38 +183,67 @@ pub(crate) fn parse_gap_rule_longhand(
     kind: usize,
     input: &mut Parser<'_, '_>,
 ) -> Option<PropertyValue> {
+    let [column, row_value] = parse_gap_rule_longhands(kind, input)?;
+    Some(if row { row_value } else { column })
+}
+
+/// Parses a color, style or width value (by `kind`, 0 to 2 for width,
+/// style and color) as the column rule and the row rule longhands that set
+/// it.
+fn parse_gap_rule_longhands(kind: usize, input: &mut Parser<'_, '_>) -> Option<[PropertyValue; 2]> {
     Some(match kind {
         0 => {
             let items = parse_value_list(input, parse_border_width_side)?;
-            match (single(&items), row) {
-                (Some(width), false) => PropertyValue::ColumnRuleWidth(width),
-                (Some(width), true) => PropertyValue::RowRuleWidth(width),
-                (None, _) => PropertyValue::GapRuleList(GapRuleList::Width {
-                    row,
-                    list: Arc::from(items),
-                }),
+            match single(&items) {
+                Some(width) => [
+                    PropertyValue::ColumnRuleWidth(width),
+                    PropertyValue::RowRuleWidth(width),
+                ],
+                None => {
+                    let list: GapRuleValueList<Length> = Arc::from(items);
+                    [false, true].map(|row| {
+                        PropertyValue::GapRuleList(GapRuleList::Width {
+                            row,
+                            list: list.clone(),
+                        })
+                    })
+                }
             }
         }
         1 => {
             let items = parse_value_list(input, parse_border_style_side)?;
-            match (single(&items), row) {
-                (Some(style), false) => PropertyValue::ColumnRuleStyle(style),
-                (Some(style), true) => PropertyValue::RowRuleStyle(style),
-                (None, _) => PropertyValue::GapRuleList(GapRuleList::Style {
-                    row,
-                    list: Arc::from(items),
-                }),
+            match single(&items) {
+                Some(style) => [
+                    PropertyValue::ColumnRuleStyle(style),
+                    PropertyValue::RowRuleStyle(style),
+                ],
+                None => {
+                    let list: GapRuleValueList<BorderStyle> = Arc::from(items);
+                    [false, true].map(|row| {
+                        PropertyValue::GapRuleList(GapRuleList::Style {
+                            row,
+                            list: list.clone(),
+                        })
+                    })
+                }
             }
         }
         _ => {
             let items = parse_value_list(input, parse_border_color)?;
-            match (single(&items), row) {
-                (Some(color), false) => PropertyValue::ColumnRuleColor(color),
-                (Some(color), true) => PropertyValue::RowRuleColor(color),
-                (None, _) => PropertyValue::GapRuleList(GapRuleList::Color {
-                    row,
-                    list: Arc::from(items),
-                }),
+            match single(&items) {
+                Some(color) => [
+                    PropertyValue::ColumnRuleColor(color),
+                    PropertyValue::RowRuleColor(color),
+                ],
+                None => {
+                    let list: GapRuleValueList<BorderColor> = Arc::from(items);
+                    [false, true].map(|row| {
+                        PropertyValue::GapRuleList(GapRuleList::Color {
+                            row,
+                            list: list.clone(),
+                        })
+                    })
+                }
             }
         }
     })
@@ -231,35 +260,6 @@ pub(crate) fn parse_column_rule_shorthand(input: &mut Parser<'_, '_>) -> Option<
             gap_rule_shorthand_lists(false, &items).to_vec(),
         ),
     })
-}
-
-/// The row rule longhand that sets what the column rule longhand `column`
-/// sets.
-fn row_longhand(column: &PropertyValue) -> PropertyValue {
-    match column {
-        PropertyValue::ColumnRuleWidth(width) => PropertyValue::RowRuleWidth(*width),
-        PropertyValue::ColumnRuleStyle(style) => PropertyValue::RowRuleStyle(*style),
-        PropertyValue::ColumnRuleColor(color) => PropertyValue::RowRuleColor(*color),
-        PropertyValue::GapRuleList(GapRuleList::Width { list, .. }) => {
-            PropertyValue::GapRuleList(GapRuleList::Width {
-                row: true,
-                list: list.clone(),
-            })
-        }
-        PropertyValue::GapRuleList(GapRuleList::Style { list, .. }) => {
-            PropertyValue::GapRuleList(GapRuleList::Style {
-                row: true,
-                list: list.clone(),
-            })
-        }
-        PropertyValue::GapRuleList(GapRuleList::Color { list, .. }) => {
-            PropertyValue::GapRuleList(GapRuleList::Color {
-                row: true,
-                list: list.clone(),
-            })
-        }
-        other => other.clone(),
-    }
 }
 
 /// The width, style and color longhands of one axis (`row` or not) that a
@@ -423,9 +423,7 @@ pub(crate) fn parse_gap_rule_property(
                 "rule-style" => (PropertyKey::RuleStyle, 1),
                 _ => (PropertyKey::RuleColor, 2),
             };
-            let column = parse_gap_rule_longhand(false, kind, input)?;
-            let row = row_longhand(&column);
-            shorthand(key, vec![column, row])
+            shorthand(key, parse_gap_rule_longhands(kind, input)?.to_vec())
         }
         "rule-break" => {
             let value = RuleBreak::from_css_ident(input.expect_ident().ok()?)?;

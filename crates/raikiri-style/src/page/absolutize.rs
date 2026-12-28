@@ -596,6 +596,9 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::RowRuleVisibilityItems(_)
         | PropertyValue::RuleOverlap(_)
         | PropertyValue::GapRuleShorthand(_)
+        | PropertyValue::GapRuleList(
+            crate::property::GapRuleList::Style { .. } | crate::property::GapRuleList::Color { .. },
+        )
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
         | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
@@ -716,7 +719,6 @@ pub(super) fn absolutize_in_page_context(
                     .collect(),
             })
         }
-        value @ PropertyValue::GapRuleList(_) => value,
         PropertyValue::GapRuleInset(slot, inset) => {
             PropertyValue::GapRuleInset(slot, basis.lpn(inset))
         }

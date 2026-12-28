@@ -455,3 +455,13 @@ fn gap_rule_lists_are_set_and_cleared_by_key() {
         assert_eq!(value.key(), key);
     }
 }
+
+#[test]
+fn a_gap_past_the_count_takes_no_trailing_value() {
+    let list = [
+        item(GapRuleRepeat::Auto, vec!['x']),
+        item(GapRuleRepeat::Once, vec!['z']),
+    ];
+    assert_eq!(gap_rule_list_value(&list, 3, 3), None);
+    assert_eq!(serialize_gap_rule_value("rule", "1px,,2px"), None);
+}

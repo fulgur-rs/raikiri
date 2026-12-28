@@ -192,15 +192,12 @@ pub(crate) fn prepare(
             && crate::gap_decorations::has_gap_rules(values)
             && !node.vertical_column_gaps.is_empty()
         {
-            let count = node.vertical_column_gaps.len();
-            charge(count)?;
+            charge(node.vertical_column_gaps.len())?;
             result.insert(
                 node_id,
                 node.vertical_column_gaps
                     .iter()
-                    .enumerate()
-                    .filter_map(|(index, &(x, middle, length))| {
-                        let gap = GapIndex::new(index, count, false);
+                    .filter_map(|&(x, middle, length, gap)| {
                         let width =
                             crate::gap_decorations::rule_width(values, GapAxis::Column, gap);
                         inset_column_rule(
@@ -253,7 +250,7 @@ pub(crate) fn prepare(
                 // Rows of columns record their own gaps, none or some.
                 && node.row_column_gaps.is_none()
                 && !vertical
-                && values.column_rule.width().px() > 0.0
+                && crate::gap_decorations::has_gap_rules(values)
                 && height > 0.0
                 && let Some(context) =
                     FragmentationContext::resolve(content_width, Some(height), style)

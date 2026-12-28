@@ -831,3 +831,61 @@ fn multicol_gaps_take_their_values_from_the_lists() {
         ]
     );
 }
+
+#[test]
+fn vertical_multicol_gaps_take_their_values_from_the_lists() {
+    let rules = container_rules(
+        "display:block;writing-mode:vertical-rl;width:40px;height:170px;column-count:3;\
+         column-gap:10px;column-fill:auto;column-rule-style:solid;column-rule-width:2px, 4px",
+        &["display:block;width:120px", "display:block;width:120px"],
+    );
+    // The content runs on into overflow columns, whose gaps the row counts.
+    let count = rules.len();
+    assert_eq!(
+        rules.iter().map(|rule| rule.gap).collect::<Vec<_>>(),
+        (0..count)
+            .map(|index| GapIndex::new(index, count, false))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        summary(&rules)[..2]
+            .iter()
+            .map(|(_, rect)| rect[3])
+            .collect::<Vec<_>>(),
+        [2.0, 4.0]
+    );
+}
+
+#[test]
+fn a_zero_first_width_leaves_the_later_multicol_rules() {
+    assert_eq!(
+        summary(&container_rules(
+            "display:block;width:170px;height:40px;column-count:3;column-gap:10px;\
+             column-fill:auto;column-rule-style:solid;column-rule-width:0px, 4px",
+            &[BLOCK_40, BLOCK_40, BLOCK_40],
+        )),
+        [(GapAxis::Column, [113.0, 0.0, 4.0, 40.0])]
+    );
+}
+
+#[test]
+fn overlap_join_reaches_past_the_widest_crossing_rule() {
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px;gap:10px;\
+         width:50px;column-rule:2px solid red;row-rule-style:solid;row-rule-width:2px, 6px;\
+         column-rule-break:intersection;column-rule-inset:overlap-join",
+        &["", "", "", ""],
+    );
+    // The junction is 10px; the column rule reaches half of it and half of
+    // the widest row rule into it from each side.
+    assert_eq!(
+        summary(&rules)[..2],
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 28.0]),
+            (GapAxis::Column, [24.0, 22.0, 2.0, 28.0]),
+        ]
+    );
+    // Without a visible style, a list of widths crosses with none.
+    let (values, _) = doc_values("row-rule-width:2px, 6px");
+    assert_eq!(axis_rules(&values, GapAxis::Row, false).width, 0.0);
+}
