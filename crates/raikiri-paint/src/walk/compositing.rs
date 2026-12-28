@@ -349,6 +349,14 @@ fn basic_shape_path(
     shrink: f64,
 ) -> Option<ClipShape> {
     let (path, rule) = match resolve_basic_shape(shape, rect, lengths)? {
+        // The inner parallel of an elliptical curve is no ellipse, so a shape
+        // with one moves as a path.
+        ResolvedShape::Inset { rect, radii }
+            if shrink != 0.0 && radii.iter().any(|corner| corner[0] != corner[1]) =>
+        {
+            let path = super::rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, radii);
+            (shrink_path(&path, shrink, Fill::NonZero), FillRule::NonZero)
+        }
         ResolvedShape::Inset { rect, radii } => {
             let rect = shrink_rect(rect, shrink);
             let radii = radii.map(|corner| corner.map(|radius| (radius - shrink).max(0.0)));
@@ -362,13 +370,13 @@ fn basic_shape_path(
             FillRule::NonZero,
         ),
         ResolvedShape::Ellipse { center, radii } => {
-            // The inner parallel of an ellipse is close to the ellipse with
-            // shorter radii.
-            let radii = ((radii.0 - shrink).max(0.0), (radii.1 - shrink).max(0.0));
-            (
-                kurbo::Ellipse::new(center, radii, 0.0).to_path(0.1),
-                FillRule::NonZero,
-            )
+            let path = kurbo::Ellipse::new(center, radii, 0.0).to_path(0.1);
+            let path = if shrink == 0.0 {
+                path
+            } else {
+                shrink_path(&path, shrink, Fill::NonZero)
+            };
+            (path, FillRule::NonZero)
         }
         ResolvedShape::Polygon(points, rule) => {
             let mut path = BezPath::new();
@@ -424,10 +432,15 @@ pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
     offset_polygon(&corners, shrink * side)
 }
 
-/// The outline `path` with each of its closed parts moved `shrink` toward the
-/// inside of the whole outline, its curves flattened. A part whose inside the
-/// moved edges close up is left out.
+/// The outline `path` moved `shrink` toward the inside of the region it
+/// fills under `rule`, its curves flattened. The outline is first cut where
+/// its edges cross, and only the pieces with the inside on one side are
+/// kept: these bound the region, whatever way its parts wind, cross
+/// themselves or overlap. A part of the inside the moved edges close up is
+/// left out.
 pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
+    // Past this many edges, the edges are not cut where they cross.
+    const MAX_CUT_EDGES: usize = 2048;
     let mut parts: Vec<Vec<Point>> = Vec::new();
     kurbo::flatten(path, 0.1, |element| match element {
         PathEl::MoveTo(point) => parts.push(vec![point]),
@@ -438,86 +451,110 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
             .for_each(|part| part.push(point)),
         _ => {}
     });
-    // A part that crosses itself is cut where it does into loops that do
-    // not, each of which bounds its own region.
+    // Points a hair apart, which flattening leaves where a curve closes a
+    // part, are one corner.
     let parts: Vec<Vec<Point>> = parts
         .into_iter()
-        .map(polygon_corners)
-        .flat_map(simple_loops)
+        .map(|mut part| {
+            part.dedup_by(|point, previous| point.distance(*previous) < 1e-6);
+            while part.len() > 1 && part[0].distance(part[part.len() - 1]) < 1e-6 {
+                part.pop();
+            }
+            part
+        })
         .filter(|part| part.len() >= 3)
         .collect();
-    let filled = |winding: i32| match rule {
-        Fill::NonZero => winding != 0,
-        Fill::EvenOdd => winding % 2 != 0,
+    let filled = |point: Point| {
+        let winding: i32 = parts.iter().map(|part| winding_number(part, point)).sum();
+        match rule {
+            Fill::NonZero => winding != 0,
+            Fill::EvenOdd => winding % 2 != 0,
+        }
     };
+    let edges: Vec<(Point, Point)> = parts
+        .iter()
+        .flat_map(|part| (0..part.len()).map(|index| (part[index], part[(index + 1) % part.len()])))
+        .collect();
+    let mut cuts: Vec<Vec<(f64, Point)>> = vec![Vec::new(); edges.len()];
+    if edges.len() <= MAX_CUT_EDGES {
+        for first in 0..edges.len() {
+            for second in first + 1..edges.len() {
+                if let Some((along_first, along_second, point)) =
+                    crossing(edges[first], edges[second])
+                {
+                    cuts[first].push((along_first, point));
+                    cuts[second].push((along_second, point));
+                }
+            }
+        }
+    }
+    // Each piece that bounds the region, turned to have the inside on its
+    // left, the side `offset_polygon` moves an edge to.
+    let mut pieces: Vec<(Point, Point)> = Vec::new();
+    for (&(start, end), mut cut) in edges.iter().zip(cuts) {
+        cut.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let along = end - start;
+        let left = kurbo::Vec2::new(-along.y, along.x).normalize() * 1e-3;
+        let mut from = start;
+        for to in cut.into_iter().map(|(_, point)| point).chain([end]) {
+            if from != to {
+                let middle = from.midpoint(to);
+                match (filled(middle + left), filled(middle - left)) {
+                    (true, false) => pieces.push((from, to)),
+                    (false, true) => pieces.push((to, from)),
+                    _ => {}
+                }
+            }
+            from = to;
+        }
+    }
+    // The pieces join end to end into the loops that bound the region.
+    let key = |point: Point| (point.x.to_bits(), point.y.to_bits());
+    let mut starting: std::collections::HashMap<(u64, u64), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        starting.entry(key(piece.0)).or_default().push(index);
+    }
+    let mut used = vec![false; pieces.len()];
     let mut shrunk = BezPath::new();
-    for (index, part) in parts.iter().enumerate() {
-        // Which side of each part is inside follows from the winding the
-        // other parts give it there, and the one it adds to its own inside:
-        // a part with the inside beyond it is a hole, which grows, and one
-        // with the inside on both sides or neither bounds nothing.
-        let on_part = part[0].midpoint(part[1]);
-        let others: i32 = parts
-            .iter()
-            .enumerate()
-            .filter(|&(other, _)| other != index)
-            .map(|(_, other)| winding_number(other, on_part))
-            .sum();
-        let own = if signed_area(part) < 0.0 { -1 } else { 1 };
-        let inward = match (filled(others + own), filled(others)) {
-            (true, false) => shrink,
-            (false, true) => -shrink,
-            _ => continue,
-        };
-        add_polygon(&mut shrunk, &offset_polygon(part, inward * f64::from(own)));
+    for first in 0..pieces.len() {
+        if used[first] {
+            continue;
+        }
+        used[first] = true;
+        let mut corners = vec![pieces[first].0];
+        let mut at = pieces[first].1;
+        while at != corners[0] {
+            let Some(next) = starting
+                .get(&key(at))
+                .and_then(|next| next.iter().copied().find(|&next| !used[next]))
+            else {
+                break;
+            };
+            used[next] = true;
+            corners.push(at);
+            at = pieces[next].1;
+        }
+        let corners = polygon_corners(corners);
+        if at == pieces[first].0 && corners.len() >= 3 {
+            add_polygon(&mut shrunk, &offset_polygon(&corners, shrink));
+        }
     }
     shrunk
 }
 
-/// The polygon `corners` cut where its edges cross into loops whose edges
-/// do not, which together wind around each point as it does. Past
-/// a few hundred loops the rest are left as they are.
-fn simple_loops(corners: Vec<Point>) -> Vec<Vec<Point>> {
-    const MAX_LOOPS: usize = 256;
-    let mut pending = vec![corners];
-    let mut loops = Vec::new();
-    while let Some(corners) = pending.pop() {
-        let split = (pending.len() + loops.len() < MAX_LOOPS)
-            .then(|| crossing(&corners))
-            .flatten();
-        let Some((first, second, point)) = split else {
-            loops.push(corners);
-            continue;
-        };
-        let mut inner = vec![point];
-        inner.extend_from_slice(&corners[first + 1..=second]);
-        let mut outer = corners[..=first].to_vec();
-        outer.push(point);
-        outer.extend_from_slice(&corners[second + 1..]);
-        pending.extend([polygon_corners(inner), polygon_corners(outer)]);
-    }
-    loops
-}
-
-/// The first two edges of the polygon `corners` that cross, by the index of
-/// the corner each starts at, and the point where they do.
-fn crossing(corners: &[Point]) -> Option<(usize, usize, Point)> {
-    let count = corners.len();
-    let edge = |index: usize| (corners[index], corners[(index + 1) % count]);
-    (0..count).find_map(|first| {
-        let (a, b) = edge(first);
-        (first + 2..count)
-            .filter(|&second| !(first == 0 && second == count - 1))
-            .find_map(|second| {
-                let (c, d) = edge(second);
-                let side = |from: Point, to: Point, point: Point| (to - from).cross(point - from);
-                let crosses =
-                    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0;
-                crosses.then(|| {
-                    let along = (c - a).cross(d - c) / (b - a).cross(d - c);
-                    (first, second, a + (b - a) * along)
-                })
-            })
+/// Where the edges `first` and `second` cross, as the fraction of each that
+/// lies before the crossing and the point itself; `None` when they do not
+/// cross or only touch.
+fn crossing(first: (Point, Point), second: (Point, Point)) -> Option<(f64, f64, Point)> {
+    let ((a, b), (c, d)) = (first, second);
+    let side = |from: Point, to: Point, point: Point| (to - from).cross(point - from);
+    let crosses = side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0;
+    crosses.then(|| {
+        let denominator = (b - a).cross(d - c);
+        let along_first = (c - a).cross(d - c) / denominator;
+        let along_second = (c - a).cross(b - a) / denominator;
+        (along_first, along_second, a + (b - a) * along_first)
     })
 }
 

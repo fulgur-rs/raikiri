@@ -420,6 +420,12 @@ fn each_part_of_a_path_moves_toward_its_own_inside() {
         shrunk("M0 0H30V30H0Z M40 40H50", Fill::NonZero),
         vec![[1.0, 1.0, 29.0, 29.0]]
     );
+    // Parts that overlap bound their union, whose outline moves inward
+    // whole.
+    assert_eq!(
+        shrunk("M0 20H60V80H0Z M20 0H80V60H20Z", Fill::NonZero),
+        vec![[1.0, 1.0, 79.0, 79.0]]
+    );
     // A part that crosses itself is two regions, each of which moves inward
     // though the two wind opposite ways.
     let bowtie = shrunk("M0 0L60 60H0L60 0Z", Fill::NonZero);
@@ -440,4 +446,42 @@ fn content_stays_inside_both_regions_of_a_crossed_polygon() {
         ),
         &[((42, 20), GREEN), ((42, 64), GREEN), ((10, 42), WHITE)],
     );
+}
+
+#[test]
+fn an_ellipse_moves_inward_along_its_normals() {
+    let ellipse = kurbo::Shape::to_path(
+        &kurbo::Ellipse::new((100.0, 20.0), (100.0, 20.0), 0.0),
+        0.01,
+    );
+    let mut outline = Vec::new();
+    kurbo::flatten(&ellipse, 0.01, |element| {
+        if let Some(point) = element.end_point() {
+            outline.push(point);
+        }
+    });
+    let shrunk = super::compositing::shrink_path(&ellipse, 10.0, peniko::Fill::NonZero);
+    let nearest = |point: Point| {
+        outline
+            .windows(2)
+            .map(|pair| {
+                kurbo::ParamCurveNearest::nearest(&kurbo::Line::new(pair[0], pair[1]), point, 1e-6)
+                    .distance_sq
+                    .sqrt()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let corners: Vec<Point> = shrunk
+        .elements()
+        .iter()
+        .filter_map(|e| e.end_point())
+        .collect();
+    assert!(!corners.is_empty());
+    for corner in corners {
+        assert!(
+            nearest(corner) > 9.8,
+            "{corner:?} is {} from the outline",
+            nearest(corner)
+        );
+    }
 }
