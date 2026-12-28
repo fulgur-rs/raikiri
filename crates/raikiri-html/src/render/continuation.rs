@@ -1160,11 +1160,13 @@ impl Schedule {
     }
 }
 
-/// Whether `next`, the schedule that the laid out pages give, has the heights
-/// of `used`, the one they were laid out with. Pages of another width are
-/// relaid out by the next continuation, so only heights have to match.
-/// Match the tail rule used for this pass, either the last step or the
-/// pair selected by [`PageLayoutControl::with_page_sides`].
+/// Check that every resolved page height in `next` matches the schedule
+/// `used` for this pass. The next continuation handles width changes.
+///
+/// Check implicit pages against the last step or the pair selected by
+/// [`PageLayoutControl::with_page_sides`]. Each page consumes one cached
+/// step, even when the pattern repeats in pairs. Beyond that range the
+/// caller must retry with explicit heights to confirm the page origins.
 fn schedule_is_stable(next: &[f32], used: &[f32], repeat_sides: bool) -> bool {
     let common = next.len().min(used.len());
     // Even a subpixel step difference can move a break across a boundary.

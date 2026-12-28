@@ -29,6 +29,25 @@ fn repeated_tail_retries_only_beyond_the_cached_range() {
 }
 
 #[test]
+fn alternating_tail_counts_cached_pages_individually() {
+    let used = [37.5, 60.0, 50.0];
+    let mut next = used.to_vec();
+    next.extend(
+        [60.0, 50.0]
+            .into_iter()
+            .cycle()
+            .take(PageLayoutControl::MAX_CUMULATIVE_STEPS + 1),
+    );
+    let end = next.len() - 1;
+    assert!(schedule_is_stable(&next[..end], &used, true));
+    assert!(!schedule_is_stable(&next, &used, true));
+
+    // The final origin still matches, but the preceding break has moved.
+    next.swap(end - 2, end - 1);
+    assert!(!schedule_is_stable(&next[..end], &used, true));
+}
+
+#[test]
 fn subpixel_change_in_the_explicit_prefix_can_move_a_page_boundary() {
     let used = [100.0_f32, 100.0];
     let next = [100.0_f32, 100.005, 100.0];
