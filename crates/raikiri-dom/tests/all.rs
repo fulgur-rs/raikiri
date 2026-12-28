@@ -120,6 +120,7 @@ mod grid_ratio_scroll_minimum;
 mod grid_ratio_stretch_area;
 mod grid_table_item_width;
 mod ifc_top_margin;
+mod initial_letter;
 mod inline_baseline;
 mod inline_block_orphans_widows;
 mod inline_block_percent_height;

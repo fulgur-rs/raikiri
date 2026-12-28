@@ -122,3 +122,21 @@ pub fn measure_normal_line_height(fonts: &FontCollection, key: &ChFontKey) -> Op
 
 #[cfg(test)]
 mod tests;
+
+/// The metrics, at the computed font size of `cv`, of the face that `cv`
+/// selects for `text`, or `None` when no face is selected.
+pub(crate) fn text_font_metrics(
+    fonts: &FontCollection,
+    cv: &raikiri_style::ComputedValues,
+    text: &str,
+) -> Option<shodo::font::FontMetrics> {
+    let key = ChFontKey::new(
+        cv.font_family.clone(),
+        cv.font_size,
+        cv.font_weight,
+        cv.font_style,
+        cv.font_optical_sizing,
+    );
+    let face = fonts.match_cluster(&font_query(&key)?, text)?;
+    Some(fonts.metrics(face.id, key.size.0))
+}

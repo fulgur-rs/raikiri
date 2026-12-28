@@ -521,13 +521,7 @@ fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut Ta
                     raikiri_style::StyleNodeId::new(owner as u64),
                     PseudoElem::FirstLetter,
                 ))
-                .is_some_and(|cv| {
-                    matches!(
-                        cv.float,
-                        raikiri_style::property::FloatValue::Left
-                            | raikiri_style::property::FloatValue::Right
-                    )
-                })
+                .is_some_and(|cv| crate::layout::ifc::first_letter::floats(cv))
             || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
                 [owner]
             || inside_columns(doc, cascade, owner)

@@ -1,0 +1,113 @@
+//! An initial letter (CSS Inline 3 §7) is a `::first-letter` sized to span
+//! the lines it sinks into, from the cap height of the first to the
+//! baseline of the last, and placed at the start of its paragraph as a
+//! float that the lines flow around. The expected origins of the glyph runs
+//! are where Chromium paints that text: the inline start of the run and its
+//! baseline (Ahem's cap height and ascent are 0.8em), with no body margin
+//! and `20px/24px Ahem` text.
+
+use raikiri_html::{
+    FontCollectionBuilder, LayoutOptions, LayoutStatus, RenderResources, layout,
+    parse_html_with_resources,
+};
+use raikiri_traits::{LayoutConfig, PageDefaults};
+
+const AHEM: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/text-autospace/Ahem.ttf"
+));
+
+/// What the first page of an 800x600 document that holds `body` lays out:
+/// the border boxes `[x, y, width, height]` of the elements with an `id`,
+/// and the text of each glyph run with its origin.
+type Laid = (Vec<(String, [f32; 4])>, Vec<(String, [f32; 2])>);
+
+fn laid_out(body: &str) -> Laid {
+    let html = format!(
+        "<!DOCTYPE html><style>@page {{ size: 800px 600px; margin: 0 }} \
+         body {{ margin: 0; font: 20px/24px Ahem }}</style>{body}"
+    );
+    let fonts = FontCollectionBuilder::new()
+        .font_bytes("Ahem", AHEM.to_vec())
+        .build()
+        .expect("fonts");
+    let resources = RenderResources::new().fonts(fonts);
+    let doc = parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+    let status = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .expect("layout");
+    let LayoutStatus::Completed(result) = status else {
+        panic!("expected a complete layout");
+    };
+    let page = result.pages().next().expect("a page");
+    let dom = page.dom();
+    let mut boxes: Vec<(String, [f32; 4])> = Vec::new();
+    for fragment in page.fragments() {
+        if let Some(id) = dom.attr(fragment.node(), "id")
+            && !boxes.iter().any(|(seen, _)| seen == id)
+        {
+            let rect = fragment.rect();
+            boxes.push((id.to_owned(), [rect.x, rect.y, rect.width, rect.height]));
+        }
+    }
+    let runs = page
+        .text_runs()
+        .iter()
+        .map(|run| (run.text.to_owned(), [run.origin.0, run.origin.1]))
+        .collect();
+    (boxes, runs)
+}
+
+/// The origins of the runs of `body` whose text is in `texts`.
+fn origins(body: &str, texts: &[&str]) -> Vec<[f32; 2]> {
+    let (_, runs) = laid_out(body);
+    texts
+        .iter()
+        .map(|text| {
+            runs.iter()
+                .find(|(run, _)| run == text)
+                .unwrap_or_else(|| panic!("no run {text:?} in {runs:?}"))
+                .1
+        })
+        .collect()
+}
+
+#[test]
+fn a_dropped_letter_spans_its_lines() {
+    let body = "<style>p::first-letter { initial-letter: 3 drop; font-size: 100px; \
+                line-height: 50px }</style><p style='margin: 0; width: 230px'>Abc<br>def<br>ghi<br>jkl<br>mno</p>";
+    assert_eq!(
+        origins(body, &["A", "bc", "def", "jkl", "mno"]),
+        [
+            [0.0, 66.0],
+            [80.0, 18.0],
+            [80.0, 42.0],
+            [80.0, 90.0],
+            [0.0, 114.0]
+        ]
+    );
+}
+
+#[test]
+fn a_raised_letter_moves_the_lines_down_to_its_baseline() {
+    let body = "<style>p::first-letter { initial-letter: 3 raise }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(
+        origins(body, &["A", "bc", "def", "ghi"]),
+        [[0.0, 66.0], [80.0, 66.0], [80.0, 90.0], [0.0, 114.0]]
+    );
+}
+
+#[test]
+fn a_sunk_letter_rises_by_the_lines_it_does_not_sink() {
+    let body = "<style>p::first-letter { initial-letter: 3 2 }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi<br>jkl</p>";
+    assert_eq!(
+        origins(body, &["A", "bc", "def", "ghi"]),
+        [[0.0, 66.0], [80.0, 42.0], [80.0, 66.0], [80.0, 90.0]]
+    );
+}

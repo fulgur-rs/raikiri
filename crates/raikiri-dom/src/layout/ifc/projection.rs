@@ -2222,12 +2222,15 @@ fn project_children_builder_as(
                 indent,
                 boxes,
                 marker_atomic,
-                outside_marker_height: super::outside_marker::height_in(
-                    doc,
-                    cascade,
-                    Some((fonts, limits)),
-                    root,
-                ),
+                outside_marker_height: [
+                    super::outside_marker::height_in(doc, cascade, Some((fonts, limits)), root),
+                    floated_letter
+                        .as_ref()
+                        .and_then(|letter| letter.first_baseline),
+                ]
+                .into_iter()
+                .flatten()
+                .reduce(f32::max),
                 generated_atomics: generated_images.atomics,
                 generated_blocks: generated_images.blocks,
                 generated_boxes: generated_images.boxes,

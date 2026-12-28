@@ -14,6 +14,7 @@ pub(crate) mod font;
 pub(crate) mod generated_atomics;
 pub(crate) mod generated_blocks;
 pub(crate) mod geometry;
+pub(crate) mod initial_letter;
 pub(crate) mod inline_boxes;
 pub(crate) mod parent;
 pub(crate) mod positioned_runs;
