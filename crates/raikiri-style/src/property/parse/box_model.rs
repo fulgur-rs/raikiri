@@ -20,7 +20,7 @@ use super::text::*;
 /// excludes `currentcolor`. The helper must recognize that identifier first. See the [`BorderColor`] enum
 /// doc for why used-value resolution belongs to painting.
 ///
-pub(super) fn parse_border_color(input: &mut Parser<'_, '_>) -> Option<BorderColor> {
+pub(crate) fn parse_border_color(input: &mut Parser<'_, '_>) -> Option<BorderColor> {
     // `expect_ident_matching` follows cssparser's ASCII case-insensitive matching convention. Like
     // sibling `parse_margin_side`, this intercepts a keyword before trying other forms. On failure,
     // `try_parse` rewinds so `parse_color` can handle Ident (named / transparent), Hash, or Function.
@@ -462,7 +462,7 @@ pub(crate) const BORDER_WIDTH_MEDIUM_PX: f32 = 3.0;
 /// - **(b) Unsupported**: CSS-wide keywords are not yet implemented and are silently dropped. The
 ///   "CSS-wide keyword" section of the [`PropertyValue`] doc lists the five keywords and explains why.
 /// - **(b) Unsupported**: `calc()` / `var()` are not yet implemented and are silently dropped.
-pub(super) fn parse_border_width_side(input: &mut Parser<'_, '_>) -> Option<Length> {
+pub(crate) fn parse_border_width_side(input: &mut Parser<'_, '_>) -> Option<Length> {
     // 1. Try thin / medium / thick first. `parse_length_value` consumes a token even on failure, so
     // `try_parse` must rewind first, as in the `auto` branch of `parse_margin_side`.
     let keyword = input.try_parse(|i| -> Result<Length, ParseError<'_, ()>> {
@@ -506,7 +506,7 @@ fn parse_border_width_side_res<'i>(
 /// - **(a) Spec-invalid → drop**: Unknown keywords such as `wavy` are silently dropped.
 /// - **(b) Unsupported**: CSS-wide keywords are not yet implemented and are silently dropped. The
 ///   "CSS-wide keyword" section of the [`PropertyValue`] doc lists the five keywords and explains why.
-pub(super) fn parse_border_style_side(input: &mut Parser<'_, '_>) -> Option<BorderStyle> {
+pub(crate) fn parse_border_style_side(input: &mut Parser<'_, '_>) -> Option<BorderStyle> {
     BorderStyle::from_css_ident(input.expect_ident().ok()?)
 }
 

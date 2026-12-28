@@ -1056,6 +1056,12 @@ fn canonical_declaration_value(property: &str, value: &str, page: bool) -> Optio
                 )
             })
             .or_else(|| {
+                raikiri_style::property::serialize_gap_rule_value(
+                    &property.to_ascii_lowercase(),
+                    value,
+                )
+            })
+            .or_else(|| {
                 raikiri_style::property::serialize_position_value(
                     &property.to_ascii_lowercase(),
                     value,
