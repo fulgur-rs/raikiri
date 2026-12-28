@@ -2382,13 +2382,13 @@ impl SpecifiedValues {
                         .collect(),
                 })
                 .collect();
-            if let Some(&first) = resolved.iter().find_map(|item| item.values.first()) {
-                if axis == 0 {
-                    self.column_rule.color = first;
-                } else {
-                    self.gap_rules.row_rule.color = first;
-                }
-            }
+            let single = if axis == 0 {
+                &mut self.column_rule.color
+            } else {
+                &mut self.gap_rules.row_rule.color
+            };
+            let first = resolved.iter().find_map(|item| item.values.first());
+            *single = first.copied().unwrap_or(*single);
             lists.colors[axis] = Some(resolved);
         }
     }
