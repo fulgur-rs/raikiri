@@ -6,6 +6,9 @@
 //! matches, and a language not listed uses the root marks. Only locales that
 //! this lookup would otherwise resolve to other marks are listed, keyed by
 //! lowercase BCP 47 tag, so every CLDR locale resolves to its own marks.
+//!
+//! The table is derived from Unicode CLDR data, under the Unicode License v3
+//! (see `LICENSE-UNICODE` in this directory).
 
 /// Outer open, outer close, inner open and inner close marks.
 pub(crate) type QuoteMarks = [&'static str; 4];
