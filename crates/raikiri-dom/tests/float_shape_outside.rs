@@ -358,3 +358,16 @@ fn a_huge_shape_with_a_margin_is_clipped_before_it_is_sampled() {
     );
     assert_eq!(at(&boxes, "a"), [100.0, 0.0]);
 }
+
+#[test]
+fn a_tall_shape_with_no_room_beside_it_moves_the_line_past_its_float() {
+    let (boxes, _) = layout_of(
+        "<div style='width: 120px'>\
+         <div style='float: left; width: 100px; height: 10000px; \
+         shape-outside: inset(0)'></div>\
+         <i id=a style='width: 60px'></i></div>",
+    );
+    // The line steps a bounded number of pixels down the shape, then goes
+    // below the float, which is past the first page.
+    assert!(boxes.iter().all(|(id, _)| id != "a"), "{boxes:?}");
+}

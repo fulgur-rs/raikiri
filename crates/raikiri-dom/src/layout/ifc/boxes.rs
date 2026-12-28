@@ -2218,6 +2218,10 @@ struct LineFit {
 /// where it is.
 const MAX_LINE_MOVES: usize = 64;
 
+/// The most pixels a line steps down beside shaped floats, looking for room,
+/// before it moves to the next float edge instead.
+const MAX_SHAPE_STEPS: usize = 4096;
+
 /// How many floats of a line are met in the space each one narrows, before
 /// the engine is asked about the space from the same offset for the floats
 /// that follow: a few floats cost as many scans of the line, and many floats
@@ -2259,11 +2263,14 @@ fn next_float_edge(
     // Beside a float with a shape the room changes along its float area, so
     // a line that does not fit moves down a pixel at a time, to where it
     // fits or the shapes end. Floats fit against margin boxes, so a float
-    // (no `line`) moves to the next float edge only.
+    // (no `line`) moves to the next float edge only. The search is bounded:
+    // past `MAX_SHAPE_STEPS` pixels, or where a pixel no longer moves an
+    // `f32`, the line moves to the next float edge instead.
     let shaped = line.and_then(|line| {
         ctx.shaped_line_edges(at, 0.0)?;
         let limit = float_edge.unwrap_or(f32::INFINITY);
         let mut next = at + 1.0;
+        let mut steps = 0;
         while next < limit
             && ctx.shaped_line_edges(next, line.height).is_some()
             && line_space(
@@ -2277,6 +2284,10 @@ fn next_float_edge(
             .inline_size
                 < line.size
         {
+            steps += 1;
+            if steps == MAX_SHAPE_STEPS || next + 1.0 == next {
+                return None;
+            }
             next += 1.0;
         }
         Some(next)
