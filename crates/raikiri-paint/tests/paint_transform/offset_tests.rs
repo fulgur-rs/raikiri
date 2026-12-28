@@ -106,8 +106,13 @@ fn basic_shapes_and_coord_boxes_lay_their_paths_in_the_reference_box() {
             to(260.0, 40.0),
         ),
         (
-            "offset-path: ellipse(closest-side at 50px 40px)",
+            "offset-path: ellipse(closest-side closest-side at 50px 40px)",
             to(100.0, 40.0),
+        ),
+        // A single radius is invalid, which leaves the element in place.
+        (
+            "offset-path: ellipse(closest-side at 50px 40px)",
+            to(0.0, 0.0),
         ),
         (
             "offset-path: ellipse(10px 20px at 50px 40px)",
@@ -119,6 +124,20 @@ fn basic_shapes_and_coord_boxes_lay_their_paths_in_the_reference_box() {
             to(260.0, 30.0),
         ),
         ("offset-path: circle(at 30px 30px)", to(60.0, 30.0)),
+        // A corner radius reaches the closest or farthest corner of the
+        // reference box, for both radii of an ellipse.
+        (
+            "offset-path: circle(closest-corner at 30px 30px)",
+            to(30.0 + 30.0_f64.hypot(30.0), 30.0),
+        ),
+        (
+            "offset-path: ellipse(farthest-corner farthest-corner at 50px 40px)",
+            to(50.0 + 210.0_f64.hypot(120.0), 40.0),
+        ),
+        // `rect()` and `xywh()` are rectangles too, which start at their top
+        // left corner.
+        ("offset-path: rect(10px 90% auto 20px)", to(20.0, 10.0)),
+        ("offset-path: xywh(30px 40px 50% 50%)", to(30.0, 40.0)),
         // Viewport units resolve against the page area; the circle sits at
         // the center of the reference box.
         ("offset-path: circle(10vw)", to(156.0, 80.0)),

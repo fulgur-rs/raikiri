@@ -2,7 +2,9 @@
 //! box, shared by `clip-path` painting and `shape-outside` layout.
 
 use kurbo::{BezPath, Point, Rect};
-use raikiri_style::property::{BasicShape, CssPosition, FillRule, Length, ShapeRadius};
+use raikiri_style::property::{
+    BasicShape, CssPosition, FillRule, InsetBorderRadius, Length, ShapeRadius,
+};
 use raikiri_style::{
     ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ResolveContext,
     resolve_css_position, resolve_length_percentage,
@@ -44,11 +46,20 @@ impl ShapeLengths<'_> {
     }
 
     /// The used radius `radius` names along one axis, from the center to the
-    /// sides of the reference box `sides` away, a percentage of `basis`.
-    fn radius(&self, radius: Option<ShapeRadius>, sides: [f64; 2], basis: f64) -> f64 {
+    /// sides of the reference box `sides` away along it and `across` away
+    /// along the other axis, a percentage of `basis`.
+    fn radius(
+        &self,
+        radius: Option<ShapeRadius>,
+        sides: [f64; 2],
+        across: [f64; 2],
+        basis: f64,
+    ) -> f64 {
         match radius {
             Some(ShapeRadius::Length(length)) => self.px(length, basis).max(0.0),
             Some(ShapeRadius::FarthestSide) => sides[0].max(sides[1]),
+            Some(ShapeRadius::ClosestCorner) => corner_distance(sides, across, true),
+            Some(ShapeRadius::FarthestCorner) => corner_distance(sides, across, false),
             _ => sides[0].min(sides[1]),
         }
     }
@@ -95,50 +106,48 @@ pub fn resolve_basic_shape(
 ) -> Option<ResolvedShape> {
     let (width, height) = (rect.width(), rect.height());
     Some(match shape {
-        BasicShape::Inset(inset) => {
-            let mut top = lengths.px(inset.top, height);
-            let mut bottom = lengths.px(inset.bottom, height);
-            let mut left = lengths.px(inset.left, width);
-            let mut right = lengths.px(inset.right, width);
-            // CSS Shapes 1 §3.1: a pair of insets past the dimension scales
-            // down in proportion.
-            let fit = |start: &mut f64, end: &mut f64, size: f64| {
-                let sum = *start + *end;
-                if sum > size && sum > 0.0 {
-                    *start *= size / sum;
-                    *end *= size / sum;
-                }
+        BasicShape::Inset(inset) => inset_shape(
+            rect,
+            [
+                lengths.px(inset.top, height),
+                lengths.px(inset.right, width),
+                lengths.px(inset.bottom, height),
+                lengths.px(inset.left, width),
+            ],
+            inset.border_radius.as_ref(),
+            lengths,
+        ),
+        // CSS Shapes 1 §3.1: `rect()` and `xywh()` stand for the `inset()`
+        // with the same edges.
+        BasicShape::Rect(shape) => {
+            let edge = |length: Option<Length>, basis: f64, auto: f64| {
+                length.map_or(auto, |length| lengths.px(length, basis))
             };
-            fit(&mut top, &mut bottom, height);
-            fit(&mut left, &mut right, width);
-            let inner = Rect::new(
-                rect.x0 + left,
-                rect.y0 + top,
-                (rect.x1 - right).max(rect.x0 + left),
-                (rect.y1 - bottom).max(rect.y0 + top),
-            );
-            let radii = inset
-                .border_radius
-                .as_ref()
-                .map_or([[0.0; 2]; 4], |radius| {
-                    // Percentages of the radii resolve against the reference
-                    // box, as the insets do. A radius without its own vertical
-                    // value uses the same length against the height.
-                    let horizontal = radius
-                        .horizontal
-                        .map(|length| lengths.px(length, width) as f32);
-                    let vertical = radius
-                        .vertical
-                        .unwrap_or(radius.horizontal)
-                        .map(|length| lengths.px(length, height) as f32);
-                    ComputedBorderRadius::elliptical(
-                        horizontal.map(ComputedLengthPercentage::Px),
-                        vertical.map(ComputedLengthPercentage::Px),
-                    )
-                    .used(inner.width() as f32, inner.height() as f32)
-                    .map(|corner| corner.map(f64::from))
-                });
-            ResolvedShape::Inset { rect: inner, radii }
+            inset_shape(
+                rect,
+                [
+                    edge(shape.top, height, 0.0),
+                    width - edge(shape.right, width, width),
+                    height - edge(shape.bottom, height, height),
+                    edge(shape.left, width, 0.0),
+                ],
+                shape.border_radius.as_ref(),
+                lengths,
+            )
+        }
+        BasicShape::Xywh(shape) => {
+            let (x, y) = (lengths.px(shape.x, width), lengths.px(shape.y, height));
+            inset_shape(
+                rect,
+                [
+                    y,
+                    width - x - lengths.px(shape.width, width).max(0.0),
+                    height - y - lengths.px(shape.height, height).max(0.0),
+                    x,
+                ],
+                shape.border_radius.as_ref(),
+                lengths,
+            )
         }
         BasicShape::Circle(circle) => {
             let center = lengths.point(circle.position, rect);
@@ -151,6 +160,8 @@ pub fn resolve_basic_shape(
                 Some(ShapeRadius::FarthestSide) => horizontal[0]
                     .max(horizontal[1])
                     .max(vertical[0].max(vertical[1])),
+                Some(ShapeRadius::ClosestCorner) => corner_distance(horizontal, vertical, true),
+                Some(ShapeRadius::FarthestCorner) => corner_distance(horizontal, vertical, false),
                 _ => horizontal[0]
                     .min(horizontal[1])
                     .min(vertical[0].min(vertical[1])),
@@ -159,16 +170,10 @@ pub fn resolve_basic_shape(
         }
         BasicShape::Ellipse(ellipse) => {
             let center = lengths.point(ellipse.position, rect);
-            let radius_x = lengths.radius(
-                ellipse.radius_x,
-                [(center.x - rect.x0).abs(), (rect.x1 - center.x).abs()],
-                width,
-            );
-            let radius_y = lengths.radius(
-                ellipse.radius_y,
-                [(center.y - rect.y0).abs(), (rect.y1 - center.y).abs()],
-                height,
-            );
+            let horizontal = [(center.x - rect.x0).abs(), (rect.x1 - center.x).abs()];
+            let vertical = [(center.y - rect.y0).abs(), (rect.y1 - center.y).abs()];
+            let radius_x = lengths.radius(ellipse.radius_x, horizontal, vertical, width);
+            let radius_y = lengths.radius(ellipse.radius_y, vertical, horizontal, height);
             ResolvedShape::Ellipse {
                 center,
                 radii: (radius_x, radius_y),
@@ -200,3 +205,62 @@ pub fn resolve_basic_shape(
         }
     })
 }
+
+/// The distance from a center to the closest or farthest corner of its
+/// reference box, which lies `horizontal` and `vertical` away from it on each
+/// side. An ellipse takes the same distance as both of its radii, as Chromium
+/// does.
+fn corner_distance(horizontal: [f64; 2], vertical: [f64; 2], closest: bool) -> f64 {
+    let pick = |[a, b]: [f64; 2]| if closest { a.min(b) } else { a.max(b) };
+    pick(horizontal).hypot(pick(vertical))
+}
+
+/// The `inset()` with the insets `[top, right, bottom, left]` from `rect`
+/// and the corner radii `border_radius`.
+fn inset_shape(
+    rect: Rect,
+    [mut top, mut right, mut bottom, mut left]: [f64; 4],
+    border_radius: Option<&InsetBorderRadius>,
+    lengths: &ShapeLengths<'_>,
+) -> ResolvedShape {
+    let (width, height) = (rect.width(), rect.height());
+    // CSS Shapes 1 §3.1: a pair of insets past the dimension scales down in
+    // proportion.
+    let fit = |start: &mut f64, end: &mut f64, size: f64| {
+        let sum = *start + *end;
+        if sum > size && sum > 0.0 {
+            *start *= size / sum;
+            *end *= size / sum;
+        }
+    };
+    fit(&mut top, &mut bottom, height);
+    fit(&mut left, &mut right, width);
+    let inner = Rect::new(
+        rect.x0 + left,
+        rect.y0 + top,
+        (rect.x1 - right).max(rect.x0 + left),
+        (rect.y1 - bottom).max(rect.y0 + top),
+    );
+    let radii = border_radius.map_or([[0.0; 2]; 4], |radius| {
+        // Percentages of the radii resolve against the reference box, as the
+        // insets do. A radius without its own vertical value uses the same
+        // length against the height.
+        let horizontal = radius
+            .horizontal
+            .map(|length| lengths.px(length, width) as f32);
+        let vertical = radius
+            .vertical
+            .unwrap_or(radius.horizontal)
+            .map(|length| lengths.px(length, height) as f32);
+        ComputedBorderRadius::elliptical(
+            horizontal.map(ComputedLengthPercentage::Px),
+            vertical.map(ComputedLengthPercentage::Px),
+        )
+        .used(inner.width() as f32, inner.height() as f32)
+        .map(|corner| corner.map(f64::from))
+    });
+    ResolvedShape::Inset { rect: inner, radii }
+}
+
+#[cfg(test)]
+mod tests;
