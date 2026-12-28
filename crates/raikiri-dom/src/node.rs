@@ -1972,4 +1972,6 @@ pub(crate) struct RowColumnGap {
     pub(crate) fragmentainer: usize,
     /// Whether the columns before and after the gap hold content.
     pub(crate) occupied: (bool, bool),
+    /// The physical x extents of the columns before and after the gap.
+    pub(crate) columns: [(f32, f32); 2],
 }
