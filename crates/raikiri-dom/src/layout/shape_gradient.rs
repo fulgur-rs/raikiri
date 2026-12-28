@@ -106,11 +106,9 @@ impl Ramp {
     /// The alpha at `t` along the line.
     fn at(&self, t: f64) -> f32 {
         let (first, last) = (self.stops[0], self.stops[self.stops.len() - 1]);
-        let t = if self.repeating {
-            first.position + (t - first.position).rem_euclid(last.position - first.position)
-        } else {
-            t
-        };
+        let period = last.position - first.position;
+        let wrapped = first.position + (t - first.position).rem_euclid(period);
+        let t = if self.repeating { wrapped } else { t };
         // A sample on a stop takes the color after it, also when rounding
         // puts it a hair before the stop.
         let after = self
