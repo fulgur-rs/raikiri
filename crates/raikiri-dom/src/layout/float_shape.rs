@@ -5,7 +5,7 @@
 use crate::shape_geometry::{ResolvedShape, ShapeLengths, resolve_basic_shape};
 use kurbo::{BezPath, PathEl, Point, Rect, Shape};
 use raikiri_layout_geometry::Edges;
-use raikiri_style::property::{ShapeBox, ShapeOutside, WritingMode};
+use raikiri_style::property::{ShapeBox, ShapeOutside};
 use raikiri_style::{ComputedValues, ResolveContext, used_line_height_length};
 
 use super::protocol::FloatDirection;
@@ -73,38 +73,20 @@ pub(crate) enum FlowAxes {
     /// physical right edge when `right_to_left` (as in `vertical-rl`) or from
     /// the left edge (as in `vertical-lr`). The inline axis runs up from the
     /// physical bottom instead when `from_bottom`, as the lines of a
-    /// `sideways-lr` paragraph measure it from their line-left edge.
+    /// `sideways-lr` paragraph measure it from their line-left edge; a block
+    /// container in `sideways-lr` measures it from the top and moves its
+    /// floats to the other side instead.
     Swapped {
         right_to_left: bool,
         from_bottom: bool,
     },
 }
 
-impl FlowAxes {
-    /// The axes of a container in the writing mode `mode`. The swapped axes
-    /// put the physical top at the left even in `sideways-lr`, whose
-    /// line-left side is its physical bottom: its floats change sides there
-    /// instead.
-    pub(crate) fn of(mode: WritingMode) -> Self {
-        match mode {
-            WritingMode::HorizontalTb => Self::Physical,
-            WritingMode::VerticalRl | WritingMode::SidewaysRl => Self::Swapped {
-                right_to_left: true,
-                from_bottom: false,
-            },
-            _ => Self::Swapped {
-                right_to_left: false,
-                from_bottom: false,
-            },
-        }
-    }
-}
-
 impl FloatBoxes {
     /// The physical boxes of a float laid out on `axes`, where its margin box
     /// is `size` and its margins `margin` on those axes. On swapped axes the
-    /// top is the block-start side and the left the inline-start side, the
-    /// physical top.
+    /// top is the block-start side and the left the line-left side of a block
+    /// container, the physical top.
     pub(crate) fn physical(
         size: (f32, f32),
         margin: Edges<f32>,

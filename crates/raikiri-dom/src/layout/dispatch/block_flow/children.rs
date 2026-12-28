@@ -1012,26 +1012,39 @@ pub(super) fn layout(
                 );
             }
             let margin_box = output.size + margin.sum_axes();
-            let axes = crate::layout::float_shape::FlowAxes::of(
-                crate::layout::dispatch::used_writing_mode(tree, usize::from(node)),
-            );
-            if let Some(shape) = crate::layout::float_shape::FloatShape::in_flow(
-                tree.style_views.cascade(),
-                &*tree.document,
-                usize::from(child),
-                &crate::layout::float_shape::FloatBoxes::physical(
-                    (margin_box.width, margin_box.height),
-                    Edges {
-                        top: margin.top,
-                        right: margin.right,
-                        bottom: margin.bottom,
-                        left: margin.left,
+            // A vertical container lays its floats out on swapped axes,
+            // unless it is left to the horizontal block path.
+            let axes = if crate::layout::dispatch::used_writing_mode(tree, usize::from(node))
+                .is_vertical()
+            {
+                crate::layout::dispatch::block_right_to_left(tree, usize::from(node)).map(
+                    |right_to_left| crate::layout::float_shape::FlowAxes::Swapped {
+                        right_to_left,
+                        from_bottom: false,
                     },
-                    content_width,
+                )
+            } else {
+                Some(crate::layout::float_shape::FlowAxes::Physical)
+            };
+            if let Some(axes) = axes
+                && let Some(shape) = crate::layout::float_shape::FloatShape::in_flow(
+                    tree.style_views.cascade(),
+                    &*tree.document,
+                    usize::from(child),
+                    &crate::layout::float_shape::FloatBoxes::physical(
+                        (margin_box.width, margin_box.height),
+                        Edges {
+                            top: margin.top,
+                            right: margin.right,
+                            bottom: margin.bottom,
+                            left: margin.left,
+                        },
+                        content_width,
+                        axes,
+                    ),
                     axes,
-                ),
-                axes,
-            ) {
+                )
+            {
                 ctx.shape_last_float(std::sync::Arc::new(shape));
             }
             if track_margin_floats {

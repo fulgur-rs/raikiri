@@ -2950,34 +2950,38 @@ fn measure_float(
         width: geometry.axes.inline_extent(output_size) + inline_margin,
         height: geometry.axes.block_extent(output_size) + block_margin,
     };
-    let axes = match geometry.axes.writing_mode() {
-        WritingMode::HorizontalTb => FlowAxes::Physical,
-        WritingMode::VerticalRl | WritingMode::SidewaysRl => FlowAxes::Swapped {
-            right_to_left: true,
-            from_bottom: false,
-        },
-        // The lines of a `sideways-lr` paragraph and its floats measure
-        // their inline offsets from the line-left edge, the bottom.
-        mode => FlowAxes::Swapped {
-            right_to_left: false,
-            from_bottom: mode == WritingMode::SidewaysLr,
-        },
+    let right_to_left = match geometry.axes.writing_mode() {
+        WritingMode::HorizontalTb => None,
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => Some(true),
+        _ => Some(false),
     };
-    let shape = crate::layout::float_shape::FloatShape::in_flow(
-        tree.style_views.cascade(),
-        &*tree.document,
-        node,
-        &crate::layout::float_shape::FloatBoxes {
-            size: (
-                output_size.width + margin.left + margin.right,
-                output_size.height + margin.top + margin.bottom,
-            ),
-            margin,
-            containing_width: geometry.width,
-        },
-        axes,
-    )
-    .map(std::sync::Arc::new);
+    let axes = match right_to_left {
+        None => Some(FlowAxes::Physical),
+        Some(right_to_left) => geometry.swapped_floats.then_some(FlowAxes::Swapped {
+            right_to_left,
+            // The lines of a `sideways-lr` paragraph and its floats measure
+            // their inline offsets from the line-left edge, the bottom.
+            from_bottom: geometry.axes.writing_mode() == WritingMode::SidewaysLr,
+        }),
+    };
+    let shape = axes
+        .and_then(|axes| {
+            crate::layout::float_shape::FloatShape::in_flow(
+                tree.style_views.cascade(),
+                &*tree.document,
+                node,
+                &crate::layout::float_shape::FloatBoxes {
+                    size: (
+                        output_size.width + margin.left + margin.right,
+                        output_size.height + margin.top + margin.bottom,
+                    ),
+                    margin,
+                    containing_width: geometry.width,
+                },
+                axes,
+            )
+        })
+        .map(std::sync::Arc::new);
     TentativeFloat {
         node,
         shape,
