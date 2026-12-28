@@ -108,3 +108,39 @@ fn the_letter_floats_at_the_inline_start() {
     float_at_start(&mut cv);
     assert_eq!(cv.float, FloatValue::Right);
 }
+
+#[test]
+fn the_letter_margin_takes_back_its_block_start_border_and_padding() {
+    use raikiri_style::resolve::{ComputedLengthPercentageOrCalc, ComputedPadding};
+    let mut cv = ComputedValues::initial();
+    cv.padding.top = ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(3.0));
+    assert_eq!(
+        applied(cv.clone()).margin.top,
+        ComputedLengthPercentageOrAuto::Px(-1.0)
+    );
+    cv.padding.top = ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(4.0));
+    assert_eq!(
+        applied(cv.clone()).margin.top,
+        ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
+            percent: -4.0,
+            px: 2.0
+        })
+    );
+    cv.padding.top =
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(CalcLengthPercentage {
+            percent: 4.0,
+            px: 1.0,
+        }));
+    cv.margin.top = ComputedLengthPercentageOrAuto::Percent(4.0);
+    assert_eq!(
+        applied(cv.clone()).margin.top,
+        ComputedLengthPercentageOrAuto::Px(1.0)
+    );
+    // In `vertical-rl` the block-start side is the right.
+    cv.cssom_writing_mode = WritingMode::VerticalRl;
+    cv.padding.right = ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(3.0));
+    assert_eq!(
+        applied(cv).margin.right,
+        ComputedLengthPercentageOrAuto::Px(-7.0)
+    );
+}

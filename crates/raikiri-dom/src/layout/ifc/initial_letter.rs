@@ -4,8 +4,13 @@
 //! first one to the baseline of the last.
 
 use raikiri_style::ComputedValues;
-use raikiri_style::property::{Direction, FloatValue, TextTransform, WritingMode};
-use raikiri_style::resolve::{ComputedLength, ComputedLengthPercentageOrAuto, ComputedLineHeight};
+use raikiri_style::property::{
+    CalcLengthPercentage, Direction, FloatValue, TextTransform, WritingMode,
+};
+use raikiri_style::resolve::{
+    ComputedLength, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
+    ComputedLineHeight, ComputedPadding,
+};
 use shodo::font::FontCollection;
 
 /// How an initial letter is sized and placed.
@@ -114,16 +119,35 @@ impl InitialLetter {
             return;
         };
         // The letter moves along the block axis, from the side its lines
-        // start on.
-        let margin = &mut cv.margin;
-        let (start, offset) = match cv.cssom_writing_mode {
-            WritingMode::VerticalRl => (&mut margin.right, self.central_top),
-            WritingMode::VerticalLr => (&mut margin.left, self.central_top),
-            WritingMode::SidewaysRl => (&mut margin.right, self.top),
-            WritingMode::SidewaysLr => (&mut margin.left, self.top),
-            _ => (&mut margin.top, self.top),
+        // start on. Its border and padding there widen the room it takes
+        // without moving its glyph (CSS Inline 3, initial letters' margins,
+        // borders and padding), so the margin takes them back.
+        let (margin, padding, border) = (&mut cv.margin, &cv.padding, &cv.border);
+        let (start, offset, padding, border) = match cv.cssom_writing_mode {
+            WritingMode::VerticalRl => (
+                &mut margin.right,
+                self.central_top,
+                &padding.right,
+                &border.right,
+            ),
+            WritingMode::VerticalLr => (
+                &mut margin.left,
+                self.central_top,
+                &padding.left,
+                &border.left,
+            ),
+            WritingMode::SidewaysRl => (&mut margin.right, self.top, &padding.right, &border.right),
+            WritingMode::SidewaysLr => (&mut margin.left, self.top, &padding.left, &border.left),
+            _ => (&mut margin.top, self.top, &padding.top, &border.top),
         };
-        *start = offset_margin(start, offset);
+        let edge = padding_length(padding);
+        *start = offset_margin(
+            start,
+            CalcLengthPercentage {
+                percent: -edge.percent,
+                px: offset - edge.px - border.width().px(),
+            },
+        );
         // Its box ends at the bottom of its ink, on the block-end side
         // where its glyph faces down. A `vertical-lr` letter turns its
         // descent to the block start, where its box is not trimmed.
@@ -134,7 +158,7 @@ impl InitialLetter {
             _ => Some(&mut margin.bottom),
         };
         if let Some(end) = end {
-            *end = offset_margin(end, -self.descent_trim);
+            *end = offset_margin(end, length(-self.descent_trim));
         }
     }
 }
@@ -149,28 +173,48 @@ pub(crate) fn float_at_start(cv: &mut ComputedValues) {
     };
 }
 
-/// The margin `margin` moved `offset` px further, keeping its percentage.
-/// An `auto` margin of a float is zero.
+/// The length `px` with no percentage.
+fn length(px: f32) -> CalcLengthPercentage {
+    CalcLengthPercentage { percent: 0.0, px }
+}
+
+/// The padding `padding` as a length and a percentage of the containing
+/// block's inline size, the basis it shares with margins. A comparison
+/// function is resolved without that basis.
+fn padding_length(padding: &ComputedPadding) -> CalcLengthPercentage {
+    match padding {
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px)) => length(*px),
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
+            CalcLengthPercentage {
+                percent: *percent,
+                px: 0.0,
+            }
+        }
+        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => *calc,
+        ComputedPadding::Math(_) => length(padding.resolve(0.0)),
+    }
+}
+
+/// The margin `margin` moved by `offset`, keeping its percentage. An
+/// `auto` margin of a float is zero.
 fn offset_margin(
     margin: &ComputedLengthPercentageOrAuto,
-    offset: f32,
+    offset: CalcLengthPercentage,
 ) -> ComputedLengthPercentageOrAuto {
-    use raikiri_style::property::CalcLengthPercentage;
-    match margin {
-        ComputedLengthPercentageOrAuto::Px(px) => ComputedLengthPercentageOrAuto::Px(px + offset),
-        ComputedLengthPercentageOrAuto::Percent(percent) => {
-            ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
-                percent: *percent,
-                px: offset,
-            })
-        }
-        ComputedLengthPercentageOrAuto::Calc(calc) => {
-            ComputedLengthPercentageOrAuto::Calc(CalcLengthPercentage {
-                px: calc.px + offset,
-                ..*calc
-            })
-        }
-        _ => ComputedLengthPercentageOrAuto::Px(offset),
+    let (percent, px) = match margin {
+        ComputedLengthPercentageOrAuto::Px(px) => (0.0, *px),
+        ComputedLengthPercentageOrAuto::Percent(percent) => (*percent, 0.0),
+        ComputedLengthPercentageOrAuto::Calc(calc) => (calc.percent, calc.px),
+        _ => (0.0, 0.0),
+    };
+    let moved = CalcLengthPercentage {
+        percent: percent + offset.percent,
+        px: px + offset.px,
+    };
+    if moved.percent == 0.0 {
+        ComputedLengthPercentageOrAuto::Px(moved.px)
+    } else {
+        ComputedLengthPercentageOrAuto::Calc(moved)
     }
 }
 

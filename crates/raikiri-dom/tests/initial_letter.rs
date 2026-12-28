@@ -187,3 +187,15 @@ fn the_letter_is_measured_with_its_font_variation_settings() {
                 <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
     assert_eq!(origins(body, &["A", "bc"]), [[0.0, 66.0], [80.0, 18.0]]);
 }
+
+#[test]
+fn the_letter_border_and_padding_do_not_move_its_glyph() {
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                padding-top: max(10px, 1%); border-top: 5px solid }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi<br>jkl</p>";
+    // As without them: `jkl` is still beside the letter's box.
+    assert_eq!(
+        origins(body, &["A", "bc", "jkl"]),
+        [[0.0, 66.0], [80.0, 18.0], [80.0, 90.0]]
+    );
+}
