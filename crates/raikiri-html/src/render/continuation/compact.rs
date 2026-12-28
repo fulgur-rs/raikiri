@@ -609,7 +609,10 @@ pub(in crate::render) fn try_windows(
                     &previous.cascade,
                 );
             }
-            if groups.simple_paragraphs {
+            // The lookahead bound applies to simple paragraphs. A larger
+            // window without floats can still reuse complete paragraphs
+            // after checking the text, styles and resume position.
+            if groups.simple_paragraphs || !floats {
                 layout
                     .document
                     .inherit_continuation_spans(&layout.cascade, first, original);
