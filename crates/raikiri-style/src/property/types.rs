@@ -8211,7 +8211,7 @@ pub struct GapRuleListItem<T> {
     /// How the values repeat.
     pub repeat: GapRuleRepeat,
     /// The values, in order; exactly one when `repeat` is
-    /// [`GapRuleRepeat::Once`].
+    /// `GapRuleRepeat::Once`.
     pub values: Vec<T>,
 }
 
@@ -8329,13 +8329,13 @@ impl GapRuleList {
 }
 
 /// The color functions of a list of gap rule colors that refer to
-/// `currentcolor` (see [`GapRuleList::Color`]).
+/// `currentcolor` (see `GapRuleList::Color`).
 #[doc(hidden)]
 pub type GapRuleColorSources = Arc<[Option<SmolStr>]>;
 
 /// The value lists of the gap rule longhands that are declared as lists,
 /// indexed by axis (0 for column rules, 1 for row rules); `None` where the
-/// longhand holds one value, in `column-rule` or [`GapRules::row_rule`].
+/// longhand holds one value, in `column-rule` or `GapRules::row_rule`.
 #[doc(hidden)]
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
