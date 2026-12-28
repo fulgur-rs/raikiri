@@ -1218,3 +1218,32 @@ fn webkit_line_clamp_applies_only_to_a_vertical_webkit_box() {
         }
     );
 }
+
+#[test]
+fn text_box_edge_maps_each_side_and_reads_auto_as_text() {
+    use shodo::style::{TextBoxEdge, TextEdge};
+    let edge = |css: &str| root_style(css).expect("map").text_box_edge;
+    assert_eq!(edge("text-box-edge:auto"), TextBoxEdge::default());
+    assert_eq!(
+        edge("text-box-edge:cap alphabetic"),
+        TextBoxEdge {
+            over: TextEdge::Cap,
+            under: TextEdge::Alphabetic
+        }
+    );
+    assert_eq!(
+        edge("text-box-edge:ex text"),
+        TextBoxEdge {
+            over: TextEdge::Ex,
+            under: TextEdge::Text
+        }
+    );
+    // `ideographic-ink` has no ink bounds here and trims like `ideographic`.
+    assert_eq!(
+        edge("text-box-edge:ideographic-ink"),
+        TextBoxEdge {
+            over: TextEdge::Ideographic,
+            under: TextEdge::Ideographic
+        }
+    );
+}

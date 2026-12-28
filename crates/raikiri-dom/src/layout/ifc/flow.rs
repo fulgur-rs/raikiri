@@ -604,6 +604,14 @@ pub(crate) fn clamp_lines(
     }
     // At least one line is kept, so the last kept line is at `keep - 1`.
     let last = &mut kept[keep - 1];
+    // The last line shown is the last formatted line that `text-box-trim`
+    // trims (CSS Inline 3 §4.1).
+    if matches!(
+        root.options.text_box_trim,
+        shodo::style::TextBoxTrim::TrimEnd | shodo::style::TextBoxTrim::TrimBoth
+    ) {
+        last.trim_text_box_end();
+    }
     let end = last.block_offset() + last.block_size();
     if perform && ellipsis {
         last.truncate_with_block_ellipsis(cx, available);

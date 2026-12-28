@@ -219,6 +219,7 @@ pub(crate) fn prepare(
             charge(gaps.len().saturating_add(node.column_row_gaps.len()))?;
             let rules =
                 document.column_and_row_rules(node_id, values, gaps.iter(), &node.column_row_gaps);
+            charge(rules.len())?;
             if !rules.is_empty() {
                 result.insert(node_id, rules);
             }
@@ -476,27 +477,14 @@ impl Document {
         gaps: impl Iterator<Item = &'a crate::node::RowColumnGap>,
         row_gaps: &[(f32, usize)],
     ) -> Vec<GapRuleRect> {
-        let width = values.column_rule.width().px();
-        let mut rules: Vec<GapRuleRect> = if width > 0.0 {
-            gaps.filter(|gap| crate::gap_decorations::multicol_gap_visible(values, gap.occupied))
-                .filter_map(|gap| {
-                    inset_column_rule(
-                        values,
-                        PaintRect::new(gap.middle - width / 2.0, gap.top, width, gap.length),
-                        true,
-                    )
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         let layout = self.nodes[owner].layout;
         let left = layout.border.left + layout.padding.left;
-        rules.extend(crate::gap_decorations::multicol_row_rules(
+        let rules = crate::gap_decorations::multicol_rows_rules(
             values,
-            row_gaps.iter().map(|gap| gap.0),
+            gaps,
+            row_gaps,
             (left, left + layout.content_box_width().max(0.0)),
-        ));
+        );
         crate::gap_decorations::order(values, rules)
     }
 

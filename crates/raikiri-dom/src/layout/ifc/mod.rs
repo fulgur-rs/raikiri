@@ -25,6 +25,7 @@ pub(crate) mod root;
 mod ruby;
 pub(crate) mod standalone;
 pub(crate) mod style;
+pub(crate) mod text_box_trim;
 pub(crate) mod text_lines;
 
 // Reuse each layout context across short paragraphs. Aim for at least

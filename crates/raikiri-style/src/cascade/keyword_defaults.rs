@@ -243,6 +243,8 @@ keyword_defaults! {
     ImageRendering, true => PropertyValue::ImageRendering(dup(&source.image_rendering));
     Isolation, false => PropertyValue::Isolation(dup(&source.isolation));
     TransformBox, false => PropertyValue::TransformBox(dup(&source.transform_box));
+    TextBoxTrim, false => PropertyValue::TextBoxTrim(dup(&source.text_box_trim));
+    TextBoxEdge, true => PropertyValue::TextBoxEdge(dup(&source.text_box_edge));
     OffsetPath, false => PropertyValue::OffsetPath(dup(&source.offset_path));
     OffsetDistance, false => {
         PropertyValue::OffsetDistance(lift_length_percentage_or_calc(source.offset_distance))

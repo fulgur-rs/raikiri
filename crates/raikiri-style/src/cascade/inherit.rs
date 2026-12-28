@@ -4096,6 +4096,9 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::TextBoxTrim(_)
+        | PropertyValue::TextBoxEdge(_)
+        | PropertyValue::TextBox(_)
         | PropertyValue::OffsetPath(_)
         | PropertyValue::OffsetDistance(_)
         | PropertyValue::OffsetPosition(_)
@@ -4777,6 +4780,12 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
             target.transform_origin_z = z;
         }
         PropertyValue::TransformBox(v) => target.transform_box = v,
+        PropertyValue::TextBoxTrim(v) => target.text_box_trim = v,
+        PropertyValue::TextBoxEdge(v) => target.text_box_edge = v,
+        PropertyValue::TextBox(shorthand) => {
+            target.text_box_trim = shorthand.trim;
+            target.text_box_edge = shorthand.edge;
+        }
         PropertyValue::OffsetPath(v) => target.offset_path = v,
         PropertyValue::OffsetDistance(v) => target.offset_distance = v,
         PropertyValue::OffsetPosition(v) => target.offset_position = v,

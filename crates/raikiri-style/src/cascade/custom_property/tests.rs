@@ -739,6 +739,11 @@ fn deferred_projection_covers_supported_shorthands() {
                 PropertyKey::FontFeatureSettings,
             ],
         ),
+        (
+            "text-box",
+            "trim-both cap alphabetic",
+            vec![PropertyKey::TextBoxTrim, PropertyKey::TextBoxEdge],
+        ),
     ];
 
     for (name, source, keys) in cases {

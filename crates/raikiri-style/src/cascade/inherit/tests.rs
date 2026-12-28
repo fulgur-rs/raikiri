@@ -14509,3 +14509,15 @@ fn applying_a_mask_shorthand_directly_sets_its_longhands() {
         Some(&[MaskComposite::Add, MaskComposite::Subtract][..])
     );
 }
+
+#[test]
+fn apply_value_text_box_shorthand_sets_both_longhands() {
+    let mut cv = SpecifiedValues::initial();
+    let shorthand = crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    };
+    apply_value(PropertyValue::TextBox(shorthand), &mut cv);
+    assert_eq!(cv.text_box_trim, crate::property::TextBoxTrim::TrimEnd);
+    assert_eq!(cv.text_box_edge, crate::property::TextBoxEdge::Auto);
+}

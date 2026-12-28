@@ -1223,6 +1223,65 @@ pub(super) fn parse_text_wrap_shorthand(input: &mut Parser<'_, '_>) -> Option<Te
     })
 }
 
+/// Reads up to `max` identifiers, the whole value, lowercased; `None` for
+/// anything else or more identifiers.
+fn idents_up_to(input: &mut Parser<'_, '_>, max: usize) -> Option<Vec<String>> {
+    let mut idents = Vec::new();
+    while !input.is_exhausted() {
+        (idents.len() < max).then_some(())?;
+        idents.push(input.expect_ident().ok()?.to_ascii_lowercase());
+    }
+    (!idents.is_empty()).then_some(idents)
+}
+
+/// The `text-box-edge` value that `idents` spell (CSS Inline 3 §4.2).
+fn text_box_edge_of(idents: &[String]) -> Option<TextBoxEdge> {
+    match idents {
+        [only] if only == "auto" => Some(TextBoxEdge::Auto),
+        [only] => TextEdge::from_css_ident(only).map(TextBoxEdge::from_single),
+        [over, under] => TextBoxEdge::from_pair(
+            TextEdge::from_css_ident(over)?,
+            TextEdge::from_css_ident(under)?,
+        ),
+        _ => None,
+    }
+}
+
+/// Parses `text-box-edge: auto | <text-edge>` (CSS Inline 3 §4.2).
+pub(super) fn parse_text_box_edge(input: &mut Parser<'_, '_>) -> Option<TextBoxEdge> {
+    text_box_edge_of(&idents_up_to(input, 2)?)
+}
+
+/// Parses `text-box: normal | <'text-box-trim'> || <'text-box-edge'>` (CSS
+/// Inline 3 §4.3). The trim keyword comes before or after the edge metrics,
+/// never between them.
+pub(super) fn parse_text_box_shorthand(input: &mut Parser<'_, '_>) -> Option<TextBoxShorthand> {
+    let idents = idents_up_to(input, 3)?;
+    if matches!(idents.as_slice(), [only] if only == "normal") {
+        return Some(TextBoxShorthand {
+            trim: TextBoxTrim::None,
+            edge: TextBoxEdge::Auto,
+        });
+    }
+    let (trim, edge) = match idents.as_slice() {
+        [first, rest @ ..] if TextBoxTrim::from_css_ident(first).is_some() => {
+            (TextBoxTrim::from_css_ident(first), rest)
+        }
+        [rest @ .., last] if TextBoxTrim::from_css_ident(last).is_some() => {
+            (TextBoxTrim::from_css_ident(last), rest)
+        }
+        all => (None, all),
+    };
+    let edge = match edge {
+        [] => TextBoxEdge::Auto,
+        edge => text_box_edge_of(edge)?,
+    };
+    Some(TextBoxShorthand {
+        trim: trim.unwrap_or(TextBoxTrim::TrimBoth),
+        edge,
+    })
+}
+
 pub(super) fn parse_text_wrap_style(input: &mut Parser<'_, '_>) -> Option<TextWrapStyle> {
     TextWrapStyle::from_css_ident(input.expect_ident().ok()?)
 }
