@@ -32,6 +32,7 @@ mod image_hrefs;
 mod images;
 mod reference_graph;
 mod scene;
+mod transform_box;
 
 pub use clip_outline::{ClipPathOutline, clip_path_outline};
 pub use fonts::{SvgFontFamily, SvgFontRequest, SvgFontSource, SvgFontStyle};
@@ -795,7 +796,13 @@ impl SvgDocument {
             || source_style.visible.is_some()
             || root_style.neutralize_root_opacity
             || root_style.host_controls_root_background
-            || !self.root_has_color;
+            || !self.root_has_color
+            // A transform is written as an attribute, which the SVG's own
+            // style sheet would override.
+            || source_style
+                .elements
+                .iter()
+                .any(|element| element.declarations.contains("transform"));
         // Freeze matches before rewriting attributes inspected by selectors.
         let mut rewrite_budget = SelectorFreezeBudget::new();
         let (source, rewrite_stylesheets) = if modifies_source {
@@ -813,6 +820,7 @@ impl SvgDocument {
         } else {
             source
         };
+        let mut transforms = transform_box::DeclaredTransforms::new();
         let source = if source_style.elements.is_empty() {
             source
         } else {
@@ -821,6 +829,7 @@ impl SvgDocument {
                 source_style.elements,
                 rewrite_stylesheets,
                 &mut rewrite_budget,
+                &mut transforms,
             )?
         };
         let source = if viewport_matches {
@@ -828,6 +837,9 @@ impl SvgDocument {
         } else {
             with_root_viewport_size(&source, viewport.width, viewport.height)?
         };
+        // The boxes of the transformed elements are measured in the viewport
+        // the source is drawn in.
+        let source = transform_box::resolve(source, &transforms, viewport, &mut rewrite_budget)?;
         let source = if root_style.neutralize_root_opacity {
             normalize_svg_opacity_cascade(&source, rewrite_stylesheets, &mut rewrite_budget)?
         } else {
@@ -1292,6 +1304,31 @@ fn without_tref_links(source: &str) -> Result<Cow<'_, str>, SvgError> {
 fn parse_tree(source: &str) -> Result<usvg::Tree, SvgError> {
     parse_tree_with(source, usvg::FontResolver::default(), no_images())
 }
+
+/// Parses `source` with a stand-in for every picture: a single pixel, which a
+/// picture with `preserveAspectRatio="none"` stretches over the box that its
+/// attributes set, without opening a file or making a request.
+fn parse_tree_with_stand_in_images(source: &str) -> Result<usvg::Tree, SvgError> {
+    let pixel = || {
+        Some(usvg::ImageKind::PNG(std::sync::Arc::new(
+            STAND_IN_PNG.to_vec(),
+        )))
+    };
+    let resolver = usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |_, _, _| pixel()),
+        resolve_string: Box::new(move |_, _| pixel()),
+    };
+    parse_tree_with(source, usvg::FontResolver::default(), resolver)
+}
+
+/// A PNG file of one pixel.
+const STAND_IN_PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f,
+    0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
 
 /// An image resolver that finds no picture, so the parser opens no file and
 /// makes no request.
@@ -3677,6 +3714,7 @@ fn with_element_style_overrides(
     elements: &[SvgElementStyle<'_>],
     rewrite_stylesheets: bool,
     budget: &mut SelectorFreezeBudget,
+    transforms: &mut transform_box::DeclaredTransforms,
 ) -> Result<String, SvgError> {
     // The painting properties are the only ones the root may take here; its
     // color, font, visibility and opacity go through the root style.
@@ -3748,6 +3786,7 @@ fn with_element_style_overrides(
             .unwrap_or_default();
         let mut kept = String::new();
         let mut left_out = false;
+        let mut scoped = BTreeSet::new();
         for declaration in cssparser::RuleBodyParser::new(&mut parser, &mut declaration_parser) {
             let declaration = declaration.map_err(|_| {
                 if exceeded.get() {
@@ -3756,6 +3795,22 @@ fn with_element_style_overrides(
                     SvgError::InvalidDocument("invalid SVG descendant declaration".into())
                 }
             })?;
+            // The transform of a descendant is written out as an attribute
+            // once its reference box is known.
+            if element.element_index != 0
+                && transform_box::record(
+                    transforms,
+                    element.element_index,
+                    &declaration.name,
+                    &declaration.raw,
+                )
+            {
+                // The SVG's own style sheet must not apply the property again
+                // over the attribute written for it.
+                scoped.extend(transform_box::PROPERTIES.map(str::to_owned));
+                left_out = true;
+                continue;
+            }
             let geometry = filter_source::is_geometry_property(&declaration.name);
             let Some(property) = PAINTING_PROPERTIES
                 .iter()
@@ -3803,7 +3858,8 @@ fn with_element_style_overrides(
                 "duplicate SVG descendant style index".into(),
             ));
         }
-        for key in keys {
+        scoped.extend(keys);
+        for key in scoped {
             budget.bytes(key.len().saturating_add(256))?;
             let (_, overridden, _) = match scopes.entry(key) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),

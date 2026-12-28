@@ -821,7 +821,7 @@ impl<'a> RenderResources<'a> {
                         0
                     })
                     .chain(visible.then_some(&computed.border_image.source))
-                    .chain([&computed.mask_image])
+                    .chain(computed.mask_images().take(MAX_PAINTED_BACKGROUND_LAYERS))
             })
             .filter_map(background_url)
             // A fragment alone names a `<mask>` element of the document, not

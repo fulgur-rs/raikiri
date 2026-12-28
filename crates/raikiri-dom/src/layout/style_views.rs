@@ -68,23 +68,23 @@ impl BlockAxis<'_> {
     }
 
     pub(crate) fn height(&self) -> Dimension {
-        self.read(|facts| facts.height, |style| style.size().height)
+        self.read(|facts| facts.height, |style| style.height())
     }
 
     pub(crate) fn min_height(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.min_height, |style| style.min_size().height)
+        self.read(|facts| facts.min_height, |style| style.min_height())
     }
 
     pub(crate) fn max_height(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.max_height, |style| style.max_size().height)
+        self.read(|facts| facts.max_height, |style| style.max_height())
     }
 
     pub(crate) fn margin_top(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.margin.top, |style| style.margin().top)
+        self.read(|facts| facts.margin.top, |style| style.margin_top())
     }
 
     pub(crate) fn margin_bottom(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.margin.bottom, |style| style.margin().bottom)
+        self.read(|facts| facts.margin.bottom, |style| style.margin_bottom())
     }
 
     pub(crate) fn aspect_ratio(&self) -> Option<f32> {

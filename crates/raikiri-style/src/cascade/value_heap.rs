@@ -18,8 +18,8 @@ use smol_str::SmolStr;
 
 use crate::ComputedValues;
 use crate::computed::{
-    ComputedBackgroundLayer, ComputedBackgroundLists, CustomPropertyEnvironment,
-    initial_background_layers,
+    ComputedBackgroundLayer, ComputedBackgroundLists, ComputedMaskLayer, ComputedMaskLists,
+    CustomPropertyEnvironment, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
     BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
@@ -199,7 +199,8 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         contain: _,
         container_type: _,
         will_change: _,
-        mask_image,
+        mask_layers,
+        mask_lists,
         clip_path,
         transform,
         translate: _,
@@ -275,7 +276,8 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + background_layers_heap(background_layers, &parent.background_layers)
         + background_lists_heap(background_lists, &parent.background_lists)
         + image(&border_image.source, &parent.border_image.source)
-        + image(mask_image, &parent.mask_image)
+        + mask_layers_heap(mask_layers, &parent.mask_layers)
+        + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
         + shape_outside_heap(shape_outside)
         + list(transform, &parent.transform, |_| 0)
@@ -386,6 +388,51 @@ fn background_layers_heap(
         return 0;
     }
     slice_heap(value, |layer| image(&layer.image, &BackgroundImage::None))
+}
+
+/// The heap of a node's mask layer list, unless it is the parent's list or
+/// the shared initial one: the list itself and each layer's image.
+fn mask_layers_heap(value: &Arc<[ComputedMaskLayer]>, parent: &Arc<[ComputedMaskLayer]>) -> u64 {
+    if Arc::ptr_eq(value, parent) || Arc::ptr_eq(value, &initial_mask_layers()) {
+        return 0;
+    }
+    slice_heap(value, |layer| image(&layer.image, &BackgroundImage::None))
+}
+
+/// The heap of the mask lists a node keeps whole, unless they are the
+/// parent's: the lists hold no heap beyond their items.
+fn mask_lists_heap(
+    value: &Option<Arc<ComputedMaskLists>>,
+    parent: &Option<Arc<ComputedMaskLists>>,
+) -> u64 {
+    let Some(lists) = value else { return 0 };
+    if parent
+        .as_ref()
+        .is_some_and(|parent| Arc::ptr_eq(lists, parent))
+    {
+        return 0;
+    }
+    let ComputedMaskLists {
+        position,
+        size,
+        repeat,
+        origin,
+        clip,
+        composite,
+        mode,
+    } = &**lists;
+    fn kept<T>(list: &Option<Arc<[T]>>) -> u64 {
+        list.as_deref()
+            .map_or(0, |items| std::mem::size_of_val(items) as u64)
+    }
+    size_of::<ComputedMaskLists>() as u64
+        + kept(position)
+        + kept(size)
+        + kept(repeat)
+        + kept(origin)
+        + kept(clip)
+        + kept(composite)
+        + kept(mode)
 }
 
 /// The heap of the background lists a node keeps whole, unless they are the

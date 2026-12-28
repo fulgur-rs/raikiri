@@ -14,7 +14,7 @@ use crate::{
 use raikiri_style::property::{ColumnCountValue, DisplayValue, PositionValue};
 use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -354,7 +354,7 @@ struct PageItems<'a> {
     #[cfg(test)]
     full_paragraph_listing: bool,
     paragraph_listings: RefCell<ParagraphListings<'a>>,
-    paragraph_nodes: RefCell<Option<HashMap<usize, Arc<HashSet<usize>>>>>,
+    paragraph_nodes: OnceCell<HashMap<usize, HashSet<usize>>>,
     paragraph_slots: RefCell<HashMap<(usize, bool), Arc<structure::PageParagraphSlots>>>,
 }
 
@@ -427,6 +427,20 @@ impl Document {
         runs: &[PositionedGlyphRun<'a>],
         local: impl Fn(NodeId) -> T,
     ) -> Vec<PaintEvent<'a>> {
+        self.page_paint_order_with_cached_runs(cascade, page_index, runs, local, None)
+    }
+
+    /// The cache must belong to this immutable document and cascade and
+    /// must only be used for paint walks with supplied text runs.
+    #[doc(hidden)]
+    pub fn page_paint_order_with_cached_runs<'a, T: Into<Option<NodeId>>>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        runs: &[PositionedGlyphRun<'a>],
+        local: impl Fn(NodeId) -> T,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
         let mut lines = TextLines::default();
         let mut seen = HashSet::new();
         for run in runs
@@ -464,7 +478,7 @@ impl Document {
         {
             paragraph.sort_unstable_by_key(|line| line.index);
         }
-        self.page_paint_order_impl(cascade, page_index, Some(&lines), true)
+        self.paint_order_cached(cascade, page_index, Some(&lines), true, cache)
     }
 
     /// The element whose inline opacity group paints `run`, if any.
@@ -579,6 +593,29 @@ impl Document {
         lines: Option<&TextLines>,
         skip_empty: bool,
     ) -> Vec<PaintEvent<'a>> {
+        self.paint_order_cached(cascade, page_index, lines, skip_empty, None)
+    }
+
+    /// The cache must belong to this immutable document and cascade and
+    /// must only be used for paint walks without supplied text runs.
+    #[doc(hidden)]
+    pub fn page_paint_order_cached<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
+        self.paint_order_cached(cascade, page_index, None, true, cache)
+    }
+
+    fn paint_order_cached<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        lines: Option<&TextLines>,
+        skip_empty: bool,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
         let Some(page_position) = self.page_projection.page_position(page_index) else {
             return Vec::new();
         };
@@ -614,16 +651,16 @@ impl Document {
             .then(|| self.page_paint_nodes(&items, page_index, lines))
             .flatten();
 
-        let events = walk::PaintWalk::new(
-            self,
-            cascade,
-            &items,
-            items.source_lines.as_ref(),
-            page_index,
-            entered,
-            root,
-        )
-        .run();
+        let build = || paint_rules::NegativeLevels::new(self, cascade, root, lines.is_some());
+        let owned;
+        let levels = if let Some(cache) = cache {
+            cache.get_or_init(build)
+        } else {
+            owned = build();
+            &owned
+        };
+        let events =
+            walk::PaintWalk::new(self, cascade, &items, levels, page_index, entered, root).run();
         event_clips::clip_events(self, cascade, &items, events)
     }
 

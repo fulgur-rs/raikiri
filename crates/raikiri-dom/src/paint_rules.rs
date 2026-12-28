@@ -12,7 +12,7 @@ use raikiri_style::resolve::ComputedOverflowClipMargin;
 use raikiri_style::{CascadeResult, ComputedColumnWidth, ComputedValues, PseudoElem, StyleNodeId};
 use raikiri_traits::{NodeKind, PaintClip, PaintInsets, PaintRect};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 
 mod negative_levels;
 pub use crate::page_projection::paint_transform::{
@@ -1088,7 +1088,7 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
 /// with the lines of the paragraph.
 pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     (cv.clip_path != raikiri_style::property::ClipPath::None
-        || cv.mask_image != raikiri_style::property::MaskImage::None
+        || cv.has_mask_image()
         || !cv.filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
@@ -1742,7 +1742,7 @@ pub struct PositionedQueue<F> {
     /// The boxes, each with the innermost clip open around it.
     boxes: Vec<(Option<usize>, F)>,
     /// The boxes still to paint, by index into `boxes`, smallest key first.
-    order: BinaryHeap<Reverse<(PositionedKey, usize)>>,
+    order: PendingBoxes,
     /// The clips open around the box taken last, outermost first.
     open: Vec<usize>,
     /// The box taken last, by key and index into `boxes`.
@@ -1758,7 +1758,43 @@ pub struct PositionedQueue<F> {
 struct PositionedKey {
     run: usize,
     level: i32,
-    place: Vec<usize>,
+    // Keep the first index inline. Only boxes handed on by other boxes
+    // need storage for a longer path.
+    first: usize,
+    descendants: Box<[usize]>,
+}
+
+type RankedBox = Reverse<(PositionedKey, usize)>;
+
+// A layer with boxes at the same level already arrives in paint order.
+// Switch to the heap at the first inversion, including one introduced
+// by a box handed on after part of the queue has been painted.
+enum PendingBoxes {
+    Ordered(VecDeque<RankedBox>),
+    Heap(BinaryHeap<RankedBox>),
+}
+
+impl PendingBoxes {
+    fn push(&mut self, entry: RankedBox) {
+        match self {
+            Self::Ordered(boxes) if boxes.back().is_none_or(|last| last.0 <= entry.0) => {
+                boxes.push_back(entry);
+            }
+            Self::Ordered(boxes) => {
+                boxes.push_back(entry);
+                let items = Vec::from(std::mem::take(boxes));
+                *self = Self::Heap(BinaryHeap::from(items));
+            }
+            Self::Heap(heap) => heap.push(entry),
+        }
+    }
+
+    fn pop(&mut self) -> Option<RankedBox> {
+        match self {
+            Self::Ordered(boxes) => boxes.pop_front(),
+            Self::Heap(heap) => heap.pop(),
+        }
+    }
 }
 
 impl<F: Clone> PositionedQueue<F> {
@@ -1773,7 +1809,7 @@ impl<F: Clone> PositionedQueue<F> {
         let mut queue = Self {
             clips: Vec::new(),
             boxes: Vec::new(),
-            order: BinaryHeap::new(),
+            order: PendingBoxes::Ordered(VecDeque::new()),
             open: Vec::new(),
             last: None,
         };
@@ -1791,7 +1827,8 @@ impl<F: Clone> PositionedQueue<F> {
             let key = |run, level| PositionedKey {
                 run,
                 level,
-                place: vec![at],
+                first: at,
+                descendants: Box::default(),
             };
             if held_levels(document, cascade, id) != HeldLevels::None
                 && !hoists_positioned_content(document, cascade, id)
@@ -1821,13 +1858,13 @@ impl<F: Clone> PositionedQueue<F> {
         let clip = self.boxes[taken].0;
         let mut index = 0;
         self.push(frames, clip, &kind, |id| {
-            let mut place = last.place.clone();
-            place.push(index);
+            let descendants = last.descendants.iter().copied().chain([index]).collect();
             index += 1;
             PositionedKey {
                 run: last.run,
                 level: positioned_layer_level(document, cascade, id),
-                place,
+                first: last.first,
+                descendants,
             }
         });
     }

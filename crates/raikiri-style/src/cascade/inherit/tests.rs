@@ -7069,14 +7069,14 @@ fn mix_blend_mode_is_non_inherited() {
 fn mask_image_wired_through_cascade_from_inline_style() {
     use crate::property::MaskImage;
     let cv = cascade_doc("", "div", Some("mask-image: url(mask.svg)"));
-    assert_eq!(cv.mask_image, MaskImage::Url("mask.svg".into()));
+    assert_eq!(cv.mask_layers[0].image, MaskImage::Url("mask.svg".into()));
 }
 
 #[test]
 fn mask_image_defaults_to_none_without_declaration() {
     use crate::property::MaskImage;
     let cv = cascade_doc("", "div", None);
-    assert_eq!(cv.mask_image, MaskImage::None);
+    assert_eq!(cv.mask_layers[0].image, MaskImage::None);
 }
 
 #[test]
@@ -7087,8 +7087,56 @@ fn mask_image_is_non_inherited() {
     let span = doc.push_element(p, "span", None);
     let tree = build_rule_tree(&doc);
     let r = cascade(&doc, &tree).expect("cascade Ok");
-    assert_eq!(r.computed[p].mask_image, MaskImage::Url("mask.svg".into()));
-    assert_eq!(r.computed[span].mask_image, MaskImage::None);
+    assert_eq!(
+        r.computed[p].mask_layers[0].image,
+        MaskImage::Url("mask.svg".into())
+    );
+    assert_eq!(r.computed[span].mask_layers[0].image, MaskImage::None);
+}
+
+#[test]
+fn an_inherited_mask_list_keeps_the_items_past_the_parents_images() {
+    use crate::property::MaskBox;
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(
+        0,
+        "p",
+        Some(
+            "mask-image: url(a.png); mask-position: 10px 0, 20px 0; \
+             mask-clip: content-box, padding-box; mask-repeat: repeat, no-repeat; \
+             mask-origin: content-box, padding-box; mask-composite: add, subtract; \
+             mask-mode: alpha, luminance",
+        ),
+    );
+    let span = doc.push_element(
+        p,
+        "span",
+        Some(
+            "mask-image: url(a.png), url(b.png); mask-position: inherit; mask-clip: inherit; \
+             mask-repeat: inherit; mask-origin: inherit; mask-composite: inherit; \
+             mask-mode: inherit",
+        ),
+    );
+    let tree = build_rule_tree(&doc);
+    let r = cascade(&doc, &tree).expect("cascade Ok");
+    assert_eq!(r.computed[p].mask_layers.len(), 1);
+    let layers = &r.computed[span].mask_layers;
+    assert_eq!(
+        layers[1].position,
+        crate::ComputedCssPosition {
+            horizontal: crate::ComputedCssPositionOffset::Start(ComputedLengthPercentage::Px(20.0)),
+            vertical: crate::ComputedCssPositionOffset::Start(ComputedLengthPercentage::Px(0.0)),
+        }
+    );
+    assert_eq!(
+        layers.iter().map(|layer| layer.clip).collect::<Vec<_>>(),
+        [MaskBox::ContentBox, MaskBox::PaddingBox]
+    );
+    let second = &layers[1];
+    assert_eq!(second.origin, MaskBox::PaddingBox);
+    assert_eq!(second.composite, crate::property::MaskComposite::Subtract);
+    assert_eq!(second.mode, crate::property::MaskMode::Luminance);
+    assert_ne!(second.repeat, layers[0].repeat);
 }
 
 #[test]
@@ -14445,5 +14493,19 @@ fn image_rendering_inherits_and_resets() {
     assert_eq!(
         result.computed[sharp].image_rendering,
         ImageRendering::CrispEdges
+    );
+}
+
+#[test]
+fn applying_a_mask_shorthand_directly_sets_its_longhands() {
+    use crate::property::MaskComposite;
+    let mut input = cssparser::ParserInput::new("none, none subtract");
+    let mut parser = cssparser::Parser::new(&mut input);
+    let value = crate::property::parse_value("mask", &mut parser).expect("valid value");
+    let mut target = SpecifiedValues::initial();
+    apply_value(value, &mut target);
+    assert_eq!(
+        target.mask_composite.as_deref(),
+        Some(&[MaskComposite::Add, MaskComposite::Subtract][..])
     );
 }

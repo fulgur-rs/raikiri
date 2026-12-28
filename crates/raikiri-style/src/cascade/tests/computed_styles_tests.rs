@@ -163,3 +163,61 @@ fn changing_many_nodes_copies_each_shared_allocation_once() {
     assert!(!result.computed.shares(cells[0], kept));
     assert_eq!(result.computed.len(), len);
 }
+
+#[test]
+fn negative_z_index_tracks_writes_and_ignores_cache_state_in_equality() {
+    use crate::property::ZIndexValue;
+    let initial = ComputedValues::initial();
+    let negative = ZIndexValue::Integer(-1);
+    let mut styles = ComputedStyles::from(vec![initial.clone()]);
+    let original = styles.clone();
+    assert!(styles.negative_z_indices().is_empty());
+    assert_eq!(styles, original);
+    assert_eq!(format!("{styles:?}"), format!("{original:?}"));
+    styles[0].z_index = negative;
+    assert!(!styles.negative_z_indices().is_empty());
+    let saved = styles.clone();
+    styles.get_mut(0).unwrap().z_index = ZIndexValue::Integer(0);
+    assert!(styles.negative_z_indices().is_empty());
+    assert!(!saved.negative_z_indices().is_empty());
+    styles.iter_mut().next().unwrap().z_index = negative;
+    assert!(!styles.negative_z_indices().is_empty());
+    for style in &mut styles {
+        style.z_index = ZIndexValue::Integer(1);
+    }
+    assert!(styles.negative_z_indices().is_empty());
+    styles.change_each([0], |style| style.z_index = negative);
+    assert!(!styles.negative_z_indices().is_empty());
+    styles.set(0, initial);
+    assert!(styles.negative_z_indices().is_empty());
+}
+
+#[test]
+fn negative_z_index_tracks_shared_nodes_and_changes_in_length() {
+    use crate::property::ZIndexValue;
+    let initial = ComputedValues::initial();
+    let mut low = initial.clone();
+    low.z_index = ZIndexValue::Integer(-2);
+    let mut styles = ComputedStyles::new();
+    assert!(styles.negative_z_indices().is_empty());
+    styles.push(low.clone());
+    assert!(!styles.negative_z_indices().is_empty());
+    styles.resize(0, initial.clone());
+    assert!(styles.negative_z_indices().is_empty());
+    styles.extend([low.clone()]);
+    assert!(!styles.negative_z_indices().is_empty());
+    styles.truncate(0);
+    assert!(styles.negative_z_indices().is_empty());
+    styles.resize(2, low.clone());
+    assert_eq!(styles.negative_z_indices(), &[0, 1]);
+    styles.push(initial.clone());
+    assert_eq!(styles.negative_z_indices(), &[0, 1]);
+    let subset = styles.renumber(&[2, 1]);
+    assert_eq!(subset.negative_z_indices(), &[1]);
+    styles.resize_shared(0, triomphe::Arc::new(initial.clone()));
+    assert!(styles.negative_z_indices().is_empty());
+    styles.push_shared(triomphe::Arc::new(low));
+    assert!(!styles.negative_z_indices().is_empty());
+    styles.set_shared(0, triomphe::Arc::new(initial));
+    assert!(styles.negative_z_indices().is_empty());
+}

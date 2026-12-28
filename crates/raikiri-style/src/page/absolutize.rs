@@ -624,6 +624,11 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::BackgroundClip(_)
         | PropertyValue::BackgroundBlendMode(_)
         | PropertyValue::BackgroundOrigin(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
 
         | PropertyValue::ObjectFit(_)
         | PropertyValue::ImageRendering(_)
@@ -715,8 +720,18 @@ pub(super) fn absolutize_in_page_context(
                 })
                 .collect(),
         ),
-        PropertyValue::MaskImage(img) => PropertyValue::MaskImage(
-            crate::resolve::resolve_background_image(img, font_size, own_line_height, ctx),
+        PropertyValue::MaskImage(images) => PropertyValue::MaskImage(
+            images
+                .iter()
+                .map(|img| {
+                    crate::resolve::resolve_background_image(
+                        img.clone(),
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )
+                })
+                .collect(),
         ),
         // ── border-image ─────────────────────────────────────────────────
         PropertyValue::BorderImageSource(img) => PropertyValue::BorderImageSource(
@@ -985,6 +1000,12 @@ pub(super) fn absolutize_in_page_context(
         PropertyValue::BackgroundPosition(v) => {
             PropertyValue::BackgroundPosition(v.iter().map(|p| basis.css_position(*p)).collect())
         }
+        PropertyValue::MaskSize(v) => PropertyValue::MaskSize(
+            v.iter().map(|size| basis.background_size(size.clone())).collect(),
+        ),
+        PropertyValue::MaskPosition(v) => {
+            PropertyValue::MaskPosition(v.iter().map(|p| basis.css_position(*p)).collect())
+        }
         PropertyValue::BackgroundPositionX(v) => PropertyValue::BackgroundPositionX(
             v.iter().map(|p| basis.css_position_offset(*p)).collect(),
         ),
@@ -1003,6 +1024,19 @@ pub(super) fn absolutize_in_page_context(
                 layer.size = basis.background_size(layer.size.clone());
             }
             PropertyValue::Background(shorthand)
+        }
+        PropertyValue::Mask(mut shorthand) => {
+            for layer in shorthand.layers.iter_mut() {
+                layer.image = crate::resolve::resolve_background_image(
+                    std::mem::replace(&mut layer.image, crate::property::BackgroundImage::None),
+                    font_size,
+                    own_line_height,
+                    ctx,
+                );
+                layer.position = basis.css_position(layer.position);
+                layer.size = basis.background_size(layer.size.clone());
+            }
+            PropertyValue::Mask(shorthand)
         }
         // ── text-decoration-thickness / text-decoration-inset ────────────
         PropertyValue::TextDecorationThickness(t) => {

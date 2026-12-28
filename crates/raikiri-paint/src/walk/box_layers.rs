@@ -10,9 +10,9 @@ use super::{paint_generated_pseudo_in, push_overflow_clip};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
-use raikiri_style::property::{CssColor, MaskImage, VisualBox};
+use raikiri_style::property::{CssColor, MaskBox, MaskComposite, MaskImage, MaskMode, VisualBox};
 use raikiri_style::resolve::ComputedBorderRadius;
-use raikiri_style::{ComputedBackgroundLayer, ComputedLength};
+use raikiri_style::{ComputedBackgroundLayer, ComputedLength, ComputedMaskLayer};
 use raikiri_traits::{PaintInsets, PaintRect};
 use std::sync::Arc;
 
@@ -115,35 +115,102 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
     }
 
-    /// The `mask-image` of `element` painted over its border box, in the
-    /// space of the element, or `None` when it has none or it cannot be
-    /// drawn here.
+    /// The mask layers of `element` composed into one mask, in the space of
+    /// the element, or `None` when it has no mask image or none can be drawn
+    /// here.
     ///
-    /// The other mask longhands keep their initial values (CSS Masking 1
-    /// §7): one layer, placed at the top left of the border box
-    /// (`mask-origin: border-box`), sized `auto`, repeated, and clipped to
-    /// the border box without its corner curve. An image is used by its
-    /// alpha (`mask-mode: match-source`). An image that does not load, and
-    /// an empty border box, mask the whole element away (§7.1: such a
-    /// reference is a transparent black layer). A reference to a `<mask>`
-    /// element of the document, and an image without any image source to
-    /// load it from, leave the element unmasked.
+    /// Each layer is painted as a background layer is, with its position,
+    /// size and repetition, placed in its `mask-origin` box and clipped to its
+    /// `mask-clip` box without the corner curve (CSS Masking 1 §7). The layers
+    /// are composed bottom first, each over the result of the layers below it
+    /// by its `mask-composite` operator (§7.8); the bottom layer has nothing to
+    /// compose with. A layer is used by its alpha, or with `mask-mode:
+    /// luminance` by the luminance of its colors (§7.2). A layer whose image
+    /// does not load, or an empty border box, masks the element away (§7.1:
+    /// such a reference is a transparent black layer). A layer whose image is
+    /// `none` takes no part. A reference to a `<mask>` element of the
+    /// document, and an image without any image source to load it from, are
+    /// left out; with no layer left the element is unmasked.
     fn mask_scene(&mut self, element: &ElementBox<'w>) -> Option<Arc<anyrender::Scene>> {
-        let cv = element.cv;
-        let url = cv.mask_image.url();
-        let undrawable = url.is_some_and(|url| url.starts_with('#'))
-            || (url.is_some() && self.pixel_source.is_none());
-        if cv.mask_image == MaskImage::None || undrawable {
+        let pixel_source = self.pixel_source.is_some();
+        // A `none` layer is a transparent layer that still composes with the
+        // layers below it (CSS Masking 1 §7.1). This painter cannot draw a
+        // `<mask>` element of the document, nor a picture without an image
+        // source to load it from, so it leaves those layers out, and the
+        // element unmasked when no other image is left.
+        let layers: Vec<&ComputedMaskLayer> =
+            super::painted_layers(element.cv.mask_layers(), "mask", self.warnings)
+                .iter()
+                .filter(|layer| {
+                    layer
+                        .image
+                        .url()
+                        .is_none_or(|url| !url.starts_with('#') && pixel_source)
+                })
+                .collect();
+        if layers.iter().all(|layer| layer.image == MaskImage::None) {
             return None;
         }
-        let mut layer = ComputedBackgroundLayer::initial();
-        layer.image = cv.mask_image.clone();
-        layer.origin = VisualBox::BorderBox;
-        layer.clip = VisualBox::BorderBox;
+        let area = Rect::new(
+            f64::from(element.paint_x),
+            f64::from(element.paint_y),
+            f64::from(element.paint_x + element.layout.size.width),
+            f64::from(element.paint_y + element.paint_background_height),
+        );
         let mut mask = anyrender::Scene::new();
+        for (index, layer) in layers.iter().rev().enumerate() {
+            let content = self.mask_layer_scene(element, layer);
+            let compose = match layer.composite {
+                _ if index == 0 => Compose::SrcOver,
+                MaskComposite::Subtract => Compose::SrcOut,
+                MaskComposite::Intersect => Compose::SrcIn,
+                MaskComposite::Exclude => Compose::Xor,
+                _ => Compose::SrcOver,
+            };
+            let filter = (layer.mode == MaskMode::Luminance).then(luminance_to_alpha);
+            mask.push_layer(
+                BlendMode::new(Mix::Normal, compose),
+                1.0,
+                Affine::IDENTITY,
+                &area,
+                filter,
+                None,
+            );
+            if layer.mode == MaskMode::Luminance {
+                // Color matrices read unpremultiplied RGB. Over opaque black
+                // the input is alpha * RGB, so the matrix produces alpha
+                // times luminance (CSS Masking 1 §7.2).
+                mask.fill(
+                    peniko::Fill::NonZero,
+                    Affine::IDENTITY,
+                    peniko::Color::BLACK,
+                    None,
+                    &area,
+                );
+            }
+            mask.append_scene(content, Affine::IDENTITY);
+            mask.pop_layer();
+        }
+        Some(Arc::new(mask))
+    }
+
+    /// One mask layer of `element` painted as a background layer.
+    fn mask_layer_scene(
+        &mut self,
+        element: &ElementBox<'w>,
+        mask: &ComputedMaskLayer,
+    ) -> anyrender::Scene {
+        let mut layer = ComputedBackgroundLayer::initial();
+        layer.image = mask.image.clone();
+        layer.position = mask.position;
+        layer.size = mask.size.clone();
+        layer.repeat = mask.repeat;
+        layer.origin = layout_box(mask.origin);
+        layer.clip = layout_box(mask.clip);
+        let mut scene = anyrender::Scene::new();
         super::paint_element_background(
             self.image_cache,
-            &mut mask,
+            &mut scene,
             element.layout.size.width,
             // The painted height, which holds generated content that layout
             // left out, as the background of the box does.
@@ -152,7 +219,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             element.paint_y,
             CssColor::TRANSPARENT,
             std::slice::from_ref(&layer),
-            cv.color,
+            element.cv.color,
             &ComputedBorderRadius::all(ComputedLength(0.0)),
             &element.painted_border,
             &element.layout.padding,
@@ -160,7 +227,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             self.pixel_source,
             &mut *self.warnings,
         );
-        Some(Arc::new(mask))
+        scene
     }
 
     /// Keep what the open group painted where `mask`, drawn through
@@ -565,4 +632,31 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         stack.extend(block_frames);
     }
+}
+
+/// The box of an element with a CSS layout box that a mask `<coord-box>`
+/// names (CSS Masking 1 §7.6): its content box for `fill-box`, its border box
+/// for `stroke-box` and `view-box`. `no-clip` keeps the border box, past
+/// which nothing of the element is painted under a mask here.
+fn layout_box(mask_box: MaskBox) -> VisualBox {
+    match mask_box {
+        MaskBox::ContentBox | MaskBox::FillBox => VisualBox::ContentBox,
+        MaskBox::PaddingBox => VisualBox::PaddingBox,
+        _ => VisualBox::BorderBox,
+    }
+}
+
+/// The filter that turns the luminance of a mask layer into its alpha
+/// (CSS Masking 1 §7.2, with the luminance coefficients of §8.1).
+fn luminance_to_alpha() -> Arc<anyrender::Filter> {
+    #[rustfmt::skip]
+    let matrix = anyrender::filters::color_transformation::ColorMatrix([
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.2125, 0.7154, 0.0721, 0.0, 0.0,
+    ]);
+    Arc::new(anyrender::Filter::single(
+        anyrender::filters::FilterEffect::ColorMatrix(matrix),
+    ))
 }

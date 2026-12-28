@@ -17,12 +17,49 @@ use crate::computed::ComputedValues;
 /// values. Writing through [`IndexMut`], [`Self::get_mut`] or
 /// [`Self::iter_mut`] gives the written node its own copy first, so a write
 /// never shows through another node.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct ComputedStyles {
     values: Vec<Arc<ComputedValues>>,
+    // Page painting asks this for each page of the same cascade. Keep
+    // the answer with the values so direct edits invalidate it as well.
+    negative_z: std::sync::OnceLock<Vec<usize>>,
+}
+
+impl std::fmt::Debug for ComputedStyles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComputedStyles")
+            .field("values", &self.values)
+            .finish()
+    }
+}
+
+impl PartialEq for ComputedStyles {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 impl ComputedStyles {
+    /// Node indices with a negative computed z-index, in node order.
+    pub fn negative_z_indices(&self) -> &[usize] {
+        self.negative_z.get_or_init(|| {
+            self.iter()
+                .enumerate()
+                .filter_map(|(id, cv)| {
+                    matches!(cv.z_index, crate::property::ZIndexValue::Integer(z) if z < 0)
+                        .then_some(id)
+                })
+                .collect()
+        })
+    }
+
+    // Route every change through here, including mutable iterators.
+    // Reserving capacity alone leaves the answer valid.
+    fn values_mut(&mut self) -> &mut Vec<Arc<ComputedValues>> {
+        self.negative_z.take();
+        &mut self.values
+    }
+
     /// No values.
     pub fn new() -> Self {
         Self::default()
@@ -46,7 +83,7 @@ impl ComputedStyles {
     /// The values of node `index` to change, or `None` when it is out of
     /// range. The node stops sharing them with other nodes.
     pub fn get_mut(&mut self, index: usize) -> Option<&mut ComputedValues> {
-        self.values.get_mut(index).map(Arc::make_mut)
+        self.values_mut().get_mut(index).map(Arc::make_mut)
     }
 
     /// The values of the last node.
@@ -66,7 +103,7 @@ impl ComputedStyles {
     pub fn iter_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = &mut ComputedValues> + ExactSizeIterator {
-        self.values.iter_mut().map(Arc::make_mut)
+        self.values_mut().iter_mut().map(Arc::make_mut)
     }
 
     /// Changes the values of each node of `nodes` with `change`. Nodes that
@@ -86,8 +123,9 @@ impl ComputedStyles {
             (Arc<ComputedValues>, Arc<ComputedValues>),
         > = std::collections::HashMap::new();
         let mut made = std::collections::HashSet::new();
+        let slots = self.values_mut();
         for node in nodes {
-            if let Some(slot) = self.values.get_mut(node)
+            if let Some(slot) = slots.get_mut(node)
                 && !made.contains(&Arc::as_ptr(slot))
             {
                 let (_, copy) = copies.entry(Arc::as_ptr(slot)).or_insert_with(|| {
@@ -107,27 +145,27 @@ impl ComputedStyles {
     ///
     /// Panics if `index` is out of range.
     pub fn set(&mut self, index: usize, values: ComputedValues) {
-        self.values[index] = Arc::new(values);
+        self.values_mut()[index] = Arc::new(values);
     }
 
     /// Appends the values of one more node.
     pub fn push(&mut self, values: ComputedValues) {
-        self.values.push(Arc::new(values));
+        self.values_mut().push(Arc::new(values));
     }
 
     /// Grows to `len` nodes, all the new ones sharing `values`, or keeps
     /// the first `len` nodes when there are more.
     pub fn resize(&mut self, len: usize, values: ComputedValues) {
         if len > self.values.len() {
-            self.values.resize(len, Arc::new(values));
+            self.values_mut().resize(len, Arc::new(values));
         } else {
-            self.values.truncate(len);
+            self.values_mut().truncate(len);
         }
     }
 
     /// Keeps the first `len` nodes and drops the rest.
     pub fn truncate(&mut self, len: usize) {
-        self.values.truncate(len);
+        self.values_mut().truncate(len);
     }
 
     /// Room for `additional` more nodes, or `Err` when the allocator refuses
@@ -151,18 +189,18 @@ impl ComputedStyles {
     /// Appends one more node that holds `values`, shared with whatever
     /// holds them already.
     pub(crate) fn push_shared(&mut self, values: Arc<ComputedValues>) {
-        self.values.push(values);
+        self.values_mut().push(values);
     }
 
     /// Replaces the values of node `index` with `values`, shared with
     /// whatever holds them already.
     pub(crate) fn set_shared(&mut self, index: usize, values: Arc<ComputedValues>) {
-        self.values[index] = values;
+        self.values_mut()[index] = values;
     }
 
     /// Grows to `len` nodes, each new one holding `values`.
     pub(crate) fn resize_shared(&mut self, len: usize, values: Arc<ComputedValues>) {
-        self.values.resize(len, values);
+        self.values_mut().resize(len, values);
     }
 
     /// The values of node `old_of_new[i]` at each index `i`, shared with
@@ -173,6 +211,7 @@ impl ComputedStyles {
     /// Panics if an index of `old_of_new` is out of range.
     pub(crate) fn renumber(&self, old_of_new: &[usize]) -> Self {
         Self {
+            negative_z: Default::default(),
             values: old_of_new
                 .iter()
                 .map(|&old| Arc::clone(&self.values[old]))
@@ -204,7 +243,7 @@ impl Index<usize> for ComputedStyles {
 impl IndexMut<usize> for ComputedStyles {
     /// The node stops sharing its values with other nodes.
     fn index_mut(&mut self, index: usize) -> &mut ComputedValues {
-        Arc::make_mut(&mut self.values[index])
+        Arc::make_mut(&mut self.values_mut()[index])
     }
 }
 
@@ -217,6 +256,7 @@ impl From<Vec<ComputedValues>> for ComputedStyles {
 impl FromIterator<ComputedValues> for ComputedStyles {
     fn from_iter<I: IntoIterator<Item = ComputedValues>>(iter: I) -> Self {
         Self {
+            negative_z: Default::default(),
             values: iter.into_iter().map(Arc::new).collect(),
         }
     }
@@ -224,7 +264,7 @@ impl FromIterator<ComputedValues> for ComputedStyles {
 
 impl Extend<ComputedValues> for ComputedStyles {
     fn extend<I: IntoIterator<Item = ComputedValues>>(&mut self, iter: I) {
-        self.values.extend(iter.into_iter().map(Arc::new));
+        self.values_mut().extend(iter.into_iter().map(Arc::new));
     }
 }
 
@@ -249,6 +289,6 @@ impl<'a> IntoIterator for &'a mut ComputedStyles {
 
     /// Every node stops sharing its values; see [`ComputedStyles::iter_mut`].
     fn into_iter(self) -> Self::IntoIter {
-        self.values.iter_mut().map(Arc::make_mut)
+        self.values_mut().iter_mut().map(Arc::make_mut)
     }
 }

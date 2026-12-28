@@ -108,12 +108,15 @@ fn isolation_and_mix_blend_mode_pass_through_finalize_unchanged() {
 #[test]
 fn mask_image_and_clip_path_pass_through_finalize_unchanged() {
     let specified = SpecifiedValues {
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_image: Some(std::sync::Arc::from([MaskImage::Url("mask.svg".into())])),
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
         ..SpecifiedValues::initial()
     };
     let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
-    assert_eq!(computed.mask_image, MaskImage::Url("mask.svg".into()));
+    assert_eq!(
+        computed.mask_layers[0].image,
+        MaskImage::Url("mask.svg".into())
+    );
     assert_eq!(
         computed.clip_path,
         ClipPath::GeometryBox(GeometryBox::PaddingBox)
@@ -547,7 +550,11 @@ fn parent_fixture() -> ComputedValues {
         will_change: crate::property::WillChange::TRANSFORM,
         // CSS Masking Level 1 §7.1/§5.1: both are non-inherited; set values other than the
         // initial `none`.
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_layers: std::sync::Arc::from([crate::computed::ComputedMaskLayer {
+            image: MaskImage::Url("mask.svg".into()),
+            ..crate::computed::ComputedMaskLayer::initial()
+        }]),
+        mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
         // CSS Shapes 1 §6: all three are non-inherited.
         shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),

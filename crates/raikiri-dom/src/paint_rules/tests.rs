@@ -12,7 +12,8 @@ fn cascaded(doc: &Document) -> CascadeResult {
 fn negative_levels_reject_missing_nodes_and_computed_values() {
     let mut doc = Document::new();
     // Keep the full walk active even after truncating the last style.
-    doc.append_element(Some(doc.root_index()), "div", Some("z-index:-1"));
+    let flex = doc.append_element(Some(doc.root_index()), "div", Some("display:flex"));
+    doc.append_element(Some(flex), "div", Some("z-index:-1"));
     let node = doc.append_element(Some(doc.root_index()), "div", Some("display:flex"));
     doc.mark_in_document_flags();
     let mut cascade = cascaded(&doc);
@@ -38,6 +39,23 @@ fn negative_levels_track_negative_items_after_style_changes() {
             Some((root, -2))
         );
     }
+}
+
+#[test]
+fn negative_levels_check_later_items_through_contents() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(doc.root_index()), "main", None::<&str>);
+    doc.append_element(Some(root), "div", Some("position:relative;z-index:-1"));
+    let grid = doc.append_element(Some(root), "div", Some("display:grid"));
+    let contents = doc.append_element(Some(grid), "div", Some("display:contents"));
+    let item = doc.append_element(Some(contents), "div", Some("z-index:-2"));
+    doc.mark_in_document_flags();
+    let mut cascade = cascaded(&doc);
+    let levels = NegativeLevels::new(&doc, &cascade, root, false);
+    assert!(levels.holds(root));
+    assert_eq!(levels.box_key(item).map(|(_, level, _)| level), Some(-2));
+    cascade.computed[grid].display = DisplayValue::Block;
+    assert!(NegativeLevels::new(&doc, &cascade, root, false).is_empty());
 }
 
 #[test]

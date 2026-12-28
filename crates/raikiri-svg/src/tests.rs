@@ -3025,10 +3025,28 @@ fn descendant_overrides_share_the_selector_rewrite_budget() {
     }];
     let mut budget = SelectorFreezeBudget::new();
     budget.bytes = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
     let mut budget = SelectorFreezeBudget::new();
     budget.checks = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -3043,12 +3061,19 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
         &styles,
         true,
         &mut SelectorFreezeBudget::new(),
+        &mut Default::default(),
     )
     .unwrap();
     for bytes in (0..10_000).step_by(17) {
         let mut budget = SelectorFreezeBudget::new();
         budget.bytes = bytes;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3062,7 +3087,13 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
     for checks in 0..30 {
         let mut budget = SelectorFreezeBudget::new();
         budget.checks = checks;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3086,7 +3117,7 @@ fn descendant_scope_names_reject_exhausted_collision_suffixes() {
         declarations: "color:blue",
     }];
     assert!(matches!(
-        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new()),
+        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new(), &mut Default::default()),
         Err(SvgError::InvalidDocument(message))
             if message.contains("selector freezing resource limit")
     ));
@@ -3464,5 +3495,39 @@ fn preflight_stops_a_self_referencing_use_in_no_namespace() {
         error
             .to_string()
             .contains("selector matching resource limit")
+    );
+}
+
+#[test]
+fn a_recorded_transform_scopes_the_svg_style_sheet_away() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg'><style>rect{transform:scale(2);transform-origin:center}</style><rect/></svg>";
+    let styles = [super::SvgElementStyle {
+        element_index: 2,
+        declarations: "transform:none",
+    }];
+    let mut transforms = Default::default();
+    let out = super::with_element_style_overrides(
+        source,
+        &styles,
+        true,
+        &mut SelectorFreezeBudget::new(),
+        &mut transforms,
+    )
+    .unwrap();
+    assert!(transforms.contains_key(&2));
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let rect = xml.descendants().find(|n| n.has_tag_name("rect")).unwrap();
+    let style = xml.descendants().find(|n| n.has_tag_name("style")).unwrap();
+    // The rule now needs a scope attribute that the overridden rect lacks.
+    assert!(
+        style
+            .text()
+            .unwrap()
+            .contains("data-raikiri-svg-transform-scope"),
+        "{out}"
+    );
+    assert!(
+        rect.attribute("data-raikiri-svg-transform-scope").is_none(),
+        "{out}"
     );
 }

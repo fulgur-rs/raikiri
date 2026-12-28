@@ -974,7 +974,7 @@ fn paints_whole_box_effects(cv: &ComputedValues, initial: &ComputedValues) -> bo
 /// Whether `cv` gives the box an effect applied to the box and its content
 /// as one image: a mask, a clip path, a filter, opacity or a blend mode.
 fn paints_whole_box_group(cv: &ComputedValues, initial: &ComputedValues) -> bool {
-    cv.mask_image != initial.mask_image
+    cv.has_mask_image()
         || cv.clip_path != initial.clip_path
         || !cv.filter.is_empty()
         || cv.opacity != initial.opacity

@@ -393,6 +393,10 @@ pub struct DocumentLayout {
 /// What the pages of one laid-out document share.
 #[derive(Debug)]
 struct DocumentCaches {
+    // Each layout slot has an immutable document and cascade. Text runs
+    // separate first-line groups, so their paint walk has a distinct index.
+    negative_levels: std::cell::OnceCell<raikiri_dom::paint_rules::NegativeLevels>,
+    run_negative_levels: std::cell::OnceCell<raikiri_dom::paint_rules::NegativeLevels>,
     /// Prepared inline SVG sources.
     svg_sources: inline_svg::InlineSvgCache,
     /// The values of page-margin `element()` and `string()` references.
@@ -407,6 +411,8 @@ impl DocumentCaches {
         running: std::sync::Arc<raikiri_dom::RunningIndex>,
     ) -> Self {
         Self {
+            negative_levels: Default::default(),
+            run_negative_levels: Default::default(),
             svg_sources: inline_svg::InlineSvgCache::new(svg_shared),
             margin_values: raikiri_dom::MarginBoxNamedValues::with_page_index(running),
         }
@@ -457,6 +463,7 @@ impl DocumentLayout {
             self.out.page_styles.get(i + 1).map(|style| &**style)
         };
         Page {
+            caches: Some(caches),
             window_node_ids: document.is_continuation_window(),
             document_index: page_index,
             slice: &self.out.slices[i],

@@ -2115,7 +2115,17 @@ fn svg_property_is_exported(key: crate::property::PropertyKey) -> bool {
     key.is_svg_presentation()
         || matches!(
             key,
-            Color | FontFamily | FontSize | FontWeight | FontStyle | Visibility | Display | Opacity
+            Color
+                | FontFamily
+                | FontSize
+                | FontWeight
+                | FontStyle
+                | Visibility
+                | Display
+                | Opacity
+                | Transform
+                | TransformOrigin
+                | TransformBox
         )
 }
 
@@ -4012,6 +4022,7 @@ pub(crate) fn resolve_against_inherited(
         // parent's, and it is structurally unreachable here regardless
         // (`expand_shorthand_into` expands it before this function runs).
         | PropertyValue::Background(_)
+        | PropertyValue::Mask(_)
         // border-image-* (CSS Backgrounds 3 §6) — non-inherited; lengths
         // are absolutized in phase 3, like `background-size`.
         | PropertyValue::BorderImageSource(_)
@@ -4063,6 +4074,13 @@ pub(crate) fn resolve_against_inherited(
         // crate absolutizes their embedded lengths at all — see
         // `MaskImage`/`ClipPath` doc's scope notes).
         | PropertyValue::MaskImage(_)
+        | PropertyValue::MaskPosition(_)
+        | PropertyValue::MaskSize(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — non-inherited, embedded length-percentage/
@@ -4689,6 +4707,9 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::Background(shorthand) => {
             expand_background(&shorthand, |v| apply_value(v, target))
         }
+        PropertyValue::Mask(shorthand) => {
+            crate::rule::expand_mask(&shorthand, |v| apply_value(v, target))
+        }
         PropertyValue::BorderImage(shorthand) => {
             crate::rule::expand_border_image(&shorthand, |v| apply_value(v, target))
         }
@@ -4721,7 +4742,14 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::Contain(v) => target.contain = v,
         PropertyValue::ContainerType(v) => target.container_type = v,
         PropertyValue::WillChange(v) => target.will_change = v,
-        PropertyValue::MaskImage(v) => target.mask_image = v,
+        PropertyValue::MaskImage(v) => target.mask_image = Some(v),
+        PropertyValue::MaskPosition(v) => target.mask_position = Some(v),
+        PropertyValue::MaskSize(v) => target.mask_size = Some(v),
+        PropertyValue::MaskRepeat(v) => target.mask_repeat = Some(v),
+        PropertyValue::MaskOrigin(v) => target.mask_origin = Some(v),
+        PropertyValue::MaskClip(v) => target.mask_clip = Some(v),
+        PropertyValue::MaskComposite(v) => target.mask_composite = Some(v),
+        PropertyValue::MaskMode(v) => target.mask_mode = Some(v),
         PropertyValue::ClipPath(v) => target.clip_path = v,
         PropertyValue::Transform(v) => target.transform = v,
         PropertyValue::Translate(v) => target.translate = v,

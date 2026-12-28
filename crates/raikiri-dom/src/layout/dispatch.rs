@@ -1402,8 +1402,9 @@ impl LayoutSession<'_> {
         }
         if inputs.run_mode == RunMode::PerformLayout {
             let idx = usize::from(node_id);
-            self.nodes[idx].percent_basis_height = self.block_percent_basis_height(idx, &inputs);
-            self.nodes[idx].percent_basis_width = self.block_percent_basis_width(idx, &inputs);
+            let basis = self.block_percent_basis(idx, &inputs);
+            self.nodes[idx].percent_basis_height = basis.height;
+            self.nodes[idx].percent_basis_width = basis.width;
         }
         // Taffy's cache does not key on the parent size, so a flex item whose
         // edges take their basis from the flex container instead is measured
@@ -8097,28 +8098,24 @@ impl LayoutSession<'_> {
         (size.width, inset.width)
     }
 
-    /// The content-box height that percentages inside block container `idx`
-    /// resolve against when taffy's block algorithm lays it out with
-    /// `inputs`: the definite height it is given, else its own `height`
-    /// (at least its `min-height`), else `None`.
-    fn block_percent_basis_height(&self, idx: usize, inputs: &LayoutInput) -> Option<f32> {
+    /// Content-box dimensions for resolving percentages inside the block.
+    /// An indefinite known width suppresses the width basis, while an
+    /// indefinite height falls back to the styled height and its minimum.
+    fn block_percent_basis(&self, idx: usize, inputs: &LayoutInput) -> Size<Option<f32>> {
         let (size, inset, style_height) = self.block_definite_size(idx, inputs);
-        size.height
+        let height = size
+            .height
             .filter(|_| inputs.known_dimensions_are_definite.height)
             .or(style_height)
-            .map(|height| height - inset.height)
-    }
-
-    /// The content-box width of block container `idx` laid out with
-    /// `inputs` when it is definite: the definite width it is given, else its
-    /// own `width`, else `None`.
-    fn block_percent_basis_width(&self, idx: usize, inputs: &LayoutInput) -> Option<f32> {
-        let given = inputs.known_dimensions.width;
-        if given.is_some() && !inputs.known_dimensions_are_definite.width {
-            return None;
-        }
-        let (size, inset, _) = self.block_definite_size(idx, inputs);
-        size.width.map(|width| width - inset.width)
+            .map(|height| height - inset.height);
+        let width = if inputs.known_dimensions.width.is_some()
+            && !inputs.known_dimensions_are_definite.width
+        {
+            None
+        } else {
+            size.width.map(|width| width - inset.width)
+        };
+        Size { width, height }
     }
 
     /// The border-box size of block container `idx` that taffy's block

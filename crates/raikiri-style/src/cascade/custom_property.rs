@@ -527,6 +527,14 @@ pub(super) fn keyword_longhand_name(key: PropertyKey) -> Option<&'static str> {
         PropertyKey::BackgroundSize => "background-size",
         PropertyKey::BackgroundClip => "background-clip",
         PropertyKey::BackgroundOrigin => "background-origin",
+        PropertyKey::MaskImage => "mask-image",
+        PropertyKey::MaskPosition => "mask-position",
+        PropertyKey::MaskSize => "mask-size",
+        PropertyKey::MaskRepeat => "mask-repeat",
+        PropertyKey::MaskOrigin => "mask-origin",
+        PropertyKey::MaskClip => "mask-clip",
+        PropertyKey::MaskComposite => "mask-composite",
+        PropertyKey::MaskMode => "mask-mode",
         _ => return None,
     })
 }
@@ -1280,6 +1288,7 @@ pub(crate) fn project_deferred_value(
             _ => return None,
         },
         PropertyValue::Background(shorthand) => return shorthand.longhand(key),
+        PropertyValue::Mask(shorthand) => return shorthand.longhand(key),
         _ => return None,
     })
 }

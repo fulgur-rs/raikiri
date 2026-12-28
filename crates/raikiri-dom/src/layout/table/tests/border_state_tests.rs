@@ -177,7 +177,7 @@ fn border_state_remaining_keeps_excluded_cells() {
         merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
-    let tree = LayoutSession::bridged(&mut doc, &session_cascade);
+    let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     super::super::resolve_collapsed_borders(
         &tree,
@@ -197,7 +197,16 @@ fn border_state_remaining_keeps_excluded_cells() {
         (0, false),
     );
     assert_eq!(state.cell(left).unwrap(), &excluded);
-    assert_eq!(state.entries(&tree).len(), 8);
+    // The excluded cell still needs its winning edge. The remaining
+    // cell already has its resolved widths.
+    let entries = state.entries(&tree);
+    let key = tree.nodes.box_key(left).unwrap();
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|(id, _)| *id == key));
+    tree.with_overrides(entries, |tree| {
+        assert_eq!(tree.table_style(left).border(), excluded.widths);
+        assert_eq!(tree.table_style(right).border(), state.used_widths(right));
+    });
     assert_eq!(
         tree.table_style(left).border().right,
         LengthPercentage::length(2.0)
