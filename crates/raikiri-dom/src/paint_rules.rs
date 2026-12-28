@@ -10,7 +10,7 @@ use raikiri_style::property::{
 };
 use raikiri_style::resolve::ComputedOverflowClipMargin;
 use raikiri_style::{CascadeResult, ComputedColumnWidth, ComputedValues, PseudoElem, StyleNodeId};
-use raikiri_traits::{NodeKind, PaintClip, PaintInsets, PaintRect};
+use raikiri_traits::{NodeKind, PaintClip, PaintCornerShapes, PaintInsets, PaintRect};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 
@@ -321,6 +321,7 @@ pub(crate) struct OverflowClipGeometry {
     edges: PaintInsets,
     overflow: OverflowXY,
     corner_radii: Option<[[f32; 2]; 4]>,
+    corner_shapes: Option<PaintCornerShapes>,
 }
 
 impl OverflowClipGeometry {
@@ -329,6 +330,7 @@ impl OverflowClipGeometry {
         edges: PaintInsets::new(0.0, 0.0, 0.0, 0.0),
         overflow: OverflowXY::new(OverflowValue::Visible, OverflowValue::Visible),
         corner_radii: None,
+        corner_shapes: None,
     };
 
     /// An `overflow: clip` axis clips at the overflow clip edge: the box and
@@ -366,11 +368,23 @@ impl OverflowClipGeometry {
             padding,
             replaced,
         );
+        let mut corner_shapes = None;
         let corner_radii = if overflow.x != OverflowValue::Visible
             && overflow.y != OverflowValue::Visible
             && border_radius_applies(cv)
         {
             let mut radii = cv.border_radius.used(border_box.width, border_box.height);
+            let parameters = cv.border_radius.shape.map(|shape| shape.parameter());
+            // A shaped corner is drawn from the border box radii and the clip
+            // edges, so it can cut the clip edge where the conventional
+            // radii of that edge have shrunk to nothing.
+            if parameters.iter().any(|&parameter| parameter != 1.0)
+                && radii
+                    .iter()
+                    .any(|corner| corner[0] > 0.0 && corner[1] > 0.0)
+            {
+                corner_shapes = Some(PaintCornerShapes::new(parameters, radii, edges));
+            }
             for (corner, [x, y]) in radii.iter_mut().zip([
                 [edges.left, edges.top],
                 [edges.right, edges.top],
@@ -393,6 +407,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii,
+            corner_shapes,
         }
     }
 
@@ -410,6 +425,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii: None,
+            corner_shapes: None,
         }
     }
 
@@ -434,13 +450,12 @@ impl OverflowClipGeometry {
         let overflow = OverflowXY::new(x, y);
         // The element's curves were shaped for its own clip edge, so a trimmed
         // or newly bounded clip takes square corners.
-        let corner_radii = self
-            .corner_radii
-            .filter(|_| edges == self.edges && overflow == self.overflow);
+        let unchanged = edges == self.edges && overflow == self.overflow;
         Self {
             edges,
             overflow,
-            corner_radii,
+            corner_radii: self.corner_radii.filter(|_| unchanged),
+            corner_shapes: self.corner_shapes.filter(|_| unchanged),
         }
     }
 
@@ -481,6 +496,7 @@ impl OverflowClipGeometry {
         clip.clip_x = self.overflow.x != OverflowValue::Visible;
         clip.clip_y = self.overflow.y != OverflowValue::Visible;
         clip.corner_radii = self.corner_radii;
+        clip.corner_shapes = self.corner_shapes;
         clip
     }
 }

@@ -8725,6 +8725,7 @@ impl PropertyKey {
         matches!(
             self,
             PropertyKey::Margin
+                | PropertyKey::CornerShape
                 | PropertyKey::MarginTop
                 | PropertyKey::MarginRight
                 | PropertyKey::MarginBottom
@@ -10549,6 +10550,85 @@ css_keywords!(TransformBox {
     StrokeBox => "stroke-box",
     ViewBox => "view-box",
 });
+
+/// The shape of one corner of a box, `corner-*-shape` (CSS Borders 4
+/// §5.1 <https://drafts.csswg.org/css-borders-4/#corner-shaping>).
+///
+/// Every shape is a superellipse whose parameter `K` gives the curve
+/// `x^(2^K) + y^(2^K) = 1` within the corner's radii; a negative parameter
+/// curves the other way, into the box. The keywords name the parameters
+/// listed at [`Self::parameter`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum CornerShape {
+    /// `round`: a quarter ellipse, `superellipse(1)` — the initial value.
+    #[default]
+    Round,
+    /// `scoop`: a concave quarter ellipse, `superellipse(-1)`.
+    Scoop,
+    /// `bevel`: a straight line, `superellipse(0)`.
+    Bevel,
+    /// `notch`: a concave square corner, `superellipse(-infinity)`.
+    Notch,
+    /// `square`: a square corner, `superellipse(infinity)`.
+    Square,
+    /// `squircle`: `superellipse(2)`.
+    Squircle,
+    /// `superellipse(<number>)`, with `infinity` and `-infinity` written as
+    /// infinite numbers.
+    Superellipse(f32),
+}
+
+impl CornerShape {
+    /// The superellipse parameter of the shape.
+    pub const fn parameter(self) -> f32 {
+        match self {
+            Self::Round => 1.0,
+            Self::Scoop => -1.0,
+            Self::Bevel => 0.0,
+            Self::Notch => f32::NEG_INFINITY,
+            Self::Square => f32::INFINITY,
+            Self::Squircle => 2.0,
+            Self::Superellipse(parameter) => parameter,
+        }
+    }
+
+    /// The computed value: a superellipse whose parameter a keyword names
+    /// computes to the keyword.
+    pub fn computed(self) -> Self {
+        let parameter = self.parameter();
+        [
+            Self::Round,
+            Self::Scoop,
+            Self::Bevel,
+            Self::Notch,
+            Self::Square,
+            Self::Squircle,
+        ]
+        .into_iter()
+        .find(|keyword| keyword.parameter() == parameter)
+        .unwrap_or(self)
+    }
+
+    /// The value as CSS text.
+    pub fn to_css_string(self) -> String {
+        match self {
+            Self::Round => "round".into(),
+            Self::Scoop => "scoop".into(),
+            Self::Bevel => "bevel".into(),
+            Self::Notch => "notch".into(),
+            Self::Square => "square".into(),
+            Self::Squircle => "squircle".into(),
+            Self::Superellipse(parameter) if parameter == f32::INFINITY => {
+                "superellipse(infinity)".into()
+            }
+            Self::Superellipse(parameter) if parameter == f32::NEG_INFINITY => {
+                "superellipse(-infinity)".into()
+            }
+            Self::Superellipse(parameter) => format!("superellipse({parameter})"),
+        }
+    }
+}
 
 impl TransformBox {
     /// Whether an element with a CSS layout box takes its content box as the
@@ -13153,6 +13233,18 @@ pub enum PropertyValue {
     /// `transform-box` — **non-inherited**, initial:
     /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
     TransformBox(TransformBox),
+    /// `corner-shape` shorthand (CSS Borders 4 §5.1): the shapes of the top
+    /// left, top right, bottom right and bottom left corners.
+    CornerShape([CornerShape; 4]),
+    /// `corner-top-left-shape` — **non-inherited**, initial
+    /// [`CornerShape::Round`] (CSS Borders 4 §5.1).
+    CornerTopLeftShape(CornerShape),
+    /// `corner-top-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerTopRightShape(CornerShape),
+    /// `corner-bottom-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomRightShape(CornerShape),
+    /// `corner-bottom-left-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomLeftShape(CornerShape),
     /// `text-box-trim` — **non-inherited**, initial [`TextBoxTrim::None`]
     /// (CSS Inline 3 §4.1; see [`TextBoxTrim`]).
     TextBoxTrim(TextBoxTrim),
@@ -14311,6 +14403,13 @@ pub enum PropertyKey {
     RuleInsetStart,
     RuleInsetEnd,
     RuleInset,
+    // corner-shape (CSS Borders 4 §5.1) and its corner longhands, which
+    // share one field.
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
     // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
     // variants); disjoint one-to-one fields.
     OffsetPath,
@@ -14652,6 +14751,11 @@ impl PropertyValue {
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
             PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
+            PropertyValue::CornerShape(_) => PropertyKey::CornerShape,
+            PropertyValue::CornerTopLeftShape(_) => PropertyKey::CornerTopLeftShape,
+            PropertyValue::CornerTopRightShape(_) => PropertyKey::CornerTopRightShape,
+            PropertyValue::CornerBottomRightShape(_) => PropertyKey::CornerBottomRightShape,
+            PropertyValue::CornerBottomLeftShape(_) => PropertyKey::CornerBottomLeftShape,
             PropertyValue::TextBoxTrim(_) => PropertyKey::TextBoxTrim,
             PropertyValue::TextBoxEdge(_) => PropertyKey::TextBoxEdge,
             PropertyValue::TextBox(_) => PropertyKey::TextBox,
@@ -15938,6 +16042,11 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
         "transform-box" => PropertyKey::TransformBox,
+        "corner-shape" => PropertyKey::CornerShape,
+        "corner-top-left-shape" => PropertyKey::CornerTopLeftShape,
+        "corner-top-right-shape" => PropertyKey::CornerTopRightShape,
+        "corner-bottom-right-shape" => PropertyKey::CornerBottomRightShape,
+        "corner-bottom-left-shape" => PropertyKey::CornerBottomLeftShape,
         "text-box-trim" => PropertyKey::TextBoxTrim,
         "text-box-edge" => PropertyKey::TextBoxEdge,
         "text-box" => PropertyKey::TextBox,

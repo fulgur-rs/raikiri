@@ -39,29 +39,30 @@ use crate::property::{
     BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing, BreakBetween,
     BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue, ColumnFillValue,
     ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain, ContainIntrinsicSize,
-    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
-    CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue, EmptyCellsValue,
-    FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyName,
-    FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue,
-    FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
-    FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
-    GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
-    HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
-    Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
-    LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite,
-    MaskImage, MaskMode, MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition,
-    OffsetRotate, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
-    PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
-    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
-    TextBoxEdge, TextBoxTrim, TextCombineUpright, TextDecorationColor, TextDecorationInset,
-    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
-    TextDecorationThickness, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape,
-    TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify,
-    TextOrientation, TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform,
-    TextUnderlineOffset, TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox,
-    TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient,
-    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
-    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CornerShape,
+    CounterResetValue, CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue,
+    EmptyCellsValue, FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue,
+    FontFamilyName, FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing,
+    FontPaletteValue, FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian,
+    FontVariantEmoji, FontVariantLigatures, FontVariantNumeric, FontVariantPosition,
+    FontVariationSettings, GridAutoFlowValue, GridLineValue, GridTemplateAreasValue,
+    GridTemplateTracks, GridTrackSize, HangingPunctuation, HyphenateCharacter, HyphenateLimitChars,
+    Hyphens, ImageRendering, Isolation, Length, LengthOrAuto, LengthOrNormal,
+    LengthPercentageOrCalc, LetterSpacingValue, LineBreak, LineClamp, LineHeight,
+    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
+    ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline, OutlineColor,
+    OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
+    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
+    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     empty_text_shadow_list, empty_transform_list, initial_font_family,
     initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
@@ -749,6 +750,9 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `corner-*-shape` of the top left, top right, bottom right and bottom
+    /// left corners, non-inherited, initial `round` (CSS Borders 4 §5.1).
+    pub corner_shape: [CornerShape; 4],
     /// `text-box-trim`, non-inherited, initial `none` (CSS Inline 3 §4.1).
     pub text_box_trim: TextBoxTrim,
     /// `text-box-edge`, inherited, initial `auto` (CSS Inline 3 §4.2).
@@ -1299,6 +1303,7 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: TextBoxEdge::Auto,
             offset_path: OffsetPath::None,
@@ -1714,6 +1719,7 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            corner_shape: [CornerShape::Round; 4],
             text_box_trim: TextBoxTrim::None,
             text_box_edge: parent.text_box_edge,
             offset_path: OffsetPath::None,
@@ -2635,12 +2641,12 @@ impl SpecifiedValues {
                     ctx,
                 ),
             },
-            border_radius: resolve_border_radius(
-                self.border_radius,
-                font_size,
-                own_line_height,
-                ctx,
-            ),
+            border_radius: {
+                let mut radius =
+                    resolve_border_radius(self.border_radius, font_size, own_line_height, ctx);
+                radius.shape = self.corner_shape.map(CornerShape::computed);
+                radius
+            },
             box_shadow: if self.box_shadow.is_empty() {
                 empty_computed_box_shadow_list()
             } else {

@@ -32,14 +32,15 @@ pub(super) const STROKE_BLEED: f64 = 2.0;
 pub(super) fn paint_rounded_dashed_border(
     scene: &mut impl PaintScene,
     (abs_x, abs_y, width, height): (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<super::Radii>,
     thickness: f64,
     color: Color,
     dotted: bool,
 ) {
+    let radii = radii.into();
     let edges = snapped_edges((abs_x, abs_y, width, height));
     let half = thickness / 2.0;
-    let centerline = rounded_rect_path(
+    let centerline = outline_path(
         edges.x0 + half,
         edges.y0 + half,
         edges.x1 - half,
@@ -89,7 +90,8 @@ fn snapped_edges((abs_x, abs_y, width, height): (f32, f32, f32, f32)) -> Rect {
 /// corner. Chromium follows the curve with a dashed or dotted border only
 /// then; when the radii are no larger than the border is wide, it draws the
 /// sides straight, each from its own corner, inside the rounded outer edge.
-pub(super) fn inner_edge_is_rounded(radii: [[f64; 2]; 4], thickness: f64) -> bool {
+pub(super) fn inner_edge_is_rounded(radii: impl Into<super::Radii>, thickness: f64) -> bool {
+    let radii = radii.into();
     inset_border_radii(radii, (thickness, thickness, thickness, thickness))
         .iter()
         .any(|radius| *radius != [0.0; 2])
@@ -100,9 +102,10 @@ pub(super) fn inner_edge_is_rounded(radii: [[f64; 2]; 4], thickness: f64) -> boo
 pub(super) fn within_rounded_outer_edge<S: PaintScene>(
     scene: &mut S,
     rect: (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<super::Radii>,
     paint: impl FnOnce(&mut S),
 ) {
+    let radii = radii.into();
     let edges = snapped_edges(rect);
     let outer = rounded_rect_path(edges.x0, edges.y0, edges.x1, edges.y1, radii);
     scene.push_clip_layer(Affine::IDENTITY, &outer);
@@ -113,7 +116,8 @@ pub(super) fn within_rounded_outer_edge<S: PaintScene>(
 /// The ring between the rounded outer edge of the box `edges` and the inner
 /// edge of a border `thickness` wide, as a path that a clip fills by its
 /// winding.
-fn border_ring(edges: Rect, radii: [[f64; 2]; 4], thickness: f64) -> BezPath {
+fn border_ring(edges: Rect, radii: impl Into<super::Radii>, thickness: f64) -> BezPath {
+    let radii = radii.into();
     let mut ring = rounded_rect_path(edges.x0, edges.y0, edges.x1, edges.y1, radii);
     // A box that is not wider and taller than twice the border has no hole.
     if edges.width() > 2.0 * thickness && edges.height() > 2.0 * thickness {
