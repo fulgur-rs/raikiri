@@ -59,12 +59,10 @@ impl Ramp {
             }
             positions.push(position);
         }
-        if let Some(first) = positions.first_mut() {
-            first.get_or_insert(0.0);
-        }
-        if let Some(last) = positions.last_mut() {
-            last.get_or_insert(length);
-        }
+        // The list holds at least the one stop.
+        let end = positions.len() - 1;
+        positions[0].get_or_insert(0.0);
+        positions[end].get_or_insert(length);
         // A position before an earlier one moves up to it.
         let mut largest = f64::NEG_INFINITY;
         for position in positions.iter_mut().flatten() {

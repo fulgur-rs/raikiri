@@ -608,10 +608,14 @@ fn a_linear_gradient_shapes_the_lines_by_its_alpha() {
     );
     assert_eq!(at(&boxes, "a"), [100.0, 0.0]);
     let flat = |x: f32| vec![x; 10];
-    let cases: [(&str, Vec<f32>); 10] = [
+    let cases: [(&str, Vec<f32>); 11] = [
         (
             "linear-gradient(to right, black 30%, transparent 30%)",
             flat(30.0),
+        ),
+        (
+            "linear-gradient(to left, black 30%, transparent 30%)",
+            flat(100.0),
         ),
         (
             "linear-gradient(45deg, black 50%, transparent 50%)",
@@ -660,7 +664,7 @@ fn a_linear_gradient_shapes_the_lines_by_its_alpha() {
 }
 
 #[test]
-fn a_repeating_gradient_with_no_period_takes_its_last_stop() {
+fn a_repeating_gradient_repeats_its_period_or_takes_its_last_stop() {
     let cases = [
         (
             "repeating-linear-gradient(to right, black 10px, transparent 10px)",
