@@ -1358,3 +1358,25 @@ fn an_absolutely_positioned_svg_root_is_clipped_by_its_clip_path() {
         "<svg width=20 height=20 style='position:absolute;left:0;top:0'><rect x=4 y=4 width=12 height=12 fill=blue /></svg>",
     );
 }
+
+#[test]
+fn an_svg_root_on_a_line_is_clipped_by_its_clip_path() {
+    assert_paints_like(
+        "<p style='margin:0;line-height:0'><svg width=20 height=20 style='clip-path:inset(4px)'><rect width=20 height=20 fill=blue /></svg></p>",
+        "<p style='margin:0;line-height:0'><svg width=20 height=20><rect x=4 y=4 width=12 height=12 fill=blue /></svg></p>",
+    );
+}
+
+#[test]
+fn the_filter_of_an_svg_root_applies_once() {
+    // hue-rotate(90deg) takes red to rgb(0 91 0) once; twice it would add
+    // blue.
+    for display in ["block", "inline"] {
+        let painted = raster(&format!(
+            "<svg width=20 height=20 style='display:{display};filter:hue-rotate(90deg)'><rect width=20 height=20 fill=red /></svg>"
+        ));
+        let center = (5 * 50 + 5) * 4;
+        let pixel = &painted[center..center + 4];
+        assert!(pixel[2] < 8 && pixel[1] > 80, "{display}: {pixel:?}");
+    }
+}

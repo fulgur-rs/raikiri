@@ -81,31 +81,34 @@ pub(crate) fn resolve(
     let elements: Vec<_> = xml.descendants().filter(|node| node.is_element()).collect();
     SelectorFreezeBudget::consume(&mut budget.checks, elements.len())?;
     // The root's own `clip-path` is the host's to apply to its box.
-    let clips: BTreeMap<usize, ShapeClip> = elements
+    let clips: BTreeMap<usize, (ShapeClip, Option<bool>)> = elements
         .iter()
         .enumerate()
         .skip(1)
         .filter(|(_, node)| node.tag_name().namespace() == Some(SVG_NAMESPACE))
-        .filter_map(|(index, node)| Some((index, parse_clip_path(declared_clip_path(*node)?)?)))
+        .filter_map(|(index, node)| Some((index, declared_clip(*node)?)))
         .collect();
-    let root = xml.root_element();
-    let Some(root_end) = super::root_start_tag_end(&source, root.range().start)
-        .filter(|&end| source.as_bytes()[end - 1] != b'/')
-    else {
-        return Ok(source);
-    };
     if clips.is_empty() {
         return Ok(source);
     }
+    // The definitions go last in the root, where they neither take its
+    // first-child selectors nor come before what the author drew.
+    let root = xml.root_element();
+    let Some(root_close) = source[..root.range().end]
+        .rfind("</")
+        .filter(|&close| close > root.range().start)
+    else {
+        return Ok(source);
+    };
     let requests: Vec<(usize, Reference)> = clips
         .iter()
-        .map(|(&index, clip)| (index, clip.reference))
+        .map(|(&index, (clip, _))| (index, clip.reference))
         .collect();
     let boxes = transform_box::measure(&source, &elements, &requests, viewport, budget)?;
     let base = super::unique_attribute_name(&source, "raikiri-clip-shape", budget)?;
     let mut definitions = String::new();
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    for ((&index, clip), measured) in clips.iter().zip(boxes) {
+    for ((&index, (clip, inline)), measured) in clips.iter().zip(boxes) {
         let node = elements[index];
         let reference = match clip.reference {
             Reference::View => Some(transform_box::view_box(node, viewport)),
@@ -116,34 +119,40 @@ pub(crate) fn resolve(
         };
         let (path, even_odd) = shape_path(&clip.shape, reference);
         let id = format!("{base}-{index}");
-        let rule = if even_odd {
-            " clip-rule=\"evenodd\""
-        } else {
-            ""
-        };
+        let rule = if even_odd { "evenodd" } else { "nonzero" };
+        // The outline takes nothing from the root or the style sheets that
+        // would hide it or change its rule.
         let definition = format!(
-            "<clipPath id=\"{id}\" clipPathUnits=\"userSpaceOnUse\"><path d=\"{}\"{rule}/></clipPath>",
+            "<clipPath xmlns=\"{SVG_NAMESPACE}\" id=\"{id}\" clipPathUnits=\"userSpaceOnUse\"><path d=\"{}\" style=\"clip-rule:{rule}!important;display:inline!important;visibility:visible!important\"/></clipPath>",
             path.to_svg()
         );
         budget.bytes(definition.len().saturating_add(64))?;
         definitions.push_str(&definition);
         let value = format!("url(#{id})");
+        // The reference takes the place of the declaration it stands for, so
+        // that it keeps that declaration's precedence.
         let mut has_attribute = false;
         for attribute in node
             .attributes()
             .filter(|attribute| attribute.namespace().is_none())
         {
-            match attribute.name() {
-                "clip-path" => {
+            match (attribute.name(), inline) {
+                ("clip-path", None) => {
                     edits.push((attribute.range(), format!("clip-path=\"{value}\"")));
                     has_attribute = true;
                 }
-                "style" => {
+                ("style", Some(important)) => {
                     budget.bytes(attribute.value().len().saturating_mul(8))?;
                     let style =
                         super::strip_inline_style_properties(attribute.value(), &["clip-path"]);
+                    let priority = if *important { "!important" } else { "" };
+                    let style = super::append_inline_declarations(
+                        &style,
+                        &format!("clip-path:{value}{priority}"),
+                    );
                     let style = super::escape_xml_attribute(&style);
                     edits.push((attribute.range(), format!("style=\"{style}\"")));
+                    has_attribute = true;
                 }
                 _ => {}
             }
@@ -156,25 +165,35 @@ pub(crate) fn resolve(
     if definitions.is_empty() {
         return Ok(source);
     }
-    edits.push((root_end + 1..root_end + 1, definitions));
+    edits.push((root_close..root_close, definitions));
     super::apply_selector_edits(&source, edits, budget)
 }
 
-/// The `clip-path` that `node` declares: the last of the most important
-/// declarations of its `style` attribute, else its presentation attribute.
-fn declared_clip_path<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+/// The basic-shape `clip-path` that `node` declares, and for one that its
+/// `style` attribute declares, whether it is important. The last of the most
+/// important declarations of `style` wins over the presentation attribute;
+/// one that is not a clip this module reads leaves the attribute to apply
+/// beneath it, as the SVG reader keeps that declaration.
+fn declared_clip(node: roxmltree::Node<'_, '_>) -> Option<(ShapeClip, Option<bool>)> {
     let inline = super::css::declarations(node.attribute("style").unwrap_or_default())
         .into_iter()
         .filter(|declaration| declaration.name == "clip-path")
         .max_by_key(|declaration| declaration.important);
-    inline
-        .map(|declaration| declaration.value)
-        .or_else(|| node.attribute("clip-path"))
+    match inline {
+        Some(declaration) => parse_clip_path(declaration.value, false)
+            .map(|clip| (clip, Some(declaration.important)))
+            .or_else(|| {
+                let clip = parse_clip_path(node.attribute("clip-path")?, true)?;
+                Some((clip, None))
+            }),
+        None => Some((parse_clip_path(node.attribute("clip-path")?, true)?, None)),
+    }
 }
 
 /// Reads `<basic-shape> || <geometry-box>` (CSS Masking 1 §6.1). A box alone
-/// clips to that box.
-fn parse_clip_path(text: &str) -> Option<ShapeClip> {
+/// clips to that box. A presentation attribute, read as SVG reads its
+/// lengths, takes `unitless` numbers in user units.
+fn parse_clip_path(text: &str, unitless: bool) -> Option<ShapeClip> {
     let mut input = ParserInput::new(text);
     let mut input = Parser::new(&mut input);
     let mut shape = None;
@@ -185,7 +204,7 @@ fn parse_clip_path(text: &str) -> Option<ShapeClip> {
         {
             reference = Some(parsed);
         } else if shape.is_none() {
-            shape = Some(parse_shape(&mut input)?);
+            shape = Some(parse_shape(&mut input, unitless)?);
         } else {
             return None;
         }
@@ -197,27 +216,26 @@ fn parse_clip_path(text: &str) -> Option<ShapeClip> {
     };
     Some(ShapeClip {
         shape,
-        reference: reference.unwrap_or(Reference::Fill),
+        reference: reference.unwrap_or(Reference::Stroke),
     })
 }
 
-/// An SVG element has no CSS layout box, so the CSS boxes stand for its
-/// fill box (CSS Masking 1 §6.1).
+/// An SVG element has no CSS layout box, so `content-box` and `padding-box`
+/// stand for its fill box and `border-box` and `margin-box` for its stroke
+/// box (CSS Box 4 §3.2).
 fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Result<Reference, ()> {
     let ident = input.expect_ident().map_err(|_| ())?;
     match ident.to_ascii_lowercase().as_str() {
-        "fill-box" | "content-box" | "padding-box" | "border-box" | "margin-box" => {
-            Ok(Reference::Fill)
-        }
-        "stroke-box" => Ok(Reference::Stroke),
+        "fill-box" | "content-box" | "padding-box" => Ok(Reference::Fill),
+        "stroke-box" | "border-box" | "margin-box" => Ok(Reference::Stroke),
         "view-box" => Ok(Reference::View),
         _ => Err(()),
     }
 }
 
-fn parse_shape(input: &mut Parser<'_, '_>) -> Option<Shape> {
+fn parse_shape(input: &mut Parser<'_, '_>, unitless: bool) -> Option<Shape> {
     let name = input.expect_function().ok()?.to_ascii_lowercase();
-    nested(input, |input| shape_arguments(&name, input)).ok()
+    nested(input, |input| shape_arguments(&name, input, unitless)).ok()
 }
 
 /// Runs `parse` over the block that the function or bracket just read opens.
@@ -231,37 +249,40 @@ fn nested<T>(
 }
 
 /// The arguments of the basic shape function `name`.
-fn shape_arguments(name: &str, input: &mut Parser<'_, '_>) -> Result<Shape, ()> {
+fn shape_arguments(name: &str, input: &mut Parser<'_, '_>, unitless: bool) -> Result<Shape, ()> {
     {
         {
             let shape = match name {
                 "circle" => {
-                    let radius = input.try_parse(parse_radius).ok();
-                    Shape::Circle(radius.unwrap_or(Radius::ClosestSide), parse_at(input)?)
+                    let radius = input.try_parse(|input| parse_radius(input, unitless)).ok();
+                    Shape::Circle(
+                        radius.unwrap_or(Radius::ClosestSide),
+                        parse_at(input, unitless)?,
+                    )
                 }
                 "ellipse" => {
                     // A lone radius is invalid, as Chromium reads it.
-                    let radii = match input.try_parse(parse_radius) {
-                        Ok(x) => Some((x, parse_radius(input)?)),
+                    let radii = match input.try_parse(|input| parse_radius(input, unitless)) {
+                        Ok(x) => Some((x, parse_radius(input, unitless)?)),
                         Err(()) => None,
                     };
                     let (x, y) = radii.unwrap_or((Radius::ClosestSide, Radius::ClosestSide));
-                    Shape::Ellipse(x, y, parse_at(input)?)
+                    Shape::Ellipse(x, y, parse_at(input, unitless)?)
                 }
                 "inset" => {
-                    let mut sides = vec![parse_offset(input)?];
+                    let mut sides = vec![parse_offset(input, unitless)?];
                     while sides.len() < 4
-                        && let Ok(side) = input.try_parse(parse_offset)
+                        && let Ok(side) = input.try_parse(|input| parse_offset(input, unitless))
                     {
                         sides.push(side);
                     }
                     let [top, right, bottom, left] = expand(&sides);
-                    Shape::Inset([top, right, bottom, left], parse_round(input)?)
+                    Shape::Inset([top, right, bottom, left], parse_round(input, unitless)?)
                 }
                 "rect" => {
                     let mut edges = [None; 4];
                     for edge in &mut edges {
-                        *edge = input.try_parse(parse_offset).ok();
+                        *edge = input.try_parse(|input| parse_offset(input, unitless)).ok();
                         if edge.is_none() {
                             input.expect_ident_matching("auto").map_err(|_| ())?;
                         }
@@ -278,17 +299,14 @@ fn shape_arguments(name: &str, input: &mut Parser<'_, '_>) -> Result<Shape, ()> 
                         from_end(edges[2]),
                         edges[3].unwrap_or(ZERO),
                     ];
-                    Shape::Inset(insets, parse_round(input)?)
+                    Shape::Inset(insets, parse_round(input, unitless)?)
                 }
                 "xywh" => {
-                    let x = parse_offset(input)?;
-                    let y = parse_offset(input)?;
-                    let width = parse_offset(input)?;
-                    let height = parse_offset(input)?;
-                    if [width, height]
-                        .iter()
-                        .any(|size| size.percent < 0.0 || size.px < 0.0)
-                    {
+                    let x = parse_offset(input, unitless)?;
+                    let y = parse_offset(input, unitless)?;
+                    let width = parse_offset(input, unitless)?;
+                    let height = parse_offset(input, unitless)?;
+                    if [width, height].iter().any(|&size| negative(size)) {
                         return Err(());
                     }
                     let rest = |start: Offset, size: Offset| Offset {
@@ -296,7 +314,7 @@ fn shape_arguments(name: &str, input: &mut Parser<'_, '_>) -> Result<Shape, ()> 
                         px: -start.px - size.px,
                     };
                     let insets = [y, rest(x, width), rest(y, height), x];
-                    Shape::Inset(insets, parse_round(input)?)
+                    Shape::Inset(insets, parse_round(input, unitless)?)
                 }
                 "polygon" => {
                     let even_odd = input
@@ -308,8 +326,8 @@ fn shape_arguments(name: &str, input: &mut Parser<'_, '_>) -> Result<Shape, ()> 
                         .unwrap_or(false);
                     let points = input
                         .parse_comma_separated(|input| {
-                            let point =
-                                parse_offset(input).and_then(|x| Ok((x, parse_offset(input)?)));
+                            let point = parse_offset(input, unitless)
+                                .and_then(|x| Ok((x, parse_offset(input, unitless)?)));
                             point.map_err(|()| input.new_custom_error::<(), ()>(()))
                         })
                         .map_err(|_| ())?;
@@ -332,9 +350,9 @@ fn match_ident(input: &mut Parser<'_, '_>, names: &[&str]) -> Result<usize, ()> 
         .ok_or(())
 }
 
-fn parse_radius(input: &mut Parser<'_, '_>) -> Result<Radius, ()> {
-    if let Ok(length) = input.try_parse(parse_offset) {
-        return (length.percent >= 0.0 && length.px >= 0.0)
+fn parse_radius(input: &mut Parser<'_, '_>, unitless: bool) -> Result<Radius, ()> {
+    if let Ok(length) = input.try_parse(|input| parse_offset(input, unitless)) {
+        return (!negative(length))
             .then_some(Radius::Length(length))
             .ok_or(());
     }
@@ -353,18 +371,18 @@ fn parse_radius(input: &mut Parser<'_, '_>) -> Result<Radius, ()> {
 }
 
 /// `[ at <position> ]?`, the center by default.
-fn parse_at(input: &mut Parser<'_, '_>) -> Result<(Offset, Offset), ()> {
+fn parse_at(input: &mut Parser<'_, '_>, unitless: bool) -> Result<(Offset, Offset), ()> {
     if input
         .try_parse(|input| input.expect_ident_matching("at"))
         .is_err()
     {
         return Ok((HALF, HALF));
     }
-    parse_position(input)
+    parse_position(input, unitless)
 }
 
 /// A `<position>` of one or two values, keywords in either order.
-fn parse_position(input: &mut Parser<'_, '_>) -> Result<(Offset, Offset), ()> {
+fn parse_position(input: &mut Parser<'_, '_>, unitless: bool) -> Result<(Offset, Offset), ()> {
     #[derive(Clone, Copy, PartialEq)]
     enum Axis {
         X,
@@ -373,7 +391,7 @@ fn parse_position(input: &mut Parser<'_, '_>) -> Result<(Offset, Offset), ()> {
         Length,
     }
     let component = |input: &mut Parser<'_, '_>| -> Result<(Axis, Offset), ()> {
-        if let Ok(offset) = input.try_parse(parse_offset) {
+        if let Ok(offset) = input.try_parse(|input| parse_offset(input, unitless)) {
             return Ok((Axis::Length, offset));
         }
         let percent = |percent| Offset { percent, px: 0.0 };
@@ -405,7 +423,7 @@ fn parse_position(input: &mut Parser<'_, '_>) -> Result<(Offset, Offset), ()> {
 }
 
 /// `[ round <'border-radius'> ]?`, square corners by default.
-fn parse_round(input: &mut Parser<'_, '_>) -> Result<[Corner; 4], ()> {
+fn parse_round(input: &mut Parser<'_, '_>, unitless: bool) -> Result<[Corner; 4], ()> {
     if input
         .try_parse(|input| input.expect_ident_matching("round"))
         .is_err()
@@ -415,9 +433,9 @@ fn parse_round(input: &mut Parser<'_, '_>) -> Result<[Corner; 4], ()> {
     let radii = |input: &mut Parser<'_, '_>| -> Result<[Offset; 4], ()> {
         let mut values = Vec::new();
         while values.len() < 4
-            && let Ok(value) = input.try_parse(parse_offset)
+            && let Ok(value) = input.try_parse(|input| parse_offset(input, unitless))
         {
-            if value.percent < 0.0 || value.px < 0.0 {
+            if negative(value) {
                 return Err(());
             }
             values.push(value);
@@ -436,6 +454,13 @@ fn parse_round(input: &mut Parser<'_, '_>) -> Result<[Corner; 4], ()> {
     Ok([0, 1, 2, 3].map(|corner| (horizontal[corner], vertical[corner])))
 }
 
+/// Whether `offset` is below zero for every box, which a length that may not
+/// be negative rejects. A `calc()` that is negative for some boxes only is
+/// clamped where it is resolved.
+fn negative(offset: Offset) -> bool {
+    offset.percent <= 0.0 && offset.px <= 0.0 && (offset.percent < 0.0 || offset.px < 0.0)
+}
+
 /// One to four values for the top, right, bottom and left, as the box sides
 /// repeat them.
 fn expand(values: &[Offset]) -> [Offset; 4] {
@@ -451,10 +476,10 @@ fn expand(values: &[Offset]) -> [Offset; 4] {
 /// A `<length-percentage>`, a unitless number in user units as an SVG
 /// presentation attribute allows, or a `calc()` sum of them. An error for
 /// font-relative and other units this module leaves to the reader.
-fn parse_offset(input: &mut Parser<'_, '_>) -> Result<Offset, ()> {
+fn parse_offset(input: &mut Parser<'_, '_>, unitless: bool) -> Result<Offset, ()> {
     let token = input.next().map_err(|_| ())?.clone();
     match token {
-        Token::Number { value, .. } => Ok(Offset {
+        Token::Number { value, .. } if unitless || value == 0.0 => Ok(Offset {
             percent: 0.0,
             px: value,
         }),
@@ -479,14 +504,14 @@ fn parse_offset(input: &mut Parser<'_, '_>) -> Result<Offset, ()> {
             })
         }
         Token::Function(name) if name.eq_ignore_ascii_case("calc") => nested(input, |input| {
-            let mut sum = parse_offset(input)?;
+            let mut sum = parse_offset(input, unitless)?;
             while !input.is_exhausted() {
                 let sign = match input.next().map_err(|_| ())? {
                     Token::Delim('+') => 1.0,
                     Token::Delim('-') => -1.0,
                     _ => return Err(()),
                 };
-                let term = parse_offset(input)?;
+                let term = parse_offset(input, unitless)?;
                 sum.percent += sign * term.percent;
                 sum.px += sign * term.px;
             }
@@ -577,9 +602,9 @@ fn inset_path(insets: &[Offset; 4], corners: &[Corner; 4], reference: Rect) -> B
         f64::from(reference.2),
         f64::from(reference.3),
     );
-    let length = |offset: Offset, size: f64| {
-        (size * f64::from(offset.percent) / 100.0 + f64::from(offset.px)).max(0.0)
-    };
+    let length =
+        |offset: Offset, size: f64| size * f64::from(offset.percent) / 100.0 + f64::from(offset.px);
+    // Insets may reach outside the box; only radii are clamped at zero.
     let [mut top, mut right, mut bottom, mut left] = [
         length(insets[0], height),
         length(insets[1], width),
@@ -596,7 +621,18 @@ fn inset_path(insets: &[Offset; 4], corners: &[Corner; 4], reference: Rect) -> B
     }
     let rect = kurbo::Rect::new(x + left, y + top, x + width - right, y + height - bottom);
     let (inner_width, inner_height) = (rect.width(), rect.height());
-    let mut radii = corners.map(|(h, v)| (length(h, inner_width), length(v, inner_height)));
+    // A corner with no curve on one axis is square (CSS Backgrounds 3 §5.1).
+    let mut radii = corners.map(|(h, v)| {
+        let radius = (
+            length(h, inner_width).max(0.0),
+            length(v, inner_height).max(0.0),
+        );
+        if radius.0 > 0.0 && radius.1 > 0.0 {
+            radius
+        } else {
+            (0.0, 0.0)
+        }
+    });
     let fit = |side: f64, a: f64, b: f64| if a + b > side { side / (a + b) } else { 1.0 };
     let scale = fit(inner_width, radii[0].0, radii[1].0)
         .min(fit(inner_width, radii[3].0, radii[2].0))
@@ -617,7 +653,7 @@ fn inset_path(insets: &[Offset; 4], corners: &[Corner; 4], reference: Rect) -> B
             center.0 + radius.0 * start.cos(),
             center.1 + radius.1 * start.sin(),
         ));
-        if radius.0 > 0.0 && radius.1 > 0.0 {
+        if radius.0 > 0.0 {
             arc.to_cubic_beziers(TOLERANCE, |p1, p2, p3| path.curve_to(p1, p2, p3));
         }
     };

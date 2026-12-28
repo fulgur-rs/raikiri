@@ -1146,9 +1146,20 @@ pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedVa
         || !cv.backdrop_filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
-        && (!cv.display.is_inline_flow()
-            || crate::layout::ifc::assign::generates_own_layout_box(document, id))
+        && paints_own_box(document, id, cv)
         && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
+/// Whether the element `id` paints a box of its own rather than pieces on the
+/// lines of a paragraph. The cascade keeps `inline` on elements that layout
+/// gives a box of their own: replaced elements, absolutely positioned boxes,
+/// and flex and grid items.
+fn paints_own_box(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    !cv.display.is_inline_flow()
+        || document
+            .get_node(id)
+            .is_some_and(|node| node.is_inline_svg_root() || node.tag_name() == Some("img"))
+        || crate::layout::ifc::assign::generates_own_layout_box(document, id)
 }
 
 /// Whether the element `id` forms a stacking context: a positioned box with
@@ -1194,7 +1205,7 @@ pub fn blend_isolating_contexts(document: &Document, cascade: &CascadeResult) ->
             if Some(context) == root
                 || cascade.computed.get(context).is_some_and(|cv| {
                     forms_stacking_context(document, cascade, context, cv)
-                        && !cv.display.is_inline_flow()
+                        && paints_own_box(document, context, cv)
                         && painted_display(document, context, cv) != DisplayValue::Contents
                 })
             {

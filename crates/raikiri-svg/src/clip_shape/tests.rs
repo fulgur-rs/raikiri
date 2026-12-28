@@ -15,16 +15,22 @@ fn resolved(body: &str) -> String {
 }
 
 /// The bounds of the generated clip that the element with `id` references,
-/// rounded to tenths, and its clip rule.
+/// rounded to tenths, and its clip rule when that is not `nonzero`. The
+/// reference is read from the `style` attribute, else the attribute.
 fn clip_of(source: &str, id: &str) -> Option<([f64; 4], Option<String>)> {
     let xml = roxmltree::Document::parse(source).unwrap();
     let node = xml
         .descendants()
         .find(|node| node.attribute("id") == Some(id))?;
-    let reference = node
-        .attribute("clip-path")?
+    let inline = node
+        .attribute("style")
+        .and_then(|style| style.split("clip-path:").nth(1))
+        .filter(|value| value.starts_with("url("));
+    let reference = inline
+        .or_else(|| node.attribute("clip-path"))?
         .strip_prefix("url(#")?
-        .strip_suffix(')')?;
+        .split(')')
+        .next()?;
     let clip = xml
         .descendants()
         .find(|node| node.has_tag_name("clipPath") && node.attribute("id") == Some(reference))?;
@@ -39,7 +45,9 @@ fn clip_of(source: &str, id: &str) -> Option<([f64; 4], Option<String>)> {
             round(bounds.x1),
             round(bounds.y1),
         ],
-        path.attribute("clip-rule").map(str::to_owned),
+        path.attribute("style")
+            .filter(|style| style.contains("clip-rule:evenodd"))
+            .map(|_| "evenodd".to_owned()),
     ))
 }
 
@@ -131,6 +139,10 @@ fn an_inset_takes_one_to_four_sides_and_round_corners() {
         bounds_of(&rect_with("inset(10px round 100px)")),
         Some([30.0, 20.0, 110.0, 50.0])
     );
+    assert_eq!(
+        bounds_of(&rect_with("inset(-5px)")),
+        Some([15.0, 5.0, 125.0, 65.0])
+    );
     assert_eq!(bounds_of(&rect_with("inset(10px round -1px)")), None);
     assert_eq!(bounds_of(&rect_with("inset(10px round)")), None);
     assert_eq!(bounds_of(&rect_with("inset(1px 2px 3px 4px 5px)")), None);
@@ -151,6 +163,15 @@ fn rect_and_xywh_compute_to_insets() {
         Some([30.0, 15.0, 80.0, 35.0])
     );
     assert_eq!(bounds_of(&rect_with("xywh(10px 5px -1px 20px)")), None);
+    // A rect() past the box reaches outside it.
+    assert_eq!(
+        bounds_of(&rect_with("xywh(-10px 0 120% 100%)")),
+        Some([10.0, 10.0, 130.0, 60.0])
+    );
+    assert_eq!(
+        bounds_of(&rect_with("xywh(0 0 calc(100% - 4px) calc(10px - 1%))")),
+        Some([20.0, 10.0, 116.0, 19.5])
+    );
     assert_eq!(bounds_of(&rect_with("rect(1px 2px 3px none)")), None);
 }
 
@@ -225,16 +246,18 @@ fn the_geometry_box_picks_the_reference_box() {
         stroked("inset(0) stroke-box"),
         Some([15.0, 5.0, 125.0, 65.0])
     );
-    for fill in [
-        "fill-box",
-        "content-box",
-        "padding-box",
-        "border-box",
-        "margin-box",
-    ] {
+    for fill in ["fill-box", "content-box", "padding-box"] {
         assert_eq!(
             stroked(&format!("{fill} inset(0)")),
             Some([20.0, 10.0, 120.0, 60.0])
+        );
+    }
+    // An SVG element has no border or margin: those boxes are its stroke box,
+    // as is the box of a shape without one.
+    for stroke in ["border-box", "margin-box", ""] {
+        assert_eq!(
+            stroked(&format!("inset(0) {stroke}")),
+            Some([15.0, 5.0, 125.0, 65.0])
         );
     }
     // The view box is the nearest viewport at the origin of the user space.
@@ -268,9 +291,9 @@ fn the_inline_style_wins_over_the_attribute() {
             .and_then(|node| node.attribute("style"))
             .map(str::to_owned)
     };
-    assert!(!style("a").unwrap().contains("clip-path"));
+    assert!(!style("a").unwrap().contains("inset"));
     assert!(style("a").unwrap().contains("fill"));
-    assert!(!style("b").unwrap().contains("clip-path"));
+    assert!(!style("b").unwrap().contains("inset"));
 }
 
 #[test]
@@ -323,4 +346,74 @@ fn an_unreadable_document_is_an_error() {
         ),
         Err(SvgError::InvalidDocument(_))
     ));
+}
+
+#[test]
+fn a_corner_flat_on_one_axis_is_square() {
+    let source = resolved(&rect_with("inset(0 round 10px / 0)"));
+    let xml = roxmltree::Document::parse(&source).unwrap();
+    let d = xml
+        .descendants()
+        .find(|node| node.has_tag_name("path"))
+        .and_then(|node| node.attribute("d"))
+        .unwrap();
+    let path = BezPath::from_svg(d).unwrap();
+    // Each corner of the box is on the outline.
+    for corner in [(20.0, 10.0), (120.0, 10.0), (120.0, 60.0), (20.0, 60.0)] {
+        assert!(
+            path.elements()
+                .iter()
+                .any(|element| element.end_point() == Some(kurbo::Point::from(corner))),
+            "{corner:?} not reached in {d}"
+        );
+    }
+}
+
+#[test]
+fn the_reference_keeps_the_place_of_its_declaration() {
+    let source = resolved(
+        r#"<rect id="a" width="100" height="50" style="clip-path:inset(1px)!important"/><rect id="b" width="10" height="10"/>"#,
+    );
+    let xml = roxmltree::Document::parse(&source).unwrap();
+    let node = |id: &str| {
+        xml.descendants()
+            .find(|node| node.attribute("id") == Some(id))
+            .unwrap()
+    };
+    let style = node("a").attribute("style").unwrap();
+    assert!(
+        style.starts_with("clip-path:url(#raikiri-clip-shape-1)"),
+        "{style}"
+    );
+    assert!(style.ends_with("!important"), "{style}");
+    assert_eq!(node("a").attribute("clip-path"), None);
+    // The definitions follow what the author drew, in the SVG namespace.
+    let clip = xml
+        .descendants()
+        .find(|node| node.has_tag_name((SVG_NAMESPACE, "clipPath")))
+        .unwrap();
+    assert!(clip.prev_sibling_element() == Some(node("b")));
+    let path = clip.first_element_child().unwrap();
+    assert!(
+        path.attribute("style")
+            .unwrap()
+            .contains("clip-rule:nonzero")
+    );
+}
+
+#[test]
+fn a_style_declaration_this_module_cannot_read_leaves_the_attribute() {
+    // A unitless number is no CSS length, so the inline declaration is
+    // invalid and the attribute applies.
+    let source = resolved(
+        r#"<rect id="a" width="100" height="50" clip-path="inset(4)" style="clip-path:inset(1)"/>"#,
+    );
+    assert_eq!(
+        clip_of(&source, "a").map(|(bounds, _)| bounds),
+        Some([4.0, 4.0, 96.0, 46.0])
+    );
+    assert!(
+        resolved(r#"<rect width="100" height="50" style="clip-path:inset(1)"/>"#)
+            .contains("clip-path:inset(1)")
+    );
 }
