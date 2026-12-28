@@ -56,7 +56,7 @@ pub(super) fn parse_contextual_color(
 ///
 /// A bare `currentcolor` keyword stays `None`, because the border, outline and
 /// text-decoration color types already keep that keyword until painting.
-fn contextual_color_components(source: &str) -> Vec<Option<SmolStr>> {
+pub(super) fn contextual_color_components(source: &str) -> Vec<Option<SmolStr>> {
     let mut parser_input = ParserInput::new(source);
     let mut parser = Parser::new(&mut parser_input);
     let mut components = Vec::new();

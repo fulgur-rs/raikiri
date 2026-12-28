@@ -1,0 +1,286 @@
+//! Gap rule value lists (CSS Gaps 1 section 5.1) through the cascade.
+
+use super::keyword_default_tests::child;
+use crate::property::{BorderColor, BorderStyle, CssColor, GapRuleRepeat, GapRuleValueList};
+
+fn target(css: &str) -> crate::ComputedValues {
+    child("", &[], &format!("#target {{ {css} }}"))
+}
+
+fn values<T: Clone>(list: &GapRuleValueList<T>) -> Vec<(GapRuleRepeat, Vec<T>)> {
+    list.iter()
+        .map(|item| (item.repeat, item.values.clone()))
+        .collect()
+}
+
+#[test]
+fn width_lists_compute_to_snapped_pixels() {
+    let values_ =
+        target("column-rule-width: 1.5em, repeat(auto, thin, 2.7px); column-rule-style: solid");
+    let lists = values_.gap_rules.lists.as_deref().expect("lists");
+    assert_eq!(
+        values(lists.widths[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![24.0]),
+            (GapRuleRepeat::Auto, vec![1.0, 2.0]),
+        ]
+    );
+    assert!(lists.widths[1].is_none());
+    // The single width is the first of the list.
+    assert_eq!(values_.column_rule.width().px(), 24.0);
+}
+
+#[test]
+fn a_style_list_leaves_the_single_width_to_each_gap() {
+    let values_ = target("row-rule-width: 4px; row-rule-style: none, solid");
+    assert_eq!(values_.gap_rules.row_rule.width().px(), 4.0);
+    assert_eq!(values_.gap_rules.row_rule.style(), BorderStyle::None);
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.styles[1].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![BorderStyle::None]),
+            (GapRuleRepeat::Once, vec![BorderStyle::Solid]),
+        ]
+    );
+    let single = target("column-rule-width: 4px; column-rule-style: none");
+    assert_eq!(single.column_rule.width().px(), 0.0);
+}
+
+#[test]
+fn a_later_single_value_replaces_a_list() {
+    let values_ = target("column-rule-color: red, blue; column-rule-color: green");
+    assert!(values_.gap_rules.lists.is_none());
+    assert!(matches!(
+        values_.column_rule.color,
+        BorderColor::Resolved(_)
+    ));
+    let values_ = target("rule-color: red, blue; row-rule-color: green");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.colors[0].is_some());
+    assert!(lists.colors[1].is_none());
+    let values_ = target("column-rule-style: solid, dotted; column-rule: 2px dashed");
+    assert!(values_.gap_rules.lists.is_none());
+    let values_ = target(
+        "row-rule-width: 1px, 2px; row-rule-style: solid, dotted; row-rule-width: 3px; row-rule-style: solid",
+    );
+    assert!(values_.gap_rules.lists.is_none());
+}
+
+#[test]
+fn shorthands_set_lists_of_the_same_shape() {
+    let values_ = target("rule: repeat(2, 5px solid red, dotted), thick");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    for axis in 0..2 {
+        assert_eq!(
+            values(lists.widths[axis].as_ref().unwrap()),
+            vec![
+                (GapRuleRepeat::Count(2), vec![5.0, 3.0]),
+                (GapRuleRepeat::Once, vec![5.0]),
+            ]
+        );
+        assert_eq!(
+            values(lists.styles[axis].as_ref().unwrap()),
+            vec![
+                (
+                    GapRuleRepeat::Count(2),
+                    vec![BorderStyle::Solid, BorderStyle::Dotted]
+                ),
+                (GapRuleRepeat::Once, vec![BorderStyle::None]),
+            ]
+        );
+        let colors = values(lists.colors[axis].as_ref().unwrap());
+        assert_eq!(colors[1].1, vec![BorderColor::CurrentColor]);
+    }
+    let values_ = target("column-rule: 1px solid, 2px dotted blue");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.widths[0].is_some() && lists.widths[1].is_none());
+    assert_eq!(
+        values(lists.colors[0].as_ref().unwrap())[1].1,
+        vec![BorderColor::Resolved(CssColor {
+            r: 0,
+            g: 0,
+            b: 255,
+            a: 255
+        })]
+    );
+}
+
+#[test]
+fn inherit_takes_the_parent_list() {
+    let parent =
+        "row-rule-width: 2px, 4px; row-rule-style: solid, dashed; row-rule-color: red, blue";
+    let values_ = child(
+        parent,
+        &[],
+        "#target { row-rule-width: inherit; row-rule-style: inherit; row-rule-color: inherit }",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.widths[1].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![2.0]),
+            (GapRuleRepeat::Once, vec![4.0]),
+        ]
+    );
+    assert_eq!(lists.styles[1].as_ref().unwrap().len(), 2);
+    assert_eq!(lists.colors[1].as_ref().unwrap().len(), 2);
+    // A single parent value is inherited as one.
+    let values_ = child(
+        "column-rule-width: 2px",
+        &[],
+        "#target { column-rule-width: inherit }",
+    );
+    assert!(values_.gap_rules.lists.is_none());
+}
+
+#[test]
+fn inherit_takes_the_parent_column_lists_and_leaves_other_properties_alone() {
+    let parent = "width: 30px; column-rule-width: 0px, 2px; column-rule-style: solid, dotted; \
+                  column-rule-color: red, blue";
+    let values_ = child(
+        parent,
+        &[],
+        "#target { column-rule-width: inherit; column-rule-style: inherit; \
+         column-rule-color: inherit; width: inherit }",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.widths[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![0.0]),
+            (GapRuleRepeat::Once, vec![2.0]),
+        ]
+    );
+    assert_eq!(lists.styles[0].as_ref().unwrap().len(), 2);
+    assert_eq!(lists.colors[0].as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn a_list_applied_directly_sets_the_list_and_its_first_value() {
+    use crate::property::{GapRuleList, GapRuleListItem, Length, PropertyValue};
+    use std::sync::Arc;
+    fn list<T>(value: T) -> Arc<[GapRuleListItem<T>]> {
+        Arc::from(vec![GapRuleListItem {
+            repeat: GapRuleRepeat::Auto,
+            values: vec![value],
+        }])
+    }
+    let mut target = crate::specified::SpecifiedValues::initial();
+    for row in [false, true] {
+        for value in [
+            GapRuleList::Width {
+                row,
+                list: list(Length::Px(7.0)),
+                computed: false,
+            },
+            GapRuleList::Style {
+                row,
+                list: list(BorderStyle::Groove),
+            },
+            GapRuleList::Color {
+                row,
+                list: list(BorderColor::Resolved(CssColor {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 255,
+                })),
+                sources: None,
+            },
+        ] {
+            crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
+        }
+    }
+    for rule in [target.column_rule, target.gap_rules.row_rule] {
+        assert_eq!(rule.width, Length::Px(7.0));
+        assert_eq!(rule.style, BorderStyle::Groove);
+        assert!(matches!(rule.color, BorderColor::Resolved(_)));
+    }
+    // An empty list keeps the single value it mirrors.
+    for value in [
+        GapRuleList::Width {
+            row: false,
+            list: Arc::from(Vec::new()),
+            computed: false,
+        },
+        GapRuleList::Style {
+            row: false,
+            list: Arc::from(Vec::new()),
+        },
+        GapRuleList::Color {
+            row: false,
+            list: Arc::from(Vec::new()),
+            sources: None,
+        },
+    ] {
+        crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
+    }
+    assert_eq!(target.column_rule.width, Length::Px(7.0));
+    assert_eq!(target.column_rule.style, BorderStyle::Groove);
+    let lists = target.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.widths.iter().all(Option::is_some));
+    assert!(lists.colors.iter().all(Option::is_some));
+}
+
+#[test]
+fn color_functions_in_lists_resolve_currentcolor_against_the_element_color() {
+    let mix = color_mix_of_red_and_white();
+    assert_eq!((mix.r, mix.a), (255, 255));
+    assert!(mix.g > 100);
+    let values_ = target(
+        "color: red; column-rule-color: color-mix(in srgb, currentcolor, white), blue, currentcolor",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.colors[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![BorderColor::Resolved(mix)]),
+            (
+                GapRuleRepeat::Once,
+                vec![BorderColor::Resolved(CssColor {
+                    r: 0,
+                    g: 0,
+                    b: 255,
+                    a: 255
+                })]
+            ),
+            (GapRuleRepeat::Once, vec![BorderColor::CurrentColor]),
+        ]
+    );
+    assert_eq!(values_.column_rule.color, BorderColor::Resolved(mix));
+
+    // One row rule color, the shorthands, and `repeat()` keep the function
+    // too.
+    for css in [
+        "row-rule-color: color-mix(in srgb, currentcolor, white)",
+        "row-rule: 1px solid color-mix(in srgb, currentcolor, white)",
+        "rule: repeat(2, 1px solid color-mix(in srgb, currentcolor, white))",
+        "rule-color: color-mix(in srgb, currentcolor, white), red",
+    ] {
+        let values_ = target(&format!("color: red; {css}"));
+        assert_eq!(
+            values_.gap_rules.row_rule.color,
+            BorderColor::Resolved(mix),
+            "{css}"
+        );
+        let colors = values_.gap_rules.lists.as_deref().unwrap().colors[1]
+            .clone()
+            .unwrap();
+        assert_eq!(colors[0].values[0], BorderColor::Resolved(mix), "{css}");
+    }
+    // A width function is not a color.
+    let values_ = target("row-rule: calc(1px + 1px) solid red");
+    assert!(values_.gap_rules.lists.is_none());
+}
+
+fn color_mix_of_red_and_white() -> CssColor {
+    match target("color: red; border-top-color: color-mix(in srgb, currentcolor, white)")
+        .border
+        .top
+        .color
+    {
+        BorderColor::Resolved(color) => color,
+        other => panic!("{other:?}"),
+    }
+}

@@ -743,8 +743,9 @@ pub struct BoxState {
     /// The gaps between the columns of a multicol container in a vertical
     /// writing mode, which run along the physical x axis: for each, the left
     /// edge, the middle along the y axis and the length, relative to the
-    /// border box. Column rules are drawn in them.
-    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32)>,
+    /// border box, and which gap of its row it is. Column rules are drawn in
+    /// them.
+    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32, crate::gap_decorations::GapIndex)>,
     /// The gaps between the columns of the rows of a horizontal container
     /// that `column-height` or `column-wrap` gives rows, every gap of every
     /// row; `None` when the columns of the container do not form rows.

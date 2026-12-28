@@ -218,14 +218,16 @@ pub(super) fn anonymous_table_style(
     ))
 }
 
-/// The effective `lang` of `node`: the nearest ancestor-or-self `lang`
-/// attribute, trimmed and lowercased. An empty value means "unknown" and stops
-/// inheritance.
+/// The content language of `node` as raikiri-style resolves it for
+/// `:lang()` (`lang` and `xml:lang`, see
+/// [`raikiri_style::cascade::content_language`]), trimmed and lowercased for
+/// shaping. Only this text form differs from what `:lang()` reads, where a
+/// tag with surrounding spaces is ill-formed and matches nothing. `None`
+/// when the language is unknown.
 pub(crate) fn language_of(doc: &Document, node: usize) -> Option<String> {
-    let value = doc
-        .inclusive_ancestors(node)
-        .find_map(|id| doc.get_node(id).and_then(|n| n.attribute("lang")))?
-        .trim();
+    let lang =
+        raikiri_style::cascade::content_language(doc, raikiri_style::StyleNodeId::new(node as u64));
+    let value = lang.trim();
     (!value.is_empty()).then(|| value.to_ascii_lowercase())
 }
 
