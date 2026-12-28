@@ -316,12 +316,17 @@ pub(crate) fn prepare(
             let width = values.column_rule.width().px();
             let mut rules = Vec::new();
             for retained in retained_groups {
-                charge(retained.occupied.len().saturating_add(1))?;
+                let count = column_span(retained.context.column_count, &retained.occupied);
+                charge(count.saturating_add(1))?;
                 if retained.height <= 0.0 {
                     continue;
                 }
-                for &column in &retained.occupied {
-                    if retained.occupied.contains(&column.saturating_add(1)) {
+                let occupied = |column: usize| retained.occupied.contains(&column);
+                for column in 0..count.saturating_sub(1) {
+                    if crate::gap_decorations::multicol_gap_visible(
+                        values,
+                        (occupied(column), occupied(column + 1)),
+                    ) {
                         charge(1)?;
                         rules.extend(inset_column_rule(
                             values,
@@ -343,11 +348,17 @@ pub(crate) fn prepare(
             }
             continue;
         }
-        let width = cascade.computed[owner].column_rule.width().px();
+        let values = &cascade.computed[owner];
+        let width = values.column_rule.width().px();
         let mut rules = Vec::new();
-        for &column in &group.occupied {
-            if group.occupied.contains(&column.saturating_add(1)) {
-                charge(1)?;
+        let occupied = |column: usize| group.occupied.contains(&column);
+        for column in 0..column_span(group.context.column_count, &group.occupied).saturating_sub(1)
+        {
+            charge(1)?;
+            if crate::gap_decorations::multicol_gap_visible(
+                values,
+                (occupied(column), occupied(column + 1)),
+            ) {
                 // The rule runs the height of the container, less its insets
                 // at the content edges.
                 rules.extend(inset_column_rule(
@@ -436,6 +447,14 @@ fn flex_gap_layout(
     }
 }
 
+/// The columns of a row of `count` columns whose content fills the
+/// `occupied` ones, past the last of which content overflows into more.
+fn column_span(count: usize, occupied: &BTreeSet<usize>) -> usize {
+    occupied
+        .last()
+        .map_or(count, |&last| count.max(last.saturating_add(1)))
+}
+
 /// How far relative positioning moves a box with computed `values` whose
 /// containing block is `basis` large: `left` wins over `right` and `top` over
 /// `bottom` (CSS 2.1 §9.4.3).
@@ -454,19 +473,20 @@ impl Document {
         &self,
         owner: usize,
         values: &ComputedValues,
-        gaps: impl Iterator<Item = &'a (f32, f32, f32, usize)>,
+        gaps: impl Iterator<Item = &'a crate::node::RowColumnGap>,
         row_gaps: &[(f32, usize)],
     ) -> Vec<GapRuleRect> {
         let width = values.column_rule.width().px();
         let mut rules: Vec<GapRuleRect> = if width > 0.0 {
-            gaps.filter_map(|&(middle, top, length, _)| {
-                inset_column_rule(
-                    values,
-                    PaintRect::new(middle - width / 2.0, top, width, length),
-                    true,
-                )
-            })
-            .collect()
+            gaps.filter(|gap| crate::gap_decorations::multicol_gap_visible(values, gap.occupied))
+                .filter_map(|gap| {
+                    inset_column_rule(
+                        values,
+                        PaintRect::new(gap.middle - width / 2.0, gap.top, width, gap.length),
+                        true,
+                    )
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -512,7 +532,7 @@ impl Document {
             return self.column_and_row_rules(
                 owner,
                 values,
-                gaps.iter().filter(|gap| gap.3 == fragmentainer),
+                gaps.iter().filter(|gap| gap.fragmentainer == fragmentainer),
                 &row_gaps,
             );
         }
@@ -520,10 +540,17 @@ impl Document {
         self.row_in(owner, fragmentainer)
             .into_iter()
             .flat_map(|row| {
-                row.occupied
-                    .iter()
-                    .filter(|&&column| row.occupied.contains(&(column + 1)))
-                    .filter_map(move |&column| {
+                (0..column_span(row.context.column_count, &row.occupied).saturating_sub(1))
+                    .filter(|&column| {
+                        crate::gap_decorations::multicol_gap_visible(
+                            values,
+                            (
+                                row.occupied.contains(&column),
+                                row.occupied.contains(&(column + 1)),
+                            ),
+                        )
+                    })
+                    .filter_map(move |column| {
                         inset_column_rule(
                             values,
                             column_rule_rect(

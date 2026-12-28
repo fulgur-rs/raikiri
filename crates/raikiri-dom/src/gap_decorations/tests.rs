@@ -560,3 +560,50 @@ fn collapsed_auto_fit_tracks_leave_no_gaps() {
     ));
     assert_eq!(rules, [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]);
 }
+
+#[test]
+fn multicol_column_rules_follow_their_visibility() {
+    let columns = |visibility: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:block;width:170px;height:40px;column-count:3;column-gap:10px;\
+                 column-fill:auto;column-rule:2px solid red;\
+                 column-rule-visibility-items:{visibility}"
+            ),
+            &[BLOCK_40],
+        ))
+    };
+    assert_eq!(columns("normal"), []);
+    assert_eq!(columns("between"), []);
+    assert_eq!(
+        columns("around"),
+        [(GapAxis::Column, [54.0, 0.0, 2.0, 40.0])]
+    );
+    assert_eq!(
+        columns("all"),
+        [
+            (GapAxis::Column, [54.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [114.0, 0.0, 2.0, 40.0]),
+        ]
+    );
+    // Rows of columns keep every gap and show those their visibility asks
+    // for; the second row holds one column of content.
+    let rows = |visibility: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:block;width:130px;height:200px;column-count:2;column-width:60px;\
+                 column-height:40px;column-wrap:wrap;column-fill:auto;gap:10px;\
+                 column-rule:2px solid red;column-rule-visibility-items:{visibility}"
+            ),
+            &[BLOCK_40, BLOCK_40, BLOCK_40],
+        ))
+    };
+    assert_eq!(rows("normal"), [(GapAxis::Column, [64.0, 0.0, 2.0, 40.0])]);
+    assert_eq!(
+        rows("around"),
+        [
+            (GapAxis::Column, [64.0, 0.0, 2.0, 40.0]),
+            (GapAxis::Column, [64.0, 50.0, 2.0, 40.0]),
+        ]
+    );
+}

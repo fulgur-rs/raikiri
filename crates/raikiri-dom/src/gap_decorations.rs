@@ -754,6 +754,16 @@ pub(crate) fn rules(layout: &GapLayout, values: &ComputedValues, width: f32) -> 
     order(values, out)
 }
 
+/// Whether a column rule of a multicol container with computed `values`
+/// shows in a gap whose columns hold content `before` and `after` it;
+/// `normal` behaves as `between` there (CSS Gaps 1 section 3.4).
+pub(crate) fn multicol_gap_visible(values: &ComputedValues, (before, after): (bool, bool)) -> bool {
+    match values.gap_rules.column_visibility {
+        RuleVisibilityItems::Normal => before && after,
+        visibility => visible(visibility, before, after),
+    }
+}
+
 fn visible(visibility: RuleVisibilityItems, before: bool, after: bool) -> bool {
     match visibility {
         RuleVisibilityItems::Around => before || after,

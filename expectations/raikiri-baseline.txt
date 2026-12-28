@@ -6133,6 +6133,8 @@ css/css-gaps/multicol/multicol-gap-decorations-004.html
 css/css-gaps/multicol/multicol-gap-decorations-013.html
 css/css-gaps/multicol/multicol-gap-decorations-014.html
 css/css-gaps/multicol/multicol-gap-decorations-021.html
+css/css-gaps/multicol/multicol-gap-decorations-028.html
+css/css-gaps/multicol/multicol-gap-decorations-032.html
 css/css-gaps/parsing/gap-decorations-color-invalid.html
 css/css-gaps/parsing/gap-decorations-rule-shorthand-invalid.html
 css/css-gaps/parsing/gap-decorations-rule-shorthand-roundtrip.tentative.html
