@@ -1160,26 +1160,12 @@ impl Schedule {
     }
 }
 
-// The first step may be a lead page. When the remaining steps
-// alternate, try a three-entry schedule and verify every resulting
-// height, including those of newly discovered or renamed pages.
-fn continuation_steps(steps: &[f32]) -> &[f32] {
-    if let [_, a, b, ..] = steps
-        && a != b
-        && schedule_is_stable(steps, &steps[..3])
-    {
-        &steps[..3]
-    } else {
-        steps
-    }
-}
-
 /// Whether `next`, the schedule that the laid out pages give, has the heights
 /// of `used`, the one they were laid out with. Pages of another width are
 /// relaid out by the next continuation, so only heights have to match.
-/// Three entries repeat the last pair as in
-/// [`PageLayoutControl::with_page_sides`]. Other lengths repeat the last step.
-fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
+/// Match the tail rule used for this pass, either the last step or the
+/// pair selected by [`PageLayoutControl::with_page_sides`].
+fn schedule_is_stable(next: &[f32], used: &[f32], repeat_sides: bool) -> bool {
     let common = next.len().min(used.len());
     // Even a subpixel step difference can move a break across a boundary.
     if next[..common] != used[..common] {
@@ -1194,8 +1180,8 @@ fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
     let Some(step) = used.last() else {
         return false;
     };
-    let pattern = if used.len() == 3 {
-        &used[1..]
+    let pattern = if repeat_sides && used.len() >= 3 {
+        &used[used.len() - 2..]
     } else {
         std::slice::from_ref(step)
     };
@@ -1646,19 +1632,25 @@ impl<'a> Relayout<'a> {
             }
             #[cfg(test)]
             SCHEDULE_PASSES.with(|passes| passes.set(passes.get() + 1));
-            let used = continuation_steps(&steps);
+            // A width relayout has an earlier projection to compare with.
+            // Keep the full prefix, including any named pages, and try
+            // its final pair for newly discovered pages. A streaming
+            // checkpoint has no such projection. Changing its retries
+            // can move a delivery boundary and change fragment extents.
+            let repeat_sides = self.resume.content_before.is_some()
+                && matches!(steps.as_slice(), [_, .., a, b] if a != b);
             let control = if confirm_limit || max_pages.is_none_or(|max| max as usize <= skipped) {
                 PageLayoutControl::new(max_pages)
             } else {
                 PageLayoutControl::for_geometry_discovery(max_pages)
             }
             .with_abort_check(self.inputs.abort_check);
-            let control = if used.len() == 3 {
+            let control = if repeat_sides {
                 control.with_page_sides()
             } else {
                 control.with_cumulative_tail()
             };
-            let laid_out = self.lay_out_steps(used, skipped, &control)?;
+            let laid_out = self.lay_out_steps(&steps, skipped, &control)?;
             if schedule.misses_the_lead(&laid_out) {
                 return Ok(None); // cov:ignore: defensive; the lead page ends at a line or box edge, so the copy breaks there
             }
@@ -1667,14 +1659,17 @@ impl<'a> Relayout<'a> {
             let next_steps = schedule.steps(self.axis, &resumed);
             #[cfg(feature = "rendering-diagnostics")]
             {
-                changed =
-                    !schedule_is_stable(&next_steps[..next_steps.len().min(used.len())], used);
+                changed = !schedule_is_stable(
+                    &next_steps[..next_steps.len().min(steps.len())],
+                    &steps,
+                    repeat_sides,
+                );
                 crate::rendering_diagnostics::record(|work| {
                     work.schedules
                         .push(crate::rendering_diagnostics::SchedulePass {
                             first_page: page,
                             pass,
-                            predicted: used.len() - skipped,
+                            predicted: steps.len() - skipped,
                             actual: pages.len(),
                             height_changed: changed,
                             input_bytes: None,
@@ -1682,7 +1677,7 @@ impl<'a> Relayout<'a> {
                         })
                 });
             }
-            let stable = schedule_is_stable(&next_steps, used);
+            let stable = schedule_is_stable(&next_steps, &steps, repeat_sides);
             let truncated = control.page_limit_reached();
             if !stable || truncated {
                 pass += 1;

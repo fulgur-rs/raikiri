@@ -401,25 +401,27 @@ fn narrower_later_pages_count_toward_the_page_limit() {
 
 #[test]
 fn a_short_last_page_cannot_hide_overflow_after_the_width_changes() {
-    // Each word after the cover occupies one line. Successive pages
-    // hold five and twenty lines, so 100 and 180 words end exactly on
-    // pages nine and sixteen. A larger budget must not change that.
-    for (count, pages) in [(100, 9), (180, 16)] {
+    // Each word after the cover and any named page occupies one line.
+    // Successive pages hold five and twenty lines. A larger page budget
+    // must leave every word on the same page.
+    let intro = "<div style='break-after:page'>open</div><div style='page:intro'>intro</div>";
+    for (prefix, first, count, pages) in [("", 1, 100, 9), ("", 1, 180, 16), (intro, 3, 180, 18)] {
         let expected = words(count);
         let html = format!(
             "<style>@page {{size:50px 200px; margin:0}}\
              @page:left {{size:50px 50px}} @page:first {{size:500px 200px}}\
+             @page intro {{size:50px 60px}}\
              body,p,div {{margin:0; font:10px/10px Ahem}} p {{orphans:1; widows:1}}\
-             </style><div style='height:30px;break-after:page'>cover</div><p>{}</p>",
+             </style><div style='height:30px;break-after:page'>cover</div>{prefix}<p>{}</p>",
             expected.join(" ")
         );
-        for limit in [20, pages] {
+        for limit in [pages + 5, pages] {
             let PipelineRun::Completed(out) = layout_with_page_limit(&html, limit).unwrap() else {
                 panic!("expected a completed layout");
             };
             assert_eq!(out.slices.len(), pages as usize);
             let mut actual = Vec::new();
-            for index in 1..pages {
+            for index in first..pages {
                 let lines = page_lines(&out, index);
                 assert_eq!(lines.len(), if index % 2 == 1 { 5 } else { 20 });
                 actual.extend(lines.into_iter().flatten());

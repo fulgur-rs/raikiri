@@ -22625,6 +22625,31 @@ fn page_sides_repeat_the_pair_without_reassociating_fractional_steps() {
 }
 
 #[test]
+fn page_sides_keep_named_pages_before_the_repeating_pair() {
+    for head in [
+        &[37.5, 60.0, 50.0, 200.0][..],
+        &[37.5, 60.0, 70.0, 200.0, 50.0],
+    ] {
+        let mut steps = head.to_vec();
+        steps.extend(head[head.len() - 2..].iter().cycle().take(20));
+        let explicit = PageOrigins::new(&steps, 100.0);
+        let sides = PageOrigins::new(head, 100.0).with_tail(PageTail::Sides);
+        for page in 0..steps.len() as u32 {
+            assert_eq!(sides.origin(page), explicit.origin(page));
+            assert_eq!(sides.step_at(page), explicit.step_at(page));
+            let y = explicit.origin(page);
+            assert_eq!(sides.page_index_for_y(y), explicit.page_index_for_y(y));
+            assert_eq!(sides.page_index_for_end(y), explicit.page_index_for_end(y));
+        }
+        let last = head.len() + PageLayoutControl::MAX_CUMULATIVE_STEPS;
+        assert_eq!(
+            sides.origin(last as u32 + 1),
+            sides.origin(last as u32) + head[head.len() - 2]
+        );
+    }
+}
+
+#[test]
 fn page_sides_bound_distant_probes_and_require_all_three_entries() {
     let steps = [50.0, 125.0, 150.0];
     let sides = PageOrigins::new(&steps, 100.0).with_tail(PageTail::Sides);

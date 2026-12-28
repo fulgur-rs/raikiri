@@ -1267,8 +1267,8 @@ fn scale_percent_widths(
                 continue;
             }
             let page_index = page_origins.page_index_for_y(current_abs_y(document, node_id));
-            let index = if control.tail == PageTail::Sides && page_widths.len() == 3 {
-                page_side_slot(page_index as usize)
+            let index = if control.tail == PageTail::Sides && page_widths.len() >= 3 {
+                page_side_slot(page_index as usize, page_widths.len())
             } else {
                 page_index as usize
             };
@@ -1990,8 +1990,8 @@ pub struct PageImageOptions<'a> {
 
 /// Borrowed settings for [`layout_pages_with_options`].
 ///
-/// [`PageLayoutControl::with_page_sides`] opts into three entries for the
-/// first, left and right pages in place of the default tail rules below.
+/// [`PageLayoutControl::with_page_sides`] can repeat the last pair of sizes
+/// in place of the default tail rules below.
 #[derive(Default)]
 #[doc(hidden)]
 pub struct PageLayoutOptions<'a> {
@@ -2075,9 +2075,10 @@ impl<'a> PageLayoutControl<'a> {
         self
     }
 
-    /// Take the first page, left page and right page from a three-entry
-    /// schedule, then alternate the last two sizes. Apply this rule to
-    /// widths and heights independently. Other schedule lengths keep the
+    /// Keep the explicit schedule and repeat its last two entries. A
+    /// schedule of first, left and right sizes then alternates left and
+    /// right. Apply this rule to widths and heights independently when
+    /// at least three entries are present. Shorter schedules keep the
     /// default behavior. Confirm a longer tail than
     /// [`Self::MAX_CUMULATIVE_STEPS`] with an explicit schedule.
     pub fn with_page_sides(mut self) -> Self {
@@ -2160,8 +2161,12 @@ impl Default for PageLayoutControl<'_> {
     }
 }
 
-fn page_side_slot(page: usize) -> usize {
-    if page > 2 { 1 + (page - 1) % 2 } else { page }
+fn page_side_slot(page: usize, scheduled: usize) -> usize {
+    if page < scheduled {
+        page
+    } else {
+        scheduled - 2 + (page - scheduled) % 2
+    }
 }
 
 struct PageOrigins {
@@ -2202,11 +2207,12 @@ impl PageOrigins {
     }
 
     fn with_tail(mut self, tail: PageTail) -> Self {
-        self.repeat_sides = tail == PageTail::Sides && self.scheduled_steps.len() == 3;
+        let n = self.scheduled_steps.len();
+        self.repeat_sides = tail == PageTail::Sides && n >= 3;
         if self.repeat_sides {
             // Use the mean only for the initial page-index estimate. The
             // boundary checks below use each actual step, including ties.
-            self.fixed_step = self.scheduled_steps[1].midpoint(self.scheduled_steps[2]);
+            self.fixed_step = self.scheduled_steps[n - 2].midpoint(self.scheduled_steps[n - 1]);
         }
         if self.repeat_sides || (tail == PageTail::Cumulative && !self.scheduled_steps.is_empty()) {
             self.tail = Some(RefCell::default());
@@ -2217,7 +2223,7 @@ impl PageOrigins {
     fn step_at(&self, page_index: u32) -> f32 {
         let page = page_index as usize;
         let index = if self.repeat_sides {
-            page_side_slot(page)
+            page_side_slot(page, self.scheduled_steps.len())
         } else {
             page
         };
@@ -2246,7 +2252,7 @@ impl PageOrigins {
         while tail.len() < needed {
             let last = tail.last().copied().unwrap_or(scheduled_end);
             let step = if self.repeat_sides {
-                self.scheduled_steps[page_side_slot(scheduled_pages + tail.len())]
+                self.scheduled_steps[page_side_slot(scheduled_pages + tail.len(), scheduled_pages)]
             } else {
                 self.fixed_step
             };
@@ -2259,14 +2265,16 @@ impl PageOrigins {
         if self.repeat_sides {
             // Distant probes must not allocate one entry per page. Count
             // complete pairs and the possible final unmatched step.
-            let left = f64::from(self.scheduled_steps[1]);
-            let right = f64::from(self.scheduled_steps[2]);
+            let left = f64::from(self.scheduled_steps[scheduled_pages - 2]);
+            let right = f64::from(self.scheduled_steps[scheduled_pages - 1]);
             let remaining = extra - needed;
             let pairs = (remaining / 2) as f64 * (left + right);
             let last = if remaining.is_multiple_of(2) {
                 0.0
             } else {
-                f64::from(self.scheduled_steps[page_side_slot(scheduled_pages + needed)])
+                f64::from(
+                    self.scheduled_steps[page_side_slot(scheduled_pages + needed, scheduled_pages)],
+                )
             };
             return (f64::from(tail[needed - 1]) + pairs + last) as f32;
         }
