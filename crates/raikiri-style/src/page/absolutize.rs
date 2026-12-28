@@ -9,10 +9,10 @@ use crate::property::{
     BorderStyle, BoxShadowItem, ColumnWidthValue, ColumnsShorthand, CssPosition, CssPositionOffset,
     FlexBasisValue, FlexShorthand, FontShorthand, FontShorthandSize, GapShorthand, GridShorthand,
     GridTemplateTracks, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, Outline, OutlineColor, OutlineStyle, OverflowXY, PaddingValue,
-    PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand, TextDecorationThickness,
-    TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength, TextUnderlineOffset,
-    TransformFunction, resolve_overflow,
+    LengthPercentageOrCalc, OffsetAnchor, OffsetPosition, Outline, OutlineColor, OutlineStyle,
+    OverflowXY, PaddingValue, PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand,
+    TextDecorationThickness, TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength,
+    TextUnderlineOffset, TransformFunction, resolve_overflow,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedLength, ComputedLengthPercentage,
@@ -1237,5 +1237,15 @@ pub(super) fn absolutize_in_page_context(
         // Only `translate` carries lengths; `rotate` and `scale` pass through.
         PropertyValue::Translate(f) => PropertyValue::Translate(f.map(|f| basis.transform_function(f))),
         v @ (PropertyValue::Rotate(_) | PropertyValue::Scale(_)) => v,
+        // `offset-path` keeps its lengths for the painter, like `clip-path`.
+        v @ (PropertyValue::OffsetPath(_) | PropertyValue::OffsetRotate(_)) => v,
+        PropertyValue::OffsetDistance(v) => PropertyValue::OffsetDistance(basis.signed_lpc(v)),
+        PropertyValue::OffsetPosition(OffsetPosition::Position(v)) => {
+            PropertyValue::OffsetPosition(OffsetPosition::Position(basis.css_position(v)))
+        }
+        PropertyValue::OffsetAnchor(OffsetAnchor::Position(v)) => {
+            PropertyValue::OffsetAnchor(OffsetAnchor::Position(basis.css_position(v)))
+        }
+        v @ (PropertyValue::OffsetPosition(_) | PropertyValue::OffsetAnchor(_)) => v,
     }
 }

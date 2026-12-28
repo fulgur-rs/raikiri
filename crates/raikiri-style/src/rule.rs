@@ -525,6 +525,11 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | Opacity
         | Isolation
         | TransformBox
+        | OffsetPath
+        | OffsetDistance
+        | OffsetPosition
+        | OffsetAnchor
+        | OffsetRotate
         | BoxDecorationBreak
         | MixBlendMode
         | BackgroundBlendMode
@@ -1142,6 +1147,11 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // §3.4.2/§3.4.1) — same shape as object-fit/opacity above.
         | PropertyValue::Isolation(_)
         | PropertyValue::TransformBox(_)
+        | PropertyValue::OffsetPath(_)
+        | PropertyValue::OffsetDistance(_)
+        | PropertyValue::OffsetPosition(_)
+        | PropertyValue::OffsetAnchor(_)
+        | PropertyValue::OffsetRotate(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)
         | PropertyValue::BackgroundBlendMode(_)

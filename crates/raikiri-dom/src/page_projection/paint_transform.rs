@@ -113,6 +113,8 @@ pub(crate) fn translation_only(cv: &ComputedValues) -> bool {
 pub(crate) struct Affine(pub(crate) [f64; 6]);
 
 impl Affine {
+    pub(crate) const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
     pub(crate) fn translate(x: f64, y: f64) -> Self {
         Self([1.0, 0.0, 0.0, 1.0, x, y])
     }
@@ -137,8 +139,15 @@ impl Affine {
 }
 
 /// The product of `cv`'s transform functions, with percentages resolved
-/// against a `width` by `height` box.
-pub(crate) fn function_matrix(cv: &ComputedValues, width: f64, height: f64) -> Affine {
+/// against a `width` by `height` box. `offset` is the element's offset
+/// transform about its transform origin, which stands where `offset-path`
+/// places it in the list.
+pub(crate) fn function_matrix(
+    cv: &ComputedValues,
+    width: f64,
+    height: f64,
+    offset: Affine,
+) -> Affine {
     let skew = |x: f32, y: f32| {
         Affine([
             1.0,
@@ -171,6 +180,7 @@ pub(crate) fn function_matrix(cv: &ComputedValues, width: f64, height: f64) -> A
             ComputedTransformFunction::Skew(x, y) => skew(x.0, y.0),
             ComputedTransformFunction::SkewX(x) => skew(x.0, 0.0),
             ComputedTransformFunction::SkewY(y) => skew(0.0, y.0),
+            ComputedTransformFunction::OffsetPath => offset,
         });
     }
     matrix
@@ -255,7 +265,7 @@ pub fn layout_reference_insets(
 pub(crate) fn is_singular(cv: &ComputedValues) -> bool {
     // The linear part does not depend on the box, and a percentage
     // translation of a finite box is finite.
-    !function_matrix(cv, 1.0, 1.0).is_invertible()
+    !function_matrix(cv, 1.0, 1.0, Affine::IDENTITY).is_invertible()
 }
 
 /// The transform of a box painted at `rect`, which carries `cv`'s
@@ -283,7 +293,7 @@ pub(crate) fn box_transform(
         paint_y + position_offset(cv.transform_origin.vertical, height),
     );
     let matrix = Affine::translate(origin.0, origin.1)
-        .then(function_matrix(cv, width, height))
+        .then(function_matrix(cv, width, height, Affine::IDENTITY))
         .then(Affine::translate(-origin.0, -origin.1));
     let [a, b, c, d, e, f] = matrix.0.map(|value| value as f32);
     PaintTransform::new(a, b, c, d, e, f)
@@ -353,7 +363,12 @@ pub(super) fn element_transform(
         origin.0 - f64::from(ancestors.0),
         origin.1 - f64::from(ancestors.1),
     )
-    .then(function_matrix(cv, width, height))
+    .then(function_matrix(
+        cv,
+        width,
+        height,
+        super::motion_path::offset_matrix(document, cascade, id),
+    ))
     .then(Affine::translate(
         f64::from(ancestors.0) - origin.0 + f64::from(offset.0),
         f64::from(ancestors.1) - origin.1 + f64::from(offset.1),

@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 218;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 220;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5387,6 +5387,30 @@ property_key_samples! {
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
     TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
+    // CSS Motion Path 1 §2 — non-initial values; the lengths are relative
+    // so that page absolutization has work to do.
+    OffsetPath => PropertyValue::OffsetPath(crate::property::OffsetPath::Ray {
+        ray: crate::property::RayFunction {
+            angle: crate::property::Angle(30.0),
+            size: crate::property::RaySize::Sides,
+            contain: true,
+            position: None,
+        },
+        coord_box: Some(GeometryBox::PaddingBox),
+    }),
+    OffsetDistance => PropertyValue::OffsetDistance(LengthPercentageOrCalc::Length(Length::Em(2.0))),
+    OffsetPosition => PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(CssPosition {
+        horizontal: CssPositionOffset::Start(Length::Em(2.0)),
+        vertical: CssPositionOffset::End(Length::Rem(1.0)),
+    })),
+    OffsetAnchor => PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(CssPosition {
+        horizontal: CssPositionOffset::End(Length::Em(1.0)),
+        vertical: CssPositionOffset::Start(Length::Rem(2.0)),
+    })),
+    OffsetRotate => PropertyValue::OffsetRotate(crate::property::OffsetRotate {
+        mode: crate::property::OffsetRotateMode::Reverse,
+        angle: crate::property::Angle(30.0),
+    }),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -5990,6 +6014,11 @@ property_value_variant_registry! {
     Opacity,
     Isolation,
     TransformBox,
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
@@ -6898,6 +6927,13 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
             | PropertyValue::TransformBox(_)
+            // `offset-rotate` holds only an angle; the lengths of an
+            // `offset-path` shape are resolved where the path is laid out.
+            | PropertyValue::OffsetRotate(_)
+            | PropertyValue::OffsetPath(_)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Normal)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Auto)
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Auto)
             | PropertyValue::MixBlendMode(_)
             | PropertyValue::BoxDecorationBreak(_)
             | PropertyValue::Contain(_)
@@ -6928,6 +6964,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 length_percentage_or_calc(*tx).or_else(|| length_percentage_or_calc(*ty))
             }
             PropertyValue::Translate(_) | PropertyValue::Rotate(_) | PropertyValue::Scale(_) => None,
+            PropertyValue::OffsetDistance(distance) => length_percentage_or_calc(*distance),
+            PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(pos))
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(pos)) => {
+                position_offset_residue(pos.horizontal)
+                    .or_else(|| position_offset_residue(pos.vertical))
+            }
             | PropertyValue::Filter(_) => None,
             // `table-layout` (CSS Tables 3 §4) / `border-collapse` (CSS
             // Tables 3 §6) / `caption-side` (§7) / `empty-cells` (§8) carry

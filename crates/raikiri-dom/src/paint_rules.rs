@@ -764,6 +764,17 @@ pub fn pseudo_box_transform(
     Some((!is_singular(cv)).then(|| box_transform(cv, rect, edges)))
 }
 
+/// The offset transform that `offset-path` gives element `id` (CSS Motion
+/// Path 1 §4), as the matrix `[a, b, c, d, e, f]` about the element's
+/// transform origin, which stands for
+/// [`ComputedTransformFunction::OffsetPath`] in its transform list: the
+/// identity when the element has no `offset-path` or no layout.
+///
+/// [`ComputedTransformFunction::OffsetPath`]: raikiri_style::resolve::ComputedTransformFunction::OffsetPath
+pub fn offset_transform(document: &Document, cascade: &CascadeResult, id: usize) -> [f64; 6] {
+    crate::page_projection::motion_path::offset_matrix(document, cascade, id).0
+}
+
 /// Whether the pseudo-element with generated id `id` composites its boxes,
 /// images and text as one group in its paragraph: one with an opacity below
 /// one (see [`pseudo_opacity_layer`]), or one with a transform of its own
