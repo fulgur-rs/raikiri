@@ -238,3 +238,14 @@ fn an_offset_is_added_to_every_branch_outcome() {
     assert_eq!(offset.resolve(400.0), 21.0);
     assert!(offset.has_percentage());
 }
+
+#[test]
+fn a_comparison_is_subtracted_from_a_length() {
+    let base = ComputedLengthMath::from_length(CalcLengthPercentage {
+        px: 30.0,
+        percent: 0.0,
+    });
+    let difference = base.minus(&computed("max(10px, 10%)"));
+    assert_eq!(difference.resolve(0.0), 20.0);
+    assert_eq!(difference.resolve(230.0), 7.0);
+}

@@ -5,13 +5,14 @@
 
 use raikiri_style::ComputedValues;
 use raikiri_style::property::{
-    CalcLengthPercentage, Direction, FloatValue, TextTransform, WritingMode,
+    CalcLengthPercentage, ComputedLengthMath, Direction, FloatValue, TextTransform, WritingMode,
 };
 use raikiri_style::resolve::{
     ComputedLength, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
     ComputedLineHeight, ComputedPadding,
 };
 use shodo::font::FontCollection;
+use std::sync::Arc;
 
 /// How an initial letter is sized and placed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,14 +151,23 @@ impl InitialLetter {
             WritingMode::SidewaysLr => (&mut margin.left, self.top, &padding.left, &border.left),
             _ => (&mut margin.top, self.top, &padding.top, &border.top),
         };
-        let edge = padding_length(padding);
-        *start = offset_margin(
-            start,
-            CalcLengthPercentage {
-                percent: -edge.percent,
-                px: offset - edge.px - border.width().px(),
-            },
-        );
+        let moved = offset_margin(start, length(offset - border.width().px()));
+        *start = match padding {
+            ComputedPadding::Linear(padding) => {
+                let padding = padding_length(padding);
+                offset_margin(
+                    &moved,
+                    CalcLengthPercentage {
+                        percent: -padding.percent,
+                        px: -padding.px,
+                    },
+                )
+            }
+            // A comparison keeps its percentage basis until layout.
+            ComputedPadding::Math(padding) => {
+                ComputedLengthPercentageOrAuto::Math(margin_math(&moved).minus(padding))
+            }
+        };
         // Its box ends at the bottom of its ink, on the block-end side
         // where its glyph faces down. A `vertical-lr` letter turns its
         // descent to the block start, where its box is not trimmed.
@@ -190,46 +200,63 @@ fn length(px: f32) -> CalcLengthPercentage {
     CalcLengthPercentage { percent: 0.0, px }
 }
 
-/// The padding `padding` as a length and a percentage of the containing
-/// block's inline size, the basis it shares with margins. A comparison
-/// function is resolved without that basis.
-fn padding_length(padding: &ComputedPadding) -> CalcLengthPercentage {
+/// The linear padding `padding` as a length and a percentage of the
+/// containing block's inline size, the basis it shares with margins.
+fn padding_length(padding: &ComputedLengthPercentageOrCalc) -> CalcLengthPercentage {
     match padding {
-        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px)) => length(*px),
-        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
-            CalcLengthPercentage {
-                percent: *percent,
-                px: 0.0,
-            }
-        }
-        ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => *calc,
-        ComputedPadding::Math(_) => length(padding.resolve(0.0)),
+        ComputedLengthPercentageOrCalc::Px(px) => length(*px),
+        ComputedLengthPercentageOrCalc::Percent(percent) => CalcLengthPercentage {
+            percent: *percent,
+            px: 0.0,
+        },
+        ComputedLengthPercentageOrCalc::Calc(calc) => *calc,
+    }
+}
+
+/// The margin `margin` as a length and a percentage, when it is linear. An
+/// `auto` margin of a float is zero.
+fn margin_length(margin: &ComputedLengthPercentageOrAuto) -> CalcLengthPercentage {
+    match margin {
+        ComputedLengthPercentageOrAuto::Px(px) => length(*px),
+        ComputedLengthPercentageOrAuto::Percent(percent) => CalcLengthPercentage {
+            percent: *percent,
+            px: 0.0,
+        },
+        ComputedLengthPercentageOrAuto::Calc(calc) => *calc,
+        _ => length(0.0),
+    }
+}
+
+/// The margin `margin` as a comparison expression.
+fn margin_math(margin: &ComputedLengthPercentageOrAuto) -> Arc<ComputedLengthMath> {
+    match margin {
+        ComputedLengthPercentageOrAuto::Math(math) => Arc::clone(math),
+        _ => ComputedLengthMath::from_length(margin_length(margin)),
     }
 }
 
 /// The margin `margin` moved by `offset`, keeping its percentage and any
-/// comparison it holds. An `auto` margin of a float is zero.
+/// comparison it holds.
 fn offset_margin(
     margin: &ComputedLengthPercentageOrAuto,
     offset: CalcLengthPercentage,
 ) -> ComputedLengthPercentageOrAuto {
-    let (percent, px) = match margin {
-        ComputedLengthPercentageOrAuto::Px(px) => (0.0, *px),
-        ComputedLengthPercentageOrAuto::Percent(percent) => (*percent, 0.0),
-        ComputedLengthPercentageOrAuto::Calc(calc) => (calc.percent, calc.px),
+    match margin {
         ComputedLengthPercentageOrAuto::Math(math) => {
-            return ComputedLengthPercentageOrAuto::Math(math.offset_by(offset));
+            ComputedLengthPercentageOrAuto::Math(math.offset_by(offset))
         }
-        _ => (0.0, 0.0),
-    };
-    let moved = CalcLengthPercentage {
-        percent: percent + offset.percent,
-        px: px + offset.px,
-    };
-    if moved.percent == 0.0 {
-        ComputedLengthPercentageOrAuto::Px(moved.px)
-    } else {
-        ComputedLengthPercentageOrAuto::Calc(moved)
+        _ => {
+            let base = margin_length(margin);
+            let moved = CalcLengthPercentage {
+                percent: base.percent + offset.percent,
+                px: base.px + offset.px,
+            };
+            if moved.percent == 0.0 {
+                ComputedLengthPercentageOrAuto::Px(moved.px)
+            } else {
+                ComputedLengthPercentageOrAuto::Calc(moved)
+            }
+        }
     }
 }
 

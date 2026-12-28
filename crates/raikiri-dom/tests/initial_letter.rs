@@ -198,6 +198,17 @@ fn the_letter_border_and_padding_do_not_move_its_glyph() {
         origins(body, &["A", "bc", "jkl"]),
         [[0.0, 66.0], [80.0, 18.0], [80.0, 90.0]]
     );
+    // A percentage that wins its comparison resolves against the
+    // paragraph's width, 23px here, and still leaves the glyph in place,
+    // as it does beside a comparison in the margin.
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                padding-top: max(10px, 10%) }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 66.0], [80.0, 18.0]]);
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                padding-top: max(10px, 10%); margin-top: max(10px, 1%) }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 76.0], [80.0, 18.0]]);
 }
 
 #[test]
