@@ -204,7 +204,7 @@ fn running_element_content_is_not_resolved_as_marker_text() {
             fetch: Default::default(),
         }],
         &[] as &[(&str, &str)],
-        false,
+        None,
         1,
         &CounterSnapshot::default(),
         &CounterStyleRegistry::default(),
@@ -253,7 +253,7 @@ fn custom_counter_styles_reach_default_and_explicit_markers() {
     let marker = marker_content_text(
         &explicit,
         &[] as &[(&str, &str)],
-        false,
+        None,
         1,
         &CounterSnapshot::default(),
         &cascade.counter_styles,
@@ -468,7 +468,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
     let mut counters = CounterSnapshot::default();
     counters.insert(raikiri_traits::Symbol::new("chapter"), vec![1, 3]);
     assert_eq!(
-        marker_content_text(&components, &[("<", ">")], false, 2, &counters, &registry,),
+        marker_content_text(&components, &[("<", ">")], None, 2, &counters, &registry,),
         Some("<(2II1.3>".to_string())
     );
     let mut list_item_counters = CounterSnapshot::default();
@@ -479,7 +479,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
         marker_content_text(
             &components,
             &[] as &[(&str, &str)],
-            false,
+            None,
             2,
             &list_item_counters,
             &registry,
@@ -490,7 +490,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
         marker_content_text(
             &[],
             &[] as &[(&str, &str)],
-            true,
+            Some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
             1,
             &CounterSnapshot::default(),
             &registry,
@@ -508,7 +508,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
                 ContentComponent::Quote(QuoteKeyword::NoCloseQuote),
             ],
             &[] as &[(&str, &str)],
-            true,
+            Some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
             1,
             &CounterSnapshot::default(),
             &registry,
@@ -535,7 +535,7 @@ fn marker_quotes_repeat_the_last_explicit_pair_and_nest_the_auto_marks() {
         marker_content_text(
             &components,
             quotes,
-            quotes_auto,
+            quotes_auto.then_some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
             1,
             &CounterSnapshot::default(),
             &registry,

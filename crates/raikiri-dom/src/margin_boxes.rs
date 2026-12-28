@@ -1323,7 +1323,9 @@ fn resolved_margin_content(
             }
             // A quote still moves the nesting depth once the text is full.
             ContentComponent::Quote(keyword) => {
-                let quote = quote_depth.apply(*keyword, quotes, quotes_auto);
+                let auto =
+                    quotes_auto.then(|| crate::generated_content::page_quote_marks(document));
+                let quote = quote_depth.apply(*keyword, quotes, auto);
                 full || push(&mut text, quote)
             }
             // An image goes in the line of the text where it is listed.
