@@ -124,3 +124,19 @@ fn the_letter_sinks_into_the_lines_of_its_paragraph() {
         [[0.0, 66.0], [80.0, 18.0], [80.0, 66.0], [80.0, 90.0]]
     );
 }
+
+#[test]
+fn the_letter_spans_lines_of_any_line_height() {
+    // `normal` lines of Ahem are 20px tall, its ascent and descent; `1.2`
+    // lines are 24px.
+    for (line_height, [letter, third]) in [("normal", [56.0, 56.0]), ("1.2", [66.0, 66.0])] {
+        let body = format!(
+            "<style>p::first-letter {{ initial-letter: 3 }}</style>\
+             <p style='margin: 0; width: 230px; line-height: {line_height}'>Abc<br>def<br>ghi</p>"
+        );
+        let [a, ghi] = origins(&body, &["A", "ghi"])[..] else {
+            unreachable!()
+        };
+        assert_eq!([a[1], ghi[1]], [letter, third], "{line_height}");
+    }
+}

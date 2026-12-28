@@ -638,17 +638,18 @@ impl FirstLetter {
                     // Without the metrics to size it, the letter still
                     // floats, at its own size.
                     super::initial_letter::float_at_start(&mut style.computed);
-                    if let Some(initial) = super::initial_letter::initial_letter(
+                    let initial = super::initial_letter::initial_letter(
                         &style.computed,
                         &cascade.computed[self.origin],
                         &text[range.clone()],
                         fonts,
-                    ) {
+                    );
+                    first_baseline = initial.and_then(|initial| {
                         let mut computed: Vec<_> =
                             styles.iter_mut().map(|style| &mut style.computed).collect();
                         initial.apply(&mut computed);
-                        first_baseline = initial.first_baseline;
-                    }
+                        initial.first_baseline
+                    });
                 }
                 builder.push_out_of_flow(NodeId(key as u64), OutOfFlowKind::Float);
                 self.floated = Some(FloatedLetter {
