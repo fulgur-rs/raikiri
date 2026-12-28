@@ -5479,7 +5479,7 @@ property_key_samples! {
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
-    // CSS Borders 4 §6 — a single non-initial shape.
+    // CSS Borders 4 §7 — a single non-initial shape.
     BorderShape => PropertyValue::BorderShape(crate::property::BorderShape::Shapes(Box::new(crate::property::BorderShapes {
                 outer: crate::property::BorderShapeItem {
                     shape: crate::property::BasicShape::Circle(crate::property::CircleShape { radius: None, position: None }),

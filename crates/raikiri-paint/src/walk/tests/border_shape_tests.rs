@@ -1,4 +1,4 @@
-//! Paint of boxes with a `border-shape` (CSS Borders 4 §6).
+//! Paint of boxes with a `border-shape` (CSS Borders 4 §7).
 
 use super::*;
 
@@ -207,11 +207,68 @@ fn a_border_area_background_fills_the_shaped_border() {
         ),
         &[((5, 5), GREEN), ((15, 50), GREEN), ((50, 50), BLACK)],
     );
-    // A text-clipped layer paints under one clip with the others.
+    // Beside a text-clipped layer, a border-area layer still fills the
+    // shaped border.
     border_shape_pixel(
         &format!(
-            "<div style='{BOX};border:10px solid transparent;background-image:linear-gradient(green,green),linear-gradient(black,black);background-clip:text,border-box;border-shape:inset(0) inset(20px)'></div>"
+            "<div style='{BOX};border:10px solid transparent;background-image:linear-gradient(green,green),linear-gradient(black,black);background-clip:text,border-area;border-shape:inset(0) inset(20px)'></div>"
         ),
-        &[((5, 5), WHITE), ((50, 50), BLACK)],
+        &[((5, 5), BLACK), ((50, 50), WHITE)],
     );
+}
+
+#[test]
+fn background_runs_clipped_apart_warn_of_a_blend_across_them() {
+    // The runs of layers paint in one group, so the stroke of a margin-box
+    // shape past the border box still shows; a layer of an upper run blends
+    // only within its run, with a warning.
+    let markup = format!(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(yellow,yellow),linear-gradient(cyan,cyan);background-clip:border-box,border-area;background-blend-mode:multiply,normal;border-shape:circle() margin-box'></div></body>"
+    );
+    corner_shape_pixel(&markup, &[((50, 2), [0, 255, 255, 255])]);
+    assert_eq!(
+        image_warning_details(&markup, &SizedPixels { at_size: None }),
+        [
+            "background-blend-mode on a box with border-shape blends a layer only with the layers clipped alike next to it; the layers clipped otherwise under it were left out"
+        ]
+    );
+}
+
+/// Whether every pixel from `x0`, `y0` up to `x1`, `y1` of the paint of
+/// `body` is white.
+fn region_is_white(body: &str, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> bool {
+    let scene = transform_markup_scene(&format!("<body style='margin:0'>{body}</body>"));
+    let rgba = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |out| out.append_scene(scene, Affine::IDENTITY),
+        100,
+        100,
+    );
+    (y0..y1).all(|y| (x0..x1).all(|x| rgba[(y * 100 + x) * 4..][..4] == WHITE))
+}
+
+#[test]
+fn column_rules_and_markers_are_clipped_inside_the_stroke() {
+    // The stroke of a 20px circle covers distances 15 to 25 from the
+    // center: the rule between the columns shows only inside it.
+    let rules = |shape: &str| {
+        format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;columns:2;column-gap:10px;column-rule:10px solid green;{shape}'><div style='height:160px'></div></div>"
+        )
+    };
+    border_shape_pixel(
+        &rules("border-shape:circle(20px)"),
+        &[((50, 12), WHITE), ((50, 40), GREEN)],
+    );
+    border_shape_pixel(&rules(""), &[((50, 12), GREEN)]);
+    // The marker at the top left corner of the content lies outside it.
+    let marker = |shape: &str| {
+        format!(
+            "<ul style='{BOX};margin:0;padding:0;border:10px solid black;overflow:hidden;list-style-position:inside;font-size:16px;{shape}'><li></li></ul>"
+        )
+    };
+    assert!(region_is_white(
+        &marker("border-shape:circle(20px)"),
+        (10, 10, 28, 28)
+    ));
+    assert!(!region_is_white(&marker(""), (10, 10, 28, 28)));
 }

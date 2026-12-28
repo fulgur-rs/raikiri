@@ -325,7 +325,7 @@ pub(super) fn clip_path_shape(
 }
 
 /// The paths of the `border-shape` of `cv`, in the coordinates of `boxes`,
-/// or `None` for `none` (CSS Borders 4 §6). `root` is the style of the root
+/// or `None` for `none` (CSS Borders 4 §7). `root` is the style of the root
 /// element, which `rem` and `rlh` lengths resolve against.
 pub(super) fn border_shape_paths(
     cv: &ComputedValues,
@@ -349,7 +349,7 @@ pub(super) fn border_shape_paths(
         .zip(shapes.inner_box())
         .map(|(inner, reference)| path(inner, reference, 0.0));
     // A single shape is stroked along its middle, so the inside edge of the
-    // border is half its width inside the shape (CSS Borders 4 §6.2).
+    // border is half its width inside the shape (CSS Borders 4 §7.2).
     let content = match &inner {
         Some(inner) => inner.clone(),
         None => {
@@ -384,10 +384,9 @@ fn resolve_context(root: &ComputedValues, viewport: (f32, f32)) -> ResolveContex
     .with_viewport(viewport.0, viewport.1)
 }
 
-/// The outline of `shape` in the reference box `rect`, and its fill rule, or
-/// `None` for a shape that the parser does not produce.
-/// The path of `shape` in the reference box `rect`, moved `shrink` inward
-/// along its normals. A `path()` does not move.
+/// The outline of `shape` in the reference box `rect`, moved `shrink` inward
+/// along its normals, and its fill rule, or `None` for a shape that the
+/// parser does not produce. A `path()` does not move.
 fn basic_shape_path(
     shape: &BasicShape,
     rect: Rect,

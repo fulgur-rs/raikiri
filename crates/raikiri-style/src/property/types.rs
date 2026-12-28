@@ -11110,7 +11110,7 @@ pub enum ClipPath {
 
 /// The reference box of a shape in `border-shape`: a `<geometry-box>`, or
 /// `half-border-box`, the box halfway between the border box and the padding
-/// box (CSS Borders 4 §6.3
+/// box (CSS Borders 4 §7.3
 /// <https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box>).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BorderShapeBox {
@@ -11144,7 +11144,7 @@ pub struct BorderShapes {
 impl BorderShapes {
     /// The reference box of the outer shape: `half-border-box` for a single
     /// shape and the border box for the first of two, unless one is given
-    /// (CSS Borders 4 §6.3).
+    /// (CSS Borders 4 §7.3).
     pub fn outer_box(&self) -> BorderShapeBox {
         self.outer.reference.unwrap_or(if self.inner.is_some() {
             BorderShapeBox::Geometry(GeometryBox::BorderBox)
@@ -11154,7 +11154,7 @@ impl BorderShapes {
     }
 
     /// The reference box of the inner shape: the padding box unless one is
-    /// given (CSS Borders 4 §6.3).
+    /// given (CSS Borders 4 §7.3).
     pub fn inner_box(&self) -> Option<BorderShapeBox> {
         self.inner.as_ref().map(|inner| {
             inner
@@ -11164,7 +11164,7 @@ impl BorderShapes {
     }
 }
 
-/// Specified and computed value of `border-shape` (CSS Borders 4 §6
+/// Specified and computed value of `border-shape` (CSS Borders 4 §7
 /// <https://drafts.csswg.org/css-borders-4/#border-shape>):
 /// `none | [ <basic-shape> <geometry-box>? ]{1,2}`. **Non-inherited**.
 ///
@@ -13266,7 +13266,7 @@ pub enum PropertyValue {
     /// Masking Level 1 §5.1; see [`ClipPath`]). Appended as a new 1:1
     /// disjoint field under the placement rule in [`PropertyKey`].
     ClipPath(ClipPath),
-    /// `border-shape` (CSS Borders 4 §6) — see [`BorderShape`].
+    /// `border-shape` (CSS Borders 4 §7) — see [`BorderShape`].
     BorderShape(BorderShape),
     /// `transform` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 1 §4; see [`TransformFunction`]). `none` is represented by an

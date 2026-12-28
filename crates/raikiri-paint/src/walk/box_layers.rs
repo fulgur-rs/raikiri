@@ -5,8 +5,8 @@ use super::child_frames::{ChildFrames, ChildPlan};
 use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
-use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
-use super::{paint_generated_pseudo_in, push_overflow_clip};
+use super::paint_generated_pseudo_in;
+use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks, overflow_shape_key};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
@@ -500,29 +500,21 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         ) {
             self.begin_clip_scope(!element.paints_on_page);
             let transform = self.scene.transform;
-            // A `border-shape` clips the overflow to its inner shape, as
-            // border radii do (CSS Borders 4 §6.5.3).
-            let shape = (resolved.clip_x && resolved.clip_y)
-                .then(|| {
-                    self.border_shape_paths(
-                        element,
-                        (paint_x, paint_y, layout.size.width, paint_height),
-                    )
-                })
-                .flatten()
-                .map(|paths| paths.content);
-            let clip = match &shape {
-                Some(shape) => {
-                    super::border_shape::push_overflow_shape(self.scene, shape, resolved)
-                }
-                None => push_overflow_clip(self.scene, resolved, &page_box),
-            };
+            let shape = self.overflow_shape(element, resolved);
+            let clip = super::border_shape::push_shaped_overflow_clip(
+                self.scene,
+                shape.as_ref(),
+                resolved,
+                &page_box,
+            );
             match shape {
                 Some(shape) => {
-                    self.overflow_shapes.insert(node_id, shape);
+                    self.overflow_shapes
+                        .insert(overflow_shape_key(node_id, resolved), shape);
                 }
                 None => {
-                    self.overflow_shapes.remove(&node_id);
+                    self.overflow_shapes
+                        .remove(&overflow_shape_key(node_id, resolved));
                 }
             }
             self.stack.push(PaintFrame::PopClip);

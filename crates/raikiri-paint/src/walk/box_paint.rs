@@ -11,8 +11,7 @@ use super::{
     paint_element_background, paint_element_border_image, paint_element_border_rounded,
     paint_element_border_with_top, paint_element_box_shadows, paint_element_inset_box_shadows,
     paint_element_outline, paint_generated_pseudo, paint_image, paint_list_marker_with_snapshots,
-    paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, push_overflow_clip,
-    solid_outline,
+    paint_outline_break_bars, pop_decoration_clip, push_decoration_clip, solid_outline,
 };
 use anyrender::PaintScene;
 use kurbo::{Affine, BezPath, Rect};
@@ -182,6 +181,11 @@ pub(super) fn push_split_line_clip(
     );
     scene.push_clip_layer(Affine::IDENTITY, &clip);
     true
+}
+
+/// Whether `layer` is clipped to the border area.
+fn is_border_area(layer: &raikiri_style::ComputedBackgroundLayer) -> bool {
+    layer.clip == raikiri_style::property::VisualBox::BorderArea
 }
 
 /// The clip that the content of the replaced element `element` paints inside.
@@ -639,10 +643,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // Propagation transfers only the background to the canvas;
         // shadows and borders still belong to the element's box.
         if self.canvas_owner != Some(node_id) {
-            match shaped {
-                Some(paths) => self.paint_shaped_background_layers(element, own, paths),
-                None => self.paint_background_layers(element, own, None, None),
-            }
+            self.paint_background_layers(element, own, shaped);
         }
         if table_part_clip.is_some() {
             self.scene.pop_layer();
@@ -893,63 +894,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
     }
 
     /// Paint the background color and layers of the box `own` of `element`.
-    /// Paint the background layers of the box `own` of `element`, which
-    /// has a `border-shape` with the paths `paths`. The shape a single shape
-    /// strokes, or the inner of two, which the border covers up to, clips
-    /// the layers, as in Chromium; the area of the border clips the
-    /// `border-area` ones (CSS Borders 4 §6.2).
-    fn paint_shaped_background_layers(
-        &mut self,
-        element: &ElementBox<'w>,
-        own: &OwnBox,
-        paths: &super::compositing::BorderShapePaths,
-    ) {
-        let layers = element.cv.background_layers();
-        let border_area = |layer: &raikiri_style::ComputedBackgroundLayer| {
-            layer.clip == raikiri_style::property::VisualBox::BorderArea
-        };
-        let inside = paths.inner.as_ref().unwrap_or(&paths.outer);
-        // Text-clipped layers paint in runs of their own, under one clip.
-        if super::has_text_clip(element.cv) || !layers.iter().any(border_area) {
-            super::border_shape::push_shape_clip(&mut *self.scene, inside);
-            self.paint_background_layers(element, own, None, None);
-            self.scene.pop_layer();
-            return;
-        }
-        // Runs of consecutive layers clipped alike, from the bottom one up.
-        let mut runs: Vec<(bool, (usize, usize))> = Vec::new();
-        for index in (0..layers.len()).rev() {
-            let area = border_area(&layers[index]);
-            match runs.last_mut() {
-                Some((last, (first, _))) if *last == area => *first = index,
-                _ => runs.push((area, (index, index))),
-            }
-        }
-        for (area, range) in runs {
-            let (clips, bounds) = if area {
-                let (clips, bounds) =
-                    super::border_shape::push_border_area_clip(&mut *self.scene, element.cv, paths);
-                (clips, Some(bounds))
-            } else {
-                super::border_shape::push_shape_clip(&mut *self.scene, inside);
-                (1, None)
-            };
-            self.paint_background_layers(element, own, Some(range), bounds);
-            for _ in 0..clips {
-                self.scene.pop_layer();
-            }
-        }
-    }
-
-    /// Paint the background layers of the box `own` of `element`, or only
-    /// those from the first to the last index of `range`; `border_area` is
-    /// the bounds of the shaped border their `border-area` clip is.
+    ///
+    /// A box with a `border-shape` with the paths `shape` clips its layers
+    /// to the shape a single shape strokes, or to the inner of two, which
+    /// the border covers up to, as in Chromium, and its `border-area` layers
+    /// to the area of the border (CSS Borders 4 §7.2).
     fn paint_background_layers(
         &mut self,
         element: &ElementBox<'w>,
         own: &OwnBox,
-        range: Option<(usize, usize)>,
-        border_area: Option<Rect>,
+        shape: Option<&super::compositing::BorderShapePaths>,
     ) {
         let cv = element.cv;
         let layers = cv.background_layers();
@@ -957,21 +911,45 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // consecutive layers clipped alike, from the bottom one up, and cuts
         // the text-clipped runs to its glyph mask, recorded by an earlier
         // walk of the page.
-        let passes: Vec<(TextClipPass, Option<(usize, usize)>)> = if range.is_some() {
-            vec![(TextClipPass::Unsupported, range)]
-        } else if matches!(self.text_clip_masks, TextClipMasks::Apply(_))
-            && super::has_text_clip(cv)
+        let passes: Vec<(TextClipPass, Option<(usize, usize)>)> = if matches!(
+            self.text_clip_masks,
+            TextClipMasks::Apply(_)
+        ) && super::has_text_clip(cv)
         {
             super::text_clip_runs(layers)
         } else {
             vec![(TextClipPass::Unsupported, None)]
+        };
+        // A shaped border area clips the `border-area` layers apart from
+        // the others: each pass splits into runs of layers clipped alike.
+        let border_area = shape.map(|paths| super::border_shape::border_area_bounds(cv, paths));
+        let runs: Vec<(TextClipPass, Option<(usize, usize)>, bool)> = match border_area {
+            Some(_) if layers.iter().any(is_border_area) => passes
+                .iter()
+                .flat_map(|&(pass, range)| {
+                    let (first, last) = range.unwrap_or((0, layers.len() - 1));
+                    let mut runs: Vec<(TextClipPass, Option<(usize, usize)>, bool)> = Vec::new();
+                    for index in (first..=last).rev() {
+                        let area = is_border_area(&layers[index]);
+                        match runs.last_mut() {
+                            Some((_, Some((first, _)), last)) if *last == area => *first = index,
+                            _ => runs.push((pass, Some((index, index)), area)),
+                        }
+                    }
+                    runs
+                })
+                .collect(),
+            _ => passes
+                .iter()
+                .map(|&(pass, range)| (pass, range, false))
+                .collect(),
         };
         // Painted in runs, the layers blend in one isolated group around
         // them all (CSS Compositing and Blending 1 §3.4.3). A text-clipped
         // run paints in a group of its own that the glyph mask cuts, so its
         // layers blend only with the layers of the run.
         let isolated =
-            passes.iter().any(|(_, range)| range.is_some()) && super::background_blends(layers);
+            runs.iter().any(|(_, range, _)| range.is_some()) && super::background_blends(layers);
         if isolated {
             let group = Rect::new(
                 own.x.into(),
@@ -979,16 +957,34 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 (own.x + own.width).into(),
                 (own.y + own.background_height).into(),
             );
+            let group = border_area.map_or(group, |bounds| group.union(bounds));
             self.scene
                 .push_layer(Mix::Normal, 1.0, Affine::IDENTITY, &group, None, None);
             self.warnings
                 .extend(super::text_clip_blend_warning(layers, &passes));
+            if runs.len() > passes.len() {
+                self.warnings.extend(super::border_shape::run_blend_warning(
+                    layers,
+                    runs.iter().map(|&(_, range, _)| range),
+                ));
+            }
         }
-        for (run, &(pass, range)) in passes.iter().enumerate() {
+        for (run, &(pass, range, area)) in runs.iter().enumerate() {
+            let clips = match shape {
+                Some(paths) if area => {
+                    super::border_shape::push_border_area_clip(&mut *self.scene, cv, paths)
+                }
+                Some(paths) => {
+                    let inside = paths.inner.as_ref().unwrap_or(&paths.outer);
+                    super::border_shape::push_shape_clip(&mut *self.scene, inside);
+                    1
+                }
+                None => 0,
+            };
             let env = BackgroundEnv {
                 text_clip: pass,
                 layers: range,
-                shaped_border: border_area,
+                shaped_border: border_area.filter(|_| area),
                 ..self.background_env(element)
             };
             if pass == TextClipPass::Text {
@@ -997,6 +993,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 });
             } else {
                 self.paint_background_run(element, own, env, run == 0);
+            }
+            for _ in 0..clips {
+                self.scene.pop_layer();
             }
         }
         if isolated {
@@ -1088,8 +1087,6 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
     }
 
-    /// Paint the border of the box `own` of `element` over its background,
-    /// or its border image, which replaces the border styles.
     /// Paint the border of `element` that its `border-shape` `paths` give,
     /// cut at the page area where it leaves it.
     fn paint_border_shape(
@@ -1106,6 +1103,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
     }
 
+    /// Paint the border of the box `own` of `element` over its background,
+    /// or its border image, which replaces the border styles.
     fn paint_borders(
         &mut self,
         element: &ElementBox<'w>,
@@ -1335,26 +1334,14 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             .flatten();
         // A `border-shape` clips the content to the inside edge of its
         // border, as it clips the overflow of a block.
-        let shape = content_clip
-            .filter(|clip| clip.clip_x && clip.clip_y)
-            .and_then(|_| {
-                self.border_shape_paths(
-                    element,
-                    (
-                        element.paint_x,
-                        element.paint_y,
-                        element.layout.size.width,
-                        element.layout.size.height,
-                    ),
-                )
-            });
+        let shape = content_clip.and_then(|clip| self.overflow_shape(element, clip));
         if let Some(clip) = content_clip {
-            let rect = match &shape {
-                Some(paths) => {
-                    super::border_shape::push_overflow_shape(&mut *self.scene, &paths.content, clip)
-                }
-                None => push_overflow_clip(&mut *self.scene, clip, &self.page_box),
-            };
+            let rect = super::border_shape::push_shaped_overflow_clip(
+                &mut *self.scene,
+                shape.as_ref(),
+                clip,
+                &self.page_box,
+            );
             if let Some(t) = self.trace.as_deref_mut() {
                 t.push(crate::PaintTraceEvent::PushOverflowClip(
                     node_id,
@@ -1544,7 +1531,6 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             content_height,
             ..
         } = self.geometry;
-        let scene = &mut *self.scene;
         if has_column_rules && !raikiri_dom::paint_rules::hides_own_box(cv) {
             // Rules and markers obey the owner's overflow independently,
             // preserving their order before the owner's inline content.
@@ -1560,8 +1546,15 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     layout.border.left,
                 ),
             );
+            let shape = rule_clip.and_then(|resolved| self.overflow_shape(element, resolved));
+            let scene = &mut *self.scene;
             if let Some(resolved) = rule_clip {
-                push_overflow_clip(scene, resolved, &page_box);
+                super::border_shape::push_shaped_overflow_clip(
+                    scene,
+                    shape.as_ref(),
+                    resolved,
+                    &page_box,
+                );
             }
             for mut rule in document.fragment_column_rules(cascade, node_id, fragment_id) {
                 rule.rect.x += paint_x;
@@ -1618,6 +1611,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             page_offset_y,
             ..
         } = self.geometry;
+        // The marker's clip follows the owner's `border-shape`, as its
+        // overflow clip does.
+        let owner_shape = self
+            .border_shape_paths(element, (paint_x, paint_y, layout.size.width, paint_height))
+            .map(|paths| paths.content);
         let scene = &mut *self.scene;
         // Prepared outside images follow the page of their first line;
         // other markers belong to the first principal fragment, regardless
@@ -1673,7 +1671,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 ),
             );
             if let Some(clip) = marker_clip {
-                push_overflow_clip(scene, clip, &self.page_box);
+                let shape = owner_shape.as_ref().filter(|_| clip.clip_x && clip.clip_y);
+                super::border_shape::push_shaped_overflow_clip(scene, shape, clip, &self.page_box);
             }
             paint_list_marker_with_snapshots(
                 image_cache,

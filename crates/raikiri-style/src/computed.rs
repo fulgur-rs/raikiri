@@ -2097,7 +2097,7 @@ pub struct ComputedValues {
     /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>).
     pub clip_path: ClipPath,
     /// `border-shape`. **non-inherited**, initial: [`BorderShape::None`]
-    /// (CSS Borders 4 §6 <https://drafts.csswg.org/css-borders-4/#border-shape>).
+    /// (CSS Borders 4 §7 <https://drafts.csswg.org/css-borders-4/#border-shape>).
     /// As specified, like [`Self::clip_path`].
     pub border_shape: BorderShape,
     /// `transform`. **non-inherited**, initial: `none` (empty list,

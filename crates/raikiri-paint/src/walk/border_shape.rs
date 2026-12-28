@@ -1,4 +1,4 @@
-//! The border of a box with a `border-shape` (CSS Borders 4 §6
+//! The border of a box with a `border-shape` (CSS Borders 4 §7
 //! <https://drafts.csswg.org/css-borders-4/#border-shape>): a stroke along a
 //! single shape, or the area between two.
 
@@ -41,11 +41,47 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let viewport = (self.page_box.width, self.page_box.height);
         super::compositing::border_shape_paths(element.cv, &boxes, root, viewport)
     }
+
+    /// The shape that the `border-shape` of `element` clips its overflow
+    /// to, in place of its overflow clip `clip`, when that clips both axes:
+    /// the inside edge of its border (CSS Borders 4 §7.5.3).
+    pub(super) fn overflow_shape(
+        &self,
+        element: &ElementBox<'w>,
+        clip: raikiri_traits::PaintClip,
+    ) -> Option<ClipShape> {
+        if !(clip.clip_x && clip.clip_y) {
+            return None;
+        }
+        let rect = (
+            element.paint_x,
+            element.paint_y,
+            element.layout.size.width,
+            element.paint_height,
+        );
+        self.border_shape_paths(element, rect)
+            .map(|paths| paths.content)
+    }
+}
+
+/// Push the overflow clip `clip` of a box, or the shape `shape` its
+/// `border-shape` clips its overflow to in its place, and return the clip
+/// rectangle.
+pub(super) fn push_shaped_overflow_clip(
+    scene: &mut crate::transform::TransformScene<'_, impl PaintScene>,
+    shape: Option<&ClipShape>,
+    clip: raikiri_traits::PaintClip,
+    page_box: &crate::PageBox,
+) -> Rect {
+    match shape {
+        Some(shape) => push_overflow_shape(scene, shape, clip),
+        None => super::push_overflow_clip(scene, clip, page_box),
+    }
 }
 
 /// Paint the border `paths` of a box with the style `cv`: the area between
 /// two shapes, or a stroke along one as wide as the relevant side's border,
-/// in the color of that side (CSS Borders 4 §6.2).
+/// in the color of that side (CSS Borders 4 §7.2).
 pub(super) fn paint_shaped_border(
     scene: &mut impl PaintScene,
     cv: &ComputedValues,
@@ -86,33 +122,47 @@ pub(super) fn paint_shaped_border(
 
 /// Clip to the area the border of a box with the style `cv` and the
 /// `border-shape` `paths` covers, which a `border-area` background is
-/// clipped to (CSS Backgrounds 4 §2.1). Returns how many clips were pushed
-/// and the bounds of the area, out to whole pixels so that a layer painted
-/// over them covers no pixel of the area in part.
+/// clipped to (CSS Backgrounds 4 §2.1), and return how many clips were
+/// pushed.
 pub(super) fn push_border_area_clip(
     scene: &mut impl PaintScene,
     cv: &ComputedValues,
     paths: &BorderShapePaths,
-) -> (usize, Rect) {
+) -> usize {
     match &paths.inner {
         Some((inner, _)) => {
             push_shape_clip(scene, &paths.outer);
             push_shape_clip(scene, &(cut_out(&paths.outer.0, inner), Fill::EvenOdd));
-            (2, paths.outer.0.bounding_box().expand())
+            2
         }
         None => {
-            let width = f64::from(relevant_side(cv).width().px());
-            let band = kurbo::stroke(
-                paths.outer.0.iter(),
-                &shape_stroke(&paths.outer.0, width),
-                &StrokeOpts::default(),
-                0.1,
-            );
-            let bounds = band.bounding_box().expand();
-            push_shape_clip(scene, &(band, Fill::NonZero));
-            (1, bounds)
+            push_shape_clip(scene, &(stroke_band(cv, &paths.outer.0), Fill::NonZero));
+            1
         }
     }
+}
+
+/// The bounds of the area the border of a box with the style `cv` and the
+/// `border-shape` `paths` covers, out to whole pixels so that a layer
+/// painted over them covers no pixel of the area in part.
+pub(super) fn border_area_bounds(cv: &ComputedValues, paths: &BorderShapePaths) -> Rect {
+    match &paths.inner {
+        Some(_) => paths.outer.0.bounding_box(),
+        None => stroke_band(cv, &paths.outer.0).bounding_box(),
+    }
+    .expand()
+}
+
+/// The outline of the stroke a single shape `path` paints as the border of
+/// a box with the style `cv`.
+fn stroke_band(cv: &ComputedValues, path: &BezPath) -> BezPath {
+    let width = f64::from(relevant_side(cv).width().px());
+    kurbo::stroke(
+        path.iter(),
+        &shape_stroke(path, width),
+        &StrokeOpts::default(),
+        0.1,
+    )
 }
 
 /// The stroke `width` wide along the shape `path`, as a single shape's
@@ -161,7 +211,7 @@ pub(super) fn push_shape_clip(scene: &mut impl PaintScene, (path, rule): &ClipSh
 
 /// Clip the overflow of a block to the shape `shape` its `border-shape`
 /// gives, in place of its clip rectangle `clip`, and return that rectangle.
-pub(super) fn push_overflow_shape(
+fn push_overflow_shape(
     scene: &mut impl PaintScene,
     shape: &ClipShape,
     clip: raikiri_traits::PaintClip,
@@ -178,7 +228,7 @@ pub(super) fn push_overflow_shape(
 
 /// The relevant side for the border shape of a box with the style `cv`: the
 /// first of its block-start, inline-start, block-end and inline-end sides
-/// whose style is not `none`, or its block-start side (CSS Borders 4 §6.6).
+/// whose style is not `none`, or its block-start side (CSS Borders 4 §7.6).
 pub(super) fn relevant_side(cv: &ComputedValues) -> &ComputedBorder {
     let border = &cv.border;
     let rtl = cv.direction == Direction::Rtl;
@@ -219,4 +269,30 @@ pub(super) fn relevant_side(cv: &ComputedValues) -> &ComputedBorder {
         .into_iter()
         .find(|side| side.style() != BorderStyle::None)
         .unwrap_or(sides[0])
+}
+
+/// The warning for a box with a `border-shape` whose layers paint in runs
+/// clipped apart, when a layer above the bottom run blends: each run is
+/// clipped in a layer of its own, so it blends only with the layers of its
+/// run and not with the runs under it.
+pub(super) fn run_blend_warning(
+    layers: &[raikiri_style::ComputedBackgroundLayer],
+    runs: impl IntoIterator<Item = Option<(usize, usize)>>,
+) -> Option<raikiri_traits::RenderWarning> {
+    runs.into_iter()
+        .skip(1)
+        .flatten()
+        .any(|(first, last)| layers[first..=last].iter().any(super::layer_blends))
+        .then(|| {
+            raikiri_traits::RenderWarning::new(
+                raikiri_traits::WarningKind::ResourceFallback {
+                    kind: raikiri_traits::ResourceKind::Image,
+                    url: None,
+                },
+                "background-blend-mode on a box with border-shape blends a layer only with \
+                 the layers clipped alike next to it; the layers clipped otherwise under it \
+                 were left out"
+                    .into(),
+            )
+        })
 }

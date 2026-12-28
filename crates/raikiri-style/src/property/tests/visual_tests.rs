@@ -5426,7 +5426,7 @@ fn a_superellipse_computes_to_the_keyword_of_its_parameter() {
     );
 }
 
-// ── border-shape (CSS Borders 4 §6) ──
+// ── border-shape (CSS Borders 4 §7) ──
 
 fn border_shapes(source: &str) -> BorderShapes {
     let value = parse_entire(source, "border-shape");
