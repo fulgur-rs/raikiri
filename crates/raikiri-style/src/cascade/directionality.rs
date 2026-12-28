@@ -126,13 +126,13 @@ pub(crate) fn resolve_directionality<D: StyleDom, E: StyleElement>(
 /// This is a *narrower* allowlist than HTML's `lang` step in the same
 /// algorithm ("If the node is an HTML element **or an element in the SVG
 /// namespace**, and it has a lang in no namespace attribute set" — quoted in
-/// full on [`super::lang::effective_language`]'s doc, gated by that function's own
-/// [`super::lang::own_html_or_svg_lang_attribute`] helper): both `dir` (here) and `lang`
+/// full on [`super::lang::effective_language`]'s doc, gated by
+/// [`super::lang::own_language_attribute`]): both `dir` (here) and `lang`
 /// gate on `elem.namespace_uri()`, but `dir` is HTML-only (1-element
 /// allowlist — the "only defined for HTML elements" quote above has no SVG
 /// carve-out) while `lang` is HTML-**or**-SVG (2-element allowlist). The
 /// difference is allowlist *size*, not gate-vs-no-gate — do not widen this
-/// function's allowlist to match [`super::lang::own_html_or_svg_lang_attribute`]'s; `dir`
+/// function's allowlist to match [`super::lang::own_language_attribute`]'s; `dir`
 /// genuinely has no SVG exception in the quoted algorithm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirAttributeState {

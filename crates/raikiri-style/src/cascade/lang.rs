@@ -48,72 +48,42 @@ pub(crate) fn lang_pseudo_matches(ranges: &[String], content_language: &str) -> 
 /// Resolves an element's **content language** per HTML Living Standard
 /// §3.2.6.2 "The `lang` and `xml:lang` attributes"
 /// (<https://html.spec.whatwg.org/multipage/dom.html#the-lang-and-xml:lang-attributes>),
-/// simplified to the subset of "determine the
-/// language of a node" this crate can express:
+/// simplified to the subset of "determine the language of a node" this
+/// crate can express:
 ///
 /// > To determine the language of a node, user agents must use the first
-/// > appropriate step in the following list: \[...\] If the node is an HTML
-/// > element or an element in the SVG namespace, and it has a lang in no
-/// > namespace attribute set — Use the value of that attribute. \[...\] If
-/// > the node's parent element is not null — Use the language of that
-/// > parent element. Otherwise \[...\] the language of the node is unknown,
-/// > and the corresponding language tag is the empty string.
+/// > appropriate step in the following list: If the node is an element that
+/// > has a lang attribute in the XML namespace set — Use the value of that
+/// > attribute. If the node is an HTML element or an element in the SVG
+/// > namespace, and it has a lang in no namespace attribute set — Use the
+/// > value of that attribute. If the node's parent element is not null —
+/// > Use the language of that parent element. Otherwise \[...\] the language
+/// > of the node is unknown, and the corresponding language tag is the empty
+/// > string.
 ///
-/// i.e. own `lang` attribute wins; absent, walk up to the nearest ancestor
-/// that has one; absent everywhere (no pragma-set default / protocol-level
-/// language either, both out of scope — this crate has no HTTP layer and
-/// does not parse `<meta http-equiv=content-language>`), the language is
-/// unknown — represented, per the quoted "the corresponding language tag is
-/// the empty string" fallback, as an empty string (see the "`lang=\"\"`
-/// stopping inheritance" section below for how this converges with the
-/// explicit-`lang=\"\"` case).
+/// i.e. the element's own language attribute (see
+/// [`own_language_attribute`] for which attribute counts on which element)
+/// wins; absent, walk up to the nearest ancestor that has one; absent
+/// everywhere (no pragma-set default / protocol-level language either, both
+/// out of scope — this crate has no HTTP layer and does not parse
+/// `<meta http-equiv=content-language>`), the language is unknown —
+/// represented, per the quoted fallback, as an empty string.
 ///
-/// Like [`super::directionality::own_explicit_direction`]'s `dir` reads, the **own**-attribute
-/// step gates on `elem.namespace_uri()` — but a 2-element allowlist (HTML
-/// *or* SVG) rather than `dir`'s HTML-only 1-element one, per the quoted
-/// step's explicit "an HTML element or an element in the SVG namespace"
-/// wording. For a foreign-namespace element — MathML concretely: `<math
-/// lang="ja">` nested
-/// under `<html lang="en">` must resolve to `"en"`, not `"ja"`, since MathML
-/// is neither HTML nor SVG. [`own_html_or_svg_lang_attribute`] is the gate;
-/// see its doc for the allowlist). This only restricts *whose own*
-/// attribute counts — the ancestor walk below still applies the same gate
-/// per ancestor (a MathML ancestor's `lang` is skipped too, same as its own
-/// element case), and a chain that bottoms out with no HTML/SVG element
-/// carrying `lang` still resolves to the empty string, same as "absent
-/// everywhere" below.
-///
-/// # Deliberately out of scope
-///
-/// - **`xml:lang` (XML-namespace `lang`)** — the first step in the quoted
-///   list, and it *would* take priority over the plain `lang` attribute.
-///   Skipped because raikiri does not parse XML/XHTML documents at all yet
-///   (`StyleDom::quirks_mode` doc / `resolve_case_sensitivity` doc: "raikiri
-///   currently supports only HTML documents") — there is no XML-namespace
-///   attribute surface to read.
+/// [`content_language`] is the same resolution for callers outside the
+/// matcher, which walk the tree through [`StyleDom::parent_id`].
 ///
 /// # `lang=""` stopping inheritance
 ///
-/// Per the quoted algorithm, an empty-string `lang` attribute is itself a
+/// Per the quoted algorithm, an empty-string language attribute is itself a
 /// *found* value ("the primary language is unknown", a distinct terminal
-/// state from "no `lang` attribute at all", which keeps walking to the
-/// parent). [`StyleElement::attr`] tracks attribute presence independent of
-/// value, so [`own_html_or_svg_lang_attribute`] observes an explicit
-/// `lang=""` as `Some("")`, not `None` — the `if let Some(lang) = ...`
-/// branch below returns immediately for that case (yielding the empty
-/// string) rather than falling through to the ancestor walk, matching the
-/// quoted algorithm's step order. Callers must still treat this returned
-/// empty string as "no content language" for their own purposes if that is
-/// what they need (CSS Selectors L4's `:lang()` does — see
-/// [`lang_pseudo_matches`]'s doc); [`effective_language`] itself only
-/// resolves the language per HTML LS's algorithm, it does not decide what
-/// an empty result means to a particular consumer.
-///
-/// The ancestor-chain-exhausted terminal case below (no `lang` found
-/// anywhere) converges on this same empty-string representation, per the
-/// quoted algorithm's own final "the corresponding language tag is the
-/// empty string" fallback — even though it is reached via a different step
-/// (running out of ancestors, not an explicit `lang=""` short-circuit).
+/// state from "no attribute at all", which keeps walking to the parent).
+/// [`StyleElement::attr`] and [`StyleElement::attr_ns`] track attribute
+/// presence independent of value, so [`own_language_attribute`] observes an
+/// explicit `lang=""` as `Some("")`, not `None`, and the walk stops there
+/// with the empty string. Callers must still treat the empty string as "no
+/// content language" for their own purposes if that is what they need (CSS
+/// Selectors L4's `:lang()` does — see [`lang_pseudo_matches`]'s doc); this
+/// function only resolves the language per HTML LS's algorithm.
 ///
 /// # Reusing known languages
 ///
@@ -130,7 +100,7 @@ pub(crate) fn effective_language<D: StyleDom, E: StyleElement>(
     mut known: impl FnMut(StyleNodeId) -> Option<Rc<str>>,
     mut visit: impl FnMut() -> Result<(), crate::CascadeError>,
 ) -> Result<(Rc<str>, usize), crate::CascadeError> {
-    if let Some(lang) = own_html_or_svg_lang_attribute(elem) {
+    if let Some(lang) = own_language_attribute(elem) {
         return Ok((lang.into(), ancestors.len()));
     }
     for (index, &ancestor_id) in ancestors.iter().enumerate().rev() {
@@ -138,38 +108,67 @@ pub(crate) fn effective_language<D: StyleDom, E: StyleElement>(
         if let Some(lang) = known(ancestor_id) {
             return Ok((lang, index + 1));
         }
-        // `node`'s borrow must outlive `ancestor_elem`'s — a `.and_then`
-        // chain would try to return a `&str` borrowed from a `node` that
-        // drops at the end of the closure, hence the explicit `if let`
-        // nesting.
-        if let Some(node) = dom.node(ancestor_id)
-            && let Some(ancestor_elem) = node.as_element()
-            && let Some(lang) = own_html_or_svg_lang_attribute(&ancestor_elem)
-        {
-            return Ok((lang.into(), index + 1));
+        if let Some(lang) = node_own_language(dom, ancestor_id) {
+            return Ok((lang, index + 1));
         }
     }
-    // Ancestor chain exhausted with no pragma-set default / protocol-level
-    // language available (both out of scope, see this function's doc).
     // HTML LS §3.2.6.2's final fallback: "the language of the node is
     // unknown, and the corresponding language tag is the empty string."
     Ok((Rc::from(""), 0))
 }
 
+/// The content language of `node` (see [`effective_language`] for the
+/// algorithm), for consumers outside selector matching such as text shaping
+/// and generated quotes, so that they resolve the same language `:lang()`
+/// matches against. A non-element node, such as a text node, takes the
+/// language of its parent element. The walk follows
+/// [`StyleDom::parent_id`]; a DOM that does not report parents resolves only
+/// the node's own attribute. The empty string means the language is
+/// unknown.
+#[doc(hidden)]
+pub fn content_language<D: StyleDom>(dom: &D, node: StyleNodeId) -> Rc<str> {
+    let mut current = Some(node);
+    while let Some(id) = current {
+        if let Some(lang) = node_own_language(dom, id) {
+            return lang;
+        }
+        current = dom.parent_id(id);
+    }
+    Rc::from("")
+}
+
+/// The language `id` states itself, when it is an element with a language
+/// attribute that counts (see [`own_language_attribute`]).
+fn node_own_language<D: StyleDom>(dom: &D, id: StyleNodeId) -> Option<Rc<str>> {
+    let node = dom.node(id)?;
+    let elem = node.as_element()?;
+    own_language_attribute(&elem).map(Rc::from)
+}
+
+/// The XML namespace, whose `lang` attribute (`xml:lang`) states the
+/// language of any element.
+const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+
 /// The **own**-attribute half of HTML LS §3.2.6.2's "determine the language
-/// of a node" step (quoted in full on [`effective_language`]'s doc), gated
-/// to HTML-namespace (`elem.namespace_uri() == None`, this crate's
-/// established "is HTML" proxy — see [`super::directionality::own_explicit_direction`]'s doc) or
-/// SVG-namespace elements. Any other namespace (MathML concretely, but the
-/// gate is namespace-allowlist shaped so it excludes any future foreign
-/// namespace equally) returns `None` regardless of whether `lang` is
-/// present on the element, so [`effective_language`]'s caller falls through
-/// to the ancestor walk exactly as if `lang` were absent — matching the
-/// quoted algorithm's own next step ("If the node's parent element is not
-/// null — Use the language of that parent element").
-pub(crate) fn own_html_or_svg_lang_attribute<E: StyleElement>(elem: &E) -> Option<&str> {
+/// of a node" steps (quoted in full on [`effective_language`]'s doc):
+///
+/// 1. `lang` in the XML namespace (`xml:lang`), on an element of any
+///    namespace. It takes priority over a plain `lang` on the same element.
+/// 2. `lang` in no namespace, only on an HTML element (no namespace, this
+///    crate's established "is HTML" proxy, or the XHTML namespace) or an SVG
+///    element. Any other namespace (MathML concretely, but the gate is
+///    allowlist shaped so it excludes any future foreign namespace equally)
+///    ignores it, so the walk falls through to the parent exactly as if it
+///    were absent: `<math lang="ja">` under `<html lang="en">` resolves to
+///    `"en"`.
+pub(crate) fn own_language_attribute<E: StyleElement>(elem: &E) -> Option<&str> {
+    if let Some(lang) = elem.attr_ns(XML_NAMESPACE, "lang") {
+        return Some(lang);
+    }
     match elem.namespace_uri() {
-        None | Some("http://www.w3.org/2000/svg") => elem.attr("lang"),
+        None | Some("http://www.w3.org/1999/xhtml" | "http://www.w3.org/2000/svg") => {
+            elem.attr("lang")
+        }
         Some(_) => None,
     }
 }

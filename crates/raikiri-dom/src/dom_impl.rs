@@ -453,6 +453,10 @@ impl<'a> StyleElement for ElementRef<'a> {
         self.attr(local)
     }
 
+    fn attr_ns(&self, namespace: &str, local: &str) -> Option<&str> {
+        self.attr_ns(namespace, local)
+    }
+
     fn attr_before(&self, first: &str, second: &str) -> Option<bool> {
         Some(self.node.attribute_position(first)? < self.node.attribute_position(second)?)
     }
