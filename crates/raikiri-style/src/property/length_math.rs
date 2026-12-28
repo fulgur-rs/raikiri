@@ -179,6 +179,19 @@ impl ComputedLengthMath {
         })
     }
 
+    /// The expression, or zero when it is negative.
+    pub fn non_negative(&self) -> Arc<Self> {
+        Arc::new(Self {
+            root: Node::Max(Box::new([
+                self.root.clone(),
+                Node::Leaf(CalcLengthPercentage {
+                    px: 0.0,
+                    percent: 0.0,
+                }),
+            ])),
+        })
+    }
+
     /// The expression with `other` subtracted from it.
     pub fn minus(&self, other: &Self) -> Arc<Self> {
         Arc::new(Self {

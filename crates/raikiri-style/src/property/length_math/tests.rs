@@ -249,3 +249,14 @@ fn a_comparison_is_subtracted_from_a_length() {
     assert_eq!(difference.resolve(0.0), 20.0);
     assert_eq!(difference.resolve(230.0), 7.0);
 }
+
+#[test]
+fn a_negative_outcome_is_held_at_zero() {
+    let clamped = computed("min(-3px, 5%)").non_negative();
+    assert_eq!(clamped.resolve(0.0), 0.0);
+    assert_eq!(clamped.resolve(-100.0), 0.0);
+    assert_eq!(
+        computed("max(10px, 5%)").non_negative().resolve(400.0),
+        20.0
+    );
+}

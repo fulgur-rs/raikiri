@@ -209,6 +209,16 @@ fn the_letter_border_and_padding_do_not_move_its_glyph() {
                 padding-top: max(10px, 10%); margin-top: max(10px, 1%) }</style>\
                 <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
     assert_eq!(origins(body, &["A", "bc"]), [[0.0, 76.0], [80.0, 18.0]]);
+    // A comparison that comes out negative is no padding at all.
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                padding-top: min(-3px, 5%) }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 66.0], [80.0, 18.0]]);
+    // So is a `calc()` that comes out negative.
+    let body = "<style>p::first-letter { initial-letter: 3 drop; \
+                padding-top: calc(10px - 10%) }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 66.0], [80.0, 18.0]]);
 }
 
 #[test]

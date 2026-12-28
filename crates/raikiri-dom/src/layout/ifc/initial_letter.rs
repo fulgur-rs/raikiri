@@ -153,20 +153,25 @@ impl InitialLetter {
         };
         let moved = offset_margin(start, length(offset - border.width().px()));
         *start = match padding {
-            ComputedPadding::Linear(padding) => {
-                let padding = padding_length(padding);
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(px)) => {
+                offset_margin(&moved, length(-px))
+            }
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Percent(percent)) => {
                 offset_margin(
                     &moved,
                     CalcLengthPercentage {
-                        percent: -padding.percent,
-                        px: -padding.px,
+                        percent: -percent,
+                        px: 0.0,
                     },
                 )
             }
-            // A comparison keeps its percentage basis until layout.
-            ComputedPadding::Math(padding) => {
-                ComputedLengthPercentageOrAuto::Math(margin_math(&moved).minus(padding))
+            // A `calc()` or a comparison may come out negative, which leaves
+            // no padding, so it is taken back as an expression held at zero
+            // that keeps its percentage basis until layout.
+            ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(calc)) => {
+                take_back(&moved, &ComputedLengthMath::from_length(*calc))
             }
+            ComputedPadding::Math(padding) => take_back(&moved, padding),
         };
         // Its box ends at the bottom of its ink, on the block-end side
         // where its glyph faces down. A `vertical-lr` letter turns its
@@ -200,17 +205,13 @@ fn length(px: f32) -> CalcLengthPercentage {
     CalcLengthPercentage { percent: 0.0, px }
 }
 
-/// The linear padding `padding` as a length and a percentage of the
-/// containing block's inline size, the basis it shares with margins.
-fn padding_length(padding: &ComputedLengthPercentageOrCalc) -> CalcLengthPercentage {
-    match padding {
-        ComputedLengthPercentageOrCalc::Px(px) => length(*px),
-        ComputedLengthPercentageOrCalc::Percent(percent) => CalcLengthPercentage {
-            percent: *percent,
-            px: 0.0,
-        },
-        ComputedLengthPercentageOrCalc::Calc(calc) => *calc,
-    }
+/// The margin `margin` less the used value of the padding `padding`, which
+/// is never negative.
+fn take_back(
+    margin: &ComputedLengthPercentageOrAuto,
+    padding: &ComputedLengthMath,
+) -> ComputedLengthPercentageOrAuto {
+    ComputedLengthPercentageOrAuto::Math(margin_math(margin).minus(&padding.non_negative()))
 }
 
 /// The margin `margin` as a length and a percentage, when it is linear. An

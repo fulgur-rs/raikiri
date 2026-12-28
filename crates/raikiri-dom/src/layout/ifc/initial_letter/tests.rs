@@ -126,16 +126,18 @@ fn the_letter_margin_takes_back_its_block_start_border_and_padding() {
             px: 2.0
         })
     );
+    // A `calc()` padding that comes out negative is no padding.
     cv.padding.top =
         ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Calc(CalcLengthPercentage {
-            percent: 4.0,
-            px: 1.0,
+            percent: -10.0,
+            px: 10.0,
         }));
     cv.margin.top = ComputedLengthPercentageOrAuto::Percent(4.0);
-    assert_eq!(
-        applied(cv.clone()).margin.top,
-        ComputedLengthPercentageOrAuto::Px(1.0)
-    );
+    let ComputedLengthPercentageOrAuto::Math(margin) = applied(cv.clone()).margin.top else {
+        panic!("a margin that holds the padding as an expression");
+    };
+    assert_eq!(margin.resolve(50.0), 2.0 + 2.0 - 5.0);
+    assert_eq!(margin.resolve(200.0), 8.0 + 2.0);
     // In `vertical-rl` the block-start side is the right.
     cv.cssom_writing_mode = WritingMode::VerticalRl;
     cv.padding.right = ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(3.0));
