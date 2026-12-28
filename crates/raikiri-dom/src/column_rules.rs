@@ -393,26 +393,33 @@ fn flex_gap_layout(
     });
     let items: Vec<FlexItemExtents> = children
         .map(|child| {
-            let layout = document.nodes[child].layout;
+            let node = &document.nodes[child];
+            let layout = node.layout;
+            let item = &cascade.computed[child];
+            // A relative offset moves the item without moving its line.
+            let (dx, dy) = if item.position == PositionValue::Relative
+                && !node.needs_relative_block_paint_offset
+            {
+                relative_offset(item, size)
+            } else {
+                (0.0, 0.0)
+            };
+            let (left, top) = (layout.location.x - dx, layout.location.y - dy);
             let horizontal = (
-                layout.location.x - layout.margin.left,
-                layout.location.x + layout.size.width + layout.margin.right,
+                left - layout.margin.left,
+                left + layout.size.width + layout.margin.right,
             );
             let vertical = (
-                layout.location.y - layout.margin.top,
-                layout.location.y + layout.size.height + layout.margin.bottom,
+                top - layout.margin.top,
+                top + layout.size.height + layout.margin.bottom,
             );
-            if placement.horizontal {
-                FlexItemExtents {
-                    main: horizontal,
-                    cross: vertical,
-                }
+            let edges = crate::gap_decorations::flex_item_cross_edges(values, item, &placement);
+            let (main, cross) = if placement.horizontal {
+                (horizontal, vertical)
             } else {
-                FlexItemExtents {
-                    main: vertical,
-                    cross: horizontal,
-                }
-            }
+                (vertical, horizontal)
+            };
+            FlexItemExtents { main, cross, edges }
         })
         .collect();
     if placement.horizontal {
@@ -420,6 +427,16 @@ fn flex_gap_layout(
     } else {
         crate::gap_decorations::flex_layout(placement, y, x, &items)
     }
+}
+
+/// How far relative positioning moves a box with computed `values` whose
+/// containing block is `basis` large: `left` wins over `right` and `top` over
+/// `bottom` (CSS 2.1 §9.4.3).
+fn relative_offset(values: &ComputedValues, basis: (f32, f32)) -> (f32, f32) {
+    let px = crate::margin_boxes::length_or_auto_px;
+    let x = px(&values.left, basis.0).or(px(&values.right, basis.0).map(|right| -right));
+    let y = px(&values.top, basis.1).or(px(&values.bottom, basis.1).map(|bottom| -bottom));
+    (x.unwrap_or(0.0), y.unwrap_or(0.0))
 }
 
 impl Document {

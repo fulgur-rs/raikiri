@@ -121,11 +121,55 @@ pub(crate) fn grid_layout(info: &crate::layout::taffy_adapter::GridInfo, rtl: bo
     }
 }
 
-/// The margin box of a flex item along the main and the cross axis.
+/// The margin box of a flex item along the main and the cross axis, and
+/// whether its alignment puts it against the low and the high cross edge of
+/// its line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FlexItemExtents {
     pub(crate) main: (f32, f32),
     pub(crate) cross: (f32, f32),
+    pub(crate) edges: (bool, bool),
+}
+
+/// Whether a flex item with computed `item` values, in a container with
+/// computed `container` values, lies against the low and the high physical
+/// edge of its line along the cross axis (CSS Flexbox 1 §8.3). An item with
+/// an `auto` cross margin, or aligned otherwise than to a line edge, lies
+/// against neither.
+pub(crate) fn flex_item_cross_edges(
+    container: &ComputedValues,
+    item: &ComputedValues,
+    placement: &FlexLinePlacement,
+) -> (bool, bool) {
+    use raikiri_style::property::{AlignSelfValue, FlexWrapValue, SelfAlignmentValue as A};
+    use raikiri_style::resolve::ComputedLengthPercentageOrAuto::Auto;
+    let margins = if placement.horizontal {
+        [&item.margin.top, &item.margin.bottom]
+    } else {
+        [&item.margin.left, &item.margin.right]
+    };
+    let align = match item.align_self {
+        AlignSelfValue::Value(align) => align,
+        _ => container.align_items,
+    };
+    // `start` and `end` follow the writing mode, which `wrap-reverse` does
+    // not flip as it flips the flex-relative edges.
+    let flex_relative = container.flex_wrap != FlexWrapValue::WrapReverse;
+    let (start, end) = match align {
+        _ if margins.iter().any(|margin| matches!(margin, Auto)) => (false, false),
+        // A stretched item fills its line; one that cannot stretch falls
+        // back to `flex-start`.
+        A::Normal | A::Stretch | A::FlexStart => (true, false),
+        A::Start if flex_relative => (true, false),
+        A::FlexEnd => (false, true),
+        A::End if flex_relative => (false, true),
+        _ => (false, false),
+    };
+    if placement.cross_reversed {
+        (end, start)
+    } else {
+        (start, end)
+    }
 }
 
 /// How a flex container places its lines, read from its computed values.
@@ -196,6 +240,9 @@ pub(crate) fn flex_layout(
 ) -> GapLayout {
     const SAME_EDGE: f32 = 0.01;
     let mut lines: Vec<FlexLineGeometry> = Vec::new();
+    // Where the items aligned to a line edge put the line's low and high
+    // cross edges.
+    let mut edges: Vec<(Option<f32>, Option<f32>)> = Vec::new();
     let mut previous: Option<(f32, f32)> = None;
     for item in items {
         let starts_line = previous.is_none_or(|previous| {
@@ -207,19 +254,25 @@ pub(crate) fn flex_layout(
                 }
         });
         previous = Some(item.main);
-        match lines.last_mut() {
-            Some(line) if !starts_line => {
-                line.items.push(item.main);
-                line.cross = (
-                    line.cross.0.min(item.cross.0),
-                    line.cross.1.max(item.cross.1),
-                );
-            }
-            _ => lines.push(FlexLineGeometry {
+        if starts_line || lines.is_empty() {
+            lines.push(FlexLineGeometry {
                 cross: item.cross,
-                items: vec![item.main],
-            }),
+                items: Vec::new(),
+            });
+            edges.push((None, None));
         }
+        let (line, edge) = (lines.len() - 1, edges.len() - 1);
+        let line = &mut lines[line];
+        line.items.push(item.main);
+        line.cross = (
+            line.cross.0.min(item.cross.0),
+            line.cross.1.max(item.cross.1),
+        );
+        let edge = &mut edges[edge];
+        let low = item.edges.0.then_some(item.cross.0);
+        let high = item.edges.1.then_some(item.cross.1);
+        edge.0 = low.into_iter().chain(edge.0).reduce(f32::min);
+        edge.1 = high.into_iter().chain(edge.1).reduce(f32::max);
     }
     // The items of a line follow each other in placement order, which runs
     // toward smaller coordinates along a reversed main axis. A negative margin
@@ -229,7 +282,9 @@ pub(crate) fn flex_layout(
             line.items.reverse();
         }
     }
-    lines.sort_by(|a, b| a.cross.0.total_cmp(&b.cross.0));
+    let mut sorted: Vec<_> = lines.into_iter().zip(edges).collect();
+    sorted.sort_by(|a, b| a.0.cross.0.total_cmp(&b.0.cross.0));
+    let (mut lines, edges): (Vec<_>, Vec<_>) = sorted.into_iter().unzip();
     if !placement.wraps {
         // The only line of a single-line container spans its content box.
         for line in &mut lines {
@@ -247,6 +302,18 @@ pub(crate) fn flex_layout(
             let size = line.cross.1 - line.cross.0 + share;
             line.cross = (start, start + size);
             start += size + placement.cross_gap;
+        }
+        // Items aligned to a line edge show where the stretched lines end,
+        // which the share above only estimates: the items of a line may
+        // already fill some of its stretched size.
+        for index in 1..lines.len() {
+            let known = edges[index - 1]
+                .1
+                .or(edges[index].0.map(|low| low - placement.cross_gap));
+            if let Some(end) = known {
+                lines[index - 1].cross.1 = end;
+                lines[index].cross.0 = end + placement.cross_gap;
+            }
         }
     }
     GapLayout::Flex {

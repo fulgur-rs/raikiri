@@ -383,3 +383,61 @@ fn reversed_wrapping_flex_items_start_lines_from_the_right() {
         ]
     );
 }
+
+#[test]
+fn a_relative_offset_moves_neither_the_item_gaps_nor_the_lines() {
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;width:110px;height:20px;gap:10px;column-rule:2px solid red",
+        &[
+            "width:50px",
+            "width:50px;position:relative;left:-20px;top:5%",
+        ],
+    );
+    assert_eq!(summary(&rules), [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]);
+}
+
+/// The row rule of a wrapping 110px by 100px flex container with four
+/// 50px by 10px items, the second styled `second`.
+fn stretched_row_rule(container: &str, second: &str) -> Vec<(GapAxis, [f32; 4])> {
+    let item = "width:50px;height:10px";
+    summary(&container_rules(
+        &format!(
+            "display:flex;flex-wrap:wrap;width:110px;height:100px;gap:10px;\
+             row-rule:4px solid blue;{container}"
+        ),
+        &[item, &format!("{item};{second}"), item, item],
+    ))
+}
+
+#[test]
+fn stretched_lines_end_where_their_aligned_items_say() {
+    // The first line is 0-45 and the second 55-100, so the row gap is
+    // centered at 50 whichever edge the items show.
+    let centered = [(GapAxis::Row, [0.0, 48.0, 110.0, 4.0])];
+    for (container, second) in [
+        ("align-items:flex-start", "align-self:flex-end"),
+        ("align-items:start", "align-self:end"),
+        ("", "align-self:flex-end"),
+        (
+            "flex-wrap:wrap-reverse;align-items:flex-start",
+            "align-self:flex-end",
+        ),
+    ] {
+        assert_eq!(
+            stretched_row_rule(container, second),
+            centered,
+            "{container} {second}"
+        );
+    }
+    // Items centered or with an auto margin show no edge, which leaves
+    // the estimate from the share of free room.
+    for second in ["align-self:center", "margin-top:auto"] {
+        let rules = stretched_row_rule("align-items:center", second);
+        assert_eq!(rules.len(), 1, "{second}");
+    }
+    // `start` does not follow the flex-relative edges `wrap-reverse` flips.
+    assert_eq!(
+        stretched_row_rule("flex-wrap:wrap-reverse;align-items:start", "align-self:end").len(),
+        1
+    );
+}
