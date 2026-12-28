@@ -290,8 +290,15 @@ pub struct Document {
     /// whether the pseudo-element is `::after`, and the index of the image
     /// among the images of its `content` list.
     content_images: HashMap<usize, Arc<ElementImages>>,
-    /// Decoded `shape-outside` images of floats, by element.
-    shape_images: HashMap<usize, Arc<raikiri_traits::DecodedImage>>,
+    /// Decoded `shape-outside` images of floats and their natural
+    /// dimensions, by element.
+    shape_images: HashMap<
+        usize,
+        (
+            Arc<raikiri_traits::DecodedImage>,
+            raikiri_traits::ImageIntrinsicSize,
+        ),
+    >,
     /// The natural dimensions of the images that page-margin boxes show with
     /// `content: url()`, by authored URL; see
     /// [`Document::prepare_margin_box_images`]. Margin boxes are laid out per
@@ -3423,10 +3430,18 @@ impl Default for Document {
 mod tests;
 
 impl Document {
-    /// The decoded `shape-outside` image of the float `element`, if one was
-    /// prepared.
-    pub(crate) fn shape_image(&self, element: usize) -> Option<&raikiri_traits::DecodedImage> {
-        self.shape_images.get(&element).map(|image| &**image)
+    /// The decoded `shape-outside` image of the float `element` and its
+    /// natural dimensions, if one was prepared.
+    pub(crate) fn shape_image(
+        &self,
+        element: usize,
+    ) -> Option<(
+        &raikiri_traits::DecodedImage,
+        raikiri_traits::ImageIntrinsicSize,
+    )> {
+        self.shape_images
+            .get(&element)
+            .map(|(image, natural)| (&**image, *natural))
     }
 
     /// Prepare image markers and the images of in-flow `::before` and
@@ -3674,9 +3689,9 @@ impl Document {
                 );
             }
         }
-        // The image of a float's `shape-outside` is decoded at its natural
-        // size; layout draws it over the float's content box (CSS Shapes 1
-        // §4.1).
+        // The image of a float's `shape-outside` is decoded at its concrete
+        // object size against the default object size; layout sizes it
+        // against the float's content box (CSS Shapes 1 §4.1).
         for (element, cv) in cascade.computed.iter().enumerate() {
             let mut request = || {
                 use raikiri_style::property::{FloatValue, ShapeOutside};
@@ -3688,14 +3703,23 @@ impl Document {
                     .url()
                     .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))?;
                 let intrinsic = source.intrinsic_size(&url)?.at_density(image.density());
+                // A missing natural dimension comes from the ratio or the
+                // default object size (CSS Images 3 §5.3).
+                let (width, height) = crate::image_geometry::default_sized_object(
+                    intrinsic,
+                    (
+                        f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.0),
+                        f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.1),
+                    ),
+                );
                 let size = raikiri_traits::ImageRasterSize {
-                    width: intrinsic.width?.max(1.0),
-                    height: intrinsic.height?.max(1.0),
+                    width: (width as f32).max(1.0),
+                    height: (height as f32).max(1.0),
                 };
-                decode(&url, size)
+                decode(&url, size).map(|pixels| (pixels, intrinsic))
             };
-            if let Some(pixels) = request() {
-                self.shape_images.insert(element, pixels);
+            if let Some(image) = request() {
+                self.shape_images.insert(element, image);
             }
         }
         // The first page's margin boxes can show images too. Boxes of other

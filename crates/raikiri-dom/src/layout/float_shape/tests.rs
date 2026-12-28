@@ -116,7 +116,7 @@ fn an_image_takes_the_rows_above_the_threshold_over_the_content_box() {
     let mut cv = style("url(a.png)", "0");
     let stretched = ShapeImage {
         pixels: &image,
-        stretched: true,
+        natural: None,
     };
     let area = FloatShape::of(&cv, &cv, &SQUARE, Some(stretched)).expect("a shape");
     close(area.inline_edge(10.0, 20.0, FloatDirection::Left), 50.0);
@@ -127,7 +127,11 @@ fn an_image_takes_the_rows_above_the_threshold_over_the_content_box() {
     assert_eq!(area.inline_edge(60.0, 70.0, FloatDirection::Left), None);
     // At its natural size the image covers the top-left 4x2 pixels.
     let natural = ShapeImage {
-        stretched: false,
+        natural: Some(raikiri_traits::ImageIntrinsicSize::new(
+            Some(4.0),
+            Some(2.0),
+            None,
+        )),
         ..stretched
     };
     let area = FloatShape::of(&cv, &cv, &SQUARE, Some(natural)).expect("a shape");

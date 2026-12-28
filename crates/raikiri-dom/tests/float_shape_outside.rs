@@ -401,3 +401,31 @@ fn a_huge_curved_shape_flattens_into_a_bounded_outline() {
         assert_eq!(at(&boxes, "a"), [100.0, 0.0], "{shape}");
     }
 }
+
+#[test]
+fn an_image_with_no_natural_size_takes_it_from_the_content_box() {
+    let svg = |attrs: &str, content: &str| {
+        format!(
+            "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' {attrs}%3E{content}%3C/svg%3E"
+        )
+    };
+    let left_half = "%3Crect width='1' height='1'/%3E";
+    let first = |url: String| {
+        let (boxes, _) = layout_of(&format!(
+            "<div style='width: 120px'>\
+             <div style=\"float: left; width: 100px; height: 20px; \
+             shape-outside: url(&quot;{url}&quot;)\"></div><i id=a></i></div>"
+        ));
+        at(&boxes, "a")
+    };
+    // A 2:1 ratio fits the 100x20 content box at 40x20, opaque in its left
+    // half.
+    assert_eq!(first(svg("viewBox='0 0 2 1'", left_half)), [20.0, 0.0]);
+    // A transparent image takes no room.
+    assert_eq!(first(svg("viewBox='0 0 2 1'", "")), [0.0, 0.0]);
+    // One natural dimension gives the other through the ratio.
+    assert_eq!(
+        first(svg("width='40' viewBox='0 0 2 1'", left_half)),
+        [20.0, 0.0]
+    );
+}

@@ -47,7 +47,9 @@ pub(crate) struct FloatShape {
 #[derive(Clone, Copy)]
 pub(crate) struct ShapeImage<'a> {
     pub(crate) pixels: &'a raikiri_traits::DecodedImage,
-    pub(crate) stretched: bool,
+    /// The natural dimensions of an image drawn at its concrete object
+    /// size, or `None` for one stretched over the content box.
+    pub(crate) natural: Option<raikiri_traits::ImageIntrinsicSize>,
 }
 
 /// What sizes the boxes of a float.
@@ -110,14 +112,14 @@ impl FloatShape {
             ShapeOutside::Image(_) => {
                 let image = image?;
                 let (mut rect, _) = reference_box(cv, boxes, ShapeBox::ContentBox);
-                if !image.stretched {
-                    rect = Rect::from_origin_size(
-                        rect.origin(),
-                        (
-                            f64::from(image.pixels.width),
-                            f64::from(image.pixels.height),
-                        ),
+                // An image with no natural size takes it from the content
+                // box (CSS Images 3 §5.3).
+                if let Some(natural) = image.natural {
+                    let size = crate::image_geometry::default_sized_object(
+                        natural,
+                        (rect.width(), rect.height()),
                     );
+                    rect = Rect::from_origin_size(rect.origin(), size);
                 }
                 image_path(image.pixels, rect, cv.shape_image_threshold)
             }
@@ -148,9 +150,10 @@ impl FloatShape {
             .document_element_index()
             .and_then(|root| cascade.computed.get(root))
             .unwrap_or(cv);
-        let image = doc.shape_image(node).map(|pixels| ShapeImage {
+        let stretched = doc.get_node(node).and_then(|node| node.tag_name()) == Some("img");
+        let image = doc.shape_image(node).map(|(pixels, natural)| ShapeImage {
             pixels,
-            stretched: doc.get_node(node).and_then(|node| node.tag_name()) == Some("img"),
+            natural: (!stretched).then_some(natural),
         });
         Self::of(cv, root, boxes, image)
     }
