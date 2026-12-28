@@ -1133,10 +1133,24 @@ fn grid_axis_gaps(
         .collect()
 }
 
+/// Whether a track list holds a `repeat(auto-fit, ...)`, whose empty tracks
+/// collapse.
+fn auto_fits(template: &raikiri_style::ComputedGridTemplateTracks) -> bool {
+    use raikiri_style::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
+    match template {
+        ComputedGridTemplateTracks::List(list) => list.components.iter().any(|component| {
+            matches!(component, ComputedGridTrackListComponent::Repeat(repeat)
+                if repeat.count == raikiri_style::property::GridRepeatCount::AutoFit)
+        }),
+        ComputedGridTemplateTracks::None => false,
+    }
+}
+
 /// Which gap of their axis the gutters between consecutive `tracks` are,
 /// numbered in order or from the last when `reversed`; `None` for a gutter
-/// that collapses and decorates nothing.
-fn gap_numbers(tracks: &[(f32, f32)], reversed: bool) -> Vec<Option<GapIndex>> {
+/// that collapses and decorates nothing, which only the tracks of an
+/// `auto-fit` repeater (`collapsing`) can do.
+fn gap_numbers(tracks: &[(f32, f32)], collapsing: bool, reversed: bool) -> Vec<Option<GapIndex>> {
     // The gutters of a collapsed `auto-fit` track collapse with it and
     // decorate nothing (CSS Grid 2 section 7.2.3.2). A used gap is never
     // narrower than the `gap` property, so where any gutter is open, an
@@ -1145,7 +1159,9 @@ fn gap_numbers(tracks: &[(f32, f32)], reversed: bool) -> Vec<Option<GapIndex>> {
     let width = |pair: &[(f32, f32)]| pair[1].0 - pair[0].1;
     let open = tracks.windows(2).any(|pair| width(pair) > EMPTY);
     let collapsed = |pair: &[(f32, f32)]| {
-        if open {
+        if !collapsing {
+            false
+        } else if open {
             width(pair) <= EMPTY
         } else {
             pair.iter().any(|&(start, end)| end - start <= EMPTY)
@@ -1230,8 +1246,12 @@ fn grid_rules(
     };
     // The gaps along an axis are numbered in the direction the rules across
     // them start from.
-    let x_numbers = gap_numbers(xs, y_reversed);
-    let y_numbers = gap_numbers(ys, x_reversed);
+    let (x_template, y_template) = match x_axis {
+        GapAxis::Column => (&values.grid_template_columns, &values.grid_template_rows),
+        _ => (&values.grid_template_rows, &values.grid_template_columns),
+    };
+    let x_numbers = gap_numbers(xs, auto_fits(x_template), y_reversed);
+    let y_numbers = gap_numbers(ys, auto_fits(y_template), x_reversed);
     let crossing = |numbers: &[Option<GapIndex>], rules: &AxisRules| -> Vec<f32> {
         numbers
             .iter()

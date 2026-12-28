@@ -917,3 +917,20 @@ fn flex_item_gaps_take_their_values_across_the_lines() {
         assert!(rules.iter().all(|rule| rule.gap.count == 2), "{wrap}");
     }
 }
+
+#[test]
+fn zero_sized_tracks_outside_auto_fit_keep_their_gutters() {
+    let rules = container_rules(
+        "display:grid;grid-template-columns:50px 0px 50px;grid-template-rows:20px;gap:0;\
+         width:100px;column-rule:2px solid red",
+        &["", "", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [49.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Column, [49.0, 0.0, 2.0, 20.0]),
+        ]
+    );
+    assert!(rules.iter().all(|rule| rule.gap.count == 2));
+}
