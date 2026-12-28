@@ -4103,6 +4103,9 @@ fn clip_path_radii_take_the_corner_keywords() {
             Some(ShapeRadius::ClosestCorner)
         )
     );
+    // An ellipse takes both radii or none.
+    assert_eq!(shape("ellipse(closest-side)"), None);
+    assert_eq!(shape("ellipse(3% at 100% 0%)"), None);
 }
 
 #[test]

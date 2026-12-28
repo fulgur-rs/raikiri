@@ -10964,7 +10964,8 @@ css_keywords!(FillRule {
 /// <https://www.w3.org/TR/css-shapes-1/#supported-basic-shapes> defines
 /// `circle()` / `ellipse()` as `circle( <radial-size>? [ at <position> ]? )`
 /// where `<radial-size>` is `<length-percentage [0,∞]> | closest-side |
-/// farthest-side` (CSS Images 3 §3.2 `<radial-size>` repurposed for the
+/// farthest-side | closest-corner | farthest-corner` (CSS Images 3 §3.2
+/// `<radial-size>` repurposed for the
 /// reference box). Negative lengths are invalid and cause the whole
 /// `clip-path` declaration to drop.
 #[non_exhaustive]
@@ -11084,9 +11085,8 @@ pub struct CircleShape {
 /// `ellipse()` shape — [`BasicShape::Ellipse`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `ellipse( <shape-radius>{2}? [ at <position> ]? )`
-/// (0-2 radii — spec `<radial-size>` for ellipse expands to two values, but
-/// 0/1/2 are all valid; single radius leaves the other defaulting per
-/// browser behavior and is accepted as valid here).
+/// (no radius or both; a single radius is invalid, as Chromium and WPT's
+/// `clip-path-invalid.html` have it).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EllipseShape {

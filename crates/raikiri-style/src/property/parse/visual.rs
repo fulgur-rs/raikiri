@@ -1159,7 +1159,8 @@ fn parse_fill_rule(input: &mut Parser<'_, '_>) -> Option<FillRule> {
     FillRule::from_css_ident(input.expect_ident().ok()?)
 }
 
-/// Try to parse `<shape-radius>` as `closest-side` / `farthest-side` or `<length-percentage [0,∞]>`.
+/// Try to parse `<shape-radius>` as `closest-side` / `farthest-side` /
+/// `closest-corner` / `farthest-corner` or `<length-percentage [0,∞]>`.
 fn try_parse_shape_radius(input: &mut Parser<'_, '_>) -> Option<ShapeRadius> {
     if let Ok(sr) = input.try_parse(|i| -> Result<ShapeRadius, ParseError<'_, ()>> {
         let ident = i.expect_ident()?.as_ref().to_ascii_lowercase();
@@ -1204,12 +1205,10 @@ fn parse_ellipse_shape(input: &mut Parser<'_, '_>) -> Option<EllipseShape> {
             try_parse_shape_radius(i).ok_or_else(|| i.new_custom_error(()))
         })
         .ok();
+    // A radius comes with the other one or not at all, as Chromium parses
+    // `ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )`.
     let radius_y = if radius_x.is_some() {
-        input
-            .try_parse(|i| -> Result<ShapeRadius, ParseError<'_, ()>> {
-                try_parse_shape_radius(i).ok_or_else(|| i.new_custom_error(()))
-            })
-            .ok()
+        Some(try_parse_shape_radius(input)?)
     } else {
         None
     };
