@@ -195,6 +195,25 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
         assert_eq!(rule.style, BorderStyle::Groove);
         assert!(matches!(rule.color, BorderColor::Resolved(_)));
     }
+    // An empty list keeps the single value it mirrors.
+    for value in [
+        GapRuleList::Width {
+            row: false,
+            list: Arc::from(Vec::new()),
+        },
+        GapRuleList::Style {
+            row: false,
+            list: Arc::from(Vec::new()),
+        },
+        GapRuleList::Color {
+            row: false,
+            list: Arc::from(Vec::new()),
+        },
+    ] {
+        crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
+    }
+    assert_eq!(target.column_rule.width, Length::Px(7.0));
+    assert_eq!(target.column_rule.style, BorderStyle::Groove);
     let lists = target.gap_rules.lists.as_deref().unwrap();
     assert!(lists.widths.iter().all(Option::is_some));
     assert!(lists.colors.iter().all(Option::is_some));
