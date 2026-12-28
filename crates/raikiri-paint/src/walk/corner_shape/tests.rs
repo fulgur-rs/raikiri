@@ -259,3 +259,23 @@ fn every_cut_winds_against_the_rectangle() {
         }
     }
 }
+
+#[test]
+fn corner_extents_reach_past_the_border_widths_for_offset_curves() {
+    // A 20px bevel inside 20px borders cuts along x + y = 20 + 20 * sqrt(2),
+    // which meets the inner edges 20 * sqrt(2) from the corner; a round
+    // corner smaller than the borders cuts nothing.
+    let mut shapes = [0.0; 4];
+    shapes[1] = 1.0;
+    let mut outer = [[20.0; 2]; 4];
+    outer[1] = [10.0, 10.0];
+    let radii = Radii::new(outer, shapes).inset([[0.0; 2]; 4], (20.0, 20.0, 20.0, 20.0));
+    let extents = corner_extents(20.0, 20.0, 80.0, 80.0, &radii);
+    let reach = 20.0 * std::f64::consts::SQRT_2;
+    for corner in [0, 2, 3] {
+        for extent in extents[corner] {
+            assert!((extent - reach).abs() < 1e-9, "{extents:?}");
+        }
+    }
+    assert_eq!(extents[1], [0.0; 2]);
+}
