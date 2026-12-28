@@ -1,0 +1,217 @@
+//! Paint of boxes with a `border-shape` (CSS Borders 4 §6).
+
+use super::*;
+
+/// Paint `body` into a 100px canvas, with the box under test at its top left
+/// corner, and check the color at each of `points`.
+fn border_shape_pixel(body: &str, points: &[((usize, usize), [u8; 4])]) {
+    corner_shape_pixel(&format!("<body style='margin:0'>{body}</body>"), points);
+}
+
+/// A 100px box, 10px borders included, at the top left corner.
+const BOX: &str = "position:absolute;left:0;top:0;width:80px;height:80px";
+
+#[test]
+fn a_single_shape_strokes_the_half_border_box_shape() {
+    // The circle of the 90px half border box has a radius of 45px; the
+    // 10px stroke along it covers distances 40 to 50 from the center.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;background:green;border-radius:20px;border-shape:circle()'></div>"
+        ),
+        &[
+            ((50, 2), BLACK),
+            ((95, 50), BLACK),
+            ((50, 12), GREEN),
+            ((2, 2), WHITE),
+            ((12, 12), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn the_stroke_takes_the_first_side_with_a_style_in_logical_order() {
+    let green_stroke = [((50, 2), GREEN), ((50, 12), WHITE), ((2, 2), WHITE)];
+    // The block-start side has no style, so the inline-start side strokes.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;border-top:none;border-left-color:green;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
+    // From right to left, the inline-start side is the right one.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};direction:rtl;border:10px solid black;border-top:none;border-right-color:green;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
+    // In vertical-rl the block-start side is the right one.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};writing-mode:vertical-rl;border:10px solid black;border-right-color:green;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
+    // With no side styled, the block-start side's color is used for a
+    // stroke as wide as its width, which is zero.
+    border_shape_pixel(
+        &format!("<div style='{BOX};border-color:green;border-shape:circle()'></div>"),
+        &[((50, 2), WHITE), ((50, 0), WHITE)],
+    );
+}
+
+#[test]
+fn two_shapes_fill_the_area_between_them() {
+    // The background shows only inside the inner shape; the border radius
+    // is ignored, so the inner square keeps its corners.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;background:green;border-radius:50px;border-shape:inset(0) inset(10px)'></div>"
+        ),
+        &[
+            ((1, 1), BLACK),
+            ((50, 15), BLACK),
+            ((21, 21), GREEN),
+            ((50, 50), GREEN),
+        ],
+    );
+    // A transparent border paints nothing over the background.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid transparent;background:green;border-shape:inset(0) circle(30px)'></div>"
+        ),
+        &[((1, 1), WHITE), ((50, 50), GREEN)],
+    );
+}
+
+#[test]
+fn the_overflow_is_clipped_inside_the_stroke() {
+    // The inside edge of the stroke lies 40px from the center.
+    let points = [((50, 12), GREEN), ((50, 7), BLACK), ((12, 12), WHITE)];
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:circle()'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &points,
+    );
+    // A positioned child paints later, inside the clip reopened for it.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:circle()'><div style='position:relative;width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &points,
+    );
+}
+
+#[test]
+fn the_overflow_clip_moves_each_shape_inward() {
+    // The rounded rectangle 5px inside the box, with 20px radii, moves to
+    // 10px inside it with 15px radii.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:inset(0 round 20px)'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[((12, 50), GREEN), ((8, 50), BLACK), ((15, 15), GREEN)],
+    );
+    // The ellipse's radii shrink by half the stroke width.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:ellipse(40px 20px)'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[
+            ((50, 36), GREEN),
+            ((50, 33), BLACK),
+            ((83, 50), GREEN),
+            ((88, 50), BLACK),
+        ],
+    );
+    // So do the polygon's edges: the inside edge of the diamond's stroke
+    // runs 5px inside it.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid black;overflow:hidden;border-shape:polygon(50% 0, 100% 50%, 50% 100%, 0 50%)'><div style='width:100px;height:100px;margin:-10px;background:green'></div></div>"
+        ),
+        &[((50, 16), GREEN), ((50, 8), BLACK), ((50, 50), GREEN)],
+    );
+}
+
+#[test]
+fn replaced_content_is_clipped_inside_the_stroke() {
+    border_shape_pixel(
+        "<svg style='display:block;width:80px;height:80px;border:10px solid black;border-shape:circle()'><rect width='100%' height='100%' fill='green'/></svg>",
+        &[((50, 50), GREEN), ((50, 7), BLACK), ((12, 12), WHITE)],
+    );
+}
+
+#[test]
+fn a_polygon_moves_inward_on_either_winding() {
+    let square = |points: &[(f64, f64)]| {
+        super::compositing::shrink_polygon(
+            points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            1.0,
+        )
+    };
+    let expected: Vec<Point> = [(1.0, 1.0), (9.0, 1.0), (9.0, 9.0), (1.0, 9.0)]
+        .map(|(x, y)| Point::new(x, y))
+        .to_vec();
+    assert_eq!(
+        square(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]),
+        expected
+    );
+    let mut reversed = expected.clone();
+    reversed.reverse();
+    reversed.rotate_right(1);
+    assert_eq!(
+        square(&[
+            (0.0, 0.0),
+            (0.0, 10.0),
+            (10.0, 10.0),
+            (10.0, 0.0),
+            (0.0, 0.0)
+        ]),
+        reversed
+    );
+    // A repeated point and one on a straight edge add no corner of their own.
+    assert_eq!(
+        square(&[
+            (0.0, 0.0),
+            (5.0, 0.0),
+            (5.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0)
+        ]),
+        [(1.0, 1.0), (5.0, 1.0), (9.0, 1.0), (9.0, 9.0), (1.0, 9.0)]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec()
+    );
+    // Too few corners to have an inside stay as they are.
+    assert_eq!(square(&[(0.0, 0.0), (10.0, 0.0)]).len(), 2);
+}
+
+#[test]
+fn a_border_area_background_fills_the_shaped_border() {
+    // The stroke of a single shape, out past the border box: the circle of
+    // the margin box 10px outside it, whose stroke covers distances 45 to
+    // 55 from the center.
+    border_shape_pixel(
+        "<div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(green,green);background-clip:border-area;border-shape:circle() margin-box'></div>",
+        &[((50, 2), GREEN), ((50, 8), WHITE), ((2, 2), WHITE)],
+    );
+    // The area between two shapes, with a layer under it clipped to the
+    // inner shape.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid transparent;background-image:linear-gradient(green,green),linear-gradient(black,black);background-clip:border-area,border-box;border-shape:inset(0) inset(20px)'></div>"
+        ),
+        &[((5, 5), GREEN), ((15, 50), GREEN), ((50, 50), BLACK)],
+    );
+    // A text-clipped layer paints under one clip with the others.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:10px solid transparent;background-image:linear-gradient(green,green),linear-gradient(black,black);background-clip:text,border-box;border-shape:inset(0) inset(20px)'></div>"
+        ),
+        &[((5, 5), WHITE), ((50, 50), BLACK)],
+    );
+}

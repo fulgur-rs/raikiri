@@ -613,6 +613,9 @@ fn adjusted_radius(radius: f32, inset: f32) -> f32 {
 pub fn border_radius_applies(cv: &ComputedValues) -> bool {
     !(matches!(cv.border_collapse, BorderCollapseValue::Collapse)
         && matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable))
+        // A `border-shape` other than `none` ignores the border radii, as if
+        // they were 0 (CSS Borders 4 §6.5.1).
+        && cv.border_shape == raikiri_style::property::BorderShape::None
 }
 
 /// Whether the box of the element `id` repeats its padding and border at the

@@ -218,6 +218,15 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         false,
         &["circle(10px)", "inset(2px)", "polygon(0 0, 10px 0, 0 10px)"],
     ),
+    (
+        "border-shape",
+        false,
+        &[
+            "circle(10px)",
+            "inset(2px) circle()",
+            "polygon(0 0, 10px 0, 0 10px)",
+        ],
+    ),
     ("filter", false, &["blur(2px)", "grayscale(1)", "sepia(1)"]),
     (
         "backdrop-filter",

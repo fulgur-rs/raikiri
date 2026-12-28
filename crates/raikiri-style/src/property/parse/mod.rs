@@ -1647,6 +1647,7 @@ pub(crate) fn parse_property_grammar(
         // Grammar (`<basic-shape>`-free subset — see `ClipPath` doc's
         // scope carving note): `<clip-source> | <geometry-box> | none`.
         "clip-path" => parse_clip_path(input).map(PropertyValue::ClipPath),
+        "border-shape" => parse_border_shape(input).map(PropertyValue::BorderShape),
         // CSS Transforms Level 1 §4 <https://www.w3.org/TR/css-transforms-1/#transform-property>.
         // `none` empty list convention — see `PropertyValue::Transform` doc.
         "transform" => parse_transform(input).map(|v| {

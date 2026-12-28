@@ -126,6 +126,9 @@ pub(super) struct PaintWalk<'w, S> {
     /// The outlines of the SVG clip paths that `clip-path: url()` names,
     /// found once per reference.
     pub(super) clip_outlines: super::svg_clip::SvgClipOutlines,
+    /// The shapes that the `border-shape` of a block clips its overflow to,
+    /// in place of its clip rectangle, by the block's node id.
+    pub(super) overflow_shapes: HashMap<usize, super::compositing::ClipShape>,
     /// The glyph masks of the boxes with `background-clip: text`.
     pub(super) text_clip_masks: TextClipMasks,
     /// The elements whose paint is being recorded for their glyph mask,
@@ -351,7 +354,10 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         self.begin_clip_scope(true);
         let saved_transform = self.scene.transform;
         self.scene.transform = transform;
-        let rect = push_overflow_clip(self.scene, clip, &self.page_box);
+        let rect = match self.overflow_shapes.get(&node_id) {
+            Some(shape) => super::border_shape::push_overflow_shape(self.scene, shape, clip),
+            None => push_overflow_clip(self.scene, clip, &self.page_box),
+        };
         self.scene.transform = saved_transform;
         self.opened_overflow_clip(node_id, clip, transform);
         if let Some(t) = self.trace.as_deref_mut() {

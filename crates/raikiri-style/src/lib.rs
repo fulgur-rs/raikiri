@@ -52,16 +52,16 @@ pub use style_dom::{
 pub mod property;
 pub use property::{
     BackgroundAttachment, BackgroundRepeat, BackgroundRepeatKeyword, BackgroundSize, BasicShape,
-    BorderRadius, BoxShadowItem, CircleShape, ClipPath, ColumnCountValue, ColumnWidthValue,
-    ColumnsShorthand, CounterResetValue, CssColor, CssPosition, CssPositionOffset, DisplayValue,
-    EllipseShape, FillRule, FontFamilyKind, FontFamilyName, GeometryBox, ImageRendering,
-    InsetBorderRadius, InsetShape, Length, LengthOrAuto, LengthOrNormal, LetterSpacingValue,
-    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskMode, ObjectFit, Outline,
-    OutlineColor, OutlineStyle, PathShape, PolygonShape, PropertyKey, PropertyValue, ShapeRadius,
-    Sides, TextBoxEdge, TextBoxShorthand, TextBoxTrim, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextEdge, TextOrientation, TextShadowColor, TextShadowItem,
-    TextShadowLength, TextSpacingTrim, TextUnderlineOffset, TransformBox, ViewportSize,
-    ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue,
+    BorderRadius, BorderShape, BorderShapeBox, BorderShapeItem, BorderShapes, BoxShadowItem,
+    CircleShape, ClipPath, ColumnCountValue, ColumnWidthValue, ColumnsShorthand, CounterResetValue,
+    CssColor, CssPosition, CssPositionOffset, DisplayValue, EllipseShape, FillRule, FontFamilyKind,
+    FontFamilyName, GeometryBox, ImageRendering, InsetBorderRadius, InsetShape, Length,
+    LengthOrAuto, LengthOrNormal, LetterSpacingValue, ListStylePosition, ListStyleType, MaskBox,
+    MaskComposite, MaskMode, ObjectFit, Outline, OutlineColor, OutlineStyle, PathShape,
+    PolygonShape, PropertyKey, PropertyValue, ShapeRadius, Sides, TextBoxEdge, TextBoxShorthand,
+    TextBoxTrim, TextDecorationSkipInk, TextDecorationSkipSpaces, TextEdge, TextOrientation,
+    TextShadowColor, TextShadowItem, TextShadowLength, TextSpacingTrim, TextUnderlineOffset,
+    TransformBox, ViewportSize, ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue,
 };
 
 mod layer;

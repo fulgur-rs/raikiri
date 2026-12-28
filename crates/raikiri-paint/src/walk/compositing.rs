@@ -9,8 +9,8 @@ use kurbo::{BezPath, Point, Rect, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use raikiri_layout_geometry::Edges;
 use raikiri_style::property::{
-    BasicShape, ClipPath, CssPosition, FillRule, FilterFunction, GeometryBox, Length, MixBlendMode,
-    ShapeRadius, TextShadowColor,
+    BasicShape, BorderShape, BorderShapeBox, BorderShapeItem, ClipPath, CssPosition, FillRule,
+    FilterFunction, GeometryBox, Length, MixBlendMode, ShapeRadius, TextShadowColor,
 };
 use raikiri_style::{
     ComputedBorderRadius, ComputedLength, ComputedLengthPercentage, ComputedValues, ResolveContext,
@@ -67,6 +67,27 @@ impl ReferenceBoxes {
             }
             GeometryBox::MarginBox => outset(self.border_box, self.margin),
             _ => self.border_box,
+        }
+    }
+
+    /// The box `reference` of `border-shape` names: `half-border-box` lies
+    /// halfway between the border box and the padding box (CSS Borders 4
+    /// §6.3).
+    fn shape_box(&self, reference: BorderShapeBox) -> Rect {
+        match reference {
+            BorderShapeBox::HalfBorderBox => {
+                let border = self.border;
+                inset(
+                    self.border_box,
+                    Edges {
+                        top: border.top / 2.0,
+                        right: border.right / 2.0,
+                        bottom: border.bottom / 2.0,
+                        left: border.left / 2.0,
+                    },
+                )
+            }
+            BorderShapeBox::Geometry(geometry_box) => self.rect(geometry_box),
         }
     }
 
@@ -207,7 +228,16 @@ struct Lengths<'a> {
     context: &'a ResolveContext,
 }
 
-impl Lengths<'_> {
+impl<'a> Lengths<'a> {
+    /// The lengths of an element with the style `cv`.
+    fn of(cv: &ComputedValues, context: &'a ResolveContext) -> Self {
+        Self {
+            font_size: cv.font_size,
+            line_height: used_line_height_length(cv.line_height, cv.font_size),
+            context,
+        }
+    }
+
     /// `length` in px, a percentage of `basis`.
     fn px(&self, length: Length, basis: f64) -> f64 {
         let value =
@@ -289,16 +319,81 @@ pub(super) fn clip_path_shape(
         _ => return None,
     };
     let rect = boxes.rect(geometry_box);
-    let context = ResolveContext::with_root_line_height(
+    let context = resolve_context(root, viewport);
+    let lengths = Lengths::of(cv, &context);
+    basic_shape_path(shape, rect, &lengths, 0.0)
+}
+
+/// The paths of the `border-shape` of `cv`, in the coordinates of `boxes`,
+/// or `None` for `none` (CSS Borders 4 §6). `root` is the style of the root
+/// element, which `rem` and `rlh` lengths resolve against.
+pub(super) fn border_shape_paths(
+    cv: &ComputedValues,
+    boxes: &ReferenceBoxes,
+    root: &ComputedValues,
+    viewport: (f32, f32),
+) -> Option<BorderShapePaths> {
+    let BorderShape::Shapes(shapes) = &cv.border_shape else {
+        return None;
+    };
+    let context = resolve_context(root, viewport);
+    let lengths = Lengths::of(cv, &context);
+    let path = |item: &BorderShapeItem, reference, shrink| {
+        basic_shape_path(&item.shape, boxes.shape_box(reference), &lengths, shrink)
+            .unwrap_or_else(|| (BezPath::new(), Fill::NonZero))
+    };
+    let outer = path(&shapes.outer, shapes.outer_box(), 0.0);
+    let inner = shapes
+        .inner
+        .as_ref()
+        .zip(shapes.inner_box())
+        .map(|(inner, reference)| path(inner, reference, 0.0));
+    // A single shape is stroked along its middle, so the inside edge of the
+    // border is half its width inside the shape (CSS Borders 4 §6.2).
+    let content = match &inner {
+        Some(inner) => inner.clone(),
+        None => {
+            let width = f64::from(super::border_shape::relevant_side(cv).width().px());
+            path(&shapes.outer, shapes.outer_box(), width / 2.0)
+        }
+    };
+    Some(BorderShapePaths {
+        outer,
+        inner,
+        content,
+    })
+}
+
+/// The paths of a `border-shape`: the shape a single shape strokes, or the
+/// outer and inner boundaries of the border between two.
+pub(super) struct BorderShapePaths {
+    /// The first shape and its fill rule.
+    pub(super) outer: ClipShape,
+    /// The second shape and its fill rule, when there are two.
+    pub(super) inner: Option<ClipShape>,
+    /// The inside edge of the border, which clips the overflow: the second
+    /// shape, or the inside edge of the stroke along a single one.
+    pub(super) content: ClipShape,
+}
+
+fn resolve_context(root: &ComputedValues, viewport: (f32, f32)) -> ResolveContext {
+    ResolveContext::with_root_line_height(
         root.font_size,
         used_line_height_length(root.line_height, root.font_size),
     )
-    .with_viewport(viewport.0, viewport.1);
-    let lengths = Lengths {
-        font_size: cv.font_size,
-        line_height: used_line_height_length(cv.line_height, cv.font_size),
-        context: &context,
-    };
+    .with_viewport(viewport.0, viewport.1)
+}
+
+/// The outline of `shape` in the reference box `rect`, and its fill rule, or
+/// `None` for a shape that the parser does not produce.
+/// The path of `shape` in the reference box `rect`, moved `shrink` inward
+/// along its normals. A `path()` does not move.
+fn basic_shape_path(
+    shape: &BasicShape,
+    rect: Rect,
+    lengths: &Lengths<'_>,
+    shrink: f64,
+) -> Option<ClipShape> {
     let (width, height) = (rect.width(), rect.height());
     let path = match shape {
         BasicShape::Inset(inset) => {
@@ -323,6 +418,7 @@ pub(super) fn clip_path_shape(
                 (rect.x1 - right).max(rect.x0 + left),
                 (rect.y1 - bottom).max(rect.y0 + top),
             );
+            let shrunk = shrink_rect(inner, shrink);
             let radii = inset
                 .border_radius
                 .as_ref()
@@ -343,8 +439,9 @@ pub(super) fn clip_path_shape(
                     )
                     .used(inner.width() as f32, inner.height() as f32)
                     .map(|corner| corner.map(f64::from))
-                });
-            super::rounded_rect_path(inner.x0, inner.y0, inner.x1, inner.y1, radii)
+                })
+                .map(|corner| corner.map(|radius| (radius - shrink).max(0.0)));
+            super::rounded_rect_path(shrunk.x0, shrunk.y0, shrunk.x1, shrunk.y1, radii)
         }
         BasicShape::Circle(circle) => {
             let center = lengths.point(circle.position, rect);
@@ -361,7 +458,7 @@ pub(super) fn clip_path_shape(
                     .min(horizontal[1])
                     .min(vertical[0].min(vertical[1])),
             };
-            kurbo::Circle::new(center, radius).to_path(0.1)
+            kurbo::Circle::new(center, (radius - shrink).max(0.0)).to_path(0.1)
         }
         BasicShape::Ellipse(ellipse) => {
             let center = lengths.point(ellipse.position, rect);
@@ -375,15 +472,25 @@ pub(super) fn clip_path_shape(
                 [(center.y - rect.y0).abs(), (rect.y1 - center.y).abs()],
                 height,
             );
-            kurbo::Ellipse::new(center, (radius_x, radius_y), 0.0).to_path(0.1)
+            // The inner parallel of an ellipse is close to the ellipse with
+            // shorter radii.
+            let radii = ((radius_x - shrink).max(0.0), (radius_y - shrink).max(0.0));
+            kurbo::Ellipse::new(center, radii, 0.0).to_path(0.1)
         }
         BasicShape::Polygon(polygon) => {
+            let points: Vec<Point> = polygon
+                .points
+                .iter()
+                .map(|&(x, y)| {
+                    Point::new(
+                        rect.x0 + lengths.px(x, width),
+                        rect.y0 + lengths.px(y, height),
+                    )
+                })
+                .collect();
+            let points = shrink_polygon(points, shrink);
             let mut path = BezPath::new();
-            for (index, &(x, y)) in polygon.points.iter().enumerate() {
-                let point = Point::new(
-                    rect.x0 + lengths.px(x, width),
-                    rect.y0 + lengths.px(y, height),
-                );
+            for (index, &point) in points.iter().enumerate() {
                 if index == 0 {
                     path.move_to(point);
                 } else {
@@ -413,6 +520,63 @@ pub(super) fn clip_path_shape(
         _ => FillRule::NonZero,
     };
     Some((path, fill(rule)))
+}
+
+/// `rect` with each edge moved `shrink` inward, no smaller than its center.
+fn shrink_rect(rect: Rect, shrink: f64) -> Rect {
+    let center = rect.center();
+    Rect::new(
+        (rect.x0 + shrink).min(center.x),
+        (rect.y0 + shrink).min(center.y),
+        (rect.x1 - shrink).max(center.x),
+        (rect.y1 - shrink).max(center.y),
+    )
+}
+
+/// The polygon `points` with each edge moved `shrink` toward its inside,
+/// with the new corners where neighbouring edges meet, as a mitred stroke
+/// along it has its inside edge.
+pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
+    let mut corners = points;
+    corners.dedup();
+    if corners.len() > 1 && corners.first() == corners.last() {
+        corners.pop();
+    }
+    if shrink == 0.0 || corners.len() < 3 {
+        return corners;
+    }
+    // Twice the signed area: positive when the inside is on the left of
+    // each edge, in the coordinates the points are in.
+    let area: f64 = (0..corners.len())
+        .map(|index| {
+            let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
+            a.to_vec2().cross(b.to_vec2())
+        })
+        .sum();
+    let side = if area < 0.0 { -1.0 } else { 1.0 };
+    let count = corners.len();
+    // Each edge as a point moved inward and its direction.
+    let edges: Vec<(Point, kurbo::Vec2)> = (0..count)
+        .map(|index| {
+            let (a, b) = (corners[index], corners[(index + 1) % count]);
+            let direction = (b - a).normalize();
+            let inward = kurbo::Vec2::new(-direction.y, direction.x) * side;
+            (a + inward * shrink, direction)
+        })
+        .collect();
+    (0..count)
+        .map(|index| {
+            let (start, direction) = edges[(index + count - 1) % count];
+            let (next, next_direction) = edges[index];
+            let cross = direction.cross(next_direction);
+            if cross.abs() < 1e-9 {
+                // Straight on: the corner moves inward with the edges.
+                return next;
+            }
+            let along = (next - start).cross(next_direction) / cross;
+            start + direction * along
+        })
+        .collect()
 }
 
 #[cfg(test)]

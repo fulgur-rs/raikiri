@@ -11108,6 +11108,77 @@ pub enum ClipPath {
     },
 }
 
+/// The reference box of a shape in `border-shape`: a `<geometry-box>`, or
+/// `half-border-box`, the box halfway between the border box and the padding
+/// box (CSS Borders 4 §6.3
+/// <https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box>).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderShapeBox {
+    /// `half-border-box`.
+    HalfBorderBox,
+    /// A `<geometry-box>`.
+    Geometry(GeometryBox),
+}
+
+/// One shape of `border-shape`: a `<basic-shape>` and the reference box it
+/// was given, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BorderShapeItem {
+    /// The `<basic-shape>`.
+    pub shape: BasicShape,
+    /// The `<geometry-box>` written after it, or `None` for the default.
+    pub reference: Option<BorderShapeBox>,
+}
+
+/// The shapes of a `border-shape` other than `none`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BorderShapes {
+    /// The first shape: the path a single shape strokes, or the outer
+    /// boundary of the border between two shapes.
+    pub outer: BorderShapeItem,
+    /// The second shape, the inner boundary of the border, when there are
+    /// two.
+    pub inner: Option<BorderShapeItem>,
+}
+
+impl BorderShapes {
+    /// The reference box of the outer shape: `half-border-box` for a single
+    /// shape and the border box for the first of two, unless one is given
+    /// (CSS Borders 4 §6.3).
+    pub fn outer_box(&self) -> BorderShapeBox {
+        self.outer.reference.unwrap_or(if self.inner.is_some() {
+            BorderShapeBox::Geometry(GeometryBox::BorderBox)
+        } else {
+            BorderShapeBox::HalfBorderBox
+        })
+    }
+
+    /// The reference box of the inner shape: the padding box unless one is
+    /// given (CSS Borders 4 §6.3).
+    pub fn inner_box(&self) -> Option<BorderShapeBox> {
+        self.inner.as_ref().map(|inner| {
+            inner
+                .reference
+                .unwrap_or(BorderShapeBox::Geometry(GeometryBox::PaddingBox))
+        })
+    }
+}
+
+/// Specified and computed value of `border-shape` (CSS Borders 4 §6
+/// <https://drafts.csswg.org/css-borders-4/#border-shape>):
+/// `none | [ <basic-shape> <geometry-box>? ]{1,2}`. **Non-inherited**.
+///
+/// Like [`ClipPath`], the shapes keep their lengths as specified for the
+/// painter, which resolves them against the reference boxes.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum BorderShape {
+    /// `none`.
+    None,
+    /// One or two shapes.
+    Shapes(Box<BorderShapes>),
+}
+
 /// Specified value of `mask-image` — a type alias for [`BackgroundImage`].
 ///
 /// CSS Masking Level 1 §7.1 "Image Masking: the mask-image property"
@@ -13195,6 +13266,8 @@ pub enum PropertyValue {
     /// Masking Level 1 §5.1; see [`ClipPath`]). Appended as a new 1:1
     /// disjoint field under the placement rule in [`PropertyKey`].
     ClipPath(ClipPath),
+    /// `border-shape` (CSS Borders 4 §6) — see [`BorderShape`].
+    BorderShape(BorderShape),
     /// `transform` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 1 §4; see [`TransformFunction`]). `none` is represented by an
     /// empty list ([`empty_transform_list`]), as with `BoxShadow`'s `none`
@@ -14112,6 +14185,7 @@ pub enum PropertyKey {
     // new fields disjoint one-to-one from existing fields.
     MaskImage,
     ClipPath,
+    BorderShape,
     // The other mask layer longhands (CSS Masking 1 §7).
     MaskPosition,
     MaskSize,
@@ -14743,6 +14817,7 @@ impl PropertyValue {
             PropertyValue::MaskMode(_) => PropertyKey::MaskMode,
             PropertyValue::Mask(_) => PropertyKey::Mask,
             PropertyValue::ClipPath(_) => PropertyKey::ClipPath,
+            PropertyValue::BorderShape(_) => PropertyKey::BorderShape,
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
@@ -16034,6 +16109,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "mask-mode" => PropertyKey::MaskMode,
         "mask" => PropertyKey::Mask,
         "clip-path" => PropertyKey::ClipPath,
+        "border-shape" => PropertyKey::BorderShape,
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,

@@ -36,22 +36,22 @@ use crate::property::{
     BORDER_WIDTH_MEDIUM_PX, BackgroundAttachment, BackgroundImage, BackgroundLayerSpec,
     BackgroundRepeat, BackgroundSize, Border, BorderCollapseValue, BorderColor,
     BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderRadius,
-    BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing, BreakBetween,
-    BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue, ColumnFillValue,
-    ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain, ContainIntrinsicSize,
-    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CornerShape,
-    CounterResetValue, CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue,
-    EmptyCellsValue, FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue,
-    FontFamilyName, FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing,
-    FontPaletteValue, FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian,
-    FontVariantEmoji, FontVariantLigatures, FontVariantNumeric, FontVariantPosition,
-    FontVariationSettings, GridAutoFlowValue, GridLineValue, GridTemplateAreasValue,
-    GridTemplateTracks, GridTrackSize, HangingPunctuation, HyphenateCharacter, HyphenateLimitChars,
-    Hyphens, ImageRendering, Isolation, Length, LengthOrAuto, LengthOrNormal,
-    LengthPercentageOrCalc, LetterSpacingValue, LineBreak, LineClamp, LineHeight,
-    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
-    ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline, OutlineColor,
-    OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
+    BorderShape, BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing,
+    BreakBetween, BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue,
+    ColumnFillValue, ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain,
+    ContainIntrinsicSize, ContainerType, ContentAlignmentValue, ContentComponent, ContentList,
+    CornerShape, CounterResetValue, CssColor, CssPosition, CssPositionOffset, Direction,
+    DisplayValue, EmptyCellsValue, FilterFunction, FlexBasisValue, FlexDirectionValue,
+    FlexWrapValue, FloatValue, FontFamilyName, FontFeatureSettings, FontKerning,
+    FontLanguageOverride, FontOpticalSizing, FontPaletteValue, FontStyle, FontSynthesisValue,
+    FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
+    FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
+    GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize, HangingPunctuation,
+    HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering, Isolation, Length,
+    LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue, LineBreak, LineClamp,
+    LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode,
+    MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline,
+    OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
     RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
     TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
     TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
@@ -730,6 +730,9 @@ pub struct SpecifiedValues {
     /// **Specified** `clip-path`; has the same shape as `mask_image`. Embedded `<url>` values are
     /// not absolutized (see [`ClipPath`]).
     pub clip_path: ClipPath,
+    /// **Specified** `border-shape`, as specified like `clip_path` (see
+    /// [`BorderShape`]).
+    pub border_shape: BorderShape,
     /// **Specified** `transform`. CSS Transforms Level 1 §4 says its computed value is "as
     /// specified, but with lengths made absolute". Unlike `mask_image` / `filter` ("as
     /// specified", requiring no absolutization), phase 3 ([`Self::absolutize_with`]) absolutizes
@@ -1291,6 +1294,7 @@ impl SpecifiedValues {
             mask_mode: None,
             // CSS Masking Level 1 §5.1: clip-path is initially `none`.
             clip_path: ClipPath::None,
+            border_shape: BorderShape::None,
             // CSS Transforms Level 1 §4: transform is initially `none` (an empty list).
             transform: empty_transform_list(),
             // CSS Transforms Level 2 §5.1: translate, rotate and scale are initially `none`.
@@ -1707,6 +1711,7 @@ impl SpecifiedValues {
             mask_mode: None,
             // non-inherited (CSS Masking Level 1 §5.1 "Inherited: no").
             clip_path: ClipPath::None,
+            border_shape: BorderShape::None,
             // non-inherited (CSS Transforms Level 1 §4 "Inherited: no").
             transform: empty_transform_list(),
             // non-inherited (CSS Transforms Level 2 §5.1 "Inherited: no").
@@ -3071,6 +3076,7 @@ impl SpecifiedValues {
             // CSS Masking Level 1 §5.1: same shape as `mask_image` above
             // (`ClipPath` doc's scope note).
             clip_path: self.clip_path,
+            border_shape: self.border_shape,
             // CSS Transforms Level 1 §4: its computed value is "as specified, but with lengths
             // made absolute". Absolutize only the length part of `<length-percentage>` in
             // translate(), translateX(), and translateY(); leave the percentage part as Percent.

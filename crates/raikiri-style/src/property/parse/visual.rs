@@ -1002,6 +1002,35 @@ pub(super) fn parse_clip_path(input: &mut Parser<'_, '_>) -> Option<ClipPath> {
     parse_url_value(input).map(ClipPath::Url)
 }
 
+/// `border-shape: none | [ <basic-shape> <geometry-box>? ]{1,2}` (CSS Borders
+/// 4 §6.1), where the box may also be `half-border-box` (see the
+/// [`BorderShape`] docs).
+pub(super) fn parse_border_shape(input: &mut Parser<'_, '_>) -> Option<BorderShape> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(BorderShape::None);
+    }
+    let item = |input: &mut Parser<'_, '_>| -> Option<BorderShapeItem> {
+        let shape = input
+            .try_parse(|i| parse_basic_shape(i).ok_or_else(|| i.new_custom_error::<_, ()>(())))
+            .ok()?;
+        let reference = input
+            .try_parse(|i| -> Result<BorderShapeBox, ParseError<'_, ()>> {
+                let ident = i.expect_ident()?.clone();
+                if ident.eq_ignore_ascii_case("half-border-box") {
+                    return Ok(BorderShapeBox::HalfBorderBox);
+                }
+                GeometryBox::from_css_ident(&ident)
+                    .map(BorderShapeBox::Geometry)
+                    .ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok();
+        Some(BorderShapeItem { shape, reference })
+    };
+    let outer = item(input)?;
+    let inner = item(input);
+    Some(BorderShape::Shapes(Box::new(BorderShapes { outer, inner })))
+}
+
 /// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.
 pub(super) fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
     let name = input

@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 237;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 238;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5479,6 +5479,14 @@ property_key_samples! {
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
+    // CSS Borders 4 §6 — a single non-initial shape.
+    BorderShape => PropertyValue::BorderShape(crate::property::BorderShape::Shapes(Box::new(crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape { radius: None, position: None }),
+                    reference: None,
+                },
+                inner: None,
+            }))),
     // CSS Transforms Level 1 §4 — non-initial (a `translate()` with
     // an `Em`/`Percent` payload, not empty-list `none`) so this
     // sample would exercise a would-be phase-3 absolutization of the
@@ -6118,6 +6126,7 @@ property_value_variant_registry! {
     MaskMode,
     Mask,
     ClipPath,
+    BorderShape,
     Transform,
     Filter,
     BackdropFilter,
@@ -7049,7 +7058,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `clip-path` (§5.1) — no embedded length at all (no
             // `<basic-shape>` support, `ClipPath` doc's scope note), so
             // `None` here needs no `BackgroundImage`-style caveat.
-            | PropertyValue::ClipPath(_) => None,
+            | PropertyValue::ClipPath(_)
+            // `border-shape` keeps its lengths for the painter, as
+            // `clip-path` does.
+            | PropertyValue::BorderShape(_) => None,
             PropertyValue::Transform(items) => items.iter().find_map(|f| match *f {
                 TransformFunction::Translate(tx, ty) => {
                     length_percentage_or_calc(tx).or_else(|| length_percentage_or_calc(ty))

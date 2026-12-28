@@ -500,7 +500,31 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         ) {
             self.begin_clip_scope(!element.paints_on_page);
             let transform = self.scene.transform;
-            let clip = push_overflow_clip(self.scene, resolved, &page_box);
+            // A `border-shape` clips the overflow to its inner shape, as
+            // border radii do (CSS Borders 4 §6.5.3).
+            let shape = (resolved.clip_x && resolved.clip_y)
+                .then(|| {
+                    self.border_shape_paths(
+                        element,
+                        (paint_x, paint_y, layout.size.width, paint_height),
+                    )
+                })
+                .flatten()
+                .map(|paths| paths.content);
+            let clip = match &shape {
+                Some(shape) => {
+                    super::border_shape::push_overflow_shape(self.scene, shape, resolved)
+                }
+                None => push_overflow_clip(self.scene, resolved, &page_box),
+            };
+            match shape {
+                Some(shape) => {
+                    self.overflow_shapes.insert(node_id, shape);
+                }
+                None => {
+                    self.overflow_shapes.remove(&node_id);
+                }
+            }
             self.stack.push(PaintFrame::PopClip);
             self.opened_overflow_clip(node_id, resolved, transform);
             overflow_clip_pushed = Some((resolved, transform));

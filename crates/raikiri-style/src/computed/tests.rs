@@ -691,6 +691,18 @@ fn non_initial_parent() -> ComputedValues {
         }]),
         mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
+        border_shape: crate::property::BorderShape::Shapes(Box::new(
+            crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape {
+                        radius: None,
+                        position: None,
+                    }),
+                    reference: None,
+                },
+                inner: None,
+            },
+        )),
         // The transform-origin fields use their initial values in this fixture.
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
