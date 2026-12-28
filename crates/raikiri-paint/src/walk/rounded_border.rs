@@ -256,6 +256,23 @@ fn side_clips(edges: Rect, radii: impl Into<super::Radii>, widths: [f64; 4]) -> 
         [radii[2][0].max(right), radii[2][1].max(bottom)],
         [radii[3][0].max(left), radii[3][1].max(bottom)],
     ];
+    // A shaped curve on the inner edge is offset along its normal, so it can
+    // reach past the radius and the border width; the box of its corner
+    // grows to hold it.
+    if radii.shaped() && x1 - right > x0 + left && y1 - bottom > y0 + top {
+        let inner = super::inset_border_radii(radii, (left, top, right, bottom));
+        let extents = super::corner_shape::corner_extents(
+            x0 + left,
+            y0 + top,
+            x1 - right,
+            y1 - bottom,
+            &inner,
+        );
+        for (corner, extent) in boxes.iter_mut().zip(extents) {
+            corner[0] = corner[0].max(extent[0]);
+            corner[1] = corner[1].max(extent[1]);
+        }
+    }
     // Two corners on one side of the box may not overlap: where the boxes
     // of the corners at the ends of a side would, they share the side in
     // proportion to their sizes.

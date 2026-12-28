@@ -9205,6 +9205,21 @@ fn a_clip_path_reference_box_follows_shaped_corners() {
 }
 
 #[test]
+fn solid_sides_share_a_shaped_corner_reaching_past_the_widths() {
+    // The inner bevel lies along x + y = 20 + 20 * sqrt(2), so the border
+    // reaches past the 20px corner box; each side paints its half of it.
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid black;border-left-color:green;border-radius:20px;corner-shape:bevel'></div></body>",
+        &[
+            ((24, 21), BLACK),
+            ((21, 24), GREEN),
+            ((5, 5), WHITE),
+            ((30, 30), WHITE),
+        ],
+    );
+}
+
+#[test]
 fn a_dashed_border_follows_shaped_corners() {
     corner_shape_pixel(
         "<body style='margin:0'><div style='position:absolute;left:0;top:0;box-sizing:border-box;width:100px;height:100px;border:4px dashed black;border-radius:40px;corner-shape:bevel'></div></body>",

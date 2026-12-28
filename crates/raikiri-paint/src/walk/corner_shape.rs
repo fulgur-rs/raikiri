@@ -262,6 +262,30 @@ pub(super) fn shaped_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: &Radii
     path
 }
 
+/// How far the region each corner cuts out of the edge from `x0, y0` to
+/// `x1, y1` reaches from the corner of the border box, along x and y,
+/// clockwise from the top left: the part of a border that belongs to the
+/// corner rather than to a side.
+pub(super) fn corner_extents(x0: f64, y0: f64, x1: f64, y1: f64, radii: &Radii) -> [[f64; 2]; 4] {
+    let edge = Rect::new(x0, y0, x1, y1);
+    let mut extents = [[0.0_f64; 2]; 4];
+    for (index, (corner, to_start, to_end, start_inset, end_inset)) in
+        corners(x0, y0, x1, y1, radii).into_iter().enumerate()
+    {
+        let shape = radii.shapes[index];
+        let Some(region) = corner_region(corner, to_start, to_end, shape, start_inset, end_inset)
+        else {
+            continue;
+        };
+        for point in clip_to_rect(region, edge) {
+            let extent = &mut extents[index];
+            extent[0] = extent[0].max((point.x - corner.x).abs());
+            extent[1] = extent[1].max((point.y - corner.y).abs());
+        }
+    }
+    extents
+}
+
 /// The bounding box of the polygon `points`.
 fn bounds(points: &[Point]) -> Rect {
     points
