@@ -5906,3 +5906,144 @@ fn font_size_scale_takes_only_percent_and_true_em_terms() {
 fn font_shorthand_keeps_css_wide_keywords() {
     assert_css_wide_keywords_deferred("font");
 }
+
+// ── text-box-trim / text-box-edge / text-box (CSS Inline 3 §4) ─────────
+
+#[test]
+fn text_box_trim_parses_every_keyword() {
+    for source in ["none", "trim-start", "trim-end", "TRIM-BOTH"] {
+        let parsed = parse_entire(source, "text-box-trim").expect(source);
+        assert_eq!(parsed.key(), PropertyKey::TextBoxTrim);
+        assert_eq!(
+            serialize_value(&parsed).as_deref(),
+            Some(source.to_ascii_lowercase().as_str())
+        );
+    }
+    for source in ["auto", "trim-start trim-end", "normal"] {
+        assert_eq!(parse_entire(source, "text-box-trim"), None, "{source}");
+    }
+    assert!(TextBoxTrim::TrimBoth.trims_start() && TextBoxTrim::TrimBoth.trims_end());
+    assert!(TextBoxTrim::TrimStart.trims_start() && !TextBoxTrim::TrimStart.trims_end());
+    assert!(!TextBoxTrim::TrimEnd.trims_start() && TextBoxTrim::TrimEnd.trims_end());
+    assert!(!TextBoxTrim::None.trims_start() && !TextBoxTrim::None.trims_end());
+    assert_css_wide_keywords_deferred("text-box-trim");
+}
+
+#[test]
+fn text_box_edge_serializes_its_shortest_form() {
+    for (source, expected) in [
+        ("auto", "auto"),
+        ("text", "text"),
+        ("ideographic", "ideographic"),
+        ("ideographic-ink", "ideographic-ink"),
+        ("cap", "cap"),
+        ("ex", "ex"),
+        ("alphabetic", "alphabetic"),
+        ("text text", "text"),
+        ("text ideographic", "text ideographic"),
+        ("cap alphabetic", "cap alphabetic"),
+        ("ex ideographic-ink", "ex ideographic-ink"),
+        ("ideographic ideographic", "ideographic"),
+        ("ideographic-ink ideographic-ink", "ideographic-ink"),
+        ("cap text", "cap"),
+        ("ex text", "ex"),
+        ("text alphabetic", "alphabetic"),
+    ] {
+        let parsed = parse_entire(source, "text-box-edge").expect(source);
+        assert_eq!(parsed.key(), PropertyKey::TextBoxEdge);
+        assert_eq!(
+            serialize_value(&parsed).as_deref(),
+            Some(expected),
+            "{source}"
+        );
+    }
+    assert_css_wide_keywords_deferred("text-box-edge");
+}
+
+#[test]
+fn text_box_edge_rejects_misplaced_metrics() {
+    for source in [
+        "none",
+        "normal",
+        "leading",
+        "auto text",
+        "text auto",
+        "auto auto",
+        "alphabetic text",
+        "text cap",
+        "text ex",
+        "text text text",
+        "1px",
+    ] {
+        assert_eq!(parse_entire(source, "text-box-edge"), None, "{source}");
+    }
+}
+
+#[test]
+fn text_box_shorthand_serializes_its_shortest_form() {
+    for (source, expected) in [
+        ("normal", "normal"),
+        ("none", "normal"),
+        ("none auto", "normal"),
+        ("auto none", "normal"),
+        ("auto", "trim-both"),
+        ("trim-start", "trim-start"),
+        ("text", "text"),
+        ("cap alphabetic", "cap alphabetic"),
+        ("text alphabetic", "alphabetic"),
+        ("trim-both auto", "trim-both"),
+        ("none text", "none text"),
+        ("text text none", "none text"),
+        ("cap alphabetic none", "none cap alphabetic"),
+        ("trim-both text", "text"),
+        ("text text trim-end", "trim-end text"),
+        (
+            "trim-start ideographic ideographic",
+            "trim-start ideographic",
+        ),
+        ("cap text trim-both", "cap"),
+    ] {
+        let parsed = parse_entire(source, "text-box").expect(source);
+        assert_eq!(parsed.key(), PropertyKey::TextBox);
+        assert_eq!(
+            serialize_value(&parsed).as_deref(),
+            Some(expected),
+            "{source}"
+        );
+    }
+    assert_css_wide_keywords_deferred("text-box");
+}
+
+#[test]
+fn text_box_shorthand_rejects_split_or_repeated_parts() {
+    for source in [
+        "em",
+        "leading",
+        "trim-both leading",
+        "normal normal",
+        "normal none",
+        "auto normal",
+        "auto auto",
+        "none none",
+        "normal text",
+        "text normal",
+        "text cap",
+        "alphabetic cap",
+        "cap none alphabetic",
+        "text trim-both text",
+        "trim-start text text text",
+        "2px",
+    ] {
+        assert_eq!(parse_entire(source, "text-box"), None, "{source}");
+    }
+}
+
+#[test]
+fn text_box_keywords_roundtrip_through_all() {
+    for trim in TextBoxTrim::ALL {
+        assert_eq!(TextBoxTrim::from_css_ident(trim.as_css_str()), Some(*trim));
+    }
+    for edge in TextEdge::ALL {
+        assert_eq!(TextEdge::from_css_ident(edge.as_css_str()), Some(*edge));
+    }
+}

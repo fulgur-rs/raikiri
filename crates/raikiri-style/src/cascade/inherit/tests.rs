@@ -14525,3 +14525,15 @@ fn apply_value_direct_corner_shape_sets_every_corner() {
     apply_value(PropertyValue::CornerShape(shapes), &mut cv);
     assert_eq!(cv.corner_shape, shapes);
 }
+
+#[test]
+fn apply_value_text_box_shorthand_sets_both_longhands() {
+    let mut cv = SpecifiedValues::initial();
+    let shorthand = crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    };
+    apply_value(PropertyValue::TextBox(shorthand), &mut cv);
+    assert_eq!(cv.text_box_trim, crate::property::TextBoxTrim::TrimEnd);
+    assert_eq!(cv.text_box_edge, crate::property::TextBoxEdge::Auto);
+}

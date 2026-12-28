@@ -8781,6 +8781,7 @@ impl PropertyKey {
                 | PropertyKey::Outline
                 | PropertyKey::TextDecoration
                 | PropertyKey::TextEmphasis
+                | PropertyKey::TextBox
                 | PropertyKey::Background
                 | PropertyKey::BackgroundPosition
                 | PropertyKey::Mask
@@ -10360,6 +10361,162 @@ css_keywords!(Isolation {
     Auto => "auto",
     Isolate => "isolate",
 });
+
+/// Specified and computed value of `text-box-trim`.
+///
+/// CSS Inline 3 §4.1 <https://drafts.csswg.org/css-inline-3/#text-box-trim>.
+/// Grammar: `none | trim-start | trim-end | trim-both`. **Non-inherited**,
+/// initial `none`. A block container trims the block-start side of its first
+/// formatted line and the block-end side of its last one to the metrics that
+/// `text-box-edge` names.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBoxTrim {
+    /// `none` — the initial value.
+    None,
+    /// `trim-start`: the block-start side of the first formatted line.
+    TrimStart,
+    /// `trim-end`: the block-end side of the last formatted line.
+    TrimEnd,
+    /// `trim-both`: both sides.
+    TrimBoth,
+}
+
+css_keywords!(TextBoxTrim {
+    None => "none",
+    TrimStart => "trim-start",
+    TrimEnd => "trim-end",
+    TrimBoth => "trim-both",
+});
+
+impl TextBoxTrim {
+    /// Whether the block-start side is trimmed.
+    pub const fn trims_start(self) -> bool {
+        matches!(self, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth)
+    }
+
+    /// Whether the block-end side is trimmed.
+    pub const fn trims_end(self) -> bool {
+        matches!(self, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth)
+    }
+}
+
+/// One font metric of `text-box-edge` (CSS Inline 3 §4.2).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEdge {
+    /// `text`: the ascent or descent.
+    Text,
+    /// `ideographic`: the ideographic em box edge.
+    Ideographic,
+    /// `ideographic-ink`: the ideographic ink edge.
+    IdeographicInk,
+    /// `alphabetic`: the alphabetic baseline, an under edge only.
+    Alphabetic,
+    /// `cap`: the cap height, an over edge only.
+    Cap,
+    /// `ex`: the x-height, an over edge only.
+    Ex,
+}
+
+css_keywords!(TextEdge {
+    Text => "text",
+    Ideographic => "ideographic",
+    IdeographicInk => "ideographic-ink",
+    Alphabetic => "alphabetic",
+    Cap => "cap",
+    Ex => "ex",
+});
+
+/// Specified and computed value of `text-box-edge`.
+///
+/// CSS Inline 3 §4.2 <https://drafts.csswg.org/css-inline-3/#text-box-edge>.
+/// Grammar: `auto | <text-edge>`, where `<text-edge>` is
+/// `[ text | ideographic | ideographic-ink | cap | ex ] [ text |
+/// ideographic | ideographic-ink | alphabetic ]?`, and a lone `alphabetic`
+/// is accepted too, as WPT expects. **Inherited**, initial `auto`. A single
+/// keyword sets both edges where it can: `cap` and `ex` pair with `text`,
+/// and `alphabetic` with an over edge of `text`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBoxEdge {
+    /// `auto` — the initial value; it trims as `text`.
+    Auto,
+    /// The over and under metrics.
+    Edges {
+        /// The line-over metric.
+        over: TextEdge,
+        /// The line-under metric.
+        under: TextEdge,
+    },
+}
+
+impl TextBoxEdge {
+    /// The edges one keyword sets: `cap` and `ex` pair with `text` under,
+    /// `alphabetic` with `text` over, and the others set both edges.
+    pub(crate) fn from_single(edge: TextEdge) -> Self {
+        let (over, under) = match edge {
+            TextEdge::Cap | TextEdge::Ex => (edge, TextEdge::Text),
+            TextEdge::Alphabetic => (TextEdge::Text, TextEdge::Alphabetic),
+            _ => (edge, edge),
+        };
+        TextBoxEdge::Edges { over, under }
+    }
+
+    /// The edges two keywords set, if the first is an over metric and the
+    /// second an under one.
+    pub(crate) fn from_pair(over: TextEdge, under: TextEdge) -> Option<Self> {
+        let over_ok = !matches!(over, TextEdge::Alphabetic);
+        let under_ok = !matches!(under, TextEdge::Cap | TextEdge::Ex);
+        (over_ok && under_ok).then_some(TextBoxEdge::Edges { over, under })
+    }
+
+    /// The shortest serialization: one keyword where it sets both edges.
+    pub fn to_css_string(self) -> String {
+        match self {
+            TextBoxEdge::Auto => "auto".to_owned(),
+            TextBoxEdge::Edges { over, under } => {
+                for single in [over, under] {
+                    if Self::from_single(single) == self {
+                        return single.as_css_str().to_owned();
+                    }
+                }
+                format!("{} {}", over.as_css_str(), under.as_css_str())
+            }
+        }
+    }
+}
+
+/// `text-box` shorthand components before cascade expansion.
+///
+/// CSS Inline 3 §4.3 <https://drafts.csswg.org/css-inline-3/#text-box-shorthand>.
+/// Grammar: `normal | <'text-box-trim'> || <'text-box-edge'>`. An omitted
+/// trim is `trim-both` when an edge is given, and `none` for `normal`; an
+/// omitted edge is `auto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TextBoxShorthand {
+    /// `text-box-trim` component.
+    pub trim: TextBoxTrim,
+    /// `text-box-edge` component.
+    pub edge: TextBoxEdge,
+}
+
+impl TextBoxShorthand {
+    /// The longhands `text-box` sets, in declaration order.
+    pub(crate) const LONGHANDS: [PropertyKey; 2] =
+        [PropertyKey::TextBoxTrim, PropertyKey::TextBoxEdge];
+
+    /// The shortest serialization of the two longhands as `text-box`.
+    pub fn to_css_string(self) -> String {
+        match (self.trim, self.edge) {
+            (TextBoxTrim::None, TextBoxEdge::Auto) => "normal".to_owned(),
+            (trim, TextBoxEdge::Auto) => trim.as_css_str().to_owned(),
+            (TextBoxTrim::TrimBoth, edge) => edge.to_css_string(),
+            (trim, edge) => format!("{} {}", trim.as_css_str(), edge.to_css_string()),
+        }
+    }
+}
 
 /// Specified and computed value of `transform-box`.
 ///
@@ -13088,6 +13245,14 @@ pub enum PropertyValue {
     CornerBottomRightShape(CornerShape),
     /// `corner-bottom-left-shape`, as [`Self::CornerTopLeftShape`].
     CornerBottomLeftShape(CornerShape),
+    /// `text-box-trim` — **non-inherited**, initial [`TextBoxTrim::None`]
+    /// (CSS Inline 3 §4.1; see [`TextBoxTrim`]).
+    TextBoxTrim(TextBoxTrim),
+    /// `text-box-edge` — **inherited**, initial [`TextBoxEdge::Auto`]
+    /// (CSS Inline 3 §4.2; see [`TextBoxEdge`]).
+    TextBoxEdge(TextBoxEdge),
+    /// `text-box` shorthand, expanded into its two longhands before cascade.
+    TextBox(TextBoxShorthand),
     /// `offset-path` — **non-inherited**, initial `none` (CSS Motion Path 1
     /// §2.1; see [`OffsetPath`]).
     OffsetPath(OffsetPath),
@@ -14191,6 +14356,11 @@ pub enum PropertyKey {
     // transform-box (CSS Transforms 1 §6, semantics on the matching
     // PropertyValue variant); a disjoint one-to-one field.
     TransformBox,
+    // CSS Inline 3 text-box-trim and text-box-edge, and their text-box
+    // shorthand.
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
     // CSS Gaps 1 gap decoration longhands (semantics on the matching
     // PropertyValue variants); disjoint one-to-one fields.
     RowRuleWidth,
@@ -14586,6 +14756,9 @@ impl PropertyValue {
             PropertyValue::CornerTopRightShape(_) => PropertyKey::CornerTopRightShape,
             PropertyValue::CornerBottomRightShape(_) => PropertyKey::CornerBottomRightShape,
             PropertyValue::CornerBottomLeftShape(_) => PropertyKey::CornerBottomLeftShape,
+            PropertyValue::TextBoxTrim(_) => PropertyKey::TextBoxTrim,
+            PropertyValue::TextBoxEdge(_) => PropertyKey::TextBoxEdge,
+            PropertyValue::TextBox(_) => PropertyKey::TextBox,
             PropertyValue::OffsetPath(_) => PropertyKey::OffsetPath,
             PropertyValue::OffsetDistance(_) => PropertyKey::OffsetDistance,
             PropertyValue::OffsetPosition(_) => PropertyKey::OffsetPosition,
@@ -15874,6 +16047,9 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "corner-top-right-shape" => PropertyKey::CornerTopRightShape,
         "corner-bottom-right-shape" => PropertyKey::CornerBottomRightShape,
         "corner-bottom-left-shape" => PropertyKey::CornerBottomLeftShape,
+        "text-box-trim" => PropertyKey::TextBoxTrim,
+        "text-box-edge" => PropertyKey::TextBoxEdge,
+        "text-box" => PropertyKey::TextBox,
         "offset-path" => PropertyKey::OffsetPath,
         "offset-distance" => PropertyKey::OffsetDistance,
         "offset-position" => PropertyKey::OffsetPosition,

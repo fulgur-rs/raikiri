@@ -209,6 +209,8 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         transform_origin: _,
         transform_origin_z: _,
         transform_box: _,
+        text_box_trim: _,
+        text_box_edge: _,
         offset_path,
         offset_distance: _,
         offset_position: _,

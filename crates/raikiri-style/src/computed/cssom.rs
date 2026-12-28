@@ -81,6 +81,9 @@ pub enum ComputedProperty {
     ColumnSpan,
     AspectRatio,
     TransformBox,
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
 }
 
 impl ComputedProperty {
@@ -149,6 +152,9 @@ impl ComputedProperty {
         Self::ColumnSpan,
         Self::AspectRatio,
         Self::TransformBox,
+        Self::TextBoxTrim,
+        Self::TextBoxEdge,
+        Self::TextBox,
     ];
 
     /// Looks up a property by name, ASCII case-insensitively. Legacy aliases
@@ -221,6 +227,9 @@ impl ComputedProperty {
             "column-span" => Self::ColumnSpan,
             "aspect-ratio" => Self::AspectRatio,
             "transform-box" => Self::TransformBox,
+            "text-box-trim" => Self::TextBoxTrim,
+            "text-box-edge" => Self::TextBoxEdge,
+            "text-box" => Self::TextBox,
             _ => return None,
         })
     }
@@ -233,6 +242,17 @@ impl ComputedProperty {
         let value = match self {
             ComputedProperty::Direction => computed.direction.as_css_str(),
             ComputedProperty::TransformBox => computed.transform_box.as_css_str(),
+            ComputedProperty::TextBoxTrim => computed.text_box_trim.as_css_str(),
+            ComputedProperty::TextBoxEdge => return Some(computed.text_box_edge.to_css_string()),
+            ComputedProperty::TextBox => {
+                return Some(
+                    crate::property::TextBoxShorthand {
+                        trim: computed.text_box_trim,
+                        edge: computed.text_box_edge,
+                    }
+                    .to_css_string(),
+                );
+            }
             ComputedProperty::Font => return serialize_font_shorthand(computed),
             ComputedProperty::FontKerning => computed.font_kerning.as_css_str(),
             ComputedProperty::FontVariantCaps => computed.font_variant_caps.as_css_str(),

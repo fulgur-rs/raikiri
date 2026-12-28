@@ -97,6 +97,9 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::CornerBottomRightShape(shape)
         | PropertyValue::CornerBottomLeftShape(shape) => Some(shape.to_css_string()),
         PropertyValue::CornerShape(shapes) => Some(serialize_corner_shapes(shapes)),
+        PropertyValue::TextBoxTrim(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::TextBoxEdge(value) => Some(value.to_css_string()),
+        PropertyValue::TextBox(value) => Some(value.to_css_string()),
         PropertyValue::ColumnWrap(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::AspectRatio(value) => Some(serialize_aspect_ratio(*value)),
         PropertyValue::ContainIntrinsicWidth(size)

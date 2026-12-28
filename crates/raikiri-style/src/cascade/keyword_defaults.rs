@@ -247,6 +247,8 @@ keyword_defaults! {
     CornerTopRightShape, false => PropertyValue::CornerTopRightShape(source.border_radius.shape[1]);
     CornerBottomRightShape, false => PropertyValue::CornerBottomRightShape(source.border_radius.shape[2]);
     CornerBottomLeftShape, false => PropertyValue::CornerBottomLeftShape(source.border_radius.shape[3]);
+    TextBoxTrim, false => PropertyValue::TextBoxTrim(dup(&source.text_box_trim));
+    TextBoxEdge, true => PropertyValue::TextBoxEdge(dup(&source.text_box_edge));
     OffsetPath, false => PropertyValue::OffsetPath(dup(&source.offset_path));
     OffsetDistance, false => {
         PropertyValue::OffsetDistance(lift_length_percentage_or_calc(source.offset_distance))

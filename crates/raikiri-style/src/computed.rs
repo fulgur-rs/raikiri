@@ -29,15 +29,15 @@ use crate::property::{
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
     ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
     OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue,
-    TextAlign, TextAlignLast, TextAutospace, TextCombineUpright, TextDecorationColor,
-    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
-    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextJustify, TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform,
-    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign,
-    Visibility, VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
-    WordSpaceTransform, WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
-    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
-    initial_font_family,
+    TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim, TextCombineUpright,
+    TextDecorationColor, TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces,
+    TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextJustify, TextOrientation, TextOverflowValue,
+    TextSpacingTrim, TextTransform, TextUnderlinePosition, TextWrapMode, TextWrapStyle,
+    TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WritingMode, ZIndexValue,
+    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
+    empty_quotes_entries, empty_string_set_entries, initial_font_family,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedBorder, ComputedBorderRadius, ComputedBorderSpacing,
@@ -2131,6 +2131,12 @@ pub struct ComputedValues {
     /// `view-box`. Names the reference box of `transform-origin` and of the
     /// percentages in the transform.
     pub transform_box: TransformBox,
+    /// `text-box-trim` (CSS Inline 3 §4.1). **non-inherited**, initial
+    /// `none`. Trims the first and last formatted lines of a block container.
+    pub text_box_trim: TextBoxTrim,
+    /// `text-box-edge` (CSS Inline 3 §4.2). **Inherited**, initial `auto`.
+    /// The metrics `text-box-trim` trims to.
+    pub text_box_edge: TextBoxEdge,
     /// `offset-path` (CSS Motion Path 1 §2.1). **non-inherited**, initial
     /// `none`. As specified, like [`Self::clip_path`]: the painter resolves
     /// its lengths against the containing block. When it is not `none`,
@@ -2747,6 +2753,8 @@ impl ComputedValues {
             },
             transform_origin_z: ComputedLength(0.0),
             transform_box: TransformBox::ViewBox,
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::Auto,
             offset_path: OffsetPath::None,
             offset_distance: ComputedLengthPercentageOrCalc::Px(0.0),
             offset_position: ComputedOffsetPosition::Normal,

@@ -22,8 +22,8 @@ use crate::property::{
     FontVariantPosition, FontVariationSettings, GapShorthand, GridAreaShorthand, GridAutoFlowValue,
     GridLineShorthand, GridShorthand, Length, LengthOrAuto, MaskShorthand, Outline, OverflowXY,
     PlaceContentShorthand, PlaceItemsShorthand, PlaceSelfShorthand, PropertyKey, PropertyValue,
-    Sides, StartEnd, TextDecorationShorthand, TextEmphasisShorthand, consume_deferred_value,
-    initial_grid_auto_track_list, parse_consumer_text_value,
+    Sides, StartEnd, TextBoxShorthand, TextDecorationShorthand, TextEmphasisShorthand,
+    consume_deferred_value, initial_grid_auto_track_list, parse_consumer_text_value,
 };
 
 /// One property declaration = value + `!important` flag.
@@ -348,6 +348,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
             TextDecorationColor,
         ],
         TextEmphasis => &[TextEmphasisStyle, TextEmphasisColor],
+        TextBox => &TextBoxShorthand::LONGHANDS,
         Outline => &[OutlineWidth, OutlineStyle, OutlineColor],
         // `font` sets 6 grammar longhands plus 10 reset-only subproperties.
         // `font-variant-caps` is already a grammar longhand; `size` is one
@@ -535,6 +536,8 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | CornerTopRightShape
         | CornerBottomRightShape
         | CornerBottomLeftShape
+        | TextBoxTrim
+        | TextBoxEdge
         | OffsetPath
         | OffsetDistance
         | OffsetPosition
@@ -943,6 +946,10 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         PropertyValue::TextEmphasis(ref shorthand) => {
             expand_text_emphasis(shorthand, push_longhand)
         }
+        PropertyValue::TextBox(shorthand) => {
+            push_longhand(PropertyValue::TextBoxTrim(shorthand.trim));
+            push_longhand(PropertyValue::TextBoxEdge(shorthand.edge));
+        }
         PropertyValue::Outline(outline) => expand_outline(outline, push_longhand),
         PropertyValue::TextWrapShorthand(shorthand) => {
             push_longhand(PropertyValue::TextWrap(shorthand.mode));
@@ -1207,6 +1214,8 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::CornerTopRightShape(_)
         | PropertyValue::CornerBottomRightShape(_)
         | PropertyValue::CornerBottomLeftShape(_)
+        | PropertyValue::TextBoxTrim(_)
+        | PropertyValue::TextBoxEdge(_)
         | PropertyValue::OffsetPath(_)
         | PropertyValue::OffsetDistance(_)
         | PropertyValue::OffsetPosition(_)
