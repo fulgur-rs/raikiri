@@ -1236,6 +1236,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::ColumnRuleBreak(_)
         | PropertyValue::RowRuleBreak(_)
         | PropertyValue::GapRuleInset(..)
+        | PropertyValue::GapRuleList(_)
         | PropertyValue::ColumnRuleVisibilityItems(_)
         | PropertyValue::RowRuleVisibilityItems(_)
         | PropertyValue::RuleOverlap(_)

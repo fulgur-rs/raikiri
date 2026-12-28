@@ -774,6 +774,7 @@ mod box_css_wide_tests;
 mod contain_intrinsic_logical_tests;
 mod css_wide_tests;
 mod flow_css_wide_tests;
+mod gap_rule_list_tests;
 mod keyword_default_tests;
 mod logical_size_css_wide_tests;
 mod text_align_css_wide_tests;

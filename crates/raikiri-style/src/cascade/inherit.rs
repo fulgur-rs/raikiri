@@ -11,8 +11,9 @@ use crate::logical::FlowMapping;
 use crate::property::{
     Border, BorderColor, BorderRadius, BorderStyle, ContentComponent, ContentList, CornerRadius,
     CssWideKeyword, DisplayValue, FontWeightValue, Length, LengthOrAuto, LengthPercentageOrCalc,
-    PositionValue, PropertyValue, RelativeFontSize, Sides, TextWrapMode, WhiteSpaceCollapse,
-    WritingMode, resolve_text_align_internal_center, resolve_text_align_match_parent,
+    PositionValue, PropertyKey, PropertyValue, RelativeFontSize, Sides, TextWrapMode,
+    WhiteSpaceCollapse, WritingMode, resolve_text_align_internal_center,
+    resolve_text_align_match_parent,
 };
 use crate::resolve::{
     ComputedLength, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc, ResolveContext,
@@ -3125,6 +3126,44 @@ fn retained_shorthand_keyword(
 }
 
 /// Resolve defaulting markers shared by the element and page inheritance paths.
+/// The gap rule value list that `inherit` takes for the longhand `key` from
+/// `inherited`, when its value there is a list.
+fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Option<PropertyValue> {
+    use crate::property::{GapRuleList, GapRuleListItem};
+    let lists = inherited.gap_rules.lists.as_deref()?;
+    let (row, kind) = match key {
+        PropertyKey::ColumnRuleWidth => (false, 0),
+        PropertyKey::ColumnRuleStyle => (false, 1),
+        PropertyKey::ColumnRuleColor => (false, 2),
+        PropertyKey::RowRuleWidth => (true, 0),
+        PropertyKey::RowRuleStyle => (true, 1),
+        PropertyKey::RowRuleColor => (true, 2),
+        _ => return None,
+    };
+    let axis = usize::from(row);
+    Some(PropertyValue::GapRuleList(match kind {
+        0 => GapRuleList::Width {
+            row,
+            list: lists.widths[axis]
+                .as_deref()?
+                .iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item.values.iter().map(|&px| Length::Px(px)).collect(),
+                })
+                .collect(),
+        },
+        1 => GapRuleList::Style {
+            row,
+            list: lists.styles[axis].clone()?,
+        },
+        _ => GapRuleList::Color {
+            row,
+            list: lists.colors[axis].clone()?,
+        },
+    }))
+}
+
 pub(crate) fn resolve_defaulting_value(
     value: PropertyValue,
     inherited: &ComputedValues,
@@ -3134,6 +3173,11 @@ pub(crate) fn resolve_defaulting_value(
     {
         if let Some(resolved) = retained_shorthand_keyword(marker, keyword, inherited) {
             return resolved;
+        }
+        if keyword == CssWideKeyword::Inherit
+            && let Some(list) = inherited_gap_rule_list(marker.key, inherited)
+        {
+            return list;
         }
         if let Some(resolved) =
             super::keyword_defaults::defaulting_value(marker.key, keyword, inherited)
@@ -4121,6 +4165,7 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::RowRuleVisibilityItems(_)
         | PropertyValue::RuleOverlap(_)
         | PropertyValue::GapRuleShorthand(_)
+        | PropertyValue::GapRuleList(_)
         | PropertyValue::BorderCollapse(_)
         // `border-spacing` (CSS Tables 3 §6.1): absolutizing `<length>{1,2}`
         // needs the declaring node's own font-size, so it belongs in phase 3
@@ -4795,9 +4840,19 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::TextOverflow(v) => target.text_overflow = v,
         PropertyValue::LineClamp(v) => target.line_clamp = v,
         PropertyValue::WebkitBoxOrient(v) => target.webkit_box_orient = v,
-        PropertyValue::RowRuleWidth(v) => target.gap_rules.row_rule.width = v,
-        PropertyValue::RowRuleStyle(v) => target.gap_rules.row_rule.style = v,
-        PropertyValue::RowRuleColor(v) => target.gap_rules.row_rule.color = v,
+        PropertyValue::RowRuleWidth(v) => {
+            target.gap_rules.row_rule.width = v;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleWidth);
+        }
+        PropertyValue::RowRuleStyle(v) => {
+            target.gap_rules.row_rule.style = v;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleStyle);
+        }
+        PropertyValue::RowRuleColor(v) => {
+            target.gap_rules.row_rule.color = v;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleColor);
+        }
+        PropertyValue::GapRuleList(list) => apply_gap_rule_list(list, target),
         PropertyValue::ColumnRuleBreak(v) => target.gap_rules.column_break = v,
         PropertyValue::RowRuleBreak(v) => target.gap_rules.row_break = v,
         PropertyValue::GapRuleInset(slot, v) => target.gap_rules.insets[slot.index()] = v,
@@ -4850,16 +4905,34 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::ColumnRuleWidth(value) => {
             target.column_rule.width = value;
             target.border_width_is_computed[4] = false;
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleWidth);
         }
-        PropertyValue::ColumnRuleStyle(value) => target.column_rule.style = value,
+        PropertyValue::ColumnRuleStyle(value) => {
+            target.column_rule.style = value;
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleStyle);
+        }
         PropertyValue::ColumnRuleColor(value) => {
             target.column_rule.color = value;
             target.set_contextual_color(crate::property::PropertyKey::ColumnRuleColor, None);
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleColor);
         }
         PropertyValue::ColumnRule(value) => {
             target.column_rule = value;
             target.border_width_is_computed[4] = false;
             target.set_contextual_color(crate::property::PropertyKey::ColumnRuleColor, None);
+            for key in [
+                PropertyKey::ColumnRuleWidth,
+                PropertyKey::ColumnRuleStyle,
+                PropertyKey::ColumnRuleColor,
+            ] {
+                target.gap_rules.set_list(None, key);
+            }
         }
         // cov:ignore: direct unexpanded shorthand callers are defensive-only.
         PropertyValue::Columns(value) => {
@@ -4870,6 +4943,49 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         // Resolved before ordinary winners reach this function.
         PropertyValue::All(_) | PropertyValue::CustomProperty(_) | PropertyValue::Deferred(_) => {}
     }
+}
+
+/// Applies a gap rule longhand declared as a list: the list itself, and its
+/// first value as the single value that `column-rule` and the row rule hold,
+/// which says whether the rules paint at all.
+fn apply_gap_rule_list(list: crate::property::GapRuleList, target: &mut SpecifiedValues) {
+    use crate::property::{GapRuleList, GapRuleListItem};
+    fn first<T: Copy>(list: &[GapRuleListItem<T>]) -> Option<T> {
+        list.iter().find_map(|item| item.values.first().copied())
+    }
+    let key = list.key();
+    match &list {
+        GapRuleList::Width { row, list } => {
+            if let Some(width) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.width = width;
+                } else {
+                    target.column_rule.width = width;
+                    target.border_width_is_computed[4] = false;
+                }
+            }
+        }
+        GapRuleList::Style { row, list } => {
+            if let Some(style) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.style = style;
+                } else {
+                    target.column_rule.style = style;
+                }
+            }
+        }
+        GapRuleList::Color { row, list } => {
+            if let Some(color) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.color = color;
+                } else {
+                    target.column_rule.color = color;
+                    target.set_contextual_color(PropertyKey::ColumnRuleColor, None);
+                }
+            }
+        }
+    }
+    target.gap_rules.set_list(Some(list), key);
 }
 
 // cov:ignore: pure test-code relocation (no logic changed). patch-coverage's git-diff-based line classifier treats every moved

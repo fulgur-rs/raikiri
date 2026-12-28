@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use cssparser::{ParseError, Parser};
+use cssparser::{Delimiter, ParseError, Parser};
 
 use crate::property::types::*;
 
@@ -114,6 +114,183 @@ fn parse_inset_quad(input: &mut Parser<'_, '_>) -> Option<[LengthOrNormal; 4]> {
     Some([edge.0, edge.1, interior.0, interior.1])
 }
 
+/// Parses a gap rule value list (CSS Gaps 1 section 5.1): a comma-separated
+/// list of values and `repeat()` items, at most one of them
+/// `repeat(auto, ...)`, each value parsed by `value`.
+fn parse_value_list<T>(
+    input: &mut Parser<'_, '_>,
+    value: impl Fn(&mut Parser<'_, '_>) -> Option<T> + Copy,
+) -> Option<Vec<GapRuleListItem<T>>> {
+    fn entire<'i, T>(
+        input: &mut Parser<'i, '_>,
+        value: impl Fn(&mut Parser<'_, '_>) -> Option<T>,
+    ) -> Result<T, ParseError<'i, ()>> {
+        input.parse_entirely(|i| value(i).ok_or_else(|| i.new_custom_error(())))
+    }
+    // The list ends before a trailing `!important`, which the declaration
+    // parser reads after the value.
+    let items = input
+        .parse_until_before(Delimiter::Bang, |input| {
+            input.parse_comma_separated(|item| {
+                if item
+                    .try_parse(|i| i.expect_function_matching("repeat"))
+                    .is_err()
+                {
+                    return Ok(GapRuleListItem {
+                        repeat: GapRuleRepeat::Once,
+                        values: vec![entire(item, value)?],
+                    });
+                }
+                item.parse_nested_block(|inner| {
+                    let repeat = if inner.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+                        GapRuleRepeat::Auto
+                    } else {
+                        let count = inner.expect_integer()?;
+                        GapRuleRepeat::Count(
+                            u32::try_from(count)
+                                .ok()
+                                .filter(|&count| count > 0)
+                                .ok_or_else(|| inner.new_custom_error(()))?,
+                        )
+                    };
+                    inner.expect_comma()?;
+                    let values = inner.parse_comma_separated(|i| entire(i, value))?;
+                    Ok(GapRuleListItem { repeat, values })
+                })
+            })
+        })
+        .ok()?;
+    let autos = items
+        .iter()
+        .filter(|item| item.repeat == GapRuleRepeat::Auto)
+        .count();
+    (autos <= 1).then_some(items)
+}
+
+/// The single value of `items`, when it is one value outside `repeat()`.
+fn single<T: Copy>(items: &[GapRuleListItem<T>]) -> Option<T> {
+    match items {
+        [item] if item.repeat == GapRuleRepeat::Once => item.values.first().copied(),
+        _ => None,
+    }
+}
+
+/// Parses `column-rule-*` or `row-rule-*` color, style or width (by `row`
+/// and `kind`, 0 to 2 for width, style and color): one value, or a list of
+/// values (CSS Gaps 1 section 5).
+pub(crate) fn parse_gap_rule_longhand(
+    row: bool,
+    kind: usize,
+    input: &mut Parser<'_, '_>,
+) -> Option<PropertyValue> {
+    Some(match kind {
+        0 => {
+            let items = parse_value_list(input, parse_border_width_side)?;
+            match (single(&items), row) {
+                (Some(width), false) => PropertyValue::ColumnRuleWidth(width),
+                (Some(width), true) => PropertyValue::RowRuleWidth(width),
+                (None, _) => PropertyValue::GapRuleList(GapRuleList::Width {
+                    row,
+                    list: Arc::from(items),
+                }),
+            }
+        }
+        1 => {
+            let items = parse_value_list(input, parse_border_style_side)?;
+            match (single(&items), row) {
+                (Some(style), false) => PropertyValue::ColumnRuleStyle(style),
+                (Some(style), true) => PropertyValue::RowRuleStyle(style),
+                (None, _) => PropertyValue::GapRuleList(GapRuleList::Style {
+                    row,
+                    list: Arc::from(items),
+                }),
+            }
+        }
+        _ => {
+            let items = parse_value_list(input, parse_border_color)?;
+            match (single(&items), row) {
+                (Some(color), false) => PropertyValue::ColumnRuleColor(color),
+                (Some(color), true) => PropertyValue::RowRuleColor(color),
+                (None, _) => PropertyValue::GapRuleList(GapRuleList::Color {
+                    row,
+                    list: Arc::from(items),
+                }),
+            }
+        }
+    })
+}
+
+/// Parses `column-rule`: one `<gap-rule>`, or a list of them (CSS Gaps 1
+/// section 5.4).
+pub(crate) fn parse_column_rule_shorthand(input: &mut Parser<'_, '_>) -> Option<PropertyValue> {
+    let items = parse_value_list(input, parse_border_top_shorthand)?;
+    Some(match single(&items) {
+        Some(border) => PropertyValue::ColumnRule(border),
+        None => shorthand(
+            PropertyKey::ColumnRule,
+            gap_rule_shorthand_lists(false, &items).to_vec(),
+        ),
+    })
+}
+
+/// The row rule longhand that sets what the column rule longhand `column`
+/// sets.
+fn row_longhand(column: &PropertyValue) -> PropertyValue {
+    match column {
+        PropertyValue::ColumnRuleWidth(width) => PropertyValue::RowRuleWidth(*width),
+        PropertyValue::ColumnRuleStyle(style) => PropertyValue::RowRuleStyle(*style),
+        PropertyValue::ColumnRuleColor(color) => PropertyValue::RowRuleColor(*color),
+        PropertyValue::GapRuleList(GapRuleList::Width { list, .. }) => {
+            PropertyValue::GapRuleList(GapRuleList::Width {
+                row: true,
+                list: list.clone(),
+            })
+        }
+        PropertyValue::GapRuleList(GapRuleList::Style { list, .. }) => {
+            PropertyValue::GapRuleList(GapRuleList::Style {
+                row: true,
+                list: list.clone(),
+            })
+        }
+        PropertyValue::GapRuleList(GapRuleList::Color { list, .. }) => {
+            PropertyValue::GapRuleList(GapRuleList::Color {
+                row: true,
+                list: list.clone(),
+            })
+        }
+        other => other.clone(),
+    }
+}
+
+/// The width, style and color longhands of one axis (`row` or not) that a
+/// list of `<gap-rule>` values sets: three lists of the same shape, each
+/// rule setting what it leaves out to its initial value.
+fn gap_rule_shorthand_lists(row: bool, items: &[GapRuleListItem<Border>]) -> [PropertyValue; 3] {
+    fn part<T>(items: &[GapRuleListItem<Border>], part: fn(&Border) -> T) -> GapRuleValueList<T> {
+        items
+            .iter()
+            .map(|item| GapRuleListItem {
+                repeat: item.repeat,
+                values: item.values.iter().map(part).collect(),
+            })
+            .collect()
+    }
+    [
+        PropertyValue::GapRuleList(GapRuleList::Width {
+            row,
+            list: part(items, |border| border.width),
+        }),
+        PropertyValue::GapRuleList(GapRuleList::Style {
+            row,
+            list: part(items, |border| border.style),
+        }),
+        PropertyValue::GapRuleList(GapRuleList::Color {
+            row,
+            list: part(items, |border| border.color),
+        }),
+    ]
+}
+
 /// The axes a shorthand sets: the column axis, the row axis, or both.
 #[derive(Clone, Copy)]
 enum Axes {
@@ -182,9 +359,9 @@ pub(crate) fn parse_gap_rule_property(
         parse_gap_rule_inset(input).map(|value| PropertyValue::GapRuleInset(slot, value))
     };
     Some(match name {
-        "row-rule-width" => PropertyValue::RowRuleWidth(parse_border_width_side(input)?),
-        "row-rule-style" => PropertyValue::RowRuleStyle(parse_border_style_side(input)?),
-        "row-rule-color" => PropertyValue::RowRuleColor(parse_border_color(input)?),
+        "row-rule-width" => parse_gap_rule_longhand(true, 0, input)?,
+        "row-rule-style" => parse_gap_rule_longhand(true, 1, input)?,
+        "row-rule-color" => parse_gap_rule_longhand(true, 2, input)?,
         "column-rule-break" => {
             PropertyValue::ColumnRuleBreak(RuleBreak::from_css_ident(input.expect_ident().ok()?)?)
         }
@@ -209,7 +386,20 @@ pub(crate) fn parse_gap_rule_property(
         "row-rule-interior-inset-start" => inset(RowInteriorStart, input)?,
         "row-rule-interior-inset-end" => inset(RowInteriorEnd, input)?,
         "row-rule" | "rule" => {
-            let border = parse_border_top_shorthand(input)?;
+            let items = parse_value_list(input, parse_border_top_shorthand)?;
+            let Some(border) = single(&items) else {
+                let mut longhands = Vec::new();
+                if name == "rule" {
+                    longhands.extend(gap_rule_shorthand_lists(false, &items));
+                }
+                longhands.extend(gap_rule_shorthand_lists(true, &items));
+                let key = if name == "rule" {
+                    PropertyKey::Rule
+                } else {
+                    PropertyKey::RowRule
+                };
+                return Some(shorthand(key, longhands));
+            };
             let row = [
                 PropertyValue::RowRuleWidth(border.width),
                 PropertyValue::RowRuleStyle(border.style),
@@ -227,35 +417,15 @@ pub(crate) fn parse_gap_rule_property(
                 shorthand(PropertyKey::Rule, longhands)
             }
         }
-        "rule-color" => {
-            let color = parse_border_color(input)?;
-            shorthand(
-                PropertyKey::RuleColor,
-                vec![
-                    PropertyValue::ColumnRuleColor(color),
-                    PropertyValue::RowRuleColor(color),
-                ],
-            )
-        }
-        "rule-style" => {
-            let style = parse_border_style_side(input)?;
-            shorthand(
-                PropertyKey::RuleStyle,
-                vec![
-                    PropertyValue::ColumnRuleStyle(style),
-                    PropertyValue::RowRuleStyle(style),
-                ],
-            )
-        }
-        "rule-width" => {
-            let width = parse_border_width_side(input)?;
-            shorthand(
-                PropertyKey::RuleWidth,
-                vec![
-                    PropertyValue::ColumnRuleWidth(width),
-                    PropertyValue::RowRuleWidth(width),
-                ],
-            )
+        "rule-width" | "rule-style" | "rule-color" => {
+            let (key, kind) = match name {
+                "rule-width" => (PropertyKey::RuleWidth, 0),
+                "rule-style" => (PropertyKey::RuleStyle, 1),
+                _ => (PropertyKey::RuleColor, 2),
+            };
+            let column = parse_gap_rule_longhand(false, kind, input)?;
+            let row = row_longhand(&column);
+            shorthand(key, vec![column, row])
         }
         "rule-break" => {
             let value = RuleBreak::from_css_ident(input.expect_ident().ok()?)?;

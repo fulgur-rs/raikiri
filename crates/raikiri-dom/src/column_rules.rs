@@ -2,7 +2,7 @@
 
 use crate::Document;
 use crate::fragment::{FragmentationContext, MulticolGroup};
-use crate::gap_decorations::{GapAxis, GapRuleRect};
+use crate::gap_decorations::{GapAxis, GapIndex, GapRuleRect};
 use raikiri_style::property::{BorderColor, BorderStyle, CssColor, PositionValue};
 use raikiri_style::{CascadeResult, ComputedValues};
 use raikiri_traits::{LayoutError, NodeId, PaintClip, PaintRect};
@@ -40,10 +40,7 @@ pub struct ColumnRule {
 impl ColumnRule {
     pub(crate) fn new(owner: usize, rule: GapRuleRect, values: &ComputedValues) -> Self {
         let rect = rule.rect;
-        let border = match rule.axis {
-            GapAxis::Column => &values.column_rule,
-            GapAxis::Row => &values.gap_rules.row_rule,
-        };
+        let (style, color) = crate::gap_decorations::rule_style_color(values, rule.axis, rule.gap);
         Self {
             owner: NodeId::new(owner as u64),
             pattern_origin: if rule.vertical { rect.y } else { rect.x },
@@ -56,12 +53,12 @@ impl ColumnRule {
             overflow_chain: None,
             fragmentainer_clip: None,
             rect,
-            style: match border.style() {
+            style: match style {
                 BorderStyle::Inset => BorderStyle::Ridge,
                 BorderStyle::Outset => BorderStyle::Groove,
                 style => style,
             },
-            color: match border.color {
+            color: match color {
                 BorderColor::Resolved(color) => color,
                 _ => values.color,
             },
@@ -107,8 +104,13 @@ fn inset_column_rule(
     values: &ComputedValues,
     rect: PaintRect,
     vertical: bool,
+    gap: GapIndex,
 ) -> Option<GapRuleRect> {
     let mut rect = rect;
+    // A gap whose rule style is `none` or `hidden` has no rule.
+    if (if vertical { rect.width } else { rect.height }) <= 0.0 {
+        return None;
+    }
     if vertical {
         let (top, bottom) =
             crate::gap_decorations::column_rule_extent(values, (rect.y, rect.y + rect.height))?;
@@ -120,7 +122,7 @@ fn inset_column_rule(
         rect.x = left;
         rect.width = right - left;
     }
-    Some(GapRuleRect::column(rect, vertical))
+    Some(GapRuleRect::column(rect, vertical, gap))
 }
 
 /// Retain rules from the final column placements without reshaping or balancing.
@@ -187,20 +189,25 @@ pub(crate) fn prepare(
         let vertical = node.used_writing_mode.is_vertical();
         if node.multicol.is_some()
             && vertical
-            && values.column_rule.width().px() > 0.0
+            && crate::gap_decorations::has_gap_rules(values)
             && !node.vertical_column_gaps.is_empty()
         {
-            charge(node.vertical_column_gaps.len())?;
-            let width = values.column_rule.width().px();
+            let count = node.vertical_column_gaps.len();
+            charge(count)?;
             result.insert(
                 node_id,
                 node.vertical_column_gaps
                     .iter()
-                    .filter_map(|&(x, middle, length)| {
+                    .enumerate()
+                    .filter_map(|(index, &(x, middle, length))| {
+                        let gap = GapIndex::new(index, count, false);
+                        let width =
+                            crate::gap_decorations::rule_width(values, GapAxis::Column, gap);
                         inset_column_rule(
                             values,
                             PaintRect::new(x, middle - width / 2.0, length, width),
                             false,
+                            gap,
                         )
                     })
                     .collect(),
@@ -314,7 +321,6 @@ pub(crate) fn prepare(
         };
         if !retained_groups.is_empty() {
             let values = &cascade.computed[owner];
-            let width = values.column_rule.width().px();
             let mut rules = Vec::new();
             for retained in retained_groups {
                 let count = column_span(retained.context.column_count, &retained.occupied);
@@ -323,12 +329,14 @@ pub(crate) fn prepare(
                     continue;
                 }
                 let occupied = |column: usize| retained.occupied.contains(&column);
-                for column in 0..count.saturating_sub(1) {
+                let gaps = count.saturating_sub(1);
+                for column in 0..gaps {
                     if crate::gap_decorations::multicol_gap_visible(
                         values,
                         (occupied(column), occupied(column + 1)),
                     ) {
                         charge(1)?;
+                        let gap = GapIndex::new(column, gaps, false);
                         rules.extend(inset_column_rule(
                             values,
                             column_rule_rect(
@@ -336,10 +344,11 @@ pub(crate) fn prepare(
                                 retained.context.origin_y,
                                 &retained.context,
                                 column,
-                                width,
+                                crate::gap_decorations::rule_width(values, GapAxis::Column, gap),
                                 retained.height,
                             ),
                             true,
+                            gap,
                         ));
                     }
                 }
@@ -350,12 +359,12 @@ pub(crate) fn prepare(
             continue;
         }
         let values = &cascade.computed[owner];
-        let width = values.column_rule.width().px();
         let mut rules = Vec::new();
         let occupied = |column: usize| group.occupied.contains(&column);
-        for column in 0..column_span(group.context.column_count, &group.occupied).saturating_sub(1)
-        {
+        let gaps = column_span(group.context.column_count, &group.occupied).saturating_sub(1);
+        for column in 0..gaps {
             charge(1)?;
+            let gap = GapIndex::new(column, gaps, false);
             if crate::gap_decorations::multicol_gap_visible(
                 values,
                 (occupied(column), occupied(column + 1)),
@@ -369,10 +378,11 @@ pub(crate) fn prepare(
                         group.origin.1,
                         &group.context,
                         column,
-                        width,
+                        crate::gap_decorations::rule_width(values, GapAxis::Column, gap),
                         group.height,
                     ),
                     true,
+                    gap,
                 ));
             }
         }
@@ -524,11 +534,11 @@ impl Document {
                 &row_gaps,
             );
         }
-        let width = values.column_rule.width().px();
         self.row_in(owner, fragmentainer)
             .into_iter()
             .flat_map(|row| {
-                (0..column_span(row.context.column_count, &row.occupied).saturating_sub(1))
+                let gaps = column_span(row.context.column_count, &row.occupied).saturating_sub(1);
+                (0..gaps)
                     .filter(|&column| {
                         crate::gap_decorations::multicol_gap_visible(
                             values,
@@ -539,6 +549,7 @@ impl Document {
                         )
                     })
                     .filter_map(move |column| {
+                        let gap = GapIndex::new(column, gaps, false);
                         inset_column_rule(
                             values,
                             column_rule_rect(
@@ -546,10 +557,11 @@ impl Document {
                                 row.context.origin_y,
                                 &row.context,
                                 column,
-                                width,
+                                crate::gap_decorations::rule_width(values, GapAxis::Column, gap),
                                 row.height,
                             ),
                             true,
+                            gap,
                         )
                     })
             })

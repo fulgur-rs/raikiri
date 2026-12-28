@@ -6,7 +6,10 @@
 //! properties into the rectangles that are painted in its gaps.
 
 use raikiri_style::ComputedValues;
-use raikiri_style::property::{GapRuleInsetSlot, RuleBreak, RuleOverlap, RuleVisibilityItems};
+use raikiri_style::property::{
+    BorderColor, BorderStyle, GapRuleInsetSlot, GapRuleValueList, RuleBreak, RuleOverlap,
+    RuleVisibilityItems, gap_rule_list_value,
+};
 use raikiri_style::resolve::ComputedLengthPercentageOrNormal;
 use raikiri_traits::PaintRect;
 
@@ -30,18 +33,97 @@ pub(crate) struct GapRuleRect {
     /// Whether the line runs along the physical y axis, so that its
     /// thickness is its width.
     pub(crate) vertical: bool,
+    /// The gap the rule is in, counted from the start of its axis, and the
+    /// number of gaps there, which pick its values from value lists.
+    pub(crate) gap: GapIndex,
+}
+
+/// A gap, counted from zero at the start of its axis, among `count` gaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct GapIndex {
+    pub(crate) index: usize,
+    pub(crate) count: usize,
+}
+
+impl GapIndex {
+    /// Gap `index` of `count`, counted from the end when `reversed`.
+    pub(crate) fn new(index: usize, count: usize, reversed: bool) -> Self {
+        Self {
+            index: if reversed {
+                count.saturating_sub(index + 1)
+            } else {
+                index
+            },
+            count,
+        }
+    }
 }
 
 impl GapRuleRect {
-    /// A column rule of a multicolumn container, which runs along the block
-    /// axis; the caller says whether that axis is the physical y axis.
-    pub(crate) fn column(rect: PaintRect, vertical: bool) -> Self {
+    /// A column rule of a multicolumn container in `gap`, which runs along
+    /// the block axis; the caller says whether that axis is the physical y
+    /// axis.
+    pub(crate) fn column(rect: PaintRect, vertical: bool, gap: GapIndex) -> Self {
         Self {
             rect,
             axis: GapAxis::Column,
             vertical,
+            gap,
         }
     }
+}
+
+/// The used width of the rule of `axis` in `gap`: its value from
+/// `*-rule-width`, or zero when `*-rule-style` there is `none` or
+/// `hidden`.
+pub(crate) fn rule_width(values: &ComputedValues, axis: GapAxis, gap: GapIndex) -> f32 {
+    let (style, _) = rule_style_color(values, axis, gap);
+    if matches!(style, BorderStyle::None | BorderStyle::Hidden) {
+        return 0.0;
+    }
+    let row = usize::from(axis == GapAxis::Row);
+    values
+        .gap_rules
+        .lists
+        .as_ref()
+        .and_then(|lists| lists.widths[row].as_deref())
+        .and_then(|list| gap_rule_list_value(list, gap.index, gap.count))
+        .copied()
+        .unwrap_or_else(|| match axis {
+            GapAxis::Column => values.column_rule.width().px(),
+            GapAxis::Row => values.gap_rules.row_rule.width().px(),
+        })
+}
+
+/// The `*-rule-style` and `*-rule-color` of the rule of `axis` in `gap`.
+pub(crate) fn rule_style_color(
+    values: &ComputedValues,
+    axis: GapAxis,
+    gap: GapIndex,
+) -> (BorderStyle, BorderColor) {
+    let row = usize::from(axis == GapAxis::Row);
+    let single = match axis {
+        GapAxis::Column => &values.column_rule,
+        GapAxis::Row => &values.gap_rules.row_rule,
+    };
+    let lists = values.gap_rules.lists.as_deref();
+    fn pick<T: Copy>(list: Option<&GapRuleValueList<T>>, gap: GapIndex, single: T) -> T {
+        list.and_then(|list| gap_rule_list_value(list, gap.index, gap.count))
+            .copied()
+            .unwrap_or(single)
+    }
+    (
+        pick(
+            lists.and_then(|lists| lists.styles[row].as_ref()),
+            gap,
+            single.style(),
+        ),
+        pick(
+            lists.and_then(|lists| lists.colors[row].as_ref()),
+            gap,
+            single.color,
+        ),
+    )
 }
 
 /// An item of a grid container: the tracks it spans, counted from zero,
@@ -376,7 +458,9 @@ pub(crate) fn flex_layout(
 
 /// Whether `values` paint any gap decoration.
 pub(crate) fn has_gap_rules(values: &ComputedValues) -> bool {
-    values.column_rule.width().px() > 0.0 || values.gap_rules.row_rule.width().px() > 0.0
+    values.column_rule.width().px() > 0.0
+        || values.gap_rules.row_rule.width().px() > 0.0
+        || values.gap_rules.lists.is_some()
 }
 
 /// One piece of a gap between two junctions (or a junction and an end of the
@@ -400,10 +484,16 @@ struct Gap {
     center: f32,
     pieces: Vec<Piece>,
     crossing_rule_width: f32,
+    /// Which gap of its axis this is.
+    index: GapIndex,
 }
 
 /// The rule properties of one axis.
-struct AxisRules {
+struct AxisRules<'a> {
+    values: &'a ComputedValues,
+    axis: GapAxis,
+    /// The width of the rules that cross the other axis's gaps, for their
+    /// `overlap-join` insets: the single or first `*-rule-width`.
     width: f32,
     rule_break: RuleBreak,
     /// Insets in the order edge-start, edge-end, interior-start, interior-end.
@@ -412,7 +502,14 @@ struct AxisRules {
     reversed: bool,
 }
 
-fn axis_rules(values: &ComputedValues, axis: GapAxis, reversed: bool) -> AxisRules {
+impl AxisRules<'_> {
+    /// The used width of the rule in `gap`.
+    fn width_at(&self, gap: GapIndex) -> f32 {
+        rule_width(self.values, self.axis, gap)
+    }
+}
+
+fn axis_rules(values: &ComputedValues, axis: GapAxis, reversed: bool) -> AxisRules<'_> {
     use GapRuleInsetSlot::*;
     let rules = &values.gap_rules;
     let (width, rule_break, slots) = match axis {
@@ -433,6 +530,8 @@ fn axis_rules(values: &ComputedValues, axis: GapAxis, reversed: bool) -> AxisRul
         ),
     };
     AxisRules {
+        values,
+        axis,
         width,
         rule_break,
         insets: slots.map(|slot| rules.inset(slot)),
@@ -568,7 +667,8 @@ fn push_segment(
     high_crossing: Option<f32>,
 ) {
     let pieces = &gap.pieces;
-    if rules.width <= 0.0 || pieces.is_empty() {
+    let width = rules.width_at(gap.index);
+    if width <= 0.0 || pieces.is_empty() {
         return;
     }
     if let Some(range) = inset_range(
@@ -578,17 +678,18 @@ fn push_segment(
         rules,
         gap.crossing_rule_width,
     ) {
-        out.push(rule_rect(gap.center, range, rules.width, axis, vertical));
+        out.push(rule_rect(gap, range, width, axis, vertical));
     }
 }
 
 fn rule_rect(
-    center: f32,
+    gap: &Gap,
     (low, high): (f32, f32),
     width: f32,
     axis: GapAxis,
     vertical: bool,
 ) -> GapRuleRect {
+    let center = gap.center;
     let across = center - width / 2.0;
     let rect = if vertical {
         PaintRect::new(across, low, width, high - low)
@@ -599,6 +700,7 @@ fn rule_rect(
         rect,
         axis,
         vertical,
+        gap: gap.index,
     }
 }
 
@@ -611,11 +713,12 @@ fn push_gap(
     axis: GapAxis,
     vertical: bool,
 ) {
-    if rules.width <= 0.0 {
+    let width = rules.width_at(gap.index);
+    if width <= 0.0 {
         return;
     }
     for range in gap_segments(gap, rules) {
-        out.push(rule_rect(gap.center, range, rules.width, axis, vertical));
+        out.push(rule_rect(gap, range, width, axis, vertical));
     }
 }
 
@@ -635,8 +738,9 @@ pub(crate) fn multicol_rows_rules<'a>(
 ) -> Vec<GapRuleRect> {
     use raikiri_style::property::Direction;
     const SAME: f32 = 0.01;
+    let rtl = values.direction == Direction::Rtl;
     let mut column_rules = axis_rules(values, GapAxis::Column, false);
-    let mut row_rules = axis_rules(values, GapAxis::Row, values.direction == Direction::Rtl);
+    let mut row_rules = axis_rules(values, GapAxis::Row, rtl);
     // `normal` breaks a column rule at each gap between rows, and leaves a
     // row rule whole across the gaps between columns.
     if column_rules.rule_break == RuleBreak::Normal {
@@ -702,7 +806,7 @@ pub(crate) fn multicol_rows_rules<'a>(
     for (index, row) in rows.iter().enumerate() {
         let joined_above = index > 0 && joins[index - 1].is_some();
         let mut above = std::mem::take(&mut open).into_iter().peekable();
-        for gap in row.iter() {
+        for (position, gap) in row.iter().enumerate() {
             let piece = Piece {
                 start: gap.top,
                 end: gap.top + gap.length,
@@ -723,6 +827,7 @@ pub(crate) fn multicol_rows_rules<'a>(
                     center: gap.middle,
                     pieces: vec![piece],
                     crossing_rule_width: row_rules.width,
+                    index: GapIndex::new(position, row.len(), rtl),
                 }),
             }
         }
@@ -751,7 +856,7 @@ pub(crate) fn multicol_rows_rules<'a>(
         columns.dedup_by(|a, b| (a.0 - b.0).abs() < SAME);
         push_row_gap(
             &mut out,
-            row_gaps[join].0,
+            (row_gaps[join].0, GapIndex::new(join, row_gaps.len(), false)),
             &columns,
             inline,
             &row_rules,
@@ -759,10 +864,15 @@ pub(crate) fn multicol_rows_rules<'a>(
         );
     }
     // Rows of a single column have no gaps of their own to find.
-    for (&(center, _), _) in row_gaps.iter().zip(&joined).filter(|(_, joined)| !**joined) {
+    for (index, (&(center, _), _)) in row_gaps
+        .iter()
+        .zip(&joined)
+        .enumerate()
+        .filter(|(_, (_, joined))| !**joined)
+    {
         push_row_gap(
             &mut out,
-            center,
+            (center, GapIndex::new(index, row_gaps.len(), false)),
             &[],
             inline,
             &row_rules,
@@ -777,7 +887,7 @@ pub(crate) fn multicol_rows_rules<'a>(
 /// where it crosses none.
 fn push_row_gap(
     out: &mut Vec<GapRuleRect>,
-    center: f32,
+    (center, index): (f32, GapIndex),
     columns: &[(f32, f32)],
     inline: (f32, f32),
     rules: &AxisRules,
@@ -801,6 +911,7 @@ fn push_row_gap(
             })
             .collect(),
         crossing_rule_width,
+        index,
     };
     push_gap(out, &row_gap, rules, GapAxis::Row, false);
 }
@@ -1007,9 +1118,19 @@ fn grid_axis_gaps(
                 center,
                 pieces,
                 crossing_rule_width,
+                index: GapIndex::default(),
             }
         })
         .collect()
+}
+
+/// `gaps`, numbered in order, or from the last when `reversed`.
+fn numbered(mut gaps: Vec<Gap>, reversed: bool) -> Vec<Gap> {
+    let count = gaps.len();
+    for (index, gap) in gaps.iter_mut().enumerate() {
+        gap.index = GapIndex::new(index, count, reversed);
+    }
+    gaps
 }
 
 /// A `rows` by `columns` table of whether any of the half-open `areas`
@@ -1076,25 +1197,33 @@ fn grid_rules(
         RuleVisibilityItems::Normal => RuleVisibilityItems::All,
         other => other,
     };
-    for gap in grid_axis_gaps(
-        xs,
-        ys,
-        items,
-        |item| item.columns,
-        |item| item.rows,
-        normal_is_all(visibility(x_axis)),
-        y_rules.width,
+    // The gaps along an axis run in the direction the rules across them
+    // start from.
+    for gap in numbered(
+        grid_axis_gaps(
+            xs,
+            ys,
+            items,
+            |item| item.columns,
+            |item| item.rows,
+            normal_is_all(visibility(x_axis)),
+            y_rules.width,
+        ),
+        y_reversed,
     ) {
         push_gap(out, &gap, &x_rules, x_axis, true);
     }
-    for gap in grid_axis_gaps(
-        ys,
-        xs,
-        items,
-        |item| item.rows,
-        |item| item.columns,
-        normal_is_all(visibility(y_axis)),
-        x_rules.width,
+    for gap in numbered(
+        grid_axis_gaps(
+            ys,
+            xs,
+            items,
+            |item| item.rows,
+            |item| item.columns,
+            normal_is_all(visibility(y_axis)),
+            x_rules.width,
+        ),
+        x_reversed,
     ) {
         push_gap(out, &gap, &y_rules, y_axis, false);
     }
@@ -1138,7 +1267,9 @@ fn flex_rules(
         let (start, end) = cross(line);
         let before = (index > 0).then(|| start - cross(&lines[index - 1]).1);
         let after = lines.get(index + 1).map(|next| cross(next).0 - end);
-        for (gap_start, gap_end) in item_gaps(line) {
+        let gaps = item_gaps(line);
+        let count = gaps.len();
+        for (position, (gap_start, gap_end)) in gaps.into_iter().enumerate() {
             let gap = Gap {
                 center: (gap_start + gap_end) / 2.0,
                 pieces: vec![Piece {
@@ -1149,11 +1280,13 @@ fn flex_rules(
                     flanked_after: false,
                 }],
                 crossing_rule_width: line_rules.width,
+                index: GapIndex::new(position, count, main_reversed),
             };
             push_segment(out, &gap, &item_rules, item_axis, horizontal, before, after);
         }
     }
-    for pair in lines.windows(2) {
+    let line_gaps = lines.len().saturating_sub(1);
+    for (position, pair) in lines.windows(2).enumerate() {
         let center = (cross(&pair[0]).1 + cross(&pair[1]).0) / 2.0;
         // The junctions are where gaps between items of either line meet
         // this gap; overlapping ones join.
@@ -1192,6 +1325,7 @@ fn flex_rules(
             center,
             pieces,
             crossing_rule_width: item_rules.width,
+            index: GapIndex::new(position, line_gaps, cross_reversed),
         };
         push_gap(out, &gap, &line_rules, line_axis, !horizontal);
     }

@@ -2858,7 +2858,7 @@ mod tests;
 /// The computed gap decorations other than `column-rule-*` (CSS Gaps 1
 /// <https://drafts.csswg.org/css-gaps-1/>). All of them are non-inherited.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComputedGapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: ComputedBorder,
@@ -2875,6 +2875,23 @@ pub struct ComputedGapRules {
     pub row_visibility: crate::property::RuleVisibilityItems,
     /// `rule-overlap`.
     pub overlap: crate::property::RuleOverlap,
+    /// The color, style and width longhands declared as lists of values,
+    /// with their widths in px; `None` when there are none.
+    pub lists: Option<Arc<ComputedGapRuleLists>>,
+}
+
+/// The computed gap rule longhands that are lists of values, indexed by
+/// axis (0 for column rules, 1 for row rules); `None` where the longhand
+/// holds one value, in `column_rule` or [`ComputedGapRules::row_rule`].
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComputedGapRuleLists {
+    /// `*-rule-width`, in px.
+    pub widths: [Option<crate::property::GapRuleValueList<f32>>; 2],
+    /// `*-rule-style`.
+    pub styles: [Option<crate::property::GapRuleValueList<BorderStyle>>; 2],
+    /// `*-rule-color`.
+    pub colors: [Option<crate::property::GapRuleValueList<BorderColor>>; 2],
 }
 
 impl ComputedGapRules {
@@ -2891,6 +2908,7 @@ impl ComputedGapRules {
         column_visibility: crate::property::RuleVisibilityItems::Normal,
         row_visibility: crate::property::RuleVisibilityItems::Normal,
         overlap: crate::property::RuleOverlap::RowOverColumn,
+        lists: None,
     };
 
     /// The inset of `slot`.

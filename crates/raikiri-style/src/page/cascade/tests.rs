@@ -5718,6 +5718,13 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
     };
     vec![
         PropertyValue::ModernColor(RED),
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row: false,
+            list: std::sync::Arc::from(vec![crate::property::GapRuleListItem {
+                repeat: crate::property::GapRuleRepeat::Auto,
+                values: vec![Length::Em(2.0)],
+            }]),
+        }),
         PropertyValue::FontSizeRelative(RelativeFontSize::Larger),
         PropertyValue::FontSizeKeyword(crate::property::AbsoluteFontSize::Small),
         PropertyValue::FontSizeCalc(
@@ -6126,6 +6133,7 @@ property_value_variant_registry! {
     RowRuleVisibilityItems,
     RuleOverlap,
     GapRuleShorthand,
+    GapRuleList,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6648,6 +6656,11 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 length(*width)
             }
             PropertyValue::GapRuleInset(_, inset) => length_or_normal(*inset),
+            PropertyValue::GapRuleList(crate::property::GapRuleList::Width { list, .. }) => list
+                .iter()
+                .flat_map(|item| item.values.iter())
+                .find_map(|width| length(*width)),
+            PropertyValue::GapRuleList(_) => None,
             // cov:ignore: auto width has no length residue to report.
             PropertyValue::ColumnWidth(ColumnWidthValue::Auto) => None,
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {

@@ -1,0 +1,135 @@
+//! Gap rule value lists (CSS Gaps 1 section 5.1) through the cascade.
+
+use super::keyword_default_tests::child;
+use crate::property::{BorderColor, BorderStyle, CssColor, GapRuleRepeat, GapRuleValueList};
+
+fn target(css: &str) -> crate::ComputedValues {
+    child("", &[], &format!("#target {{ {css} }}"))
+}
+
+fn values<T: Clone>(list: &GapRuleValueList<T>) -> Vec<(GapRuleRepeat, Vec<T>)> {
+    list.iter()
+        .map(|item| (item.repeat, item.values.clone()))
+        .collect()
+}
+
+#[test]
+fn width_lists_compute_to_snapped_pixels() {
+    let values_ =
+        target("column-rule-width: 1.5em, repeat(auto, thin, 2.7px); column-rule-style: solid");
+    let lists = values_.gap_rules.lists.as_deref().expect("lists");
+    assert_eq!(
+        values(lists.widths[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![24.0]),
+            (GapRuleRepeat::Auto, vec![1.0, 2.0]),
+        ]
+    );
+    assert!(lists.widths[1].is_none());
+    // The single width is the first of the list.
+    assert_eq!(values_.column_rule.width().px(), 24.0);
+}
+
+#[test]
+fn a_style_list_leaves_the_single_width_to_each_gap() {
+    let values_ = target("row-rule-width: 4px; row-rule-style: none, solid");
+    assert_eq!(values_.gap_rules.row_rule.width().px(), 4.0);
+    assert_eq!(values_.gap_rules.row_rule.style(), BorderStyle::None);
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.styles[1].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![BorderStyle::None]),
+            (GapRuleRepeat::Once, vec![BorderStyle::Solid]),
+        ]
+    );
+    let single = target("column-rule-width: 4px; column-rule-style: none");
+    assert_eq!(single.column_rule.width().px(), 0.0);
+}
+
+#[test]
+fn a_later_single_value_replaces_a_list() {
+    let values_ = target("column-rule-color: red, blue; column-rule-color: green");
+    assert!(values_.gap_rules.lists.is_none());
+    assert!(matches!(
+        values_.column_rule.color,
+        BorderColor::Resolved(_)
+    ));
+    let values_ = target("rule-color: red, blue; row-rule-color: green");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.colors[0].is_some());
+    assert!(lists.colors[1].is_none());
+    let values_ = target("column-rule-style: solid, dotted; column-rule: 2px dashed");
+    assert!(values_.gap_rules.lists.is_none());
+    let values_ = target(
+        "row-rule-width: 1px, 2px; row-rule-style: solid, dotted; row-rule-width: 3px; row-rule-style: solid",
+    );
+    assert!(values_.gap_rules.lists.is_none());
+}
+
+#[test]
+fn shorthands_set_lists_of_the_same_shape() {
+    let values_ = target("rule: repeat(2, 5px solid red, dotted), thick");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    for axis in 0..2 {
+        assert_eq!(
+            values(lists.widths[axis].as_ref().unwrap()),
+            vec![
+                (GapRuleRepeat::Count(2), vec![5.0, 3.0]),
+                (GapRuleRepeat::Once, vec![5.0]),
+            ]
+        );
+        assert_eq!(
+            values(lists.styles[axis].as_ref().unwrap()),
+            vec![
+                (
+                    GapRuleRepeat::Count(2),
+                    vec![BorderStyle::Solid, BorderStyle::Dotted]
+                ),
+                (GapRuleRepeat::Once, vec![BorderStyle::None]),
+            ]
+        );
+        let colors = values(lists.colors[axis].as_ref().unwrap());
+        assert_eq!(colors[1].1, vec![BorderColor::CurrentColor]);
+    }
+    let values_ = target("column-rule: 1px solid, 2px dotted blue");
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert!(lists.widths[0].is_some() && lists.widths[1].is_none());
+    assert_eq!(
+        values(lists.colors[0].as_ref().unwrap())[1].1,
+        vec![BorderColor::Resolved(CssColor {
+            r: 0,
+            g: 0,
+            b: 255,
+            a: 255
+        })]
+    );
+}
+
+#[test]
+fn inherit_takes_the_parent_list() {
+    let parent =
+        "row-rule-width: 2px, 4px; row-rule-style: solid, dashed; row-rule-color: red, blue";
+    let values_ = child(
+        parent,
+        &[],
+        "#target { row-rule-width: inherit; row-rule-style: inherit; row-rule-color: inherit }",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.widths[1].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![2.0]),
+            (GapRuleRepeat::Once, vec![4.0]),
+        ]
+    );
+    assert_eq!(lists.styles[1].as_ref().unwrap().len(), 2);
+    assert_eq!(lists.colors[1].as_ref().unwrap().len(), 2);
+    // A single parent value is inherited as one.
+    let values_ = child(
+        "column-rule-width: 2px",
+        &[],
+        "#target { column-rule-width: inherit }",
+    );
+    assert!(values_.gap_rules.lists.is_none());
+}
