@@ -245,7 +245,7 @@ fn inset_offsets_resolve_against_the_junction() {
     assert_eq!(
         inset_offset(
             ComputedLengthPercentageOrNormal::Calc(calc),
-            Some((10.0, 0.0))
+            Some(Crossing::painted(10.0, 0.0))
         ),
         6.0
     );
@@ -258,8 +258,26 @@ fn inset_offsets_resolve_against_the_junction() {
         0.0
     );
     assert_eq!(
-        inset_offset(ComputedLengthPercentageOrNormal::Normal, Some((10.0, 4.0))),
+        inset_offset(
+            ComputedLengthPercentageOrNormal::Normal,
+            Some(Crossing::painted(10.0, 4.0))
+        ),
         -7.0
+    );
+    // A junction that no other painted segment touches is a cap: percentages
+    // still resolve against it, and `overlap-join` is zero.
+    let cap = Some(Crossing {
+        width: 10.0,
+        rule: 4.0,
+        joined: false,
+    });
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Normal, cap),
+        0.0
+    );
+    assert_eq!(
+        inset_offset(ComputedLengthPercentageOrNormal::Percent(50.0), cap),
+        5.0
     );
 }
 
@@ -888,6 +906,62 @@ fn overlap_join_reaches_past_the_rule_of_each_junction() {
             (GapAxis::Column, [24.0, 0.0, 2.0, 26.0]),
             (GapAxis::Column, [24.0, 24.0, 2.0, 34.0]),
             (GapAxis::Column, [24.0, 52.0, 2.0, 28.0]),
+        ]
+    );
+}
+
+#[test]
+fn ends_at_junctions_without_a_painted_crossing_are_caps() {
+    // The third row is empty, so `between` paints no row rule below the
+    // second row: the column rule ends flush with it, taking the edge inset
+    // there, while it still reaches across the first row gap.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px 20px;\
+         gap:10px;width:50px;height:80px;rule:2px solid red;rule-visibility-items:between;\
+         rule-interior-inset:overlap-join",
+        &["", "", "", ""],
+    );
+    let columns: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Column)
+        .collect();
+    assert_eq!(columns, [(GapAxis::Column, [24.0, 0.0, 2.0, 50.0])]);
+    // An edge inset applies at the cap.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px 20px;\
+         gap:10px;width:50px;height:80px;rule:2px solid red;rule-visibility-items:between;\
+         column-rule-edge-inset:3px;column-rule-interior-inset:overlap-join",
+        &["", "", "", ""],
+    );
+    let columns: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Column)
+        .collect();
+    assert_eq!(columns, [(GapAxis::Column, [24.0, 3.0, 2.0, 44.0])]);
+}
+
+#[test]
+fn rules_between_flex_lines_meet_in_the_middle_of_junctions() {
+    // The gaps between items abut the gap between the lines, so the pieces
+    // of its rule reach only to the middle of each junction.
+    let rules = container_rules(
+        "display:flex;flex-wrap:wrap;width:110px;gap:10px;align-content:start;\
+         rule:4px solid red;rule-break:intersection;rule-inset:overlap-join",
+        &[
+            "width:50px;height:20px",
+            "width:50px;height:20px",
+            "width:30px;height:20px",
+        ],
+    );
+    let rows: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Row)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (GapAxis::Row, [0.0, 23.0, 55.0, 4.0]),
+            (GapAxis::Row, [55.0, 23.0, 55.0, 4.0]),
         ]
     );
 }
