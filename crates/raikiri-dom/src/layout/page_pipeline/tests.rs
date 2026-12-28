@@ -22709,8 +22709,8 @@ fn page_sides_check_the_unrounded_end_when_successive_origins_coincide() {
 
 #[test]
 fn cumulative_tail_matches_explicit_fractional_boundaries_in_both_directions() {
-    let mut pages = PageOrigins::new(&[37.5, 605.31], 100.0);
-    pages.tail = Some(RefCell::default());
+    let control = PageLayoutControl::new(None).with_cumulative_tail();
+    let pages = PageOrigins::new(&[37.5, 605.31], 100.0).with_tail(control.tail);
     let mut steps = vec![605.31; 1001];
     steps[0] = 37.5;
     let explicit = PageOrigins::new(&steps, 100.0);
@@ -22739,8 +22739,8 @@ fn cumulative_tail_matches_explicit_fractional_boundaries_in_both_directions() {
 
 #[test]
 fn cumulative_tail_bounds_distant_lookups_and_keeps_origins_monotone() {
-    let mut pages = PageOrigins::new(&[605.31], 100.0);
-    pages.tail = Some(RefCell::default());
+    let control = PageLayoutControl::new(None).with_cumulative_tail();
+    let pages = PageOrigins::new(&[605.31], 100.0).with_tail(control.tail);
     assert!(pages.origin(u32::MAX).is_finite());
     let limit = PageLayoutControl::MAX_CUMULATIVE_STEPS;
     assert_eq!(pages.tail.as_ref().unwrap().borrow().len(), limit);
