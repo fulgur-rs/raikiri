@@ -551,6 +551,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | Scale
         | TransformOrigin
         | Filter
+        | BackdropFilter
         | LineBreak
         | TextJustify
         | TextAlignAll
@@ -1177,6 +1178,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::Rotate(_)
         | PropertyValue::Scale(_)
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)

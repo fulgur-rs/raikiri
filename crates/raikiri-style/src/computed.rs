@@ -2158,6 +2158,10 @@ pub struct ComputedValues {
     /// implementation gap). Same `Arc<Vec<..>>` payload shape as
     /// [`Self::transform`] otherwise.
     pub filter: Arc<Vec<FilterFunction>>,
+    /// `backdrop-filter`. **non-inherited**, initial `none` (an empty list),
+    /// computed as specified (Filter Effects 2 §3); the shape of
+    /// [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// `table-layout`. **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4 "Table Layout Algorithm"
     /// <https://www.w3.org/TR/css-tables-3/#table-layout-property>,
@@ -2748,6 +2752,7 @@ impl ComputedValues {
             // CSS Filter Effects Level 1 §5: initial filter is `none`
             // (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: initial table-layout is `auto`
             // (not inherited).
             table_layout: TableLayoutValue::Auto,

@@ -4101,6 +4101,7 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::OffsetAnchor(_)
         | PropertyValue::OffsetRotate(_)
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
         | PropertyValue::LineClamp(_)
@@ -4768,6 +4769,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::OffsetAnchor(v) => target.offset_anchor = v,
         PropertyValue::OffsetRotate(v) => target.offset_rotate = v,
         PropertyValue::Filter(v) => target.filter = v,
+        PropertyValue::BackdropFilter(v) => target.backdrop_filter = v,
         PropertyValue::TableLayout(v) => target.table_layout = v,
         PropertyValue::TextOverflow(v) => target.text_overflow = v,
         PropertyValue::LineClamp(v) => target.line_clamp = v,

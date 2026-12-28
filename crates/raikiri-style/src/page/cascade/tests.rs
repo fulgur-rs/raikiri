@@ -4712,7 +4712,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 220;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 221;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5464,6 +5464,8 @@ property_key_samples! {
     // CSS Filter Effects Level 1 §5 — non-initial (a `blur()` with an
     // `Em` payload), same rationale as `Transform` above.
     Filter => PropertyValue::Filter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
+    // Filter Effects 2 §3 — the shape of `filter`.
+    BackdropFilter => PropertyValue::BackdropFilter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
     // CSS Transforms Level 2 §5.1 — non-initial values; `translate` holds an
     // `Em` payload like `Transform` above.
     Translate => PropertyValue::Translate(Some(TransformFunction::Translate(
@@ -6036,6 +6038,7 @@ property_value_variant_registry! {
     ClipPath,
     Transform,
     Filter,
+    BackdropFilter,
     Translate,
     Rotate,
     Scale,
@@ -6970,7 +6973,8 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 position_offset_residue(pos.horizontal)
                     .or_else(|| position_offset_residue(pos.vertical))
             }
-            | PropertyValue::Filter(_) => None,
+            | PropertyValue::Filter(_)
+            | PropertyValue::BackdropFilter(_) => None,
             // `table-layout` (CSS Tables 3 §4) / `border-collapse` (CSS
             // Tables 3 §6) / `caption-side` (§7) / `empty-cells` (§8) carry
             // bare keyword payloads (no `Length` at all, unlike `Opacity`'s

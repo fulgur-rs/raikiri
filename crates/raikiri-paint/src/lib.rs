@@ -42,6 +42,7 @@ pub struct TextHighlightRange {
     pub end_byte: usize,
 }
 
+mod backdrop_raster;
 mod bevel;
 pub mod border;
 mod capture;
@@ -482,6 +483,7 @@ fn paint_single_page_with_origin_and_page_context_impl(
         margin_values,
     );
     let (behind, in_front) = walk::split_margin_boxes_by_layer(&margin_boxes);
+    backdrop_raster::mark_page(scene, cascade);
     layers.paint_behind_document(scene, &image_cache, &mut warnings, behind, root.as_ref());
     if let Some(transform) = root_content_transform(root.as_ref()) {
         let scene = &mut transform::TransformScene { scene, transform };
@@ -663,6 +665,7 @@ pub fn paint_single_page_with_images_and_warnings(
     let margin_boxes =
         walk::layout_page_margin_boxes(document, cascade, page_box, 0, 1, false, None, None);
     let (behind, in_front) = walk::split_margin_boxes_by_layer(&margin_boxes);
+    backdrop_raster::mark_page(scene, cascade);
     layers.paint_behind_document(scene, &image_cache, &mut warnings, behind, root.as_ref());
     if let Some(transform) = root_content_transform(root.as_ref()) {
         walk::paint_document_with_images_and_warnings(

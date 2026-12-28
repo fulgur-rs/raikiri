@@ -137,6 +137,7 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
     let specified = SpecifiedValues {
         transform: transform.clone(),
         filter: filter.clone(),
+        backdrop_filter: filter.clone(),
         ..SpecifiedValues::initial()
     };
     let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
@@ -149,6 +150,7 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
         )])
     );
     assert_eq!(computed.filter, filter);
+    assert_eq!(computed.backdrop_filter, filter);
 }
 
 /// CSS Transforms Level 2 §6: translate, rotate and scale apply, in that order, before the
@@ -596,6 +598,7 @@ fn parent_fixture() -> ComputedValues {
         )),
         scale: Some(crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited; set a value other than the initial `auto`.
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,

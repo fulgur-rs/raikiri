@@ -763,6 +763,8 @@ pub struct SpecifiedValues {
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
     pub filter: Arc<Vec<FilterFunction>>,
+    /// **Specified** `backdrop-filter`, in the shape of [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// **Specified** `table-layout`; **non-inherited**, initially [`TableLayoutValue::Auto`] (CSS
     /// Tables 3 §4 <https://www.w3.org/TR/css-tables-3/#table-layout-property>). Because the
     /// computed value is the specified keyword, it passes through as staging for
@@ -1297,6 +1299,7 @@ impl SpecifiedValues {
             offset_rotate: OffsetRotate::AUTO,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
             table_layout: TableLayoutValue::Auto,
             // CSS Overflow 3 §5.1: text-overflow is initially `clip` and is not inherited.
@@ -1708,6 +1711,7 @@ impl SpecifiedValues {
             offset_rotate: OffsetRotate::AUTO,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
             // `auto`: without a winner, the child always reverts to this value, as for float.
             table_layout: TableLayoutValue::Auto,
@@ -3114,6 +3118,8 @@ impl SpecifiedValues {
             // restriction is reject, not clamp" section of the FilterFunction docs for this same
             // "as specified" fact in another context). Pass through unchanged.
             filter: self.filter,
+            // As specified, like `filter` (Filter Effects 2 §3).
+            backdrop_filter: self.backdrop_filter,
             // The computed value is the specified keyword (see TableLayoutValue docs); no lengths
             // need resolution. Pass through this node's winner or the initial value used as its
             // non-inherited seed.

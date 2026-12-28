@@ -2879,6 +2879,10 @@ pub(super) fn parse_will_change(input: &mut Parser<'_, '_>) -> Option<WillChange
             "transform" | "translate" | "rotate" | "scale" | "perspective" => WillChange::TRANSFORM,
             "filter" | "backdrop-filter" => WillChange::FILTER,
             "contain" => WillChange::CONTAIN,
+            // spec: https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+            "opacity" | "clip-path" | "mask" | "mask-image" | "mask-border" | "mix-blend-mode" => {
+                WillChange::BACKDROP_ROOT
+            }
             _ => WillChange::AUTO,
         })
     })

@@ -10275,7 +10275,7 @@ impl Contain {
 }
 
 /// Specified and computed value of `will-change`, reduced to the named
-/// properties that can make a box a containing block.
+/// properties that can make a box a containing block or a backdrop root.
 ///
 /// CSS Will Change 1 §3 "Hinting at Future Behavior: the will-change
 /// property" <https://www.w3.org/TR/css-will-change-1/#will-change>.
@@ -10302,6 +10302,10 @@ impl WillChange {
     /// `contain`, which makes a box that layout containment applies to the
     /// containing block of its absolutely and fixed positioned descendants.
     pub const CONTAIN: Self = Self(1 << 3);
+    /// `opacity`, `clip-path`, `mask`, `mask-image`, `mask-border` or
+    /// `mix-blend-mode`, whose non-initial values make the box a backdrop
+    /// root (Filter Effects 2 §3.1), as `filter` and `backdrop-filter` do.
+    pub const BACKDROP_ROOT: Self = Self(1 << 4);
 
     /// Whether every feature of `other` is named.
     pub const fn contains(self, other: Self) -> bool {
@@ -12749,6 +12753,10 @@ pub enum PropertyValue {
     /// convention as `Transform` ([`empty_filter_list`]). Appended as a new
     /// 1:1 disjoint field under the placement rule in [`PropertyKey`].
     Filter(Arc<Vec<FilterFunction>>),
+    /// `backdrop-filter` — **non-inherited**, initial: `none` (Filter
+    /// Effects 2 §3), the same filter functions as [`Self::Filter`], applied
+    /// to what is painted behind the element.
+    BackdropFilter(Arc<Vec<FilterFunction>>),
     /// `translate` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 2 §5.1). `None` is `none`; otherwise a
     /// [`TransformFunction::Translate`]. A Z length parses but is dropped:
@@ -13618,6 +13626,7 @@ pub enum PropertyKey {
     Transform,
     TransformOrigin,
     Filter,
+    BackdropFilter,
     // line-break (CSS Text 3 §5.2, semantics on PropertyValue::LineBreak).
     LineBreak,
     // text-justify (CSS Text 3 §6.2, semantics on PropertyValue::TextJustify).
@@ -14180,6 +14189,7 @@ impl PropertyValue {
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
+            PropertyValue::BackdropFilter(_) => PropertyKey::BackdropFilter,
             PropertyValue::Translate(_) => PropertyKey::Translate,
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
@@ -15414,6 +15424,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,
+        "backdrop-filter" => PropertyKey::BackdropFilter,
         "translate" => PropertyKey::Translate,
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,

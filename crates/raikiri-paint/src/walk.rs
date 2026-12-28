@@ -2439,6 +2439,10 @@ fn walk_document(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
+        backdrops: cascade
+            .computed
+            .iter()
+            .any(|cv| !cv.backdrop_filter.is_empty()),
         clip_outlines: svg_clip::SvgClipOutlines::default(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
