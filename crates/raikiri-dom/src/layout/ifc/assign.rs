@@ -34,6 +34,12 @@ pub(crate) fn generates_own_box(doc: &Document, cascade: &CascadeResult, idx: us
     generates_own_box_in(doc, BoxTree::for_cascade(doc, cascade), idx)
 }
 
+/// [`generates_own_box`] read from the box properties that layout stores on
+/// the nodes of `doc`.
+pub(crate) fn generates_own_layout_box(doc: &Document, idx: usize) -> bool {
+    generates_own_box_in(doc, BoxTree::for_layout(doc), idx)
+}
+
 fn generates_own_box_in(doc: &Document, boxes: BoxTree<'_>, idx: usize) -> bool {
     let properties = boxes.identity(idx);
     // Ruby boxes are inline boxes here, as in the rest of the block layout.

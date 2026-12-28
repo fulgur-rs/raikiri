@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod clip_outline;
+mod clip_shape;
 mod css;
 mod drawing;
 mod filter_source;
@@ -91,6 +92,9 @@ pub struct SvgRootStyle {
     /// The host controls the SVG root's `background-color`, including when it
     /// computes to transparent, so omit the source background from the raster.
     pub host_controls_root_background: bool,
+    /// The host applies the SVG root's `filter` around the raster, so the
+    /// root's own filter, from any of its declarations, is left out of it.
+    pub host_controls_root_filter: bool,
     /// Whether the host computed visibility permits painting the root. A root
     /// that is not visible still lets a descendant that sets
     /// `visibility: visible` itself paint when rasterized.
@@ -104,6 +108,7 @@ impl Default for SvgRootStyle {
             opacity: 1.0,
             neutralize_root_opacity: false,
             host_controls_root_background: false,
+            host_controls_root_filter: false,
             visible: true,
         }
     }
@@ -797,7 +802,11 @@ impl SvgDocument {
             || source_style.visible.is_some()
             || root_style.neutralize_root_opacity
             || root_style.host_controls_root_background
+            || root_style.host_controls_root_filter
             || !self.root_has_color
+            // A basic shape in `clip-path` is written over as a reference,
+            // which the SVG's own selectors must not see.
+            || self.source.contains("clip-path")
             // A transform is written as an attribute, which the SVG's own
             // style sheet would override.
             || source_style
@@ -841,6 +850,9 @@ impl SvgDocument {
         // The boxes of the transformed elements are measured in the viewport
         // the source is drawn in.
         let source = transform_box::resolve(source, &transforms, viewport, &mut rewrite_budget)?;
+        // A basic shape in `clip-path` is resolved against the element's box
+        // where it is drawn, after its transform is written out.
+        let source = clip_shape::resolve(source, viewport, &mut rewrite_budget)?;
         let source = if root_style.neutralize_root_opacity {
             normalize_svg_opacity_cascade(&source, rewrite_stylesheets, &mut rewrite_budget)?
         } else {
@@ -848,6 +860,7 @@ impl SvgDocument {
         };
         let source = if root_style.neutralize_root_opacity
             || root_style.host_controls_root_background
+            || root_style.host_controls_root_filter
             || source_style.color.is_some()
             || source_style.font.is_some()
             || source_style.visible.is_some()
@@ -857,6 +870,7 @@ impl SvgDocument {
                 root_style.opacity,
                 root_style.neutralize_root_opacity,
                 root_style.host_controls_root_background || root_style.neutralize_root_opacity,
+                root_style.host_controls_root_filter,
                 source_style,
                 rewrite_stylesheets,
                 &mut rewrite_budget,
@@ -3444,11 +3458,13 @@ fn valid_root_font(size: f32, family: &str) -> bool {
     has_name
 }
 
+#[allow(clippy::too_many_arguments)]
 fn with_root_style_overrides(
     source: &str,
     inherited_root_opacity: f32,
     neutralize_root_opacity: bool,
     host_controls_root_background: bool,
+    host_controls_root_filter: bool,
     source_style: SourceRootStyle<'_>,
     rewrite_stylesheets: bool,
     budget: &mut SelectorFreezeBudget,
@@ -3505,6 +3521,14 @@ fn with_root_style_overrides(
     }) {
         budget.bytes(2 * std::mem::size_of::<(Range<usize>, String)>())?;
         edits.push((attribute.range(), String::new()));
+    }
+    if host_controls_root_filter {
+        root_style_properties.push("filter");
+        stylesheet_properties.push("filter");
+        if let Some(attribute) = root.attribute_node("filter") {
+            budget.bytes(2 * std::mem::size_of::<(Range<usize>, String)>())?;
+            edits.push((attribute.range(), String::new()));
+        }
     }
     if host_controls_root_background {
         root_style_properties.extend(["background-color", "background"]);

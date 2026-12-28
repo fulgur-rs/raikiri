@@ -1,6 +1,7 @@
 //! The declarations a page stylesheet gives to the descendants of an inline
 //! SVG reach the built-in painter, as they reach the page's vector export.
 
+use anyrender::recording::RenderCommand;
 use anyrender::{PaintScene, Scene};
 use kurbo::Affine;
 use raikiri_html::{
@@ -9,7 +10,7 @@ use raikiri_html::{
 };
 use raikiri_traits::NodeKind;
 
-fn raster(body: &str) -> Vec<u8> {
+fn painted(body: &str) -> Scene {
     let fonts = FontCollectionBuilder::new()
         .font_bytes(
             "Ahem",
@@ -36,6 +37,11 @@ fn raster(body: &str) -> Vec<u8> {
     let mut scene = Scene::new();
     raikiri_paint::paint_single_page_with_origin(&mut scene, doc, cascade, page_box, origin)
         .unwrap();
+    scene
+}
+
+fn raster(body: &str) -> Vec<u8> {
+    let scene = painted(body);
     anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
         |out| out.append_scene(scene, Affine::IDENTITY),
         50,
@@ -1340,5 +1346,76 @@ fn a_stroke_width_attribute_with_an_upper_case_unit_follows_each_instance() {
     assert_paints_like(
         "<svg width=50 height=50><path id=p d='M0 10h50' stroke=black stroke-width=1EM /><use href='#p' y='30' style='font-size:20px' /></svg>",
         "<svg width=50 height=50><path d='M0 10h50' stroke=black stroke-width=10 /><path d='M0 40h50' stroke=black stroke-width=20 /></svg>",
+    );
+}
+
+#[test]
+fn a_basic_shape_clip_path_attribute_clips_a_shape_to_its_box() {
+    assert_paints_like(
+        "<svg width=20 height=20><rect x=2 y=2 width=16 height=16 fill=blue clip-path='inset(4px)' /></svg>",
+        "<svg width=20 height=20><rect x=6 y=6 width=8 height=8 fill=blue /></svg>",
+    );
+}
+
+#[test]
+fn an_absolutely_positioned_svg_root_is_clipped_by_its_clip_path() {
+    assert_paints_like(
+        "<svg width=20 height=20 style='position:absolute;left:0;top:0;clip-path:inset(4px)'><rect width=20 height=20 fill=blue /></svg>",
+        "<svg width=20 height=20 style='position:absolute;left:0;top:0'><rect x=4 y=4 width=12 height=12 fill=blue /></svg>",
+    );
+}
+
+#[test]
+fn an_svg_root_on_a_line_is_clipped_by_its_clip_path() {
+    assert_paints_like(
+        "<p style='margin:0;line-height:0'><svg width=20 height=20 style='clip-path:inset(4px)'><rect width=20 height=20 fill=blue /></svg></p>",
+        "<p style='margin:0;line-height:0'><svg width=20 height=20><rect x=4 y=4 width=12 height=12 fill=blue /></svg></p>",
+    );
+}
+
+#[test]
+fn the_filter_of_an_svg_root_applies_once() {
+    // The page draws the filter around the SVG, whichever rule declares it,
+    // and the SVG's own picture holds none.
+    for display in ["block", "inline"] {
+        for (sheet, own) in [
+            ("", "filter:hue-rotate(90deg)"),
+            ("svg{filter:hue-rotate(90deg)}", ""),
+            ("", "'><style>svg{filter:hue-rotate(90deg)}</style><g a='"),
+        ] {
+            let body = format!(
+                "<style>{sheet}</style><svg width=20 height=20 style='display:{display};{own}'><rect width=20 height=20 fill=red /></svg>"
+            );
+            assert_eq!(filtered_layers(&body), 1, "{body}");
+            let painted = raster(&body);
+            let center = (5 * 50 + 5) * 4;
+            assert_eq!(painted[center..center + 4], [255, 0, 0, 255], "{body}");
+        }
+    }
+}
+
+fn filtered_layers(body: &str) -> usize {
+    painted(body)
+        .commands
+        .iter()
+        .filter(
+            |command| matches!(command, RenderCommand::PushLayer(layer) if layer.filter.is_some()),
+        )
+        .count()
+}
+
+#[test]
+fn an_svg_root_filter_naming_a_filter_element_is_drawn_by_the_svg() {
+    let painted = raster(
+        "<svg width=20 height=20 style='display:block;filter:url(#f)'><filter id=f><feFlood flood-color=lime /></filter><rect width=20 height=20 fill=red /></svg>",
+    );
+    let center = (5 * 50 + 5) * 4;
+    let pixel = &painted[center..center + 4];
+    assert!(pixel[0] < 8 && pixel[1] > 240, "{pixel:?}");
+    assert_eq!(
+        filtered_layers(
+            "<svg width=20 height=20 style='display:block;filter:url(#f)'><filter id=f><feFlood flood-color=lime /></filter></svg>"
+        ),
+        0
     );
 }

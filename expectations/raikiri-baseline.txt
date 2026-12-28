@@ -6087,6 +6087,23 @@ css/css-text/word-break/auto-phrase/word-break-auto-phrase-004.html
 css/css-text/word-break/auto-phrase/word-break-auto-phrase-005.html
 css/css-text/word-break/auto-phrase/word-break-auto-phrase-006.html
 
+# --- clip-path on SVG elements and replaced boxes (CSS Masking 1 section 6.1, WPT pin 97ea26e2, EXACT, Linux, 2026-12-28) ---
+# Basic shapes in the clip-path of SVG shapes and groups, and clip-path on an absolutely positioned svg root.
+css/css-masking/clip-path/clip-path-borderBox-1b.html
+css/css-masking/clip-path/clip-path-borderBox-1c.html
+css/css-masking/clip-path/clip-path-contentBox-1b.html
+css/css-masking/clip-path/clip-path-fillBox-1a.html
+css/css-masking/clip-path/clip-path-marginBox-1a.html
+css/css-masking/clip-path/clip-path-paddingBox-1b.html
+css/css-masking/clip-path/clip-path-strokeBox-1a.html
+css/css-masking/clip-path/clip-path-strokeBox-1b.html
+css/css-masking/clip-path/clip-path-strokeBox-1c.html
+css/css-masking/clip-path/clip-path-viewBox-1a.html
+css/css-masking/clip-path/clip-path-viewBox-1b.html
+css/css-masking/clip-path/clip-path-viewBox-1c.html
+css/css-masking/clip-path/svg-clip-path-circle-offset.html
+css/css-masking/clip-path/svg-clip-path-ellipse-offset.html
+
 # --- clip-path and mix-blend-mode paint (WPT pin 97ea26e2, EXACT, Linux, 2026-12-16) ---
 # Pass once an element's group is clipped by its clip-path (basic shapes, geometry boxes and url() references to an SVG clipPath, CSS Masking 1 section 5.1) and blended by its mix-blend-mode within its stacking context, with the root element group isolated from the canvas (CSS Compositing and Blending 1 section 3). KEEP in two audit-vacuous-passes runs.
 css/compositing/mix-blend-mode/mix-blend-mode-animation.html

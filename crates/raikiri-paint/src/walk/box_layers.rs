@@ -59,6 +59,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // a filter, a clip and an opacity. A mask is composed over what the
         // group painted, so with a mask the filter runs in a layer of its own
         // inside the group.
+        // An SVG root's filter is drawn here too, and left out of its raster;
+        // one that names an SVG filter element is left to the SVG renderer.
         let filter = compositing
             .then(|| self.css_filter(element, &cv.filter))
             .flatten();

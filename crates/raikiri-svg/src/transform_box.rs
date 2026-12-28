@@ -62,9 +62,9 @@ fn declaration_value(raw: &str) -> &str {
 
 /// A `<length-percentage>` as a percentage of a box side plus a length.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Offset {
-    percent: f32,
-    px: f32,
+pub(crate) struct Offset {
+    pub(crate) percent: f32,
+    pub(crate) px: f32,
 }
 
 impl Offset {
@@ -82,7 +82,7 @@ enum Function {
 
 /// The reference box of an element (CSS Transforms 1 §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reference {
+pub(crate) enum Reference {
     Fill,
     Stroke,
     View,
@@ -109,7 +109,7 @@ struct Plan {
 }
 
 /// A box as `x`, `y`, `width` and `height`.
-type Rect = (f32, f32, f32, f32);
+pub(crate) type Rect = (f32, f32, f32, f32);
 
 /// The properties the resolved attribute stands for, which an SVG reader
 /// would otherwise apply again from the element's `style` attribute.
@@ -220,6 +220,71 @@ pub(crate) fn resolve(
     Ok(source)
 }
 
+/// The requests at `indices` of `elements`, every element in preorder, by
+/// their positions in `indices`, in rounds in which no element's box is
+/// drawn from another's: neither lies inside the other, or inside what a
+/// `use` inside the other draws.
+pub(crate) fn measurement_rounds(
+    elements: &[roxmltree::Node<'_, '_>],
+    indices: &[usize],
+    budget: &mut SelectorFreezeBudget,
+) -> Result<Vec<Vec<usize>>, SvgError> {
+    let first_with_id = first_with_id(elements);
+    let ends: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .map(|(index, node)| index + node.descendants().filter(|n| n.is_element()).count() - 1)
+        .collect();
+    let target = |element: usize| {
+        let id = elements[element]
+            .attributes()
+            .find(|attribute| attribute.name() == "href")
+            .and_then(|attribute| href_id(attribute.value()))?;
+        let target = first_with_id.get(id)?;
+        elements.iter().position(|node| node == target)
+    };
+    // The elements whose subtrees each requested element's box draws.
+    let mut reach = Vec::with_capacity(indices.len());
+    for &index in indices {
+        let mut starts = vec![index];
+        let mut seen = BTreeSet::from([index]);
+        let mut next = 0;
+        while let Some(&start) = starts.get(next) {
+            next += 1;
+            let end = ends[start];
+            SelectorFreezeBudget::consume(&mut budget.checks, end + 1 - start)?;
+            for element in start..=end {
+                if let Some(target) = target(element)
+                    && seen.insert(target)
+                {
+                    starts.push(target);
+                }
+            }
+        }
+        reach.push(starts);
+    }
+    let draws_from = |from: usize, other: usize| {
+        indices[from] != indices[other]
+            && reach[from]
+                .iter()
+                .any(|&start| (start..=ends[start]).contains(&indices[other]))
+    };
+    let mut rounds: Vec<Vec<usize>> = Vec::new();
+    for position in 0..indices.len() {
+        SelectorFreezeBudget::consume(&mut budget.checks, indices.len())?;
+        let round = rounds.iter_mut().find(|round| {
+            round
+                .iter()
+                .all(|&other| !draws_from(position, other) && !draws_from(other, position))
+        });
+        match round {
+            Some(round) => round.push(position),
+            None => rounds.push(vec![position]),
+        }
+    }
+    Ok(rounds)
+}
+
 /// The first element of `elements` with each `id`, which a reference to the
 /// `id` names.
 fn first_with_id<'a, 'input>(
@@ -291,7 +356,11 @@ fn resolve_round(
             reference,
         });
     }
-    let boxes = measure(source, elements, &plans, viewport, budget)?;
+    let requests: Vec<(usize, Reference)> = plans
+        .iter()
+        .map(|plan| (plan.element, plan.reference))
+        .collect();
+    let boxes = measure(source, elements, &requests, viewport, false, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut written = BTreeSet::new();
     for (plan, measured) in plans.iter().zip(boxes) {
@@ -389,7 +458,7 @@ fn resolve_round(
 
 /// The offset in the start tag of `node` where an attribute can be added.
 /// The parser has read the whole tag, so it always ends.
-fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -> usize {
+pub(crate) fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -> usize {
     let start = node.range().start;
     let end = super::root_start_tag_end(source, start).unwrap_or(start);
     if end > start && source.as_bytes()[end - 1] == b'/' {
@@ -399,20 +468,27 @@ fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -> usize {
     }
 }
 
-/// The bounding box of each planned element that takes one as its reference
-/// box, in its own user space, read from the SVG reader's tree of a copy of
+/// The bounding box of each requested element that takes one as its
+/// reference box (its stroke box for [`Reference::Stroke`]), in its own user
+/// space, read from the SVG reader's tree of a copy of
 /// `source` where each such element has a name of its own and no transform.
 /// `None` for an element the reader draws nothing for here, such as text,
-/// which this reader has no fonts for, or a shape inside a clip path.
-fn measure(
+/// which this reader has no fonts for, or a shape inside a clip path. With
+/// `local`, the box of a `use` or a nested viewport is in the space it draws
+/// its content in instead, without the placement the reader adds for it.
+pub(crate) fn measure(
     source: &str,
     elements: &[roxmltree::Node<'_, '_>],
-    plans: &[Plan],
+    requests: &[(usize, Reference)],
     viewport: SvgViewport,
+    local: bool,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<Vec<Option<Rect>>, SvgError> {
-    if plans.iter().all(|plan| plan.reference == Reference::View) {
-        return Ok(vec![None; plans.len()]);
+    if requests
+        .iter()
+        .all(|&(_, reference)| reference == Reference::View)
+    {
+        return Ok(vec![None; requests.len()]);
     }
     let base = super::unique_attribute_name(source, "raikiri-transform-box", budget)?;
     let first_with_id = first_with_id(elements);
@@ -437,10 +513,10 @@ fn measure(
             edits.push((id.range(), String::new()));
         }
     }
-    for plan in plans.iter().filter(|plan| {
-        plan.reference != Reference::View && !elements[plan.element].has_tag_name("marker")
+    for &(element, _) in requests.iter().filter(|&&(element, reference)| {
+        reference != Reference::View && !elements[element].has_tag_name("marker")
     }) {
-        let node = elements[plan.element];
+        let node = elements[element];
         // Another element may share an `id`, so each measured one is named
         // anew.
         for attribute in node
@@ -464,7 +540,7 @@ fn measure(
             }
         }
         let at = tag_insertion_point(source, node);
-        let name = format!("{base}-{}", plan.element);
+        let name = format!("{base}-{element}");
         budget.bytes(name.len().saturating_add(64))?;
         // A reference to the element follows it to its new name, so that a
         // `use` of it still draws in the copy. A reference to a shared `id`
@@ -500,10 +576,10 @@ fn measure(
     }
     let probe = super::apply_selector_edits(source, edits, budget)?;
     let tree = super::parse_tree_with_stand_in_images(&probe)?;
-    Ok(plans
+    Ok(requests
         .iter()
-        .map(|plan| {
-            let node = elements[plan.element];
+        .map(|&(element, reference)| {
+            let node = elements[element];
             // The probe has no fonts, so the box of an element that draws
             // text is left to the reader rather than measured without it.
             if draws_text(node, &first_with_id) {
@@ -514,10 +590,14 @@ fn measure(
             // the box of a picture, from their attributes or style alike. A
             // picture without a source draws nothing, so its box is the one
             // its attributes set.
+            // Only a `use` and a nested viewport draw their content inside
+            // a placement; a picture's placement is part of its box.
+            let local = local && matches!(node.tag_name().name(), "use" | "svg");
             drawn_box(
                 tree.root(),
-                &format!("{base}-{}", plan.element),
-                plan.reference == Reference::Stroke,
+                &format!("{base}-{element}"),
+                reference == Reference::Stroke,
+                local,
             )
             .or_else(|| image_box(node, viewport))
         })
@@ -527,8 +607,8 @@ fn measure(
 /// The box of the node with `id` under `group`, its stroke box when `stroke`,
 /// in the user space of its parent group: the placement that the reader adds
 /// for a `use`, a nested viewport or a picture, which the node's own box
-/// leaves out, is applied to it.
-fn drawn_box(group: &usvg::Group, id: &str, stroke: bool) -> Option<Rect> {
+/// leaves out, is applied to it, unless `local`.
+fn drawn_box(group: &usvg::Group, id: &str, stroke: bool, local: bool) -> Option<Rect> {
     group.children().iter().find_map(|child| {
         if child.id() == id {
             let rect = if stroke {
@@ -536,15 +616,19 @@ fn drawn_box(group: &usvg::Group, id: &str, stroke: bool) -> Option<Rect> {
             } else {
                 child.bounding_box()
             };
-            let placement = group
-                .abs_transform()
-                .invert()?
-                .pre_concat(child.abs_transform());
-            let rect = rect.transform(placement)?;
+            let rect = if local {
+                rect
+            } else {
+                let placement = group
+                    .abs_transform()
+                    .invert()?
+                    .pre_concat(child.abs_transform());
+                rect.transform(placement)?
+            };
             return Some((rect.x(), rect.y(), rect.width(), rect.height()));
         }
         match child {
-            usvg::Node::Group(inner) => drawn_box(inner, id, stroke),
+            usvg::Node::Group(inner) => drawn_box(inner, id, stroke, local),
             _ => None,
         }
     })
@@ -605,7 +689,7 @@ fn length_px(node: roxmltree::Node<'_, '_>, name: &str, viewport: SvgViewport) -
 /// the element is drawn in, as large as the `viewBox` of the nearest `svg` or
 /// `symbol` element above it, or as that element's own size without one
 /// (CSS Transforms 1 §6).
-fn view_box(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> Rect {
+pub(crate) fn view_box(node: roxmltree::Node<'_, '_>, viewport: SvgViewport) -> Rect {
     let (width, height) = viewport_size(node, viewport);
     (0.0, 0.0, width, height)
 }
