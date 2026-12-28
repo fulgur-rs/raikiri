@@ -59,12 +59,18 @@ pub(crate) fn generated_block_trim(
                     .iter()
                     .any(|&child| takes_space(doc, cascade, child)))
     };
-    let start = (start || cv.text_box_trim.trims_start())
+    // `text-box-trim` applies to block containers: an element with no box,
+    // or an inline one, passes on only what its ancestors trim.
+    let element_trim = if is_block_container(cv) {
+        cv.text_box_trim
+    } else {
+        TextBoxTrim::None
+    };
+    let start = (start || element_trim.trims_start())
         && holds(Side::Start)
         && !has_edge(generated, Side::Start);
-    let end = (end || cv.text_box_trim.trims_end())
-        && holds(Side::End)
-        && !has_edge(generated, Side::End);
+    let end =
+        (end || element_trim.trims_end()) && holds(Side::End) && !has_edge(generated, Side::End);
     let own = generated.text_box_trim;
     engine_trim(start || own.trims_start(), end || own.trims_end())
 }

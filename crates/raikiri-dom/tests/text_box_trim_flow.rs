@@ -140,6 +140,14 @@ fn a_block_before_pseudo_element_holds_the_first_formatted_line() {
         ),
         50.0
     );
+    // An element with no box trims nothing of its own.
+    assert_eq!(
+        height_of(
+            "<style>.g::before { content: 'X'; display: block }</style>\
+             <div class=g style='display: contents; text-box-trim: trim-both'></div>"
+        ),
+        30.0
+    );
     // Content of the element after the `::before` keeps its end.
     assert_eq!(
         height_of(
