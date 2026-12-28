@@ -235,36 +235,14 @@ pub(super) fn relevant_side(cv: &ComputedValues) -> &ComputedBorder {
     // The physical sides in logical order: block-start, inline-start,
     // block-end and inline-end.
     let (top, right, bottom, left) = (&border.top, &border.right, &border.bottom, &border.left);
-    let sides = match cv.cssom_writing_mode {
-        WritingMode::VerticalRl | WritingMode::SidewaysRl => {
-            if rtl {
-                [right, bottom, left, top]
-            } else {
-                [right, top, left, bottom]
-            }
-        }
-        WritingMode::VerticalLr => {
-            if rtl {
-                [left, bottom, right, top]
-            } else {
-                [left, top, right, bottom]
-            }
-        }
-        WritingMode::SidewaysLr => {
-            if rtl {
-                [left, top, right, bottom]
-            } else {
-                [left, bottom, right, top]
-            }
-        }
-        _ => {
-            if rtl {
-                [top, right, bottom, left]
-            } else {
-                [top, left, bottom, right]
-            }
-        }
+    let (block_start, block_end, inline) = match cv.cssom_writing_mode {
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => (right, left, [top, bottom]),
+        WritingMode::VerticalLr => (left, right, [top, bottom]),
+        WritingMode::SidewaysLr => (left, right, [bottom, top]),
+        _ => (top, bottom, [left, right]),
     };
+    let [inline_start, inline_end] = if rtl { [inline[1], inline[0]] } else { inline };
+    let sides = [block_start, inline_start, block_end, inline_end];
     sides
         .into_iter()
         .find(|side| side.style() != BorderStyle::None)

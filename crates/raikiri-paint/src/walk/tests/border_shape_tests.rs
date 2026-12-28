@@ -53,6 +53,27 @@ fn the_stroke_takes_the_first_side_with_a_style_in_logical_order() {
         ),
         &green_stroke,
     );
+    // In vertical-lr the block-start side is the left one, and in
+    // sideways-lr the inline-start side is the bottom one.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};writing-mode:vertical-lr;border:10px solid black;border-left-color:green;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};writing-mode:sideways-lr;border:10px solid black;border-left:none;border-bottom-color:green;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
+    // A border color left at currentcolor takes the color of the text.
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};color:green;border-width:10px;border-style:solid;border-shape:circle(45px at 50px 50px) border-box'></div>"
+        ),
+        &green_stroke,
+    );
     // With no side styled, the block-start side's color is used for a
     // stroke as wide as its width, which is zero.
     border_shape_pixel(
@@ -271,4 +292,18 @@ fn column_rules_and_markers_are_clipped_inside_the_stroke() {
         (10, 10, 28, 28)
     ));
     assert!(!region_is_white(&marker(""), (10, 10, 28, 28)));
+}
+
+#[test]
+fn a_shaped_border_crossing_the_page_end_is_cut_there() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:0;top:30px;width:80px;height:100px;\
+         border:10px solid green;border-shape:inset(0) inset(10px)'></div>",
+    );
+    let pixel = |page: usize, x: usize, y: usize| &pages[page][(y * 100 + x) * 4..][..4];
+    // The border goes on below the page area, and the cut keeps it out of
+    // the bottom margin.
+    assert_eq!(pixel(0, 5, 70), &GREEN);
+    assert_eq!(pixel(0, 5, 90), &WHITE);
 }
