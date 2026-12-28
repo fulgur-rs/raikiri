@@ -437,3 +437,11 @@ fn a_clipped_group_is_measured_with_the_transforms_inside_it() {
         Some([0.0, 0.0, 10.0, 10.0])
     );
 }
+
+#[test]
+fn inset_radii_are_percentages_of_the_reference_box() {
+    assert_eq!(
+        resolved(&rect_with("inset(10px round 10%)")),
+        resolved(&rect_with("inset(10px round 10px / 5px)"))
+    );
+}

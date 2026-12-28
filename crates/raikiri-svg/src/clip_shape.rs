@@ -119,7 +119,9 @@ pub(crate) fn resolve(
             .iter()
             .map(|&position| requests[position])
             .collect();
-        let measured = transform_box::measure(&source, &elements, &round, viewport, budget)?;
+        // A clip is in the space the element draws its content in, inside
+        // the placement of a `use`.
+        let measured = transform_box::measure(&source, &elements, &round, viewport, true, budget)?;
         for (&position, measured) in positions.iter().zip(measured) {
             boxes[position] = measured;
         }
@@ -633,11 +635,9 @@ fn inset_path(insets: &[Offset; 4], corners: &[Corner; 4], reference: Rect) -> B
     let rect = kurbo::Rect::new(x + left, y + top, x + width - right, y + height - bottom);
     let (inner_width, inner_height) = (rect.width(), rect.height());
     // A corner with no curve on one axis is square (CSS Backgrounds 3 §5.1).
+    // Percentages are of the reference box, as for the insets.
     let mut radii = corners.map(|(h, v)| {
-        let radius = (
-            length(h, inner_width).max(0.0),
-            length(v, inner_height).max(0.0),
-        );
+        let radius = (length(h, width).max(0.0), length(v, height).max(0.0));
         if radius.0 > 0.0 && radius.1 > 0.0 {
             radius
         } else {

@@ -3559,3 +3559,32 @@ fn a_host_that_draws_the_root_filter_takes_it_from_every_root_declaration() {
     assert!(!rewritten.contains("url(#a)"), "{rewritten}");
     assert!(rewritten.contains("fill:red"), "{rewritten}");
 }
+
+/// The RGBA of the pixel at (`x`, `y`) of `source` drawn at its own size.
+fn clip_shape_pixel(source: &str, x: usize, y: usize) -> [u8; 4] {
+    let svg = SvgDocument::parse(source.as_bytes()).unwrap();
+    let image = svg
+        .rasterize(
+            SvgViewport {
+                width: 120.0,
+                height: 20.0,
+            },
+            SvgRootStyle::default(),
+            None,
+        )
+        .unwrap();
+    let at = (y * 120 + x) * 4;
+    image.rgba[at..at + 4].try_into().unwrap()
+}
+
+#[test]
+fn a_use_is_clipped_in_the_space_it_draws_its_content_in() {
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" color="black" width="120" height="20"><defs><rect id="r" width="10" height="10" fill="lime"/></defs><use href="#r" x="50" clip-path="inset(0)"/></svg>"##;
+    assert_eq!(clip_shape_pixel(source, 55, 5), [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_rewritten_clip_keeps_the_selectors_that_matched_it() {
+    let source = r#"<svg xmlns="http://www.w3.org/2000/svg" color="black" width="120" height="20"><style>[clip-path="inset(0)"] { fill: lime }</style><rect width="10" height="10" clip-path="inset(0)"/></svg>"#;
+    assert_eq!(clip_shape_pixel(source, 5, 5), [0, 255, 0, 255]);
+}

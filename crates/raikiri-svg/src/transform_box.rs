@@ -295,7 +295,7 @@ fn resolve_round(
         .iter()
         .map(|plan| (plan.element, plan.reference))
         .collect();
-    let boxes = measure(source, elements, &requests, viewport, budget)?;
+    let boxes = measure(source, elements, &requests, viewport, false, budget)?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut written = BTreeSet::new();
     for (plan, measured) in plans.iter().zip(boxes) {
@@ -408,12 +408,15 @@ pub(crate) fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -
 /// space, read from the SVG reader's tree of a copy of
 /// `source` where each such element has a name of its own and no transform.
 /// `None` for an element the reader draws nothing for here, such as text,
-/// which this reader has no fonts for, or a shape inside a clip path.
+/// which this reader has no fonts for, or a shape inside a clip path. With
+/// `local`, a box is in the space the element draws its content in instead,
+/// without the placement the reader adds for a `use` or a nested viewport.
 pub(crate) fn measure(
     source: &str,
     elements: &[roxmltree::Node<'_, '_>],
     requests: &[(usize, Reference)],
     viewport: SvgViewport,
+    local: bool,
     budget: &mut SelectorFreezeBudget,
 ) -> Result<Vec<Option<Rect>>, SvgError> {
     if requests
@@ -526,6 +529,7 @@ pub(crate) fn measure(
                 tree.root(),
                 &format!("{base}-{element}"),
                 reference == Reference::Stroke,
+                local,
             )
             .or_else(|| image_box(node, viewport))
         })
@@ -535,8 +539,8 @@ pub(crate) fn measure(
 /// The box of the node with `id` under `group`, its stroke box when `stroke`,
 /// in the user space of its parent group: the placement that the reader adds
 /// for a `use`, a nested viewport or a picture, which the node's own box
-/// leaves out, is applied to it.
-fn drawn_box(group: &usvg::Group, id: &str, stroke: bool) -> Option<Rect> {
+/// leaves out, is applied to it, unless `local`.
+fn drawn_box(group: &usvg::Group, id: &str, stroke: bool, local: bool) -> Option<Rect> {
     group.children().iter().find_map(|child| {
         if child.id() == id {
             let rect = if stroke {
@@ -544,15 +548,19 @@ fn drawn_box(group: &usvg::Group, id: &str, stroke: bool) -> Option<Rect> {
             } else {
                 child.bounding_box()
             };
-            let placement = group
-                .abs_transform()
-                .invert()?
-                .pre_concat(child.abs_transform());
-            let rect = rect.transform(placement)?;
+            let rect = if local {
+                rect
+            } else {
+                let placement = group
+                    .abs_transform()
+                    .invert()?
+                    .pre_concat(child.abs_transform());
+                rect.transform(placement)?
+            };
             return Some((rect.x(), rect.y(), rect.width(), rect.height()));
         }
         match child {
-            usvg::Node::Group(inner) => drawn_box(inner, id, stroke),
+            usvg::Node::Group(inner) => drawn_box(inner, id, stroke, local),
             _ => None,
         }
     })

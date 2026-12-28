@@ -804,6 +804,9 @@ impl SvgDocument {
             || root_style.host_controls_root_background
             || root_style.host_controls_root_filter
             || !self.root_has_color
+            // A basic shape in `clip-path` is written over as a reference,
+            // which the SVG's own selectors must not see.
+            || self.source.contains("clip-path")
             // A transform is written as an attribute, which the SVG's own
             // style sheet would override.
             || source_style
