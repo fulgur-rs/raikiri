@@ -325,9 +325,23 @@ fn gap_rule_shorthands_read_back_when_their_longhands_line_up() {
     assert_eq!(computed(css, "row-rule"), "");
     // The axes differ.
     assert_eq!(computed(css, "rule"), "");
-    // The initial style is left out.
-    assert_eq!(computed("color: black", "rule"), "0px rgb(0, 0, 0)");
-    assert_eq!(computed("color: black", "rule-width"), "0px");
+    // The initial style is left out, and the width is as specified whatever
+    // the style.
+    assert_eq!(computed("color: black", "rule"), "3px rgb(0, 0, 0)");
+    assert_eq!(computed("color: black", "rule-width"), "3px");
+    assert_eq!(
+        computed("color: black; column-rule: 5px hidden", "column-rule"),
+        "5px hidden rgb(0, 0, 0)"
+    );
+    assert_eq!(
+        computed("column-rule-width: 1em", "column-rule-width"),
+        "16px"
+    );
+    // Rule widths that do not show stay zero for painting.
+    assert_eq!(
+        target("column-rule: 5px hidden").column_rule.width().px(),
+        0.0
+    );
     assert_eq!(computed("rule-break: none", "rule-break"), "none");
     assert_eq!(
         computed("rule-visibility-items: around", "rule-visibility-items"),
@@ -363,11 +377,13 @@ fn gap_rule_insets_read_back_in_their_shortest_form() {
         "calc(10% + 2px)"
     );
     assert_eq!(computed(css, "column-rule-edge-inset"), "10px 5px");
+    // One value sets both the edge and the interior inset.
+    assert_eq!(computed(css, "column-rule-inset-start"), "");
+    assert_eq!(computed(css, "column-rule-inset-end"), "");
     assert_eq!(
-        computed(css, "column-rule-inset-start"),
-        "10px overlap-join"
+        computed("row-rule-inset-end: calc(10% + 2px)", "row-rule-inset-end"),
+        "calc(10% + 2px)"
     );
-    assert_eq!(computed(css, "column-rule-inset-end"), "5px 50%");
     assert_eq!(
         computed(css, "column-rule-inset"),
         "10px 5px / overlap-join 50%"
@@ -382,4 +398,20 @@ fn gap_rule_insets_read_back_in_their_shortest_form() {
     );
     assert_eq!(computed("rule-inset: 4px", "rule-inset-start"), "4px");
     assert_eq!(computed("rule-inset: 4px", "rule-inset-end"), "4px");
+}
+
+#[test]
+fn gap_rule_names_match_case_insensitively_by_prefix() {
+    use crate::ComputedProperty;
+    assert_eq!(
+        ComputedProperty::from_name("Column-Rule-Width"),
+        Some(ComputedProperty::GapRule("column-rule-width"))
+    );
+    assert_eq!(ComputedProperty::from_name("row-rules"), None);
+    assert_eq!(ComputedProperty::from_name("ru"), None);
+    // A name outside the list has no value.
+    assert_eq!(
+        ComputedProperty::GapRule("column-rule-bogus").serialize(&target("")),
+        Some(String::new())
+    );
 }

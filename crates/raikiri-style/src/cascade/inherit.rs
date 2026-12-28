@@ -3147,7 +3147,7 @@ fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Opti
         row.then(|| {
             std::sync::Arc::from(vec![GapRuleListItem {
                 repeat: GapRuleRepeat::Once,
-                values: vec![Length::Px(inherited.gap_rules.row_rule.width().px())],
+                values: vec![Length::Px(inherited.gap_rules.widths[1].px())],
             }])
         })
     };
@@ -3315,7 +3315,7 @@ pub(crate) fn resolve_defaulting_value(
             }
             crate::property::PropertyKey::ColumnRuleWidth => {
                 return PropertyValue::ColumnRuleWidth(if keyword == CssWideKeyword::Inherit {
-                    Length::Px(inherited.column_rule.width().px())
+                    Length::Px(inherited.gap_rules.widths[0].px())
                 } else {
                     INITIAL_BORDER.width
                 });

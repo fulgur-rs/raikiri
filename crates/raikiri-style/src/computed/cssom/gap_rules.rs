@@ -59,6 +59,17 @@ pub(super) const NAMES: &[&str] = &[
 /// The canonical name of the gap decoration property `name`, matched ASCII
 /// case-insensitively.
 pub(super) fn canonical_name(name: &str) -> Option<&'static str> {
+    // Every name begins with one of these; most names asked for do not.
+    let prefixed = |prefix: &str| {
+        name.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    if !["rule", "column-rule", "row-rule"]
+        .into_iter()
+        .any(prefixed)
+    {
+        return None;
+    }
     NAMES
         .iter()
         .copied()
@@ -124,9 +135,22 @@ fn axis_value(part: &str, axis: usize, computed: &ComputedValues) -> String {
         "-interior-inset-end" => insets(&[3]),
         "-edge-inset" => insets(&[0, 1]),
         "-interior-inset" => insets(&[2, 3]),
-        "-inset-start" => insets(&[0, 2]),
-        "-inset-end" => insets(&[1, 3]),
-        _ => insets(&[0, 1, 2, 3]),
+        // These take one value for an edge and an interior inset alike, so
+        // they read back only when the two are equal.
+        "-inset-start" => shared(insets(&[0]), insets(&[2])),
+        "-inset-end" => shared(insets(&[1]), insets(&[3])),
+        "-inset" => insets(&[0, 1, 2, 3]),
+        _ => String::new(),
+    }
+}
+
+/// The value of `edge` and `interior` when they are equal, otherwise the
+/// empty string.
+fn shared(edge: String, interior: String) -> String {
+    if edge == interior {
+        edge
+    } else {
+        String::new()
     }
 }
 
@@ -148,10 +172,7 @@ fn width_list(axis: usize, computed: &ComputedValues) -> Items<f32> {
         .as_ref()
         .and_then(|lists| lists.widths[axis].clone());
     list.map_or_else(
-        || {
-            let border = [&computed.column_rule, &computed.gap_rules.row_rule][axis];
-            once(border.width().px())
-        },
+        || once(computed.gap_rules.widths[axis].px()),
         |list| list.to_vec(),
     )
 }
