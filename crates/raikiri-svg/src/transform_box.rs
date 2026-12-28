@@ -474,8 +474,8 @@ pub(crate) fn tag_insertion_point(source: &str, node: roxmltree::Node<'_, '_>) -
 /// `source` where each such element has a name of its own and no transform.
 /// `None` for an element the reader draws nothing for here, such as text,
 /// which this reader has no fonts for, or a shape inside a clip path. With
-/// `local`, a box is in the space the element draws its content in instead,
-/// without the placement the reader adds for a `use` or a nested viewport.
+/// `local`, the box of a `use` or a nested viewport is in the space it draws
+/// its content in instead, without the placement the reader adds for it.
 pub(crate) fn measure(
     source: &str,
     elements: &[roxmltree::Node<'_, '_>],
@@ -590,6 +590,9 @@ pub(crate) fn measure(
             // the box of a picture, from their attributes or style alike. A
             // picture without a source draws nothing, so its box is the one
             // its attributes set.
+            // Only a `use` and a nested viewport draw their content inside
+            // a placement; a picture's placement is part of its box.
+            let local = local && matches!(node.tag_name().name(), "use" | "svg");
             drawn_box(
                 tree.root(),
                 &format!("{base}-{element}"),

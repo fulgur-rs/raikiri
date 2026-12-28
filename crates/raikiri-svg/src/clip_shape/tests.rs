@@ -460,3 +460,13 @@ fn a_clipped_use_is_measured_with_the_transform_of_what_it_draws() {
         Some([0.0, 0.0, 10.0, 10.0])
     );
 }
+
+#[test]
+fn a_picture_is_clipped_in_the_box_its_attributes_set() {
+    assert_eq!(
+        bounds_of(
+            r#"<image id="a" href="picture.png" x="40" y="10" width="20" height="10" clip-path="inset(0)"/>"#
+        ),
+        Some([40.0, 10.0, 60.0, 20.0])
+    );
+}
