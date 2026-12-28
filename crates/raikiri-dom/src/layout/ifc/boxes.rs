@@ -1113,10 +1113,11 @@ fn run_boxes_segment(
         // The lines of a generated block take its own alignment and indent.
         // Its content is part of the paragraph's text, so its lines keep the
         // paragraph's base direction.
-        let (line_options, first_line) = open_block.as_ref().map_or_else(
-            || (options, start.first && lines.is_empty()),
-            |open| open.line_options(lines.len()),
-        );
+        let (line_options, first_line) = open_block
+            .as_ref()
+            .map_or((options, start.first && lines.is_empty()), |open| {
+                open.line_options(lines.len())
+            });
         let mut constraint = line_constraint(root, width, space, open_block.is_some());
         let held = match held_offset.take() {
             Some(offset) if offset != constraint.inline_start_offset => {
@@ -2586,7 +2587,7 @@ fn shorten(
         // room: its float area beside a line of `height`, which starts at
         // the float's top (CSS Shapes 1 §3), or its margin box without a
         // height. A shape that misses the line takes none of it.
-        let shape = height.and_then(|height| float.shape.as_ref().map(|shape| (shape, height)));
+        let shape = float.shape.as_ref().zip(height);
         let taken = match shape {
             None => Some(width),
             Some((shape, height)) => {
@@ -4148,18 +4149,15 @@ fn layout_vertical_block_child_with_edges(
     } else {
         (margin.top, auto_top)
     };
-    let inline_start = slot.map_or_else(
-        || justified + start_margin,
-        |slot| {
-            let slot_start = slot.x - inline_insets.0;
-            justified
-                + match geometry.axes.direction() {
-                    Direction::Ltr => slot_start + start_auto,
-                    // RTL inline-start is the slot's far edge; its auto margin moves inward.
-                    Direction::Rtl => inline_basis - slot_start - slot.border_width + start_auto,
-                }
-        },
-    );
+    let inline_start = slot.map_or(justified + start_margin, |slot| {
+        let slot_start = slot.x - inline_insets.0;
+        justified
+            + match geometry.axes.direction() {
+                Direction::Ltr => slot_start + start_auto,
+                // RTL inline-start is the slot's far edge; its auto margin moves inward.
+                Direction::Rtl => inline_basis - slot_start - slot.border_width + start_auto,
+            }
+    });
     // Where the box is from the line-left edge the float context runs from:
     // its inline start in `ltr`, the far side of its line-right edge in `rtl`.
     let line_left = match geometry.axes.direction() {
