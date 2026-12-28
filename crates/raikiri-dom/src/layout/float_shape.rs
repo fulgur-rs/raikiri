@@ -113,12 +113,22 @@ impl FloatShape {
                 let image = image?;
                 let (mut rect, _) = reference_box(cv, boxes, ShapeBox::ContentBox);
                 // An image with no natural size takes it from the content
-                // box (CSS Images 3 §5.3).
+                // box (CSS Images 3 §5.3). One with no ratio either keeps
+                // the lengths it was drawn with, one pixel to a CSS pixel.
                 if let Some(natural) = image.natural {
-                    let size = crate::image_geometry::default_sized_object(
-                        natural,
-                        (rect.width(), rect.height()),
-                    );
+                    let size = if natural.aspect_ratio.is_none()
+                        && (natural.width.is_none() || natural.height.is_none())
+                    {
+                        (
+                            f64::from(image.pixels.width),
+                            f64::from(image.pixels.height),
+                        )
+                    } else {
+                        crate::image_geometry::default_sized_object(
+                            natural,
+                            (rect.width(), rect.height()),
+                        )
+                    };
                     rect = Rect::from_origin_size(rect.origin(), size);
                 }
                 image_path(image.pixels, rect, cv.shape_image_threshold)

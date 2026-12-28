@@ -3407,6 +3407,28 @@ fn source_over(source: [u8; 4], destination: [u8; 4]) -> [u8; 4] {
 }
 
 /// The entries of `map` for `nodes`, keyed by position in `nodes`.
+/// The content-box size of an element whose `width` and `height` are fixed
+/// lengths, if both are.
+fn fixed_content_size(cv: &raikiri_style::ComputedValues) -> Option<(f64, f64)> {
+    use raikiri_style::property::BoxSizing;
+    use raikiri_style::resolve::ComputedLengthPercentageOrAuto as Size;
+    let (Size::Px(width), Size::Px(height)) = (&cv.width, &cv.height) else {
+        return None;
+    };
+    let (mut width, mut height) = (*width, *height);
+    if cv.box_sizing == BoxSizing::BorderBox {
+        let edge = |padding: &raikiri_style::resolve::ComputedPadding,
+                    border: &raikiri_style::resolve::ComputedBorder| {
+            padding.resolve(0.0) + border.width().px()
+        };
+        width -=
+            edge(&cv.padding.left, &cv.border.left) + edge(&cv.padding.right, &cv.border.right);
+        height -=
+            edge(&cv.padding.top, &cv.border.top) + edge(&cv.padding.bottom, &cv.border.bottom);
+    }
+    (width > 0.0 && height > 0.0).then_some((f64::from(width), f64::from(height)))
+}
+
 fn remap_keys<V: Clone>(
     map: &std::collections::HashMap<usize, V>,
     nodes: &[usize],
@@ -3705,13 +3727,15 @@ impl Document {
                     .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))?;
                 let intrinsic = source.intrinsic_size(&url)?.at_density(image.density());
                 // A missing natural dimension comes from the ratio or the
-                // default object size (CSS Images 3 §5.3).
+                // default object size (CSS Images 3 §5.3): the float's
+                // content box when its size is fixed, so that an image with
+                // no viewBox keeps its lengths.
                 let (width, height) = crate::image_geometry::default_sized_object(
                     intrinsic,
-                    (
+                    fixed_content_size(cv).unwrap_or((
                         f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.0),
                         f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.1),
-                    ),
+                    )),
                 );
                 let size = raikiri_traits::ImageRasterSize {
                     width: (width as f32).max(1.0),

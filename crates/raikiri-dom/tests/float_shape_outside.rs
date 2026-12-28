@@ -423,6 +423,27 @@ fn an_image_with_no_natural_size_takes_it_from_the_content_box() {
     assert_eq!(first(svg("viewBox='0 0 2 1'", left_half)), [20.0, 0.0]);
     // A transparent image takes no room.
     assert_eq!(first(svg("viewBox='0 0 2 1'", "")), [0.0, 0.0]);
+    // With no viewBox, the lengths of the image stay as they are in the
+    // content box.
+    assert_eq!(
+        first(svg("", "%3Crect width='30' height='10'/%3E")),
+        [30.0, 0.0]
+    );
+    let rect = "%3Crect width='30' height='10'/%3E";
+    let (boxes, _) = layout_of(&format!(
+        "<div style='width: 120px'>\
+         <div style=\"float: left; box-sizing: border-box; width: 110px; height: 30px; \
+         padding: 5px; shape-outside: url(&quot;{}&quot;)\"></div><i id=a></i></div>",
+        svg("", rect)
+    ));
+    assert_eq!(at(&boxes, "a"), [35.0, 0.0]);
+    let (boxes, _) = layout_of(&format!(
+        "<div style='width: 120px'>\
+         <div style=\"float: left; width: 50%; height: 20px; \
+         shape-outside: url(&quot;{}&quot;)\"></div><i id=a></i></div>",
+        svg("", rect)
+    ));
+    assert_eq!(at(&boxes, "a"), [30.0, 0.0]);
     // One natural dimension gives the other through the ratio.
     assert_eq!(
         first(svg("width='40' viewBox='0 0 2 1'", left_half)),
