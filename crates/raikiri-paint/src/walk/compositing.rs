@@ -73,10 +73,9 @@ impl ReferenceBoxes {
     /// border radius gives that box (CSS Backgrounds 3 §4.3).
     fn rounded(&self, geometry_box: GeometryBox) -> BezPath {
         let border_box = self.border_box;
-        let radii = self
-            .border_radius
-            .used(border_box.width() as f32, border_box.height() as f32)
-            .map(|corner| corner.map(f64::from));
+        let shaped =
+            super::used_border_radii(&self.border_radius, border_box.width(), border_box.height());
+        let radii = *shaped;
         let rect = self.rect(geometry_box);
         // The edges of `rect` measured outward from the border box.
         let grow = [
@@ -100,6 +99,9 @@ impl ReferenceBoxes {
                 [x, y]
             }
         });
+        // Shaped corners follow the curves of the border box moved to the
+        // edges of `rect`.
+        let radii = shaped.inset(radii, (-grow[0], -grow[1], -grow[2], -grow[3]));
         super::rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, radii)
     }
 }

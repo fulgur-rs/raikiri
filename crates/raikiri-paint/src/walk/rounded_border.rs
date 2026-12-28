@@ -38,10 +38,11 @@ const LEFT: usize = 3;
 pub(super) fn paint_rounded_border_bands(
     scene: &mut impl PaintScene,
     (abs_x, abs_y, width, height): (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<super::Radii>,
     border: &Sides<raikiri_style::resolve::ComputedBorder>,
     current_color: CssColor,
 ) -> bool {
+    let radii = radii.into();
     let sides = [&border.top, &border.right, &border.bottom, &border.left];
     let widths = sides.map(|side| f64::from(side.width().px()));
     let dashed = |index: usize| {
@@ -173,11 +174,12 @@ pub(super) fn paint_rounded_border_bands(
 fn paint_dashed_side(
     scene: &mut impl PaintScene,
     rect: (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<super::Radii>,
     widths: [f64; 4],
     (index, color, dotted): (usize, Color, bool),
     clip: &BezPath,
 ) {
+    let radii = radii.into();
     use super::rounded_dashes::{ACCURACY, STROKE_BLEED, from_end_of_first_curve, paint_dots};
     use kurbo::{Cap, Shape, Stroke};
     // The edges of the box snapped to whole pixels, as the bands and the side
@@ -205,7 +207,7 @@ fn paint_dashed_side(
     scene.push_clip_layer(Affine::IDENTITY, clip);
     scene.push_clip_layer(Affine::IDENTITY, &ring);
     let half = widths.map(|width| width / 2.0);
-    let centerline = rounded_rect_path(
+    let centerline = outline_path(
         edges.x0 + half[LEFT],
         edges.y0 + half[TOP],
         edges.x1 - half[RIGHT],
@@ -241,7 +243,8 @@ fn paint_dashed_side(
 /// widths of its two sides set. The cut runs across the box of the corner:
 /// the larger of its radius and the width of the side, on each axis, which
 /// holds all of the curved border there.
-fn side_clips(edges: Rect, radii: [[f64; 2]; 4], widths: [f64; 4]) -> [BezPath; 4] {
+fn side_clips(edges: Rect, radii: impl Into<super::Radii>, widths: [f64; 4]) -> [BezPath; 4] {
+    let radii = radii.into();
     let Rect { x0, y0, x1, y1 } = edges;
     let (w, h) = (edges.width(), edges.height());
     let [top, right, bottom, left] = widths;
@@ -253,6 +256,23 @@ fn side_clips(edges: Rect, radii: [[f64; 2]; 4], widths: [f64; 4]) -> [BezPath; 
         [radii[2][0].max(right), radii[2][1].max(bottom)],
         [radii[3][0].max(left), radii[3][1].max(bottom)],
     ];
+    // A shaped curve on the inner edge is offset along its normal, so it can
+    // reach past the radius and the border width; the box of its corner
+    // grows to hold it.
+    if radii.shaped() && x1 - right > x0 + left && y1 - bottom > y0 + top {
+        let inner = super::inset_border_radii(radii, (left, top, right, bottom));
+        let extents = super::corner_shape::corner_extents(
+            x0 + left,
+            y0 + top,
+            x1 - right,
+            y1 - bottom,
+            &inner,
+        );
+        for (corner, extent) in boxes.iter_mut().zip(extents) {
+            corner[0] = corner[0].max(extent[0]);
+            corner[1] = corner[1].max(extent[1]);
+        }
+    }
     // Two corners on one side of the box may not overlap: where the boxes
     // of the corners at the ends of a side would, they share the side in
     // proportion to their sizes.

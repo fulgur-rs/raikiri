@@ -92,6 +92,11 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         )),
         PropertyValue::ColumnSpan(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TransformBox(value) => Some(value.as_css_str().to_owned()),
+        PropertyValue::CornerTopLeftShape(shape)
+        | PropertyValue::CornerTopRightShape(shape)
+        | PropertyValue::CornerBottomRightShape(shape)
+        | PropertyValue::CornerBottomLeftShape(shape) => Some(shape.to_css_string()),
+        PropertyValue::CornerShape(shapes) => Some(serialize_corner_shapes(shapes)),
         PropertyValue::TextBoxTrim(value) => Some(value.as_css_str().to_owned()),
         PropertyValue::TextBoxEdge(value) => Some(value.to_css_string()),
         PropertyValue::TextBox(value) => Some(value.to_css_string()),
@@ -1702,4 +1707,25 @@ fn serialize_overflow_clip_margin(margin: &OverflowClipMargin) -> String {
         (Some(visual_box), false) => format!("{visual_box} {}", serialize_length(&margin.offset)),
         (None, _) => serialize_length(&margin.offset),
     }
+}
+
+/// `corner-shape` as its shortest form: the bottom left value is left out
+/// when it repeats the top right one, the bottom right when it repeats the
+/// top left, and the top right when it repeats the top left.
+fn serialize_corner_shapes(shapes: &[CornerShape; 4]) -> String {
+    let [top_left, top_right, bottom_right, bottom_left] = *shapes;
+    let count = if bottom_left != top_right {
+        4
+    } else if bottom_right != top_left {
+        3
+    } else if top_right != top_left {
+        2
+    } else {
+        1
+    };
+    shapes[..count]
+        .iter()
+        .map(|shape| shape.to_css_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }

@@ -1286,6 +1286,10 @@ pub struct ComputedBorderRadius {
     pub bottom_right: crate::property::CornerRadius<ComputedLengthPercentageOrCalc>,
     /// Bottom-left corner radius.
     pub bottom_left: crate::property::CornerRadius<ComputedLengthPercentageOrCalc>,
+    /// The computed `corner-*-shape` of the top left, top right, bottom
+    /// right and bottom left corners (CSS Borders 4 §5.1), which shape the
+    /// curve within each corner's radii.
+    pub shape: [crate::property::CornerShape; 4],
 }
 
 impl ComputedBorderRadius {
@@ -1297,6 +1301,7 @@ impl ComputedBorderRadius {
             top_right: value.into(),
             bottom_right: value.into(),
             bottom_left: value.into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     }
 
@@ -1323,6 +1328,7 @@ impl ComputedBorderRadius {
             top_right: crate::property::CornerRadius::new(h1, v1),
             bottom_right: crate::property::CornerRadius::new(h2, v2),
             bottom_left: crate::property::CornerRadius::new(h3, v3),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     }
 
@@ -1582,6 +1588,7 @@ pub fn resolve_border_radius(
         top_right: specified.top_right.map(resolve_corner),
         bottom_right: specified.bottom_right.map(resolve_corner),
         bottom_left: specified.bottom_left.map(resolve_corner),
+        shape: [crate::property::CornerShape::Round; 4],
     }
 }
 

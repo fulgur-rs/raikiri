@@ -4098,6 +4098,11 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::ShapeOutside(_)
         | PropertyValue::ShapeMargin(_)
         | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerShape(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
         | PropertyValue::TextBoxTrim(_)
         | PropertyValue::TextBoxEdge(_)
         | PropertyValue::TextBox(_)
@@ -4784,6 +4789,11 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::ShapeOutside(v) => target.shape_outside = v,
         PropertyValue::ShapeMargin(v) => target.shape_margin = v,
         PropertyValue::ShapeImageThreshold(v) => target.shape_image_threshold = v,
+        PropertyValue::CornerShape(v) => target.corner_shape = v,
+        PropertyValue::CornerTopLeftShape(v) => target.corner_shape[0] = v,
+        PropertyValue::CornerTopRightShape(v) => target.corner_shape[1] = v,
+        PropertyValue::CornerBottomRightShape(v) => target.corner_shape[2] = v,
+        PropertyValue::CornerBottomLeftShape(v) => target.corner_shape[3] = v,
         PropertyValue::TextBoxTrim(v) => target.text_box_trim = v,
         PropertyValue::TextBoxEdge(v) => target.text_box_edge = v,
         PropertyValue::TextBox(shorthand) => {

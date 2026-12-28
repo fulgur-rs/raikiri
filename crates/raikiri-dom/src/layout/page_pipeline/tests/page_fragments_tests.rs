@@ -3455,6 +3455,81 @@ fn a_section_that_clips_at_a_set_height_moves_with_its_moved_paragraph() {
 }
 
 #[test]
+fn a_partly_or_fully_clipped_sixth_line_counts_toward_three_widows() {
+    // Six 30px lines leave two on the second page before widow control.
+    // Clipping the sixth line, or even the end of the fifth line,
+    // leaves the same three lines after the break.
+    for height in [177, 150, 138] {
+        let per_page = lines_on_each_page_of_height(
+            120.0,
+            &format!("height:{height}px;overflow:hidden;orphans:1;widows:3"),
+            6,
+        );
+        assert_eq!(per_page, [3, 3], "height {height}");
+    }
+}
+
+#[test]
+fn a_partly_clipped_last_line_can_take_a_widow_over_the_page_break() {
+    // Only two of three 10px lines fit on the 40px page. At a 20px
+    // offset the third line starts exactly at the break. At 15px the
+    // break crosses that line. In either case, the clip extends onto
+    // page two and the second line moves with the third.
+    for top in [15.0, 20.0] {
+        let laid_out = paragraph_after_a_spacer(
+            Some("height:29px;overflow:hidden"),
+            top,
+            "orphans:1;widows:2",
+            40.0,
+        );
+        assert_eq!(
+            laid_out.fragments,
+            [
+                (0, Some(PageFragmentLineRange::new(0, 1))),
+                (1, Some(PageFragmentLineRange::new(1, 3))),
+            ],
+            "spacer {top}"
+        );
+        assert_eq!(laid_out.section, (top, 29.0));
+        assert_eq!(laid_out.after_top, top + 29.0);
+    }
+}
+
+#[test]
+fn a_second_break_beyond_the_clip_does_not_pull_widows_off_the_page() {
+    // Four 30px lines fit after a 9px spacer. Moving line five down
+    // 15px to page two leaves the ninth line crossing the next edge.
+    // The ninth line stays in that fragment, where the clip hides
+    // part or all of it. Its widows need no third page.
+    for (height, overflow) in [(246, "hidden"), (264, "clip")] {
+        let lines = lines_per_page_after_a_spacer(
+            9.0,
+            &format!("height:{height}px;overflow:{overflow};orphans:3;widows:3"),
+            10,
+            false,
+            144.0,
+        );
+        assert_eq!(lines, [4, 5], "clip height {height}");
+    }
+}
+
+#[test]
+fn a_clip_ending_at_the_page_edge_leaves_the_visible_lines_in_place() {
+    let laid_out = paragraph_after_a_spacer(
+        Some("height:20px;overflow:hidden"),
+        20.0,
+        "orphans:1;widows:2",
+        40.0,
+    );
+    assert_eq!(
+        laid_out.fragments[0],
+        (0, Some(PageFragmentLineRange::new(0, 2)))
+    );
+    assert_eq!(laid_out.section, (20.0, 20.0));
+    assert_eq!(laid_out.after_top, 40.0);
+}
+
+#[test]
 fn a_nested_paragraph_split_within_its_line_constraints_stays() {
     for section in [None, Some("")] {
         let laid_out = paragraph_after_a_spacer(section, 15.0, "orphans:1;widows:1", 40.0);

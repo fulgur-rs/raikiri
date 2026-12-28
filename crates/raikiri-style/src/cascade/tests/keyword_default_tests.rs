@@ -161,6 +161,22 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         false,
         &["fill-box", "content-box", "view-box"],
     ),
+    ("corner-top-left-shape", false, &["scoop", "bevel", "round"]),
+    (
+        "corner-top-right-shape",
+        false,
+        &["notch", "squircle", "round"],
+    ),
+    (
+        "corner-bottom-right-shape",
+        false,
+        &["superellipse(3)", "square", "round"],
+    ),
+    (
+        "corner-bottom-left-shape",
+        false,
+        &["bevel", "scoop", "round"],
+    ),
     ("text-box-trim", false, &["trim-start", "trim-both", "none"]),
     ("text-box-edge", true, &["cap alphabetic", "ex", "auto"]),
     (
@@ -563,6 +579,7 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
 /// value as [`CASES`]. Each shorthand sets every longhand it expands to, so a
 /// keyword on it leaves nothing of an earlier value behind.
 pub(super) const SHORTHAND_CASES: &[(&str, bool, &[&str])] = &[
+    ("corner-shape", false, &["scoop bevel", "notch", "round"]),
     (
         "font",
         true,

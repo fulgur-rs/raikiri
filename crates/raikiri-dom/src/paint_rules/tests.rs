@@ -1120,3 +1120,58 @@ pub(super) fn record_first_line_work(kind: usize) {
         work.set(counts);
     });
 }
+
+#[test]
+fn a_clip_carries_the_shapes_of_its_corners() {
+    let border_box = PaintRect::new(10.0, 20.0, 100.0, 50.0);
+    let no_border = PaintInsets::new(0.0, 0.0, 0.0, 0.0);
+    let clip_of = |css: &str, collapsed: bool| {
+        let mut doc = Document::new();
+        let node = doc.append_element(Some(doc.root_index()), "div", Some(css));
+        doc.mark_in_document_flags();
+        doc.nodes[node].clips_collapsed_table_span = collapsed;
+        let cascade = cascaded(&doc);
+        overflow_clip(&doc, &cascade, node, border_box, no_border).unwrap()
+    };
+    // Round corners need no shapes.
+    let round = clip_of("display:block;overflow:clip;border-radius:8px", false);
+    assert_eq!(round.corner_shapes, None);
+    // Other shapes keep the radii of the border box and how far inside it
+    // the clip edge lies; an outset edge lies outside it.
+    let css = "display:block;overflow:clip;border-radius:8px;\
+               corner-shape:bevel scoop notch square;overflow-clip-margin:4px";
+    let shaped = clip_of(css, false);
+    assert_eq!(shaped.corner_radii, Some([[12.0; 2]; 4]));
+    assert_eq!(
+        shaped.corner_shapes,
+        Some(PaintCornerShapes::new(
+            [0.0, -1.0, f32::NEG_INFINITY, f32::INFINITY],
+            [[8.0; 2]; 4],
+            PaintInsets::new(-4.0, -4.0, -4.0, -4.0),
+        ))
+    );
+    // A collapsed row span that trims the clip back to the border box takes
+    // square corners.
+    let trimmed = clip_of(css, true);
+    assert_eq!((trimmed.corner_radii, trimmed.corner_shapes), (None, None));
+    // A shaped box whose clip has square corners carries no shapes either.
+    let square = clip_of("display:block;overflow:clip;corner-shape:bevel", false);
+    assert_eq!(square.corner_shapes, None);
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, but the offset bevel still cuts across its corners.
+    let mut doc = Document::new();
+    let node = doc.append_element(
+        Some(doc.root_index()),
+        "div",
+        Some("display:block;overflow:hidden;border-radius:20px;corner-shape:bevel"),
+    );
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    let border = PaintInsets::new(20.0, 20.0, 20.0, 20.0);
+    let thick = overflow_clip(&doc, &cascade, node, border_box, border).unwrap();
+    assert_eq!(thick.corner_radii, None);
+    assert_eq!(
+        thick.corner_shapes,
+        Some(PaintCornerShapes::new([0.0; 4], [[20.0; 2]; 4], border))
+    );
+}
