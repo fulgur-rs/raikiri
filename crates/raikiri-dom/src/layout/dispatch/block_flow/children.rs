@@ -1011,6 +1011,26 @@ pub(super) fn layout(
                     extent,
                 );
             }
+            let margin_box = output.size + margin.sum_axes();
+            if !crate::layout::dispatch::used_writing_mode(tree, usize::from(node)).is_vertical()
+                && let Some(shape) = crate::layout::float_shape::FloatShape::of_node(
+                    tree.style_views.cascade(),
+                    &*tree.document,
+                    usize::from(child),
+                    &crate::layout::float_shape::FloatBoxes {
+                        size: (margin_box.width, margin_box.height),
+                        margin: Edges {
+                            top: margin.top,
+                            right: margin.right,
+                            bottom: margin.bottom,
+                            left: margin.left,
+                        },
+                        containing_width: content_width,
+                    },
+                )
+            {
+                ctx.shape_last_float(std::sync::Arc::new(shape));
+            }
             if track_margin_floats {
                 margin_float_tops.push((usize::from(child), position.y));
             }

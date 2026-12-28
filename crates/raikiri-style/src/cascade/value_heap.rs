@@ -25,7 +25,7 @@ use crate::property::{
     BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
     FilterFunction, FontFeatureSettings, FontLanguageOverride, FontPaletteValue,
     FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue, HyphenateCharacter,
-    ListStyleType, OffsetPath, PositionValue, TextEmphasisStyle,
+    ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -209,6 +209,9 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         transform_origin: _,
         transform_origin_z: _,
         transform_box: _,
+        shape_outside,
+        shape_margin: _,
+        shape_image_threshold: _,
         text_box_trim: _,
         text_box_edge: _,
         offset_path,
@@ -285,6 +288,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + mask_layers_heap(mask_layers, &parent.mask_layers)
         + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
+        + shape_outside_heap(shape_outside)
         + offset_path_heap(offset_path)
         + list(transform, &parent.transform, |_| 0)
         + list(filter, &parent.filter, filter_heap)
@@ -579,6 +583,15 @@ fn clip_path_heap(value: &ClipPath) -> u64 {
     match value {
         ClipPath::Url(url) => url.capacity() as u64,
         ClipPath::BasicShape { shape, .. } => basic_shape_heap(shape),
+        _ => 0,
+    }
+}
+
+/// `shape-outside` is not inherited, and the node holds its own copy.
+fn shape_outside_heap(value: &ShapeOutside) -> u64 {
+    match value {
+        ShapeOutside::Shape { shape, .. } => basic_shape_heap(shape),
+        ShapeOutside::Image(source) => image(source, &BackgroundImage::None),
         _ => 0,
     }
 }

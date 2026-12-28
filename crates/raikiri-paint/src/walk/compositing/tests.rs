@@ -120,13 +120,18 @@ fn basic_shapes_clip_within_the_reference_box() {
 }
 
 #[test]
-fn an_invalid_path_or_insets_past_the_box_clip_everything_away() {
+fn insets_past_the_box_clip_everything_away() {
+    // Path data with an error makes the whole `path()` invalid (CSS Shapes 1
+    // §3.1), so the declaration is dropped and nothing clips.
+    assert!(
+        layers(
+            "",
+            "<div style=\"width:100px;height:50px;clip-path:path('M 10 nonsense')\"></div>"
+        )
+        .is_empty()
+    );
     // Insets past the size scale down in proportion, to an empty box.
-    for clip in [
-        "path('M 10 nonsense')",
-        "inset(40px 0 60px 0)",
-        "inset(0 80px 0 120px)",
-    ] {
+    for clip in ["inset(40px 0 60px 0)", "inset(0 80px 0 120px)"] {
         let rect = clip_of(&format!("clip-path:{clip}"));
         assert!(rect.is_zero_area(), "{clip}: {rect:?}");
     }
