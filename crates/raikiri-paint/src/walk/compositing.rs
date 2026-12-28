@@ -270,7 +270,8 @@ pub(super) fn clip_path_shape(
 }
 
 /// The paths of the `border-shape` of `cv`, in the coordinates of `boxes`,
-/// or `None` for `none` (CSS Borders 4 §7). `root` is the style of the root
+/// or `None` for `none` (CSS Borders 4 §7) and for a shape that the parser
+/// does not produce. `root` is the style of the root
 /// element, which `rem` and `rlh` lengths resolve against.
 pub(super) fn border_shape_paths(
     cv: &ComputedValues,
@@ -285,21 +286,19 @@ pub(super) fn border_shape_paths(
     let lengths = shape_lengths(cv, &context);
     let path = |item: &BorderShapeItem, reference, shrink| {
         basic_shape_path(&item.shape, boxes.shape_box(reference), &lengths, shrink)
-            .unwrap_or_else(|| (BezPath::new(), Fill::NonZero))
     };
-    let outer = path(&shapes.outer, shapes.outer_box(), 0.0);
-    let inner = shapes
-        .inner
-        .as_ref()
-        .zip(shapes.inner_box())
-        .map(|(inner, reference)| path(inner, reference, 0.0));
+    let outer = path(&shapes.outer, shapes.outer_box(), 0.0)?;
+    let inner = match shapes.inner.as_ref().zip(shapes.inner_box()) {
+        Some((inner, reference)) => Some(path(inner, reference, 0.0)?),
+        None => None,
+    };
     // A single shape is stroked along its middle, so the inside edge of the
     // border is half its width inside the shape (CSS Borders 4 §7.2).
     let content = match &inner {
         Some(inner) => inner.clone(),
         None => {
             let width = f64::from(super::border_shape::relevant_side(cv).width().px());
-            path(&shapes.outer, shapes.outer_box(), width / 2.0)
+            path(&shapes.outer, shapes.outer_box(), width / 2.0)?
         }
     };
     Some(BorderShapePaths {
