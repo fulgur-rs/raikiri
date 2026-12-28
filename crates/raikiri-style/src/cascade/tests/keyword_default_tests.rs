@@ -1951,8 +1951,8 @@ fn white_space_var_css_wide_fallbacks_project_into_each_half() {
 
 #[test]
 fn row_rule_width_keywords_take_the_computed_width() {
-    // Like `outline-width`, a rule width computes to zero while its style is
-    // `none`, so the parent needs a visible rule for `inherit` to carry one.
+    // CSS Gaps 1 computes a rule width as specified whatever its style, so
+    // `inherit` carries the parent's width even when its rule is hidden.
     let visible = "row-rule-width: 4px; row-rule-style: solid";
     let width = |parent: &str, css: &str| child(parent, &[], css).gap_rules.row_rule.width().0;
     let with =
@@ -1961,7 +1961,7 @@ fn row_rule_width_keywords_take_the_computed_width() {
     // `medium`, the initial width, is 3px.
     assert_eq!(width(visible, &with("initial")), 3.0);
     assert_eq!(width(visible, &with("unset")), 3.0);
-    assert_eq!(width("row-rule-width: 4px", &with("inherit")), 0.0);
+    assert_eq!(width("row-rule-width: 4px", &with("inherit")), 4.0);
 }
 
 #[test]

@@ -391,3 +391,13 @@ fn transform_box_serializes_the_computed_keyword() {
         Some("content-box".to_owned())
     );
 }
+
+#[test]
+fn every_gap_rule_property_serializes_its_initial_value() {
+    let initial = ComputedValues::initial();
+    for &name in gap_rules::NAMES {
+        let property = ComputedProperty::from_name(name).expect(name);
+        let text = property.serialize(&initial).expect(name);
+        assert!(!text.is_empty(), "{name}");
+    }
+}

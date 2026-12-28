@@ -1,5 +1,7 @@
 //! CSSOM serialization of computed values, keyed by property name.
 
+mod gap_rules;
+
 use cssparser::ToCss as _;
 
 use crate::computed::ComputedValues;
@@ -84,6 +86,8 @@ pub enum ComputedProperty {
     TextBoxTrim,
     TextBoxEdge,
     TextBox,
+    /// A gap decoration property (CSS Gaps 1), by its canonical name.
+    GapRule(&'static str),
 }
 
 impl ComputedProperty {
@@ -230,7 +234,7 @@ impl ComputedProperty {
             "text-box-trim" => Self::TextBoxTrim,
             "text-box-edge" => Self::TextBoxEdge,
             "text-box" => Self::TextBox,
-            _ => return None,
+            _ => return gap_rules::canonical_name(name).map(Self::GapRule),
         })
     }
 
@@ -240,6 +244,7 @@ impl ComputedProperty {
     ///
     pub fn serialize(self, computed: &ComputedValues) -> Option<String> {
         let value = match self {
+            ComputedProperty::GapRule(name) => return Some(gap_rules::serialize(name, computed)),
             ComputedProperty::Direction => computed.direction.as_css_str(),
             ComputedProperty::TransformBox => computed.transform_box.as_css_str(),
             ComputedProperty::TextBoxTrim => computed.text_box_trim.as_css_str(),
