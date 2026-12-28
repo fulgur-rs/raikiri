@@ -617,14 +617,14 @@ fn winding_number(corners: &[Point], point: Point) -> i32 {
 
 /// Adds the closed polygon `points` to `path`, nothing when it has none.
 fn add_polygon(path: &mut BezPath, points: &[Point]) {
-    let Some((&first, rest)) = points.split_first() else {
-        return;
-    };
-    path.move_to(first);
-    for &point in rest {
-        path.line_to(point);
-    }
-    path.close_path();
+    let corners = points
+        .iter()
+        .enumerate()
+        .map(|(index, &point)| match index {
+            0 => PathEl::MoveTo(point),
+            _ => PathEl::LineTo(point),
+        });
+    path.extend(corners.chain(points.first().map(|_| PathEl::ClosePath)));
 }
 
 /// The corners of the polygon `points`, without repeated points and without
