@@ -13,6 +13,7 @@ use crate::layout::is_floating_box_for_pagination;
 use raikiri_style::CascadeResult;
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, PageValue, PositionValue};
 use raikiri_traits::{NodeId, NodeKind};
+use std::cell::OnceCell;
 
 /// Prepare from the final layout, before publishing the page snapshot.
 pub(super) fn prepare_lines(
@@ -447,11 +448,14 @@ impl Document {
         in_floats: &[u32],
     ) -> Option<(u32, PageStart)> {
         let order = tree_positions(self);
+        // Negative margins can put many boxes above the page. Share the
+        // lazy body lookup across candidates, pages and the float fallback.
+        let body = OnceCell::new();
         page_indices.into_iter().find_map(|page_index| {
             let floats = in_floats.contains(&page_index);
             Some((
                 page_index,
-                self.page_start_in(cascade, page_index, &order, floats)?,
+                self.page_start_in(cascade, page_index, &order, floats, &body)?,
             ))
         })
     }
@@ -464,6 +468,7 @@ impl Document {
         page_index: u32,
         order: &[u32],
         in_floats: bool,
+        body: &OnceCell<Option<usize>>,
     ) -> Option<PageStart> {
         let page = self.page_projection.page(page_index)?;
         // Floats that began on an earlier page and go on on this one.
@@ -478,7 +483,7 @@ impl Document {
             page.items
                 .iter()
                 .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
-                .filter_map(|item| Some((item, self.item_start(item)?)))
+                .filter_map(|item| Some((item, self.item_start(item, body)?)))
                 .filter(|(item, _)| {
                     let node = item.node_id.0 as usize;
                     if in_flow {
@@ -548,11 +553,28 @@ impl Document {
 
     /// The page start `item` names when it is the first content of its
     /// page: the first fragment of a block-level box, or a text line.
-    fn item_start(&self, item: &PageFragmentItem) -> Option<PageStart> {
+    fn item_start(
+        &self,
+        item: &PageFragmentItem,
+        body: &OnceCell<Option<usize>>,
+    ) -> Option<PageStart> {
         let node = item.node_id.0 as usize;
         match item.kind {
             PageFragmentKind::Box | PageFragmentKind::Replaced => {
                 let block_level = !self.nodes[node].in_ifc_subtree() && node != self.root;
+                // A narrower continuation can push a sliver of the body
+                // onto a later page. When drop_uncrossed_body removed the
+                // leading piece, that sliver is numbered zero even though
+                // its flow origin precedes the page. Keep it for painting,
+                // but never restart the document there. Use the same
+                // tolerance as drop_uncrossed_body.
+                if item.fragment_index == 0
+                    && item.flow_box_y < -0.01
+                    && self.earlier_fragments.is_some()
+                    && *body.get_or_init(|| crate::layout::find_body(self)) == Some(node)
+                {
+                    return None;
+                }
                 (item.fragment_index == 0 && block_level).then_some(PageStart {
                     token: PageStartToken::Node(node),
                     offset: item.flow_box_y,

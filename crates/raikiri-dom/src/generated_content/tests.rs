@@ -492,6 +492,36 @@ fn pseudo_element_quotes_repeat_the_last_pair_and_nest_the_auto_marks() {
 }
 
 #[test]
+fn auto_quotes_follow_the_language_around_the_element() {
+    let mut document = Document::new();
+    let root = document.root_index();
+    let style = document.append_element(Some(root), "style", None::<&str>);
+    document.append_text(
+        style,
+        "q::before { content: open-quote open-quote } \
+         li::marker { content: open-quote 'x' close-quote }",
+    );
+    let body = document.append_element(Some(root), "body", None::<&str>);
+    document.set_element_attributes(body, vec![("lang".into(), "de".into())]);
+    let q = document.append_element(Some(body), "q", None::<&str>);
+    document.set_element_attributes(q, vec![("lang".into(), "ja".into())]);
+    let list = document.append_element(Some(body), "ul", None::<&str>);
+    let item = document.append_element(Some(list), "li", None::<&str>);
+    document.mark_in_document_flags();
+    let rules = build_rule_tree(&document);
+    let cascade = cascade(&document, &rules).expect("cascade succeeds");
+    let snapshots = CounterSnapshots::default();
+    let text = |element, pseudo| {
+        generated_text(&document, &cascade, element, pseudo, &snapshots)
+            .expect("generated text")
+            .1
+    };
+    // The `q` is quoted in the German of its parent, not its own Japanese.
+    assert_eq!(text(q, PseudoElem::Before), "„‚");
+    assert_eq!(text(item, PseudoElem::Marker), "„x“");
+}
+
+#[test]
 fn a_closing_after_closes_the_opening_before_of_its_element() {
     let mut document = Document::new();
     let style = document.append_element(Some(document.root_index()), "style", None::<&str>);

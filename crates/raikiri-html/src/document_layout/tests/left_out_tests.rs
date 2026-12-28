@@ -557,6 +557,117 @@ fn matches_existing_continuations(html: &str) {
 }
 
 #[test]
+fn compact_keeps_a_last_page_without_a_start_in_the_final_window() {
+    let blocks = "<article style='break-before:page'>one</article>".repeat(8);
+    for (tail, count) in [
+        ("<article style='break-before:page'>", 9),
+        (
+            "<article style='break-before:page;height:130px;background:gold' id='tail'>Z",
+            10,
+        ),
+    ] {
+        let html = format!("{ALTERNATING}{blocks}{tail}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), count);
+        assert_eq!(layout.out.continuations.len(), count as usize - 2);
+        let last = layout.out.continuations.last().unwrap();
+        assert!(last.document.is_continuation_window());
+        assert_eq!(last.first_page, count - 2);
+        assert!(last.document.page_start(&last.cascade, count - 1).is_none());
+        if count == 10 {
+            let page = layout.page(9).unwrap();
+            assert_eq!(page.geometry().content_box.width, 150.0);
+            let tail = page
+                .fragments()
+                .find(|f| page.dom().attr(f.node(), "id") == Some("tail"))
+                .unwrap();
+            assert_eq!(tail.rect().height, 30.0);
+            assert_eq!(tail.is_last_fragment(), Some(true));
+        }
+    }
+}
+
+#[test]
+fn compact_retries_a_missing_start_before_later_pages_or_after_a_split() {
+    let block = "<article style='break-before:page'>one</article>";
+    let split = format!(
+        "<article style='break-before:page'>{}</article>",
+        "x<br>".repeat(13)
+    );
+    for (blocks, tail) in [
+        (
+            block.repeat(8),
+            "<article style='break-before:page;height:130px'>Z</article><article style='break-before:page'>end",
+        ),
+        (
+            format!("<main>{}", block.repeat(8)),
+            "<article style='break-before:page'>",
+        ),
+        (split.repeat(8), "<article style='break-before:page'>"),
+    ] {
+        let html = format!("{ALTERNATING}{blocks}{tail}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert!(!layout.out.continuations.is_empty());
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window())
+        );
+    }
+}
+
+fn check_missing_start_projection(style: &str) {
+    use crate::render::continuation::EXTRACT_WINDOWS;
+
+    let mut html = format!(
+        "<!doctype html><style>@media print{{\
+         @page{{size:260px 175px;margin:20px 0 15px}}@page:left{{size:181px 172px}}\
+         body,h2,p{{font:12px/16px serif;margin:0}}article+article{{break-before:page}}\
+         {style}}}</style><body>"
+    );
+    for i in 0..12 {
+        html.push_str("<article>");
+        if i % 3 == 0 {
+            html.push_str("<h2>Title</h2>");
+        }
+        html.push_str("<p>Item<br>part</p></article>");
+    }
+    html.push_str("<article>");
+
+    EXTRACT_WINDOWS.set(false);
+    let reference = laid_out(&html);
+    EXTRACT_WINDOWS.set(true);
+    let actual = laid_out(&html);
+    assert_eq!(reference.page_count(), 13);
+    assert_eq!(actual.page_count(), reference.page_count());
+    // Include the root boxes and fragment counts omitted by the pages helper.
+    for (a, b) in actual.pages().zip(reference.pages()) {
+        assert_eq!(
+            format!("{:?}", a.paint_order()),
+            format!("{:?}", b.paint_order()),
+            "page {} under {style}",
+            a.index()
+        );
+    }
+}
+
+#[test]
+fn a_missing_start_keeps_the_full_projection_with_running_elements() {
+    check_missing_start_projection(
+        "h2{position:running(h)}@page{@top-left{content:element(h,last)}}",
+    );
+}
+
+#[test]
+fn a_missing_start_keeps_the_full_projection_on_vertical_axes() {
+    check_missing_start_projection("body{writing-mode:vertical-lr}");
+}
+
+#[test]
 fn compact_rejects_clipped_roots_anonymous_blocks_and_controls() {
     let blocks = "<p style='break-before:page;margin:0'>paragraph</p>".repeat(10);
     for (prefix, pages) in [

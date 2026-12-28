@@ -523,6 +523,12 @@ sub { vertical-align: sub; }
 sup { vertical-align: super; }
 sub, sup { line-height: normal; font-size: smaller; }
 
+/* HTML Living Standard "Rendering" §quotes (15.3.6): a `q` element is
+ * quoted with generated quotation marks. `quotes: auto` picks the marks of
+ * the language around the element. */
+q::before { content: open-quote; }
+q::after { content: close-quote; }
+
 /* HTML Living Standard "Rendering" §phrasing-content-3 (15.3.4) also
  * specifies these two further text-decoration rules in the same group as
  * `ins, u` above:
