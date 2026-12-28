@@ -75,9 +75,23 @@ pub(crate) fn initial_letter(
     const REFERENCE: f32 = 1000.0;
     let mut reference = letter.clone();
     reference.font_size = ComputedLength(REFERENCE);
+    // The letter is sized in the face that draws its letter; punctuation
+    // around it may fall back to other faces, each of which draws its own
+    // marks.
+    let (before, letter_text, after) = split_punctuation(&text);
     let measure = |optical_size: f32| {
-        let (metrics, ink_descent) =
-            super::ch::text_font_metrics(fonts, &reference, &text, optical_size)?;
+        let (metrics, letter_ink) =
+            super::ch::text_font_metrics(fonts, &reference, letter_text, optical_size)?;
+        let ink_descent = before
+            .chars()
+            .chain(after.chars())
+            .filter_map(|mark| {
+                let mut encoded = [0; 4];
+                let mark = mark.encode_utf8(&mut encoded);
+                super::ch::text_font_metrics(fonts, &reference, mark, optical_size)?.1
+            })
+            .chain(letter_ink)
+            .reduce(f32::max);
         let unit_metrics = shodo::font::FontMetrics {
             ascent: metrics.ascent / REFERENCE,
             descent: metrics.descent / REFERENCE,
@@ -198,6 +212,23 @@ pub(crate) fn float_at_start(cv: &mut ComputedValues, direction: Direction) {
     } else {
         FloatValue::Left
     };
+}
+
+/// `text`, the text of a `::first-letter`, split into the punctuation and
+/// spaces before its letter, the letter, and those after it.
+fn split_punctuation(text: &str) -> (&str, &str, &str) {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let mark = |ch: char| {
+        ch.is_whitespace()
+            || GeneralCategoryGroup::Punctuation.contains(categories.get(ch))
+            || GeneralCategoryGroup::Separator.contains(categories.get(ch))
+    };
+    let letter = text.trim_start_matches(mark);
+    let before = &text[..text.len() - letter.len()];
+    let trimmed = letter.trim_end_matches(mark);
+    (before, trimmed, &letter[trimmed.len()..])
 }
 
 /// The length `px` with no percentage.

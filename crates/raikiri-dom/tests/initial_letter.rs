@@ -17,6 +17,13 @@ const AHEM: &[u8] = include_bytes!(concat!(
     "/tests/data/text-autospace/Ahem.ttf"
 ));
 
+/// A face with only a few Latin capitals and no punctuation, whose cap
+/// height is 0.75em.
+const NO_PUNCTUATION: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/text-autospace/CanvasTest-nospace.ttf"
+));
+
 /// What the first page of an 800x600 document that holds `body` lays out:
 /// the border boxes `[x, y, width, height]` of the elements with an `id`,
 /// and the text of each glyph run with its origin.
@@ -29,6 +36,7 @@ fn laid_out(body: &str) -> Laid {
     );
     let fonts = FontCollectionBuilder::new()
         .font_bytes("Ahem", AHEM.to_vec())
+        .font_bytes("NoPunctuation", NO_PUNCTUATION.to_vec())
         .build()
         .expect("fonts");
     let resources = RenderResources::new().fonts(fonts);
@@ -238,4 +246,21 @@ fn the_letter_keeps_a_comparison_in_its_margin() {
                 margin-top: max(10px, 1%) }</style>\
                 <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
     assert_eq!(origins(body, &["A", "bc"]), [[0.0, 76.0], [80.0, 18.0]]);
+}
+
+#[test]
+fn the_letter_is_sized_in_the_face_of_its_letter() {
+    // The opening quote falls back to Ahem, but the letter keeps the face
+    // and size it has without the quote.
+    let style = "<style>p::first-letter { initial-letter: 3 drop; \
+                 font-family: NoPunctuation, Ahem }</style>";
+    let body = |text| format!("{style}<p style='margin: 0'>{text}<br>def<br>ghi</p>");
+    let plain = origins(&body("Abc"), &["A", "bc"]);
+    let quoted = origins(&body("\u{201C}Abc"), &["\u{201C}", "A", "bc"]);
+    // 64px of cap height in a face whose cap height is 0.75em, rounded to
+    // the 1/64px that glyph positions take.
+    let size = 85.328125;
+    assert_eq!(plain[0], [0.0, 66.171875]);
+    assert_eq!(plain[1][0], size);
+    assert_eq!(quoted, [plain[0], [size, plain[0][1]], [2.0 * size, 18.0]]);
 }
