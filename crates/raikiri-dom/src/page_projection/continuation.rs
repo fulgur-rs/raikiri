@@ -553,6 +553,19 @@ impl Document {
         match item.kind {
             PageFragmentKind::Box | PageFragmentKind::Replaced => {
                 let block_level = !self.nodes[node].in_ifc_subtree() && node != self.root;
+                // A narrower continuation can push a sliver of the body
+                // onto a later page. When drop_uncrossed_body removed the
+                // leading piece, that sliver is numbered zero even though
+                // its flow origin precedes the page. Keep it for painting,
+                // but never restart the document there. Use the same
+                // tolerance as drop_uncrossed_body.
+                if item.fragment_index == 0
+                    && item.flow_box_y < -0.01
+                    && self.earlier_fragments.is_some()
+                    && crate::layout::find_body(self) == Some(node)
+                {
+                    return None;
+                }
                 (item.fragment_index == 0 && block_level).then_some(PageStart {
                     token: PageStartToken::Node(node),
                     offset: item.flow_box_y,

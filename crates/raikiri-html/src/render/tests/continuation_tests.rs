@@ -146,6 +146,54 @@ fn a_vertical_paragraph_continues_at_the_height_of_later_pages() {
 }
 
 #[test]
+fn a_vertical_body_cannot_restart_the_document_after_a_narrow_page() {
+    // The 224px body fits on the first page. After the first 32px article
+    // the remaining 192px can extend 2px beyond the next 190px page.
+    let articles: String = (0..7)
+        .map(|i| format!("<article><h2>A{i}</h2><p>B{i}</p></article>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:240px 150px;margin:0}}\
+         @page:left{{size:190px 171px}}body,h2,p{{margin:0;font:12px/16px Ahem}}\
+         body{{writing-mode:vertical-rl}}div{{display:flow-root}}\
+         article+article{{break-before:page}}</style><div>{articles}</div>"
+    );
+    let out = run_with_page_limit(&html, 7);
+    assert_eq!(out.slices.len(), 7);
+    for page in 0..7 {
+        let (doc, cascade) = out.layout_for_page(page);
+        let runs = doc.page_text_runs(cascade, page);
+        let words: Vec<_> = runs.iter().map(|r| r.text.to_owned()).collect();
+        assert_eq!(words, [format!("A{page}"), format!("B{page}")]);
+        let height = if page % 2 == 0 { 150.0 } else { 171.0 };
+        assert_eq!(text_sizes(&out, page), [(16.0, height); 2]);
+    }
+}
+
+#[test]
+fn the_body_overhang_is_still_projected_when_no_further_width_changes() {
+    let html = format!(
+        "<!doctype html><style>@page{{size:190px 171px;margin:0}}\
+         @page:first{{size:240px 150px}}body,h2,p{{margin:0;font:12px/16px Ahem}}\
+         body{{writing-mode:vertical-rl}}div{{display:flow-root}}\
+         article+article{{break-before:page}}</style><div>{}</div>",
+        "<article><h2>A</h2><p>B</p></article>".repeat(7)
+    );
+    let out = run_with_page_limit(&html, 7);
+    assert_eq!(out.slices.len(), 7);
+    let (doc, cascade) = out.layout_for_page(2);
+    let body = raikiri_dom::paint_rules::find_paint_root(doc).unwrap();
+    let overhang = doc
+        .page_fragments(2)
+        .find(|f| f.node().0 as usize == body)
+        .unwrap();
+    assert_eq!(overhang.rect().width, 2.0);
+    let start = doc.page_start(cascade, 2).unwrap();
+    let node = doc.get_node(start.token.node()).unwrap();
+    assert_eq!(node.tag_name(), Some("article"));
+}
+
+#[test]
 fn a_vertical_page_start_after_a_percentage_width_box_is_measured_in_the_page_area() {
     // A definite 160px body makes the box 80px wide, leaving eight lines
     // on page 0 for 24 words. The other 76 take eleven 360px lines. The
