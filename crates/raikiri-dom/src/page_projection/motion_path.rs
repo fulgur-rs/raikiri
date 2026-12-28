@@ -368,39 +368,50 @@ fn shape_path(
     let center = |position: Option<CssPosition>| {
         position.map_or(start, |position| point_in(lengths.position(position), rect))
     };
-    let radius = |radius: Option<ShapeRadius>, near: f64, far: f64, basis: f64| match radius {
-        Some(ShapeRadius::Length(length)) => lengths.px(length, basis).max(0.0),
-        Some(ShapeRadius::FarthestSide) => near.max(far),
-        _ => near.min(far),
+    // The distances from a center to the sides of `rect`: left, right, top
+    // and bottom.
+    let sides =
+        |c: Point| [c.x - rect.x0, rect.x1 - c.x, c.y - rect.y0, rect.y1 - c.y].map(f64::abs);
+    // The distance to the closest or farthest corner, which an ellipse takes
+    // as both of its radii, as Chromium does.
+    let corner = |sides: [f64; 4], pick: fn(f64, f64) -> f64| {
+        pick(sides[0], sides[1]).hypot(pick(sides[2], sides[3]))
     };
+    let radius =
+        |radius: Option<ShapeRadius>, sides: [f64; 4], [near, far]: [f64; 2], basis: f64| {
+            match radius {
+                Some(ShapeRadius::Length(length)) => lengths.px(length, basis).max(0.0),
+                Some(ShapeRadius::FarthestSide) => far,
+                Some(ShapeRadius::ClosestCorner) => corner(sides, f64::min),
+                Some(ShapeRadius::FarthestCorner) => corner(sides, f64::max),
+                _ => near,
+            }
+        };
     Some(match shape {
         BasicShape::Circle(circle) => {
             let c = center(circle.position);
-            let sides = [c.x - rect.x0, rect.x1 - c.x, c.y - rect.y0, rect.y1 - c.y].map(f64::abs);
+            let sides = sides(c);
             let basis = width.hypot(height) / std::f64::consts::SQRT_2;
             let near = sides.into_iter().fold(f64::INFINITY, f64::min);
             let far = sides.into_iter().fold(0.0, f64::max);
-            let r = match circle.radius {
-                Some(ShapeRadius::Length(length)) => lengths.px(length, basis).max(0.0),
-                Some(ShapeRadius::FarthestSide) => far,
-                _ => near,
-            };
+            let r = radius(circle.radius, sides, [near, far], basis);
             (ellipse(c, r, r), true)
         }
         BasicShape::Ellipse(ellipse_shape) => {
             let c = center(ellipse_shape.position);
+            let sides = sides(c);
             let rx = radius(
                 ellipse_shape.radius_x,
-                (c.x - rect.x0).abs(),
-                (rect.x1 - c.x).abs(),
+                sides,
+                [sides[0].min(sides[1]), sides[0].max(sides[1])],
                 width,
             );
             let ry = radius(
                 ellipse_shape.radius_y.or(ellipse_shape
                     .radius_x
                     .filter(|radius| !matches!(radius, ShapeRadius::Length(_)))),
-                (c.y - rect.y0).abs(),
-                (rect.y1 - c.y).abs(),
+                sides,
+                [sides[2].min(sides[3]), sides[2].max(sides[3])],
                 height,
             );
             (ellipse(c, rx, ry), true)

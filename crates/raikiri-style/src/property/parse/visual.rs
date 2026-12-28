@@ -1035,7 +1035,8 @@ pub(super) fn parse_shape_outside(input: &mut Parser<'_, '_>) -> Option<ShapeOut
     (!matches!(image, BackgroundImage::None)).then_some(ShapeOutside::Image(image))
 }
 
-/// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.
+/// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` /
+/// `path()` / `rect()` / `xywh()`.
 pub(super) fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
     let name = input
         .try_parse(|i| -> Result<String, ParseError<'_, ()>> {
@@ -1077,8 +1078,81 @@ pub(super) fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape
             })
             .ok()
             .map(BasicShape::Path),
+        "rect" => input
+            .parse_nested_block(|i| -> Result<RectShape, ParseError<'_, ()>> {
+                parse_rect_shape(i).ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok()
+            .map(BasicShape::Rect),
+        "xywh" => input
+            .parse_nested_block(|i| -> Result<XywhShape, ParseError<'_, ()>> {
+                parse_xywh_shape(i).ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok()
+            .map(BasicShape::Xywh),
         _ => None,
     }
+}
+
+/// The optional `round <'border-radius'>` that ends `inset()`, `rect()` and
+/// `xywh()`, then the end of the function. `None` when the rest is invalid.
+fn parse_shape_round(input: &mut Parser<'_, '_>) -> Option<Option<InsetBorderRadius>> {
+    let border_radius = if input
+        .try_parse(|i| i.expect_ident_matching("round"))
+        .is_ok()
+    {
+        Some(parse_inset_border_radius(input)?)
+    } else {
+        None
+    };
+    input.is_exhausted().then_some(border_radius)
+}
+
+/// `rect( [ <length-percentage> | auto ]{4} [ round <'border-radius'> ]? )`
+/// (CSS Shapes 1 §3.1).
+fn parse_rect_shape(input: &mut Parser<'_, '_>) -> Option<RectShape> {
+    let mut edges = [None; 4];
+    for edge in &mut edges {
+        if input
+            .try_parse(|i| i.expect_ident_matching("auto"))
+            .is_err()
+        {
+            let length = parse_length_value(input, true)?;
+            if length.payload().is_nan() {
+                return None;
+            }
+            *edge = Some(length);
+        }
+    }
+    let [top, right, bottom, left] = edges;
+    Some(RectShape {
+        top,
+        right,
+        bottom,
+        left,
+        border_radius: parse_shape_round(input)?,
+    })
+}
+
+/// `xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [ round
+/// <'border-radius'> ]? )` (CSS Shapes 1 §3.1).
+fn parse_xywh_shape(input: &mut Parser<'_, '_>) -> Option<XywhShape> {
+    let mut values = [Length::Px(0.0); 4];
+    for (index, value) in values.iter_mut().enumerate() {
+        let length = parse_length_value(input, true)?;
+        if length.payload().is_nan() || (index >= 2 && length.payload() < 0.0) {
+            return None;
+        }
+        *value = length;
+    }
+    let [x, y, width, height] = values;
+    Some(XywhShape {
+        x,
+        y,
+        width,
+        height,
+        border_radius: parse_shape_round(input)?,
+    })
 }
 
 fn parse_fill_rule(input: &mut Parser<'_, '_>) -> Option<FillRule> {
@@ -1092,6 +1166,8 @@ fn try_parse_shape_radius(input: &mut Parser<'_, '_>) -> Option<ShapeRadius> {
         match ident.as_str() {
             "closest-side" => Ok(ShapeRadius::ClosestSide),
             "farthest-side" => Ok(ShapeRadius::FarthestSide),
+            "closest-corner" => Ok(ShapeRadius::ClosestCorner),
+            "farthest-corner" => Ok(ShapeRadius::FarthestCorner),
             _ => Err(i.new_custom_error(())),
         }
     }) {
@@ -1170,17 +1246,7 @@ fn parse_inset_shape(input: &mut Parser<'_, '_>) -> Option<InsetShape> {
     if insets.is_empty() {
         return None;
     }
-    let border_radius = if input
-        .try_parse(|i| i.expect_ident_matching("round"))
-        .is_ok()
-    {
-        Some(parse_inset_border_radius(input)?)
-    } else {
-        None
-    };
-    if !input.is_exhausted() {
-        return None;
-    }
+    let border_radius = parse_shape_round(input)?;
     let (top, right, bottom, left) = match insets.len() {
         1 => (insets[0], insets[0], insets[0], insets[0]),
         2 => (insets[0], insets[1], insets[0], insets[1]),

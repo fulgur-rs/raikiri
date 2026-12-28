@@ -4037,6 +4037,75 @@ fn clip_path_inset_vertical_radius_and_polygon_round() {
 }
 
 #[test]
+fn clip_path_rect_and_xywh_keep_their_edges() {
+    let shape = |source: &str| match parse(source, "clip-path") {
+        Some(PropertyValue::ClipPath(ClipPath::BasicShape { shape, .. })) => Some(*shape),
+        _ => None,
+    };
+    let Some(BasicShape::Rect(rect)) = shape("rect(10px auto 50% 2em round 4px)") else {
+        panic!("rect() parses");
+    };
+    assert_eq!(
+        (rect.top, rect.right, rect.bottom, rect.left),
+        (
+            Some(Length::Px(10.0)),
+            None,
+            Some(Length::Percent(50.0)),
+            Some(Length::Em(2.0))
+        )
+    );
+    assert!(rect.border_radius.is_some());
+    let Some(BasicShape::Xywh(xywh)) = shape("xywh(0 1% 20px 30px)") else {
+        panic!("xywh() parses");
+    };
+    assert_eq!(
+        (xywh.x, xywh.y, xywh.width, xywh.height),
+        (
+            Length::Px(0.0),
+            Length::Percent(1.0),
+            Length::Px(20.0),
+            Length::Px(30.0)
+        )
+    );
+    assert_eq!(xywh.border_radius, None);
+    // Each needs all four values, and the size of an `xywh()` cannot be
+    // negative or `auto`.
+    for source in [
+        "rect(1px 2px 3px)",
+        "rect(1px 2px 3px 4px 5px)",
+        "rect(1px 2px 3px 4px round)",
+        "xywh(1px 2px -3px 4px)",
+        "xywh(1px 2px 3px auto)",
+        "xywh(1px 2px 3px)",
+    ] {
+        assert_eq!(shape(source), None, "{source}");
+    }
+}
+
+#[test]
+fn clip_path_radii_take_the_corner_keywords() {
+    let shape = |source: &str| match parse(source, "clip-path") {
+        Some(PropertyValue::ClipPath(ClipPath::BasicShape { shape, .. })) => Some(*shape),
+        _ => None,
+    };
+    let Some(BasicShape::Circle(circle)) = shape("circle(closest-corner)") else {
+        panic!("circle() parses");
+    };
+    assert_eq!(circle.radius, Some(ShapeRadius::ClosestCorner));
+    let Some(BasicShape::Ellipse(ellipse)) = shape("ellipse(farthest-corner closest-corner)")
+    else {
+        panic!("ellipse() parses");
+    };
+    assert_eq!(
+        (ellipse.radius_x, ellipse.radius_y),
+        (
+            Some(ShapeRadius::FarthestCorner),
+            Some(ShapeRadius::ClosestCorner)
+        )
+    );
+}
+
+#[test]
 fn clip_path_circle_ellipse_position_variants() {
     // circle with position, ellipse with at center, plain circle()
     for source in [
@@ -5298,6 +5367,26 @@ fn shape_outside_lengths_resolve_against_font_and_viewport() {
         vec![(px(10.0), px(20.0)), (Length::Percent(50.0), px(0.0))]
     );
     assert!(matches!(resolve("path('M0 0 H10')"), BasicShape::Path(_)));
+    let BasicShape::Rect(rect) = resolve("rect(1em auto 10% 2vw round 1em)") else {
+        panic!("rect");
+    };
+    assert_eq!(
+        (rect.top, rect.right, rect.bottom, rect.left),
+        (
+            Some(px(10.0)),
+            None,
+            Some(Length::Percent(10.0)),
+            Some(px(20.0))
+        )
+    );
+    assert_eq!(rect.border_radius.expect("round").horizontal, [px(10.0); 4]);
+    let BasicShape::Xywh(xywh) = resolve("xywh(1em 2vw 50% 3em)") else {
+        panic!("xywh");
+    };
+    assert_eq!(
+        (xywh.x, xywh.y, xywh.width, xywh.height),
+        (px(10.0), px(20.0), Length::Percent(50.0), px(30.0))
+    );
 }
 
 // ── mask shorthand (CSS Masking 1 §7.10) ─────────────────────────────

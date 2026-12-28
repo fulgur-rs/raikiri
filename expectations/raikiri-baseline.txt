@@ -6080,6 +6080,18 @@ css/css-masking/clip-path/clip-path-reference-box-003.html
 css/css-masking/clip-path/clip-path-rotated-will-change-transform.html
 css/css-masking/clip-rule/clip-rule-001.html
 css/css-masking/clip-rule/clip-rule-002.html
+# --- clip-path rect(), xywh() and corner radii (CSS Shapes 1 section 3.1, WPT pin 97ea26e2, EXACT, Linux, 2026-12-28) ---
+# Pass once rect() and xywh() clip as the inset() with the same edges and circle() and ellipse() take closest-corner and farthest-corner. KEEP in an audit-vacuous-passes run, except clip-path-rect-004, which is VACUOUS-UNSTYLED; it stays as a negative guard, since its empty rect() showed the red box while rect() was not parsed.
+css/css-masking/clip-path/clip-path-circle-closest-corner.html
+css/css-masking/clip-path/clip-path-circle-farthest-corner.html
+css/css-masking/clip-path/clip-path-rect-001.html
+css/css-masking/clip-path/clip-path-rect-002.html
+css/css-masking/clip-path/clip-path-rect-003.html
+css/css-masking/clip-path/clip-path-rect-004.html
+css/css-masking/clip-path/clip-path-xywh-001.html
+css/css-masking/clip-path/clip-path-xywh-002.html
+css/css-masking/clip-path/clip-path-xywh-003.html
+
 # --- background-clip: text on block boxes ---
 # A block box with `background-clip: text` paints its text-clipped layers in a
 # group that the glyphs of its content cut (destination-in), then its content.
