@@ -162,14 +162,13 @@ pub(crate) fn text_font_metrics(
     let optical = (cv.font_optical_sizing == raikiri_style::property::FontOpticalSizing::Auto
         && authored.iter().all(|(tag, _)| tag != b"opsz"))
     .then_some((*b"opsz", optical_size));
-    let location = font.axes().location(
-        face.variations
-            .iter()
-            .map(|variation| (variation.tag, variation.value))
-            .chain(optical)
-            .chain(authored)
-            .map(|(tag, value)| (skrifa::Tag::new(&tag), value)),
-    );
+    let matched = face.variations.iter().map(|axis| (axis.tag, axis.value));
+    let settings: Vec<_> = matched
+        .chain(optical)
+        .chain(authored)
+        .map(|(tag, value)| (skrifa::Tag::new(&tag), value))
+        .collect();
+    let location = font.axes().location(settings);
     let metrics = fonts.metrics_with_coords(face.id, key.size.0, location.coords())?;
     let scale = key.size.0 / f32::from(font.head().ok()?.units_per_em());
     let charmap = font.charmap();

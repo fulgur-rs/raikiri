@@ -391,3 +391,11 @@ fn transform_box_serializes_the_computed_keyword() {
         Some("content-box".to_owned())
     );
 }
+
+#[test]
+fn initial_letter_is_a_computed_property() {
+    assert_eq!(
+        ComputedProperty::from_name("initial-letter"),
+        Some(ComputedProperty::InitialLetter)
+    );
+}
