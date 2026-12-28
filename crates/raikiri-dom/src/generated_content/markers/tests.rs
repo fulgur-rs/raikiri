@@ -490,7 +490,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
         marker_content_text(
             &[],
             &[] as &[(&str, &str)],
-            Some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
+            Some(super::super::auto_quotes::quote_marks_for(None)),
             1,
             &CounterSnapshot::default(),
             &registry,
@@ -508,7 +508,7 @@ fn marker_content_text_resolves_literals_counters_and_quotes() {
                 ContentComponent::Quote(QuoteKeyword::NoCloseQuote),
             ],
             &[] as &[(&str, &str)],
-            Some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
+            Some(super::super::auto_quotes::quote_marks_for(None)),
             1,
             &CounterSnapshot::default(),
             &registry,
@@ -535,7 +535,7 @@ fn marker_quotes_repeat_the_last_explicit_pair_and_nest_the_auto_marks() {
         marker_content_text(
             &components,
             quotes,
-            quotes_auto.then_some(&super::super::auto_quotes::ROOT_QUOTE_MARKS),
+            quotes_auto.then_some(super::super::auto_quotes::quote_marks_for(None)),
             1,
             &CounterSnapshot::default(),
             &registry,

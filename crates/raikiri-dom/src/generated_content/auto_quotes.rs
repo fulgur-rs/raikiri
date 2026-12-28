@@ -7,17 +7,21 @@
 //! this lookup would otherwise resolve to other marks are listed, keyed by
 //! lowercase BCP 47 tag, so every CLDR locale resolves to its own marks.
 //!
-//! The table is derived from Unicode CLDR data, under the Unicode License v3
-//! (see `LICENSE-UNICODE` in this directory).
+//! The table is derived from Unicode CLDR 49 data (the `cldr-misc-full`
+//! `delimiters` and `cldr-core` `availableLocales` and `parentLocales`
+//! files of the `cldr-json` 49.0.0 release), under the Unicode License v3
+//! (see `LICENSE-UNICODE` in this directory). Every lookup goes through
+//! `quote_marks_for`, so the table can be replaced by another source of
+//! locale data without touching its callers.
 
 /// Outer open, outer close, inner open and inner close marks.
 pub(crate) type QuoteMarks = [&'static str; 4];
 
 /// The root locale's marks, for languages CLDR does not list.
-pub(crate) const ROOT_QUOTE_MARKS: QuoteMarks = ["\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}"];
+const ROOT_QUOTE_MARKS: QuoteMarks = ["\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}"];
 
 /// Listed locales, sorted by tag.
-pub(crate) static QUOTE_MARKS: &[(&str, QuoteMarks)] = &[
+static QUOTE_MARKS: &[(&str, QuoteMarks)] = &[
     ("ady", ["\u{AB}", "\u{BB}", "\u{2018}", "\u{2019}"]),
     ("agq", ["\u{201E}", "\u{201D}", "\u{201A}", "\u{2019}"]),
     ("am", ["\u{AB}", "\u{BB}", "\u{2039}", "\u{203A}"]),
@@ -179,7 +183,7 @@ pub(crate) fn page_quote_marks(document: &crate::Document) -> &'static QuoteMark
 /// prefix of whole subtags, or the root marks. Chinese tagged only by a
 /// region that writes Traditional Chinese takes that script first, as CLDR's
 /// likely subtags give it.
-fn quote_marks_for(language: Option<&str>) -> &'static QuoteMarks {
+pub(super) fn quote_marks_for(language: Option<&str>) -> &'static QuoteMarks {
     let language = language.unwrap_or_default();
     let traditional = matches!(language, "zh-tw" | "zh-hk" | "zh-mo")
         || ["zh-tw-", "zh-hk-", "zh-mo-"]
