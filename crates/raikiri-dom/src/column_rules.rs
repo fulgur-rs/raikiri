@@ -384,7 +384,8 @@ fn flex_gap_layout(
     let x = (origin.0, origin.0 + size.0);
     let y = (origin.1, origin.1 + size.1);
     let values = &cascade.computed[node_id];
-    let placement = FlexLinePlacement::new(values, size);
+    let vertical = crate::layout::dispatch::block_right_to_left(document, node_id);
+    let placement = FlexLinePlacement::new(values, size, vertical);
     // The flex items in the order the container places them: the children
     // of a `display: contents` child stand in for it, and a run of text
     // makes one anonymous item.

@@ -502,3 +502,61 @@ fn a_grid_too_large_for_the_work_left_draws_no_rules() {
     );
     assert!(rules.is_empty());
 }
+
+#[test]
+fn vertical_flex_containers_keep_their_logical_rules() {
+    let flex = |css: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:flex;width:20px;height:110px;gap:10px;\
+                 column-rule:2px solid red;row-rule:4px solid blue;{css}"
+            ),
+            &["width:20px;height:50px", "width:20px;height:50px"],
+        ))
+    };
+    // The main axis of a row runs down the page; the gap between its items
+    // is still a column gap.
+    assert_eq!(
+        flex("writing-mode:vertical-lr"),
+        [(GapAxis::Column, [0.0, 54.0, 20.0, 2.0])]
+    );
+    assert_eq!(
+        flex("writing-mode:vertical-rl"),
+        [(GapAxis::Column, [0.0, 54.0, 20.0, 2.0])]
+    );
+    // Wrapped lines of a vertical row stack along x, from the right in
+    // vertical-rl, and their gap holds a row rule.
+    let lines = |mode: &str| {
+        summary(&container_rules(
+            &format!(
+                "display:flex;flex-wrap:wrap;writing-mode:{mode};width:50px;height:50px;\
+                 gap:10px;row-rule:4px solid blue"
+            ),
+            &["width:20px;height:50px", "width:20px;height:50px"],
+        ))
+    };
+    assert_eq!(
+        lines("vertical-lr"),
+        [(GapAxis::Row, [23.0, 0.0, 4.0, 50.0])]
+    );
+    assert_eq!(
+        lines("vertical-rl"),
+        [(GapAxis::Row, [23.0, 0.0, 4.0, 50.0])]
+    );
+}
+
+#[test]
+fn collapsed_auto_fit_tracks_leave_no_gaps() {
+    let rules = summary(&container_rules(
+        "display:grid;width:170px;grid-template-columns:repeat(auto-fit, 50px);\
+         gap:10px;column-rule:2px solid red",
+        &["height:20px"],
+    ));
+    assert_eq!(rules, []);
+    let rules = summary(&container_rules(
+        "display:grid;width:170px;grid-template-columns:repeat(auto-fit, 50px);\
+         gap:10px;column-rule:2px solid red",
+        &["height:20px", "height:20px"],
+    ));
+    assert_eq!(rules, [(GapAxis::Column, [54.0, 0.0, 2.0, 20.0])]);
+}

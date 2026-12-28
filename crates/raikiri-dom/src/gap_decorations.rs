@@ -83,6 +83,9 @@ pub(crate) enum GapLayout {
         main: (f32, f32),
         lines: Vec<FlexLineGeometry>,
         horizontal: bool,
+        /// Whether the main axis is the inline axis, whose gaps between
+        /// items are column gaps.
+        row: bool,
         /// Whether the main axis runs toward smaller physical coordinates.
         main_reversed: bool,
         /// Whether the lines stack toward smaller physical coordinates.
@@ -198,7 +201,10 @@ pub(crate) fn flex_item_cross_edges(
 /// How a flex container places its lines, read from its computed values.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FlexLinePlacement {
+    /// Whether the main axis is physically horizontal.
     pub(crate) horizontal: bool,
+    /// Whether the main axis is the inline axis (`row` or `row-reverse`).
+    pub(crate) row: bool,
     pub(crate) main_reversed: bool,
     pub(crate) cross_reversed: bool,
     /// The container may place its items on more than one line.
@@ -212,28 +218,47 @@ pub(crate) struct FlexLinePlacement {
 
 impl FlexLinePlacement {
     /// The placement of the lines of a flex container whose content box is
-    /// `(width, height)` large.
-    pub(crate) fn new(values: &ComputedValues, (width, height): (f32, f32)) -> Self {
+    /// `(width, height)` large. `vertical` is `None` on horizontal axes, and
+    /// on vertical ones whether the block axis runs from right to left.
+    pub(crate) fn new(
+        values: &ComputedValues,
+        (width, height): (f32, f32),
+        vertical: Option<bool>,
+    ) -> Self {
         use raikiri_style::property::{
-            ContentAlignmentValue, Direction, FlexDirectionValue, FlexWrapValue,
+            ContentAlignmentValue, Direction, FlexDirectionValue, FlexWrapValue, WritingMode,
         };
-        let horizontal = !matches!(
+        let row = !matches!(
             values.flex_direction,
             FlexDirectionValue::Column | FlexDirectionValue::ColumnReverse
         );
-        let rtl = values.direction == Direction::Rtl;
-        let (gap, cross_size) = if horizontal {
-            (values.row_gap, height)
+        // The inline axis runs down the page on vertical axes, up it in
+        // `sideways-lr`, and the block axis toward the left in `vertical-rl`.
+        let inline_reversed = (values.direction == Direction::Rtl)
+            ^ (vertical.is_some() && values.writing_mode == WritingMode::SidewaysLr);
+        let block_reversed = vertical.unwrap_or(false);
+        let horizontal = row == vertical.is_none();
+        let (main_flipped, cross_flipped) = if row {
+            (inline_reversed, block_reversed)
         } else {
-            (values.column_gap, width)
+            (block_reversed, inline_reversed)
         };
+        // Lines of a row stack along the block axis and are spaced by
+        // `row-gap`, whatever the writing mode.
+        let gap = if row {
+            values.row_gap
+        } else {
+            values.column_gap
+        };
+        let cross_size = if horizontal { height } else { width };
         Self {
             horizontal,
+            row,
             main_reversed: matches!(
                 values.flex_direction,
                 FlexDirectionValue::RowReverse | FlexDirectionValue::ColumnReverse
-            ) ^ (horizontal && rtl),
-            cross_reversed: (values.flex_wrap == FlexWrapValue::WrapReverse) ^ (!horizontal && rtl),
+            ) ^ main_flipped,
+            cross_reversed: (values.flex_wrap == FlexWrapValue::WrapReverse) ^ cross_flipped,
             wraps: values.flex_wrap != FlexWrapValue::NoWrap,
             stretch: matches!(
                 values.align_content,
@@ -343,6 +368,7 @@ pub(crate) fn flex_layout(
         lines,
         main,
         horizontal: placement.horizontal,
+        row: placement.row,
         main_reversed: placement.main_reversed,
         cross_reversed: placement.cross_reversed,
     }
@@ -712,13 +738,14 @@ pub(crate) fn rules(layout: &GapLayout, values: &ComputedValues, width: f32) -> 
             lines,
             main,
             horizontal,
+            row,
             main_reversed,
             cross_reversed,
         } => flex_rules(
             &mut out,
             lines,
             *main,
-            *horizontal,
+            (*horizontal, *row),
             *main_reversed,
             *cross_reversed,
             values,
@@ -773,9 +800,24 @@ fn grid_axis_gaps(
             .map(|((a0, _), (c0, c1))| ((a0 - 1, a0), (c0, c1.saturating_sub(1)))),
     );
     let cell = |table: &[bool], track: usize, index: usize| table[track * cross_count + index];
+    // The gutters of a collapsed `auto-fit` track collapse with it and
+    // decorate nothing (CSS Grid 2 section 7.2.3.2). A used gap is never
+    // narrower than the `gap` property, so where any gutter is open, an
+    // empty one is collapsed; where none is, those beside an empty track are.
+    const EMPTY: f32 = 0.01;
+    let width = |pair: &[(f32, f32)]| pair[1].0 - pair[0].1;
+    let open = tracks.windows(2).any(|pair| width(pair) > EMPTY);
+    let collapsed = |pair: &[(f32, f32)]| {
+        if open {
+            width(pair) <= EMPTY
+        } else {
+            pair.iter().any(|&(start, end)| end - start <= EMPTY)
+        }
+    };
     tracks
         .windows(2)
         .enumerate()
+        .filter(|(_, pair)| !collapsed(pair))
         .map(|(gap, pair)| {
             let center = (pair[0].1 + pair[1].0) / 2.0;
             let pieces = cross
@@ -895,14 +937,14 @@ fn flex_rules(
     out: &mut Vec<GapRuleRect>,
     lines: &[FlexLineGeometry],
     main: (f32, f32),
-    horizontal: bool,
+    (horizontal, row): (bool, bool),
     main_reversed: bool,
     cross_reversed: bool,
     values: &ComputedValues,
 ) {
-    // The gaps between the items of a line run across the main axis; in a
-    // horizontal main axis they are column gaps.
-    let (item_axis, line_axis) = if horizontal {
+    // The gaps between the items of a line run across the main axis; along
+    // the inline axis they are column gaps.
+    let (item_axis, line_axis) = if row {
         (GapAxis::Column, GapAxis::Row)
     } else {
         (GapAxis::Row, GapAxis::Column)
