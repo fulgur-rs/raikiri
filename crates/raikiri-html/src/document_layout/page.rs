@@ -934,6 +934,7 @@ impl<'a> Page<'a> {
                     .get(id)
                     .copied()
                     .unwrap_or(false),
+                host_controls_root_filter: false,
                 visible: computed.visibility == raikiri_style::property::Visibility::Visible,
             },
             [color.r, color.g, color.b, color.a],

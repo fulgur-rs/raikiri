@@ -422,3 +422,18 @@ fn a_style_declaration_this_module_cannot_read_leaves_the_attribute() {
             .contains("clip-path:inset(1)")
     );
 }
+
+#[test]
+fn a_clipped_group_is_measured_with_the_transforms_inside_it() {
+    let source = resolved(
+        r#"<g id="g" clip-path="inset(0)"><rect id="a" width="10" height="10" transform="translate(50 0)" clip-path="inset(0)"/></g>"#,
+    );
+    assert_eq!(
+        clip_of(&source, "g").map(|(bounds, _)| bounds),
+        Some([50.0, 0.0, 60.0, 10.0])
+    );
+    assert_eq!(
+        clip_of(&source, "a").map(|(bounds, _)| bounds),
+        Some([0.0, 0.0, 10.0, 10.0])
+    );
+}

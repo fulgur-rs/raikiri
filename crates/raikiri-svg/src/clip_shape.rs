@@ -102,7 +102,28 @@ pub(crate) fn resolve(
         .iter()
         .map(|(&index, (clip, _))| (index, clip.reference))
         .collect();
-    let boxes = transform_box::measure(&source, &elements, &requests, viewport, budget)?;
+    // The probe drops the transform of each element it measures, so an
+    // element and one inside it are measured apart, each with the other's
+    // transform in place. Elements at one depth are never inside each other.
+    let mut depths = BTreeMap::<usize, Vec<usize>>::new();
+    for (position, &(index, _)) in requests.iter().enumerate() {
+        let depth = elements[index]
+            .ancestors()
+            .filter(|node| node.is_element())
+            .count();
+        depths.entry(depth).or_default().push(position);
+    }
+    let mut boxes = vec![None; requests.len()];
+    for positions in depths.values() {
+        let round: Vec<_> = positions
+            .iter()
+            .map(|&position| requests[position])
+            .collect();
+        let measured = transform_box::measure(&source, &elements, &round, viewport, budget)?;
+        for (&position, measured) in positions.iter().zip(measured) {
+            boxes[position] = measured;
+        }
+    }
     let base = super::unique_attribute_name(&source, "raikiri-clip-shape", budget)?;
     let mut definitions = String::new();
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();

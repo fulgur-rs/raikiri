@@ -6,6 +6,7 @@ use raikiri_dom::Document;
 use raikiri_dom::inline_svg_cache::InlineSvgRaster;
 use raikiri_dom::inline_svg_style::InlineSvgElementDeclarations;
 use raikiri_layout_geometry::Edges;
+use raikiri_style::property::FilterFunction;
 use raikiri_style::{CascadeResult, ComputedValues};
 use raikiri_traits::{DecodedImage, NodeId, RenderWarning, ResourceKind, WarningKind};
 use std::sync::Arc;
@@ -246,6 +247,14 @@ impl<'a> InlineSvg<'a> {
                 .get(self.node_id)
                 .copied()
                 .unwrap_or(false),
+            // The host group applies a filter it can draw; one that names an
+            // SVG filter element is left to the SVG renderer.
+            host_controls_root_filter: !self.cv.filter.is_empty()
+                && !self
+                    .cv
+                    .filter
+                    .iter()
+                    .any(|function| matches!(function, FilterFunction::Url(_))),
             visible,
         }
     }

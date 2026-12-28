@@ -583,6 +583,7 @@ fn root_style_rewrite_obeys_the_shared_selector_match_budget() {
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -607,6 +608,7 @@ fn root_style_rewrite_charges_scoped_css_expansion_before_allocation() {
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -630,6 +632,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_removing_root_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -652,6 +655,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_existing_style() 
         source,
         1.0,
         true,
+        false,
         false,
         SourceRootStyle::default(),
         true,
@@ -682,6 +686,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_replacing_existing_style(
         1.0,
         true,
         false,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -706,6 +711,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_stylesheet_text()
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -728,6 +734,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut full_budget,
@@ -745,6 +752,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut limited_budget,
@@ -3530,4 +3538,24 @@ fn a_recorded_transform_scopes_the_svg_style_sheet_away() {
         rect.attribute("data-raikiri-svg-transform-scope").is_none(),
         "{out}"
     );
+}
+
+#[test]
+fn a_host_that_draws_the_root_filter_takes_it_from_every_root_declaration() {
+    let source = "<svg filter=\"url(#a)\" style=\"filter:blur(1px);fill:red\"><style>svg { filter:blur(2px) }</style><rect/></svg>";
+    let rewritten = with_root_style_overrides(
+        source,
+        1.0,
+        false,
+        false,
+        true,
+        SourceRootStyle::default(),
+        true,
+        &mut SelectorFreezeBudget::new(),
+    )
+    .unwrap();
+    let tree = usvg::Tree::from_str(&rewritten, &usvg::Options::default()).unwrap();
+    assert!(tree.root().filters().is_empty(), "{rewritten}");
+    assert!(!rewritten.contains("url(#a)"), "{rewritten}");
+    assert!(rewritten.contains("fill:red"), "{rewritten}");
 }

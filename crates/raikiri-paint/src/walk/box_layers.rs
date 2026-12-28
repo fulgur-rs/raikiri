@@ -59,9 +59,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // a filter, a clip and an opacity. A mask is composed over what the
         // group painted, so with a mask the filter runs in a layer of its own
         // inside the group.
-        // The SVG renderer applies the `filter` of an SVG root itself, as it
-        // does for an SVG image, `url()` references included.
-        let filter = (compositing && !element.node.is_inline_svg_root())
+        // An SVG root's filter is drawn here too, and left out of its raster;
+        // one that names an SVG filter element is left to the SVG renderer.
+        let filter = compositing
             .then(|| self.css_filter(element, &cv.filter))
             .flatten();
         let mask = compositing.then(|| self.mask_scene(element)).flatten();
