@@ -402,6 +402,7 @@ impl<'a> LinePaint<'a, '_> {
                     outer.width,
                     outer.height,
                     piece_reference_insets(turned, outer, piece.content_box),
+                    kurbo::Affine::IDENTITY,
                 );
                 piece_transform *= turn;
                 paint.turn(group, piece, turn);
@@ -573,6 +574,7 @@ impl<'a> LinePaint<'a, '_> {
                     outer.width,
                     outer.height,
                     piece_reference_insets(turned, outer, piece.content_box),
+                    kurbo::Affine::IDENTITY,
                 );
                 piece_transform *= turn;
                 paint.turn(group, piece, turn);

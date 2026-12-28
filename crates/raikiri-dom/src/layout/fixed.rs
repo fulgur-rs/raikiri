@@ -251,7 +251,9 @@ fn fixed_containing_block_with_properties(
     // A box that is not generated contains nothing (CSS Display 3 §2.5).
     // The style is looked at first: almost no element sets any of these.
     let transform = !cv.transform.is_empty() || cv.will_change.contains(WillChange::TRANSFORM);
-    let filter = !cv.filter.is_empty() || cv.will_change.contains(WillChange::FILTER);
+    let filter = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER);
     let contain = cv.contain.contains_positioned_descendants()
         || cv.will_change.contains(WillChange::CONTAIN);
     if properties.display() == DisplayValue::Contents || !(transform || filter || contain) {

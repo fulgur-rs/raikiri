@@ -613,7 +613,7 @@ impl BorderState {
         }
     }
 
-    pub(super) fn entries(&self, doc: &Document) -> Vec<(BoxKey, O)> {
+    pub(super) fn entries(&self, doc: &LayoutSession<'_>) -> Vec<(BoxKey, O)> {
         let mut entries = Vec::with_capacity(self.cells.len() * 4);
         for cell in &self.cells {
             // Keep retained widths when there is no computed border. Only
@@ -622,6 +622,14 @@ impl BorderState {
                 continue;
             }
             let widths = self.frame.physical_edges(self.used_widths(cell.node_id));
+            // Even identical overrides invalidate measured cell widths. Compare
+            // the current physical edges, including outer overrides. A transposed
+            // block can have a separate view that must receive the override.
+            if doc.context.transposed_blocks.is_empty()
+                && widths == doc.table_style(cell.node_id).border()
+            {
+                continue;
+            }
             let key = doc
                 .nodes
                 .box_key(cell.node_id)

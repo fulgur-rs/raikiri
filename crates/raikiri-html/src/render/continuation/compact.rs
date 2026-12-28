@@ -65,6 +65,7 @@ fn plain_block(c: &ComputedValues, initial: &ComputedValues) -> bool {
         && c.box_shadow.is_empty()
         && c.opacity == initial.opacity
         && c.filter.is_empty()
+        && c.backdrop_filter.is_empty()
         && c.clip_path == initial.clip_path
         && !c.has_mask_image()
         && c.contain == initial.contain

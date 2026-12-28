@@ -10494,7 +10494,7 @@ impl Contain {
 }
 
 /// Specified and computed value of `will-change`, reduced to the named
-/// properties that can make a box a containing block.
+/// properties that can make a box a containing block or a backdrop root.
 ///
 /// CSS Will Change 1 §3 "Hinting at Future Behavior: the will-change
 /// property" <https://www.w3.org/TR/css-will-change-1/#will-change>.
@@ -10521,6 +10521,10 @@ impl WillChange {
     /// `contain`, which makes a box that layout containment applies to the
     /// containing block of its absolutely and fixed positioned descendants.
     pub const CONTAIN: Self = Self(1 << 3);
+    /// `opacity`, `clip-path`, `mask`, `mask-image`, `mask-border` or
+    /// `mix-blend-mode`, whose non-initial values make the box a backdrop
+    /// root (Filter Effects 2 §3.1), as `filter` and `backdrop-filter` do.
+    pub const BACKDROP_ROOT: Self = Self(1 << 4);
 
     /// Whether every feature of `other` is named.
     pub const fn contains(self, other: Self) -> bool {
@@ -10818,6 +10822,16 @@ pub enum BasicShape {
     Path(PathShape),
 }
 
+impl BasicShape {
+    /// The SVG path data of a `path()`, `None` for any other shape.
+    pub fn path_data(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(&path.path),
+            _ => None,
+        }
+    }
+}
+
 /// Specified value of `clip-path`.
 ///
 /// CSS Masking Level 1 §5.1 "Basic Shapes: the clip-path property"
@@ -10884,6 +10898,141 @@ pub enum ClipPath {
 /// so this is a type alias rather than a duplicate enum. It picks up any
 /// extension to [`BackgroundImage`] automatically, avoiding drift.
 pub type MaskImage = BackgroundImage;
+
+/// `<ray-size>` of `ray()` (CSS Motion Path 1 §2.1.1): how long the ray is,
+/// measured from its starting position to the containing block's reference
+/// box. `closest-side` when omitted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaySize {
+    /// To the closest side of the box.
+    ClosestSide,
+    /// To the closest corner of the box.
+    ClosestCorner,
+    /// To the farthest side of the box.
+    FarthestSide,
+    /// To the farthest corner of the box.
+    FarthestCorner,
+    /// To where the ray leaves the box.
+    Sides,
+}
+
+css_keywords!(RaySize {
+    ClosestSide => "closest-side",
+    ClosestCorner => "closest-corner",
+    FarthestSide => "farthest-side",
+    FarthestCorner => "farthest-corner",
+    Sides => "sides",
+});
+
+/// `ray( <angle> && <ray-size>? && contain? && [at <position>]? )` (CSS
+/// Motion Path 1 §2.1.1).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayFunction {
+    /// The direction of the ray: `0deg` points up and angles turn
+    /// clockwise.
+    pub angle: Angle,
+    /// How long the ray is.
+    pub size: RaySize,
+    /// Whether the ray is shortened so the box stays inside the circle it
+    /// sweeps.
+    pub contain: bool,
+    /// Where the ray starts; `offset-position` decides when `None`.
+    pub position: Option<CssPosition>,
+}
+
+/// Specified and computed value of `offset-path` (CSS Motion Path 1 §2.1):
+/// `none | <offset-path> || <coord-box>`, `<offset-path> = <ray()> | <url> |
+/// <basic-shape>`. **Non-inherited**. Like [`ClipPath`], the lengths inside
+/// stay as specified and are resolved against the reference box when the
+/// element is painted.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum OffsetPath {
+    /// `none`: the element does not move along a path.
+    None,
+    /// `ray()`, with an optional `<coord-box>`.
+    Ray {
+        /// The ray.
+        ray: RayFunction,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<basic-shape>`, with an optional `<coord-box>`.
+    Shape {
+        /// The shape.
+        shape: Box<BasicShape>,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<url>` naming an SVG shape, with an optional `<coord-box>`.
+    Url {
+        /// The reference, as written.
+        url: String,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// `<coord-box>` alone: the outline of the containing block's box with
+    /// its `border-radius`.
+    CoordBox(GeometryBox),
+}
+
+/// How `offset-rotate` turns the element (CSS Motion Path 1 §2.4).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetRotateMode {
+    /// `auto`: along the direction of the path.
+    Auto,
+    /// `reverse`: against the direction of the path.
+    Reverse,
+    /// An `<angle>` alone: a fixed rotation.
+    Fixed,
+}
+
+/// Specified and computed value of `offset-rotate: [auto | reverse] ||
+/// <angle>` (CSS Motion Path 1 §2.4). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OffsetRotate {
+    /// Whether the rotation follows the path.
+    pub mode: OffsetRotateMode,
+    /// The angle added to the path's direction, or the whole rotation for
+    /// [`OffsetRotateMode::Fixed`].
+    pub angle: Angle,
+}
+
+impl OffsetRotate {
+    /// The initial value, `auto`.
+    pub const AUTO: Self = Self {
+        mode: OffsetRotateMode::Auto,
+        angle: Angle(0.0),
+    };
+}
+
+/// Specified value of `offset-position: normal | auto | <position>` (CSS
+/// Motion Path 1 §2.2). **Non-inherited**, initial `normal`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetPosition {
+    /// `normal`: the center of the reference box.
+    Normal,
+    /// `auto`: the top left corner of the border box where layout put it.
+    Auto,
+    /// A position in the reference box.
+    Position(CssPosition),
+}
+
+/// Specified value of `offset-anchor: auto | <position>` (CSS Motion Path 1
+/// §2.5). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetAnchor {
+    /// `auto`: the `transform-origin`.
+    Auto,
+    /// A position in the element's reference box.
+    Position(CssPosition),
+}
 
 /// One item of `mask-origin` or `mask-clip` (CSS Masking 1 §7.6, §7.7):
 /// `<coord-box>`, or for `mask-clip` also `no-clip`. An element with a CSS
@@ -12823,6 +12972,10 @@ pub enum PropertyValue {
     /// convention as `Transform` ([`empty_filter_list`]). Appended as a new
     /// 1:1 disjoint field under the placement rule in [`PropertyKey`].
     Filter(Arc<Vec<FilterFunction>>),
+    /// `backdrop-filter` — **non-inherited**, initial: `none` (Filter
+    /// Effects 2 §3), the same filter functions as [`Self::Filter`], applied
+    /// to what is painted behind the element.
+    BackdropFilter(Arc<Vec<FilterFunction>>),
     /// `translate` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 2 §5.1). `None` is `none`; otherwise a
     /// [`TransformFunction::Translate`]. A Z length parses but is dropped:
@@ -12843,6 +12996,21 @@ pub enum PropertyValue {
     /// `transform-box` — **non-inherited**, initial:
     /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
     TransformBox(TransformBox),
+    /// `offset-path` — **non-inherited**, initial `none` (CSS Motion Path 1
+    /// §2.1; see [`OffsetPath`]).
+    OffsetPath(OffsetPath),
+    /// `offset-distance: <length-percentage>` — **non-inherited**, initial
+    /// `0` (CSS Motion Path 1 §2.3). A percentage is of the path's length.
+    OffsetDistance(LengthPercentageOrCalc),
+    /// `offset-position` — **non-inherited**, initial `normal` (CSS Motion
+    /// Path 1 §2.2; see [`OffsetPosition`]).
+    OffsetPosition(OffsetPosition),
+    /// `offset-anchor` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.5; see [`OffsetAnchor`]).
+    OffsetAnchor(OffsetAnchor),
+    /// `offset-rotate` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.4; see [`OffsetRotate`]).
+    OffsetRotate(OffsetRotate),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -13704,6 +13872,7 @@ pub enum PropertyKey {
     Transform,
     TransformOrigin,
     Filter,
+    BackdropFilter,
     // line-break (CSS Text 3 §5.2, semantics on PropertyValue::LineBreak).
     LineBreak,
     // text-justify (CSS Text 3 §6.2, semantics on PropertyValue::TextJustify).
@@ -13972,6 +14141,13 @@ pub enum PropertyKey {
     RuleInsetStart,
     RuleInsetEnd,
     RuleInset,
+    // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
+    // variants); disjoint one-to-one fields.
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
 }
 
 impl PropertyValue {
@@ -14301,10 +14477,16 @@ impl PropertyValue {
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
+            PropertyValue::BackdropFilter(_) => PropertyKey::BackdropFilter,
             PropertyValue::Translate(_) => PropertyKey::Translate,
             PropertyValue::Rotate(_) => PropertyKey::Rotate,
             PropertyValue::Scale(_) => PropertyKey::Scale,
             PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
+            PropertyValue::OffsetPath(_) => PropertyKey::OffsetPath,
+            PropertyValue::OffsetDistance(_) => PropertyKey::OffsetDistance,
+            PropertyValue::OffsetPosition(_) => PropertyKey::OffsetPosition,
+            PropertyValue::OffsetAnchor(_) => PropertyKey::OffsetAnchor,
+            PropertyValue::OffsetRotate(_) => PropertyKey::OffsetRotate,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -15578,10 +15760,16 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,
+        "backdrop-filter" => PropertyKey::BackdropFilter,
         "translate" => PropertyKey::Translate,
         "rotate" => PropertyKey::Rotate,
         "scale" => PropertyKey::Scale,
         "transform-box" => PropertyKey::TransformBox,
+        "offset-path" => PropertyKey::OffsetPath,
+        "offset-distance" => PropertyKey::OffsetDistance,
+        "offset-position" => PropertyKey::OffsetPosition,
+        "offset-anchor" => PropertyKey::OffsetAnchor,
+        "offset-rotate" => PropertyKey::OffsetRotate,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

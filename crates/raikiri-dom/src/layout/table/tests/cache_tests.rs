@@ -648,3 +648,16 @@ fn collapsed_borders_measure_a_text_cell_once_for_each_pass() {
         ([176.0, 31.0], 12)
     );
 }
+
+#[test]
+fn unchanged_cell_borders_keep_the_widths_measured_for_the_table() {
+    // Collapsing the borders changes none of the six cells' edges.
+    // The block's measurement and final placement can share the widths.
+    assert_eq!(
+        text_table(
+            "display:table;border-collapse:collapse",
+            "display:table-cell"
+        ),
+        ([160.0, 20.0], 6)
+    );
+}

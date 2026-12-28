@@ -27,15 +27,15 @@ use crate::property::{
     GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
     HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
     ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
-    ObjectFit, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PositionValue,
-    RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue, TextAlign, TextAlignLast,
-    TextAutospace, TextCombineUpright, TextDecorationColor, TextDecorationLine,
-    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign, TextJustify,
-    TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform, TextUnderlinePosition,
-    TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
-    WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform,
-    WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
+    ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
+    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, Sides, TableLayoutValue,
+    TextAlign, TextAlignLast, TextAutospace, TextCombineUpright, TextDecorationColor,
+    TextDecorationLine, TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
+    TextJustify, TextOrientation, TextOverflowValue, TextSpacingTrim, TextTransform,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, UnicodeBidi, VerticalAlign,
+    Visibility, VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
+    WordSpaceTransform, WritingMode, ZIndexValue, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     initial_font_family,
 };
@@ -45,12 +45,12 @@ use crate::resolve::{
     ComputedCssPositionOffset, ComputedFlexBasis, ComputedGridTemplateTracks,
     ComputedGridTrackSize, ComputedLength, ComputedLengthPercentage,
     ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc,
-    ComputedLengthPercentageOrNormal, ComputedLetterSpacing, ComputedLineHeight, ComputedOutline,
-    ComputedOverflowClipMargin, ComputedTabSize, ComputedTextDecorationInset,
-    ComputedTextDecorationThickness, ComputedTextIndent, ComputedTextShadow,
-    ComputedTextUnderlineOffset, ComputedTransformFunction, ComputedWordSpacing,
-    empty_computed_box_shadow_list, empty_computed_text_shadow_list, empty_computed_transform_list,
-    initial_computed_grid_auto_track_list,
+    ComputedLengthPercentageOrNormal, ComputedLetterSpacing, ComputedLineHeight,
+    ComputedOffsetAnchor, ComputedOffsetPosition, ComputedOutline, ComputedOverflowClipMargin,
+    ComputedTabSize, ComputedTextDecorationInset, ComputedTextDecorationThickness,
+    ComputedTextIndent, ComputedTextShadow, ComputedTextUnderlineOffset, ComputedTransformFunction,
+    ComputedWordSpacing, empty_computed_box_shadow_list, empty_computed_text_shadow_list,
+    empty_computed_transform_list, initial_computed_grid_auto_track_list,
 };
 
 /// Pixel value corresponding to the CSS initial `font-size` value (`medium`).
@@ -2131,6 +2131,24 @@ pub struct ComputedValues {
     /// `view-box`. Names the reference box of `transform-origin` and of the
     /// percentages in the transform.
     pub transform_box: TransformBox,
+    /// `offset-path` (CSS Motion Path 1 §2.1). **non-inherited**, initial
+    /// `none`. As specified, like [`Self::clip_path`]: the painter resolves
+    /// its lengths against the containing block. When it is not `none`,
+    /// [`Self::transform`] holds [`ComputedTransformFunction::OffsetPath`]
+    /// where the offset transform applies.
+    pub offset_path: OffsetPath,
+    /// `offset-distance` (CSS Motion Path 1 §2.3). **non-inherited**,
+    /// initial `0`; a percentage is of the path's length.
+    pub offset_distance: ComputedLengthPercentageOrCalc,
+    /// `offset-position` (CSS Motion Path 1 §2.2). **non-inherited**,
+    /// initial `normal`.
+    pub offset_position: ComputedOffsetPosition,
+    /// `offset-anchor` (CSS Motion Path 1 §2.5). **non-inherited**, initial
+    /// `auto`.
+    pub offset_anchor: ComputedOffsetAnchor,
+    /// `offset-rotate` (CSS Motion Path 1 §2.4). **non-inherited**, initial
+    /// `auto`.
+    pub offset_rotate: OffsetRotate,
     /// `filter`. **non-inherited**, initial: `none` (empty list,
     /// [`empty_filter_list`]) (CSS Filter Effects Level 1 §5 "The filter
     /// property" <https://www.w3.org/TR/filter-effects-1/#FilterProperty>,
@@ -2140,6 +2158,10 @@ pub struct ComputedValues {
     /// implementation gap). Same `Arc<Vec<..>>` payload shape as
     /// [`Self::transform`] otherwise.
     pub filter: Arc<Vec<FilterFunction>>,
+    /// `backdrop-filter`. **non-inherited**, initial `none` (an empty list),
+    /// computed as specified (Filter Effects 2 §3); the shape of
+    /// [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// `table-layout`. **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4 "Table Layout Algorithm"
     /// <https://www.w3.org/TR/css-tables-3/#table-layout-property>,
@@ -2267,7 +2289,8 @@ impl ComputedValues {
         let individual = [self.translate, self.rotate, self.scale]
             .iter()
             .filter(|f| f.is_some())
-            .count();
+            .count()
+            + usize::from(self.offset_path != OffsetPath::None);
         self.transform.get(individual..).unwrap_or_default()
     }
 
@@ -2724,9 +2747,15 @@ impl ComputedValues {
             },
             transform_origin_z: ComputedLength(0.0),
             transform_box: TransformBox::ViewBox,
+            offset_path: OffsetPath::None,
+            offset_distance: ComputedLengthPercentageOrCalc::Px(0.0),
+            offset_position: ComputedOffsetPosition::Normal,
+            offset_anchor: ComputedOffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // CSS Filter Effects Level 1 §5: initial filter is `none`
             // (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: initial table-layout is `auto`
             // (not inherited).
             table_layout: TableLayoutValue::Auto,

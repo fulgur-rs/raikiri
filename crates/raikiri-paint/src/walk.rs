@@ -2439,6 +2439,10 @@ fn walk_document(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
+        backdrops: cascade
+            .computed
+            .iter()
+            .any(|cv| !cv.backdrop_filter.is_empty()),
         clip_outlines: svg_clip::SvgClipOutlines::default(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
@@ -5156,6 +5160,7 @@ pub(crate) fn element_transform(
     width: f32,
     height: f32,
     insets: PaintInsets,
+    offset: Affine,
 ) -> Affine {
     // Border backgrounds and borders use this same snapped paint box.
     let border_x = (x as f64).round();
@@ -5201,6 +5206,7 @@ pub(crate) fn element_transform(
             ComputedTransformFunction::SkewY(y) => {
                 Affine::new([1.0, (y.0 as f64).to_radians().tan(), 0.0, 1.0, 0.0, 0.0])
             }
+            ComputedTransformFunction::OffsetPath => offset,
         };
     }
     matrix * Affine::translate((-origin.0, -origin.1))

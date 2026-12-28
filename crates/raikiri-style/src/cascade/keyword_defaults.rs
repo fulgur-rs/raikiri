@@ -29,7 +29,8 @@ use crate::resolve::{
     ComputedColumnWidth, lift_background_size, lift_border_spacing, lift_box_shadow,
     lift_contain_intrinsic_size, lift_css_position, lift_css_position_offset, lift_flex_basis,
     lift_grid_auto_track_list, lift_grid_template_tracks, lift_individual_transform,
-    lift_length_percentage_or_normal, lift_letter_spacing, lift_line_height, lift_tab_size,
+    lift_length_percentage_or_calc, lift_length_percentage_or_normal, lift_letter_spacing,
+    lift_line_height, lift_offset_anchor, lift_offset_position, lift_tab_size,
     lift_text_decoration_inset, lift_text_decoration_thickness, lift_text_indent,
     lift_text_underline_offset, lift_transform, lift_word_spacing,
 };
@@ -242,6 +243,13 @@ keyword_defaults! {
     ImageRendering, true => PropertyValue::ImageRendering(dup(&source.image_rendering));
     Isolation, false => PropertyValue::Isolation(dup(&source.isolation));
     TransformBox, false => PropertyValue::TransformBox(dup(&source.transform_box));
+    OffsetPath, false => PropertyValue::OffsetPath(dup(&source.offset_path));
+    OffsetDistance, false => {
+        PropertyValue::OffsetDistance(lift_length_percentage_or_calc(source.offset_distance))
+    };
+    OffsetPosition, false => PropertyValue::OffsetPosition(lift_offset_position(source.offset_position));
+    OffsetAnchor, false => PropertyValue::OffsetAnchor(lift_offset_anchor(source.offset_anchor));
+    OffsetRotate, false => PropertyValue::OffsetRotate(dup(&source.offset_rotate));
     Contain, false => PropertyValue::Contain(dup(&source.contain));
     ContainerType, false => PropertyValue::ContainerType(dup(&source.container_type));
     WillChange, false => PropertyValue::WillChange(dup(&source.will_change));
@@ -278,6 +286,7 @@ keyword_defaults! {
     );
     ClipPath, false => PropertyValue::ClipPath(dup(&source.clip_path));
     Filter, false => PropertyValue::Filter(dup(&source.filter));
+    BackdropFilter, false => PropertyValue::BackdropFilter(dup(&source.backdrop_filter));
     TableLayout, false => PropertyValue::TableLayout(dup(&source.table_layout));
     BorderCollapse, true => PropertyValue::BorderCollapse(dup(&source.border_collapse));
     CaptionSide, true => PropertyValue::CaptionSide(dup(&source.caption_side));

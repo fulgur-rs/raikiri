@@ -49,35 +49,37 @@ use crate::property::{
     HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering,
     Isolation, Length, LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue,
     LineBreak, LineClamp, LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite,
-    MaskImage, MaskMode, MixBlendMode, ObjectFit, Outline, OutlineColor, OutlineStyle,
-    OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
-    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
-    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
-    TextDecorationColor, TextDecorationInset, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextIndentLength, TextJustify, TextOrientation, TextOverflowValue, TextShadowItem,
-    TextSpacingTrim, TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, TransformBox, TransformFunction, UnicodeBidi, VerticalAlign, Visibility,
-    VisualBox, WebkitBoxOrient, WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak,
-    WordSpaceTransform, WordSpacingValue, WritingMode, ZIndexValue, empty_box_shadow_list,
-    empty_content_list, empty_counter_entries, empty_counter_reset_entries, empty_filter_list,
-    empty_quotes_entries, empty_string_set_entries, empty_text_shadow_list, empty_transform_list,
-    initial_font_family, initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
+    MaskImage, MaskMode, MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition,
+    OffsetRotate, Outline, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY,
+    PageValue, PositionValue, RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition,
+    SelfAlignmentValue, Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace,
+    TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
+    empty_text_shadow_list, empty_transform_list, initial_font_family,
+    initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
     resolve_text_align_internal_center, resolve_text_align_match_parent, resolve_writing_mode,
 };
 use crate::resolve::{
     ComputedBoxShadowItem, ComputedCssPosition, ComputedLength, ComputedLengthPercentageOrAuto,
-    ComputedLineHeight, ComputedTextIndent, NormalLineHeight, ResolveContext,
-    empty_computed_box_shadow_list, empty_computed_text_shadow_list, lift_border_spacing,
-    lift_font_size, lift_letter_spacing, lift_line_height, lift_tab_size, lift_text_indent,
-    lift_text_underline_offset, lift_word_spacing, resolve_background_image,
-    resolve_background_size, resolve_border_radius, resolve_border_spacing,
-    resolve_border_with_width_provenance, resolve_box_shadow_item, resolve_column_width,
-    resolve_contain_intrinsic_size, resolve_css_position, resolve_css_position_offset,
-    resolve_flex_basis, resolve_font_size, resolve_font_size_calc, resolve_grid_auto_track_list,
-    resolve_grid_template_tracks, resolve_length, resolve_length_percentage,
-    resolve_length_percentage_or_auto, resolve_length_percentage_or_normal, resolve_letter_spacing,
+    ComputedLineHeight, ComputedOffsetAnchor, ComputedOffsetPosition, ComputedTextIndent,
+    ComputedTransformFunction, NormalLineHeight, ResolveContext, empty_computed_box_shadow_list,
+    empty_computed_text_shadow_list, lift_border_spacing, lift_font_size, lift_letter_spacing,
+    lift_line_height, lift_tab_size, lift_text_indent, lift_text_underline_offset,
+    lift_word_spacing, resolve_background_image, resolve_background_size, resolve_border_radius,
+    resolve_border_spacing, resolve_border_with_width_provenance, resolve_box_shadow_item,
+    resolve_column_width, resolve_contain_intrinsic_size, resolve_css_position,
+    resolve_css_position_offset, resolve_flex_basis, resolve_font_size, resolve_font_size_calc,
+    resolve_grid_auto_track_list, resolve_grid_template_tracks, resolve_length,
+    resolve_length_percentage, resolve_length_percentage_or_auto,
+    resolve_length_percentage_or_calc, resolve_length_percentage_or_normal, resolve_letter_spacing,
     resolve_line_height, resolve_margin_length_or_auto,
     resolve_non_negative_length_percentage_or_calc, resolve_outline,
     resolve_size_length_percentage_or_auto, resolve_tab_size, resolve_text_decoration_inset,
@@ -747,10 +749,22 @@ pub struct SpecifiedValues {
     pub transform_origin_z: Length,
     /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
     pub transform_box: TransformBox,
+    /// `offset-path`, non-inherited, initial `none` (CSS Motion Path 1 §2.1).
+    pub offset_path: OffsetPath,
+    /// `offset-distance`, non-inherited, initial `0` (CSS Motion Path 1 §2.3).
+    pub offset_distance: LengthPercentageOrCalc,
+    /// `offset-position`, non-inherited, initial `normal` (CSS Motion Path 1 §2.2).
+    pub offset_position: OffsetPosition,
+    /// `offset-anchor`, non-inherited, initial `auto` (CSS Motion Path 1 §2.5).
+    pub offset_anchor: OffsetAnchor,
+    /// `offset-rotate`, non-inherited, initial `auto` (CSS Motion Path 1 §2.4).
+    pub offset_rotate: OffsetRotate,
     /// **Specified** `filter`; has the same list shape as `transform`, but embedded `Length`,
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
     pub filter: Arc<Vec<FilterFunction>>,
+    /// **Specified** `backdrop-filter`, in the shape of [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// **Specified** `table-layout`; **non-inherited**, initially [`TableLayoutValue::Auto`] (CSS
     /// Tables 3 §4 <https://www.w3.org/TR/css-tables-3/#table-layout-property>). Because the
     /// computed value is the specified keyword, it passes through as staging for
@@ -1281,8 +1295,14 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            offset_path: OffsetPath::None,
+            offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: OffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
             table_layout: TableLayoutValue::Auto,
             // CSS Overflow 3 §5.1: text-overflow is initially `clip` and is not inherited.
@@ -1688,8 +1708,14 @@ impl SpecifiedValues {
             },
             transform_origin_z: Length::Px(0.0),
             transform_box: TransformBox::ViewBox,
+            offset_path: OffsetPath::None,
+            offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: OffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
             // `auto`: without a winner, the child always reverts to this value, as for float.
             table_layout: TableLayoutValue::Auto,
@@ -3041,21 +3067,48 @@ impl SpecifiedValues {
             // one function for each individual property that is not `none`, followed by the
             // `transform` list; `ComputedValues::own_transform` gives back the list that
             // `transform` alone computes to.
+            // CSS Motion Path 1 §4: the offset transform comes after `scale` and before
+            // `transform`; `ComputedTransformFunction::OffsetPath` marks where.
             transform: {
                 let individual = [self.translate, self.rotate, self.scale];
-                if self.transform.is_empty() && individual.iter().all(Option::is_none) {
+                let motion = self.offset_path != OffsetPath::None;
+                if self.transform.is_empty() && individual.iter().all(Option::is_none) && !motion {
                     crate::resolve::empty_computed_transform_list()
                 } else {
+                    let resolve =
+                        |f| resolve_transform_function(f, font_size, own_line_height, ctx);
                     Arc::new(
                         individual
                             .into_iter()
                             .flatten()
-                            .chain(self.transform.iter().copied())
-                            .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx))
+                            .map(resolve)
+                            .chain(motion.then_some(ComputedTransformFunction::OffsetPath))
+                            .chain(self.transform.iter().copied().map(resolve))
                             .collect(),
                     )
                 }
             },
+            offset_path: self.offset_path,
+            offset_distance: resolve_length_percentage_or_calc(
+                self.offset_distance,
+                font_size,
+                own_line_height,
+                ctx,
+            ),
+            offset_position: match self.offset_position {
+                OffsetPosition::Normal => ComputedOffsetPosition::Normal,
+                OffsetPosition::Auto => ComputedOffsetPosition::Auto,
+                OffsetPosition::Position(position) => ComputedOffsetPosition::Position(
+                    resolve_css_position(position, font_size, own_line_height, ctx),
+                ),
+            },
+            offset_anchor: match self.offset_anchor {
+                OffsetAnchor::Auto => ComputedOffsetAnchor::Auto,
+                OffsetAnchor::Position(position) => ComputedOffsetAnchor::Position(
+                    resolve_css_position(position, font_size, own_line_height, ctx),
+                ),
+            },
+            offset_rotate: self.offset_rotate,
             translate: self
                 .translate
                 .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
@@ -3070,6 +3123,8 @@ impl SpecifiedValues {
             // restriction is reject, not clamp" section of the FilterFunction docs for this same
             // "as specified" fact in another context). Pass through unchanged.
             filter: self.filter,
+            // As specified, like `filter` (Filter Effects 2 §3).
+            backdrop_filter: self.backdrop_filter,
             // The computed value is the specified keyword (see TableLayoutValue docs); no lengths
             // need resolution. Pass through this node's winner or the initial value used as its
             // non-inherited seed.

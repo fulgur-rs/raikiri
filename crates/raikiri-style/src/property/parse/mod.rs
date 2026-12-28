@@ -12,6 +12,7 @@ mod common;
 mod content;
 mod gap_rules;
 mod layout;
+mod motion;
 mod percent_comparison;
 mod svg;
 mod text;
@@ -1563,6 +1564,16 @@ pub(crate) fn parse_property_grammar(
         // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
         "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::TransformBox),
+        // CSS Motion Path 1 §2 <https://www.w3.org/TR/motion-1/#motion-paths-overview>.
+        "offset-path" => motion::parse_offset_path(input).map(PropertyValue::OffsetPath),
+        "offset-distance" => {
+            motion::parse_offset_distance(input).map(PropertyValue::OffsetDistance)
+        }
+        "offset-position" => {
+            motion::parse_offset_position(input).map(PropertyValue::OffsetPosition)
+        }
+        "offset-anchor" => motion::parse_offset_anchor(input).map(PropertyValue::OffsetAnchor),
+        "offset-rotate" => motion::parse_offset_rotate(input).map(PropertyValue::OffsetRotate),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)
@@ -1637,6 +1648,15 @@ pub(crate) fn parse_property_grammar(
             } else {
                 PropertyValue::Filter(Arc::new(v))
             }
+        }),
+        // Filter Effects 2 §3 <https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty>:
+        // the grammar of `filter`.
+        "backdrop-filter" => parse_filter(input).map(|v| {
+            PropertyValue::BackdropFilter(if v.is_empty() {
+                empty_filter_list()
+            } else {
+                Arc::new(v)
+            })
         }),
         _ => None,
     }
