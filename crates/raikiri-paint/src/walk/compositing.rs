@@ -384,7 +384,7 @@ fn basic_shape_path(
             if shrink == 0.0 {
                 (path, rule)
             } else {
-                (shrink_path(&path, shrink), rule)
+                (shrink_path(&path, shrink, fill(rule)), rule)
             }
         }
     };
@@ -424,7 +424,7 @@ pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
 /// The outline `path` with each of its closed parts moved `shrink` toward the
 /// inside of the whole outline, its curves flattened. A part whose inside the
 /// moved edges close up is left out.
-fn shrink_path(path: &BezPath, shrink: f64) -> BezPath {
+pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
     let mut parts: Vec<Vec<Point>> = Vec::new();
     kurbo::flatten(path, 0.1, |element| match element {
         PathEl::MoveTo(point) => parts.push(vec![point]),
@@ -435,16 +435,55 @@ fn shrink_path(path: &BezPath, shrink: f64) -> BezPath {
             .for_each(|part| part.push(point)),
         _ => {}
     });
-    let parts: Vec<Vec<Point>> = parts.into_iter().map(polygon_corners).collect();
-    // The inside is on the same side of every part, whichever way it
-    // winds: a part that winds the other way is a hole, which grows.
-    let area: f64 = parts.iter().map(|part| signed_area(part)).sum();
-    let left = if area < 0.0 { -shrink } else { shrink };
+    let parts: Vec<Vec<Point>> = parts
+        .into_iter()
+        .map(polygon_corners)
+        .filter(|part| part.len() >= 3)
+        .collect();
+    let filled = |winding: i32| match rule {
+        Fill::NonZero => winding != 0,
+        Fill::EvenOdd => winding % 2 != 0,
+    };
     let mut shrunk = BezPath::new();
-    for part in parts.iter().filter(|part| part.len() >= 3) {
-        add_polygon(&mut shrunk, &offset_polygon(part, left));
+    for (index, part) in parts.iter().enumerate() {
+        // Which side of each part is inside follows from the winding the
+        // other parts give it there, and the one it adds to its own inside:
+        // a part with the inside beyond it is a hole, which grows, and one
+        // with the inside on both sides or neither bounds nothing.
+        let on_part = part[0].midpoint(part[1]);
+        let others: i32 = parts
+            .iter()
+            .enumerate()
+            .filter(|&(other, _)| other != index)
+            .map(|(_, other)| winding_number(other, on_part))
+            .sum();
+        let own = if signed_area(part) < 0.0 { -1 } else { 1 };
+        let inward = match (filled(others + own), filled(others)) {
+            (true, false) => shrink,
+            (false, true) => -shrink,
+            _ => continue,
+        };
+        add_polygon(&mut shrunk, &offset_polygon(part, inward * f64::from(own)));
     }
     shrunk
+}
+
+/// How many times the polygon `corners` winds around `point`, counted the
+/// way [`signed_area`] counts its area.
+fn winding_number(corners: &[Point], point: Point) -> i32 {
+    (0..corners.len())
+        .map(|index| {
+            let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
+            let side = (b - a).cross(point - a);
+            if a.y <= point.y && b.y > point.y && side > 0.0 {
+                1
+            } else if b.y <= point.y && a.y > point.y && side < 0.0 {
+                -1
+            } else {
+                0
+            }
+        })
+        .sum()
 }
 
 /// Adds the closed polygon `points` to `path`, nothing when it has none.

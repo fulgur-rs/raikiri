@@ -271,6 +271,11 @@ fn a_border_area_background_fills_the_shaped_border() {
         "<div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(green,green);background-clip:border-area;border-shape:circle() margin-box'></div>",
         &[((50, 2), GREEN), ((50, 8), WHITE), ((2, 2), WHITE)],
     );
+    // A layer that blends paints out there too.
+    border_shape_pixel(
+        "<div style='position:absolute;left:0;top:0;margin:10px;width:60px;height:60px;border:10px solid transparent;background-image:linear-gradient(green,green);background-clip:border-area;background-blend-mode:multiply;border-shape:circle() margin-box'></div>",
+        &[((50, 2), GREEN), ((50, 8), WHITE)],
+    );
     // The area between two shapes, with a layer under it clipped to the
     // inner shape.
     border_shape_pixel(
@@ -355,4 +360,64 @@ fn a_shaped_border_crossing_the_page_end_is_cut_there() {
     // the bottom margin.
     assert_eq!(pixel(0, 5, 70), &GREEN);
     assert_eq!(pixel(0, 5, 90), &WHITE);
+}
+
+#[test]
+fn each_part_of_a_path_moves_toward_its_own_inside() {
+    use peniko::Fill;
+    let shrunk = |d: &str, rule: Fill| {
+        let path = kurbo::BezPath::from_svg(d).unwrap();
+        let shrunk = super::compositing::shrink_path(&path, 1.0, rule);
+        let mut parts = Vec::new();
+        for element in shrunk.elements() {
+            if let kurbo::PathEl::MoveTo(_) = element {
+                parts.push(Vec::new());
+            }
+            if let Some(point) = element.end_point()
+                && let Some(part) = parts.last_mut()
+                && !matches!(element, kurbo::PathEl::ClosePath)
+            {
+                part.push((point.x, point.y));
+            }
+        }
+        parts
+            .into_iter()
+            .map(|part: Vec<(f64, f64)>| {
+                let xs = part.iter().map(|p| p.0);
+                let ys = part.iter().map(|p| p.1);
+                [
+                    xs.clone().fold(f64::MAX, f64::min),
+                    ys.clone().fold(f64::MAX, f64::min),
+                    xs.fold(f64::MIN, f64::max),
+                    ys.fold(f64::MIN, f64::max),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    // Two squares side by side that wind opposite ways both fill, so both
+    // move inward.
+    assert_eq!(
+        shrunk("M0 0H30V30H0Z M50 0V30H80V0Z", Fill::NonZero),
+        vec![[1.0, 1.0, 29.0, 29.0], [51.0, 1.0, 79.0, 29.0]]
+    );
+    // A hole grows.
+    assert_eq!(
+        shrunk("M0 0H30V30H0Z M10 10V20H20V10Z", Fill::NonZero),
+        vec![[1.0, 1.0, 29.0, 29.0], [9.0, 9.0, 21.0, 21.0]]
+    );
+    // A part inside another that winds the same way bounds nothing under
+    // nonzero and a hole under even-odd.
+    assert_eq!(
+        shrunk("M0 0H30V30H0Z M10 10H20V20H10Z", Fill::NonZero),
+        vec![[1.0, 1.0, 29.0, 29.0]]
+    );
+    assert_eq!(
+        shrunk("M0 0H30V30H0Z M10 10H20V20H10Z", Fill::EvenOdd),
+        vec![[1.0, 1.0, 29.0, 29.0], [9.0, 9.0, 21.0, 21.0]]
+    );
+    // A part too short to hold any inside is left out.
+    assert_eq!(
+        shrunk("M0 0H30V30H0Z M40 40H50", Fill::NonZero),
+        vec![[1.0, 1.0, 29.0, 29.0]]
+    );
 }

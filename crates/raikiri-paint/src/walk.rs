@@ -3139,13 +3139,17 @@ fn paint_element_background_layers(
     // CSS Compositing and Blending 1 §3.4.3: a layer with a blend mode
     // blends with the layers and the color under it, and the background is
     // an isolated group, so nothing under the box shows through the blend.
+    // A shaped border can reach outside the box, and so can the layers that
+    // paint over it.
     let group = background_blends(layers).then(|| {
-        Rect::new(
+        let group = Rect::new(
             abs_x.into(),
             abs_y.into(),
             (abs_x + width).into(),
             (abs_y + height).into(),
-        )
+        );
+        env.shaped_border
+            .map_or(group, |bounds| group.union(bounds))
     });
     if let ([layer], None) = (layers, group) {
         paint(scene, bg, layer, &layer.image, true, warnings);
