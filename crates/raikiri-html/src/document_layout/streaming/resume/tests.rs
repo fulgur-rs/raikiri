@@ -1188,6 +1188,52 @@ fn window_resume_rejects_a_crossing_sibling_after_remapping() {
 }
 
 #[test]
+fn a_vertical_body_cannot_restart_at_a_stream_checkpoint() {
+    let prefix = format!(
+        "<!doctype html><style>@page{{size:240px 150px;margin:0}}\
+         @page:left{{size:190px 171px}}body,h2,p{{margin:0;font:12px/16px serif}}\
+         body{{writing-mode:vertical-rl}}div{{display:flow-root}}\
+         article+article{{break-before:page}}</style><div>{}",
+        (0..7)
+            .map(|i| format!("<article><h2>A{i}</h2><p>B{i}</p></article>"))
+            .collect::<String>()
+    );
+    let resources = RenderResources::new();
+    let pages = Digests::default();
+    let mut config = LayoutConfig::default();
+    config.limits.max_document_pages = Some(9);
+    let mut stream =
+        StreamingLayout::new(&resources, PageDefaults::default(), config, pages.clone())
+            .checkpoint_bytes(prefix.len());
+    stream.feed(prefix.as_bytes()).expect("checkpoint");
+    stream.flush_pages().expect("flush");
+    let delivered = pages.0.borrow().len();
+    assert!(delivered > 0 && delivered < 7);
+    stream.feed(b"<article>end</article></div>").expect("tail");
+    let StreamStatus::Completed(summary) = stream.finish().expect("finish") else {
+        panic!("aborted");
+    };
+    assert_eq!(summary.page_count, 8);
+    let pages = pages.0.borrow();
+    assert_eq!(pages.len(), 8);
+    for (index, page) in pages.iter().enumerate() {
+        assert!(page.starts_with(&format!("page {index} ")));
+        let runs: Vec<_> = page
+            .lines()
+            .filter(|line| line.starts_with("run "))
+            .collect();
+        if index == 7 {
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].contains("\"end\""));
+        } else {
+            assert_eq!(runs.len(), 2);
+            assert!(runs[0].contains(&format!("\"A{index}\"")));
+            assert!(runs[1].contains(&format!("\"B{index}\"")));
+        }
+    }
+}
+
+#[test]
 fn vertical_streams_keep_the_full_projection_of_crossing_boxes() {
     let html = format!(
         "<!doctype html><style>@page{{size:200px 400px;margin:20px}} :root{{writing-mode:vertical-rl}} body,p{{margin:0}} p{{break-before:page}}</style><body>{}</body>",
