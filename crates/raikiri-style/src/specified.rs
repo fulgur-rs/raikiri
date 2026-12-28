@@ -730,6 +730,8 @@ pub struct SpecifiedValues {
     /// **Specified** `clip-path`; has the same shape as `mask_image`. Embedded `<url>` values are
     /// not absolutized (see [`ClipPath`]).
     pub clip_path: ClipPath,
+    /// `initial-letter`, non-inherited, initial `normal` (CSS Inline 3 §7.2).
+    pub initial_letter: crate::property::InitialLetter,
     /// **Specified** `transform`. CSS Transforms Level 1 §4 says its computed value is "as
     /// specified, but with lengths made absolute". Unlike `mask_image` / `filter` ("as
     /// specified", requiring no absolutization), phase 3 ([`Self::absolutize_with`]) absolutizes
@@ -1298,6 +1300,7 @@ impl SpecifiedValues {
             mask_mode: None,
             // CSS Masking Level 1 §5.1: clip-path is initially `none`.
             clip_path: ClipPath::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // CSS Transforms Level 1 §4: transform is initially `none` (an empty list).
             transform: empty_transform_list(),
             // CSS Transforms Level 2 §5.1: translate, rotate and scale are initially `none`.
@@ -1717,6 +1720,7 @@ impl SpecifiedValues {
             mask_mode: None,
             // non-inherited (CSS Masking Level 1 §5.1 "Inherited: no").
             clip_path: ClipPath::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // non-inherited (CSS Transforms Level 1 §4 "Inherited: no").
             transform: empty_transform_list(),
             // non-inherited (CSS Transforms Level 2 §5.1 "Inherited: no").
@@ -3166,6 +3170,7 @@ impl SpecifiedValues {
             // CSS Masking Level 1 §5.1: same shape as `mask_image` above
             // (`ClipPath` doc's scope note).
             clip_path: self.clip_path,
+            initial_letter: self.initial_letter,
             // CSS Transforms Level 1 §4: its computed value is "as specified, but with lengths
             // made absolute". Absolutize only the length part of `<length-percentage>` in
             // translate(), translateX(), and translateY(); leave the percentage part as Percent.

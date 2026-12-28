@@ -4738,7 +4738,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 239;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 240;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5463,6 +5463,11 @@ property_key_samples! {
         mode: crate::property::OffsetRotateMode::Reverse,
         angle: crate::property::Angle(30.0),
     }),
+    // CSS Inline 3 §7.2 — non-initial (`3 drop`, not `normal`).
+    InitialLetter => PropertyValue::InitialLetter(crate::property::InitialLetter::Letter {
+        size: 3.0,
+        sink: crate::property::InitialLetterSink::Drop,
+    }),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -6143,6 +6148,7 @@ property_value_variant_registry! {
     OffsetPosition,
     OffsetAnchor,
     OffsetRotate,
+    InitialLetter,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
@@ -7085,6 +7091,8 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `offset-rotate` holds only an angle; the lengths of an
             // `offset-path` shape are resolved where the path is laid out.
             | PropertyValue::OffsetRotate(_)
+            // `initial-letter` holds only numbers.
+            | PropertyValue::InitialLetter(_)
             | PropertyValue::OffsetPath(_)
             | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Normal)
             | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Auto)

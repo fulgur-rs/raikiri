@@ -200,6 +200,7 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["right 1em bottom 2em", "center", "auto"],
     ),
     ("offset-rotate", false, &["reverse 10deg", "30deg", "auto"]),
+    ("initial-letter", false, &["3 drop", "2.5 2", "normal"]),
     ("contain", false, &["layout", "paint", "strict"]),
     ("container-type", false, &["size", "inline-size", "normal"]),
     (

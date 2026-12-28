@@ -713,6 +713,10 @@ fn non_initial_parent() -> ComputedValues {
             mode: crate::property::OffsetRotateMode::Reverse,
             angle: crate::property::Angle(10.0),
         },
+        initial_letter: crate::property::InitialLetter::Letter {
+            size: 3.0,
+            sink: crate::property::InitialLetterSink::Lines(2),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5:
         // transform and filter are non-inherited, so use values different
         // from their initial `none` (empty lists) in non_initial_parent.

@@ -294,6 +294,7 @@ keyword_defaults! {
         mask_items(source, |lists| lists.mode.as_ref(), |layer| layer.mode).into()
     );
     ClipPath, false => PropertyValue::ClipPath(dup(&source.clip_path));
+    InitialLetter, false => PropertyValue::InitialLetter(dup(&source.initial_letter));
     Filter, false => PropertyValue::Filter(dup(&source.filter));
     BackdropFilter, false => PropertyValue::BackdropFilter(dup(&source.backdrop_filter));
     TableLayout, false => PropertyValue::TableLayout(dup(&source.table_layout));

@@ -7789,6 +7789,69 @@ css_keywords!(TextSpacingTrim {
     SpaceFirst => "space-first",
 });
 
+/// `initial-letter` (CSS Inline 3 §7.2): the size of an initial letter in
+/// lines, and how many lines it sinks.
+/// <https://drafts.csswg.org/css-inline-3/#sizing-drop-initials>
+///
+/// Not inherited; the initial value is `normal`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum InitialLetter {
+    /// `normal`: no initial letter.
+    #[default]
+    Normal,
+    /// `<number [1,∞]> [<integer [1,∞]> | drop | raise]?`.
+    Letter {
+        /// The size, in lines.
+        size: f32,
+        /// How far it sinks.
+        sink: InitialLetterSink,
+    },
+}
+
+/// The sink of an `initial-letter` (CSS Inline 3 §7.2).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitialLetterSink {
+    /// No sink was given: the same as `drop`.
+    Omitted,
+    /// `<integer [1,∞]>` lines.
+    Lines(u32),
+    /// `drop`: as many lines as the size, rounded down.
+    Drop,
+    /// `raise`: one line.
+    Raise,
+}
+
+impl InitialLetter {
+    /// The used size and sink in lines, or `None` for `normal`.
+    pub fn used(&self) -> Option<(f32, u32)> {
+        let Self::Letter { size, sink } = *self else {
+            return None;
+        };
+        let lines = match sink {
+            InitialLetterSink::Omitted | InitialLetterSink::Drop => size.floor() as u32,
+            InitialLetterSink::Lines(lines) => lines,
+            InitialLetterSink::Raise => 1,
+        };
+        Some((size, lines.max(1)))
+    }
+
+    /// The CSS text of the value.
+    pub fn to_css_string(&self) -> String {
+        let Self::Letter { size, sink } = *self else {
+            return "normal".to_owned();
+        };
+        let size = crate::property::serialize_number(size);
+        match sink {
+            InitialLetterSink::Omitted => size,
+            InitialLetterSink::Lines(lines) => format!("{size} {lines}"),
+            InitialLetterSink::Drop => format!("{size} drop"),
+            InitialLetterSink::Raise => format!("{size} raise"),
+        }
+    }
+}
+
 /// The normalized longhand values of the CSS Text 4 `text-spacing` shorthand.
 ///
 /// The shorthand expands to [`TextSpacingTrim`] and [`TextAutospace`]. Omitted
@@ -13956,6 +14019,9 @@ pub enum PropertyValue {
     RuleOverlap(RuleOverlap),
     /// A gap decoration shorthand; see [`GapRuleShorthand`].
     GapRuleShorthand(GapRuleShorthand),
+    /// `initial-letter` — **non-inherited**, initial
+    /// [`InitialLetter::Normal`] (CSS Inline 3 §7.2).
+    InitialLetter(InitialLetter),
     /// A gap rule color, style or width longhand declared as a list of
     /// values; see [`GapRuleList`].
     GapRuleList(GapRuleList),
@@ -14732,6 +14798,8 @@ pub enum PropertyKey {
     OffsetPosition,
     OffsetAnchor,
     OffsetRotate,
+    // CSS Inline 3 initial-letter.
+    InitialLetter,
 }
 
 impl PropertyValue {
@@ -15082,6 +15150,7 @@ impl PropertyValue {
             PropertyValue::OffsetPosition(_) => PropertyKey::OffsetPosition,
             PropertyValue::OffsetAnchor(_) => PropertyKey::OffsetAnchor,
             PropertyValue::OffsetRotate(_) => PropertyKey::OffsetRotate,
+            PropertyValue::InitialLetter(_) => PropertyKey::InitialLetter,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -16377,6 +16446,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "offset-position" => PropertyKey::OffsetPosition,
         "offset-anchor" => PropertyKey::OffsetAnchor,
         "offset-rotate" => PropertyKey::OffsetRotate,
+        "initial-letter" => PropertyKey::InitialLetter,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

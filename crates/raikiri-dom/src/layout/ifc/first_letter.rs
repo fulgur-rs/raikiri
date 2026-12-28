@@ -85,6 +85,9 @@ pub(crate) struct FloatedLetter {
     /// The styles of the letter's boxes, outermost first; the last is that
     /// of the floated `::first-letter`.
     pub(crate) styles: Vec<LetterStyle>,
+    /// The lowest the baseline of the paragraph's first line may sit, when
+    /// an initial letter rises above that line.
+    pub(crate) first_baseline: Option<f32>,
 }
 
 impl FloatedLetter {
@@ -602,7 +605,7 @@ impl FirstLetter {
                         StyleNodeId::new(letter_origin as u64),
                         PseudoElem::FirstLetter,
                     ))
-                    .is_some_and(|cv| matches!(cv.float, FloatValue::Left | FloatValue::Right))
+                    .is_some_and(|cv| floats(cv))
             {
                 self.stop();
                 let mut styles = Vec::with_capacity(self.origins.len());
@@ -626,6 +629,29 @@ impl FirstLetter {
                         resolved = cv;
                     }
                 }
+                // An initial letter floats at the start of the paragraph
+                // at its own size (CSS Inline 3 §7).
+                let mut first_baseline = None;
+                if let Some(style) = styles.last_mut()
+                    && style.computed.initial_letter.used().is_some()
+                {
+                    // Without the metrics to size it, the letter still
+                    // floats, at its own size.
+                    let root = &cascade.computed[self.origin];
+                    super::initial_letter::float_at_start(&mut style.computed, root.direction);
+                    let initial = super::initial_letter::initial_letter(
+                        &style.computed,
+                        root,
+                        &text[range.clone()],
+                        fonts,
+                    );
+                    first_baseline = initial.and_then(|initial| {
+                        let mut computed: Vec<_> =
+                            styles.iter_mut().map(|style| &mut style.computed).collect();
+                        initial.apply(&mut computed);
+                        initial.first_baseline
+                    });
+                }
                 builder.push_out_of_flow(NodeId(key as u64), OutOfFlowKind::Float);
                 self.floated = Some(FloatedLetter {
                     key,
@@ -634,6 +660,7 @@ impl FirstLetter {
                     text: text[range.clone()].to_owned(),
                     context_node,
                     styles,
+                    first_baseline,
                 });
                 self.started = true;
                 builder.push_text(
@@ -1042,4 +1069,10 @@ fn is_planned_annotation(
                 .entry(ancestor)
                 .or_insert_with(|| super::ruby::plan(doc, cascade, ancestor).is_some())
         })
+}
+
+/// Whether a `::first-letter` with the style `cv` is taken out of its lines
+/// as a float: a floated one, or an initial letter (CSS Inline 3 §7).
+pub(crate) fn floats(cv: &raikiri_style::ComputedValues) -> bool {
+    matches!(cv.float, FloatValue::Left | FloatValue::Right) || cv.initial_letter.used().is_some()
 }

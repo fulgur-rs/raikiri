@@ -2096,6 +2096,9 @@ pub struct ComputedValues {
     /// Masking Level 1 §5.1 "Basic Shapes: the clip-path property"
     /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>).
     pub clip_path: ClipPath,
+    /// `initial-letter` (CSS Inline 3 §7.2). **non-inherited**, initial
+    /// `normal`.
+    pub initial_letter: crate::property::InitialLetter,
     /// `transform`. **non-inherited**, initial: `none` (empty list,
     /// [`crate::property::empty_transform_list`]) (CSS Transforms Level 1 §4 "The transform
     /// property" <https://www.w3.org/TR/css-transforms-1/#transform-property>).
@@ -2750,6 +2753,7 @@ impl ComputedValues {
             mask_lists: None,
             // CSS Masking 1 §5.1: initial clip-path is `none`.
             clip_path: ClipPath::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // CSS Transforms 1 §4: initial transform is `none` (empty list).
             transform: empty_computed_transform_list(),
             translate: None,

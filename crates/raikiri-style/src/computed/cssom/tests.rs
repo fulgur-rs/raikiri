@@ -393,6 +393,14 @@ fn transform_box_serializes_the_computed_keyword() {
 }
 
 #[test]
+fn initial_letter_is_a_computed_property() {
+    assert_eq!(
+        ComputedProperty::from_name("initial-letter"),
+        Some(ComputedProperty::InitialLetter)
+    );
+}
+
+#[test]
 fn every_gap_rule_property_serializes_its_initial_value() {
     let initial = ComputedValues::initial();
     for &name in gap_rules::NAMES {

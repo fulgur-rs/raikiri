@@ -81,6 +81,7 @@ pub enum ComputedProperty {
     LetterSpacing,
     WordSpacing,
     ColumnSpan,
+    InitialLetter,
     AspectRatio,
     TransformBox,
     TextBoxTrim,
@@ -154,6 +155,7 @@ impl ComputedProperty {
         Self::LetterSpacing,
         Self::WordSpacing,
         Self::ColumnSpan,
+        Self::InitialLetter,
         Self::AspectRatio,
         Self::TransformBox,
         Self::TextBoxTrim,
@@ -229,6 +231,7 @@ impl ComputedProperty {
             "letter-spacing" => Self::LetterSpacing,
             "word-spacing" => Self::WordSpacing,
             "column-span" => Self::ColumnSpan,
+            "initial-letter" => Self::InitialLetter,
             "aspect-ratio" => Self::AspectRatio,
             "transform-box" => Self::TransformBox,
             "text-box-trim" => Self::TextBoxTrim,
@@ -380,6 +383,9 @@ impl ComputedProperty {
             }
             ComputedProperty::TextSpacingTrim => computed.text_spacing_trim.as_css_str(),
             ComputedProperty::ColumnSpan => computed.column_span.as_css_str(),
+            ComputedProperty::InitialLetter => {
+                return Some(computed.initial_letter.to_css_string());
+            }
             ComputedProperty::AspectRatio => {
                 return serialize_value(&PropertyValue::AspectRatio(computed.aspect_ratio));
             }
