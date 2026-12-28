@@ -56,11 +56,11 @@ pub(crate) fn generated_block_trim(
         if pseudo == own_side {
             return side == Side::End || !makes_marker_line(cascade, element);
         }
-        (!generated_line(cascade, element, side)
+        !generated_line(cascade, element, side)
             && !doc.nodes[element]
                 .children
                 .iter()
-                .any(|&child| takes_space(doc, cascade, child)))
+                .any(|&child| takes_space(doc, cascade, child))
     };
     // `text-box-trim` applies to block containers: an element with no box,
     // or an inline one, passes on only what its ancestors trim.
