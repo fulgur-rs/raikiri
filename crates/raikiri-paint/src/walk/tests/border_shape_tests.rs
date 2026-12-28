@@ -420,4 +420,24 @@ fn each_part_of_a_path_moves_toward_its_own_inside() {
         shrunk("M0 0H30V30H0Z M40 40H50", Fill::NonZero),
         vec![[1.0, 1.0, 29.0, 29.0]]
     );
+    // A part that crosses itself is two regions, each of which moves inward
+    // though the two wind opposite ways.
+    let bowtie = shrunk("M0 0L60 60H0L60 0Z", Fill::NonZero);
+    assert_eq!(bowtie.len(), 2, "{bowtie:?}");
+    for [x0, y0, x1, y1] in bowtie {
+        assert!(
+            x0 > 2.0 && x1 < 58.0 && (y0 > 0.5 || y1 < 59.5),
+            "{x0} {y0} {x1} {y1}"
+        );
+    }
+}
+
+#[test]
+fn content_stays_inside_both_regions_of_a_crossed_polygon() {
+    border_shape_pixel(
+        &format!(
+            "<div style='{BOX};border:2px solid black;overflow:hidden;border-shape:polygon(0 0, 100% 100%, 0 100%, 100% 0)'><div style='height:100%;background:green'></div></div>"
+        ),
+        &[((42, 20), GREEN), ((42, 64), GREEN), ((10, 42), WHITE)],
+    );
 }

@@ -372,7 +372,10 @@ fn basic_shape_path(
         }
         ResolvedShape::Polygon(points, rule) => {
             let mut path = BezPath::new();
-            add_polygon(&mut path, &shrink_polygon(points, shrink));
+            add_polygon(&mut path, &polygon_corners(points));
+            if shrink != 0.0 {
+                path = shrink_path(&path, shrink, fill(rule));
+            }
             (path, rule)
         }
         resolved => {
@@ -405,6 +408,7 @@ fn shrink_rect(rect: Rect, shrink: f64) -> Rect {
 /// with the new corners where neighbouring edges meet, as a mitred stroke
 /// along it has its inside edge. An inside that the moved edges close up is
 /// empty.
+#[cfg(test)]
 pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
     let corners = polygon_corners(points);
     if shrink == 0.0 || corners.len() < 3 {
@@ -434,9 +438,12 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
             .for_each(|part| part.push(point)),
         _ => {}
     });
+    // A part that crosses itself is cut where it does into loops that do
+    // not, each of which bounds its own region.
     let parts: Vec<Vec<Point>> = parts
         .into_iter()
         .map(polygon_corners)
+        .flat_map(simple_loops)
         .filter(|part| part.len() >= 3)
         .collect();
     let filled = |winding: i32| match rule {
@@ -465,6 +472,53 @@ pub(super) fn shrink_path(path: &BezPath, shrink: f64, rule: Fill) -> BezPath {
         add_polygon(&mut shrunk, &offset_polygon(part, inward * f64::from(own)));
     }
     shrunk
+}
+
+/// The polygon `corners` cut where its edges cross into loops whose edges
+/// do not, which together wind around each point as it does. Past
+/// [`MAX_LOOPS`] loops the rest are left as they are.
+fn simple_loops(corners: Vec<Point>) -> Vec<Vec<Point>> {
+    const MAX_LOOPS: usize = 256;
+    let mut pending = vec![corners];
+    let mut loops = Vec::new();
+    while let Some(corners) = pending.pop() {
+        let split = (pending.len() + loops.len() < MAX_LOOPS)
+            .then(|| crossing(&corners))
+            .flatten();
+        let Some((first, second, point)) = split else {
+            loops.push(corners);
+            continue;
+        };
+        let mut inner = vec![point];
+        inner.extend_from_slice(&corners[first + 1..=second]);
+        let mut outer = corners[..=first].to_vec();
+        outer.push(point);
+        outer.extend_from_slice(&corners[second + 1..]);
+        pending.extend([polygon_corners(inner), polygon_corners(outer)]);
+    }
+    loops
+}
+
+/// The first two edges of the polygon `corners` that cross, by the index of
+/// the corner each starts at, and the point where they do.
+fn crossing(corners: &[Point]) -> Option<(usize, usize, Point)> {
+    let count = corners.len();
+    let edge = |index: usize| (corners[index], corners[(index + 1) % count]);
+    (0..count).find_map(|first| {
+        let (a, b) = edge(first);
+        (first + 2..count)
+            .filter(|&second| !(first == 0 && second == count - 1))
+            .find_map(|second| {
+                let (c, d) = edge(second);
+                let side = |from: Point, to: Point, point: Point| (to - from).cross(point - from);
+                let crosses =
+                    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0;
+                crosses.then(|| {
+                    let along = (c - a).cross(d - c) / (b - a).cross(d - c);
+                    (first, second, a + (b - a) * along)
+                })
+            })
+    })
 }
 
 /// How many times the polygon `corners` winds around `point`, counted the
