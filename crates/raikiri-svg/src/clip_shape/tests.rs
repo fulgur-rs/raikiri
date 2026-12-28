@@ -143,6 +143,10 @@ fn an_inset_takes_one_to_four_sides_and_round_corners() {
         bounds_of(&rect_with("inset(-5px)")),
         Some([15.0, 5.0, 125.0, 65.0])
     );
+    assert_eq!(
+        bounds_of(&rect_with("inset(40px 0 20px 0)")),
+        Some([20.0, 43.3, 120.0, 43.3])
+    );
     assert_eq!(bounds_of(&rect_with("inset(10px round -1px)")), None);
     assert_eq!(bounds_of(&rect_with("inset(10px round)")), None);
     assert_eq!(bounds_of(&rect_with("inset(1px 2px 3px 4px 5px)")), None);
@@ -267,6 +271,7 @@ fn the_geometry_box_picks_the_reference_box() {
     assert_eq!(stroked("inset(0) fill-box stroke-box"), None);
     assert_eq!(stroked("inset(0) inset(1px)"), None);
     assert_eq!(stroked("frame-box"), None);
+    assert_eq!(stroked(" "), None);
     assert_eq!(stroked("square(1px)"), None);
     assert_eq!(stroked("url(#c)"), None);
 }

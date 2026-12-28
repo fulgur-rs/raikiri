@@ -94,12 +94,10 @@ pub(crate) fn resolve(
     // The definitions go last in the root, where they neither take its
     // first-child selectors nor come before what the author drew.
     let root = xml.root_element();
-    let Some(root_close) = source[..root.range().end]
+    // A root with an element inside it has an end tag.
+    let root_close = source[..root.range().end]
         .rfind("</")
-        .filter(|&close| close > root.range().start)
-    else {
-        return Ok(source);
-    };
+        .unwrap_or(root.range().end);
     let requests: Vec<(usize, Reference)> = clips
         .iter()
         .map(|(&index, (clip, _))| (index, clip.reference))
@@ -130,8 +128,8 @@ pub(crate) fn resolve(
         definitions.push_str(&definition);
         let value = format!("url(#{id})");
         // The reference takes the place of the declaration it stands for, so
-        // that it keeps that declaration's precedence.
-        let mut has_attribute = false;
+        // that it keeps that declaration's precedence. The element declares
+        // it in one of them, so one is always there.
         for attribute in node
             .attributes()
             .filter(|attribute| attribute.namespace().is_none())
@@ -139,7 +137,6 @@ pub(crate) fn resolve(
             match (attribute.name(), inline) {
                 ("clip-path", None) => {
                     edits.push((attribute.range(), format!("clip-path=\"{value}\"")));
-                    has_attribute = true;
                 }
                 ("style", Some(important)) => {
                     budget.bytes(attribute.value().len().saturating_mul(8))?;
@@ -152,14 +149,9 @@ pub(crate) fn resolve(
                     );
                     let style = super::escape_xml_attribute(&style);
                     edits.push((attribute.range(), format!("style=\"{style}\"")));
-                    has_attribute = true;
                 }
                 _ => {}
             }
-        }
-        if !has_attribute {
-            let at = transform_box::tag_insertion_point(&source, node);
-            edits.push((at..at, format!(" clip-path=\"{value}\"")));
         }
     }
     if definitions.is_empty() {
@@ -464,13 +456,11 @@ fn negative(offset: Offset) -> bool {
 /// One to four values for the top, right, bottom and left, as the box sides
 /// repeat them.
 fn expand(values: &[Offset]) -> [Offset; 4] {
-    match *values {
-        [all] => [all; 4],
-        [vertical, horizontal] => [vertical, horizontal, vertical, horizontal],
-        [top, horizontal, bottom] => [top, horizontal, bottom, horizontal],
-        [top, right, bottom, left, ..] => [top, right, bottom, left],
-        [] => [ZERO; 4],
-    }
+    let top = values.first().copied().unwrap_or(ZERO);
+    let right = values.get(1).copied().unwrap_or(top);
+    let bottom = values.get(2).copied().unwrap_or(top);
+    let left = values.get(3).copied().unwrap_or(right);
+    [top, right, bottom, left]
 }
 
 /// A `<length-percentage>`, a unitless number in user units as an SVG
@@ -633,7 +623,11 @@ fn inset_path(insets: &[Offset; 4], corners: &[Corner; 4], reference: Rect) -> B
             (0.0, 0.0)
         }
     });
-    let fit = |side: f64, a: f64, b: f64| if a + b > side { side / (a + b) } else { 1.0 };
+    // A side that rounding leaves a hair below zero holds no radius either.
+    let fit = |side: f64, a: f64, b: f64| {
+        let side = side.max(0.0);
+        if a + b > side { side / (a + b) } else { 1.0 }
+    };
     let scale = fit(inner_width, radii[0].0, radii[1].0)
         .min(fit(inner_width, radii[3].0, radii[2].0))
         .min(fit(inner_height, radii[0].1, radii[3].1))
