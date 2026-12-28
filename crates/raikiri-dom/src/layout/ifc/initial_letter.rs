@@ -4,7 +4,7 @@
 //! first one to the baseline of the last.
 
 use raikiri_style::ComputedValues;
-use raikiri_style::property::{Direction, FloatValue, WritingMode};
+use raikiri_style::property::{Direction, FloatValue, TextTransform, WritingMode};
 use raikiri_style::resolve::{ComputedLength, ComputedLengthPercentageOrAuto, ComputedLineHeight};
 use shodo::font::FontCollection;
 
@@ -51,15 +51,20 @@ pub(crate) fn initial_letter(
 ) -> Option<InitialLetter> {
     let (size, sink) = letter.initial_letter.used()?;
     // The paragraph's lines are measured in its first available font.
-    let root_metrics = super::ch::text_font_metrics(fonts, root, " ")?;
+    let (root_metrics, _) = super::ch::text_font_metrics(fonts, root, " ")?;
+    // The letter is measured as it is drawn, after `text-transform`.
+    let text = match letter.text_transform {
+        TextTransform::Uppercase | TextTransform::Capitalize => text.to_uppercase(),
+        TextTransform::Lowercase => text.to_lowercase(),
+        _ => text.to_owned(),
+    };
     // The letter's metrics for each px of its font size, read at a size
     // large enough that their rounding does not matter.
     const REFERENCE: f32 = 1000.0;
     let mut reference = letter.clone();
     reference.font_size = ComputedLength(REFERENCE);
-    let metrics = super::ch::text_font_metrics(fonts, &reference, text)?;
-    let ink_descent =
-        super::ch::text_ink_descent(fonts, &reference, text).unwrap_or(metrics.descent) / REFERENCE;
+    let (metrics, ink_descent) = super::ch::text_font_metrics(fonts, &reference, &text)?;
+    let ink_descent = ink_descent.unwrap_or(metrics.descent) / REFERENCE;
     let unit_metrics = shodo::font::FontMetrics {
         ascent: metrics.ascent / REFERENCE,
         descent: metrics.descent / REFERENCE,

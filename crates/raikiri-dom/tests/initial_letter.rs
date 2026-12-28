@@ -163,3 +163,27 @@ fn a_letter_that_sinks_more_lines_than_its_size_starts_at_the_first_line() {
         [[0.0, 42.0], [50.0, 18.0], [50.0, 42.0]]
     );
 }
+
+#[test]
+fn the_letter_is_measured_as_text_transform_draws_it() {
+    // Ahem's `É` has no ink below its baseline and `é` fills its em box, so
+    // the fourth line clears the letter only when it is drawn as `É`.
+    let fourth = |transform: &str, text: &str| {
+        let body = format!(
+            "<style>p::first-letter {{ initial-letter: 3; text-transform: {transform} }}</style>\
+             <p style='margin: 0; width: 230px'>{text}bc<br>def<br>ghi<br>jkl</p>"
+        );
+        origins(&body, &["jkl"])[0]
+    };
+    assert_eq!(fourth("uppercase", "é"), [0.0, 90.0]);
+    assert_eq!(fourth("lowercase", "É"), [80.0, 90.0]);
+}
+
+#[test]
+fn the_letter_is_measured_with_its_font_variation_settings() {
+    // Ahem has no axes, so the settings leave the letter as it is.
+    let body = "<style>p::first-letter { initial-letter: 3; \
+                font-variation-settings: 'wght' 700 }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(origins(body, &["A", "bc"]), [[0.0, 66.0], [80.0, 18.0]]);
+}
