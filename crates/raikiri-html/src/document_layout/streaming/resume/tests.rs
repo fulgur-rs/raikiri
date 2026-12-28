@@ -1125,6 +1125,56 @@ fn alternating_page_heights_can_extend_a_five_article_checkpoint() {
 }
 
 #[test]
+fn resuming_at_a_short_page_confirms_the_limit_with_both_page_heights() {
+    let first = "<!doctype html><style>@page { size:240px 160px; margin:0 }\
+        @page :left { size:240px 140px } body { margin:0; font:12px/18px serif }\
+        article { height:90px; overflow:clip } article + article { break-before:page }\
+        </style><body><article>A</article><article>B</article><article>C</article>\
+        <article>D</article><article>E</article>";
+    let rest = "<article style='height:430px'>F</article>";
+    let (expected, _) = batch(&format!("{first}{rest}"));
+    assert_eq!(expected.len(), 8);
+    let resources = RenderResources::new();
+    for limit in [8, 7] {
+        let config = LayoutConfig::builder()
+            .limits(
+                raikiri_traits::RenderLimits::builder()
+                    .max_document_pages(Some(limit))
+                    .build(),
+            )
+            .build();
+        let pages = Digests::default();
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, pages.clone());
+        stream.feed(first.as_bytes()).unwrap();
+        stream.flush_pages().unwrap();
+        let delivered = pages.0.borrow().clone();
+        assert!(!delivered.is_empty());
+        stream.feed(rest.as_bytes()).unwrap();
+        if limit == 7 {
+            assert!(matches!(
+                stream.flush_pages(),
+                Err(RenderError::LimitExceeded {
+                    kind: raikiri_traits::LimitKind::Pages,
+                    limit: 7,
+                    actual: 8,
+                })
+            ));
+            assert_eq!(*pages.0.borrow(), delivered);
+            continue;
+        }
+        stream.flush_pages().expect("eight pages fit");
+        assert!(stream.settings.resumed.get() > 0);
+        let StreamStatus::Completed(summary) = stream.finish().unwrap() else {
+            panic!("aborted");
+        };
+        assert_eq!(summary.page_count, 8);
+        assert!(expected.starts_with(&delivered));
+        assert_eq!(*pages.0.borrow(), expected);
+    }
+}
+
+#[test]
 fn alternating_widths_keep_streamed_groups_and_anchors_in_source_order() {
     let blocks: String = (0..40)
         .map(|id| {

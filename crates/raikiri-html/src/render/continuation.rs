@@ -1160,9 +1160,25 @@ impl Schedule {
     }
 }
 
+// The first step may be a lead page. When the remaining steps
+// alternate, try a three-entry schedule and verify every resulting
+// height, including those of newly discovered or renamed pages.
+fn continuation_steps(steps: &[f32]) -> &[f32] {
+    if let [_, a, b, ..] = steps
+        && a != b
+        && schedule_is_stable(steps, &steps[..3])
+    {
+        &steps[..3]
+    } else {
+        steps
+    }
+}
+
 /// Whether `next`, the schedule that the laid out pages give, has the heights
 /// of `used`, the one they were laid out with. Pages of another width are
 /// relaid out by the next continuation, so only heights have to match.
+/// Three entries repeat the last pair as in
+/// [`PageLayoutControl::with_page_sides`]. Other lengths repeat the last step.
 fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
     let common = next.len().min(used.len());
     // Even a subpixel step difference can move a break across a boundary.
@@ -1175,11 +1191,17 @@ fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
 
     // The paginator accumulates repeated steps with the same rounding as
     // an explicit schedule. Beyond its cache we need an explicit retry.
-    let Some(&step) = used.last() else {
+    let Some(step) = used.last() else {
         return false;
     };
+    let pattern = if used.len() == 3 {
+        &used[1..]
+    } else {
+        std::slice::from_ref(step)
+    };
     let tail = &next[common..];
-    if tail.len() > PageLayoutControl::MAX_CUMULATIVE_STEPS || tail.iter().any(|&size| size != step)
+    if tail.len() > PageLayoutControl::MAX_CUMULATIVE_STEPS
+        || tail.iter().zip(pattern.iter().cycle()).any(|(a, b)| a != b)
     {
         return false;
     }
@@ -1597,20 +1619,25 @@ impl<'a> Relayout<'a> {
         {
             steps.push(self.axis.block_size(*same_side));
         }
-        let control = PageLayoutControl::new(self.inputs.max_pages.map(|limit| {
+        let max_pages = self.inputs.max_pages.map(|limit| {
             limit
                 .saturating_sub(page as u32)
                 .saturating_add(skipped as u32)
-        }))
-        .with_cumulative_tail()
-        .with_abort_check(self.inputs.abort_check);
+        });
+        // Repeating a short last page can exhaust the budget before the
+        // next side's actual height is known. Keep only the allowed prefix
+        // until its steps agree, then confirm any overflow strictly.
+        let mut confirm_limit = false;
         #[cfg(feature = "rendering-diagnostics")]
         let mut changed = false;
-        for _pass in 0..MAX_SCHEDULE_PASSES {
+        let mut pass = 0;
+        while pass < MAX_SCHEDULE_PASSES || confirm_limit {
             #[cfg(feature = "rendering-diagnostics")]
-            if _pass > 0 {
+            if pass > 0 {
                 crate::rendering_diagnostics::record(|work| {
-                    if changed {
+                    if confirm_limit {
+                        work.retries.strict_page_limit += 1;
+                    } else if changed {
                         work.retries.height_changed += 1;
                     } else {
                         work.retries.schedule_short += 1;
@@ -1619,7 +1646,19 @@ impl<'a> Relayout<'a> {
             }
             #[cfg(test)]
             SCHEDULE_PASSES.with(|passes| passes.set(passes.get() + 1));
-            let laid_out = self.lay_out_steps(&steps, skipped, &control)?;
+            let used = continuation_steps(&steps);
+            let control = if confirm_limit || max_pages.is_none_or(|max| max as usize <= skipped) {
+                PageLayoutControl::new(max_pages)
+            } else {
+                PageLayoutControl::for_geometry_discovery(max_pages)
+            }
+            .with_abort_check(self.inputs.abort_check);
+            let control = if used.len() == 3 {
+                control.with_page_sides()
+            } else {
+                control.with_cumulative_tail()
+            };
+            let laid_out = self.lay_out_steps(used, skipped, &control)?;
             if schedule.misses_the_lead(&laid_out) {
                 return Ok(None); // cov:ignore: defensive; the lead page ends at a line or box edge, so the copy breaks there
             }
@@ -1629,13 +1668,13 @@ impl<'a> Relayout<'a> {
             #[cfg(feature = "rendering-diagnostics")]
             {
                 changed =
-                    !schedule_is_stable(&next_steps[..next_steps.len().min(steps.len())], &steps);
+                    !schedule_is_stable(&next_steps[..next_steps.len().min(used.len())], used);
                 crate::rendering_diagnostics::record(|work| {
                     work.schedules
                         .push(crate::rendering_diagnostics::SchedulePass {
                             first_page: page,
-                            pass: _pass,
-                            predicted: steps.len() - skipped,
+                            pass,
+                            predicted: used.len() - skipped,
                             actual: pages.len(),
                             height_changed: changed,
                             input_bytes: None,
@@ -1643,7 +1682,13 @@ impl<'a> Relayout<'a> {
                         })
                 });
             }
-            if !schedule_is_stable(&next_steps, &steps) {
+            let stable = schedule_is_stable(&next_steps, used);
+            let truncated = control.page_limit_reached();
+            if !stable || truncated {
+                pass += 1;
+                // Even the last discovery pass owes a strict check of a
+                // truncated prefix. A strict pass cannot truncate again.
+                confirm_limit = truncated && (stable || pass == MAX_SCHEDULE_PASSES);
                 steps = next_steps;
                 continue;
             }
@@ -1657,7 +1702,7 @@ impl<'a> Relayout<'a> {
                 self.geometry.page_box,
                 &pages,
                 &projection,
-                &control,
+                &PageLayoutControl::new(max_pages).with_abort_check(self.inputs.abort_check),
             )?; // cov:ignore: only a cancellation landing in this pass fails it; the first projection already met the same work limits
             return Ok(self.into_continuation(pages, resumed));
         }
