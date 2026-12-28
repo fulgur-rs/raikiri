@@ -3249,30 +3249,36 @@ impl SpecifiedValues {
             line_clamp: self.line_clamp,
             webkit_box_orient: self.webkit_box_orient,
             gap_rules: crate::computed::ComputedGapRules {
-                row_rule: {
-                    // Snap like `column-rule-width` below.
-                    let mut rule = resolve_border_with_width_provenance(
-                        gap_rule_width_basis(
-                            self.gap_rules.row_rule,
-                            self.gap_rules.lists.as_deref(),
-                            1,
-                        ),
+                row_rule: resolve_gap_rule(
+                    gap_rule_width_basis(
+                        self.gap_rules.row_rule,
+                        self.gap_rules.lists.as_deref(),
+                        1,
+                    ),
+                    self.gap_rules.row_rule.style,
+                    font_size,
+                    own_line_height,
+                    self.gap_rules.width_is_computed[1],
+                    ctx,
+                ),
+                widths: [
+                    (self.column_rule, self.border_width_is_computed[4]),
+                    (self.gap_rules.row_rule, self.gap_rules.width_is_computed[1]),
+                ]
+                .map(|(rule, width_is_computed)| {
+                    resolve_gap_rule(
+                        Border {
+                            style: BorderStyle::Solid,
+                            ..rule
+                        },
+                        BorderStyle::Solid,
                         font_size,
                         own_line_height,
-                        self.gap_rules.width_is_computed[1],
+                        width_is_computed,
                         ctx,
-                    );
-                    rule.style = self.gap_rules.row_rule.style;
-                    if ctx.border_width_device_scale.is_none() {
-                        let width = rule.width.px();
-                        rule.width = ComputedLength(if width > 0.0 {
-                            width.floor().max(1.0)
-                        } else {
-                            0.0
-                        });
-                    }
-                    rule
-                },
+                    )
+                    .width
+                }),
                 column_break: self.gap_rules.column_break,
                 row_break: self.gap_rules.row_break,
                 insets: self.gap_rules.insets.map(|inset| {
@@ -3316,28 +3322,14 @@ impl SpecifiedValues {
             text_group_align: self.text_group_align,
             column_span: self.column_span,
             aspect_ratio: self.aspect_ratio,
-            column_rule: {
-                let mut rule = resolve_border_with_width_provenance(
-                    gap_rule_width_basis(self.column_rule, self.gap_rules.lists.as_deref(), 0),
-                    font_size,
-                    own_line_height,
-                    self.border_width_is_computed[4],
-                    ctx,
-                );
-                rule.style = self.column_rule.style;
-                if ctx.border_width_device_scale.is_none() {
-                    // Preserve the output-neutral column-rule snap. Raster
-                    // contexts were already snapped to their device scale
-                    // by `resolve_border`.
-                    let width = rule.width.px();
-                    rule.width = ComputedLength(if width > 0.0 {
-                        width.floor().max(1.0)
-                    } else {
-                        0.0
-                    });
-                }
-                rule
-            },
+            column_rule: resolve_gap_rule(
+                gap_rule_width_basis(self.column_rule, self.gap_rules.lists.as_deref(), 0),
+                self.column_rule.style,
+                font_size,
+                own_line_height,
+                self.border_width_is_computed[4],
+                ctx,
+            ),
             column_width,
             column_height,
             column_wrap: self.column_wrap,
@@ -3760,6 +3752,37 @@ fn resolve_gap_rule_lists(
         styles: lists.styles.clone(),
         colors: lists.colors.clone(),
     }
+}
+
+/// A column or row rule computed from `basis`, keeping `style` as
+/// specified. Outside raster contexts, which `resolve_border` already
+/// snapped to their device scale, a nonzero width is floored to whole
+/// pixels, at least one.
+fn resolve_gap_rule(
+    basis: Border,
+    style: BorderStyle,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    width_is_computed: bool,
+    ctx: &ResolveContext,
+) -> crate::ComputedBorder {
+    let mut rule = resolve_border_with_width_provenance(
+        basis,
+        font_size,
+        own_line_height,
+        width_is_computed,
+        ctx,
+    );
+    rule.style = style;
+    if ctx.border_width_device_scale.is_none() {
+        let width = rule.width.px();
+        rule.width = ComputedLength(if width > 0.0 {
+            width.floor().max(1.0)
+        } else {
+            0.0
+        });
+    }
+    rule
 }
 
 /// The rule of axis `axis` (0 for columns, 1 for rows) whose width is

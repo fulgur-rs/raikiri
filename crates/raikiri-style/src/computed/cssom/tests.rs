@@ -399,3 +399,13 @@ fn initial_letter_is_a_computed_property() {
         Some(ComputedProperty::InitialLetter)
     );
 }
+
+#[test]
+fn every_gap_rule_property_serializes_its_initial_value() {
+    let initial = ComputedValues::initial();
+    for &name in gap_rules::NAMES {
+        let property = ComputedProperty::from_name(name).expect(name);
+        let text = property.serialize(&initial).expect(name);
+        assert!(!text.is_empty(), "{name}");
+    }
+}

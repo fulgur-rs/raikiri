@@ -2879,6 +2879,12 @@ mod tests;
 pub struct ComputedGapRules {
     /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
     pub row_rule: ComputedBorder,
+    /// The single `column-rule-width` and `row-rule-width`, absolutized and
+    /// snapped but not zeroed by a `none` or `hidden` style: CSS Gaps 1
+    /// computes them as specified, whatever the style, which is what
+    /// `getComputedStyle` reads. The rule widths in `column_rule` and
+    /// [`Self::row_rule`] stay zero for a rule that does not show.
+    pub widths: [ComputedLength; 2],
     /// `column-rule-break`.
     pub column_break: crate::property::RuleBreak,
     /// `row-rule-break`.
@@ -2919,6 +2925,8 @@ impl ComputedGapRules {
             style: BorderStyle::None,
             color: BorderColor::CurrentColor,
         },
+        // `medium`.
+        widths: [ComputedLength(3.0); 2],
         column_break: crate::property::RuleBreak::Normal,
         row_break: crate::property::RuleBreak::Normal,
         insets: [ComputedLengthPercentageOrNormal::Px(0.0); 8],

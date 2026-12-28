@@ -2811,6 +2811,7 @@ fn page_column_rule_width_snaps_authored_values_and_preserves_inherit() {
 
     let mut root = ComputedValues::initial();
     root.column_rule.width = crate::resolve::ComputedLength(74.0 / 1.5);
+    root.gap_rules.widths[0] = root.column_rule.width;
     root.column_rule.style = BorderStyle::Solid;
     let mut tree = RuleTree::empty();
     tree.add_stylesheet(
