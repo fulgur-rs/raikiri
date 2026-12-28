@@ -140,3 +140,26 @@ fn the_letter_spans_lines_of_any_line_height() {
         assert_eq!([a[1], ghi[1]], [letter, third], "{line_height}");
     }
 }
+
+#[test]
+fn the_letter_box_ends_at_the_bottom_of_its_ink() {
+    // Ahem's `É` has no ink below its baseline, so the letter's box ends on
+    // the third baseline and the fourth line is clear of it.
+    let body = "<style>p::first-letter { initial-letter: 3 }</style>\
+                <p style='margin: 0; width: 230px'>Ébc<br>def<br>ghi<br>jkl</p>";
+    assert_eq!(
+        origins(body, &["É", "ghi", "jkl"]),
+        [[0.0, 66.0], [80.0, 66.0], [0.0, 90.0]]
+    );
+}
+
+#[test]
+fn a_letter_that_sinks_more_lines_than_its_size_starts_at_the_first_line() {
+    // `2 4` is two lines tall, its top on the first line's cap height.
+    let body = "<style>p::first-letter { initial-letter: 2 4 }</style>\
+                <p style='margin: 0; width: 230px'>Abc<br>def<br>ghi</p>";
+    assert_eq!(
+        origins(body, &["A", "bc", "def"]),
+        [[0.0, 42.0], [50.0, 18.0], [50.0, 42.0]]
+    );
+}

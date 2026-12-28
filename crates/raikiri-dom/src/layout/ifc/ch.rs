@@ -140,3 +140,35 @@ pub(crate) fn text_font_metrics(
     let face = fonts.match_cluster(&font_query(&key)?, text)?;
     Some(fonts.metrics(face.id, key.size.0))
 }
+
+/// How far below the baseline the glyphs of `text` reach, at the computed
+/// font size of `cv`, in the face that `cv` selects for it: the bottom of
+/// their ink. `None` when no face is selected or no glyph has an outline.
+pub(crate) fn text_ink_descent(
+    fonts: &FontCollection,
+    cv: &raikiri_style::ComputedValues,
+    text: &str,
+) -> Option<f32> {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    let key = ChFontKey::new(
+        cv.font_family.clone(),
+        cv.font_size,
+        cv.font_weight,
+        cv.font_style,
+        cv.font_optical_sizing,
+    );
+    let face = fonts.match_cluster(&font_query(&key)?, text)?;
+    let data = fonts.font_data(face.id)?;
+    let font = skrifa::FontRef::from_index(data.data.as_ref(), data.index).ok()?;
+    let scale = key.size.0 / f32::from(font.head().ok()?.units_per_em());
+    let charmap = font.charmap();
+    let metrics = font.glyph_metrics(
+        skrifa::instance::Size::unscaled(),
+        skrifa::instance::LocationRef::default(),
+    );
+    text.chars()
+        .filter_map(|ch| metrics.bounds(charmap.map(ch)?))
+        .map(|bounds| -bounds.y_min * scale)
+        .reduce(f32::max)
+}

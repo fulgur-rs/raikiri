@@ -26,6 +26,10 @@ pub(crate) struct InitialLetter {
     /// letter that rises above its first line still starts at the
     /// paragraph's top, and the lines move down to make room for it.
     pub(crate) first_baseline: Option<f32>,
+    /// How much less room the letter's box takes below its baseline than
+    /// its descent: the box ends at the bottom of the letter's ink (CSS
+    /// Inline 3 §7.5.5).
+    pub(crate) descent_trim: f32,
 }
 
 /// The used line height of `cv` in px, with `metrics` of its font.
@@ -54,6 +58,8 @@ pub(crate) fn initial_letter(
     let mut reference = letter.clone();
     reference.font_size = ComputedLength(REFERENCE);
     let metrics = super::ch::text_font_metrics(fonts, &reference, text)?;
+    let ink_descent =
+        super::ch::text_ink_descent(fonts, &reference, text).unwrap_or(metrics.descent) / REFERENCE;
     let unit_metrics = shodo::font::FontMetrics {
         ascent: metrics.ascent / REFERENCE,
         descent: metrics.descent / REFERENCE,
@@ -76,14 +82,16 @@ pub(crate) fn initial_letter(
     // above the first line, and the lines move down to make room for it.
     let sink = sink as f32;
     let shift = ((size - sink) * line).max(0.0);
-    let cap_top = first_cap + ((sink - size) * line).max(0.0);
+    // A letter that sinks more lines than its size still starts at the
+    // first line (CSS Inline 3 §7.6.1).
+    let cap_top = first_cap;
     Some(InitialLetter {
         font_size,
         line_height: ascent + descent,
         top: cap_top - (ascent - unit_metrics.cap_height * font_size) - shift,
-        central_top: (size * line - ascent - descent) / 2.0 + ((sink - size) * line).max(0.0)
-            - shift,
+        central_top: (size * line - ascent - descent) / 2.0 - shift,
         first_baseline: (shift > 0.0).then_some(half_leading + root_metrics.ascent + shift),
+        descent_trim: descent - ink_descent * font_size,
     })
 }
 
@@ -102,14 +110,27 @@ impl InitialLetter {
         };
         // The letter moves along the block axis, from the side its lines
         // start on.
-        let (side, offset) = match cv.cssom_writing_mode {
-            WritingMode::VerticalRl => (&mut cv.margin.right, self.central_top),
-            WritingMode::VerticalLr => (&mut cv.margin.left, self.central_top),
-            WritingMode::SidewaysRl => (&mut cv.margin.right, self.top),
-            WritingMode::SidewaysLr => (&mut cv.margin.left, self.top),
-            _ => (&mut cv.margin.top, self.top),
+        let margin = &mut cv.margin;
+        let (start, offset) = match cv.cssom_writing_mode {
+            WritingMode::VerticalRl => (&mut margin.right, self.central_top),
+            WritingMode::VerticalLr => (&mut margin.left, self.central_top),
+            WritingMode::SidewaysRl => (&mut margin.right, self.top),
+            WritingMode::SidewaysLr => (&mut margin.left, self.top),
+            _ => (&mut margin.top, self.top),
         };
-        *side = offset_margin(side, offset);
+        *start = offset_margin(start, offset);
+        // Its box ends at the bottom of its ink, on the block-end side
+        // where its glyph faces down. A `vertical-lr` letter turns its
+        // descent to the block start, where its box is not trimmed.
+        let end = match cv.cssom_writing_mode {
+            WritingMode::VerticalRl | WritingMode::SidewaysRl => Some(&mut margin.left),
+            WritingMode::VerticalLr => None,
+            WritingMode::SidewaysLr => Some(&mut margin.right),
+            _ => Some(&mut margin.bottom),
+        };
+        if let Some(end) = end {
+            *end = offset_margin(end, -self.descent_trim);
+        }
     }
 }
 

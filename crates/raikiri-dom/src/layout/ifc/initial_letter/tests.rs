@@ -7,6 +7,7 @@ const LETTER: InitialLetter = InitialLetter {
     top: 2.0,
     central_top: -4.0,
     first_baseline: None,
+    descent_trim: 6.0,
 };
 
 fn applied(cv: ComputedValues) -> ComputedValues {
@@ -46,17 +47,40 @@ fn the_letter_keeps_its_authored_block_start_margin() {
 
 #[test]
 fn the_letter_moves_from_the_block_start_side_of_its_writing_mode() {
-    let side = |mode| {
+    let sides = |mode| {
         let mut cv = ComputedValues::initial();
         cv.cssom_writing_mode = mode;
         let cv = applied(cv);
-        [cv.margin.top, cv.margin.right, cv.margin.left]
+        [
+            cv.margin.top,
+            cv.margin.right,
+            cv.margin.bottom,
+            cv.margin.left,
+        ]
     };
     let px = ComputedLengthPercentageOrAuto::Px;
-    assert_eq!(side(WritingMode::VerticalRl), [px(0.0), px(-4.0), px(0.0)]);
-    assert_eq!(side(WritingMode::VerticalLr), [px(0.0), px(0.0), px(-4.0)]);
-    assert_eq!(side(WritingMode::SidewaysRl), [px(0.0), px(2.0), px(0.0)]);
-    assert_eq!(side(WritingMode::SidewaysLr), [px(0.0), px(0.0), px(2.0)]);
+    // The start side moves the letter, the end side under its glyph ends
+    // its box at its ink.
+    assert_eq!(
+        sides(WritingMode::HorizontalTb),
+        [px(2.0), px(0.0), px(-6.0), px(0.0)]
+    );
+    assert_eq!(
+        sides(WritingMode::VerticalRl),
+        [px(0.0), px(-4.0), px(0.0), px(-6.0)]
+    );
+    assert_eq!(
+        sides(WritingMode::VerticalLr),
+        [px(0.0), px(0.0), px(0.0), px(-4.0)]
+    );
+    assert_eq!(
+        sides(WritingMode::SidewaysRl),
+        [px(0.0), px(2.0), px(0.0), px(-6.0)]
+    );
+    assert_eq!(
+        sides(WritingMode::SidewaysLr),
+        [px(0.0), px(-6.0), px(0.0), px(2.0)]
+    );
 }
 
 #[test]
