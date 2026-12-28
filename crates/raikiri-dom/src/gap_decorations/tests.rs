@@ -941,6 +941,49 @@ fn ends_at_junctions_without_a_painted_crossing_are_caps() {
 }
 
 #[test]
+fn unbroken_rules_over_spanning_items_still_join_junctions() {
+    // The column rule runs over the item spanning both columns, so the row
+    // rule below that item joins it.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px;\
+         gap:10px;width:50px;rule:2px solid red;rule-visibility-items:between;\
+         column-rule-break:none;row-rule-interior-inset:overlap-join",
+        &["grid-column:1 / 3", ""],
+    );
+    assert_eq!(
+        summary(&rules),
+        [
+            (GapAxis::Column, [24.0, 0.0, 2.0, 20.0]),
+            (GapAxis::Row, [0.0, 24.0, 26.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
+fn rules_reach_only_the_middle_of_junctions_without_a_crossing_rule() {
+    // No column rule paints at the junction where the row rule breaks, so
+    // each piece reaches only half of it.
+    let rules = container_rules(
+        "display:grid;grid-template-columns:20px 20px;grid-template-rows:20px 20px;\
+         gap:10px;width:50px;row-rule:2px solid red;row-rule-break:intersection;\
+         row-rule-inset:overlap-join;column-rule:2px solid red;\
+         column-rule-visibility-items:between",
+        &["", "grid-column:2;grid-row:2"],
+    );
+    let rows: Vec<_> = summary(&rules)
+        .into_iter()
+        .filter(|(axis, _)| *axis == GapAxis::Row)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (GapAxis::Row, [0.0, 24.0, 25.0, 2.0]),
+            (GapAxis::Row, [25.0, 24.0, 25.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
 fn rules_between_flex_lines_meet_in_the_middle_of_junctions() {
     // The gaps between items abut the gap between the lines, so the pieces
     // of its rule reach only to the middle of each junction.
