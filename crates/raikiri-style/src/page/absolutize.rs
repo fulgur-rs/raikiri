@@ -699,9 +699,14 @@ pub(super) fn absolutize_in_page_context(
         PropertyValue::RowRuleWidth(width) => PropertyValue::RowRuleWidth(Length::Px(
             resolve_length(width, font_size, own_line_height, ctx).px(),
         )),
-        PropertyValue::GapRuleList(crate::property::GapRuleList::Width { row, list }) => {
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row,
+            list,
+            computed,
+        }) => {
             PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
                 row,
+                computed,
                 list: list
                     .iter()
                     .map(|item| crate::property::GapRuleListItem {

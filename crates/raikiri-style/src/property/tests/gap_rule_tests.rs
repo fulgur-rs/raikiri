@@ -269,6 +269,7 @@ fn longhands_parse_lists_and_repeats() {
                 item(Count(2), vec![Length::Px(1.0), Length::Px(3.0)]),
                 item(Auto, vec![Length::Px(4.0)]),
             ]),
+            computed: false,
         }))
     );
     assert_eq!(
@@ -427,6 +428,7 @@ fn gap_rule_lists_are_set_and_cleared_by_key() {
             GapRuleList::Width {
                 row: false,
                 list: Arc::from(Vec::new()),
+                computed: false,
             },
             PropertyKey::ColumnRuleWidth,
         ),
@@ -434,6 +436,7 @@ fn gap_rule_lists_are_set_and_cleared_by_key() {
             GapRuleList::Width {
                 row: true,
                 list: Arc::from(Vec::new()),
+                computed: false,
             },
             PropertyKey::RowRuleWidth,
         ),
@@ -441,6 +444,7 @@ fn gap_rule_lists_are_set_and_cleared_by_key() {
             GapRuleList::Color {
                 row: false,
                 list: Arc::from(Vec::new()),
+                sources: None,
             },
             PropertyKey::ColumnRuleColor,
         ),
@@ -448,6 +452,7 @@ fn gap_rule_lists_are_set_and_cleared_by_key() {
             GapRuleList::Color {
                 row: true,
                 list: Arc::from(Vec::new()),
+                sources: None,
             },
             PropertyKey::RowRuleColor,
         ),

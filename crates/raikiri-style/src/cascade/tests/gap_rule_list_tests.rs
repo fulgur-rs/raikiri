@@ -172,6 +172,7 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
             GapRuleList::Width {
                 row,
                 list: list(Length::Px(7.0)),
+                computed: false,
             },
             GapRuleList::Style {
                 row,
@@ -185,6 +186,7 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
                     b: 3,
                     a: 255,
                 })),
+                sources: None,
             },
         ] {
             crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
@@ -200,6 +202,7 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
         GapRuleList::Width {
             row: false,
             list: Arc::from(Vec::new()),
+            computed: false,
         },
         GapRuleList::Style {
             row: false,
@@ -208,6 +211,7 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
         GapRuleList::Color {
             row: false,
             list: Arc::from(Vec::new()),
+            sources: None,
         },
     ] {
         crate::cascade::inherit::apply_value(PropertyValue::GapRuleList(value), &mut target);
@@ -217,4 +221,66 @@ fn a_list_applied_directly_sets_the_list_and_its_first_value() {
     let lists = target.gap_rules.lists.as_deref().unwrap();
     assert!(lists.widths.iter().all(Option::is_some));
     assert!(lists.colors.iter().all(Option::is_some));
+}
+
+#[test]
+fn color_functions_in_lists_resolve_currentcolor_against_the_element_color() {
+    let mix = color_mix_of_red_and_white();
+    assert_eq!((mix.r, mix.a), (255, 255));
+    assert!(mix.g > 100);
+    let values_ = target(
+        "color: red; column-rule-color: color-mix(in srgb, currentcolor, white), blue, currentcolor",
+    );
+    let lists = values_.gap_rules.lists.as_deref().unwrap();
+    assert_eq!(
+        values(lists.colors[0].as_ref().unwrap()),
+        vec![
+            (GapRuleRepeat::Once, vec![BorderColor::Resolved(mix)]),
+            (
+                GapRuleRepeat::Once,
+                vec![BorderColor::Resolved(CssColor {
+                    r: 0,
+                    g: 0,
+                    b: 255,
+                    a: 255
+                })]
+            ),
+            (GapRuleRepeat::Once, vec![BorderColor::CurrentColor]),
+        ]
+    );
+    assert_eq!(values_.column_rule.color, BorderColor::Resolved(mix));
+
+    // One row rule color, the shorthands, and `repeat()` keep the function
+    // too.
+    for css in [
+        "row-rule-color: color-mix(in srgb, currentcolor, white)",
+        "row-rule: 1px solid color-mix(in srgb, currentcolor, white)",
+        "rule: repeat(2, 1px solid color-mix(in srgb, currentcolor, white))",
+        "rule-color: color-mix(in srgb, currentcolor, white), red",
+    ] {
+        let values_ = target(&format!("color: red; {css}"));
+        assert_eq!(
+            values_.gap_rules.row_rule.color,
+            BorderColor::Resolved(mix),
+            "{css}"
+        );
+        let colors = values_.gap_rules.lists.as_deref().unwrap().colors[1]
+            .clone()
+            .unwrap();
+        assert_eq!(colors[0].values[0], BorderColor::Resolved(mix), "{css}");
+    }
+    // A width function is not a color.
+    let values_ = target("row-rule: calc(1px + 1px) solid red");
+    assert!(values_.gap_rules.lists.is_none());
+}
+
+fn color_mix_of_red_and_white() -> CssColor {
+    match target("color: red; border-top-color: color-mix(in srgb, currentcolor, white)")
+        .border
+        .top
+        .color
+    {
+        BorderColor::Resolved(color) => color,
+        other => panic!("{other:?}"),
+    }
 }

@@ -5724,6 +5724,7 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
                 repeat: crate::property::GapRuleRepeat::Auto,
                 values: vec![Length::Em(2.0)],
             }]),
+            computed: false,
         }),
         PropertyValue::FontSizeRelative(RelativeFontSize::Larger),
         PropertyValue::FontSizeKeyword(crate::property::AbsoluteFontSize::Small),

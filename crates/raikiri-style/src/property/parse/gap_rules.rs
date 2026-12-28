@@ -116,16 +116,19 @@ fn parse_inset_quad(input: &mut Parser<'_, '_>) -> Option<[LengthOrNormal; 4]> {
 
 /// Parses a gap rule value list (CSS Gaps 1 section 5.1): a comma-separated
 /// list of values and `repeat()` items, at most one of them
-/// `repeat(auto, ...)`, each value parsed by `value`.
-fn parse_value_list<T>(
-    input: &mut Parser<'_, '_>,
+/// `repeat(auto, ...)`, each value parsed by `value` and kept with the
+/// text it was parsed from.
+fn parse_value_list<'i, T>(
+    input: &mut Parser<'i, '_>,
     value: impl Fn(&mut Parser<'_, '_>) -> Option<T> + Copy,
-) -> Option<Vec<GapRuleListItem<T>>> {
+) -> Option<Vec<GapRuleListItem<(T, &'i str)>>> {
     fn entire<'i, T>(
         input: &mut Parser<'i, '_>,
         value: impl Fn(&mut Parser<'_, '_>) -> Option<T>,
-    ) -> Result<T, ParseError<'i, ()>> {
-        input.parse_entirely(|i| value(i).ok_or_else(|| i.new_custom_error(())))
+    ) -> Result<(T, &'i str), ParseError<'i, ()>> {
+        let start = input.position();
+        let value = input.parse_entirely(|i| value(i).ok_or_else(|| i.new_custom_error(())))?;
+        Ok((value, input.slice_from(start).trim()))
     }
     // The list ends before a trailing `!important`, which the declaration
     // parser reads after the value.
@@ -167,12 +170,46 @@ fn parse_value_list<T>(
     (autos <= 1).then_some(items)
 }
 
-/// The single value of `items`, when it is one value outside `repeat()`.
-fn single<T: Copy>(items: &[GapRuleListItem<T>]) -> Option<T> {
+/// The single value of `items`, when it is one value outside `repeat()`
+/// with no color function that refers to `currentcolor`, which only a list
+/// keeps for the element's `color` to resolve.
+fn single<T: Copy>(items: &[GapRuleListItem<(T, &str)>]) -> Option<T> {
     match items {
-        [item] if item.repeat == GapRuleRepeat::Once => item.values.first().copied(),
+        [item] if item.repeat == GapRuleRepeat::Once && color_sources(items).is_none() => {
+            item.values.first().map(|&(value, _)| value)
+        }
         _ => None,
     }
+}
+
+/// The values of `items` without their text.
+fn values<T: Copy, U>(
+    items: &[GapRuleListItem<(T, &str)>],
+    part: impl Fn(T) -> U,
+) -> GapRuleValueList<U> {
+    items
+        .iter()
+        .map(|item| GapRuleListItem {
+            repeat: item.repeat,
+            values: item.values.iter().map(|&(value, _)| part(value)).collect(),
+        })
+        .collect()
+}
+
+/// For each value of `items` in order, the color function in its text that
+/// refers to `currentcolor`; `None` when no value has one.
+fn color_sources<T>(items: &[GapRuleListItem<(T, &str)>]) -> Option<GapRuleColorSources> {
+    let sources: GapRuleColorSources = items
+        .iter()
+        .flat_map(|item| &item.values)
+        .map(|&(_, source)| {
+            source
+                .contains('(')
+                .then(|| super::color::contextual_color_components(source))
+                .and_then(|components| components.into_iter().flatten().next())
+        })
+        .collect();
+    sources.iter().any(Option::is_some).then_some(sources)
 }
 
 /// Parses `column-rule-*` or `row-rule-*` color, style or width (by `row`
@@ -200,11 +237,12 @@ fn parse_gap_rule_longhands(kind: usize, input: &mut Parser<'_, '_>) -> Option<[
                     PropertyValue::RowRuleWidth(width),
                 ],
                 None => {
-                    let list: GapRuleValueList<Length> = Arc::from(items);
+                    let list = values(&items, |width| width);
                     [false, true].map(|row| {
                         PropertyValue::GapRuleList(GapRuleList::Width {
                             row,
                             list: list.clone(),
+                            computed: false,
                         })
                     })
                 }
@@ -218,7 +256,7 @@ fn parse_gap_rule_longhands(kind: usize, input: &mut Parser<'_, '_>) -> Option<[
                     PropertyValue::RowRuleStyle(style),
                 ],
                 None => {
-                    let list: GapRuleValueList<BorderStyle> = Arc::from(items);
+                    let list = values(&items, |style| style);
                     [false, true].map(|row| {
                         PropertyValue::GapRuleList(GapRuleList::Style {
                             row,
@@ -236,11 +274,13 @@ fn parse_gap_rule_longhands(kind: usize, input: &mut Parser<'_, '_>) -> Option<[
                     PropertyValue::RowRuleColor(color),
                 ],
                 None => {
-                    let list: GapRuleValueList<BorderColor> = Arc::from(items);
+                    let list = values(&items, |color| color);
+                    let sources = color_sources(&items);
                     [false, true].map(|row| {
                         PropertyValue::GapRuleList(GapRuleList::Color {
                             row,
                             list: list.clone(),
+                            sources: sources.clone(),
                         })
                     })
                 }
@@ -265,28 +305,24 @@ pub(crate) fn parse_column_rule_shorthand(input: &mut Parser<'_, '_>) -> Option<
 /// The width, style and color longhands of one axis (`row` or not) that a
 /// list of `<gap-rule>` values sets: three lists of the same shape, each
 /// rule setting what it leaves out to its initial value.
-fn gap_rule_shorthand_lists(row: bool, items: &[GapRuleListItem<Border>]) -> [PropertyValue; 3] {
-    fn part<T>(items: &[GapRuleListItem<Border>], part: fn(&Border) -> T) -> GapRuleValueList<T> {
-        items
-            .iter()
-            .map(|item| GapRuleListItem {
-                repeat: item.repeat,
-                values: item.values.iter().map(part).collect(),
-            })
-            .collect()
-    }
+fn gap_rule_shorthand_lists(
+    row: bool,
+    items: &[GapRuleListItem<(Border, &str)>],
+) -> [PropertyValue; 3] {
     [
         PropertyValue::GapRuleList(GapRuleList::Width {
             row,
-            list: part(items, |border| border.width),
+            list: values(items, |border| border.width),
+            computed: false,
         }),
         PropertyValue::GapRuleList(GapRuleList::Style {
             row,
-            list: part(items, |border| border.style),
+            list: values(items, |border| border.style),
         }),
         PropertyValue::GapRuleList(GapRuleList::Color {
             row,
-            list: part(items, |border| border.color),
+            list: values(items, |border| border.color),
+            sources: color_sources(items),
         }),
     ]
 }

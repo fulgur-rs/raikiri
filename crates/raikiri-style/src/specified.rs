@@ -2340,6 +2340,57 @@ impl SpecifiedValues {
                 crate::cascade::apply_value(value, self);
             }
         }
+        self.resolve_gap_rule_color_sources();
+    }
+
+    /// Resolve the color functions of the gap rule color lists that refer to
+    /// `currentcolor` against this element's `color`, and the single color
+    /// that mirrors each list's first value.
+    fn resolve_gap_rule_color_sources(&mut self) {
+        use crate::property::GapRuleListItem;
+        let Some(lists) = self.gap_rules.lists.as_mut() else {
+            return;
+        };
+        if lists.color_sources.iter().all(Option::is_none) {
+            return;
+        }
+        let lists = Arc::make_mut(lists);
+        for axis in 0..2 {
+            let (Some(sources), Some(colors)) = (
+                lists.color_sources[axis].take(),
+                lists.colors[axis].as_ref(),
+            ) else {
+                continue;
+            };
+            let mut sources = sources.iter();
+            let resolved: crate::property::GapRuleValueList<BorderColor> = colors
+                .iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&color| {
+                            sources
+                                .next()
+                                .and_then(Option::as_deref)
+                                .and_then(|source| {
+                                    crate::property::resolve_contextual_color(source, self.color)
+                                })
+                                .map_or(color, BorderColor::Resolved)
+                        })
+                        .collect(),
+                })
+                .collect();
+            if let Some(&first) = resolved.iter().find_map(|item| item.values.first()) {
+                if axis == 0 {
+                    self.column_rule.color = first;
+                } else {
+                    self.gap_rules.row_rule.color = first;
+                }
+            }
+            lists.colors[axis] = Some(resolved);
+        }
     }
 
     fn absolutize_with(
@@ -3153,7 +3204,7 @@ impl SpecifiedValues {
                         ),
                         font_size,
                         own_line_height,
-                        false,
+                        self.gap_rules.width_is_computed[1],
                         ctx,
                     );
                     rule.style = self.gap_rules.row_rule.style;
@@ -3178,6 +3229,7 @@ impl SpecifiedValues {
                 lists: self.gap_rules.lists.as_deref().map(|lists| {
                     Arc::new(resolve_gap_rule_lists(
                         lists,
+                        self.gap_rules.width_is_computed,
                         font_size,
                         own_line_height,
                         ctx,
@@ -3613,17 +3665,18 @@ pub(crate) fn orthogonal_multicol_root(
 /// specified.
 fn resolve_gap_rule_lists(
     lists: &crate::property::GapRuleLists,
+    width_is_computed: [bool; 2],
     font_size: ComputedLength,
     own_line_height: Option<ComputedLength>,
     ctx: &ResolveContext,
 ) -> crate::computed::ComputedGapRuleLists {
     use crate::property::GapRuleListItem;
-    let width = |width: Length| {
+    let width = |width: Length, computed: bool| {
         let px = crate::resolve::resolve_border_width_with_provenance(
             width,
             font_size,
             own_line_height,
-            false,
+            computed,
             ctx,
         )
         .px();
@@ -3633,12 +3686,16 @@ fn resolve_gap_rule_lists(
             px
         }
     };
-    let widths = lists.widths.each_ref().map(|list| {
-        list.as_ref().map(|list| {
+    let widths = std::array::from_fn(|axis| {
+        lists.widths[axis].as_ref().map(|list| {
             list.iter()
                 .map(|item| GapRuleListItem {
                     repeat: item.repeat,
-                    values: item.values.iter().map(|&value| width(value)).collect(),
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&value| width(value, width_is_computed[axis]))
+                        .collect(),
                 })
                 .collect()
         })

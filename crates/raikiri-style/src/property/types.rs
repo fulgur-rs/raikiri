@@ -8290,6 +8290,9 @@ pub enum GapRuleList {
         row: bool,
         /// The widths.
         list: GapRuleValueList<Length>,
+        /// Whether the widths are computed values already, as `inherit`
+        /// takes them, which are not snapped again.
+        computed: bool,
     },
     /// `column-rule-style` or `row-rule-style` (by `row`).
     Style {
@@ -8304,6 +8307,10 @@ pub enum GapRuleList {
         row: bool,
         /// The colors.
         list: GapRuleValueList<BorderColor>,
+        /// For each color of `list` in order, the color function that refers
+        /// to `currentcolor`, which the element's `color` resolves; `None`
+        /// when no color does.
+        sources: Option<GapRuleColorSources>,
     },
 }
 
@@ -8321,6 +8328,11 @@ impl GapRuleList {
     }
 }
 
+/// The color functions of a list of gap rule colors that refer to
+/// `currentcolor` (see [`GapRuleList::Color`]).
+#[doc(hidden)]
+pub type GapRuleColorSources = Arc<[Option<SmolStr>]>;
+
 /// The value lists of the gap rule longhands that are declared as lists,
 /// indexed by axis (0 for column rules, 1 for row rules); `None` where the
 /// longhand holds one value, in `column-rule` or [`GapRules::row_rule`].
@@ -8334,6 +8346,9 @@ pub struct GapRuleLists {
     pub styles: [Option<GapRuleValueList<BorderStyle>>; 2],
     /// `*-rule-color`.
     pub colors: [Option<GapRuleValueList<BorderColor>>; 2],
+    /// The color functions of `colors` that refer to `currentcolor`, until
+    /// the element's `color` resolves them.
+    pub color_sources: [Option<GapRuleColorSources>; 2],
 }
 
 /// The specified gap decoration values other than `column-rule-*`
@@ -8360,6 +8375,10 @@ pub struct GapRules {
     /// The longhands declared as lists of values; `None` when there are
     /// none.
     pub lists: Option<Arc<GapRuleLists>>,
+    /// Whether the rule widths of each axis (0 for columns, 1 for rows) are
+    /// computed values already, as `inherit` takes them. The single column
+    /// rule width keeps its own flag with the border widths.
+    pub(crate) width_is_computed: [bool; 2],
 }
 
 /// The initial inset: `0`.
@@ -8376,6 +8395,7 @@ impl GapRules {
         row_visibility: RuleVisibilityItems::Normal,
         overlap: RuleOverlap::RowOverColumn,
         lists: None,
+        width_is_computed: [false; 2],
     };
 
     /// Sets the list of the longhand `key` to `list` (`None` for a single
@@ -8391,10 +8411,16 @@ impl GapRules {
         match (key, list) {
             (_, Some(GapRuleList::Width { list, .. })) => lists.widths[axis] = Some(list),
             (_, Some(GapRuleList::Style { list, .. })) => lists.styles[axis] = Some(list),
-            (_, Some(GapRuleList::Color { list, .. })) => lists.colors[axis] = Some(list),
+            (_, Some(GapRuleList::Color { list, sources, .. })) => {
+                lists.colors[axis] = Some(list);
+                lists.color_sources[axis] = sources;
+            }
             (ColumnRuleWidth | RowRuleWidth, None) => lists.widths[axis] = None,
             (ColumnRuleStyle | RowRuleStyle, None) => lists.styles[axis] = None,
-            (_, None) => lists.colors[axis] = None,
+            (_, None) => {
+                lists.colors[axis] = None;
+                lists.color_sources[axis] = None;
+            }
         }
         if *lists == GapRuleLists::default() {
             self.lists = None;

@@ -3126,10 +3126,11 @@ fn retained_shorthand_keyword(
 }
 
 /// The gap rule value list that `inherit` takes for the longhand `key` from
-/// `inherited`, when its value there is a list.
+/// `inherited`, when its value there is a list, or the row rule width, which
+/// stays a computed value that is not snapped again.
 fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Option<PropertyValue> {
-    use crate::property::{GapRuleList, GapRuleListItem};
-    let lists = inherited.gap_rules.lists.as_deref()?;
+    use crate::property::{GapRuleList, GapRuleListItem, GapRuleRepeat};
+    let lists = inherited.gap_rules.lists.as_deref();
     let (row, kind) = match key {
         PropertyKey::ColumnRuleWidth => (false, 0),
         PropertyKey::ColumnRuleStyle => (false, 1),
@@ -3140,25 +3141,39 @@ fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Opti
         _ => return None,
     };
     let axis = usize::from(row);
+    // The single column rule width keeps its provenance with the border
+    // widths instead.
+    let single_width = || {
+        row.then(|| {
+            std::sync::Arc::from(vec![GapRuleListItem {
+                repeat: GapRuleRepeat::Once,
+                values: vec![Length::Px(inherited.gap_rules.row_rule.width().px())],
+            }])
+        })
+    };
     Some(PropertyValue::GapRuleList(match kind {
         0 => GapRuleList::Width {
             row,
-            list: lists.widths[axis]
-                .as_deref()?
-                .iter()
-                .map(|item| GapRuleListItem {
-                    repeat: item.repeat,
-                    values: item.values.iter().map(|&px| Length::Px(px)).collect(),
-                })
-                .collect(),
+            list: match lists.and_then(|lists| lists.widths[axis].as_deref()) {
+                Some(list) => list
+                    .iter()
+                    .map(|item| GapRuleListItem {
+                        repeat: item.repeat,
+                        values: item.values.iter().map(|&px| Length::Px(px)).collect(),
+                    })
+                    .collect(),
+                None => single_width()?,
+            },
+            computed: true,
         },
         1 => GapRuleList::Style {
             row,
-            list: lists.styles[axis].clone()?,
+            list: lists?.styles[axis].clone()?,
         },
         _ => GapRuleList::Color {
             row,
-            list: lists.colors[axis].clone()?,
+            list: lists?.colors[axis].clone()?,
+            sources: None,
         },
     }))
 }
@@ -4842,6 +4857,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::WebkitBoxOrient(v) => target.webkit_box_orient = v,
         PropertyValue::RowRuleWidth(v) => {
             target.gap_rules.row_rule.width = v;
+            target.gap_rules.width_is_computed[1] = false;
             target.gap_rules.set_list(None, PropertyKey::RowRuleWidth);
         }
         PropertyValue::RowRuleStyle(v) => {
@@ -4949,20 +4965,34 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
 /// first value as the single value that `column-rule` and the row rule hold,
 /// which says whether the rules paint at all.
 fn apply_gap_rule_list(list: crate::property::GapRuleList, target: &mut SpecifiedValues) {
-    use crate::property::{GapRuleList, GapRuleListItem};
+    use crate::property::{GapRuleList, GapRuleListItem, GapRuleRepeat};
     fn first<T: Copy>(list: &[GapRuleListItem<T>]) -> Option<T> {
         list.iter().find_map(|item| item.values.first().copied())
     }
     let key = list.key();
     match &list {
-        GapRuleList::Width { row, list } => {
+        GapRuleList::Width {
+            row,
+            list,
+            computed,
+        } => {
+            let axis = usize::from(*row);
+            target.gap_rules.width_is_computed[axis] = *computed;
             if let Some(width) = first(list) {
                 if *row {
                     target.gap_rules.row_rule.width = width;
                 } else {
                     target.column_rule.width = width;
-                    target.border_width_is_computed[4] = false;
+                    target.border_width_is_computed[4] = *computed;
                 }
+            }
+            // One inherited width is the single value, not a list.
+            if let [item] = &list[..]
+                && item.repeat == GapRuleRepeat::Once
+                && item.values.len() == 1
+            {
+                target.gap_rules.set_list(None, key);
+                return;
             }
         }
         GapRuleList::Style { row, list } => {
@@ -4974,7 +5004,9 @@ fn apply_gap_rule_list(list: crate::property::GapRuleList, target: &mut Specifie
                 }
             }
         }
-        GapRuleList::Color { row, list } => {
+        GapRuleList::Color { row, list, .. } => {
+            // A color function that refers to `currentcolor` replaces this
+            // once the element's `color` is known.
             if let Some(color) = first(list) {
                 if *row {
                     target.gap_rules.row_rule.color = color;
