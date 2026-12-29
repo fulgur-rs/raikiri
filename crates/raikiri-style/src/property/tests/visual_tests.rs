@@ -5624,3 +5624,72 @@ fn a_superellipse_computes_to_the_keyword_of_its_parameter() {
         CornerShape::Superellipse(3.0)
     );
 }
+
+// ── border-shape (CSS Borders 4 §7) ──
+
+fn border_shapes(source: &str) -> BorderShapes {
+    let value = parse_entire(source, "border-shape");
+    // Kept on one line: its `else` runs only when the test fails.
+    #[rustfmt::skip]
+    let Some(PropertyValue::BorderShape(BorderShape::Shapes(shapes))) = value else { panic!("{source}") };
+    *shapes
+}
+
+#[test]
+fn border_shape_parses_none() {
+    assert_eq!(
+        parse_entire("none", "border-shape"),
+        Some(PropertyValue::BorderShape(BorderShape::None))
+    );
+}
+
+#[test]
+fn border_shape_single_shape_defaults_to_the_half_border_box() {
+    let shapes = border_shapes("circle(50%)");
+    assert!(matches!(shapes.outer.shape, BasicShape::Circle(_)));
+    assert_eq!(shapes.outer.reference, None);
+    assert!(shapes.inner.is_none());
+    assert_eq!(shapes.outer_box(), BorderShapeBox::HalfBorderBox);
+    assert_eq!(shapes.inner_box(), None);
+}
+
+#[test]
+fn border_shape_two_shapes_default_to_the_border_and_padding_boxes() {
+    let shapes = border_shapes("inset(2px) circle()");
+    assert!(matches!(shapes.outer.shape, BasicShape::Inset(_)));
+    assert!(matches!(
+        shapes.inner.as_ref().map(|inner| &inner.shape),
+        Some(BasicShape::Circle(_))
+    ));
+    assert_eq!(
+        shapes.outer_box(),
+        BorderShapeBox::Geometry(GeometryBox::BorderBox)
+    );
+    assert_eq!(
+        shapes.inner_box(),
+        Some(BorderShapeBox::Geometry(GeometryBox::PaddingBox))
+    );
+}
+
+#[test]
+fn border_shape_takes_a_reference_box_after_each_shape() {
+    let shapes = border_shapes("circle() half-border-box ellipse() Content-Box");
+    assert_eq!(shapes.outer_box(), BorderShapeBox::HalfBorderBox);
+    assert_eq!(
+        shapes.inner_box(),
+        Some(BorderShapeBox::Geometry(GeometryBox::ContentBox))
+    );
+}
+
+#[test]
+fn border_shape_rejects_other_values() {
+    for source in [
+        "circle() circle() circle()",
+        "circle() nowhere",
+        "border-box",
+        "half-border-box circle()",
+        "",
+    ] {
+        assert_eq!(parse_entire(source, "border-shape"), None, "{source}");
+    }
+}

@@ -83,6 +83,7 @@ pub fn supported_property_names() -> &'static [&'static str] {
         "border-right-color",
         "border-right-style",
         "border-right-width",
+        "border-shape",
         "border-spacing",
         "border-style",
         "border-top",

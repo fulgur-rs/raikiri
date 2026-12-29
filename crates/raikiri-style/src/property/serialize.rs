@@ -735,6 +735,7 @@ pub fn serialize_value(value: &PropertyValue) -> Option<String> {
         | PropertyValue::MaskPosition(..)
         | PropertyValue::Mask(..)
         | PropertyValue::ClipPath(..)
+        | PropertyValue::BorderShape(..)
         | PropertyValue::ShapeOutside(..)
         | PropertyValue::ShapeMargin(..)
         | PropertyValue::ShapeImageThreshold(..)

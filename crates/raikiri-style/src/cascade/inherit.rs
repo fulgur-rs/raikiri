@@ -4142,6 +4142,7 @@ pub(crate) fn resolve_against_inherited(
         | PropertyValue::MaskComposite(_)
         | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
+        | PropertyValue::BorderShape(_)
         | PropertyValue::InitialLetter(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — non-inherited, embedded length-percentage/
@@ -4839,6 +4840,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::MaskComposite(v) => target.mask_composite = Some(v),
         PropertyValue::MaskMode(v) => target.mask_mode = Some(v),
         PropertyValue::ClipPath(v) => target.clip_path = v,
+        PropertyValue::BorderShape(v) => target.border_shape = v,
         PropertyValue::InitialLetter(v) => target.initial_letter = v,
         PropertyValue::Transform(v) => target.transform = v,
         PropertyValue::Translate(v) => target.translate = v,

@@ -49,6 +49,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 mod background_image;
 mod border_image;
+mod border_shape;
 mod box_layers;
 mod box_paint;
 mod child_frames;
@@ -2446,6 +2447,7 @@ fn walk_document(
             .iter()
             .any(|cv| !cv.backdrop_filter.is_empty()),
         clip_outlines: svg_clip::SvgClipOutlines::default(),
+        overflow_shapes: std::collections::HashMap::new(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this
@@ -2954,6 +2956,10 @@ pub(crate) struct BackgroundEnv {
     /// The caller of such a pass isolates the background group that blended
     /// layers need.
     pub layers: Option<(usize, usize)>,
+    /// The bounds of the border of a box with a `border-shape`, which a
+    /// `border-area` layer paints over: the painter clips it to the border
+    /// in place of the border ring.
+    pub shaped_border: Option<Rect>,
 }
 
 /// Whether a background layer of `cv` is clipped to the text.
@@ -3133,13 +3139,17 @@ fn paint_element_background_layers(
     // CSS Compositing and Blending 1 §3.4.3: a layer with a blend mode
     // blends with the layers and the color under it, and the background is
     // an isolated group, so nothing under the box shows through the blend.
+    // A shaped border can reach outside the box, and so can the layers that
+    // paint over it.
     let group = background_blends(layers).then(|| {
-        Rect::new(
+        let group = Rect::new(
             abs_x.into(),
             abs_y.into(),
             (abs_x + width).into(),
             (abs_y + height).into(),
-        )
+        );
+        env.shaped_border
+            .map_or(group, |bounds| group.union(bounds))
     });
     if let ([layer], None) = (layers, group) {
         paint(scene, bg, layer, &layer.image, true, warnings);

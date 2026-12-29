@@ -1650,6 +1650,7 @@ pub(crate) fn parse_property_grammar(
         // Grammar (`<basic-shape>`-free subset — see `ClipPath` doc's
         // scope carving note): `<clip-source> | <geometry-box> | none`.
         "clip-path" => parse_clip_path(input).map(PropertyValue::ClipPath),
+        "border-shape" => parse_border_shape(input).map(PropertyValue::BorderShape),
         // CSS Shapes 1 §4.
         "shape-outside" => parse_shape_outside(input).map(PropertyValue::ShapeOutside),
         "shape-margin" => {

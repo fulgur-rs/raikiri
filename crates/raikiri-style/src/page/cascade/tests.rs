@@ -4738,7 +4738,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 240;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 241;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -5510,6 +5510,14 @@ property_key_samples! {
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
+    // CSS Borders 4 §7 — a single non-initial shape.
+    BorderShape => PropertyValue::BorderShape(crate::property::BorderShape::Shapes(Box::new(crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape { radius: None, position: None }),
+                    reference: None,
+                },
+                inner: None,
+            }))),
     // CSS Shapes 1 §6 — non-initial.
     ShapeOutside => PropertyValue::ShapeOutside(crate::property::ShapeOutside::Box(
         crate::property::ShapeBox::BorderBox,
@@ -6164,6 +6172,7 @@ property_value_variant_registry! {
     MaskMode,
     Mask,
     ClipPath,
+    BorderShape,
     ShapeOutside,
     ShapeMargin,
     ShapeImageThreshold,
@@ -7106,7 +7115,10 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `clip-path` (§5.1) — no embedded length at all (no
             // `<basic-shape>` support, `ClipPath` doc's scope note), so
             // `None` here needs no `BackgroundImage`-style caveat.
-            | PropertyValue::ClipPath(_) => None,
+            | PropertyValue::ClipPath(_)
+            // `border-shape` keeps its lengths for the painter, as
+            // `clip-path` does.
+            | PropertyValue::BorderShape(_) => None,
             // `shape-outside` lengths are resolved by layout against the
             // float's boxes, and `shape-image-threshold` is a number.
             PropertyValue::ShapeOutside(_) | PropertyValue::ShapeImageThreshold(_) => None,

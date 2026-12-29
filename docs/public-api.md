@@ -263,7 +263,9 @@ It decides whether adding a variant or a field breaks a consumer. The rule is:
    - sets that a specification closes, which a source matches without a
      catch-all arm: `Direction`, `DomMutationError` (DOM §4.2.3 names a
      `HierarchyRequestError` and a `NotFoundError` and no other failure),
-     `FontFamilyKind`, `SvgFontFamily` and `SvgFontStyle`;
+     `FontFamilyKind`, `SvgFontFamily`, `SvgFontStyle` and `BorderShapeBox`
+     (CSS Borders 4 §7.3 allows `half-border-box` or a `<geometry-box>` and
+     nothing else);
    - the computed values of `raikiri-style`: `ComputedLength`, every other
      `Computed…` type, `VerticalLogicalSize` and the calc helpers
      (`CalcLengthPercentage`, `ComparedPercentage`). The engine converts them
@@ -290,6 +292,7 @@ raikiri_layout_geometry::Point
 raikiri_layout_geometry::Size
 raikiri_style::Atom
 raikiri_style::AttrValue
+raikiri_style::BorderShapeBox
 raikiri_style::ComputedBorderSpacing
 raikiri_style::ComputedColumnWidth
 raikiri_style::ComputedFlexBasis
