@@ -5,8 +5,8 @@ use super::child_frames::{ChildFrames, ChildPlan};
 use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
-use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
-use super::{paint_generated_pseudo_in, push_overflow_clip};
+use super::paint_generated_pseudo_in;
+use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks, overflow_shape_key};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
@@ -502,7 +502,23 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         ) {
             self.begin_clip_scope(!element.paints_on_page);
             let transform = self.scene.transform;
-            let clip = push_overflow_clip(self.scene, resolved, &page_box);
+            let shape = self.overflow_shape(element, resolved);
+            let clip = super::border_shape::push_shaped_overflow_clip(
+                self.scene,
+                shape.as_ref(),
+                resolved,
+                &page_box,
+            );
+            match shape {
+                Some(shape) => {
+                    self.overflow_shapes
+                        .insert(overflow_shape_key(node_id, resolved), shape);
+                }
+                None => {
+                    self.overflow_shapes
+                        .remove(&overflow_shape_key(node_id, resolved));
+                }
+            }
             self.stack.push(PaintFrame::PopClip);
             self.opened_overflow_clip(node_id, resolved, transform);
             overflow_clip_pushed = Some((resolved, transform));

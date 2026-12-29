@@ -22,10 +22,10 @@ use crate::computed::{
     ComputedMaskLists, CustomPropertyEnvironment, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
-    BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
-    FilterFunction, FontFeatureSettings, FontLanguageOverride, FontPaletteValue,
-    FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue, HyphenateCharacter,
-    ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
+    BackgroundImage, BasicShape, BorderShape, BorderShapes, ClipPath, ContentComponent,
+    ContentList, CounterStyle, FilterFunction, FontFeatureSettings, FontLanguageOverride,
+    FontPaletteValue, FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue,
+    HyphenateCharacter, ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -202,6 +202,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         mask_layers,
         mask_lists,
         clip_path,
+        border_shape,
         initial_letter: _,
         transform,
         translate: _,
@@ -289,6 +290,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + mask_layers_heap(mask_layers, &parent.mask_layers)
         + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
+        + border_shape_heap(border_shape)
         + shape_outside_heap(shape_outside)
         + offset_path_heap(offset_path)
         + list(transform, &parent.transform, |_| 0)
@@ -611,6 +613,17 @@ fn clip_path_heap(value: &ClipPath) -> u64 {
         ClipPath::BasicShape { shape, .. } => basic_shape_heap(shape),
         _ => 0,
     }
+}
+
+/// `border-shape` is not inherited either; its shapes sit in one box.
+fn border_shape_heap(value: &BorderShape) -> u64 {
+    let BorderShape::Shapes(shapes) = value else {
+        return 0;
+    };
+    let shape = |shape: &BasicShape| basic_shape_heap(shape) - size_of::<BasicShape>() as u64;
+    size_of::<BorderShapes>() as u64
+        + shape(&shapes.outer.shape)
+        + shapes.inner.as_ref().map_or(0, |inner| shape(&inner.shape))
 }
 
 /// `shape-outside` is not inherited, and the node holds its own copy.

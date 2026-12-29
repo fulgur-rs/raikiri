@@ -201,11 +201,18 @@ impl ElementBackgroundLayer<'_> {
             self.clip
         };
         let positioning = self.positioning(&edges, visible.url.as_ref(), warnings);
-        if matches!(clip, VisualBox::BorderArea) && edges.has_ring() {
+        let shaped_border = self
+            .env
+            .shaped_border
+            .filter(|_| matches!(clip, VisualBox::BorderArea));
+        if matches!(clip, VisualBox::BorderArea) && edges.has_ring() && shaped_border.is_none() {
             self.paint_border_ring(scene, warnings, &edges);
             return;
         }
-        let (painting, radius_inset) = edges.painting_area(clip, bleed_inset);
+        let (painting, radius_inset) = match shaped_border {
+            Some(bounds) => (bounds, (0.0, 0.0, 0.0, 0.0)),
+            None => edges.painting_area(clip, bleed_inset),
+        };
         // Guard against negative or inverted rect after inset (e.g. border larger than box)
         if painting.x1 <= painting.x0 || painting.y1 <= painting.y0 {
             return;

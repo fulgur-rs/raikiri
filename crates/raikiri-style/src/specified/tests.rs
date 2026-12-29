@@ -559,6 +559,18 @@ fn parent_fixture() -> ComputedValues {
         }]),
         mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
+        border_shape: crate::property::BorderShape::Shapes(Box::new(
+            crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape {
+                        radius: None,
+                        position: None,
+                    }),
+                    reference: None,
+                },
+                inner: None,
+            },
+        )),
         // CSS Shapes 1 §6: all three are non-inherited.
         shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),
         shape_margin: crate::Length::Px(4.0),

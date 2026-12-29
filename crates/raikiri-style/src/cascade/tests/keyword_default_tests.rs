@@ -220,6 +220,15 @@ pub(super) const CASES: &[(&str, bool, &[&str])] = &[
         &["circle(10px)", "inset(2px)", "polygon(0 0, 10px 0, 0 10px)"],
     ),
     (
+        "border-shape",
+        false,
+        &[
+            "circle(10px)",
+            "inset(2px) circle()",
+            "polygon(0 0, 10px 0, 0 10px)",
+        ],
+    ),
+    (
         "shape-outside",
         false,
         &["circle(10px)", "border-box", "inset(2px) content-box"],

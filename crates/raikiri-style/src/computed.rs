@@ -15,20 +15,20 @@ use smol_str::SmolStr;
 use crate::property::{
     AbsoluteFontSize, AlignSelfValue, AspectRatioValue, BackgroundAttachment, BackgroundImage,
     BackgroundRepeat, BackgroundRepeatKeyword, BorderCollapseValue, BorderColor,
-    BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakBetween, BreakInside, CaptionSideValue, ClearValue,
-    ClipPath, ColumnCountValue, ColumnFillValue, ColumnSpanValue, ColumnWrapValue, Contain,
-    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
-    CssColor, Direction, DisplayValue, EmptyCellsValue, FilterFunction, FlexDirectionValue,
-    FlexWrapValue, FloatValue, FontFamilyKind, FontFamilyName, FontFeatureSettings, FontKerning,
-    FontLanguageOverride, FontOpticalSizing, FontPaletteValue, FontStyle, FontSynthesisValue,
-    FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
-    FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
-    GridLineValue, GridTemplateAreasValue, HangingPunctuation, HyphenateCharacter,
-    HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak, LineClamp,
-    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode, MixBlendMode,
-    ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue, OverflowWrap,
-    OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, ShapeOutside, Sides,
+    BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderShape,
+    BorderStyle, BoxDecorationBreak, BoxSizing, BreakBetween, BreakInside, CaptionSideValue,
+    ClearValue, ClipPath, ColumnCountValue, ColumnFillValue, ColumnSpanValue, ColumnWrapValue,
+    Contain, ContainerType, ContentAlignmentValue, ContentComponent, ContentList,
+    CounterResetValue, CssColor, Direction, DisplayValue, EmptyCellsValue, FilterFunction,
+    FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyKind, FontFamilyName,
+    FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue,
+    FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
+    FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
+    GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, HangingPunctuation,
+    HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering, Isolation, LineBreak,
+    LineClamp, ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode,
+    MixBlendMode, ObjectFit, OffsetPath, OffsetRotate, OutlineColor, OutlineStyle, OverflowValue,
+    OverflowWrap, OverflowXY, PositionValue, RubyPosition, SelfAlignmentValue, ShapeOutside, Sides,
     TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge, TextBoxTrim,
     TextCombineUpright, TextDecorationColor, TextDecorationLine, TextDecorationSkipInk,
     TextDecorationSkipSpaces, TextDecorationStyle, TextEmphasisHEdge, TextEmphasisPosition,
@@ -2096,6 +2096,10 @@ pub struct ComputedValues {
     /// Masking Level 1 §5.1 "Basic Shapes: the clip-path property"
     /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>).
     pub clip_path: ClipPath,
+    /// `border-shape`. **non-inherited**, initial: [`BorderShape::None`]
+    /// (CSS Borders 4 §7 <https://drafts.csswg.org/css-borders-4/#border-shape>).
+    /// As specified, like [`Self::clip_path`].
+    pub border_shape: BorderShape,
     /// `initial-letter` (CSS Inline 3 §7.2). **non-inherited**, initial
     /// `normal`.
     pub initial_letter: crate::property::InitialLetter,
@@ -2753,6 +2757,7 @@ impl ComputedValues {
             mask_lists: None,
             // CSS Masking 1 §5.1: initial clip-path is `none`.
             clip_path: ClipPath::None,
+            border_shape: BorderShape::None,
             initial_letter: crate::property::InitialLetter::Normal,
             // CSS Transforms 1 §4: initial transform is `none` (empty list).
             transform: empty_computed_transform_list(),

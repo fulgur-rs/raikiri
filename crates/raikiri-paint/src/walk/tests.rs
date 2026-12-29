@@ -6,6 +6,7 @@ use raikiri_style::property::ContentComponent;
 use raikiri_style::{ComputedLengthPercentage, build_rule_tree, cascade};
 use raikiri_traits::PaintRect;
 
+mod border_shape_tests;
 mod canvas_sharing_tests;
 mod conic_budget_tests;
 mod empty_clip_tests;

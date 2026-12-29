@@ -630,10 +630,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
             "background-clip border-area text union (CSS Backgrounds 4 §2.6) requires glyph + border-area compositing not implemented",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html",
-            "border-shape inset(0) background-position interaction not implemented (CSS Borders 4)",
-        ),
-        (
             "css/css-backgrounds/background-clip/clip-border-shape-table-part-background.html",
             "table-part background with border-shape not implemented",
         ),
