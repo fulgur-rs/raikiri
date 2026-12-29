@@ -88,3 +88,37 @@ fn the_origin_of_a_chain_of_positioned_boxes_takes_steps_that_follow_its_length(
         "the origin of a chain of {DEPTH} positioned boxes took {steps} steps"
     );
 }
+
+#[test]
+fn in_flow_origins_round_from_parent_to_child() {
+    let mut doc = Document::new();
+    let mut parent = 0;
+    for delta in [16_777_216.0, -16_777_216.0, 0.5] {
+        parent = doc.append_element(Some(parent), "div", Some("display:block"));
+        doc.nodes[parent].layout.location = Point {
+            x: delta,
+            y: -delta,
+        };
+    }
+    let origin = doc.layout_origin_of(parent);
+    assert_eq!(origin, Some(Point { x: 0.5, y: -0.5 }));
+    assert_eq!(
+        origin,
+        doc.layout_origin_of_at_depth(parent, 0, &mut super::OriginWalk::default())
+    );
+    assert_eq!(doc.layout_origin_of(doc.node_count()), None);
+}
+
+#[test]
+fn in_flow_origins_keep_the_general_walk_limit() {
+    let mut doc = Document::new();
+    let child = doc.append_element(Some(0), "div", Some("display:block"));
+    // Deliberately malformed to exercise the defensive depth limit.
+    doc.nodes[child].parent = Some(child);
+    doc.nodes[child].layout.location.x = 1.0;
+    LAYOUT_ORIGIN_STEPS.with(|steps| steps.set(0));
+    let expected = doc.layout_origin_of_at_depth(child, 0, &mut super::OriginWalk::default());
+    let steps = LAYOUT_ORIGIN_STEPS.with(|steps| steps.replace(0));
+    assert_eq!(doc.layout_origin_of(child), expected);
+    assert_eq!(LAYOUT_ORIGIN_STEPS.with(std::cell::Cell::get), steps);
+}
