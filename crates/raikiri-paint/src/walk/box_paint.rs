@@ -372,11 +372,31 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // sliced box draws a whole outline around itself, like the
         // pieces of an inline box.
         // The outline follows the shape of a whole box; that of a slice or
-        // of a box a page cuts runs around its rectangle, which is where
-        // the slice and the page area cut it.
+        // of a box a page break cuts runs around its rectangle, which is
+        // where the slice and the page break cut it. The page area still
+        // clips the outline of a whole box.
+        let cut = self.page_cut(element);
         match &shaped {
-            Some(paths) if !sliced && self.page_cut(element).is_none() => {
+            Some(paths) if !sliced && !cut.is_some_and(|cut| cut.from_before || cut.after) => {
+                let clip = cut.and_then(|cut| {
+                    let bounds = super::border_shape::shaped_outline_bounds(cv, paths);
+                    let ring = (
+                        bounds.x0 as f32,
+                        bounds.y0 as f32,
+                        bounds.width() as f32,
+                        bounds.height() as f32,
+                    );
+                    page_area_clip(ring, cut.area, true)
+                });
+                if let Some(clip) = clip {
+                    self.scene
+                        .scene
+                        .push_clip_layer(self.geometry.page_clip_transform, &clip);
+                }
                 super::border_shape::paint_shaped_outline(&mut *self.scene, cv, paths);
+                if clip.is_some() {
+                    self.scene.pop_layer();
+                }
             }
             _ if paints_own_box => self.paint_outline(
                 element,
@@ -435,8 +455,8 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             &cv.outline,
             cv.outline_offset,
             cv.color,
-            // At a page cut the ring meets the bars square.
-            (cut.is_none() && raikiri_dom::paint_rules::border_radius_applies(cv))
+            // At a page break the ring meets the bars square.
+            (bars.is_none() && raikiri_dom::paint_rules::border_radius_applies(cv))
                 .then_some(&cv.border_radius),
         );
         if let Some(cut) = bars {

@@ -761,6 +761,32 @@ fn the_outline_of_a_shaped_box_a_page_cuts_runs_around_its_rectangle() {
 }
 
 #[test]
+fn the_outline_of_a_shaped_box_inside_the_page_area_follows_its_shape() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:30px;top:10px;width:40px;height:40px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |x: usize, y: usize| &pages[0][(y * 100 + x) * 4..][..4];
+    // The circle's outline passes above the middle of the box, and the
+    // corner of the box's rectangle stays clear.
+    assert_eq!(pixel(50, 27), &BLUE);
+    assert_eq!(pixel(27, 27), &WHITE);
+}
+
+#[test]
+fn the_page_area_clips_the_outline_of_a_shaped_box_at_its_side() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:2px;top:10px;width:40px;height:40px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |x: usize, y: usize| &pages[0][(y * 100 + x) * 4..][..4];
+    assert_eq!(pixel(0, 50), &BLUE);
+    assert_eq!(pixel(1, 27), &WHITE);
+}
+
+#[test]
 fn the_outline_of_a_rounded_inline_box_follows_its_corners() {
     let body = "<div style='position:absolute;left:20px;top:20px;font-size:40px;line-height:1'><span style='border-radius:20px;outline:4px solid blue;padding:0 20px;background:green'></span></div>";
     // The top of the outline over the middle of the box is past the

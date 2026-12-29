@@ -435,6 +435,13 @@ pub(super) fn paint_shaped_inset_box_shadows(
     }
 }
 
+/// The bounds of the outline of a box with the style `cv` and the border
+/// shape `paths`: those of the outside edge of the outline.
+pub(super) fn shaped_outline_bounds(cv: &ComputedValues, paths: &BorderShapePaths) -> Rect {
+    let outside = f64::from(cv.outline.width().px()) + f64::from(cv.outline_offset.px());
+    outside_edge(cv, paths, outside).bounding_box()
+}
+
 /// Paint the outline of a box with the style `cv` and the `border-shape`
 /// `paths`: the band from `outline-offset` to `outline-offset` plus the
 /// outline width outside the outside edge of its border, or two bands for
