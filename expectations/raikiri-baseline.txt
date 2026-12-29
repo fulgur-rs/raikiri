@@ -1688,23 +1688,6 @@ css/css-text-decor/text-emphasis-style-property-012c.html
 css/css-text-decor/text-emphasis-style-property-013.html
 css/css-text-decor/text-emphasis-style-property-013a.html
 css/css-text-decor/text-emphasis-style-property-013b.html
-
-# --- css-text-decor text-emphasis marks resting their em box on the base edge (shodo 0.0.65, exact, 800x600) ---
-css/css-text-decor/text-emphasis-color-001.xht
-css/css-text-decor/text-emphasis-position-over-left-002.xht
-css/css-text-decor/text-emphasis-position-property-002.html
-css/css-text-decor/text-emphasis-position-property-002a.html
-css/css-text-decor/text-emphasis-position-property-002b.html
-css/css-text-decor/text-emphasis-position-property-002c.html
-css/css-text-decor/text-emphasis-position-under-left-001.xht
-css/css-text-decor/text-emphasis-position-under-left-002.xht
-css/css-text-decor/text-emphasis-position-under-right-001.xht
-css/css-text-decor/text-emphasis-ruby-002.html
-css/css-text-decor/text-emphasis-style-008.html
-css/css-text-decor/text-emphasis-style-010.html
-css/css-text-decor/text-emphasis-style-filled-001.xht
-css/css-text-decor/text-emphasis-style-open-001.xht
-css/css-text-decor/text-emphasis-style-shape-001.xht
 css/css-text-decor/text-emphasis-style-property-014.html
 css/css-text-decor/text-emphasis-style-property-014a.html
 css/css-text-decor/text-emphasis-style-property-014b.html
@@ -1722,6 +1705,23 @@ css/css-text-decor/text-emphasis-style-property-019.html
 css/css-text-decor/text-emphasis-style-property-019a.html
 css/css-text-decor/text-emphasis-style-property-020.html
 css/css-text-decor/text-emphasis-style-property-020a.html
+
+# --- css-text-decor text-emphasis marks resting their em box on the base edge (shodo 0.0.65, exact, 800x600) ---
+css/css-text-decor/text-emphasis-color-001.xht
+css/css-text-decor/text-emphasis-position-over-left-002.xht
+css/css-text-decor/text-emphasis-position-property-002.html
+css/css-text-decor/text-emphasis-position-property-002a.html
+css/css-text-decor/text-emphasis-position-property-002b.html
+css/css-text-decor/text-emphasis-position-property-002c.html
+css/css-text-decor/text-emphasis-position-under-left-001.xht
+css/css-text-decor/text-emphasis-position-under-left-002.xht
+css/css-text-decor/text-emphasis-position-under-right-001.xht
+css/css-text-decor/text-emphasis-ruby-002.html
+css/css-text-decor/text-emphasis-style-008.html
+css/css-text-decor/text-emphasis-style-010.html
+css/css-text-decor/text-emphasis-style-filled-001.xht
+css/css-text-decor/text-emphasis-style-open-001.xht
+css/css-text-decor/text-emphasis-style-shape-001.xht
 
 # --- css-text-decor text-emphasis upright marks in vertical lines against ruby references (exact, 800x600) ---
 css/css-text-decor/text-emphasis-style-property-003.html

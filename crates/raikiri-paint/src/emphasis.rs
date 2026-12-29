@@ -6,10 +6,10 @@
 //! mark over each typographic character that takes one, centered on the
 //! character in the inline direction; a shared shaping cluster such as a
 //! ligature divides its advance evenly among its characters, as Blink does.
-//! A horizontal mark rests on that edge with the descent (line-over marks) or
-//! ascent (line-under marks) of the font that sets it, as Blink's
-//! `ComputeEmphasisMarkOffset` places it, and is centered in the same
-//! fixed-point units as a one-character ruby annotation.
+//! A horizontal mark rests its em box on that edge, the bottom of the box for
+//! a line-over mark and the top for a line-under one, as a one-character ruby
+//! annotation rests on its base, and is centered in the same fixed-point
+//! units as that annotation.
 //! Marks stay upright in vertical text (CSS Text Decoration 3 §3.1), so a
 //! vertical run's marks are shaped as upright vertical text and centered on
 //! their character's em box.
