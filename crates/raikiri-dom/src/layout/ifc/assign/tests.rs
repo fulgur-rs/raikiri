@@ -1932,6 +1932,25 @@ fn plain_text_styles_require_matching_language_and_vertical_context() {
 }
 
 #[test]
+fn plain_text_styles_resolve_language_once_on_a_miss() {
+    use crate::layout::test_support::IFC_LANGUAGE_LOOKUPS;
+
+    let mut f = repeated_text_styles(&["text-transform:uppercase"], 10);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (i, &root) in roots.iter().enumerate() {
+        let lang = ["tr", "de", "en", "ja", "fr"][i % 5];
+        f.doc.set_element_attribute(root, "lang", lang).unwrap();
+    }
+    IFC_LANGUAGE_LOOKUPS.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_LANGUAGE_LOOKUPS.get(), roots.len());
+    let texts = line_texts(&f.doc);
+    for (i, (_, lines)) in texts.iter().enumerate() {
+        assert_eq!(lines, &[if i % 5 == 0 { "İ" } else { "I" }]);
+    }
+}
+
+#[test]
 fn plain_text_styles_can_be_evicted_and_rebuilt() {
     use crate::layout::test_support::IFC_ROOT_STYLES;
 

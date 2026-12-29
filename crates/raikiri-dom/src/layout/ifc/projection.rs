@@ -183,8 +183,18 @@ pub(super) fn styled(
     node: usize,
     fonts: &FontCollection,
 ) -> Result<shodo::style::InlineStyle, IfcError> {
+    styled_with_language(doc, cv, node, fonts, language_of(doc, node))
+}
+
+fn styled_with_language(
+    doc: &Document,
+    cv: &ComputedValues,
+    node: usize,
+    fonts: &FontCollection,
+    language: Option<String>,
+) -> Result<shodo::style::InlineStyle, IfcError> {
     let mut inline = style::inline_style(cv, node, fonts)?;
-    inline.lang = language_of(doc, node);
+    inline.lang = language;
     style::resolve_auto_emphasis_position(cv, &mut inline);
     if doc.nodes[node].under_vertical_writing {
         inline.text_autospace = shodo::style::TextAutospace::NoAutospace;
@@ -225,6 +235,8 @@ pub(super) fn anonymous_table_style(
 /// tag with surrounding spaces is ill-formed and matches nothing. `None`
 /// when the language is unknown.
 pub(crate) fn language_of(doc: &Document, node: usize) -> Option<String> {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_LANGUAGE_LOOKUPS.with(|count| count.set(count.get() + 1));
     let lang =
         raikiri_style::cascade::content_language(doc, raikiri_style::StyleNodeId::new(node as u64));
     let value = lang.trim();
@@ -1379,14 +1391,14 @@ fn root_options(
 
 fn root_paragraph(
     doc: &Document,
-    cascade: &CascadeResult,
     root: usize,
     root_cv: &ComputedValues,
     fonts: &FontCollection,
+    language: Option<String>,
 ) -> Result<ParagraphStyle, IfcError> {
     #[cfg(test)]
     crate::layout::test_support::IFC_ROOT_STYLES.with(|count| count.set(count.get() + 1));
-    let inline = styled(doc, cascade, root_cv, root, fonts)?;
+    let inline = styled_with_language(doc, root_cv, root, fonts, language)?;
     let mut paragraph = style::paragraph_style(root_cv, root, inline)?;
     // Apply the root quirk on every line, including those with inline boxes.
     paragraph.line_height_quirk = line_height_quirk(doc);
@@ -1410,17 +1422,17 @@ impl TextStyles {
     ) -> Result<&ParagraphStyle, IfcError> {
         let cv = &cascade.computed[root];
         // The computed values do not include the two document inputs to
-        // `styled`. Resolve the language only for a possible hit.
-        let mut language = None;
+        // `styled`. A miss can pass the same language to the new style.
+        let language = language_of(doc, root);
         if let Some(index) = self.recent.iter().position(|(other, style)| {
             std::ptr::eq(cv, &cascade.computed[*other])
                 && doc.nodes[root].under_vertical_writing
                     == doc.nodes[*other].under_vertical_writing
-                && *language.get_or_insert_with(|| language_of(doc, root)) == style.root.lang
+                && language == style.root.lang
         }) {
             return Ok(&self.recent[index].1);
         }
-        let paragraph = root_paragraph(doc, cascade, root, cv, fonts)?;
+        let paragraph = root_paragraph(doc, root, cv, fonts, language)?;
         if self.recent.len() == 4 {
             self.recent.pop_back();
         }
@@ -1672,7 +1684,7 @@ fn project_children_builder_as(
         });
     }
     let (options, indent) = root_options(doc, cascade, root, root_cv, fonts, anonymous.is_some())?;
-    let mut paragraph_style = root_paragraph(doc, cascade, root, root_cv, fonts)?;
+    let mut paragraph_style = root_paragraph(doc, root, root_cv, fonts, language_of(doc, root))?;
     let writing_mode = paragraph_style.writing_mode;
     let mut first_letter =
         FirstLetter::new_with_predecessors(doc, cascade, root, limits, &counters.predecessors);
