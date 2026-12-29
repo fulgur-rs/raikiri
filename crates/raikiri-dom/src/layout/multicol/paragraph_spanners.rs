@@ -22,7 +22,7 @@
 
 use super::*;
 use crate::fragment::MulticolGroup;
-use crate::layout::ifc::boxes::{IfcBoxKind, place_block_across};
+use crate::layout::ifc::boxes::{IfcBox, IfcBoxKind, place_block_across};
 use crate::layout::ifc::flow::FlowGeometry;
 use crate::layout::ifc::root::{BlockBox, IfcLines, IfcRoot};
 use crate::layout::protocol::CollapsibleMarginSet;
@@ -72,10 +72,10 @@ fn moves_whole(tree: &LayoutSession<'_>, node: usize) -> bool {
 }
 
 /// Retire the pieces that the column ends cut the empty blocks of the
-/// paragraph `root` into, for a layout of it that does not place them in
+/// paragraph into, for a layout of it that does not place them in
 /// groups of columns.
-pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, root: &IfcRoot) {
-    for box_ in &root.boxes {
+pub(crate) fn retire_pieces(tree: &mut LayoutSession<'_>, boxes: &[IfcBox]) {
+    for box_ in boxes {
         if box_.kind != IfcBoxKind::Block {
             continue;
         }
