@@ -41,7 +41,6 @@ impl ScreenParagraphs {
     ) -> Option<ScreenPass> {
         let rows = std::mem::take(&mut self.0);
         if has_window
-            || !cascade.pseudo.is_empty()
             || cascade.has_first_letter_styles()
             || cascade.has_first_line_styles()
             || doc.continuation_break.is_some()
@@ -83,13 +82,18 @@ impl ScreenPass {
     pub(crate) fn reuse(
         &mut self,
         doc: &Document,
+        cascade: &CascadeResult,
         root: usize,
         child: usize,
         text: &TextContent,
         style: &ParagraphStyle,
     ) -> bool {
+        // The only child is plain text. A pseudo-element on another
+        // block cannot enter this paragraph. A marker can be implicit.
         if doc.nodes[root].display() != DisplayValue::Block
             || doc.nodes[root].children.as_slice() != [child]
+            || cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(root as u64))
+            || crate::generated_content::marker_is_enabled(cascade, root)
             || has_negative_zero(&style.root)
         {
             return false;

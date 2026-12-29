@@ -1868,7 +1868,7 @@ fn project_children_builder_as(
                 // participates in this pass's line and wrapping metadata.
                 if let Some(pass) = screen.as_deref_mut()
                     && let crate::node::NodeData::Text(data) = &node.data
-                    && pass.reuse(doc, root, id, &data.text_content, &paragraph_style)
+                    && pass.reuse(doc, cascade, root, id, &data.text_content, &paragraph_style)
                 {
                     continue;
                 }
