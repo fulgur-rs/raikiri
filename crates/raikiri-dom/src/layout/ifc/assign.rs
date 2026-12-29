@@ -1,5 +1,8 @@
 //! Choose the blocks laid out by the shodo inline engine.
 
+mod screen;
+pub(crate) use screen::{ScreenParagraphs, ScreenPass};
+
 use super::boxes::IfcBoxKind;
 use super::error::IfcError;
 use super::first_letter::FloatedLetter;
@@ -421,7 +424,7 @@ pub(crate) fn assign_ifc_roots(
     // measure callback that fills their lines.
     doc.layout_dirty = true;
     let key = RetainedKey::new(doc, cascade);
-    let shared = state
+    let mut shared = state
         .window_paragraphs
         .take()
         .filter(|window| window.key == key)
@@ -454,7 +457,13 @@ pub(crate) fn assign_ifc_roots(
     // One set of counters serves the whole pass: the document does not
     // change while its paragraphs are collected.
     let counters = GeneratedCounters::default();
-    let built = collect_candidates(doc, cascade, &state, &counters).and_then(|mut candidates| {
+    let mut screen = state
+        .screen
+        .as_mut()
+        .and_then(|previous| previous.begin(doc, cascade, !shared.is_empty()));
+    let collected = collect_candidates(doc, cascade, &state, &counters, screen.as_mut());
+    let inputs = screen.map(|pass| pass.finish_projection(&mut shared));
+    let built = collected.and_then(|mut candidates| {
         candidates.extend(collect_text_candidates(doc, cascade, &state)?);
         // The float of a floated `::first-letter` lays out the letter that
         // its paragraph, projected above, took out of its lines.
@@ -485,6 +494,9 @@ pub(crate) fn assign_ifc_roots(
         build_all(&mut state, candidates, &shared)
     });
     let roots = built.map(|built| {
+        if let Some(inputs) = inputs {
+            state.screen = Some(ScreenParagraphs::from_pass(inputs, &built));
+        }
         // Both Rayon and sequential builds return in source order. Reused
         // paragraphs did not invoke the shaper in this pass.
         #[cfg(feature = "rendering-diagnostics")]
@@ -586,6 +598,7 @@ fn collect_candidates(
     cascade: &CascadeResult,
     state: &IfcState,
     counters: &GeneratedCounters,
+    mut screen: Option<&mut ScreenPass>,
 ) -> Result<Vec<Candidate>, LayoutError> {
     let mut candidates = Vec::new();
     // Elements inside a `display: none` subtree generate no boxes, so their
@@ -620,6 +633,7 @@ fn collect_candidates(
             &state.fonts,
             &state.limits,
             counters,
+            screen.as_deref_mut(),
         ) {
             Ok(projected) => projected,
             Err(error) => return Err(projection_error(idx, error)),
@@ -880,7 +894,7 @@ fn build_all(
     let shape = |candidate: Candidate, cx: &mut LayoutContext| {
         let projected = candidate.projected;
         // Rebuild the local metadata and break lines at the new width.
-        // Only the width-independent paragraph can cross windows.
+        // Only the width-independent paragraph can cross layout passes.
         if let Some(Some(paragraph)) = shared.get(candidate.idx) {
             return Ok(ProjectedIfc {
                 paragraph: paragraph.clone(),

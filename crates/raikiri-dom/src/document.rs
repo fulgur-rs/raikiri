@@ -490,7 +490,17 @@ impl Document {
         self.normal_line_height = Some(crate::normal_line_height::EngineNormalLineHeight::source(
             fonts.clone(),
         ));
-        self.ifc = Some(crate::layout::ifc::root::IfcState::new(fonts, limits));
+        let mut state = crate::layout::ifc::root::IfcState::new(fonts, limits);
+        // A browser flush can install the same fonts again. The paragraphs
+        // themselves check both font generations before reuse.
+        if let Some(previous) = &mut self.ifc
+            && previous.screen.is_some()
+            && previous.limits == state.limits
+            && previous.fonts.layer_handle().id() == state.fonts.layer_handle().id()
+        {
+            state.screen = previous.screen.take();
+        }
+        self.ifc = Some(state);
         self.layout_dirty = true;
         self.oof_coordinates.clear();
         self.fixed_static_page_origins.clear();

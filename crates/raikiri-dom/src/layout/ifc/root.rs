@@ -846,6 +846,8 @@ pub(crate) struct IfcState {
     pub(crate) retained: Option<RetainedParagraphs>,
     // One-shot shaped text for matching local roots in the next window.
     pub(crate) window_paragraphs: Option<WindowParagraphs>,
+    // Screen layout can reuse individual paragraphs across element cascades.
+    pub(crate) screen: Option<super::assign::ScreenParagraphs>,
 }
 
 pub(crate) struct WindowParagraphs {
@@ -912,6 +914,7 @@ impl IfcState {
             retain_paragraphs: false,
             retained: None,
             window_paragraphs: None,
+            screen: None,
         }
     }
 }

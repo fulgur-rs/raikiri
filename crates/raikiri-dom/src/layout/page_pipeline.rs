@@ -1770,6 +1770,13 @@ fn prepare_page_root(
     if document.ifc.is_none() {
         document.set_font_collection(crate::fonts::system_font_collection());
     }
+    if let Some(state) = document.ifc.as_mut() {
+        if paged {
+            state.screen = None;
+        } else {
+            state.screen.get_or_insert_default();
+        }
+    }
     crate::text_control::resolve_text_control_sizes(document, cascade);
 
     document.fragment_tree.clear();

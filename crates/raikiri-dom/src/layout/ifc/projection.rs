@@ -1347,6 +1347,7 @@ pub(crate) fn project_ifc_builder(
         fonts,
         limits,
         &GeneratedCounters::default(),
+        None,
     )
 }
 
@@ -1367,8 +1368,9 @@ pub(crate) fn project_ifc_builder_with(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, root, None, fonts, limits, counters)
+    project_children_builder(doc, cascade, root, None, fonts, limits, counters, screen)
 }
 
 /// Project an anonymous cell's source children using its owner's inherited
@@ -1393,6 +1395,7 @@ pub(crate) fn project_anonymous_cell_builder(
         fonts,
         limits,
         counters,
+        None,
     )
 }
 
@@ -1409,8 +1412,9 @@ fn project_children_builder(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    let project = |blocks_apart| {
+    let project = |blocks_apart, screen| {
         project_children_builder_as(
             doc,
             cascade,
@@ -1420,9 +1424,10 @@ fn project_children_builder(
             limits,
             counters,
             blocks_apart,
+            screen,
         )
     };
-    let (mut projected, _) = project(false)?;
+    let (mut projected, _) = project(false, screen)?;
     if projected.meta.writing_mode == WritingMode::HorizontalTb
         && projected
             .meta
@@ -1430,7 +1435,7 @@ fn project_children_builder(
             .iter()
             .any(|block| block.content_apart)
     {
-        let (apart, contents) = project(true)?;
+        let (apart, contents) = project(true, None)?;
         if !contents.is_empty() {
             projected.block_intrinsics = Some(Box::new(BlockIntrinsics {
                 paragraph: apart.paragraph,
@@ -1519,6 +1524,7 @@ fn project_children_builder_as(
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
+    mut screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
     let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
@@ -1847,6 +1853,14 @@ fn project_children_builder_as(
                     id as u64,
                     parent_style.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 );
+                // A hit supplies the entire paragraph. Its source still
+                // participates in this pass's line and wrapping metadata.
+                if let Some(pass) = screen.as_deref_mut()
+                    && let crate::node::NodeData::Text(data) = &node.data
+                    && pass.reuse(doc, root, id, &data.text_content, &paragraph_style)
+                {
+                    continue;
+                }
                 // A continuation break splits the text so the line after it
                 // starts at the requested byte, as it did on an earlier page.
                 let split = doc
