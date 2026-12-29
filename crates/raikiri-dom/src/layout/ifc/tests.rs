@@ -593,6 +593,31 @@ fn text_intrinsics_are_scanned_once_per_item_and_follow_the_new_paragraph() {
 }
 
 #[test]
+fn text_intrinsics_follow_the_indent_even_when_screen_shaping_is_reused() {
+    let mut item = 0;
+    let (mut doc, _, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        item = doc.append_element(Some(root), "p", None::<&str>);
+        doc.append_text(item, "AAA BB");
+    });
+    with_ahem(&mut doc);
+    let mut original = None;
+    for (pass, indent) in [0, 30, 0].into_iter().enumerate() {
+        doc.set_element_inline_style(
+            item,
+            Some(format!("display:block;margin:0;text-indent:{indent}px").into()),
+        );
+        let rules = raikiri_style::build_rule_tree(&doc);
+        let cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+        layout_single_page(&mut doc, &cascade, page_box_800x600()).unwrap();
+        let ifc = doc.nodes[item].ifc.as_ref().unwrap();
+        let id = ifc.paragraph.id();
+        assert_eq!(*original.get_or_insert(id), id);
+        assert_eq!(intrinsic_measurements(&doc), pass + 1);
+        assert_eq!(doc.nodes[item].layout.size.width, 60.0 + indent as f32);
+    }
+}
+
+#[test]
 fn text_intrinsics_leave_anonymous_ruby_annotations_on_the_live_context() {
     let mut item = 0;
     let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
