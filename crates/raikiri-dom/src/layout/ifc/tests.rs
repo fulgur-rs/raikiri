@@ -570,6 +570,46 @@ fn a_shrink_to_fit_paragraph_is_still_measured_for_intrinsic_widths() {
     }
 }
 
+#[test]
+fn text_intrinsics_are_scanned_once_per_item_and_follow_the_new_paragraph() {
+    for css in [
+        "display:flex",
+        "display:grid;grid-template-columns:auto 1fr",
+    ] {
+        let mut item = 0;
+        let mut text = 0;
+        let (mut doc, cascade, _) = ahem_paragraph_with(css, |doc, root| {
+            item = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+            text = doc.append_text(item, "AAA BB");
+        });
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+        assert_eq!(intrinsic_measurements(&doc), 1, "{css}");
+        assert_eq!(doc.nodes[item].layout.size.width, 60.0, "{css}");
+        doc.set_character_data(text, "CC").unwrap();
+        layout_single_page(&mut doc, &cascade, page_box_800x600()).unwrap();
+        assert_eq!(intrinsic_measurements(&doc), 2, "{css}");
+        assert_eq!(doc.nodes[item].layout.size.width, 20.0, "{css}");
+    }
+}
+
+#[test]
+fn text_intrinsics_do_not_freeze_a_percentage_sized_atomic_inline() {
+    let (mut doc, cascade, atom, root) = crate::layout::test_support::ahem_paragraph_with_atomic(
+        "AAA ",
+        "width:50%;height:10px",
+        "",
+        "float:left;width:auto",
+    );
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    assert!(intrinsic_measurements(&doc) > 0);
+    let paragraph = doc.nodes[root].ifc.as_deref().unwrap();
+    assert!(paragraph.text_intrinsics.get().is_none());
+    assert_eq!(
+        doc.nodes[atom].layout.size.width,
+        doc.nodes[root].layout.size.width * 0.5
+    );
+}
+
 /// `depth` shrink-to-fit boxes of the kind `display`, each inside the one
 /// before and each smaller than it, so that the widths a parent tries on a box
 /// differ. Returns the document, its cascade and the outermost box.
