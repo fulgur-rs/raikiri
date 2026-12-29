@@ -628,9 +628,7 @@ fn a_blurred_shadow_fades_across_the_edge_of_its_shape() {
         "<div style='{SMALL};border-shape:circle();box-shadow:0 0 0 10px blue, 0 0 10px 10px blue'></div>"
     );
     let [red, green, blue, alpha] = border_shape_color(
-        &format!(
-            "<div style='{SMALL};border-shape:circle();box-shadow:0 0 10px 10px blue'></div>"
-        ),
+        &format!("<div style='{SMALL};border-shape:circle();box-shadow:0 0 10px 10px blue'></div>"),
         (40, 10),
     );
     assert!(blue == 255 && red == green && red > 0 && red < 255 && alpha == 255);
@@ -652,7 +650,9 @@ fn an_inset_shadow_follows_the_inside_edge() {
     );
     // A negative spread grows the hole past the inside edge.
     border_shape_pixel(
-        &format!("<div style='{shaped};box-shadow:inset 0 0 0 -5px blue, inset 0 0 0 5px transparent'></div>"),
+        &format!(
+            "<div style='{shaped};box-shadow:inset 0 0 0 -5px blue, inset 0 0 0 5px transparent'></div>"
+        ),
         &[((50, 22), GREEN)],
     );
     // Of two shapes, the inner one is the inside edge.
@@ -676,7 +676,12 @@ fn an_outline_follows_the_outside_edge_of_the_border() {
     let shaped = format!("{SMALL};border-shape:circle();outline-offset:2px");
     border_shape_pixel(
         &format!("<div style='{shaped};outline:4px solid blue'></div>"),
-        &[((40, 16), BLUE), ((40, 13), WHITE), ((40, 19), WHITE), ((16, 16), WHITE)],
+        &[
+            ((40, 16), BLUE),
+            ((40, 13), WHITE),
+            ((40, 19), WHITE),
+            ((16, 16), WHITE),
+        ],
     );
     // A double outline paints a stripe on each side of a gap.
     border_shape_pixel(
@@ -713,13 +718,55 @@ fn the_outline_of_a_rounded_box_follows_its_corners() {
     // square outline empty.
     border_shape_pixel(
         &format!("<div style='{SMALL};border-radius:20px;outline:4px solid blue'></div>"),
-        &[((40, 17), BLUE), ((20, 20), WHITE), ((17, 40), BLUE), ((18, 18), WHITE)],
+        &[
+            ((40, 17), BLUE),
+            ((20, 20), WHITE),
+            ((17, 40), BLUE),
+            ((18, 18), WHITE),
+        ],
     );
     // A square corner stays square.
     border_shape_pixel(
-        &format!(
-            "<div style='{SMALL};border-radius:20px 0 0 0;outline:4px solid blue'></div>"
-        ),
+        &format!("<div style='{SMALL};border-radius:20px 0 0 0;outline:4px solid blue'></div>"),
         &[((62, 18), BLUE), ((18, 18), WHITE)],
     );
+}
+
+#[test]
+fn a_shadow_keeps_the_fill_rule_of_its_shape() {
+    // An even-odd square with a square hole: the hole casts no shadow.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border-shape:polygon(evenodd, 0 0, 40px 0, 40px 40px, 0 40px, 0 0, 10px 10px, 30px 10px, 30px 30px, 10px 30px, 10px 10px);box-shadow:50px 0 blue, inset 0 0 0 2px black'></div>"
+        ),
+        &[
+            ((75, 40), BLUE),
+            ((90, 40), WHITE),
+            ((21, 40), BLACK),
+            ((40, 40), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn the_outline_of_a_shaped_box_a_page_cuts_runs_around_its_rectangle() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:10px;top:30px;width:60px;height:100px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |page: usize, x: usize, y: usize| &pages[page][(y * 100 + x) * 4..][..4];
+    assert_eq!(pixel(0, 8, 60), &BLUE);
+    assert_eq!(pixel(0, 8, 90), &WHITE);
+}
+
+#[test]
+fn the_outline_of_a_rounded_inline_box_follows_its_corners() {
+    let body = "<div style='position:absolute;left:20px;top:20px;font-size:40px;line-height:1'><span style='border-radius:20px;outline:4px solid blue;padding:0 20px;background:green'></span></div>";
+    // The top of the outline over the middle of the box is past the
+    // rounded corner at its side.
+    let top = (0..80)
+        .find(|&y| border_shape_color(body, (40, y)) == BLUE)
+        .unwrap();
+    assert_eq!(border_shape_color(body, (17, top)), WHITE);
 }

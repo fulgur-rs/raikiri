@@ -371,15 +371,18 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // outside the border edge (CSS Basic UI §4). Each box of a
         // sliced box draws a whole outline around itself, like the
         // pieces of an inline box.
+        // The outline follows the shape of a whole box; that of a slice or
+        // of a box a page cuts runs around its rectangle, which is where
+        // the slice and the page area cut it.
         match &shaped {
-            Some(paths) => {
+            Some(paths) if !sliced && self.page_cut(element).is_none() => {
                 super::border_shape::paint_shaped_outline(&mut *self.scene, cv, paths);
             }
-            None if paints_own_box => self.paint_outline(
+            _ if paints_own_box => self.paint_outline(
                 element,
                 (own.x, fragment_paint_y, own.width, fragment_paint_height),
             ),
-            None => {}
+            _ => {}
         }
     }
 
@@ -432,7 +435,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             &cv.outline,
             cv.outline_offset,
             cv.color,
-            raikiri_dom::paint_rules::border_radius_applies(cv).then_some(&cv.border_radius),
+            // At a page cut the ring meets the bars square.
+            (cut.is_none() && raikiri_dom::paint_rules::border_radius_applies(cv))
+                .then_some(&cv.border_radius),
         );
         if let Some(cut) = bars {
             paint_outline_break_bars(

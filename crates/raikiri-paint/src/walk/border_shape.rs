@@ -284,10 +284,15 @@ fn outside_edge(cv: &ComputedValues, paths: &BorderShapePaths, spread: f64) -> B
         Some(_) => 0.0,
         None => f64::from(relevant_side(cv).width().px()) / 2.0,
     };
-    paths
-        .outer_shape
-        .grown(spread + half)
-        .map_or_else(BezPath::new, |(path, _)| path)
+    match paths.outer_shape.grown(spread + half) {
+        // An outline that has not moved is as written; resolved, it bounds
+        // the same region under either fill rule.
+        Some((path, rule)) if spread + half == 0.0 => {
+            super::compositing::shrink_path(&path, 0.0, rule)
+        }
+        Some((path, _)) => path,
+        None => BezPath::new(),
+    }
 }
 
 /// The color a shadow of a box with the style `cv` is painted in, or `None`
@@ -409,11 +414,8 @@ pub(super) fn paint_shaped_inset_box_shadows(
         .filter(|shadow| shadow.inset)
         .filter_map(|shadow| Some((shadow_color(cv, shadow)?, shadow_lengths(shadow)?)))
     {
-        let mut hole = if spread == 0.0 {
-            inside.clone()
-        } else {
-            super::compositing::shrink_path(inside, spread, *rule)
-        };
+        // Resolved, the hole bounds the same region under either fill rule.
+        let mut hole = super::compositing::shrink_path(inside, spread, *rule);
         hole.apply_affine(Affine::translate(offset));
         // The area around the hole reaches past the inside edge by as much
         // as the offset, the blur and a negative spread move the hole.

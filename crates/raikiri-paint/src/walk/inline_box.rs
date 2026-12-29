@@ -635,7 +635,7 @@ impl InlineBox<'_> {
             &cv.outline,
             cv.outline_offset,
             cv.color,
-            None,
+            Some(&self.radius),
         );
     }
 }
