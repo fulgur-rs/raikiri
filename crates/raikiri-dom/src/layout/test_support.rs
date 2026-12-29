@@ -21,6 +21,7 @@ thread_local! {
     pub(crate) static TABLE_CELL_LOOKUP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ATOMIC_OUTPUT_LOOKUP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ATOMIC_VISIBILITY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_ROOT_BUILDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ROOT_BOX_MEMBERSHIP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static LAYOUT_ORIGIN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

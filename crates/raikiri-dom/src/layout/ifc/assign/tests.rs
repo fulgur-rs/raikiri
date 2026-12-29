@@ -1992,6 +1992,79 @@ fn editing_one_block_only_shapes_its_changed_text_again() {
 }
 
 #[test]
+fn screen_reuse_only_constructs_builders_for_new_inputs() {
+    use crate::layout::test_support::IFC_ROOT_BUILDERS;
+
+    let mut fixture = many_paragraphs(64);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(root).unwrap();
+    let changed = doc.nodes[body].children[31];
+    let text = doc.nodes[changed].children[0];
+    let count = |doc: &mut Document| {
+        IFC_ROOT_BUILDERS.set(0);
+        screen_layout(doc, 600.0).unwrap();
+        IFC_ROOT_BUILDERS.get()
+    };
+    assert_eq!(count(doc), 64);
+    let old = shape_id(doc, changed);
+    doc.set_character_data(text, "edited").unwrap();
+    assert_eq!(count(doc), 1);
+    assert_ne!(shape_id(doc, changed), old);
+    let edited = shape_id(doc, changed);
+    doc.set_element_inline_style(
+        changed,
+        Some("display:block;font:10px Ahem;line-height:10px;text-indent:17px".into()),
+    );
+    assert_eq!(count(doc), 0);
+    assert_eq!(shape_id(doc, changed), edited);
+}
+
+#[test]
+fn screen_reuse_matches_the_full_projection_for_text_block_metadata() {
+    for css in [
+        "text-align:right;text-indent:10%;white-space:pre-wrap",
+        "overflow:hidden;white-space:nowrap;text-overflow:ellipsis;width:10px",
+        "line-clamp:1;overflow:hidden;position:fixed",
+        "writing-mode:vertical-rl;height:40px;direction:rtl",
+    ] {
+        let mut f = block_fixture(css, |doc, root| {
+            doc.append_text(root, "one two three");
+        });
+        enable(&mut f);
+        let root = f.root;
+        let expected = super::super::projection::project_ifc_builder(
+            &f.doc,
+            &f.cascade,
+            root,
+            f.doc.font_collection().unwrap(),
+            &Limits::default(),
+        )
+        .unwrap()
+        .meta;
+        let mut id = None;
+        for width in [600.0, 100.0] {
+            screen_layout(&mut f.doc, width).unwrap();
+            let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+            assert_eq!(
+                *id.get_or_insert(actual.paragraph.id()),
+                actual.paragraph.id()
+            );
+            assert_eq!(actual.options, expected.options);
+            assert_eq!(actual.indent, expected.indent);
+            assert_eq!(actual.writing_mode, expected.writing_mode);
+            assert_eq!(actual.rtl, expected.rtl);
+            assert_eq!(actual.fixed, expected.fixed);
+            assert_eq!(actual.ellipsis, expected.ellipsis);
+            assert_eq!(actual.line_clamp, expected.line_clamp);
+            assert_eq!(actual.nowrap, expected.nowrap);
+            assert_eq!(actual.text_nowrap, expected.text_nowrap);
+        }
+    }
+}
+
+#[test]
 fn screen_reuse_tracks_a_moved_block_when_most_of_its_siblings_change() {
     let mut fixture = many_paragraphs(5);
     enable(&mut fixture);
@@ -2215,18 +2288,19 @@ fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
             // The paragraph itself will be tagged with the new generation.
             fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
         }
-        let projected = project_ifc_builder_with(
-            &fixture.doc,
-            &fixture.cascade,
-            fixture.root,
-            &fonts,
-            &Limits::default(),
-            &GeneratedCounters::default(),
-            Some(&mut pass),
-        )
-        .unwrap();
-        assert_eq!(pass.matched.is_some(), pass_number == 2);
-        if pass.matched.is_none() {
+        let source = ScreenPass::single_text(&fixture.doc, &fixture.cascade, fixture.root).unwrap();
+        let projected = pass
+            .project(
+                &fixture.doc,
+                &fixture.cascade,
+                fixture.root,
+                source,
+                &fonts,
+                &Limits::default(),
+            )
+            .unwrap();
+        assert_eq!(projected.is_none(), pass_number == 2);
+        if let Some(projected) = projected {
             let built = projected.build(&mut cx, &fonts).unwrap();
             assert!(!built.paragraph.font_is_stale());
             saved = pass.inputs.finish(&mut vec![(fixture.root, built)], &fonts);

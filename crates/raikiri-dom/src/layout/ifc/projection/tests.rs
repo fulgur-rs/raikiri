@@ -1476,7 +1476,6 @@ fn generated_punctuation_lookahead_reuses_counters_and_keeps_each_original_owner
             &ahem_fonts(),
             &Limits::default(),
             &counters,
-            None,
         )
         .unwrap()
         .build(&mut cx, &ahem_fonts())

@@ -1,8 +1,8 @@
-//! Reuse the shaping of ordinary blocks with one DOM text source. Projection
-//! resolves the root style and records the source again before it can omit
-//! the single text push. Line options, breaks and positions stay per pass.
+//! Select plain single-source blocks before allocating a paragraph builder.
+//! The pass resolves the root style anew and only the shaped text is shared.
 
-use super::{CascadeResult, DisplayValue, Document, ProjectedIfc};
+use super::super::projection;
+use super::{CascadeResult, DisplayValue, Document, IfcError, ProjectedBuilder, ProjectedIfc};
 use crate::node::TextContent;
 use shodo::Paragraph;
 use shodo::font::FontCollection;
@@ -22,7 +22,6 @@ pub(crate) struct ScreenParagraphs(Vec<(Input, Paragraph)>);
 pub(crate) struct ScreenPass {
     previous: std::iter::Peekable<std::vec::IntoIter<(Input, Paragraph)>>,
     pub(super) inputs: ScreenInputs,
-    pub(super) matched: Option<Paragraph>,
 }
 
 pub(super) struct ScreenInputs {
@@ -54,7 +53,6 @@ impl ScreenParagraphs {
                 reused: Vec::new(),
             },
             previous: rows.into_iter().peekable(),
-            matched: None,
         })
     }
 }
@@ -79,24 +77,84 @@ fn has_negative_zero(style: &InlineStyle) -> bool {
 }
 
 impl ScreenPass {
-    pub(crate) fn reuse(
+    // Only plain blocks with one visible text child can take this path.
+    // The pass already excludes first letters, first lines and split text.
+    pub(super) fn single_text<'a>(
+        doc: &'a Document,
+        cascade: &CascadeResult,
+        root: usize,
+    ) -> Option<(usize, &'a TextContent)> {
+        let [child] = *doc.nodes[root].children.as_slice() else {
+            return None;
+        };
+        let node = doc.get_node(child)?;
+        let crate::node::NodeData::Text(data) = &node.data else {
+            return None;
+        };
+        if doc.nodes[root].display() != DisplayValue::Block
+            || !node.is_in_document()
+            || node.display() == DisplayValue::None
+            || doc.is_white_space_beside_table_parts(child)
+            || cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(root as u64))
+            || crate::generated_content::marker_is_enabled(cascade, root)
+        {
+            return None;
+        }
+        Some((child, &data.text_content))
+    }
+
+    // A hit supplies the whole paragraph, including its source. This
+    // pass's line and wrapping metadata still come from the current style.
+    pub(super) fn project(
         &mut self,
         doc: &Document,
         cascade: &CascadeResult,
         root: usize,
+        (child, text): (usize, &TextContent),
+        fonts: &FontCollection,
+        limits: &shodo::limits::Limits,
+    ) -> Result<Option<ProjectedBuilder>, IfcError> {
+        let (style, meta) = projection::text_block(doc, cascade, root, child, fonts)?;
+        if let Some(paragraph) = self.reuse(root, child, text, &style) {
+            self.inputs.reused.push((
+                root,
+                ProjectedIfc {
+                    paragraph,
+                    meta,
+                    block_intrinsics: None,
+                    floated_letter: None,
+                },
+            ));
+            return Ok(None);
+        }
+        let mut builder = projection::root_builder(&style, limits);
+        builder.push_text(
+            shodo::node::TextSource::Dom {
+                node: shodo::node::NodeId(child as u64),
+                offset: 0,
+            },
+            text.as_str(),
+        );
+        if let Some(error) = builder.error() {
+            return Err(IfcError::Limit(error));
+        }
+        Ok(Some(ProjectedBuilder {
+            paragraph: builder,
+            meta,
+            block_intrinsics: None,
+            floated_letter: None,
+        }))
+    }
+
+    fn reuse(
+        &mut self,
+        root: usize,
         child: usize,
         text: &TextContent,
         style: &ParagraphStyle,
-    ) -> bool {
-        // The only child is plain text. A pseudo-element on another
-        // block cannot enter this paragraph. A marker can be implicit.
-        if doc.nodes[root].display() != DisplayValue::Block
-            || doc.nodes[root].children.as_slice() != [child]
-            || cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(root as u64))
-            || crate::generated_content::marker_is_enabled(cascade, root)
-            || has_negative_zero(&style.root)
-        {
-            return false;
+    ) -> Option<Paragraph> {
+        if has_negative_zero(&style.root) {
+            return None;
         }
         // Both walks visit elements by increasing node index, even after
         // insertions, moves and removals. Compare raw, uncollapsed text.
@@ -107,7 +165,8 @@ impl ScreenPass {
             && key.text.as_str() == text.as_str()
             && !paragraph.font_is_stale()
         {
-            self.matched = Some(paragraph);
+            self.inputs.keys.push(key);
+            return Some(paragraph);
         }
         let style = match self.inputs.keys.last() {
             Some(last) if *last.style == *style => last.style.clone(),
@@ -119,7 +178,7 @@ impl ScreenPass {
             text: text.clone(),
             style,
         });
-        self.matched.is_some()
+        None
     }
 }
 

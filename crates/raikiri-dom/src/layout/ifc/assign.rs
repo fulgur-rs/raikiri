@@ -1,7 +1,8 @@
 //! Choose the blocks laid out by the shodo inline engine.
 
 mod screen;
-pub(crate) use screen::{ScreenParagraphs, ScreenPass};
+pub(crate) use screen::ScreenParagraphs;
+use screen::ScreenPass;
 
 use super::boxes::IfcBoxKind;
 use super::error::IfcError;
@@ -627,6 +628,18 @@ fn collect_candidates(
         // From here on the box is a paragraph: anything that keeps it from
         // the engine is a refusal. A fixed box is a paragraph like any other:
         // taffy sizes it against its parent on either path.
+        if let Some(pass) = screen.as_deref_mut()
+            && let Some(source) = ScreenPass::single_text(doc, cascade, idx)
+        {
+            if let Some(projected) = pass
+                .project(doc, cascade, idx, source, &state.fonts, &state.limits)
+                .map_err(|error| projection_error(idx, error))?
+            {
+                candidates.push(Candidate { idx, projected });
+            }
+            // The only descendant is text, never an element root.
+            continue;
+        }
         let projected = match project_ifc_builder_with(
             doc,
             cascade,
@@ -634,7 +647,6 @@ fn collect_candidates(
             &state.fonts,
             &state.limits,
             counters,
-            screen.as_deref_mut(),
         ) {
             Ok(projected) => projected,
             Err(error) => return Err(projection_error(idx, error)),
@@ -662,15 +674,7 @@ fn collect_candidates(
             stack.extend(doc.nodes[id].children.iter().copied());
         }
         taken[idx] = true;
-        if let Some(pass) = screen.as_mut()
-            && let Some(paragraph) = pass.matched.take()
-        {
-            pass.inputs
-                .reused
-                .push((idx, projected.with_paragraph(paragraph)));
-        } else {
-            candidates.push(Candidate { idx, projected });
-        }
+        candidates.push(Candidate { idx, projected });
     }
     Ok(candidates)
 }

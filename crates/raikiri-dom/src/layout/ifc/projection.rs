@@ -37,7 +37,7 @@ use shodo::font::FontCollection;
 use shodo::geometry::WritingMode;
 use shodo::limits::Limits;
 use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
-use shodo::style::LineOptions;
+use shodo::style::{LineOptions, ParagraphStyle};
 use shodo::{LayoutContext, Paragraph, ParagraphBuilder};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1263,7 +1263,6 @@ pub(crate) fn project_ifc_text_run_builder(
     paragraph_style.line_height_quirk = line_height_quirk(doc);
     let writing_mode = paragraph_style.writing_mode;
     let mut builder = ParagraphBuilder::new(&paragraph_style, limits);
-    let cleared_breaks = Vec::new();
     let mut text_nowrap = HashMap::new();
     let mut reached_root = false;
     for (member, content, member_cv) in members {
@@ -1301,9 +1300,30 @@ pub(crate) fn project_ifc_text_run_builder(
     if let Some(error) = builder.error() {
         return Err(IfcError::Limit(error));
     }
+    // Anonymous items have no overflow or first-line style of their own.
+    let mut meta = ProjectedMeta::text(cv, writing_mode, options, indent, text_nowrap);
+    meta.run_tail = run
+        .iter()
+        .copied()
+        .filter(|&member| member != text)
+        .collect();
     Ok(Projected {
         paragraph: builder,
-        meta: ProjectedMeta {
+        meta,
+        block_intrinsics: None,
+        floated_letter: None,
+    })
+}
+
+impl ProjectedMeta {
+    fn text(
+        cv: &ComputedValues,
+        writing_mode: WritingMode,
+        options: LineOptions,
+        indent: ComputedTextIndent,
+        text_nowrap: HashMap<u64, bool>,
+    ) -> Self {
+        Self {
             ruby_containers: super::ruby::RubyContainers::none(),
             writing_mode,
             options,
@@ -1317,26 +1337,74 @@ pub(crate) fn project_ifc_text_run_builder(
             rtl: cv.direction == Direction::Rtl,
             offsets: Vec::new(),
             percent_insets: Vec::new(),
-            cleared_breaks,
-            run_tail: run
-                .iter()
-                .copied()
-                .filter(|&member| member != text)
-                .collect(),
+            cleared_breaks: Vec::new(),
+            run_tail: Vec::new(),
             fixed: false,
-            // An anonymous flex or grid item has no overflow of its own.
             ellipsis: false,
             line_clamp: raikiri_style::property::LineClamp::None,
             nowrap: cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
             text_nowrap: Arc::new(text_nowrap),
             letter_styles: Vec::new(),
-            // An anonymous item has no first formatted line of an element.
             first_line_opacity: None,
             first_line_styles: FirstLineStyles::none(),
-        },
-        block_intrinsics: None,
-        floated_letter: None,
-    })
+        }
+    }
+}
+
+pub(super) fn root_builder(style: &ParagraphStyle, limits: &Limits) -> ParagraphBuilder {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_ROOT_BUILDERS.with(|count| count.set(count.get() + 1));
+    ParagraphBuilder::new(style, limits)
+}
+
+fn root_style(
+    doc: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    root_cv: &ComputedValues,
+    fonts: &FontCollection,
+    anonymous: bool,
+) -> Result<(ParagraphStyle, LineOptions, ComputedTextIndent), IfcError> {
+    // The cascade has already resolved `inherit`, `match-parent`, and
+    // `-internal-center` in the computed `text-align` values.
+    let (mut options, indent) = style::line_options(root_cv, root, fonts)?;
+    // Anonymous boxes keep their own trim because they do not own the
+    // first or last formatted line of the element around them.
+    if !anonymous {
+        options.text_box_trim =
+            super::text_box_trim::effective_trim(doc, cascade, root, root_cv.text_box_trim);
+    }
+    let inline = styled(doc, cascade, root_cv, root, fonts)?;
+    let mut paragraph = style::paragraph_style(root_cv, root, inline)?;
+    // Apply the root quirk on every line, including those with inline boxes.
+    paragraph.line_height_quirk = line_height_quirk(doc);
+    Ok((paragraph, options, indent))
+}
+
+// The caller checked that the root contains one text node and no generated
+// content, first-line style or first letter. Only its line metadata is new
+// when the previous paragraph can be used again.
+pub(super) fn text_block(
+    doc: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    child: usize,
+    fonts: &FontCollection,
+) -> Result<(ParagraphStyle, ProjectedMeta), IfcError> {
+    let cv = &cascade.computed[root];
+    let (paragraph, options, indent) = root_style(doc, cascade, root, cv, fonts, false)?;
+    let nowrap = cv.effective_text_wrap_mode == TextWrapMode::Nowrap;
+    let mut meta = ProjectedMeta::text(
+        cv,
+        paragraph.writing_mode,
+        options,
+        indent,
+        HashMap::from([(child as u64, nowrap)]),
+    );
+    meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
+    meta.ellipsis = style::ends_in_ellipsis(cv);
+    meta.line_clamp = style::effective_line_clamp(cv);
+    Ok((paragraph, meta))
 }
 
 /// [`project_ifc_builder_with`] with counters of its own.
@@ -1358,7 +1426,6 @@ pub(crate) fn project_ifc_builder(
         fonts,
         limits,
         &GeneratedCounters::default(),
-        None,
     )
 }
 
@@ -1379,9 +1446,8 @@ pub(crate) fn project_ifc_builder_with(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
-    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, root, None, fonts, limits, counters, screen)
+    project_children_builder(doc, cascade, root, None, fonts, limits, counters)
 }
 
 /// Project an anonymous cell's source children using its owner's inherited
@@ -1406,7 +1472,6 @@ pub(crate) fn project_anonymous_cell_builder(
         fonts,
         limits,
         counters,
-        None,
     )
 }
 
@@ -1414,7 +1479,6 @@ pub(crate) fn project_anonymous_cell_builder(
 /// horizontal paragraph with block-level `::before` or `::after` boxes is
 /// projected once more with their content apart, for its intrinsic widths
 /// (see [`BlockIntrinsics`]).
-#[allow(clippy::too_many_arguments)]
 fn project_children_builder(
     doc: &Document,
     cascade: &CascadeResult,
@@ -1423,9 +1487,8 @@ fn project_children_builder(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
-    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    let project = |blocks_apart, screen| {
+    let project = |blocks_apart| {
         project_children_builder_as(
             doc,
             cascade,
@@ -1435,10 +1498,9 @@ fn project_children_builder(
             limits,
             counters,
             blocks_apart,
-            screen,
         )
     };
-    let (mut projected, _) = project(false, screen)?;
+    let (mut projected, _) = project(false)?;
     if projected.meta.writing_mode == WritingMode::HorizontalTb
         && projected
             .meta
@@ -1446,7 +1508,7 @@ fn project_children_builder(
             .iter()
             .any(|block| block.content_apart)
     {
-        let (apart, contents) = project(true, None)?;
+        let (apart, contents) = project(true)?;
         if !contents.is_empty() {
             projected.block_intrinsics = Some(Box::new(BlockIntrinsics {
                 paragraph: apart.paragraph,
@@ -1535,7 +1597,6 @@ fn project_children_builder_as(
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
-    mut screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
     let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
@@ -1560,21 +1621,8 @@ fn project_children_builder_as(
             reason: "root must be a box that lays out its own inline content",
         });
     }
-    // The cascade has already resolved `inherit`, `match-parent`, and
-    // `-internal-center` in the computed `text-align` values.
-    let (mut options, indent) = style::line_options(root_cv, root, fonts)?;
-    // The lines of an anonymous box, such as the float of a floated
-    // `::first-letter`, are not the first or last formatted lines of the
-    // boxes around it, and keep their own trim.
-    if anonymous.is_none() {
-        options.text_box_trim =
-            super::text_box_trim::effective_trim(doc, cascade, root, root_cv.text_box_trim);
-    }
-    let root_style = styled(doc, cascade, root_cv, root, fonts)?;
-    let mut paragraph_style = style::paragraph_style(root_cv, root, root_style)?;
-    // The engine applies the line height calculation quirk per line, to the
-    // root and to every inline box (Quirks Mode Standard, 3.3-3.4).
-    paragraph_style.line_height_quirk = line_height_quirk(doc);
+    let (mut paragraph_style, options, indent) =
+        root_style(doc, cascade, root, root_cv, fonts, anonymous.is_some())?;
     let writing_mode = paragraph_style.writing_mode;
     let mut first_letter =
         FirstLetter::new_with_predecessors(doc, cascade, root, limits, &counters.predecessors);
@@ -1600,7 +1648,7 @@ fn project_children_builder_as(
         paragraph_style.first_line =
             Some(styled(doc, cascade, first_line.root_values(), root, fonts)?);
     }
-    let mut builder = ParagraphBuilder::new(&paragraph_style, limits);
+    let mut builder = root_builder(&paragraph_style, limits);
     let mut boxes = Vec::new();
     let mut ruby_containers = super::ruby::RubyContainers::default();
     let mut offsets = Vec::new();
@@ -1864,14 +1912,6 @@ fn project_children_builder_as(
                     id as u64,
                     parent_style.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 );
-                // A hit supplies the entire paragraph. Its source still
-                // participates in this pass's line and wrapping metadata.
-                if let Some(pass) = screen.as_deref_mut()
-                    && let crate::node::NodeData::Text(data) = &node.data
-                    && pass.reuse(doc, cascade, root, id, &data.text_content, &paragraph_style)
-                {
-                    continue;
-                }
                 // A continuation break splits the text so the line after it
                 // starts at the requested byte, as it did on an earlier page.
                 let split = doc
