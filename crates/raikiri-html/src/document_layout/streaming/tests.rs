@@ -126,6 +126,10 @@ impl PageSink for &mut Record {
         ending: &DocumentLayout,
         rows: &mut TableTextRows<'_>,
     ) -> std::io::Result<Option<u32>> {
+        if self.register_on_discard.is_some() {
+            self.sample_rows = rows.row_count();
+            return Ok(None);
+        }
         if self.accept_ranges {
             let count = rows.row_count();
             self.mixed_ranges
@@ -2154,8 +2158,7 @@ fn changing_table_font_resources() -> RenderResources<'static> {
 
 #[test]
 fn table_window_delivery_includes_pages_added_after_staging() {
-    let render = |rows, staged: Option<u32>| {
-        let html = changing_table_font_html(rows);
+    let render = |html: &str, staged: Option<u32>, sample: bool| {
         let resources = changing_table_font_resources();
         let shared = resources.inline_engine_fonts();
         let mut record = Record {
@@ -2163,6 +2166,7 @@ fn table_window_delivery_includes_pages_added_after_staging() {
                 crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
             ),
             stage_before: staged,
+            inspect_sample: sample,
             ..Default::default()
         };
         match staged {
@@ -2186,15 +2190,29 @@ fn table_window_delivery_includes_pages_added_after_staging() {
         assert!(stream.table_input.is_some());
         let summary = completed(stream.finish().unwrap());
         assert_eq!(summary.page_count as usize, record.pages.len());
-        assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
         assert!(record.staged.is_empty() && record.finished);
-        assert_eq!(record.offered_table_pages, 1 + staged.unwrap_or(0) as usize);
+        if sample {
+            assert_eq!(record.sample_rows, 612);
+        } else {
+            assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
+            assert_eq!(record.offered_table_pages, 1 + staged.unwrap_or(0) as usize);
+        }
         record
     };
-    for rows in [200, TABLE_WINDOW_ROWS + 100] {
-        let expected = render(rows, None);
-        for count in [0, 2] {
-            let actual = render(rows, Some(count));
+    // In the third table only the first 400 rows wrap in the new font.
+    // The overlap rows can match even when earlier pages have changed.
+    let mixed = changing_table_font_html(400).replace(
+        "</table>",
+        &format!("{}</table>", "<tr><td>iiii</td></tr>".repeat(212)),
+    );
+    for (html, sample) in [
+        (changing_table_font_html(200), false),
+        (changing_table_font_html(TABLE_WINDOW_ROWS + 100), false),
+        (mixed, true),
+    ] {
+        let expected = render(&html, None, false);
+        for &count in if sample { &[2][..] } else { &[0, 2][..] } {
+            let actual = render(&html, Some(count), sample);
             assert_eq!(actual.pages.len(), expected.pages.len());
             assert_eq!(actual.pages, expected.pages);
             assert_eq!(actual.paint_lines, expected.paint_lines);
@@ -2238,6 +2256,39 @@ fn table_window_font_refresh_respects_aborts_and_the_page_limit() {
             );
         }
         assert_eq!(record.discarded, 2);
+        assert!(record.pages.is_empty() && !record.finished);
+    }
+}
+
+#[test]
+fn table_window_font_refresh_checks_for_cancellation_before_replay() {
+    // Each window fits the cascade budget. Replaying the whole document
+    // after a cancellation would instead fail with a cascade limit.
+    let html = changing_table_font_html(1200);
+    for sample in [false, true] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_cascade_output_bytes =
+            Some(2400 * std::mem::size_of::<raikiri_style::ComputedValues>() as u64);
+        let resources = resources.render_limits(config.limits.clone());
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            inspect_sample: sample,
+            stage_before: Some(2),
+            register_on_discard: Some(resources.inline_engine_fonts()),
+            abort_on_discard: Some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let result = stream.finish();
+        assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        assert_eq!(record.sample_rows, if sample { 1200 } else { 0 });
+        assert_eq!(record.discarded, if sample { 0 } else { 2 });
         assert!(record.pages.is_empty() && !record.finished);
     }
 }

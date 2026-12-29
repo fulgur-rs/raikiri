@@ -2108,6 +2108,15 @@ fn stream_table_windows<S: PageSink>(
     } else {
         0
     };
+    let plan_fonts = resources.inline_engine_fonts().generations();
+    let fonts_changed = || plan_fonts != resources.inline_engine_fonts().generations();
+    let replay = || {
+        if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
+            StreamStatus::Aborted
+        } else {
+            StreamStatus::Completed(None)
+        }
+    };
     // Measurement windows differ only in body rows. Their stylesheet sources,
     // origins and insertion order all come from the same document shell.
     let measured = (|| {
@@ -2319,9 +2328,13 @@ fn stream_table_windows<S: PageSink>(
             initial = Some((row_nodes, sample));
         }
     }
+    // A declined sample may have changed the fonts used for both the
+    // measured columns and the first window. No pages have been delivered.
+    if fonts_changed() {
+        return Ok(replay());
+    }
     windows.discard_glyph_records();
     let mut stage_failed = false;
-    let plan_fonts = resources.inline_engine_fonts().generations();
     let plan = measured.and_then(|()| {
         windows.plan_pages_with(window_size, initial, render, |layout, pages| {
             for local in pages {
@@ -2395,10 +2408,8 @@ fn stream_table_windows<S: PageSink>(
     // A sink may change shared fonts when declining or discarding staged
     // pages. Both column widths and page ranges may now be stale. All
     // staged pages have been discarded before restarting from the input.
-    if needs_replay.get()
-        || (!staging && plan_fonts != resources.inline_engine_fonts().generations())
-    {
-        return Ok(StreamStatus::Completed(None));
+    if needs_replay.get() || (!staging && fonts_changed()) {
+        return Ok(replay());
     }
     #[cfg(feature = "streaming-diagnostics")]
     let started = std::time::Instant::now();
