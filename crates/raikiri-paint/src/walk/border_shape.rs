@@ -274,3 +274,215 @@ pub(super) fn run_blend_warning(
             )
         })
 }
+
+/// The outline of the `border-shape` `paths` of a box with the style `cv`
+/// moved `spread` outward from the outside edge of its border: the outer
+/// shape, or the outside edge of the stroke along a single one (CSS Borders
+/// 4 §7.5.2). An outline that a negative spread closes up is empty.
+fn outside_edge(cv: &ComputedValues, paths: &BorderShapePaths, spread: f64) -> BezPath {
+    let half = match paths.inner {
+        Some(_) => 0.0,
+        None => f64::from(relevant_side(cv).width().px()) / 2.0,
+    };
+    // An outline that has not moved is as written; resolved, it bounds the
+    // same region under either fill rule.
+    let by = spread + half;
+    let resolve = |(path, rule): ClipShape| match by {
+        0.0 => super::compositing::shrink_path(&path, 0.0, rule),
+        _ => path,
+    };
+    paths
+        .outer_shape
+        .grown(by)
+        .map_or_else(BezPath::new, resolve)
+}
+
+/// The color a shadow of a box with the style `cv` is painted in, or `None`
+/// for one that paints nothing.
+fn shadow_color(
+    cv: &ComputedValues,
+    shadow: &raikiri_style::ComputedBoxShadowItem,
+) -> Option<peniko::Color> {
+    let color = match shadow.color {
+        raikiri_style::property::TextShadowColor::Resolved(color) => color,
+        _ => cv.color,
+    };
+    (color.a > 0).then(|| css_color(color))
+}
+
+/// The offset, spread and Gaussian standard deviation of `shadow`, or `None`
+/// when any of its lengths is not finite. The standard deviation is half the
+/// blur radius (CSS Backgrounds 3 §7.2).
+fn shadow_lengths(
+    shadow: &raikiri_style::ComputedBoxShadowItem,
+) -> Option<(kurbo::Vec2, f64, f64)> {
+    let [x, y, spread, blur] = [
+        shadow.offset_x.px(),
+        shadow.offset_y.px(),
+        shadow.spread_radius.px(),
+        shadow.blur_radius.px(),
+    ]
+    .map(f64::from);
+    [x, y, spread, blur]
+        .iter()
+        .all(|length| length.is_finite())
+        .then(|| (kurbo::Vec2::new(x, y), spread, blur.max(0.0) / 2.0))
+}
+
+/// Fill `path` with `color` and `rule`, blurred by a Gaussian of standard
+/// deviation `std_dev` in a filter layer of its own, which covers how far
+/// the blur reaches.
+fn fill_blurred(
+    scene: &mut impl PaintScene,
+    path: &BezPath,
+    rule: Fill,
+    color: peniko::Color,
+    std_dev: f64,
+) {
+    if std_dev > 0.0 {
+        let reach = 3.0 * std_dev + 1.0;
+        scene.push_layer(
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &path.bounding_box().inflate(reach, reach),
+            Some(std::sync::Arc::new(anyrender::filters::Filter::single(
+                anyrender::filters::FilterEffect::blur(std_dev as f32),
+            ))),
+            None,
+        );
+    }
+    scene.fill(rule, Affine::IDENTITY, color, None, path);
+    if std_dev > 0.0 {
+        scene.pop_layer();
+    }
+}
+
+/// Paint the outer `box-shadow`s of a box with the style `cv` and the
+/// `border-shape` `paths`: each is the outside edge of the border moved out
+/// by its spread and then by its offset, and blurred, outside that edge
+/// (CSS Borders 4 §7.5.2). The first shadow is on top.
+pub(super) fn paint_shaped_box_shadows(
+    scene: &mut impl PaintScene,
+    cv: &ComputedValues,
+    paths: &BorderShapePaths,
+) {
+    let shadows: Vec<_> = cv
+        .box_shadow
+        .iter()
+        .rev()
+        .filter(|shadow| !shadow.inset)
+        .filter_map(|shadow| Some((shadow_color(cv, shadow)?, shadow_lengths(shadow)?)))
+        .map(|(color, (offset, spread, std_dev))| {
+            let mut shape = outside_edge(cv, paths, spread);
+            shape.apply_affine(Affine::translate(offset));
+            (shape, color, std_dev)
+        })
+        .collect();
+    if shadows.is_empty() {
+        return;
+    }
+    let edge = outside_edge(cv, paths, 0.0);
+    let reach = shadows
+        .iter()
+        .map(|(shape, _, std_dev)| {
+            shape
+                .bounding_box()
+                .inflate(3.0 * std_dev + 1.0, 3.0 * std_dev + 1.0)
+        })
+        .fold(edge.bounding_box(), |reach, next| reach.union(next));
+    push_shape_clip(scene, &(cut_out(&reach.to_path(0.1), &edge), Fill::EvenOdd));
+    for (shape, color, std_dev) in shadows {
+        fill_blurred(scene, &shape, Fill::NonZero, color, std_dev);
+    }
+    scene.pop_layer();
+}
+
+/// Paint the inset `box-shadow`s of a box with the style `cv` and the
+/// `border-shape` `paths`, inside the inside edge of its border: each covers
+/// that area outside a hole, the inside edge moved in by the spread and then
+/// by the offset, whose edge the blur softens (CSS Borders 4 §7.5.2). The
+/// first shadow is on top.
+pub(super) fn paint_shaped_inset_box_shadows(
+    scene: &mut impl PaintScene,
+    cv: &ComputedValues,
+    paths: &BorderShapePaths,
+) {
+    let (inside, rule) = &paths.content;
+    for (color, (offset, spread, std_dev)) in cv
+        .box_shadow
+        .iter()
+        .rev()
+        .filter(|shadow| shadow.inset)
+        .filter_map(|shadow| Some((shadow_color(cv, shadow)?, shadow_lengths(shadow)?)))
+    {
+        // Resolved, the hole bounds the same region under either fill rule.
+        let mut hole = super::compositing::shrink_path(inside, spread, *rule);
+        hole.apply_affine(Affine::translate(offset));
+        // The area around the hole reaches past the inside edge by as much
+        // as the offset, the blur and a negative spread move the hole.
+        let past = offset.hypot() + 3.0 * std_dev + spread.abs() + 1.0;
+        let around = inside.bounding_box().inflate(past, past);
+        push_shape_clip(scene, &paths.content);
+        fill_blurred(
+            scene,
+            &cut_out(&around.to_path(0.1), &hole),
+            Fill::EvenOdd,
+            color,
+            std_dev,
+        );
+        scene.pop_layer();
+    }
+}
+
+/// The bounds of the outline of a box with the style `cv` and the border
+/// shape `paths`: those of the outside edge of the outline.
+pub(super) fn shaped_outline_bounds(cv: &ComputedValues, paths: &BorderShapePaths) -> Rect {
+    let outside = f64::from(cv.outline.width().px()) + f64::from(cv.outline_offset.px());
+    outside_edge(cv, paths, outside).bounding_box()
+}
+
+/// Paint the outline of a box with the style `cv` and the `border-shape`
+/// `paths`: the band from `outline-offset` to `outline-offset` plus the
+/// outline width outside the outside edge of its border, or two bands for
+/// `double` (CSS Borders 4 §7.5.4). Only the styles that the rectangular
+/// outline paints, and `double`, paint.
+pub(super) fn paint_shaped_outline(
+    scene: &mut impl PaintScene,
+    cv: &ComputedValues,
+    paths: &BorderShapePaths,
+) {
+    use raikiri_style::property::{OutlineColor, OutlineStyle};
+    let width = f64::from(cv.outline.width().px());
+    let offset = f64::from(cv.outline_offset.px());
+    if !(width > 0.0 && width.is_finite() && offset.is_finite()) {
+        return;
+    }
+    let color = match cv.outline.color {
+        OutlineColor::Resolved(color) => color,
+        _ => cv.color,
+    };
+    if color.a == 0 {
+        return;
+    }
+    let outside = offset + width;
+    // A double outline keeps a third of its whole-pixel width on each side,
+    // rounded as Chromium rounds the stripes of a double border.
+    let whole = width.round();
+    let (outer_stripe, inner_stripe) = ((whole + 1.0) / 3.0, (2.0 * whole + 1.0) / 3.0);
+    let bands = match cv.outline.style() {
+        OutlineStyle::Solid => vec![(outside, offset)],
+        OutlineStyle::Double if outer_stripe.floor() > 0.0 => vec![
+            (outside, outside - outer_stripe.floor()),
+            (outside - inner_stripe.floor(), offset),
+        ],
+        OutlineStyle::Double => vec![(outside, offset)],
+        _ => return,
+    };
+    let color = css_color(color);
+    for (from, to) in bands {
+        let mut band = outside_edge(cv, paths, from);
+        band.extend(outside_edge(cv, paths, to).iter());
+        scene.fill(Fill::EvenOdd, Affine::IDENTITY, color, None, &band);
+    }
+}

@@ -305,6 +305,13 @@ pub(super) fn border_shape_paths(
         outer,
         inner,
         content,
+        outer_shape: OuterShape {
+            shape: shapes.outer.shape.clone(),
+            rect: boxes.shape_box(shapes.outer_box()),
+            font_size: lengths.font_size,
+            line_height: lengths.line_height,
+            context,
+        },
     })
 }
 
@@ -318,6 +325,32 @@ pub(super) struct BorderShapePaths {
     /// The inside edge of the border, which clips the overflow: the second
     /// shape, or the inside edge of the stroke along a single one.
     pub(super) content: ClipShape,
+    /// The first shape as written, which moves outward exactly.
+    pub(super) outer_shape: OuterShape,
+}
+
+/// The first shape of a `border-shape` with what resolves it: its
+/// reference box and the lengths of the element and the page.
+pub(super) struct OuterShape {
+    shape: BasicShape,
+    rect: Rect,
+    font_size: raikiri_style::ComputedLength,
+    line_height: Option<raikiri_style::ComputedLength>,
+    context: ResolveContext,
+}
+
+impl OuterShape {
+    /// The outline of the shape moved `by` outward, as a stroke along it
+    /// has its outside edge, or `None` for a shape the parser does not
+    /// produce.
+    pub(super) fn grown(&self, by: f64) -> Option<ClipShape> {
+        let lengths = ShapeLengths {
+            font_size: self.font_size,
+            line_height: self.line_height,
+            context: &self.context,
+        };
+        basic_shape_path(&self.shape, self.rect, &lengths, -by)
+    }
 }
 
 /// The root and viewport lengths of a shape on a page of the size
@@ -359,7 +392,16 @@ fn basic_shape_path(
         }
         ResolvedShape::Inset { rect, radii } => {
             let rect = shrink_rect(rect, shrink);
-            let radii = radii.map(|corner| corner.map(|radius| (radius - shrink).max(0.0)));
+            // A square corner stays square as the edge moves out.
+            let radii = radii.map(|corner| {
+                corner.map(|radius| {
+                    if radius > 0.0 {
+                        (radius - shrink).max(0.0)
+                    } else {
+                        0.0
+                    }
+                })
+            });
             (
                 super::rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, radii),
                 FillRule::NonZero,

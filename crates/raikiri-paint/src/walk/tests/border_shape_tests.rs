@@ -549,3 +549,250 @@ fn an_arm_too_narrow_for_the_stroke_leaves_no_inside() {
     assert!(!inside(500.0, 30.0));
     assert!(!inside(500.0, 150.0));
 }
+
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+/// The color at `(x, y)` of `body` painted into a 100px canvas.
+fn border_shape_color(body: &str, (x, y): (usize, usize)) -> [u8; 4] {
+    let scene = transform_markup_scene(&format!("<body style='margin:0'>{body}</body>"));
+    // Filter layers are drawn as the page renderer draws them.
+    let rgba = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |out| crate::ShadowImageScene::new(out).append_scene(scene, Affine::IDENTITY),
+        100,
+        100,
+    );
+    let offset = (y * 100 + x) * 4;
+    rgba[offset..offset + 4].try_into().unwrap()
+}
+
+/// A 40px box with its top left corner at (20, 20).
+const SMALL: &str = "position:absolute;left:20px;top:20px;width:40px;height:40px";
+
+#[test]
+fn an_outer_shadow_follows_the_shape_outside_it() {
+    // The circle has a radius of 20px around (40, 40); its shadow is the
+    // same circle around (60, 60), painted wherever the box's circle is not,
+    // the corner of the box included.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};color:blue;background:green;border-shape:circle();box-shadow:20px 20px'></div>"
+        ),
+        &[
+            ((70, 70), BLUE),
+            ((58, 58), BLUE),
+            ((78, 42), WHITE),
+            ((40, 40), GREEN),
+            ((22, 22), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn the_spread_moves_the_outside_edge_of_the_stroke_outward() {
+    // The 48px border box has a 44px half border box, whose circle of
+    // radius 22px around (44, 44) the 4px stroke covers from 20px to 24px;
+    // the 6px spread moves its outside edge to 30px.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border:4px solid black;border-shape:circle();box-shadow:0 0 0 6px blue, 0 0 0 1px transparent'></div>"
+        ),
+        &[
+            ((44, 16), BLUE),
+            ((44, 12), WHITE),
+            ((44, 21), BLACK),
+            ((16, 16), WHITE),
+        ],
+    );
+    // A spread that closes the shape up leaves no shadow.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border-shape:circle();box-shadow:30px 0 0 -25px blue'></div>"
+        ),
+        &[((70, 40), WHITE)],
+    );
+}
+
+#[test]
+fn two_shapes_cast_the_shadow_of_the_outer_one() {
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border-color:black;border-shape:circle(20px) border-box circle(10px) border-box;box-shadow:0 0 0 5px blue'></div>"
+        ),
+        &[((40, 17), BLUE), ((40, 22), BLACK), ((40, 40), WHITE)],
+    );
+}
+
+#[test]
+fn a_blurred_shadow_fades_across_the_edge_of_its_shape() {
+    let body = format!(
+        "<div style='{SMALL};border-shape:circle();box-shadow:0 0 0 10px blue, 0 0 10px 10px blue'></div>"
+    );
+    let [red, green, blue, alpha] = border_shape_color(
+        &format!("<div style='{SMALL};border-shape:circle();box-shadow:0 0 10px 10px blue'></div>"),
+        (40, 10),
+    );
+    assert!(blue == 255 && red == green && red > 0 && red < 255 && alpha == 255);
+    assert_eq!(border_shape_color(&body, (40, 12)), BLUE);
+}
+
+#[test]
+fn an_inset_shadow_follows_the_inside_edge() {
+    // A 60px box: a circle of radius 30px around (50, 50).
+    let shaped = "position:absolute;left:20px;top:20px;width:60px;height:60px;background:green;border-shape:circle()";
+    border_shape_pixel(
+        &format!("<div style='{shaped};box-shadow:inset 0 0 0 10px blue'></div>"),
+        &[((50, 25), BLUE), ((50, 50), GREEN), ((22, 22), WHITE)],
+    );
+    // The offset moves the hole: the shadow shows on the side it leaves.
+    border_shape_pixel(
+        &format!("<div style='{shaped};box-shadow:inset 10px 0 blue'></div>"),
+        &[((25, 50), BLUE), ((75, 50), GREEN)],
+    );
+    // A negative spread grows the hole past the inside edge.
+    border_shape_pixel(
+        &format!(
+            "<div style='{shaped};box-shadow:inset 0 0 0 -5px blue, inset 0 0 0 5px transparent'></div>"
+        ),
+        &[((50, 22), GREEN)],
+    );
+    // Of two shapes, the inner one is the inside edge.
+    border_shape_pixel(
+        &format!(
+            "<div style='{shaped} border-box circle(20px) border-box;border-color:black;box-shadow:inset 0 0 0 5px blue'></div>"
+        ),
+        &[((50, 32), BLUE), ((50, 25), BLACK), ((50, 50), GREEN)],
+    );
+    let [red, green, blue, _] = border_shape_color(
+        &format!("<div style='{shaped};box-shadow:inset 0 0 10px blue'></div>"),
+        (50, 22),
+    );
+    assert!(blue > 0 && green < 128 && red == 0, "{red} {green} {blue}");
+}
+
+#[test]
+fn an_outline_follows_the_outside_edge_of_the_border() {
+    // The circle of radius 20px around (40, 40) has its outline from 22px
+    // to 26px.
+    let shaped = format!("{SMALL};border-shape:circle();outline-offset:2px");
+    border_shape_pixel(
+        &format!("<div style='{shaped};color:blue;outline:4px solid'></div>"),
+        &[
+            ((40, 16), BLUE),
+            ((40, 13), WHITE),
+            ((40, 19), WHITE),
+            ((16, 16), WHITE),
+        ],
+    );
+    // A double outline paints a stripe on each side of a gap.
+    border_shape_pixel(
+        &format!("<div style='{shaped};outline:9px double blue'></div>"),
+        &[((40, 10), BLUE), ((40, 14), WHITE), ((40, 17), BLUE)],
+    );
+    // One too thin for a gap paints as solid.
+    let [red, _, blue, _] = border_shape_color(
+        &format!("<div style='{shaped};outline:1px double blue'></div>"),
+        (40, 17),
+    );
+    assert!(blue == 255 && red < 64, "{red} {blue}");
+    // An outline style the rectangular outline does not paint, and a
+    // transparent outline, paint nothing.
+    for outline in ["4px dashed blue", "4px solid transparent", "0 solid blue"] {
+        border_shape_pixel(
+            &format!("<div style='{shaped};outline:{outline}'></div>"),
+            &[((40, 16), WHITE)],
+        );
+    }
+    // A single shape's outline lies outside its stroke.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border:4px solid black;border-shape:circle();outline:4px solid blue'></div>"
+        ),
+        &[((44, 18), BLUE), ((44, 21), BLACK)],
+    );
+}
+
+#[test]
+fn the_outline_of_a_rounded_box_follows_its_corners() {
+    // Corners of radius 20px: 4px outside them, the outline runs from
+    // radius 20px to 24px around (40, 40), and leaves the corner of the
+    // square outline empty.
+    border_shape_pixel(
+        &format!("<div style='{SMALL};border-radius:20px;outline:4px solid blue'></div>"),
+        &[
+            ((40, 17), BLUE),
+            ((20, 20), WHITE),
+            ((17, 40), BLUE),
+            ((18, 18), WHITE),
+        ],
+    );
+    // A square corner stays square.
+    border_shape_pixel(
+        &format!("<div style='{SMALL};border-radius:20px 0 0 0;outline:4px solid blue'></div>"),
+        &[((62, 18), BLUE), ((18, 18), WHITE)],
+    );
+}
+
+#[test]
+fn a_shadow_keeps_the_fill_rule_of_its_shape() {
+    // An even-odd square with a square hole: the hole casts no shadow.
+    border_shape_pixel(
+        &format!(
+            "<div style='{SMALL};border-shape:polygon(evenodd, 0 0, 40px 0, 40px 40px, 0 40px, 0 0, 10px 10px, 30px 10px, 30px 30px, 10px 30px, 10px 10px);box-shadow:50px 0 blue, inset 0 0 0 2px black'></div>"
+        ),
+        &[
+            ((75, 40), BLUE),
+            ((90, 40), WHITE),
+            ((21, 40), BLACK),
+            ((40, 40), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn the_outline_of_a_shaped_box_a_page_cuts_runs_around_its_rectangle() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:10px;top:30px;width:60px;height:100px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |page: usize, x: usize, y: usize| &pages[page][(y * 100 + x) * 4..][..4];
+    assert_eq!(pixel(0, 8, 60), &BLUE);
+    assert_eq!(pixel(0, 8, 90), &WHITE);
+}
+
+#[test]
+fn the_outline_of_a_shaped_box_inside_the_page_area_follows_its_shape() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:30px;top:10px;width:40px;height:40px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |x: usize, y: usize| &pages[0][(y * 100 + x) * 4..][..4];
+    // The circle's outline passes above the middle of the box, and the
+    // corner of the box's rectangle stays clear.
+    assert_eq!(pixel(50, 27), &BLUE);
+    assert_eq!(pixel(27, 27), &WHITE);
+}
+
+#[test]
+fn the_page_area_clips_the_outline_of_a_shaped_box_at_its_side() {
+    let pages = super::page_area_line_cut_tests::page_buffers(
+        "<!DOCTYPE html><style>@page{margin:20px 0}body{margin:0;background:white}</style>\
+         <div style='position:absolute;left:2px;top:10px;width:40px;height:40px;\
+         border-shape:circle();outline:4px solid blue'></div>",
+    );
+    let pixel = |x: usize, y: usize| &pages[0][(y * 100 + x) * 4..][..4];
+    assert_eq!(pixel(0, 50), &BLUE);
+    assert_eq!(pixel(1, 27), &WHITE);
+}
+
+#[test]
+fn the_outline_of_a_rounded_inline_box_follows_its_corners() {
+    let body = "<div style='position:absolute;left:20px;top:20px;font-size:40px;line-height:1'><span style='border-radius:20px;outline:4px solid blue;padding:0 20px;background:green'></span></div>";
+    // The top of the outline over the middle of the box is past the
+    // rounded corner at its side.
+    let top = (0..80)
+        .find(|&y| border_shape_color(body, (40, y)) == BLUE)
+        .unwrap();
+    assert_eq!(border_shape_color(body, (17, top)), WHITE);
+}

@@ -371,11 +371,38 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // outside the border edge (CSS Basic UI §4). Each box of a
         // sliced box draws a whole outline around itself, like the
         // pieces of an inline box.
-        if paints_own_box {
-            self.paint_outline(
+        // The outline follows the shape of a whole box; that of a slice or
+        // of a box a page break cuts runs around its rectangle, which is
+        // where the slice and the page break cut it. The page area still
+        // clips the outline of a whole box.
+        let cut = self.page_cut(element);
+        match &shaped {
+            Some(paths) if !sliced && !cut.is_some_and(|cut| cut.from_before || cut.after) => {
+                let clip = cut.and_then(|cut| {
+                    let bounds = super::border_shape::shaped_outline_bounds(cv, paths);
+                    let ring = (
+                        bounds.x0 as f32,
+                        bounds.y0 as f32,
+                        bounds.width() as f32,
+                        bounds.height() as f32,
+                    );
+                    page_area_clip(ring, cut.area, true)
+                });
+                if let Some(clip) = clip {
+                    self.scene
+                        .scene
+                        .push_clip_layer(self.geometry.page_clip_transform, &clip);
+                }
+                super::border_shape::paint_shaped_outline(&mut *self.scene, cv, paths);
+                if clip.is_some() {
+                    self.scene.pop_layer();
+                }
+            }
+            _ if paints_own_box => self.paint_outline(
                 element,
                 (own.x, fragment_paint_y, own.width, fragment_paint_height),
-            );
+            ),
+            _ => {}
         }
     }
 
@@ -428,6 +455,9 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             &cv.outline,
             cv.outline_offset,
             cv.color,
+            // At a page break the ring meets the bars square.
+            (bars.is_none() && raikiri_dom::paint_rules::border_radius_applies(cv))
+                .then_some(&cv.border_radius),
         );
         if let Some(cut) = bars {
             paint_outline_break_bars(
@@ -630,16 +660,20 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         } = *own;
         let document = self.document;
         let clipped_to_page_content = self.push_background_page_clip(element);
-        paint_element_box_shadows(
-            &mut *self.scene,
-            own_paint_width,
-            own_paint_height,
-            own_paint_x,
-            own_paint_y,
-            &paint_border_radius,
-            &cv.box_shadow,
-            cv.color,
-        );
+        if let Some(paths) = shaped {
+            super::border_shape::paint_shaped_box_shadows(&mut *self.scene, cv, paths);
+        } else {
+            paint_element_box_shadows(
+                &mut *self.scene,
+                own_paint_width,
+                own_paint_height,
+                own_paint_x,
+                own_paint_y,
+                &paint_border_radius,
+                &cv.box_shadow,
+                cv.color,
+            );
+        }
         let table_part_clip = document.anonymous_table_part_background_cells(node_id);
         if let Some(cells) = table_part_clip {
             self.push_table_part_clip(cells, own);
@@ -668,23 +702,27 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 border.bottom.width().px(),
             )
         };
-        paint_element_inset_box_shadows(
-            &mut *self.scene,
-            own_paint_width,
-            own_paint_height,
-            own_paint_x,
-            own_paint_y,
-            &paint_border_radius,
-            (
-                f64::from(border.0),
-                f64::from(border.1),
-                f64::from(border.2),
-                f64::from(border.3),
-            ),
-            [false; 4],
-            &cv.box_shadow,
-            cv.color,
-        );
+        if let Some(paths) = shaped {
+            super::border_shape::paint_shaped_inset_box_shadows(&mut *self.scene, cv, paths);
+        } else {
+            paint_element_inset_box_shadows(
+                &mut *self.scene,
+                own_paint_width,
+                own_paint_height,
+                own_paint_x,
+                own_paint_y,
+                &paint_border_radius,
+                (
+                    f64::from(border.0),
+                    f64::from(border.1),
+                    f64::from(border.2),
+                    f64::from(border.3),
+                ),
+                [false; 4],
+                &cv.box_shadow,
+                cv.color,
+            );
+        }
         if clipped_to_page_content {
             self.scene.pop_layer();
         }
