@@ -2235,6 +2235,89 @@ fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
 }
 
 #[test]
+fn screen_reuse_scopes_generated_content_to_its_owner() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".label::before {content:attr(title)} .label::after {content:'!'}",
+        "",
+        |doc, root| {
+            for text in ["a", "b", "c"] {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                doc.append_text(p, text);
+            }
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let roots = doc.nodes[fixture.root].children.clone();
+    let ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        roots.iter().map(|&i| shape_id(doc, i)).collect::<Vec<_>>()
+    };
+    let original = ids(doc);
+    doc.set_element_attribute(roots[0], "title", "first")
+        .unwrap();
+    doc.set_element_attribute(roots[0], "class", "label")
+        .unwrap();
+    let first = ids(doc);
+    assert_eq!(first[1..], original[1..]);
+    assert_ne!(first[0], original[0]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "firsta!"
+    );
+    doc.set_element_attribute(roots[0], "title", "next")
+        .unwrap();
+    let text = doc.nodes[roots[1]].children[0];
+    doc.set_character_data(text, "edit").unwrap();
+    let second = ids(doc);
+    assert_ne!(first[0], second[0]);
+    assert_ne!(first[1], second[1]);
+    assert_eq!(first[2], second[2]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "nexta!"
+    );
+    doc.set_element_attribute(roots[0], "class", "").unwrap();
+    doc.set_element_attribute(roots[2], "class", "label")
+        .unwrap();
+    let third = ids(doc);
+    assert_eq!(third[1], second[1]);
+    assert_ne!(third[2], second[2]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "a"
+    );
+    assert_eq!(
+        doc.nodes[roots[2]].ifc.as_ref().unwrap().paragraph.text(),
+        "c!"
+    );
+    let fourth = ids(doc);
+    assert_eq!(third[..2], fourth[..2]);
+    assert_ne!(third[2], fourth[2]);
+}
+
+#[test]
+fn screen_reuse_excludes_inherited_first_line_and_letter() {
+    for selector in ["::first-letter", "::first-line"] {
+        let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+            &format!("div{selector} {{font-size:20px}}"),
+            "",
+            |doc, root| {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                doc.append_text(p, "alpha");
+            },
+        );
+        enable(&mut fixture);
+        let doc = &mut fixture.doc;
+        let p = doc.nodes[fixture.root].children[0];
+        screen_layout(doc, 600.0).unwrap();
+        let first = shape_id(doc, p);
+        screen_layout(doc, 600.0).unwrap();
+        assert_ne!(first, shape_id(doc, p));
+    }
+}
+
+#[test]
 fn screen_reuse_stops_when_a_pseudo_element_supplies_text() {
     let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
         ".label::before {content:'new '}",
