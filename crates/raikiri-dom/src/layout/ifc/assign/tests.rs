@@ -1992,6 +1992,54 @@ fn editing_one_block_only_shapes_its_changed_text_again() {
 }
 
 #[test]
+fn screen_reuse_tracks_a_moved_block_when_most_of_its_siblings_change() {
+    let mut fixture = many_paragraphs(5);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    doc.set_element_inline_style(
+        roots[2],
+        Some("display:block;font:10px Ahem;vertical-align:3px".into()),
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = roots
+        .iter()
+        .map(|&idx| shape_id(doc, idx))
+        .collect::<Vec<_>>();
+
+    // The one hit moves before all the misses in document order and
+    // remains between misses in node order. New data must follow each node.
+    doc.pre_insert(body, roots[2], Some(roots[0])).unwrap();
+    for i in [4, 3, 1, 0] {
+        let text = doc.nodes[roots[i]].children[0];
+        doc.set_character_data(text, &format!("edited {i}"))
+            .unwrap();
+    }
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(doc.nodes[body].children[0], roots[2]);
+    assert_eq!(shape_id(doc, roots[2]), original[2]);
+    let moved = doc.nodes[roots[2]].layout.location.y;
+    let mut updated = Vec::new();
+    for (i, &root) in roots.iter().enumerate() {
+        let id = shape_id(doc, root);
+        updated.push(id);
+        if i != 2 {
+            assert_ne!(id, original[i]);
+            assert_eq!(
+                doc.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+                format!("edited {i}")
+            );
+            assert!(doc.nodes[root].layout.location.y > moved);
+        }
+    }
+    screen_layout(doc, 100.0).unwrap();
+    for (&root, id) in roots.iter().zip(updated) {
+        assert_eq!(shape_id(doc, root), id);
+    }
+}
+
+#[test]
 fn screen_reuse_keeps_the_source_identity_and_recomputes_lines() {
     let mut fixture = many_paragraphs(2);
     enable(&mut fixture);
