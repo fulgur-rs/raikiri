@@ -2114,6 +2114,31 @@ fn screen_reuse_is_dropped_with_explicit_retention_and_excludes_windows() {
 }
 
 #[test]
+fn screen_reuse_does_not_cross_a_paged_layout() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let screen = shape_id(doc, root);
+    let first_line = doc.nodes[root].ifc_lines().unwrap()[0].clone();
+    let rules = raikiri_style::build_rule_tree(doc);
+    let cascade = raikiri_style::cascade(doc, &rules).unwrap();
+    let page = crate::layout::test_support::page_box_800x600();
+    crate::layout_pages(doc, &cascade, page).unwrap();
+    let paged = shape_id(doc, root);
+    assert_ne!(screen, paged);
+    assert!(doc.ifc.as_ref().unwrap().screen.is_none());
+    screen_layout(doc, 600.0).unwrap();
+    let current = shape_id(doc, root);
+    assert_ne!(screen, current);
+    assert_ne!(paged, current);
+    screen_layout(doc, 220.0).unwrap();
+    assert_eq!(current, shape_id(doc, root));
+    assert_eq!(first_line.text(), "aa bb cc dd ee ff");
+}
+
+#[test]
 fn screen_reuse_applies_the_current_indent() {
     let mut fixture = many_paragraphs(1);
     enable(&mut fixture);
