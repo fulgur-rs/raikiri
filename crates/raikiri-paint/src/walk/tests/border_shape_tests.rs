@@ -575,7 +575,7 @@ fn an_outer_shadow_follows_the_shape_outside_it() {
     // the corner of the box included.
     border_shape_pixel(
         &format!(
-            "<div style='{SMALL};background:green;border-shape:circle();box-shadow:20px 20px blue'></div>"
+            "<div style='{SMALL};color:blue;background:green;border-shape:circle();box-shadow:20px 20px'></div>"
         ),
         &[
             ((70, 70), BLUE),
@@ -675,7 +675,7 @@ fn an_outline_follows_the_outside_edge_of_the_border() {
     // to 26px.
     let shaped = format!("{SMALL};border-shape:circle();outline-offset:2px");
     border_shape_pixel(
-        &format!("<div style='{shaped};outline:4px solid blue'></div>"),
+        &format!("<div style='{shaped};color:blue;outline:4px solid'></div>"),
         &[
             ((40, 16), BLUE),
             ((40, 13), WHITE),

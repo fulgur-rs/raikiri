@@ -284,15 +284,17 @@ fn outside_edge(cv: &ComputedValues, paths: &BorderShapePaths, spread: f64) -> B
         Some(_) => 0.0,
         None => f64::from(relevant_side(cv).width().px()) / 2.0,
     };
-    match paths.outer_shape.grown(spread + half) {
-        // An outline that has not moved is as written; resolved, it bounds
-        // the same region under either fill rule.
-        Some((path, rule)) if spread + half == 0.0 => {
-            super::compositing::shrink_path(&path, 0.0, rule)
-        }
-        Some((path, _)) => path,
-        None => BezPath::new(),
-    }
+    // An outline that has not moved is as written; resolved, it bounds the
+    // same region under either fill rule.
+    let by = spread + half;
+    let resolve = |(path, rule): ClipShape| match by {
+        0.0 => super::compositing::shrink_path(&path, 0.0, rule),
+        _ => path,
+    };
+    paths
+        .outer_shape
+        .grown(by)
+        .map_or_else(BezPath::new, resolve)
 }
 
 /// The color a shadow of a box with the style `cv` is painted in, or `None`
