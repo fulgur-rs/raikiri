@@ -2515,7 +2515,8 @@ pub(crate) fn compute_ifc_root(
                 available,
                 measure,
                 block_ctx,
-            );
+            )
+            .unwrap_or(IfcMeasurement::EMPTY);
             measured_size = Some(measured.size);
             content_baseline = measured.first_baseline;
             content_last_baseline = measured.last_baseline;
@@ -3033,15 +3034,13 @@ fn measure_ifc_root(
     available: Size<AvailableSpace>,
     measure: IfcMeasure,
     mut block_ctx: Option<&mut BlockContext<'_>>,
-) -> IfcMeasurement {
+) -> Option<IfcMeasurement> {
     use crate::layout::ifc::{flow, root::with_state};
     // A table probes a cell's paragraph for its widths alone and reads what
     // the paragraph would answer under both intrinsic constraints.
     let table_probe = std::mem::take(&mut tree.context.ifc_width_probe);
     let width_only = table_probe || measure.width_only;
-    let Some(probe) = tree.nodes[idx].ifc.as_deref() else {
-        return IfcMeasurement::EMPTY; // cov:ignore: pre-existing defensive guard; valid IFC classification always carries a paragraph.
-    };
+    let probe = tree.nodes[idx].ifc.as_deref()?;
     let writing_mode = probe.writing_mode;
     let fixed = probe.fixed;
     let direction = if probe.rtl {
@@ -3137,9 +3136,7 @@ fn measure_ifc_root(
     let item_basis = generated_box_edge_basis(tree, idx).map(|basis| basis.inline);
     // Child measurements are complete. Borrow the paragraph and the shaping
     // workspace separately so even a width-only probe needs no root copy.
-    let Some(probe) = tree.document.nodes[idx].ifc.as_deref() else {
-        return IfcMeasurement::EMPTY; // cov:ignore: child layout preserves its parent paragraph.
-    };
+    let probe = tree.document.nodes[idx].ifc.as_deref()?;
     let intrinsics = if !vertical && !needs_intrinsics {
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
@@ -3156,9 +3153,7 @@ fn measure_ifc_root(
             )
         })
     };
-    let Some((min_content, max_content)) = intrinsics else {
-        return IfcMeasurement::EMPTY; // cov:ignore: pre-existing defensive guard; paragraph assignment requires the document's inline engine.
-    };
+    let (min_content, max_content) = intrinsics?;
     let (min_content, max_content) = (
         min_content.max(box_intrinsics.blocks.0),
         max_content.max(box_intrinsics.blocks.1),
@@ -3208,10 +3203,10 @@ fn measure_ifc_root(
                 answered: width,
             });
         }
-        return IfcMeasurement {
+        return Some(IfcMeasurement {
             size: Size { width, height: 0.0 },
             ..IfcMeasurement::EMPTY
-        };
+        });
     }
 
     // The content of a multicol container is broken at the column width and
@@ -3591,14 +3586,14 @@ fn measure_ifc_root(
         root.multicol_piece_extents.clear();
         tree.nodes[idx].ifc = Some(root);
     }
-    IfcMeasurement {
+    Some(IfcMeasurement {
         size,
         first_baseline: baseline,
         last_baseline,
         top_margin: leading_margin,
         bottom_margin: escaping_margin,
         oof_candidates,
-    }
+    })
 }
 
 fn fragmentation_context_for_ifc(
