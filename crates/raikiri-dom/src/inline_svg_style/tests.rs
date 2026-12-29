@@ -825,3 +825,32 @@ fn descendant_declarations_write_the_clip_path_the_svg_backend_reads() {
         );
     }
 }
+
+#[test]
+fn an_inherited_clip_path_is_written_as_inherit() {
+    // An element of a `use` instance then takes the clip of its parent in
+    // the instance, which the SVG renderer resolves.
+    let scope = Scope {
+        context: ResolveContext::new(raikiri_style::ComputedLength(16.0)),
+        ids: HashSet::new(),
+    };
+    let declared = [SvgStyleProperty::new(
+        PropertyKey::ClipPath,
+        true,
+        None,
+        None,
+    )];
+    let mut css = String::new();
+    write_node_declarations(
+        &ComputedValues::initial(),
+        &declared,
+        &[],
+        Placement::Tree,
+        &scope,
+        &mut 4096,
+        &mut String::new(),
+        &mut css,
+    )
+    .unwrap();
+    assert_eq!(css, "clip-path:inherit!important;");
+}

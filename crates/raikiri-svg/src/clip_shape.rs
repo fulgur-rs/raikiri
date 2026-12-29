@@ -296,7 +296,8 @@ fn path_data(data: &str) -> Option<BezPath> {
             Segment::ClosePath => path.close_path(),
         }
     }
-    Some(path)
+    // Data with no command is invalid (CSS Shapes 1 §3.1).
+    (!path.elements().is_empty()).then_some(path)
 }
 
 /// Runs `parse` over the block that the function or bracket just read opens.

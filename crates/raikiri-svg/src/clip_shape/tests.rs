@@ -520,4 +520,7 @@ fn a_path_counts_from_the_corner_of_its_box() {
         Some([20.0, 10.0, 30.0, 20.0])
     );
     assert_eq!(bounds_of(&rect_with("path(evenodd 'M0 0H10V20Z')")), None);
+    // Data with no command is invalid.
+    assert_eq!(bounds_of(&rect_with("path('')")), None);
+    assert_eq!(bounds_of(&rect_with("path(' ')")), None);
 }

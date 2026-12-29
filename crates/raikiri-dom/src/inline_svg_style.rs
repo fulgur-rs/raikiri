@@ -704,6 +704,8 @@ fn declared<'a>(
         PropertyKey::Color => "color",
         PropertyKey::Display => "display",
         PropertyKey::Opacity => "opacity",
+        // Only `inherit` reaches here; other values are written apart.
+        PropertyKey::ClipPath => "clip-path",
         PropertyKey::Visibility => "visibility",
         PropertyKey::FontSize => "font-size",
         PropertyKey::FontFamily => "font-family",
@@ -1139,7 +1141,9 @@ fn write_node_declarations(
         if placement == Placement::InstanceInheritingByItself && inherits_stroke_length(property) {
             continue;
         }
-        let declaration = if property.property == PropertyKey::ClipPath {
+        // `inherit` stays as written, so that an element of a `use`
+        // instance takes the clip of its parent there.
+        let declaration = if property.property == PropertyKey::ClipPath && !property.inherited {
             value.clear();
             write_clip_path(&style.clip_path, style, scope, value);
             consume(value.len().saturating_mul(2))?;
