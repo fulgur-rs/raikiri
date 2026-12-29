@@ -4593,9 +4593,11 @@ fn subtract_extents(bar: (f64, f64), painted: &[(f64, f64)]) -> Vec<(f64, f64)> 
 
 /// Paint a basic solid element outline without changing layout geometry.
 ///
-/// The first visual tranche intentionally handles square block outlines only.
-/// Inset/negative-offset edge cases, non-solid styles, and rounded outlines
-/// remain outside this focused slice.
+/// The outline of a box with the corner radii `border_radius` follows its
+/// rounded corners, each corner's radii grown as a shadow's spread grows
+/// them (CSS UI 4 §5.1, as Chromium draws it); a square corner stays
+/// square. Inset/negative-offset edge cases and non-solid styles remain
+/// outside this focused slice.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_element_outline(
     scene: &mut impl PaintScene,
@@ -4606,6 +4608,7 @@ pub(crate) fn paint_element_outline(
     outline: &raikiri_style::ComputedOutline,
     outline_offset: ComputedLength,
     current_color: CssColor,
+    border_radius: Option<&ComputedBorderRadius>,
 ) {
     let Some(SolidOutline {
         width: outline_width,
@@ -4616,6 +4619,29 @@ pub(crate) fn paint_element_outline(
         return;
     };
     if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let radii = border_radius
+        .map(|radius| used_border_radii(radius, f64::from(width), f64::from(height)))
+        .filter(|radii| radii.iter().flatten().any(|&radius| radius > 0.0));
+    if let Some(radii) = radii {
+        let (x0, y0) = (f64::from(abs_x), f64::from(abs_y));
+        let (x1, y1) = (x0 + f64::from(width), y0 + f64::from(height));
+        // The box's rounded edge moved `by` outward.
+        let edge = |by: f64| {
+            let grown = radii.map(|corner| corner.map(|radius| spread_radius(radius, by)));
+            let grown = radii.inset(grown, (-by, -by, -by, -by));
+            rounded_rect_path(x0 - by, y0 - by, x1 + by, y1 + by, grown)
+        };
+        let mut ring = edge(f64::from(outline_width + offset));
+        ring.extend(edge(f64::from(offset)).iter());
+        scene.fill(
+            Fill::EvenOdd,
+            Affine::IDENTITY,
+            Color::from_rgba8(color.r, color.g, color.b, color.a),
+            None,
+            &ring,
+        );
         return;
     }
     let outset = outline_width + offset;
