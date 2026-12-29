@@ -164,3 +164,36 @@ fn membership_covers_all_box_kinds_duplicates_and_a_root_entry() {
         assert_eq!(membership_work(), (3, 2));
     }
 }
+
+#[test]
+fn wrapped_lines_need_bounds_only_for_inline_elements() {
+    use crate::layout::test_support::{INLINE_RECORD_LINES, page_box_800x600, with_ahem};
+    for wrapped in [false, true] {
+        let mut fixture = block_fixture("width:40px;line-height:10px", |doc, root| {
+            let owner = if wrapped {
+                span(doc, root, "display:inline")
+            } else {
+                root
+            };
+            doc.append_text(owner, "aa bb cc dd");
+        });
+        INLINE_RECORD_LINES.with(|count| count.set(0));
+        crate::layout_single_page(
+            with_ahem(&mut fixture.doc),
+            &fixture.cascade,
+            page_box_800x600(),
+        )
+        .unwrap();
+        let root = &fixture.doc.nodes[fixture.root];
+        let lines = root.ifc_lines().unwrap();
+        assert_eq!(lines.len(), 4);
+        let visits = INLINE_RECORD_LINES.with(std::cell::Cell::get);
+        if wrapped {
+            assert!(visits >= lines.len());
+            let span = &fixture.doc.nodes[root.children[0]];
+            assert!(span.layout.size.height > 10.0);
+        } else {
+            assert_eq!(visits, 0);
+        }
+    }
+}

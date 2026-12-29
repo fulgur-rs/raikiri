@@ -74,6 +74,15 @@ pub(crate) fn record_inline_boxes(
     geometry: &FlowGeometry,
     edges_of: impl Fn(&LayoutSession<'_>, usize, f32) -> BoxEdges,
 ) {
+    // Only inline elements consume these bounds. A text-only paragraph
+    // can skip collecting fragments for every line, even when it wraps.
+    let elements = inline_elements(tree, root, ifc);
+    if elements.is_empty() {
+        return;
+    }
+    #[cfg(test)]
+    crate::layout::test_support::INLINE_RECORD_LINES
+        .with(|count| count.set(count.get() + lines.len()));
     let pieces = inline_box_pieces(
         lines,
         ifc.writing_mode,
@@ -96,7 +105,7 @@ pub(crate) fn record_inline_boxes(
     for (node, rect) in forced_break_boxes(lines, ifc.writing_mode, geometry.content_size) {
         boxes.entry(node).or_insert(rect);
     }
-    for element in inline_elements(tree, root, ifc) {
+    for element in elements {
         let rect = boxes.get(&element).copied();
         // The nearest ancestor with a box of its own: another inline element
         // of the paragraph, or the root.
