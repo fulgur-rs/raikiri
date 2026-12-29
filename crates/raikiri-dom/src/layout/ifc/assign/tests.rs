@@ -2092,6 +2092,42 @@ fn screen_reuse_applies_the_current_indent() {
 }
 
 #[test]
+fn screen_reuse_reports_the_first_failed_shape_without_publishing_hits() {
+    for parallel in [false, true] {
+        let mut fixture = many_paragraphs(40);
+        let doc = &mut fixture.doc;
+        let body = doc.parent_of(fixture.root).unwrap();
+        let roots = doc.nodes[body].children.clone();
+        doc.set_font_collection_with_limits(
+            ahem_fonts(),
+            Limits {
+                max_shaped_glyphs: Some(32),
+                ..Limits::default()
+            },
+        );
+        doc.set_ifc_parallel_build(parallel);
+        doc.set_ifc_parallel_threshold(2);
+        screen_layout(doc, 600.0).unwrap();
+        let original = shape_id(doc, roots[0]);
+        for index in [29, 7] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, &"a".repeat(64)).unwrap();
+        }
+        let failure = screen_layout(doc, 600.0);
+        assert!(
+            matches!(failure, Err(LayoutError::IfcLimitExceeded { node, .. }) if node == roots[7])
+        );
+        assert!(roots.iter().all(|&id| doc.nodes[id].ifc.is_none()));
+        for index in [7, 29] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, "fixed").unwrap();
+        }
+        screen_layout(doc, 600.0).unwrap();
+        assert_ne!(original, shape_id(doc, roots[0]));
+    }
+}
+
+#[test]
 fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
     let mut fixture = many_paragraphs(1);
     enable(&mut fixture);
