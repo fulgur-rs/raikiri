@@ -2321,6 +2321,7 @@ fn stream_table_windows<S: PageSink>(
     }
     windows.discard_glyph_records();
     let mut stage_failed = false;
+    let plan_fonts = resources.inline_engine_fonts().generations();
     let plan = measured.and_then(|()| {
         windows.plan_pages_with(window_size, initial, render, |layout, pages| {
             for local in pages {
@@ -2391,7 +2392,12 @@ fn stream_table_windows<S: PageSink>(
         stats.table_plans += 1;
         stats
     });
-    if needs_replay.get() {
+    // A sink may change shared fonts when declining or discarding staged
+    // pages. Both column widths and page ranges may now be stale. All
+    // staged pages have been discarded before restarting from the input.
+    if needs_replay.get()
+        || (!staging && plan_fonts != resources.inline_engine_fonts().generations())
+    {
         return Ok(StreamStatus::Completed(None));
     }
     #[cfg(feature = "streaming-diagnostics")]

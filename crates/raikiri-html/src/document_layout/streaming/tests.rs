@@ -49,6 +49,9 @@ struct Record {
     paint_lines: Vec<Vec<NodeId>>,
     fragment_rects: Vec<Vec<raikiri_traits::PaintRect>>,
     stage_before: Option<u32>,
+    register_on_discard: Option<shodo::font::FontCollection>,
+    register_on_decline: Option<shodo::font::FontCollection>,
+    abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
     discarded: usize,
     fail_finish: bool,
@@ -205,11 +208,23 @@ impl PageSink for &mut Record {
             }
             Ok(true)
         } else {
+            if let Some(fonts) = self.register_on_decline.take() {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                fonts.register(face.to_vec()).unwrap();
+            }
             Ok(false)
         }
     }
 
     fn discard_staged_table_pages(&mut self) {
+        if let Some(controller) = &self.abort_on_discard {
+            controller.abort();
+        }
+        if let Some(fonts) = self.register_on_discard.take() {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         self.discarded += self.staged.len();
         self.staged.clear();
     }
@@ -2111,6 +2126,119 @@ fn hidden_subtree_does_not_place_a_bookmark_or_force_a_page() {
         assert_eq!(summary.page_count, 1);
         assert_eq!(record.events[0].len(), 1);
         assert_eq!(summary.unplaced_events.len(), 1);
+    }
+}
+
+fn changing_table_font_html(rows: usize) -> String {
+    format!(
+        "<!doctype html><style>@page{{size:240px 160px;margin:0}}table{{width:64px;border-spacing:0}}tr{{break-inside:avoid}}td{{font-family:Ahem,'Noto Sans';font-size:10px;line-height:10px}}</style><!--{}--><table>{}</table>",
+        " ".repeat(61000),
+        "<tr><td>iiii iiii</td></tr>".repeat(rows),
+    )
+}
+
+fn changing_table_font_resources() -> RenderResources<'static> {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Noto Sans",
+            include_bytes!(
+                "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+            )
+            .as_slice(),
+        )
+        .build()
+        .unwrap();
+    RenderResources::new().fonts(fonts)
+}
+
+#[test]
+fn table_window_delivery_includes_pages_added_after_staging() {
+    let render = |rows, staged: Option<u32>| {
+        let html = changing_table_font_html(rows);
+        let resources = changing_table_font_resources();
+        let shared = resources.inline_engine_fonts();
+        let mut record = Record {
+            expected_document: Some(
+                crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+            ),
+            stage_before: staged,
+            ..Default::default()
+        };
+        match staged {
+            Some(0) => record.register_on_decline = Some(shared),
+            Some(_) => record.register_on_discard = Some(shared),
+            None => {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                shared.register(face.to_vec()).unwrap();
+            }
+        }
+        let mut stream = StreamingLayout::new(
+            &resources,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            &mut record,
+        );
+        for piece in html.as_bytes().chunks(8192) {
+            stream.feed(piece).unwrap();
+        }
+        assert!(stream.table_input.is_some());
+        let summary = completed(stream.finish().unwrap());
+        assert_eq!(summary.page_count as usize, record.pages.len());
+        assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
+        assert!(record.staged.is_empty() && record.finished);
+        assert_eq!(record.offered_table_pages, 1 + staged.unwrap_or(0) as usize);
+        record
+    };
+    for rows in [200, TABLE_WINDOW_ROWS + 100] {
+        let expected = render(rows, None);
+        for count in [0, 2] {
+            let actual = render(rows, Some(count));
+            assert_eq!(actual.pages.len(), expected.pages.len());
+            assert_eq!(actual.pages, expected.pages);
+            assert_eq!(actual.paint_lines, expected.paint_lines);
+            assert_eq!(actual.fragment_rects, expected.fragment_rects);
+        }
+    }
+}
+
+#[test]
+fn table_window_font_refresh_respects_aborts_and_the_page_limit() {
+    let html = changing_table_font_html(200);
+    for abort in [false, true] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(20);
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            stage_before: Some(2),
+            register_on_discard: Some(resources.inline_engine_fonts()),
+            abort_on_discard: abort.then_some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        stream.feed(html.as_bytes()).unwrap();
+        let result = stream.finish();
+        if abort {
+            assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(RenderError::LimitExceeded {
+                        kind: LimitKind::Pages,
+                        limit: 20,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        assert_eq!(record.discarded, 2);
+        assert!(record.pages.is_empty() && !record.finished);
     }
 }
 
