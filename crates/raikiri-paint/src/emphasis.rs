@@ -29,10 +29,10 @@ struct ShapedMark {
     text: StandaloneText,
     /// Inline advance of the mark.
     advance: f32,
-    /// The mark font's ascent edge above its baseline, from the shaped
+    /// The top of the mark's em box above its baseline, from the shaped
     /// text's origin.
     ascent_edge: f32,
-    /// The mark font's descent edge below its baseline, from the shaped
+    /// The bottom of the mark's em box below its baseline, from the shaped
     /// text's origin.
     descent_edge: f32,
 }
@@ -59,11 +59,12 @@ fn shape_mark(
     })?;
     let advance = run.inline_size();
     let baseline = line.block_offset() + run.baseline();
-    let metrics = run.metrics();
+    // The mark's em box rests on the base text, as a ruby annotation does.
+    let (ascent, descent) = run.em_box_edges();
     Some(ShapedMark {
         advance,
-        ascent_edge: baseline - metrics.ascent,
-        descent_edge: baseline + metrics.descent,
+        ascent_edge: baseline - ascent,
+        descent_edge: baseline + descent,
         text,
     })
 }
@@ -140,8 +141,8 @@ pub(crate) fn draw_marks_in(
         let Some(glyph_ranges::GlyphSpan { start, end }) = span else {
             continue;
         };
-        // The mark font's descent (or ascent) rests on the edge `offset`
-        // from the run's baseline. The run's baseline is used rather than a
+        // The mark's em box rests on the edge `offset` from the run's
+        // baseline. The run's baseline is used rather than a
         // glyph's origin, which carries the glyph's own vertical offset.
         let mark_top = if mark.line_over {
             baseline - mark.offset - shaped.descent_edge
