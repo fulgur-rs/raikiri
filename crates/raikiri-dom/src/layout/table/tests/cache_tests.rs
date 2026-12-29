@@ -588,8 +588,8 @@ fn a_table_beside_a_float_keeps_its_place_and_size() {
 }
 
 /// Two rows of three text cells in a table in the body: the table's size
-/// and how many layouts measured an intrinsic width of a cell.
-fn text_table(table_css: &str, cell_css: &str) -> ([f32; 2], usize) {
+/// and the counts of cell width probes and paragraph scans.
+fn text_table(table_css: &str, cell_css: &str) -> ([f32; 2], usize, usize) {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     doc.set_display(html, DisplayValue::Block);
@@ -622,6 +622,7 @@ fn text_table(table_css: &str, cell_css: &str) -> ([f32; 2], usize) {
     (
         [size.width, size.height],
         super::CELL_WIDTH_MEASURES.with(|count| count.get()),
+        doc.ifc.as_ref().unwrap().intrinsic_measurements,
     )
 }
 
@@ -632,7 +633,7 @@ fn a_table_in_block_flow_measures_the_widths_of_a_text_cell_once() {
     // the table's width and the layout of the table share them.
     assert_eq!(
         text_table("display:table", "display:table-cell"),
-        ([160.0, 20.0], 6)
+        ([160.0, 20.0], 6, 6)
     );
 }
 
@@ -640,12 +641,13 @@ fn a_table_in_block_flow_measures_the_widths_of_a_text_cell_once() {
 fn collapsed_borders_measure_a_text_cell_once_for_each_pass() {
     // Resolving the collapsed borders moves the cache generation between the
     // block's measure and the layout, so each pass measures the cells anew.
+    // The text and its intrinsic widths stay the same across the two passes.
     assert_eq!(
         text_table(
             "display:table;border-collapse:collapse",
             "display:table-cell;border:1px solid;padding:2px"
         ),
-        ([176.0, 31.0], 12)
+        ([176.0, 31.0], 12, 6)
     );
 }
 
@@ -658,6 +660,6 @@ fn unchanged_cell_borders_keep_the_widths_measured_for_the_table() {
             "display:table;border-collapse:collapse",
             "display:table-cell"
         ),
-        ([160.0, 20.0], 6)
+        ([160.0, 20.0], 6, 6)
     );
 }

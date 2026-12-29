@@ -54,7 +54,9 @@ impl RubyContainers {
         }
     }
 
-    fn records_nothing(&self) -> bool {
+    // Intrinsic sizing must also exclude anonymous annotation containers,
+    // which have no entry in the parent map.
+    pub(crate) fn records_nothing(&self) -> bool {
         self.sources.is_empty()
             && self.roots.is_empty()
             && self.explicit_roots.is_empty()

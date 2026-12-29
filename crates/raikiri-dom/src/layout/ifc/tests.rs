@@ -570,6 +570,141 @@ fn a_shrink_to_fit_paragraph_is_still_measured_for_intrinsic_widths() {
     }
 }
 
+#[test]
+fn text_intrinsics_are_scanned_once_per_item_and_follow_the_new_paragraph() {
+    for css in [
+        "display:flex",
+        "display:grid;grid-template-columns:auto 1fr",
+    ] {
+        let mut item = 0;
+        let mut text = 0;
+        let (mut doc, cascade, _) = ahem_paragraph_with(css, |doc, root| {
+            item = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+            text = doc.append_text(item, "AAA BB");
+        });
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+        assert_eq!(intrinsic_measurements(&doc), 1, "{css}");
+        assert_eq!(doc.nodes[item].layout.size.width, 60.0, "{css}");
+        doc.set_character_data(text, "CC").unwrap();
+        layout_single_page(&mut doc, &cascade, page_box_800x600()).unwrap();
+        assert_eq!(intrinsic_measurements(&doc), 2, "{css}");
+        assert_eq!(doc.nodes[item].layout.size.width, 20.0, "{css}");
+    }
+}
+
+#[test]
+fn text_intrinsics_follow_the_indent_even_when_screen_shaping_is_reused() {
+    let mut item = 0;
+    let (mut doc, _, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        item = doc.append_element(Some(root), "p", None::<&str>);
+        doc.append_text(item, "AAA BB");
+    });
+    with_ahem(&mut doc);
+    let mut original = None;
+    for (pass, indent) in [0, 30, 0].into_iter().enumerate() {
+        doc.set_element_inline_style(
+            item,
+            Some(format!("display:block;margin:0;text-indent:{indent}px").into()),
+        );
+        let rules = raikiri_style::build_rule_tree(&doc);
+        let cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+        layout_single_page(&mut doc, &cascade, page_box_800x600()).unwrap();
+        let ifc = doc.nodes[item].ifc.as_ref().unwrap();
+        let id = ifc.paragraph.id();
+        assert_eq!(*original.get_or_insert(id), id);
+        assert_eq!(intrinsic_measurements(&doc), pass + 1);
+        assert_eq!(doc.nodes[item].layout.size.width, 60.0 + indent as f32);
+    }
+}
+
+#[test]
+fn text_intrinsics_leave_anonymous_ruby_annotations_on_the_live_context() {
+    let mut item = 0;
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        item = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+        let ruby = doc.append_element(Some(item), "ruby", Some("display:ruby"));
+        doc.append_text(ruby, "A");
+        let rt = doc.append_element(Some(ruby), "rt", Some("display:ruby-text;font-size:5px"));
+        doc.append_text(rt, "annotation");
+    });
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    assert!(intrinsic_measurements(&doc) > 0);
+    let paragraph = doc.nodes[item].ifc.as_deref().unwrap();
+    assert!(paragraph.text_intrinsics.get().is_none());
+}
+
+#[test]
+fn text_intrinsics_preserve_repeated_measurement_warnings() {
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        let item = doc.append_element(
+            Some(root),
+            "p",
+            Some("display:block;margin:0;text-indent:10000001px"),
+        );
+        doc.append_text(item, "AAA BB");
+    });
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    let mut cx = shodo::LayoutContext::new();
+    doc.swap_continuation_context(&mut cx);
+    let warnings = cx.take_warnings();
+    // The two width requests both saturate the indent. A hit on the
+    // second request would change the warning budget of later paragraphs.
+    assert_eq!(warnings.len(), 10);
+    assert!(
+        warnings
+            .iter()
+            .all(|w| w.kind == shodo::limits::WarningKind::Saturated)
+    );
+}
+
+#[test]
+fn text_intrinsics_keep_warning_state_local_to_the_measured_item() {
+    for order in [[true, false], [false, true]] {
+        let mut items = Vec::new();
+        let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+            for warn in order {
+                let indent = if warn { 10_000_001 } else { 0 };
+                let item = doc.append_element(
+                    Some(root),
+                    "p",
+                    Some(format!("display:block;margin:0;text-indent:{indent}px")),
+                );
+                doc.append_text(item, "AAA BB");
+                items.push((item, warn));
+            }
+        });
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+        for (item, warn) in items {
+            let paragraph = doc.nodes[item].ifc.as_ref().unwrap();
+            let measured = paragraph.text_intrinsics.get().expect("item was measured");
+            // Both items use the same probe context. A saturated indent
+            // must not disable caching for the next, ordinary paragraph.
+            assert_eq!(measured.is_none(), warn);
+            if let Some((_, width)) = measured {
+                assert_eq!(*width, 60.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn text_intrinsics_do_not_freeze_a_percentage_sized_atomic_inline() {
+    let (mut doc, cascade, atom, root) = crate::layout::test_support::ahem_paragraph_with_atomic(
+        "AAA ",
+        "width:50%;height:10px",
+        "",
+        "float:left;width:auto",
+    );
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    assert!(intrinsic_measurements(&doc) > 0);
+    let paragraph = doc.nodes[root].ifc.as_deref().unwrap();
+    assert!(paragraph.text_intrinsics.get().is_none());
+    assert_eq!(
+        doc.nodes[atom].layout.size.width,
+        doc.nodes[root].layout.size.width * 0.5
+    );
+}
+
 /// `depth` shrink-to-fit boxes of the kind `display`, each inside the one
 /// before and each smaller than it, so that the widths a parent tries on a box
 /// differ. Returns the document, its cascade and the outermost box.
