@@ -1865,23 +1865,32 @@ fn plain_blocks_and_cells_skip_the_descendant_walk() {
         roots.push(block);
         let table = doc.append_element(Some(root), "table", Some("display:table"));
         let row = doc.append_element(Some(table), "tr", Some("display:table-row"));
-        for i in 0..3 {
-            let cell =
-                doc.append_element(Some(row), "td", Some("display:table-cell;white-space:pre"));
-            doc.append_text(cell, if i == 0 { "  " } else { "cell" });
+        for (space, text) in [("pre", "  "), ("nowrap", "one two"), ("normal", "one two")] {
+            let style = format!("display:table-cell;white-space:{space}");
+            let cell = doc.append_element(Some(row), "td", Some(&style));
+            doc.append_text(cell, text);
             roots.push(cell);
         }
     });
     enable(&mut f);
     IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.set(0);
     assign(&mut f);
-    for (&root, text) in roots.iter().zip(["block", "  ", "cell", "cell"]) {
+    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 0);
+    for (&root, text) in roots.iter().zip(["block", "  ", "one two", "one two"]) {
+        let expected = super::super::projection::project_ifc_builder(
+            &f.doc,
+            &f.cascade,
+            root,
+            f.doc.font_collection().unwrap(),
+            &Limits::default(),
+        )
+        .unwrap()
+        .meta;
         let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
         assert_eq!(actual.paragraph.text(), text);
-        let child = f.doc.nodes[root].children[0];
-        assert!(actual.text_nowrap.contains_key(&(child as u64)));
+        assert_eq!(actual.text_nowrap, expected.text_nowrap);
+        assert_eq!(actual.nowrap, expected.nowrap);
     }
-    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 0);
 }
 
 #[test]
