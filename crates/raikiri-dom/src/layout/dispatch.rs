@@ -3141,26 +3141,33 @@ fn measure_ifc_root(
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
         tree.document.ifc.as_mut().map(|state| {
-            let mut scan = || {
+            let scan = |cx: &mut shodo::LayoutContext| {
                 #[cfg(test)]
                 {
                     state.intrinsic_measurements += 1;
                 }
-                flow::intrinsic_widths_with(
-                    probe,
-                    &mut state.layout_cx,
-                    &box_intrinsics.engine,
-                    item_basis,
-                )
+                flow::intrinsic_widths_with(probe, cx, &box_intrinsics.engine, item_basis)
             };
+            #[cfg(test)]
+            let mut scan = scan;
             // A cell's borders can change between the table's measurement
             // and placement. Reuse only the content widths, before applying
             // constraints, edges or columns. Boxes need their current sizes.
-            if has_box_intrinsics {
-                scan()
-            } else {
-                *probe.text_intrinsics.get_or_init(scan)
+            // Ruby and first-line probes can depend on the live warning
+            // sink. Try other text in a separate context. If it warns, run
+            // every request in the original context with its current budget.
+            if !has_box_intrinsics
+                && probe.ruby_containers.is_empty()
+                && !tree.style_views.cascade().has_first_line_styles()
+                && let Some(widths) = *probe.text_intrinsics.get_or_init(|| {
+                    let cx = tree.context.intrinsic_cx.get_or_insert_default();
+                    let pair = scan(cx);
+                    cx.take_warnings().is_empty().then_some(pair)
+                })
+            {
+                return widths;
             }
+            scan(&mut state.layout_cx)
         })
     };
     let (min_content, max_content) = intrinsics?;

@@ -593,6 +593,30 @@ fn text_intrinsics_are_scanned_once_per_item_and_follow_the_new_paragraph() {
 }
 
 #[test]
+fn text_intrinsics_preserve_repeated_measurement_warnings() {
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        let item = doc.append_element(
+            Some(root),
+            "p",
+            Some("display:block;margin:0;text-indent:10000001px"),
+        );
+        doc.append_text(item, "AAA BB");
+    });
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    let mut cx = shodo::LayoutContext::new();
+    doc.swap_continuation_context(&mut cx);
+    let warnings = cx.take_warnings();
+    // The two width requests both saturate the indent. A hit on the
+    // second request would change the warning budget of later paragraphs.
+    assert_eq!(warnings.len(), 10);
+    assert!(
+        warnings
+            .iter()
+            .all(|w| w.kind == shodo::limits::WarningKind::Saturated)
+    );
+}
+
+#[test]
 fn text_intrinsics_do_not_freeze_a_percentage_sized_atomic_inline() {
     let (mut doc, cascade, atom, root) = crate::layout::test_support::ahem_paragraph_with_atomic(
         "AAA ",
