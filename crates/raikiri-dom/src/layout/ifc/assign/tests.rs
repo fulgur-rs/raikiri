@@ -2022,6 +2022,45 @@ fn screen_reuse_only_constructs_builders_for_new_inputs() {
 }
 
 #[test]
+fn screen_reuse_observes_first_line_opacity_in_the_public_pseudo_map() {
+    use raikiri_style::{ComputedValues, PseudoElem, PseudoValueArc, StyleNodeId};
+
+    let mut f = block_fixture("", |doc, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "line");
+    });
+    enable(&mut f);
+    let block = f.doc.nodes[f.root].children[0];
+    let mut style = ComputedValues::initial();
+    style.opacity = 0.5;
+    f.cascade.pseudo.insert(
+        (StyleNodeId::new(f.root as u64), PseudoElem::FirstLine),
+        PseudoValueArc::new(style),
+    );
+    assert!(!f.cascade.has_first_line_styles());
+    crate::layout_single_page(&mut f.doc, &f.cascade, raikiri_traits::PageBox::new()).unwrap();
+    assert_eq!(
+        f.doc.nodes[block].ifc.as_ref().unwrap().first_line_opacity,
+        Some(0.5)
+    );
+}
+
+#[test]
+fn screen_reuse_respects_descendants_of_low_level_text_nodes() {
+    let mut f = block_fixture("", |doc, root| {
+        let text = doc.append_text(root, "outer");
+        let block = doc.append_element(Some(text), "p", Some("display:block"));
+        doc.append_text(block, "inner");
+    });
+    enable(&mut f);
+    let text = f.doc.nodes[f.root].children[0];
+    let block = f.doc.nodes[text].children[0];
+    screen_layout(&mut f.doc, 600.0).unwrap();
+    assert!(is_root(&f, f.root));
+    assert!(!is_root(&f, block));
+}
+
+#[test]
 fn screen_reuse_matches_the_full_projection_for_text_block_metadata() {
     for css in [
         "text-align:right;text-indent:10%;white-space:pre-wrap",

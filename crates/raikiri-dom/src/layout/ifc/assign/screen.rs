@@ -43,6 +43,9 @@ impl ScreenParagraphs {
             || cascade.has_first_letter_styles()
             || cascade.has_first_line_styles()
             || doc.continuation_break.is_some()
+            // The public map can carry first-line opacity even without
+            // the contexts built by the cascade. Check it once per pass.
+            || cascade.pseudo.keys().any(|&(_, pseudo)| pseudo == super::PseudoElem::FirstLine)
         {
             return None;
         }
@@ -92,6 +95,7 @@ impl ScreenPass {
             return None;
         };
         if doc.nodes[root].display() != DisplayValue::Block
+            || !node.children.is_empty()
             || !node.is_in_document()
             || node.display() == DisplayValue::None
             || doc.is_white_space_beside_table_parts(child)
