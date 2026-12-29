@@ -3286,9 +3286,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.65"
+version = "0.0.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a01709bb0aa932fd1faa039b34051c2a45ff7c08e0982708e3758366c647516"
+checksum = "ca2c925169bb102a26ea8d235e28f6dd73e87cc10131727b4ec7c5653eb0f641"
 dependencies = [
  "foldhash",
  "fontique",
@@ -3299,6 +3299,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "peniko",
+ "rustc-hash",
  "skrifa 0.50.0",
  "unicode-bidi",
 ]
