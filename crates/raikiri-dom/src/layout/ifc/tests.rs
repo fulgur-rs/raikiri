@@ -956,3 +956,55 @@ fn items_measured_for_their_widths_are_not_broken_into_lines() {
         );
     }
 }
+
+#[test]
+fn remeasuring_nested_inline_blocks_in_columns_preserves_earlier_lines() {
+    let fixture = || {
+        let (mut doc, cascade, root) =
+            ahem_paragraph_with("columns:2;column-gap:10px", |doc, root| {
+                doc.append_text(root, "AA BB CC DD ");
+                let outer = doc.append_element(Some(root), "span", Some("display:inline-block"));
+                let inner = doc.append_element(Some(outer), "span", Some("display:inline-block"));
+                doc.append_text(inner, "EE FF GG");
+                doc.append_text(root, " HH II JJ KK LL MM NN OO PP");
+            });
+        with_ahem(&mut doc);
+        (doc, cascade, root)
+    };
+    let snapshot = |lines: &[shodo::Line]| {
+        lines
+            .iter()
+            .map(|line| (line.text_range(), line.inline_size()))
+            .collect::<Vec<_>>()
+    };
+    let (mut doc, cascade, root) = fixture();
+    doc.set_ifc_retain_paragraphs(true);
+    let mut page = page_box_800x600();
+    page.width = 360.0;
+    layout_single_page(&mut doc, &cascade, page).unwrap();
+    let old = doc.nodes[root]
+        .ifc
+        .as_ref()
+        .unwrap()
+        .lines
+        .as_ref()
+        .unwrap()
+        .lines
+        .clone();
+    let original = snapshot(&old);
+    for width in [180.0, 360.0] {
+        page.width = width;
+        layout_single_page(&mut doc, &cascade, page).unwrap();
+        assert_eq!(doc.ifc_last_build(), Some(crate::IfcBuildMode::Retained));
+        let (mut fresh, styles, _) = fixture();
+        layout_single_page(&mut fresh, &styles, page).unwrap();
+        let current = snapshot(doc.nodes[root].ifc_lines().unwrap());
+        assert_eq!(current, snapshot(fresh.nodes[root].ifc_lines().unwrap()));
+        assert_eq!(current == original, width == 360.0);
+        assert_eq!(snapshot(&old), original);
+        for id in root..doc.node_count() {
+            assert_eq!(doc.nodes[id].layout, fresh.nodes[id].layout);
+        }
+    }
+    assert!(intrinsic_measurements(&doc) > 0);
+}

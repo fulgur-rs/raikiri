@@ -3039,19 +3039,15 @@ fn measure_ifc_root(
     // the paragraph would answer under both intrinsic constraints.
     let table_probe = std::mem::take(&mut tree.context.ifc_width_probe);
     let width_only = table_probe || measure.width_only;
-    let Some((probe, writing_mode, fixed, direction)) = tree.nodes[idx].ifc.as_ref().map(|root| {
-        (
-            root.without_lines(),
-            root.writing_mode,
-            root.fixed,
-            if root.rtl {
-                shodo::geometry::Direction::Rtl
-            } else {
-                shodo::geometry::Direction::Ltr
-            },
-        )
-    }) else {
+    let Some(probe) = tree.nodes[idx].ifc.as_deref() else {
         return IfcMeasurement::EMPTY; // cov:ignore: pre-existing defensive guard; valid IFC classification always carries a paragraph.
+    };
+    let writing_mode = probe.writing_mode;
+    let fixed = probe.fixed;
+    let direction = if probe.rtl {
+        shodo::geometry::Direction::Rtl
+    } else {
+        shodo::geometry::Direction::Ltr
     };
     // A fixed box shrinks to fit against its containing block, the page area
     // (CSS 2.1 10.1), while taffy hands it its parent's room. A min-content or
@@ -3080,8 +3076,6 @@ fn measure_ifc_root(
         }
         _ => available,
     };
-    // Take the engine state only around the calls into the engine: laying
-    // out another node in between may need the state for that node.
     let has_boxes = !probe.boxes.is_empty() || !probe.generated_blocks.is_empty();
     // Marker and generated images and empty atomic pseudo-elements are sized
     // without laying out a node, so they take part in the intrinsic widths
@@ -3141,16 +3135,21 @@ fn measure_ifc_root(
     // paragraph is not scanned for them. A vertical one still needs them for
     // its block extent below.
     let item_basis = generated_box_edge_basis(tree, idx).map(|basis| basis.inline);
+    // Child measurements are complete. Borrow the paragraph and the shaping
+    // workspace separately so even a width-only probe needs no root copy.
+    let Some(probe) = tree.document.nodes[idx].ifc.as_deref() else {
+        return IfcMeasurement::EMPTY; // cov:ignore: child layout preserves its parent paragraph.
+    };
     let intrinsics = if !vertical && !needs_intrinsics {
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
-        with_state(tree, |state| {
+        tree.document.ifc.as_mut().map(|state| {
             #[cfg(test)]
             {
                 state.intrinsic_measurements += 1;
             }
             flow::intrinsic_widths_with(
-                &probe,
+                probe,
                 &mut state.layout_cx,
                 &box_intrinsics.engine,
                 item_basis,
@@ -3214,8 +3213,7 @@ fn measure_ifc_root(
             ..IfcMeasurement::EMPTY
         };
     }
-    #[cfg(test)]
-    with_state(tree, |state| state.line_measurements += 1);
+
     // The content of a multicol container is broken at the column width and
     // split in its columns. Atomic inlines sit on the lines like text, and an
     // out-of-flow box goes with the line it sits on, so a paragraph that holds
@@ -3226,14 +3224,23 @@ fn measure_ifc_root(
     // A paragraph with a `line-clamp` is not split: its lines are clamped as
     // one run, which then moves through the fragmentainers whole.
     let nested_fragmentation = (!vertical && !probe.line_clamp.is_clamped())
-        .then(|| fragmentation_context_for_ifc(tree, idx, &probe))
+        .then(|| fragmentation_context_for_ifc(tree, idx, probe))
         .flatten();
     let atomics_only = probe.holds_only_line_boxes();
     // Column spanners among the boxes split the paragraph in groups of lines
     // and other blocks, each of which fills the columns on its own.
     let spanner_groups = !vertical
         && nested_fragmentation.is_none()
-        && crate::layout::multicol::paragraph_spanners::supports(tree, idx, &probe);
+        && crate::layout::multicol::paragraph_spanners::supports(tree, idx, probe);
+    // Only placement needs the box list across recursive line layout.
+    let perform = measure.run_mode == RunMode::PerformLayout;
+    let boxes = if perform {
+        probe.boxes.clone()
+    } else {
+        Vec::new()
+    };
+    #[cfg(test)]
+    with_state(tree, |state| state.line_measurements += 1);
     let fragmentation = if vertical {
         None
     } else if nested_fragmentation.is_some() {
@@ -3345,7 +3352,6 @@ fn measure_ifc_root(
     let mut geometry = geometry_of(content_size);
     // Lines, and the paragraph's own floats, are laid out by one loop; it
     // takes the engine state only around each call into the engine.
-    let perform = measure.run_mode == RunMode::PerformLayout;
     let auto_vertical_block_size = vertical && !measure.stretched_width;
     let (mut lines, mut measured_block_size) = if auto_vertical_block_size {
         // Auto-size probes place floats even when they only measure; keep one probe in the
@@ -3489,22 +3495,17 @@ fn measure_ifc_root(
     // is not laid out in groups now, for instance once it holds a float.
     if perform && group_baselines.is_none() {
         tree.nodes[idx].multicol_groups.clear();
-        crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &probe);
+        crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &boxes);
     }
     // The fragments of a paragraph laid out across the columns by the engine
     // come with its lines; only the ones split here still hold the boxes where
     // the lines stand in one tall column.
     if perform
-        && !probe.boxes.is_empty()
+        && !boxes.is_empty()
         && lines.fragmentainer_line_ranges.is_none()
         && let Some((fragments, _)) = &fragments
     {
-        crate::layout::ifc::boxes::move_atomics_to_columns(
-            tree,
-            &probe.boxes,
-            &lines.lines,
-            fragments,
-        );
+        crate::layout::ifc::boxes::move_atomics_to_columns(tree, &boxes, &lines.lines, fragments);
     }
     let content_height = fragments
         .as_ref()
