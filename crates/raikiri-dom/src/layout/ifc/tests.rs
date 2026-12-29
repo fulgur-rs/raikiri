@@ -658,6 +658,36 @@ fn text_intrinsics_preserve_repeated_measurement_warnings() {
 }
 
 #[test]
+fn text_intrinsics_keep_warning_state_local_to_the_measured_item() {
+    for order in [[true, false], [false, true]] {
+        let mut items = Vec::new();
+        let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+            for warn in order {
+                let indent = if warn { 10_000_001 } else { 0 };
+                let item = doc.append_element(
+                    Some(root),
+                    "p",
+                    Some(format!("display:block;margin:0;text-indent:{indent}px")),
+                );
+                doc.append_text(item, "AAA BB");
+                items.push((item, warn));
+            }
+        });
+        layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+        for (item, warn) in items {
+            let paragraph = doc.nodes[item].ifc.as_ref().unwrap();
+            let measured = paragraph.text_intrinsics.get().expect("item was measured");
+            // Both items use the same probe context. A saturated indent
+            // must not disable caching for the next, ordinary paragraph.
+            assert_eq!(measured.is_none(), warn);
+            if let Some((_, width)) = measured {
+                assert_eq!(*width, 60.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn text_intrinsics_do_not_freeze_a_percentage_sized_atomic_inline() {
     let (mut doc, cascade, atom, root) = crate::layout::test_support::ahem_paragraph_with_atomic(
         "AAA ",
