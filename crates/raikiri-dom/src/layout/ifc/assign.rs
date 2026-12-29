@@ -424,7 +424,7 @@ pub(crate) fn assign_ifc_roots(
     // measure callback that fills their lines.
     doc.layout_dirty = true;
     let key = RetainedKey::new(doc, cascade);
-    let mut shared = state
+    let shared = state
         .window_paragraphs
         .take()
         .filter(|window| window.key == key)
@@ -460,9 +460,10 @@ pub(crate) fn assign_ifc_roots(
     let mut screen = state
         .screen
         .as_mut()
-        .and_then(|previous| previous.begin(doc, cascade, !shared.is_empty()));
+        .and_then(|previous| previous.begin(doc, cascade, &state.fonts, !shared.is_empty()));
     let collected = collect_candidates(doc, cascade, &state, &counters, screen.as_mut());
-    let inputs = screen.map(|pass| pass.finish_projection(&mut shared));
+    // Unmatched paragraphs can be freed before shaping the changed text.
+    let inputs = screen.map(|pass| pass.inputs);
     let built = collected.and_then(|mut candidates| {
         candidates.extend(collect_text_candidates(doc, cascade, &state)?);
         // The float of a floated `::first-letter` lays out the letter that
@@ -493,10 +494,7 @@ pub(crate) fn assign_ifc_roots(
         candidates.sort_by_key(|candidate| candidate.idx);
         build_all(&mut state, candidates, &shared)
     });
-    let roots = built.map(|built| {
-        if let Some(inputs) = inputs {
-            state.screen = Some(ScreenParagraphs::from_pass(inputs, &built));
-        }
+    let roots = built.map(|mut built| {
         // Both Rayon and sequential builds return in source order. Reused
         // paragraphs did not invoke the shaper in this pass.
         #[cfg(feature = "rendering-diagnostics")]
@@ -518,6 +516,9 @@ pub(crate) fn assign_ifc_roots(
                 }
             }
         });
+        if let Some(inputs) = inputs {
+            state.screen = Some(inputs.finish(&mut built, &state.fonts));
+        }
         built
             .into_iter()
             .map(|(idx, projected)| (idx, IfcRoot::new(projected)))
@@ -661,7 +662,15 @@ fn collect_candidates(
             stack.extend(doc.nodes[id].children.iter().copied());
         }
         taken[idx] = true;
-        candidates.push(Candidate { idx, projected });
+        if let Some(pass) = screen.as_mut()
+            && let Some(paragraph) = pass.matched.take()
+        {
+            pass.inputs
+                .reused
+                .push((idx, projected.with_paragraph(paragraph)));
+        } else {
+            candidates.push(Candidate { idx, projected });
+        }
     }
     Ok(candidates)
 }
@@ -896,12 +905,7 @@ fn build_all(
         // Rebuild the local metadata and break lines at the new width.
         // Only the width-independent paragraph can cross layout passes.
         if let Some(Some(paragraph)) = shared.get(candidate.idx) {
-            return Ok(ProjectedIfc {
-                paragraph: paragraph.clone(),
-                meta: projected.meta,
-                block_intrinsics: None,
-                floated_letter: None,
-            });
+            return Ok(projected.with_paragraph(paragraph.clone()));
         }
         projected.build(cx, fonts)
     };

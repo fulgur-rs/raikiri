@@ -609,12 +609,15 @@ impl Document {
     /// paragraphs, and so does turning this off. A cascade changed in place
     /// keeps its generation, so it must not be passed to a later pass while
     /// this is on. Off by default; no effect without the inline engine.
+    /// Single-page layout also checks individual text inputs across cascades.
+    /// Turning retention off drops any such saved inputs as well.
     #[doc(hidden)]
     pub fn set_ifc_retain_paragraphs(&mut self, retain: bool) {
         if let Some(state) = self.ifc.as_mut() {
             state.retain_paragraphs = retain;
             if !retain {
                 state.retained = None;
+                state.screen = None;
             }
         }
     }

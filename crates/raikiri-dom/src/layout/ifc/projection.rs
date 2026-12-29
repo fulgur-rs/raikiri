@@ -1092,6 +1092,17 @@ enum Step {
 }
 
 impl ProjectedBuilder {
+    // Reuse is limited to whole paragraphs without separate block content.
+    pub(super) fn with_paragraph(self, paragraph: Paragraph) -> ProjectedIfc {
+        debug_assert!(self.block_intrinsics.is_none() && self.floated_letter.is_none());
+        ProjectedIfc {
+            paragraph,
+            meta: self.meta,
+            block_intrinsics: None,
+            floated_letter: None,
+        }
+    }
+
     /// Shape the paragraph.
     ///
     /// # Errors

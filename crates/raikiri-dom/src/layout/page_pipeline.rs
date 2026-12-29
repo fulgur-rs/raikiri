@@ -1770,8 +1770,9 @@ fn prepare_page_root(
     if document.ifc.is_none() {
         document.set_font_collection(crate::fonts::system_font_collection());
     }
+    let screen = !paged && !document.has_window_ids();
     if let Some(state) = document.ifc.as_mut() {
-        if paged {
+        if !screen {
             state.screen = None;
         } else {
             state.screen.get_or_insert_default();

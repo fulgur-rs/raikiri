@@ -2017,6 +2017,143 @@ fn screen_reuse_keeps_the_source_identity_and_recomputes_lines() {
 }
 
 #[test]
+fn screen_reuse_preserves_the_authored_variation_bits() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let axis = |doc: &Document| {
+        doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.variations()[0].value.to_bits()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    for value in ["0", "-0", "0"] {
+        doc.set_element_inline_style(
+            root,
+            Some(
+                format!("display:block;font:10px Ahem;font-variation-settings:'TEST' {value}")
+                    .into(),
+            ),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(axis(doc), value.parse::<f32>().unwrap().to_bits());
+    }
+}
+
+#[test]
+fn screen_reuse_is_dropped_with_explicit_retention_and_excludes_windows() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    doc.set_ifc_retain_paragraphs(true);
+    screen_layout(doc, 600.0).unwrap();
+    let first = shape_id(doc, root);
+    doc.set_ifc_retain_paragraphs(false);
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), first);
+    let mut window = doc
+        .extract_continuation((0..doc.node_count()).collect())
+        .unwrap();
+    screen_layout(&mut window, 600.0).unwrap();
+    let id = shape_id(&window, root);
+    screen_layout(&mut window, 600.0).unwrap();
+    assert_ne!(id, shape_id(&window, root));
+}
+
+#[test]
+fn screen_reuse_applies_the_current_indent() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let mut initial = None;
+    for indent in [0, 30] {
+        doc.set_element_inline_style(
+            root,
+            Some(format!("display:block;font:10px Ahem;text-indent:{indent}px").into()),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        let id = shape_id(doc, root);
+        assert_eq!(*initial.get_or_insert(id), id);
+        let start = doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(start, indent as f32);
+    }
+}
+
+#[test]
+fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let fonts = fixture.doc.font_collection().unwrap().clone();
+    let mut saved = ScreenParagraphs::default();
+    let mut cx = LayoutContext::new();
+    for pass_number in 0..3 {
+        let mut pass = saved
+            .begin(&fixture.doc, &fixture.cascade, &fonts, false)
+            .unwrap();
+        if pass_number == 0 {
+            // The paragraph itself will be tagged with the new generation.
+            fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+        }
+        let projected = project_ifc_builder_with(
+            &fixture.doc,
+            &fixture.cascade,
+            fixture.root,
+            &fonts,
+            &Limits::default(),
+            &GeneratedCounters::default(),
+            Some(&mut pass),
+        )
+        .unwrap();
+        assert_eq!(pass.matched.is_some(), pass_number == 2);
+        if pass.matched.is_none() {
+            let built = projected.build(&mut cx, &fonts).unwrap();
+            assert!(!built.paragraph.font_is_stale());
+            saved = pass.inputs.finish(&mut vec![(fixture.root, built)], &fonts);
+        }
+    }
+}
+
+#[test]
+fn screen_reuse_stops_when_a_pseudo_element_supplies_text() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".label::before {content:'new '}",
+        "",
+        |doc, root| {
+            doc.append_text(root, "label");
+        },
+    );
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    doc.set_element_attribute(root, "class", "label").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), original);
+    assert!(
+        doc.nodes[root]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .starts_with("new ")
+    );
+}
+
+#[test]
 fn screen_reuse_tracks_font_layers_generations_and_limits() {
     let mut fixture = many_paragraphs(1);
     let root = fixture.root;
