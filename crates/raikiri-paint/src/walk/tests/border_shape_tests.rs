@@ -201,19 +201,18 @@ fn a_polygon_moves_inward_on_either_winding() {
         square(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]),
         expected
     );
-    let mut reversed = expected.clone();
-    reversed.reverse();
-    reversed.rotate_right(1);
-    assert_eq!(
-        square(&[
-            (0.0, 0.0),
-            (0.0, 10.0),
-            (10.0, 10.0),
-            (10.0, 0.0),
-            (0.0, 0.0)
-        ]),
-        reversed
-    );
+    // The other winding gives the same corners, the region on their left.
+    let mut reversed = square(&[
+        (0.0, 0.0),
+        (0.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 0.0),
+        (0.0, 0.0),
+    ]);
+    reversed.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let mut sorted = expected.clone();
+    sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    assert_eq!(reversed, sorted);
     // A repeated point and one on a straight edge add no corner of their own.
     assert_eq!(
         square(&[
@@ -535,4 +534,18 @@ fn holes_that_grow_into_each_other_leave_no_inside_between_them() {
     assert!(inside(10.0, 50.0));
     assert!(inside(50.0, 90.0));
     assert!(!inside(1.0, 50.0));
+}
+
+#[test]
+fn an_arm_too_narrow_for_the_stroke_leaves_no_inside() {
+    let path = kurbo::BezPath::from_svg("M0 0H1000V300H900V200H100V300H0Z").unwrap();
+    let shrunk = super::compositing::shrink_path(&path, 60.0, peniko::Fill::NonZero);
+    let inside = |x: f64, y: f64| kurbo::Shape::winding(&shrunk, Point::new(x, y)) != 0;
+    // Each arm is 100px wide, less than the stroke covers from both sides.
+    assert!(!inside(945.0, 130.0));
+    assert!(!inside(950.0, 250.0));
+    assert!(!inside(50.0, 250.0));
+    assert!(inside(500.0, 100.0));
+    assert!(!inside(500.0, 30.0));
+    assert!(!inside(500.0, 150.0));
 }

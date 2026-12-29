@@ -429,7 +429,11 @@ pub(super) fn shrink_polygon(points: Vec<Point>, shrink: f64) -> Vec<Point> {
     } else {
         1.0
     };
-    offset_polygon(&corners, shrink * side)
+    let outline = offset_polygon(&corners, shrink * side);
+    bounding_loops(&[outline], |winding| winding * side as i32 > 0)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 /// The outline `path` moved `shrink` toward the inside of the region it
@@ -597,8 +601,8 @@ fn lies_within(edge: (Point, Point), point: Point) -> Option<f64> {
     (off < 1e-6 && at * length > 1e-6 && (1.0 - at) * length > 1e-6).then_some(at)
 }
 
-/// How many times the polygon `corners` winds around `point`, counted the
-/// way [`signed_area`] counts its area.
+/// How many times the polygon `corners` winds around `point`, counting
+/// turns to the left as positive.
 fn winding_number(corners: &[Point], point: Point) -> i32 {
     (0..corners.len())
         .map(|index| {
@@ -637,6 +641,7 @@ fn polygon_corners(mut points: Vec<Point>) -> Vec<Point> {
     points
 }
 
+#[cfg(test)]
 /// Twice the signed area of the polygon `corners`.
 fn signed_area(corners: &[Point]) -> f64 {
     (0..corners.len())
@@ -647,56 +652,77 @@ fn signed_area(corners: &[Point]) -> f64 {
         .sum()
 }
 
-/// The polygon `corners` with each edge moved `left` to its
-/// left, a negative `left` to its right, and the new corners where the moved
-/// edges meet. An edge that the moved edges beside it pass over turns
-/// around; it is dropped and the corners found again, so that a part of the
-/// inside the moved edges close up is gone. Nothing is left when fewer than
-/// three edges stay, from the start or after, or the polygon turns inside out.
+/// The outline of the polygon `corners` with each edge moved `left` to its
+/// left, as the inside edge of a mitred stroke of width `2 * left` along it
+/// runs (CSS Borders 4 §7: the stroke of a shape). Where the polygon turns
+/// away from the moved side, the moved edges are extended to meet; where it
+/// turns toward it, they cross, and the corner is where they cross while
+/// both edges still have length there. Otherwise the outline goes back
+/// through the corner between them, and the loop that leaves winds the
+/// other way. The region the stroke leaves inside the polygon is where the
+/// outline winds positively, which [`bounding_loops`] resolves.
 fn offset_polygon(corners: &[Point], left: f64) -> Vec<Point> {
     let count = corners.len();
-    // Each edge as a point moved to its left and its direction.
-    let mut edges: Vec<(Point, kurbo::Vec2)> = (0..count)
+    let edge = |index: usize| corners[(index + 1) % count] - corners[index];
+    let lengths: Vec<f64> = (0..count).map(|index| edge(index).hypot()).collect();
+    let moved = |vector: kurbo::Vec2| kurbo::Vec2::new(-vector.y, vector.x) * left;
+    // At each corner: the moved ends of the edge that comes in and of the
+    // one that goes out, their directions, and how far before the one end
+    // and after the other start the moved edges, as lines, meet.
+    let joins: Vec<_> = (0..count)
         .map(|index| {
-            let (a, b) = (corners[index], corners[(index + 1) % count]);
-            let direction = (b - a).normalize();
+            let previous = (index + count - 1) % count;
+            let before = edge(previous) / lengths[previous];
+            let after = edge(index) / lengths[index];
+            let (end, start) = (
+                corners[index] + moved(before),
+                corners[index] + moved(after),
+            );
+            let cross = before.cross(after);
+            let meet = (cross.abs() > 1e-9).then(|| {
+                (
+                    (end - start).cross(after) / cross,
+                    (start - end).cross(before) / cross,
+                )
+            });
+            let straight = before.dot(after) > 0.0;
             (
-                a + kurbo::Vec2::new(-direction.y, direction.x) * left,
-                direction,
+                end,
+                start,
+                before,
+                cross * left.signum() > 0.0,
+                meet,
+                straight,
             )
         })
         .collect();
-    loop {
-        let count = edges.len();
-        if count < 3 {
-            return Vec::new();
+    let mut outline = Vec::with_capacity(count * 3);
+    for (index, &(end, start, before, toward, meet, straight)) in joins.iter().enumerate() {
+        let corner = corners[index];
+        // How far the corners at the other ends cut the two edges back.
+        let cut = |index: usize, at: usize| {
+            let (_, _, _, toward, meet, _) = joins[index];
+            meet.filter(|_| toward)
+                .map_or(0.0, |meet| [meet.0, meet.1][at])
+        };
+        let previous = (index + count - 1) % count;
+        let fits = |(back, on): (f64, f64)| {
+            back + cut(previous, 1) <= lengths[previous]
+                && on + cut((index + 1) % count, 0) <= lengths[index]
+        };
+        match meet {
+            // The moved edges meet past the corner, or cross where both
+            // still run.
+            Some(meet) if !toward || fits(meet) => outline.push(end - before * meet.0),
+            // Straight on.
+            None if straight => outline.push(start),
+            // They cross past where one of them ends, or the outline goes
+            // back the way it came: through the corner, which leaves a loop
+            // that winds the other way.
+            _ => outline.extend([end, corner, start]),
         }
-        let points: Vec<Point> = (0..count)
-            .map(|index| {
-                let (start, direction) = edges[(index + count - 1) % count];
-                let (next, next_direction) = edges[index];
-                let cross = direction.cross(next_direction);
-                if cross.abs() < 1e-9 {
-                    // Straight on: the corner moves with the edges.
-                    return next;
-                }
-                let along = (next - start).cross(next_direction) / cross;
-                start + direction * along
-            })
-            .collect();
-        let turned: Vec<bool> = (0..count)
-            .map(|index| (points[(index + 1) % count] - points[index]).dot(edges[index].1) < -1e-9)
-            .collect();
-        if !turned.contains(&true) {
-            let kept = signed_area(&points) * signed_area(corners) > 0.0;
-            return if kept { points } else { Vec::new() };
-        }
-        edges = edges
-            .into_iter()
-            .zip(turned)
-            .filter_map(|(edge, turned)| (!turned).then_some(edge))
-            .collect();
     }
+    outline
 }
 
 #[cfg(test)]
