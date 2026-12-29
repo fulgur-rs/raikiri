@@ -3766,6 +3766,7 @@ fn with_element_style_overrides(
         "font-family",
         "font-weight",
         "font-style",
+        "clip-path",
     ];
     budget.bytes(source.len())?;
     let xml = roxmltree::Document::parse(source)

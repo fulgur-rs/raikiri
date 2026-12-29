@@ -1419,3 +1419,38 @@ fn an_svg_root_filter_naming_a_filter_element_is_drawn_by_the_svg() {
         0
     );
 }
+
+#[test]
+fn a_page_rule_clips_an_svg_descendant_to_its_basic_shape() {
+    let pixels = raster(
+        "<style>.clip{clip-path:circle(1em)}svg{font-size:10px}</style>\
+         <svg width=50 height=50><rect class=clip clip-path='inset(0)' width=40 height=40 \
+         fill='rgb(0,255,0)'/></svg>",
+    );
+    let pixel = |x: usize, y: usize| &pixels[(y * 50 + x) * 4..][..4];
+    // The page's circle replaces the element's own inset.
+    assert_eq!(pixel(20, 20), &[0, 255, 0, 255]);
+    assert_eq!(pixel(3, 3), &[255, 255, 255, 255]);
+    let pixels = raster(
+        "<style>.clip{clip-path:path('M0 20H40V40H0Z')}</style>\
+         <svg width=50 height=50><rect class=clip y=-20 width=40 height=60 \
+         fill='rgb(0,255,0)'/></svg>",
+    );
+    let pixel = |x: usize, y: usize| &pixels[(y * 50 + x) * 4..][..4];
+    // The path counts from the corner of the box.
+    assert_eq!(pixel(20, 10), &[0, 255, 0, 255]);
+    assert_eq!(pixel(20, 30), &[255, 255, 255, 255]);
+    // A viewport length is of the page, 50px wide, and a reference reaches a
+    // clip path of the SVG.
+    for clip in ["circle(20vw at 20px 20px)", "url(#c)"] {
+        let pixels = raster(&format!(
+            "<style>.clip{{clip-path:{clip}}}</style><svg width=50 height=50>\
+             <clipPath id=c><circle cx=20 cy=20 r=10 /></clipPath><rect class=clip \
+             width=40 height=40 fill='rgb(0,255,0)'/></svg>"
+        ));
+        let pixel = |x: usize, y: usize| &pixels[(y * 50 + x) * 4..][..4];
+        assert_eq!(pixel(20, 20), &[0, 255, 0, 255], "{clip}");
+        assert_eq!(pixel(20, 33), &[255, 255, 255, 255], "{clip}");
+        assert_eq!(pixel(20, 28), &[0, 255, 0, 255], "{clip}");
+    }
+}

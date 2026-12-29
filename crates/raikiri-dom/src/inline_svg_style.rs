@@ -7,12 +7,18 @@
 
 use crate::Document;
 use raikiri_style::cascade::SvgStyleProperty;
-use raikiri_style::property::{FontFamilyKind, PropertyKey};
+use raikiri_style::property::{
+    BasicShape, ClipPath, CssPosition, FillRule, FontFamilyKind, InsetBorderRadius, Length,
+    PropertyKey, ShapeRadius,
+};
 use raikiri_style::resolve::{
     ComputedCssPosition, ComputedCssPositionOffset, ComputedLengthPercentageOrCalc,
     ComputedTransformFunction,
 };
-use raikiri_style::{CascadeResult, ComputedValues, StyleNodeId};
+use raikiri_style::{
+    CascadeResult, ComputedLengthPercentage, ComputedValues, ResolveContext, StyleNodeId,
+    resolve_css_position, resolve_length_percentage, used_line_height_length,
+};
 use raikiri_traits::NodeKind;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -50,8 +56,29 @@ pub fn inline_svg_element_declarations(
     cascade: &CascadeResult,
     root: usize,
 ) -> Result<Vec<InlineSvgElementDeclarations>, String> {
+    collect_declarations(document, cascade, root, None)
+}
+
+/// [`inline_svg_element_declarations`] with viewport-percentage lengths, such
+/// as those of a `clip-path`, resolved against a viewport of `width` ×
+/// `height` CSS px rather than the nominal print page box.
+pub fn inline_svg_element_declarations_in_viewport(
+    document: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    (width, height): (f32, f32),
+) -> Result<Vec<InlineSvgElementDeclarations>, String> {
+    collect_declarations(document, cascade, root, Some((width, height)))
+}
+
+fn collect_declarations(
+    document: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    viewport: Option<(f32, f32)>,
+) -> Result<Vec<InlineSvgElementDeclarations>, String> {
     let mut elements = Vec::new();
-    walk_styled_elements(document, cascade, root, |element, work| {
+    walk_styled_elements(document, cascade, root, viewport, |element, work| {
         let mut declarations = String::new();
         element.write_to(&mut declarations, work)?;
         elements.push(InlineSvgElementDeclarations {
@@ -77,8 +104,30 @@ pub fn inline_svg_element_declarations_match(
     root: usize,
     expected: &[InlineSvgElementDeclarations],
 ) -> bool {
+    declarations_match(document, cascade, root, None, expected)
+}
+
+/// [`inline_svg_element_declarations_match`] for
+/// [`inline_svg_element_declarations_in_viewport`].
+pub fn inline_svg_element_declarations_match_in_viewport(
+    document: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    viewport: (f32, f32),
+    expected: &[InlineSvgElementDeclarations],
+) -> bool {
+    declarations_match(document, cascade, root, Some(viewport), expected)
+}
+
+fn declarations_match(
+    document: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    viewport: Option<(f32, f32)>,
+    expected: &[InlineSvgElementDeclarations],
+) -> bool {
     let mut next = 0;
-    let walked = walk_styled_elements(document, cascade, root, |element, work| {
+    let walked = walk_styled_elements(document, cascade, root, viewport, |element, work| {
         let Some(entry) = expected
             .get(next)
             .filter(|entry| entry.element_index == element.element_index)
@@ -95,7 +144,7 @@ pub fn inline_svg_element_declarations_match(
     // Not shown to be the same. A collection that fails reads as no
     // declarations, so only an empty `expected` can still match one: the walk
     // may have ended at its first difference before the failure further on.
-    expected.is_empty() && inline_svg_element_declarations(document, cascade, root).is_err()
+    expected.is_empty() && collect_declarations(document, cascade, root, viewport).is_err()
 }
 
 /// An element of an inline SVG that holds declarations.
@@ -124,12 +173,13 @@ enum Placement {
 impl StyledElement<'_> {
     /// Writes the declarations of the element to `out`. Says `false` when
     /// `out` stopped taking them.
-    fn write_to(&self, out: &mut impl Declarations, work: &mut Work) -> Result<bool, String> {
+    fn write_to(&self, out: &mut impl Declarations, work: &mut Work<'_>) -> Result<bool, String> {
         write_node_declarations(
             self.style,
             self.properties,
             self.relative_attributes,
             self.placement,
+            &work.scope,
             &mut work.remaining_bytes,
             &mut work.value,
             out,
@@ -138,12 +188,23 @@ impl StyledElement<'_> {
 }
 
 /// What the elements of one walk share while their declarations are written.
-struct Work {
+struct Work<'a> {
     /// The bytes left of the size bound.
     remaining_bytes: usize,
+    /// What the values of the SVG's elements resolve against.
+    scope: Scope<'a>,
     /// Room for the text of a value that no declaration holds, kept from one
     /// element to the next so that each does not allocate its own.
     value: String,
+}
+
+/// What the values of the elements of an inline SVG resolve against.
+struct Scope<'a> {
+    /// The root element's lengths, which `rem` and `rlh` lengths resolve
+    /// against, and the viewport.
+    context: ResolveContext,
+    /// The ids of the elements of the SVG.
+    ids: HashSet<&'a str>,
 }
 
 /// Calls `visit` for each element of the inline SVG rooted at `root` that
@@ -153,19 +214,36 @@ fn walk_styled_elements(
     document: &Document,
     cascade: &CascadeResult,
     root: usize,
-    mut visit: impl FnMut(StyledElement<'_>, &mut Work) -> Result<bool, String>,
+    viewport: Option<(f32, f32)>,
+    mut visit: impl FnMut(StyledElement<'_>, &mut Work<'_>) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let Some(root_node) = document.get_node(root) else {
         return Ok(true);
     };
-    let mut work = Work {
-        remaining_bytes: DECLARATION_BYTE_LIMIT,
-        value: String::new(),
-    };
     let SourceScan {
         use_targets,
         stroke_style,
+        ids,
     } = scan_source(document, root);
+    // `rem` and `rlh` lengths resolve against the root element.
+    let root_style = document
+        .document_element_index()
+        .and_then(|index| cascade.computed.get(index));
+    let root_font = root_style.map_or(raikiri_style::ComputedLength(16.0), |root| root.font_size);
+    let root_line =
+        root_style.and_then(|root| used_line_height_length(root.line_height, root.font_size));
+    let context = ResolveContext::with_root_line_height(root_font, root_line);
+    let mut work = Work {
+        remaining_bytes: DECLARATION_BYTE_LIMIT,
+        scope: Scope {
+            context: match viewport {
+                Some((width, height)) => context.with_viewport(width, height),
+                None => context,
+            },
+            ids,
+        },
+        value: String::new(),
+    };
     // Whether an inherited value comes from inside an instance is asked per
     // property of each element that an instance holds, so the elements above
     // the one at hand are kept to answer that without climbing to the
@@ -273,6 +351,9 @@ struct SourceScan<'a> {
     use_targets: HashSet<&'a str>,
     /// Whether a `style` element of the SVG may set a stroke property.
     stroke_style: bool,
+    /// The ids of the elements of the SVG, which a `url()` of its source can
+    /// reach.
+    ids: HashSet<&'a str>,
 }
 
 /// Reads the source of the SVG rooted at `root` once.
@@ -280,9 +361,15 @@ fn scan_source(document: &Document, root: usize) -> SourceScan<'_> {
     let mut scan = SourceScan {
         use_targets: HashSet::new(),
         stroke_style: false,
+        ids: HashSet::new(),
     };
     let mut stack: Vec<_> = document.get_node(root).into_iter().collect();
     while let Some(node) = stack.pop() {
+        if node.kind() == NodeKind::Element
+            && let Some(id) = node.attribute("id")
+        {
+            scan.ids.insert(id);
+        }
         if node.kind() == NodeKind::Element
             && node.namespace_uri() == Some(SVG_NAMESPACE)
             && node.tag_name() == Some("use")
@@ -691,6 +778,162 @@ fn declared<'a>(
     Some((name, scratch))
 }
 
+/// Writes the computed `clip-path` of an element styled `style` to `out`, in
+/// the CSS that the SVG backend reads: lengths in `px`, percentages, and
+/// positions as a `calc()` of both from the top left corner of the box.
+///
+/// A reference reaches only the elements of the SVG itself, which is all the
+/// backend sees, and only by an id it reads unquoted, so any other reference
+/// is written as `none` (CSS Masking 1 §6.1: a reference to nothing clips
+/// nothing). The backend draws no rounded polygon corners, so a `polygon()`
+/// keeps sharp ones.
+fn write_clip_path(clip: &ClipPath, style: &ComputedValues, scope: &Scope<'_>, out: &mut String) {
+    let line_height = used_line_height_length(style.line_height, style.font_size);
+    let context = &scope.context;
+    let length = |out: &mut String, length: Length| {
+        // Writing to a `String` cannot fail.
+        let _ = match resolve_length_percentage(length, style.font_size, line_height, context) {
+            ComputedLengthPercentage::Px(px) => write!(out, "{px}px"),
+            ComputedLengthPercentage::Percent(percent) => write!(out, "{percent}%"),
+        };
+    };
+    let lengths = |out: &mut String, values: &[Length]| {
+        for (index, &value) in values.iter().enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            length(out, value);
+        }
+    };
+    // A length, or the keyword that names a distance to the box.
+    let radius =
+        |out: &mut String, radius: Option<ShapeRadius>| match radius.map(ShapeRadius::keyword) {
+            Some(Ok(keyword)) => out.push_str(keyword),
+            Some(Err(value)) => length(out, value),
+            None => {}
+        };
+    let position = |out: &mut String, position: Option<CssPosition>| {
+        let Some(position) = position else {
+            return;
+        };
+        let position = resolve_css_position(position, style.font_size, line_height, context);
+        let (x_percent, x_px) = origin_offset(position.horizontal);
+        let (y_percent, y_px) = origin_offset(position.vertical);
+        let _ = write!(
+            out,
+            " at calc({x_percent}% + {x_px}px) calc({y_percent}% + {y_px}px)"
+        );
+    };
+    let round = |out: &mut String, radii: &Option<InsetBorderRadius>| {
+        if let Some(radii) = radii {
+            out.push_str(" round ");
+            lengths(out, &radii.horizontal);
+            if let Some(vertical) = &radii.vertical {
+                out.push_str(" / ");
+                lengths(out, vertical);
+            }
+        }
+    };
+    let rule = |out: &mut String, rule: FillRule| {
+        if rule == FillRule::EvenOdd {
+            out.push_str("evenodd, ");
+        }
+    };
+    out.clear();
+    if let ClipPath::Url(url) = clip {
+        let reachable = url.strip_prefix('#').filter(|id| {
+            !id.is_empty()
+                && !id.contains(|c: char| {
+                    c.is_whitespace() || c.is_control() || "\"'\\()".contains(c)
+                })
+                && scope.ids.contains(id)
+        });
+        match reachable {
+            Some(id) => {
+                let _ = write!(out, "url(#{id})");
+            }
+            None => out.push_str("none"),
+        }
+        return;
+    }
+    if let ClipPath::GeometryBox(geometry_box) = clip {
+        out.push_str(geometry_box.as_css_str());
+        return;
+    }
+    let Some((shape, geometry_box)) = clip.basic_shape() else {
+        out.push_str("none");
+        return;
+    };
+    if let BasicShape::Circle(circle) = shape {
+        out.push_str("circle(");
+        radius(out, circle.radius);
+        position(out, circle.position);
+    }
+    if let BasicShape::Ellipse(ellipse) = shape {
+        out.push_str("ellipse(");
+        if ellipse.radius_x.is_some() && ellipse.radius_y.is_some() {
+            radius(out, ellipse.radius_x);
+            out.push(' ');
+            radius(out, ellipse.radius_y);
+        }
+        position(out, ellipse.position);
+    }
+    if let BasicShape::Inset(inset) = shape {
+        out.push_str("inset(");
+        lengths(out, &[inset.top, inset.right, inset.bottom, inset.left]);
+        round(out, &inset.border_radius);
+    }
+    if let BasicShape::Rect(rect) = shape {
+        out.push_str("rect(");
+        for (index, edge) in [rect.top, rect.right, rect.bottom, rect.left]
+            .into_iter()
+            .enumerate()
+        {
+            if index > 0 {
+                out.push(' ');
+            }
+            match edge {
+                Some(edge) => length(out, edge),
+                None => out.push_str("auto"),
+            }
+        }
+        round(out, &rect.border_radius);
+    }
+    if let BasicShape::Xywh(xywh) = shape {
+        out.push_str("xywh(");
+        lengths(out, &[xywh.x, xywh.y, xywh.width, xywh.height]);
+        round(out, &xywh.border_radius);
+    }
+    if let BasicShape::Polygon(polygon) = shape {
+        out.push_str("polygon(");
+        rule(out, polygon.fill_rule);
+        for (index, &(x, y)) in polygon.points.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            lengths(out, &[x, y]);
+        }
+    }
+    if let BasicShape::Path(path) = shape {
+        // Path data holds no quote or backslash; a line break, which would
+        // end the string, is as good as a space there.
+        out.push_str("path(");
+        rule(out, path.fill_rule);
+        out.push('"');
+        out.extend(
+            path.path
+                .chars()
+                .map(|c| if c.is_whitespace() { ' ' } else { c }),
+        );
+        out.push('"');
+    }
+    out.push(')');
+    if let Some(geometry_box) = geometry_box {
+        out.push(' ');
+        out.push_str(geometry_box.as_css_str());
+    }
+}
+
 /// Writes the computed `transform` list to `out` in the subset of CSS the SVG
 /// backend reads: `matrix()`, two-argument `translate()`, `scale()` and
 /// `skew()`, and `rotate()`, with lengths in `px`, percentages, or a
@@ -823,6 +1066,10 @@ fn node_declarations_at(
         properties,
         relative_attributes,
         placement,
+        &Scope {
+            context: ResolveContext::new(raikiri_style::ComputedLength(16.0)),
+            ids: HashSet::new(),
+        },
         remaining_bytes,
         &mut String::new(),
         &mut css,
@@ -849,11 +1096,13 @@ fn node_declarations_at(
 /// declaration is left out: a renderer that finds no value resolves the one an
 /// ancestor declares at that ancestor, as inheritance does, where it copies
 /// the text of an `inherit` to the element.
+#[allow(clippy::too_many_arguments)]
 fn write_node_declarations(
     style: &ComputedValues,
     properties: &[SvgStyleProperty],
     relative_attributes: &[SvgStyleProperty],
     placement: Placement,
+    scope: &Scope<'_>,
     remaining_bytes: &mut usize,
     value: &mut String,
     out: &mut impl Declarations,
@@ -890,7 +1139,15 @@ fn write_node_declarations(
         if placement == Placement::InstanceInheritingByItself && inherits_stroke_length(property) {
             continue;
         }
-        let Some((name, text)) = declared(style, property, value) else {
+        let declaration = if property.property == PropertyKey::ClipPath {
+            value.clear();
+            write_clip_path(&style.clip_path, style, scope, value);
+            consume(value.len().saturating_mul(2))?;
+            Some(("clip-path", value.as_str()))
+        } else {
+            declared(style, property, value)
+        };
+        let Some((name, text)) = declaration else {
             continue;
         };
         let in_px = if in_instance || property.inherited {

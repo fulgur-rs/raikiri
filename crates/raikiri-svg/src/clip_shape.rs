@@ -39,6 +39,9 @@ enum Shape {
     /// left, top right, bottom right and bottom left corners.
     Inset([Offset; 4], [Corner; 4]),
     Polygon(bool, Vec<(Offset, Offset)>),
+    /// A `path()`, whether it fills by the even-odd rule and its outline,
+    /// whose coordinates count from the top left corner of the box.
+    Path(bool, BezPath),
 }
 
 /// A `clip-path` value that this module draws: a shape and the box it is
@@ -218,7 +221,7 @@ fn other_clip_value(value: &str) -> bool {
     matches!(
         value.as_str(),
         "none" | "inherit" | "initial" | "unset" | "revert" | "revert-layer"
-    ) || ["url(", "path(", "shape("]
+    ) || ["url(", "shape("]
         .iter()
         .any(|start| value.starts_with(start))
         || value.contains("var(")
@@ -270,6 +273,30 @@ fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Result<Reference, ()> {
 fn parse_shape(input: &mut Parser<'_, '_>, unitless: bool) -> Option<Shape> {
     let name = input.expect_function().ok()?.to_ascii_lowercase();
     nested(input, |input| shape_arguments(&name, input, unitless)).ok()
+}
+
+/// The outline that the path data `data` draws, read as the SVG reader reads
+/// it; `None` when any of it is invalid.
+fn path_data(data: &str) -> Option<BezPath> {
+    use svgtypes::SimplePathSegment as Segment;
+    let mut path = BezPath::new();
+    for segment in svgtypes::SimplifyingPathParser::from(data) {
+        match segment.ok()? {
+            Segment::MoveTo { x, y } => path.move_to((x, y)),
+            Segment::LineTo { x, y } => path.line_to((x, y)),
+            Segment::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => path.curve_to((x1, y1), (x2, y2), (x, y)),
+            Segment::Quadratic { x1, y1, x, y } => path.quad_to((x1, y1), (x, y)),
+            Segment::ClosePath => path.close_path(),
+        }
+    }
+    Some(path)
 }
 
 /// Runs `parse` over the block that the function or bracket just read opens.
@@ -366,6 +393,17 @@ fn shape_arguments(name: &str, input: &mut Parser<'_, '_>, unitless: bool) -> Re
                         })
                         .map_err(|_| ())?;
                     Shape::Polygon(even_odd, points)
+                }
+                "path" => {
+                    let even_odd = input
+                        .try_parse(|input| {
+                            let rule = match_ident(input, &["nonzero", "evenodd"])?;
+                            input.expect_comma().map_err(|_| ())?;
+                            Ok::<_, ()>(rule == 1)
+                        })
+                        .unwrap_or(false);
+                    let data = input.expect_string().map_err(|_| ())?;
+                    Shape::Path(even_odd, path_data(data).ok_or(())?)
                 }
                 _ => return Err(()),
             };
@@ -619,6 +657,11 @@ fn shape_path(shape: &Shape, reference: Rect) -> (BezPath, bool) {
                 }
             }
             path.close_path();
+            (path, *even_odd)
+        }
+        Shape::Path(even_odd, path) => {
+            let mut path = path.clone();
+            path.apply_affine(kurbo::Affine::translate((x, y)));
             (path, *even_odd)
         }
     }

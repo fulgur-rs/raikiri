@@ -1280,11 +1280,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             paint_y,
             ..
         } = *element;
-        let (document, cascade, image_cache, pixel_source) = (
+        let (document, cascade, image_cache, pixel_source, page_box) = (
             self.document,
             self.cascade,
             self.image_cache,
             self.pixel_source,
+            self.page_box,
         );
         let scene = &mut *self.scene;
         let warnings = &mut *self.warnings;
@@ -1297,6 +1298,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 (layout.size.width, layout.size.height),
                 (paint_x, paint_y),
                 &paint_padding,
+                (page_box.width, page_box.height),
             )
             .paint(scene, warnings)
         } else if document.is_canvas_element(node_id) {

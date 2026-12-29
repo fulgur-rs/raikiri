@@ -7274,6 +7274,7 @@ css/css-masking/clip-path/clip-path-inset-round-rendering.html
 css/css-masking/clip-path/clip-path-localRef-1.html
 css/css-masking/clip-path/clip-path-path-001.html
 css/css-masking/clip-path/clip-path-path-002.html
+css/css-masking/clip-path/clip-path-path-003.html
 css/css-masking/clip-path/clip-path-svg-invalidate.html
 css/css-masking/mask-image/mask-image-data-url-image.html
 css/css-masking/mask-image/mask-opacity-1c.html
