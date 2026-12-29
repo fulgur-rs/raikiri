@@ -2297,6 +2297,41 @@ fn screen_reuse_scopes_generated_content_to_its_owner() {
 }
 
 #[test]
+fn screen_reuse_updates_a_counter_read_on_a_later_sibling() {
+    let mut source = 0;
+    let mut label = 0;
+    let mut other = 0;
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        "h2::before {content:counter(n)}",
+        "counter-reset:n 2",
+        |doc, root| {
+            source = doc.append_element(Some(root), "p", Some("display:block;counter-increment:n"));
+            doc.append_text(source, "start");
+            label = doc.append_element(Some(root), "h2", Some("display:block"));
+            doc.append_text(label, "heading");
+            other = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(other, "body");
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let layout = |doc: &mut Document, heading| {
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(
+            doc.nodes[label].ifc.as_ref().unwrap().paragraph.text(),
+            heading
+        );
+        [source, label, other].map(|node| shape_id(doc, node))
+    };
+    let before = layout(doc, "3heading");
+    doc.set_element_inline_style(source, Some("display:block;counter-increment:n 5".into()));
+    let after = layout(doc, "7heading");
+    assert_eq!(before[0], after[0]);
+    assert_ne!(before[1], after[1]);
+    assert_eq!(before[2], after[2]);
+}
+
+#[test]
 fn screen_reuse_excludes_inherited_first_line_and_letter() {
     for selector in ["::first-letter", "::first-line"] {
         let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
