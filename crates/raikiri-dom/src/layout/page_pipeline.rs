@@ -1770,6 +1770,16 @@ fn prepare_page_root(
     if document.ifc.is_none() {
         document.set_font_collection(crate::fonts::system_font_collection());
     }
+    let screen = !paged && !document.has_window_ids();
+    let state = document
+        .ifc
+        .as_mut()
+        .expect("font collection installed above");
+    if screen {
+        state.screen.get_or_insert_default();
+    } else {
+        state.screen = None;
+    }
     crate::text_control::resolve_text_control_sizes(document, cascade);
 
     document.fragment_tree.clear();

@@ -490,7 +490,17 @@ impl Document {
         self.normal_line_height = Some(crate::normal_line_height::EngineNormalLineHeight::source(
             fonts.clone(),
         ));
-        self.ifc = Some(crate::layout::ifc::root::IfcState::new(fonts, limits));
+        let mut state = crate::layout::ifc::root::IfcState::new(fonts, limits);
+        // A browser flush can install the same fonts again. The paragraphs
+        // themselves check both font generations before reuse.
+        if let Some(previous) = &mut self.ifc
+            && previous.screen.is_some()
+            && previous.limits == state.limits
+            && previous.fonts.layer_handle().id() == state.fonts.layer_handle().id()
+        {
+            state.screen = previous.screen.take();
+        }
+        self.ifc = Some(state);
         self.layout_dirty = true;
         self.oof_coordinates.clear();
         self.fixed_static_page_origins.clear();
@@ -599,12 +609,15 @@ impl Document {
     /// paragraphs, and so does turning this off. A cascade changed in place
     /// keeps its generation, so it must not be passed to a later pass while
     /// this is on. Off by default; no effect without the inline engine.
+    /// Single-page layout also checks individual text inputs across cascades.
+    /// Turning retention off drops any such saved inputs as well.
     #[doc(hidden)]
     pub fn set_ifc_retain_paragraphs(&mut self, retain: bool) {
         if let Some(state) = self.ifc.as_mut() {
             state.retain_paragraphs = retain;
             if !retain {
                 state.retained = None;
+                state.screen = None;
             }
         }
     }

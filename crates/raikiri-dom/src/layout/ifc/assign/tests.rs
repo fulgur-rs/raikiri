@@ -1951,6 +1951,389 @@ fn paragraphs_are_not_kept_by_default() {
     assert_ne!(fixture.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
 }
 
+fn screen_layout(doc: &mut Document, width: f32) -> Result<(), LayoutError> {
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(doc);
+    let cascade = raikiri_style::cascade(doc, &rules).unwrap();
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = width;
+    crate::layout_single_page(doc, &cascade, page)
+}
+
+fn shape_id(doc: &Document, root: usize) -> u64 {
+    doc.nodes[root].ifc.as_ref().unwrap().paragraph.id()
+}
+
+#[test]
+fn editing_one_block_only_shapes_its_changed_text_again() {
+    let mut fixture = many_paragraphs(3);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    let shape_ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        roots
+            .iter()
+            .map(|&id| shape_id(doc, id))
+            .collect::<Vec<_>>()
+    };
+    let original = shape_ids(doc);
+    let changed = doc.nodes[roots[1]].children[0];
+    doc.set_character_data(changed, "changed").unwrap();
+    let after = shape_ids(doc);
+    assert_eq!(
+        doc.nodes[roots[1]].ifc.as_ref().unwrap().paragraph.text(),
+        "changed"
+    );
+    assert_ne!(after[1], original[1]);
+    assert_eq!(after[0], original[0]);
+    assert_eq!(after[2], original[2]);
+}
+
+#[test]
+fn screen_reuse_tracks_a_moved_block_when_most_of_its_siblings_change() {
+    let mut fixture = many_paragraphs(5);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    doc.set_element_inline_style(
+        roots[2],
+        Some("display:block;font:10px Ahem;vertical-align:3px".into()),
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = roots
+        .iter()
+        .map(|&idx| shape_id(doc, idx))
+        .collect::<Vec<_>>();
+
+    // The one hit moves before all the misses in document order and
+    // remains between misses in node order. New data must follow each node.
+    doc.pre_insert(body, roots[2], Some(roots[0])).unwrap();
+    for i in [4, 3, 1, 0] {
+        let text = doc.nodes[roots[i]].children[0];
+        doc.set_character_data(text, &format!("edited {i}"))
+            .unwrap();
+    }
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(doc.nodes[body].children[0], roots[2]);
+    assert_eq!(shape_id(doc, roots[2]), original[2]);
+    let moved = doc.nodes[roots[2]].layout.location.y;
+    let mut updated = Vec::new();
+    for (i, &root) in roots.iter().enumerate() {
+        let id = shape_id(doc, root);
+        updated.push(id);
+        if i != 2 {
+            assert_ne!(id, original[i]);
+            assert_eq!(
+                doc.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+                format!("edited {i}")
+            );
+            assert!(doc.nodes[root].layout.location.y > moved);
+        }
+    }
+    screen_layout(doc, 100.0).unwrap();
+    for (&root, id) in roots.iter().zip(updated) {
+        assert_eq!(shape_id(doc, root), id);
+    }
+}
+
+#[test]
+fn screen_reuse_keeps_the_source_identity_and_recomputes_lines() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, root);
+    let wide = doc.nodes[root].ifc_lines().unwrap().to_vec();
+    screen_layout(doc, 60.0).unwrap();
+    assert_eq!(id, shape_id(doc, root));
+    assert!(doc.nodes[root].ifc_lines().unwrap().len() > wide.len());
+    let child = doc.nodes[root].children[0];
+    doc.set_character_data(child, "aa  bb cc dd ee ff").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let collapsed = shape_id(doc, root);
+    assert_ne!(collapsed, id);
+    doc.set_element_text_content(root, "aa  bb cc dd ee ff")
+        .unwrap();
+    assert_ne!(doc.nodes[root].children[0], child);
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(collapsed, shape_id(doc, root));
+    assert_eq!(wide[0].text(), "aa bb cc dd ee ff");
+}
+
+#[test]
+fn screen_reuse_preserves_the_authored_variation_bits() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let axis = |doc: &Document| {
+        doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.variations()[0].value.to_bits()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    for value in ["0", "-0", "0"] {
+        doc.set_element_inline_style(
+            root,
+            Some(
+                format!("display:block;font:10px Ahem;font-variation-settings:'TEST' {value}")
+                    .into(),
+            ),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(axis(doc), value.parse::<f32>().unwrap().to_bits());
+    }
+}
+
+#[test]
+fn screen_reuse_is_dropped_with_explicit_retention_and_excludes_windows() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    doc.set_ifc_retain_paragraphs(true);
+    screen_layout(doc, 600.0).unwrap();
+    let first = shape_id(doc, root);
+    doc.set_ifc_retain_paragraphs(false);
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), first);
+    let mut window = doc
+        .extract_continuation((0..doc.node_count()).collect())
+        .unwrap();
+    screen_layout(&mut window, 600.0).unwrap();
+    let id = shape_id(&window, root);
+    screen_layout(&mut window, 600.0).unwrap();
+    assert_ne!(id, shape_id(&window, root));
+}
+
+#[test]
+fn screen_reuse_does_not_cross_a_paged_layout() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let screen = shape_id(doc, root);
+    let first_line = doc.nodes[root].ifc_lines().unwrap()[0].clone();
+    let rules = raikiri_style::build_rule_tree(doc);
+    let cascade = raikiri_style::cascade(doc, &rules).unwrap();
+    let page = crate::layout::test_support::page_box_800x600();
+    crate::layout_pages(doc, &cascade, page).unwrap();
+    let paged = shape_id(doc, root);
+    assert_ne!(screen, paged);
+    assert!(doc.ifc.as_ref().unwrap().screen.is_none());
+    screen_layout(doc, 600.0).unwrap();
+    let current = shape_id(doc, root);
+    assert_ne!(screen, current);
+    assert_ne!(paged, current);
+    screen_layout(doc, 220.0).unwrap();
+    assert_eq!(current, shape_id(doc, root));
+    assert_eq!(first_line.text(), "aa bb cc dd ee ff");
+}
+
+#[test]
+fn screen_reuse_applies_the_current_indent() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let mut initial = None;
+    for indent in [0, 30] {
+        doc.set_element_inline_style(
+            root,
+            Some(format!("display:block;font:10px Ahem;text-indent:{indent}px").into()),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        let id = shape_id(doc, root);
+        assert_eq!(*initial.get_or_insert(id), id);
+        let start = doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(start, indent as f32);
+    }
+}
+
+#[test]
+fn screen_reuse_reports_the_first_failed_shape_without_publishing_hits() {
+    for parallel in [false, true] {
+        let mut fixture = many_paragraphs(40);
+        let doc = &mut fixture.doc;
+        let body = doc.parent_of(fixture.root).unwrap();
+        let roots = doc.nodes[body].children.clone();
+        doc.set_font_collection_with_limits(
+            ahem_fonts(),
+            Limits {
+                max_shaped_glyphs: Some(32),
+                ..Limits::default()
+            },
+        );
+        doc.set_ifc_parallel_build(parallel);
+        doc.set_ifc_parallel_threshold(2);
+        screen_layout(doc, 600.0).unwrap();
+        let original = shape_id(doc, roots[0]);
+        for index in [29, 7] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, &"a".repeat(64)).unwrap();
+        }
+        let failure = screen_layout(doc, 600.0);
+        assert!(
+            matches!(failure, Err(LayoutError::IfcLimitExceeded { node, .. }) if node == roots[7])
+        );
+        assert!(roots.iter().all(|&id| doc.nodes[id].ifc.is_none()));
+        for index in [7, 29] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, "fixed").unwrap();
+        }
+        screen_layout(doc, 600.0).unwrap();
+        assert_ne!(original, shape_id(doc, roots[0]));
+    }
+}
+
+#[test]
+fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let fonts = fixture.doc.font_collection().unwrap().clone();
+    let mut saved = ScreenParagraphs::default();
+    let mut cx = LayoutContext::new();
+    for pass_number in 0..3 {
+        let mut pass = saved
+            .begin(&fixture.doc, &fixture.cascade, &fonts, false)
+            .unwrap();
+        if pass_number == 0 {
+            // The paragraph itself will be tagged with the new generation.
+            fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+        }
+        let projected = project_ifc_builder_with(
+            &fixture.doc,
+            &fixture.cascade,
+            fixture.root,
+            &fonts,
+            &Limits::default(),
+            &GeneratedCounters::default(),
+            Some(&mut pass),
+        )
+        .unwrap();
+        assert_eq!(pass.matched.is_some(), pass_number == 2);
+        if pass.matched.is_none() {
+            let built = projected.build(&mut cx, &fonts).unwrap();
+            assert!(!built.paragraph.font_is_stale());
+            saved = pass.inputs.finish(&mut vec![(fixture.root, built)], &fonts);
+        }
+    }
+}
+
+#[test]
+fn screen_reuse_stops_when_a_pseudo_element_supplies_text() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".label::before {content:'new '}",
+        "",
+        |doc, root| {
+            doc.append_text(root, "label");
+        },
+    );
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    doc.set_element_attribute(root, "class", "label").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), original);
+    assert!(
+        doc.nodes[root]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .starts_with("new ")
+    );
+}
+
+#[test]
+fn screen_reuse_tracks_font_layers_generations_and_limits() {
+    let mut fixture = many_paragraphs(1);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    let fonts = ahem_fonts();
+    doc.set_font_collection(fonts.clone());
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, root);
+    doc.set_font_collection(fonts.clone());
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(id, shape_id(doc, root));
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let updated = shape_id(doc, root);
+    assert_ne!(updated, id);
+    let other = ahem_fonts();
+    doc.set_font_collection(other.clone());
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(updated, shape_id(doc, root));
+    doc.set_font_collection_with_limits(
+        other,
+        Limits {
+            max_text_bytes: Some(1),
+            ..Limits::default()
+        },
+    );
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn screen_reuse_checks_inherited_language_styles_and_structure() {
+    let mut fixture = many_paragraphs(3);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    let middle = roots[1];
+    let last = roots[2];
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, middle);
+    doc.set_element_attribute(body, "lang", "tr").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let changed = shape_id(doc, middle);
+    assert_ne!(changed, id);
+    let unchanged = shape_id(doc, last);
+    doc.set_element_inline_style(middle, Some("display:block;font:20px Ahem".into()));
+    screen_layout(doc, 600.0).unwrap();
+    let styled = shape_id(doc, middle);
+    assert_ne!(styled, changed);
+    assert_eq!(shape_id(doc, last), unchanged);
+    doc.append_text(middle, " more");
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, middle), styled);
+    assert_eq!(shape_id(doc, last), unchanged);
+    assert!(
+        doc.nodes[middle]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .ends_with(" more")
+    );
+    doc.pre_remove(body, middle).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, last), unchanged);
+}
+
 #[test]
 fn turning_retention_off_drops_the_kept_paragraphs() {
     let mut fixture = many_paragraphs(8);
