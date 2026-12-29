@@ -723,3 +723,134 @@ fn the_offset_path_slot_of_a_transform_list_writes_no_movement() {
         "scale(1,1) scale(2,3)"
     );
 }
+
+#[test]
+fn descendant_declarations_write_the_clip_path_the_svg_backend_reads() {
+    let scope = Scope {
+        context: ResolveContext::new(raikiri_style::ComputedLength(16.0))
+            .with_viewport(200.0, 100.0),
+        ids: HashSet::from(["c"]),
+    };
+    let written = |value: &str| {
+        let mut style = ComputedValues::initial();
+        style.font_size = raikiri_style::ComputedLength(10.0);
+        let mut input = cssparser::ParserInput::new(value);
+        let Some(raikiri_style::property::PropertyValue::ClipPath(clip)) =
+            raikiri_style::property::parse_value(
+                "clip-path",
+                &mut cssparser::Parser::new(&mut input),
+            )
+        else {
+            panic!("clip-path: {value} does not parse");
+        };
+        style.clip_path = clip;
+        let declared = [SvgStyleProperty::new(
+            PropertyKey::ClipPath,
+            false,
+            None,
+            None,
+        )];
+        let mut css = String::new();
+        write_node_declarations(
+            &style,
+            &declared,
+            &[],
+            Placement::Tree,
+            &scope,
+            &mut 4096,
+            &mut String::new(),
+            &mut css,
+        )
+        .unwrap();
+        css
+    };
+    let at = |x: &str, y: &str| format!(" at calc({x}) calc({y})");
+    for (value, css) in [
+        ("none", "none".to_owned()),
+        ("url(#c)", "url(#c)".to_owned()),
+        // A reference the SVG cannot reach clips nothing.
+        ("url(#elsewhere)", "none".to_owned()),
+        ("url(other.svg#c)", "none".to_owned()),
+        ("url(\"#a\\\"b\")", "none".to_owned()),
+        ("fill-box", "fill-box".to_owned()),
+        ("circle(2em)", "circle(20px)".to_owned()),
+        ("circle(10vw)", "circle(20px)".to_owned()),
+        (
+            "circle(closest-corner at right 10% bottom 1rem) view-box",
+            format!(
+                "circle(closest-corner{}) view-box",
+                at("90% + 0px", "100% + -16px")
+            ),
+        ),
+        ("circle(farthest-side)", "circle(farthest-side)".to_owned()),
+        ("circle()", "circle()".to_owned()),
+        (
+            "ellipse(closest-side farthest-corner at 5px 50%)",
+            format!(
+                "ellipse(closest-side farthest-corner{})",
+                at("0% + 5px", "50% + 0px")
+            ),
+        ),
+        ("ellipse()", "ellipse()".to_owned()),
+        (
+            "inset(1px 2% round 3px / 4px)",
+            "inset(1px 2% 1px 2% round 3px 3px 3px 3px / 4px 4px 4px 4px)".to_owned(),
+        ),
+        (
+            "rect(1px auto 3px auto)",
+            "rect(1px auto 3px auto)".to_owned(),
+        ),
+        (
+            "xywh(1px 2px 3px 4px round 1px)",
+            "xywh(1px 2px 3px 4px round 1px 1px 1px 1px)".to_owned(),
+        ),
+        (
+            "polygon(evenodd, 0 0, 1em 0, 0 50%)",
+            "polygon(evenodd, 0px 0px, 10px 0px, 0px 50%)".to_owned(),
+        ),
+        // Rounded corners are drawn sharp.
+        (
+            "polygon(round 2px, 0 0, 1px 0, 0 1px)",
+            "polygon(0px 0px, 1px 0px, 0px 1px)".to_owned(),
+        ),
+        (
+            "path(evenodd, \"M0 0\\AL1 1\")",
+            "path(evenodd, \"M0 0 L1 1\")".to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            written(value),
+            format!("clip-path:{css}!important;"),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_inherited_clip_path_is_written_as_inherit() {
+    // An element of a `use` instance then takes the clip of its parent in
+    // the instance, which the SVG renderer resolves.
+    let scope = Scope {
+        context: ResolveContext::new(raikiri_style::ComputedLength(16.0)),
+        ids: HashSet::new(),
+    };
+    let declared = [SvgStyleProperty::new(
+        PropertyKey::ClipPath,
+        true,
+        None,
+        None,
+    )];
+    let mut css = String::new();
+    write_node_declarations(
+        &ComputedValues::initial(),
+        &declared,
+        &[],
+        Placement::Tree,
+        &scope,
+        &mut 4096,
+        &mut String::new(),
+        &mut css,
+    )
+    .unwrap();
+    assert_eq!(css, "clip-path:inherit!important;");
+}

@@ -11247,6 +11247,19 @@ pub enum ShapeRadius {
     FarthestCorner,
 }
 
+impl ShapeRadius {
+    /// The keyword `self` is spelled with, or its length.
+    pub const fn keyword(self) -> Result<&'static str, Length> {
+        match self {
+            Self::Length(length) => Err(length),
+            Self::ClosestSide => Ok("closest-side"),
+            Self::FarthestSide => Ok("farthest-side"),
+            Self::ClosestCorner => Ok("closest-corner"),
+            Self::FarthestCorner => Ok("farthest-corner"),
+        }
+    }
+}
+
 /// `inset()` shape — [`BasicShape::Inset`].
 ///
 /// CSS Shapes Module Level 1 §3.1
@@ -11466,6 +11479,20 @@ pub enum ClipPath {
         /// Optional reference box (`<geometry-box>`).
         geometry_box: Option<GeometryBox>,
     },
+}
+
+impl ClipPath {
+    /// The basic shape of `self` and the box it is drawn in, when it names
+    /// one.
+    pub fn basic_shape(&self) -> Option<(&BasicShape, Option<GeometryBox>)> {
+        match self {
+            Self::BasicShape {
+                shape,
+                geometry_box,
+            } => Some((shape, *geometry_box)),
+            Self::None | Self::Url(_) | Self::GeometryBox(_) => None,
+        }
+    }
 }
 
 /// The reference box of a shape in `border-shape`: a `<geometry-box>`, or

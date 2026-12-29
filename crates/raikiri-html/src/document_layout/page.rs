@@ -906,12 +906,14 @@ impl<'a> Page<'a> {
             .unwrap_or(false)
             .then_some(computed.opacity);
         let color = computed.color;
-        let node_styles = raikiri_dom::inline_svg_style::inline_svg_element_declarations(
-            self.document,
-            self.cascade,
-            id,
-        )
-        .map_err(raikiri_svg::SvgError::InvalidDocument)?;
+        let node_styles =
+            raikiri_dom::inline_svg_style::inline_svg_element_declarations_in_viewport(
+                self.document,
+                self.cascade,
+                id,
+                (self.geometry.page_box.width, self.geometry.page_box.height),
+            )
+            .map_err(raikiri_svg::SvgError::InvalidDocument)?;
         let element_styles: Vec<_> = node_styles
             .iter()
             .map(|node| raikiri_svg::SvgElementStyle {

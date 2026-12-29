@@ -23,6 +23,8 @@ pub(super) struct InlineSvg<'a> {
     cascade: &'a CascadeResult,
     cv: &'a ComputedValues,
     node_id: usize,
+    /// The page box, which viewport-percentage lengths resolve against.
+    viewport: (f32, f32),
     content: ContentBox,
 }
 
@@ -38,6 +40,7 @@ struct ContentBox {
 impl<'a> InlineSvg<'a> {
     /// The inline SVG root `node_id`, whose border box is `width` × `height`
     /// at (`abs_x`, `abs_y`) with the given `padding`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         document: &'a Document,
         cascade: &'a CascadeResult,
@@ -46,6 +49,7 @@ impl<'a> InlineSvg<'a> {
         (width, height): (f32, f32),
         (abs_x, abs_y): (f32, f32),
         padding: &Edges<f32>,
+        viewport: (f32, f32),
     ) -> Self {
         let bl = cv.border.left.width().px();
         let bt = cv.border.top.width().px();
@@ -56,6 +60,7 @@ impl<'a> InlineSvg<'a> {
             cascade,
             cv,
             node_id,
+            viewport,
             content: ContentBox {
                 x: (abs_x + bl + padding.left) as f64,
                 y: (abs_y + bt + padding.top) as f64,
@@ -115,10 +120,11 @@ impl<'a> InlineSvg<'a> {
         let collect = || {
             // A subtree whose declarations outgrow the size bound is drawn
             // unstyled, as it always was.
-            raikiri_dom::inline_svg_style::inline_svg_element_declarations(
+            raikiri_dom::inline_svg_style::inline_svg_element_declarations_in_viewport(
                 self.document,
                 self.cascade,
                 self.node_id,
+                self.viewport,
             )
             .unwrap_or_default()
         };
@@ -130,10 +136,11 @@ impl<'a> InlineSvg<'a> {
                 viewport_key,
                 &style_key,
                 |cached| {
-                    raikiri_dom::inline_svg_style::inline_svg_element_declarations_match(
+                    raikiri_dom::inline_svg_style::inline_svg_element_declarations_match_in_viewport(
                         self.document,
                         self.cascade,
                         self.node_id,
+                        self.viewport,
                         cached,
                     )
                 },

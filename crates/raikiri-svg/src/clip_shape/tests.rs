@@ -501,3 +501,26 @@ fn an_invalid_inline_clip_leaves_the_valid_one_before_it() {
         Some([24.0, 14.0, 116.0, 56.0])
     );
 }
+
+#[test]
+fn a_path_counts_from_the_corner_of_its_box() {
+    let source = resolved(&rect_with("path(evenodd, 'M0 0H10V20Z')"));
+    assert_eq!(
+        clip_of(&source, "a"),
+        Some(([20.0, 10.0, 30.0, 30.0], Some("evenodd".to_owned())))
+    );
+    assert_eq!(
+        bounds_of(&rect_with("path('M5 5h10v10h-10z') view-box")),
+        Some([5.0, 5.0, 15.0, 15.0])
+    );
+    assert_eq!(bounds_of(&rect_with("path('M0 0 X')")), None);
+    // A repeated command may start with a sign, and curves count.
+    assert_eq!(
+        bounds_of(&rect_with("path('M0 0L10 0+10 10Q0 10 0 5C0 4 0 2 0 0z')")),
+        Some([20.0, 10.0, 30.0, 20.0])
+    );
+    assert_eq!(bounds_of(&rect_with("path(evenodd 'M0 0H10V20Z')")), None);
+    // Data with no command is invalid.
+    assert_eq!(bounds_of(&rect_with("path('')")), None);
+    assert_eq!(bounds_of(&rect_with("path(' ')")), None);
+}

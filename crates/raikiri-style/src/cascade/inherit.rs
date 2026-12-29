@@ -2127,6 +2127,7 @@ fn svg_property_is_exported(key: crate::property::PropertyKey) -> bool {
                 | Transform
                 | TransformOrigin
                 | TransformBox
+                | ClipPath
         )
 }
 
