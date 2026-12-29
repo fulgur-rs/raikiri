@@ -3141,16 +3141,26 @@ fn measure_ifc_root(
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
         tree.document.ifc.as_mut().map(|state| {
-            #[cfg(test)]
-            {
-                state.intrinsic_measurements += 1;
+            let mut scan = || {
+                #[cfg(test)]
+                {
+                    state.intrinsic_measurements += 1;
+                }
+                flow::intrinsic_widths_with(
+                    probe,
+                    &mut state.layout_cx,
+                    &box_intrinsics.engine,
+                    item_basis,
+                )
+            };
+            // A cell's borders can change between the table's measurement
+            // and placement. Reuse only the content widths, before applying
+            // constraints, edges or columns. Boxes need their current sizes.
+            if has_box_intrinsics {
+                scan()
+            } else {
+                *probe.text_intrinsics.get_or_init(scan)
             }
-            flow::intrinsic_widths_with(
-                probe,
-                &mut state.layout_cx,
-                &box_intrinsics.engine,
-                item_basis,
-            )
         })
     };
     let (min_content, max_content) = intrinsics?;

@@ -45,6 +45,9 @@ pub(crate) struct IfcRoot {
     pub(crate) writing_mode: WritingMode,
     pub(crate) options: LineOptions,
     pub(crate) indent: ComputedTextIndent,
+    // The paragraph and its original line options determine these without
+    // a containing width. Only used when no child box contributes a size.
+    pub(crate) text_intrinsics: OnceLock<(f32, f32)>,
     /// Lines of the last performed layout, if any.
     pub(crate) lines: Option<IfcLines>,
     /// Children laid out as boxes of their own (floats and atomic inlines),
@@ -547,6 +550,7 @@ impl IfcRoot {
             writing_mode: meta.writing_mode,
             options: meta.options,
             indent: meta.indent,
+            text_intrinsics: OnceLock::new(),
             lines: None,
             boxes: meta.boxes,
             marker_atomic: meta.marker_atomic,
@@ -663,6 +667,7 @@ impl IfcRoot {
             writing_mode: self.writing_mode,
             options: self.options,
             indent: self.indent,
+            text_intrinsics: OnceLock::new(),
             lines: None,
             boxes: self.boxes.clone(),
             marker_atomic: self.marker_atomic,
