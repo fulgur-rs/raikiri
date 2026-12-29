@@ -593,6 +593,22 @@ fn text_intrinsics_are_scanned_once_per_item_and_follow_the_new_paragraph() {
 }
 
 #[test]
+fn text_intrinsics_leave_anonymous_ruby_annotations_on_the_live_context() {
+    let mut item = 0;
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
+        item = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+        let ruby = doc.append_element(Some(item), "ruby", Some("display:ruby"));
+        doc.append_text(ruby, "A");
+        let rt = doc.append_element(Some(ruby), "rt", Some("display:ruby-text;font-size:5px"));
+        doc.append_text(rt, "annotation");
+    });
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    assert!(intrinsic_measurements(&doc) > 0);
+    let paragraph = doc.nodes[item].ifc.as_deref().unwrap();
+    assert!(paragraph.text_intrinsics.get().is_none());
+}
+
+#[test]
 fn text_intrinsics_preserve_repeated_measurement_warnings() {
     let (mut doc, cascade, _) = ahem_paragraph_with("display:flex", |doc, root| {
         let item = doc.append_element(

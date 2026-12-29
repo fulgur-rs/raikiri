@@ -3157,7 +3157,8 @@ fn measure_ifc_root(
             // sink. Try other text in a separate context. If it warns, run
             // every request in the original context with its current budget.
             if !has_box_intrinsics
-                && probe.ruby_containers.is_empty()
+                && probe.ruby_containers.records_nothing()
+                && probe.letter_styles.is_empty()
                 && !tree.style_views.cascade().has_first_line_styles()
                 && let Some(widths) = *probe.text_intrinsics.get_or_init(|| {
                     let cx = tree.context.intrinsic_cx.get_or_insert_default();
