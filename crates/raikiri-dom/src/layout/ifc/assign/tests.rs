@@ -2415,11 +2415,14 @@ fn screen_inline_hits_follow_font_changes_and_do_not_survive_a_sibling_failure()
     doc.set_character_data(text, "fixed").unwrap();
     screen_layout(doc, 600.0).unwrap();
     assert_ne!(shape_id(doc, root), updated);
+    let recovered = shape_id(doc, root);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), recovered);
 
     doc.set_font_collection_with_limits(
         fonts,
         Limits {
-            max_text_bytes: Some(18),
+            max_shaped_glyphs: Some(8),
             ..Limits::default()
         },
     );
