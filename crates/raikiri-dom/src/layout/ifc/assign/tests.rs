@@ -2398,6 +2398,7 @@ fn screen_table_edits_preserve_other_paragraphs_and_reflow_their_lines() {
         assert_eq!(render(doc, 80.0, 0), initial);
         assert!(doc.nodes[first].ifc_lines().unwrap().len() > wide.len());
         assert_eq!(render(doc, 400.0, 0), initial);
+        assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), wide.len());
         let last = cells[5];
         let text = doc.nodes[last].children[0];
         doc.set_character_data(text, &"x".repeat(32)).unwrap();
