@@ -2408,7 +2408,7 @@ fn screen_table_edits_preserve_other_paragraphs_and_reflow_their_lines() {
         let lines = doc.nodes[first].ifc_lines().unwrap();
         assert_eq!(lines.len() > 1, layout == "auto");
         assert_eq!(wide[0].text(), "aa bb cc dd");
-        doc.set_element_text_content(last, &"x".repeat(32)).unwrap();
+        doc.set_element_text_content(last, "x".repeat(32)).unwrap();
         assert_ne!(text, doc.nodes[last].children[0]);
         let replaced = render(doc, 400.0, 1);
         assert_eq!(&replaced[..5], &edited[..5]);
