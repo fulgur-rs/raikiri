@@ -146,3 +146,21 @@ fn targets_are_named_by_anchor_names_and_encoded_ids() {
         ]
     );
 }
+
+#[test]
+fn pages_counter_of_a_target_is_the_number_of_pages() {
+    let texts = after_texts(
+        "<style>@page{size:300px 200px;margin:20px}body{margin:0;font:10px/10px serif}\
+         a::after{content:' ' target-counter(attr(href), page) '/' target-counter(attr(href), pages)}\
+         h2{margin:0;break-before:page}</style>\
+         <a id=a href='#c'>A</a><a id=none href='#missing'>N</a>\
+         <h2 id=b>B</h2><h2 id=c>C</h2>",
+    );
+    assert_eq!(
+        texts,
+        [
+            ("a".to_owned(), " 3/3".to_owned()),
+            ("none".to_owned(), " /".to_owned()),
+        ]
+    );
+}

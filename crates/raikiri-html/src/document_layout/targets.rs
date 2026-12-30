@@ -30,10 +30,10 @@ pub(super) fn references(
 /// A fragment names the first element in document order whose `id` it is,
 /// or an `a` element whose `name` it is, matched as written or
 /// percent-decoded (HTML §7.4.6.4). The `page` counter of a target is that
-/// of the page where its first box is laid out; a target without a box has
-/// none. The other counters are those in effect at the element once its own
-/// `counter-*` properties apply (CSS Lists 3 §4.4), as `counter()` reads
-/// them in its `::before`.
+/// of the page where its first box is laid out, and its `pages` counter the
+/// number of pages; a target without a box has neither. The other counters
+/// are those in effect at the element once its own `counter-*` properties
+/// apply (CSS Lists 3 §4.4), as `counter()` reads them in its `::before`.
 pub(super) fn values(
     layout: &DocumentLayout,
     references: &BTreeSet<(String, String)>,
@@ -45,13 +45,20 @@ pub(super) fn values(
     for (fragment, name) in references {
         let decoded = percent_encoding::percent_decode_str(fragment).decode_utf8_lossy();
         let spellings = [fragment.as_str(), decoded.as_ref()];
-        if name == "page" {
+        if name == "page" || name == "pages" {
             if let Some(page) = spellings
                 .into_iter()
                 .find_map(|fragment| layout.anchors.get(fragment))
                 .and_then(|anchor| layout.page(anchor.page_index))
             {
-                values.insert(fragment, name, vec![page.page_number()]);
+                // `pages` is the number of pages, whatever the target's page
+                // (CSS Paged Media 3, page-based counters).
+                let value = if name == "pages" {
+                    i32::try_from(layout.page_count()).unwrap_or(i32::MAX)
+                } else {
+                    page.page_number()
+                };
+                values.insert(fragment, name, vec![value]);
             }
             continue;
         }
