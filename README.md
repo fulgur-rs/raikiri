@@ -2,162 +2,171 @@
 
 [![CI](https://github.com/fulgur-rs/raikiri/actions/workflows/ci.yml/badge.svg)](https://github.com/fulgur-rs/raikiri/actions/workflows/ci.yml)
 
-A Rust-based HTML/CSS paged layout and rendering foundation developed to replace fulgur's layout engine.
-It aims to provide an incremental migration path from fulgur. It parses HTML, applies CSS cascading and layout, and currently focuses on single-page PNG output.
-Compatibility is validated with paged-media CSS and W3C Web Platform Tests (WPT) as development continues toward fulgur's successor and replacement engine.
-Unlike general-purpose layout engines, raikiri treats pagination and typesetting-oriented architecture as first-class concepts.
+raikiri is a Rust layout engine for paged HTML and XHTML documents. It applies
+print CSS, shapes text, and divides content into pages. Applications can inspect
+fragments, glyph runs, images, links, and anchors and draw each page with
+their own renderer.
 
-> **Status:** Under active development. The API and implementation scope may change.
-> `layout()` returns retained pages and fragments for consumers to inspect and draw.
+The goal is to replace fulgur's layout engine incrementally. Development
+focuses on document typesetting, including page margin boxes, running
+elements, counters, and cross-references. JavaScript support in this
+workspace is for running Web Platform Tests.
+
+Start with [`raikiri-html`](crates/raikiri-html) for the document and layout
+API. The [`raikiri`](crates/raikiri) crate contains workspace-only helpers
+for rendering previews and testing.
+
+> **Status** — Under active development. The `0.0.x` series can include
+> breaking changes in patch releases. See the [public API guide](docs/public-api.md)
+> and [release policy](docs/releasing.md).
 
 ## For users
 
-### Goal
+### Lay out a document
 
-- Incrementally replace fulgur's layout engine with an implementation centered on pagination and typesetting
-- Treat pagination, page contexts, and typesetting as first-class rendering models
-- Implement the HTML/CSS features needed for document rendering and validate compatibility with WPT
-- Provide APIs and rendering paths that let existing users migrate incrementally
-- Keep document processing and layout extensible for future JavaScript support
-- Target AI-agent workloads while balancing cold-start performance, low memory footprint, and security
-
-### Non-goal
-
-- Replacing a general-purpose browser, including JavaScript, all at once in the short term
-- Implementing every HTML/CSS specification at once
-- Becoming a general-purpose UI layout engine that does not assume pagination or typesetting
-
-### What it supports
-
-- HTML parsing and DOM construction with html5ever
-- CSS cascading with `@page`, the user-agent stylesheet, and inline stylesheets
-- Type, universal, class, ID, and attribute selectors, plus basic combinator matching
-- Block / flex / grid layout, text shaping, and page-fragment painting
-- Single-page PNG output with `raikiri::html_to_png`
-- PNG image fetching, decoding, and painting with `raikiri::html_to_png_with_resolver`
-- VRT (visual regression testing) and WPT reftest infrastructure
-
-### Minimal example
-
-Within the repository, the `raikiri` umbrella crate provides a single entry point for HTML parsing and CSS cascading.
+`parse_html` builds the DOM and applies the CSS cascade. `layout` uses print
+media and returns an owned `DocumentLayout` on completion. This example forces
+a page break and counts the fragments on each page.
 
 ```rust
-use raikiri::{build_cascaded, parse, ParseOptions};
+use raikiri_html::{
+    LayoutConfig, LayoutOptions, LayoutStatus, PageDefaults, ParseOptions, layout, parse_html,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let options = ParseOptions::new();
-    let document = parse(&b"<p style=\"color: red\">Hello, raikiri!</p>"[..], &options)?;
-    let cascade = build_cascaded(&document);
+    let html = r#"
+        <style>
+            @page { size: A4; margin: 20mm }
+            h2 { break-before: page }
+        </style>
+        <h1>Report</h1>
+        <h2>Appendix</h2>
+    "#;
+    let document = parse_html(html.as_bytes(), &ParseOptions::new())?;
+    let status = layout(
+        &document,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new(),
+    )?;
 
-    assert!(!cascade.computed.is_empty());
+    let LayoutStatus::Completed(result) = status else {
+        return Err("Layout did not complete".into());
+    };
+    for (i, page) in result.pages().enumerate() {
+        println!("Page {} has {} fragments", i + 1, page.fragments().count());
+    }
     Ok(())
 }
 ```
 
-Use the following API to generate a PNG:
+Each `Page` and `Fragment` borrows from the result. Use `page.geometry()`
+for page dimensions and `fragment.rect()` for a fragment's border box.
+An aborted layout returns no partial document.
+
+### Stream pages
+
+For UTF-8 input arriving in chunks, create a `StreamingLayout` with `new` for
+HTML or `new_xhtml` for XHTML. Write chunks with `feed` or `std::io::Write`,
+then call `finish`. A `PageSink` receives pages as they become final. Selectors
+that depend on later content, such as `:last-child`, can delay all pages until
+`finish`.
+
+### Fonts, stylesheets, and images
+
+Text layout uses shodo and installed fonts by default. For reproducible
+output, build a font set from your own bytes with `FontCollectionBuilder`
+and pass it to `RenderResources::fonts`. The same resource configuration can
+supply extra stylesheets, a base URL, a network provider, and resource limits.
+
+Pass the resources to `parse_html_with_resources` or `parse_xhtml_with_resources`
+and reuse them in `LayoutOptions::new().resources(&resources)`. For SVG images,
+see the [vector and raster rendering contract](docs/svg-vector-contract.md).
+
+### Preview the first page as PNG
+
+Inside this workspace, `raikiri::html_to_png` renders only the first page
+and defaults to A4 when CSS supplies no page size.
 
 ```rust
-use std::io::Cursor;
-use raikiri::html_to_png;
-
-let png = html_to_png(Cursor::new(b"<p>Hello, raikiri!</p>"))?;
-std::fs::write("output.png", png)?;
-# Ok::<(), raikiri::RenderError>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let png = raikiri::html_to_png("<p>Hello, raikiri!</p>".as_bytes())?;
+    std::fs::write("output.png", png)?;
+    Ok(())
+}
 ```
 
-`html_to_png` renders the first page only. It uses A4 when no `@page` size is specified.
-`html_to_png` and `html_to_png_with_resolver` lay text out with the shodo inline
-engine over the installed fonts. For reproducible output (the path the VRT uses),
-build a font set from your own font bytes:
-
-```rust,no_run
-use std::io::Cursor;
-use raikiri::{html_to_png_with_render_fonts, FontCollectionBuilder};
-
-let font_bytes = std::fs::read("MyFont.ttf")?;
-let fonts = FontCollectionBuilder::new()
-    .font_bytes("My Font", font_bytes)
-    .build()?;
-let png = html_to_png_with_render_fonts(Cursor::new(b"<p>Hello</p>"), fonts)?;
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
+Use `html_to_png_with_render_fonts` for a custom font set or
+`html_to_png_with_resolver` to resolve and paint `<img>` elements.
 
 ## For developers
 
 ### Crate layout
 
+The document pipeline spans these crates.
+
 | Crate | Role |
 | --- | --- |
-| [`raikiri`](crates/raikiri) | User-facing facade. Re-exports parsing, cascading, PNG output, and core types |
-| [`raikiri-traits`](crates/raikiri-traits) | Shared traits and types for the DOM, network, resolver, rendering, and page models |
-| [`raikiri-html`](crates/raikiri-html) | html5ever wrapper and HTML → uncascaded document pipeline |
-| [`raikiri-style`](crates/raikiri-style) | cssparser / selectors integration, rule tree, cascade, and computed values |
-| [`raikiri-dom`](crates/raikiri-dom) | DOM arena, taffy block layout, shodo inline (text) layout, and page state |
-| [`raikiri-net`](crates/raikiri-net) | `NetworkProvider`, image resolver, and PNG decoding |
-| [`raikiri-paint`](crates/raikiri-paint) | Builds anyrender paint scenes from page fragments |
-| [`raikiri-vrt`](crates/raikiri-vrt) | Fixtures and diff infrastructure for visual regression tests (private crate) |
-| [`raikiri-wpt`](crates/raikiri-wpt) | WPT runner, reftests, blitz oracle, and expectations lint (private crate) |
+| [`raikiri-html`](crates/raikiri-html) | HTML and XHTML parsing, cascade orchestration, resource handling, retained and streaming layout APIs |
+| [`raikiri-dom`](crates/raikiri-dom) | DOM arena, block, flex, grid and table layout, inline typesetting, pagination and fragmentation |
+| [`raikiri-style`](crates/raikiri-style) | CSS parsing, selector matching, rule tree, computed values and page rules |
+| [`raikiri-layout-geometry`](crates/raikiri-layout-geometry) | Shared geometry and box layout results |
+| [`raikiri-layout-style`](crates/raikiri-layout-style) | Internal views of computed styles for Taffy |
+| [`raikiri-traits`](crates/raikiri-traits) | Shared DOM, resource, layout and target resolution contracts |
+| [`raikiri-net`](crates/raikiri-net) | Resource providers and image resolvers, with optional HTTP support via `http-ureq` |
+| [`raikiri-svg`](crates/raikiri-svg) | Static SVG parsing, vector scenes and rasterization |
 
-The main pipeline is:
+The following crates are private to the workspace.
 
-```text
-HTML bytes
-   │
-   ▼
-raikiri-html ──► raikiri-dom
-                      │
-CSS / UA stylesheet ──┴──► raikiri-style (cascade)
-                                   │
-                                   ▼
-                         raikiri-dom (layout)
-                                   │
-                                   ▼
-                         raikiri-paint (scene)
-                                   │
-                                   ▼
-                         anyrender / PNG
-```
+| Crate | Role |
+| --- | --- |
+| [`raikiri`](crates/raikiri) | API re-exports, page scenes and first-page PNG previews |
+| [`raikiri-paint`](crates/raikiri-paint) | Converts page fragments into anyrender scenes |
+| [`raikiri-vrt`](crates/raikiri-vrt) | Visual regression testing (VRT) and image comparison |
+| [`raikiri-wpt`](crates/raikiri-wpt) | Web Platform Tests (WPT) runner, reference comparisons and expectations checks |
+| [`raikiri-js`](crates/raikiri-js) | Boa JavaScript runtime and DOM host for WPT scripts |
+| [`raikiri-bench`](crates/raikiri-bench) | Rendering, throughput and memory benchmarks |
+| [`raikiri-cascade-diff`](crates/raikiri-cascade-diff) | Compares cascade results across builds |
+| [`raikiri-layout-diff`](crates/raikiri-layout-diff) | Compares layout results across builds |
 
 ### Setup
 
-Requirements:
-
-- Rust **1.101.0** (pinned by `rust-toolchain.toml`; `mise.toml` pins the same version for `mise` users)
-- rustup
-- On Linux, `libfontconfig1-dev` and `pkg-config`
-
-```bash
-rustup show active-toolchain
-cargo build --workspace --locked
-```
-
-Install the `rustfmt` and `clippy` components specified by `rust-toolchain.toml` with rustup.
-If font-related dependencies fail to build, install the Debian/Ubuntu packages:
+Install rustup. The workspace pins Rust **1.101.0** in
+[`rust-toolchain.toml`](rust-toolchain.toml) and [`mise.toml`](mise.toml).
+On Debian and Ubuntu, install the font configuration development files.
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y libfontconfig1-dev pkg-config
 ```
 
-See [Versioning before crates.io publication](docs/releasing.md) for the shared
-`0.0.x` version and GitHub Actions release flow.
+From the repository root, check the active toolchain and build the workspace.
+
+```bash
+rustup show active-toolchain
+rustup component add rustfmt clippy
+cargo build --workspace --locked
+```
 
 ### Tests and quality checks
 
-Run the workspace tests:
+Run the workspace tests and the optional HTTP suite. The WPT browser tests
+and HTTP tests need permission to bind local loopback sockets.
 
 ```bash
 cargo test --workspace --locked
+cargo test --locked -p raikiri-net --features http-ureq
 ```
 
-Run the same format and clippy checks as CI:
+Check formatting and run Clippy with warnings treated as errors.
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p raikiri-net --features http-ureq --all-targets --locked -- -D warnings
 ```
 
-While iterating, check only the crates your change can affect (the changed crates plus the crates that depend on them):
+During development, check the changed crates and their dependents.
 
 ```bash
 scripts/affected.sh            # clippy + tests for the affected crates
@@ -165,27 +174,38 @@ scripts/affected.sh --direct   # only the crates containing changes
 scripts/affected.sh --list     # show the selection without building
 ```
 
-Run the project gate as one command before submitting changes:
+Before merging, commit Rust changes and run the full gate once. The gate
+uses Python 3 for script checks and the pinned WPT fixtures for visual tests.
+On first use, prepare the coverage tools and fixtures.
+
+```bash
+rustup component add llvm-tools
+cargo install cargo-llvm-cov --locked
+scripts/wpt/fetch.sh
+```
+
+Run the gate from the repository root.
 
 ```bash
 scripts/gate.sh
 ```
 
-The gate runs the test suite once under `cargo-llvm-cov` and reuses that run for patch coverage, so it needs `cargo-llvm-cov` and a committed `*.rs` tree. `scripts/gate.sh --skip-coverage` runs the tests with plain `cargo test` instead and skips patch coverage.
+The gate reuses the instrumented test run for patch coverage.
+`scripts/gate.sh --skip-coverage` uses plain `cargo test` and skips coverage.
 
 ### VRT and WPT
 
 #### VRT
 
 The ignored hello-world VRT uses pinned WPT fonts, such as Ahem, to keep output reproducible across machines.
-Fetch the required WPT subset once before running it:
+Fetch the pinned subset before the first run.
 
 ```bash
 scripts/wpt/fetch.sh
 cargo test -p raikiri --test hello_world_vrt -- --ignored
 ```
 
-Update goldens only when intentionally changing rendering behavior:
+Update goldens only when intentionally changing rendering behavior.
 
 ```bash
 RAIKIRI_UPDATE_GOLDENS=1 \
@@ -196,13 +216,22 @@ See [`crates/raikiri/tests/reference/hello-world/README.md`](crates/raikiri/test
 
 #### WPT expectations and dashboard
 
-Validate the expectations files:
+Check the WPT expectations files.
 
 ```bash
 cargo run --locked -p raikiri-wpt --bin validate-expectations
 ```
 
-Run the WPT smoke reftests and regenerate the dashboard:
+Use mise to run individual upstream tests. The print runner compares the
+page count and the image of each page against the reference.
+
+```bash
+mise run wpt:reftest -- css/css-color/background-color-rgb-001.html
+mise run wpt:print-reftest -- css/css-page/page-box-001-print.html
+```
+
+Run the WPT smoke reftests and regenerate the dashboard. Add `--run-sweep`
+to include pass, fail and error counts from a fresh sweep.
 
 ```bash
 scripts/wpt/update-dashboard.sh
