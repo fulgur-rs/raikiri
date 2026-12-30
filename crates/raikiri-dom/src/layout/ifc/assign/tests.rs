@@ -2336,6 +2336,249 @@ fn shape_id(doc: &Document, root: usize) -> u64 {
 }
 
 #[test]
+fn screen_inline_edits_keep_unrelated_runs_and_follow_style_changes() {
+    let mut blocks = Vec::new();
+    let mut fixture = block_fixture("", |doc, root| {
+        for _ in 0..3 {
+            let p = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(p, "prefix ");
+            let span = doc.append_element(Some(p), "span", Some("letter-spacing:1px"));
+            let inner = doc.append_element(Some(span), "i", Some("font-size:12px"));
+            let text = doc.append_text(inner, "body");
+            doc.append_text(p, " tail");
+            blocks.push((p, span, text));
+        }
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let ids = |doc: &mut Document, width| {
+        screen_layout(doc, width).unwrap();
+        blocks
+            .iter()
+            .map(|&(p, _, _)| shape_id(doc, p))
+            .collect::<Vec<_>>()
+    };
+    let original = ids(doc, 600.0);
+    assert_eq!(ids(doc, 60.0), original);
+    let (p, span, text) = blocks[1];
+    doc.set_character_data(text, "changed").unwrap();
+    let changed = ids(doc, 600.0);
+    assert_eq!(original[0], changed[0]);
+    assert_ne!(original[1], changed[1]);
+    assert_eq!(original[2], changed[2]);
+    assert_eq!(
+        doc.nodes[p].ifc.as_ref().unwrap().paragraph.text(),
+        "prefix changed tail"
+    );
+    doc.set_element_inline_style(span, Some("letter-spacing:2px".into()));
+    let styled = ids(doc, 600.0);
+    assert_ne!(styled[1], changed[1]);
+    assert_eq!(styled[0], changed[0]);
+    assert_eq!(styled, ids(doc, 600.0));
+}
+
+#[test]
+fn screen_inline_hits_follow_font_changes_and_do_not_survive_a_sibling_failure() {
+    let mut f = many_paragraphs(2);
+    let doc = &mut f.doc;
+    let root = f.root;
+    let span = doc.append_element(Some(root), "span", None::<&str>);
+    doc.append_text(span, "tail");
+    let sibling = doc.nodes[doc.parent_of(root).unwrap()].children[1];
+    let text = doc.nodes[sibling].children[0];
+    let fonts = ahem_fonts();
+    doc.set_font_collection_with_limits(
+        fonts.clone(),
+        Limits {
+            max_shaped_glyphs: Some(32),
+            ..Limits::default()
+        },
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    screen_layout(doc, 200.0).unwrap();
+    assert_eq!(shape_id(doc, root), original);
+
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let updated = shape_id(doc, root);
+    assert_ne!(updated, original);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), updated);
+
+    doc.set_character_data(text, &"x".repeat(64)).unwrap();
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == sibling
+    ));
+    assert!(doc.nodes[root].ifc.is_none());
+    doc.set_character_data(text, "fixed").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), updated);
+    let recovered = shape_id(doc, root);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), recovered);
+
+    doc.set_font_collection_with_limits(
+        fonts,
+        Limits {
+            max_shaped_glyphs: Some(8),
+            ..Limits::default()
+        },
+    );
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == root
+    ));
+}
+
+#[test]
+fn screen_inline_skips_only_paragraphs_that_have_generated_content() {
+    let mut blocks = Vec::new();
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".front::before {content:'front '} .back::after {content:' back'}",
+        "",
+        |doc, root| {
+            for _ in 0..3 {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                let span = doc.append_element(Some(p), "span", Some("display:inline"));
+                doc.append_text(span, "item");
+                blocks.push((p, span));
+            }
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        blocks
+            .iter()
+            .map(|&(p, _)| shape_id(doc, p))
+            .collect::<Vec<_>>()
+    };
+    let text = |doc: &Document, i: usize| {
+        doc.nodes[blocks[i].0]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .to_owned()
+    };
+    let initial = ids(doc);
+    doc.set_element_attribute(blocks[0].0, "class", "front")
+        .unwrap();
+    doc.set_element_attribute(blocks[2].1, "class", "back")
+        .unwrap();
+    let generated = ids(doc);
+    assert_eq!(text(doc, 0), "front item");
+    assert_eq!(text(doc, 2), "item back");
+    assert_ne!(generated[0], initial[0]);
+    assert_ne!(generated[2], initial[2]);
+    assert_eq!(generated[1], initial[1]);
+    let same = ids(doc);
+    assert_ne!(same[0], generated[0]);
+    assert_ne!(same[2], generated[2]);
+    assert_eq!(same[1], initial[1]);
+    doc.set_element_attribute(blocks[0].0, "class", "").unwrap();
+    doc.set_element_attribute(blocks[2].1, "class", "").unwrap();
+    let cleared = ids(doc);
+    assert_eq!(text(doc, 0), "item");
+    assert_eq!(text(doc, 2), "item");
+    assert_eq!(cleared[1], initial[1]);
+    assert_eq!(ids(doc), cleared);
+}
+
+#[test]
+fn screen_inline_recomputes_relative_offsets_and_breaks_on_a_hit() {
+    let mut fixture = block_fixture("", |doc, root| {
+        let span = doc.append_element(Some(root), "span", Some("position:relative;left:7px"));
+        doc.append_text(span, "one two three four five six seven eight nine");
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let span = doc.nodes[root].children[0];
+    screen_layout(doc, 700.0).unwrap();
+    let before = doc.nodes[root].ifc.as_ref().unwrap();
+    assert_eq!(before.relative_offset(span), Some((7.0, 0.0)));
+    let old_lines = before.lines.as_ref().unwrap().lines.clone();
+    let id = before.paragraph.id();
+
+    doc.set_element_inline_style(span, Some("position:relative;left:25%".into()));
+    screen_layout(doc, 100.0).unwrap();
+    let after = doc.nodes[root].ifc.as_ref().unwrap();
+    assert_eq!(after.paragraph.id(), id);
+    let width = after.containing_width.unwrap();
+    assert_eq!(after.relative_offset(span), Some((width * 0.25, 0.0)));
+    assert!(after.lines.as_ref().unwrap().lines.len() > old_lines.len());
+}
+
+#[test]
+fn screen_inline_boundaries_matter_even_with_identical_text_and_preorder() {
+    let mut fixture = block_fixture("", |doc, root| {
+        let span = doc.append_element(Some(root), "span", Some("letter-spacing:1px"));
+        doc.append_text(span, "left");
+        doc.append_text(root, "right");
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let span = doc.nodes[root].children[0];
+    let right = doc.nodes[root].children[1];
+    let shape = |doc: &mut Document| {
+        screen_layout(doc, 100.0).unwrap();
+        assert_eq!(
+            doc.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+            "leftright"
+        );
+        shape_id(doc, root)
+    };
+    let first = shape(doc);
+    assert_eq!(first, shape(doc));
+    doc.append_child(span, right).unwrap();
+    let nested = shape(doc);
+    assert_ne!(first, nested);
+    assert_eq!(nested, shape(doc));
+    doc.set_element_text_content(span, "leftright").unwrap();
+    let replaced = shape(doc);
+    assert_ne!(nested, replaced);
+    assert_eq!(replaced, shape(doc));
+}
+
+#[test]
+fn screen_inline_skips_non_text_inputs_and_variable_edges() {
+    for (tag, css) in [
+        ("span", "padding-left:3px"),
+        ("span", "margin-right:10%"),
+        ("span", "margin-left:max(0px, 1%)"),
+        ("span", "display:inline-block"),
+        ("span", "display:contents"),
+        ("span", "float:left"),
+        ("span", "position:absolute"),
+        ("span", "font-variation-settings:'wght' -0"),
+        ("br", ""),
+        ("wbr", ""),
+    ] {
+        let mut fixture = block_fixture("", |doc, root| {
+            doc.append_text(root, "before");
+            let element = doc.append_element(Some(root), tag, Some(css));
+            if tag == "span" {
+                doc.append_text(element, "span");
+            }
+            doc.append_text(root, "after");
+        });
+        enable(&mut fixture);
+        let doc = &mut fixture.doc;
+        let root = fixture.root;
+        screen_layout(doc, 600.0).unwrap();
+        let initial = shape_id(doc, root);
+        screen_layout(doc, 300.0).unwrap();
+        assert_ne!(initial, shape_id(doc, root), "{tag} {css}");
+    }
+}
+
+#[test]
 fn editing_one_block_only_shapes_its_changed_text_again() {
     let mut fixture = many_paragraphs(3);
     enable(&mut fixture);
