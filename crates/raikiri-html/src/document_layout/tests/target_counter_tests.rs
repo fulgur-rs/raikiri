@@ -96,7 +96,7 @@ fn target_counters_read_the_counters_of_their_target() {
          a::after{content:' ' target-counter(attr(href), chapter) ' '\
            target-counters(attr(href), part, '.', upper-roman) ' '\
            target-counter(attr(href), missing)}</style>\
-         <a id=one href='#s2p1'>x</a><a id=two href='#s1'>y</a>\
+         <a id=one href='#s2p1'>x</a><a id=two href='#s1'>y</a><a id=gone href='#nowhere'>z</a>\
          <section id=s1><h3>A</h3></section>\
          <section><h3 id=s2p1>B</h3><h3>C</h3></section>",
     );
@@ -105,6 +105,7 @@ fn target_counters_read_the_counters_of_their_target() {
         [
             ("one".to_owned(), " 2 I 0".to_owned()),
             ("two".to_owned(), " 1 0 0".to_owned()),
+            ("gone".to_owned(), " ".to_owned()),
         ]
     );
 }

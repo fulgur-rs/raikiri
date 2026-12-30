@@ -134,10 +134,11 @@ pub use layout::{StandaloneAlign, StandaloneImage, StandaloneStyle, StandaloneTe
 #[doc(hidden)]
 pub use layout::{establishes_fixed_containing_block, has_applied_transform, is_transformable};
 pub use margin_boxes::MarginBoxContentImage;
+pub use margin_boxes::page_counter;
 pub use margin_boxes::{
     DeferredGlyph, DeferredSlot, DeferredValue, MarginBox, MarginBoxBackgroundImage,
     MarginBoxBorder, MarginBoxNamedValues, MarginBoxPageContext, MarginBoxRunning, MarginBoxText,
-    page_counter, page_margin_boxes, page_margin_boxes_with_values,
+    page_margin_boxes, page_margin_boxes_with_values,
 };
 pub use margin_boxes::{margin_box_content_image_urls, page_margin_box_content_image_urls};
 pub use node::{CanvasBitmap, CanvasBitmapError, ElementData, Node, NodeData, NodeFlags, TextData};
