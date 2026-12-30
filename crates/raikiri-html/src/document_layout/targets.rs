@@ -82,16 +82,15 @@ pub(super) fn values(
 /// [`super::AnchorIndex`] names them.
 fn named_elements(document: &raikiri_dom::Document) -> HashMap<&str, usize> {
     let mut elements = HashMap::new();
-    let mut stack = vec![document.root_index()];
-    while let Some(index) = stack.pop() {
-        if let Some(node) = document.get_node(index) {
-            let anchor_name = (node.tag_name() == Some("a"))
-                .then(|| node.attribute("name"))
-                .flatten();
-            for name in [node.attribute("id"), anchor_name].into_iter().flatten() {
-                elements.entry(name).or_insert(index);
-            }
-            stack.extend(node.children.iter().rev());
+    let nodes = document
+        .preorder(document.root_index())
+        .filter_map(|index| Some((index, document.get_node(index)?)));
+    for (index, node) in nodes {
+        let anchor_name = (node.tag_name() == Some("a"))
+            .then(|| node.attribute("name"))
+            .flatten();
+        for name in [node.attribute("id"), anchor_name].into_iter().flatten() {
+            elements.entry(name).or_insert(index);
         }
     }
     elements
