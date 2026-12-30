@@ -4,7 +4,7 @@ mod screen;
 mod text;
 pub(crate) use screen::ScreenParagraphs;
 use screen::ScreenPass;
-use text::SingleText;
+use text::{Pending, SingleText};
 
 use super::boxes::IfcBoxKind;
 use super::error::IfcError;
@@ -356,9 +356,9 @@ fn inline_content(
 }
 
 /// A paragraph the walk accepted, waiting to be shaped.
-struct Candidate {
+struct Candidate<'a> {
     idx: usize,
-    projected: ProjectedBuilder,
+    projected: Pending<'a>,
 }
 
 /// What a projection or shaping error of the paragraph `root` means for the
@@ -506,7 +506,7 @@ pub(crate) fn assign_ifc_roots(
             .map_err(|error| projection_error(cell.owner, error))?;
             candidates.push(Candidate {
                 idx: key,
-                projected,
+                projected: projected.into(),
             });
         }
         candidates.sort_by_key(|candidate| candidate.idx);
@@ -605,21 +605,21 @@ fn text_outside_paragraphs(doc: &Document) -> Option<usize> {
 }
 
 /// Walk the document in index order and return the eligible paragraphs, in
-/// ascending index order, with their builders.
+/// ascending index order, with their shaping inputs.
 ///
 /// The content of an accepted paragraph is taken here, before it is shaped:
 /// that content is text and inline elements, none of which can be a root,
 /// while the inside of its boxes is not taken and may hold roots of its own.
 /// So a paragraph that later fails to shape changes no other paragraph's
 /// eligibility.
-fn collect_candidates(
-    doc: &Document,
+fn collect_candidates<'a>(
+    doc: &'a Document,
     cascade: &CascadeResult,
     state: &IfcState,
     counters: &GeneratedCounters,
     single_text: bool,
     mut screen: Option<&mut ScreenPass>,
-) -> Result<Vec<Candidate>, LayoutError> {
+) -> Result<Vec<Candidate<'a>>, LayoutError> {
     let mut candidates = Vec::new();
     let mut styles = TextStyles::default();
     // Elements inside a `display: none` subtree generate no boxes, so their
@@ -698,7 +698,10 @@ fn collect_candidates(
             stack.extend(doc.nodes[id].children.iter().copied());
         }
         taken[idx] = true;
-        candidates.push(Candidate { idx, projected });
+        candidates.push(Candidate {
+            idx,
+            projected: projected.into(),
+        });
     }
     Ok(candidates)
 }
@@ -863,7 +866,7 @@ fn collect_text_candidates(
     doc: &Document,
     cascade: &CascadeResult,
     state: &IfcState,
-) -> Result<Vec<Candidate>, LayoutError> {
+) -> Result<Vec<Candidate<'static>>, LayoutError> {
     let mut candidates = Vec::new();
     // Elements inside a `display: none` subtree generate no boxes, so their
     // items would be shaped for nothing.
@@ -894,7 +897,7 @@ fn collect_text_candidates(
             ) {
                 Ok(projected) => candidates.push(Candidate {
                     idx: root,
-                    projected,
+                    projected: projected.into(),
                 }),
                 Err(error) => return Err(projection_error(root, error)),
             }
@@ -941,11 +944,11 @@ impl RetainedKey {
 /// The result keeps the candidates' order either way.
 fn build_all(
     state: &mut IfcState,
-    candidates: Vec<Candidate>,
+    candidates: Vec<Candidate<'_>>,
     shared: &[Option<shodo::Paragraph>],
 ) -> Result<Vec<(usize, ProjectedIfc)>, LayoutError> {
     let fonts = &state.fonts;
-    let shape = |candidate: Candidate, cx: &mut LayoutContext| {
+    let shape = |candidate: Candidate<'_>, cx: &mut LayoutContext| {
         let projected = candidate.projected;
         // Rebuild the local metadata and break lines at the new width.
         // Only the width-independent paragraph can cross layout passes.

@@ -58,7 +58,7 @@ pub(crate) const REPLACED_BOX_TAGS: &[&str] = &[
 /// A paragraph's projection: the paragraph `P` together with the block's
 /// line options and the boxes around it.
 #[derive(Debug)]
-pub(crate) struct Projected<P> {
+pub(crate) struct Projected<P, B = P> {
     /// The paragraph: shaped in a [`ProjectedIfc`], not yet in a
     /// [`ProjectedBuilder`].
     pub(crate) paragraph: P,
@@ -67,7 +67,7 @@ pub(crate) struct Projected<P> {
     /// The paragraphs its intrinsic widths are measured from when block-level
     /// `::before` or `::after` boxes break its lines: see
     /// [`BlockIntrinsics`].
-    pub(crate) block_intrinsics: Option<Box<BlockIntrinsics<P>>>,
+    pub(crate) block_intrinsics: Option<Box<BlockIntrinsics<B>>>,
     /// The letter this paragraph took out of its lines for the float of
     /// its floated `::first-letter`, which projects it in turn.
     pub(crate) floated_letter: Option<super::first_letter::FloatedLetter>,
@@ -1103,7 +1103,7 @@ enum Step {
     Close,
 }
 
-impl ProjectedBuilder {
+impl<P, B> Projected<P, B> {
     // Reuse is limited to whole paragraphs without separate block content.
     pub(super) fn with_paragraph(self, paragraph: Paragraph) -> ProjectedIfc {
         debug_assert!(self.block_intrinsics.is_none() && self.floated_letter.is_none());
@@ -1114,7 +1114,9 @@ impl ProjectedBuilder {
             floated_letter: None,
         }
     }
+}
 
+impl ProjectedBuilder {
     /// Shape the paragraph.
     ///
     /// # Errors
@@ -1409,7 +1411,32 @@ fn root_paragraph(
 // Retain only a few styles, even when every cell has different formatting.
 #[derive(Default)]
 pub(super) struct TextStyles {
-    recent: VecDeque<(usize, ParagraphStyle)>,
+    recent: VecDeque<(usize, TextStyle)>,
+}
+
+pub(super) struct TextStyle {
+    pub(super) paragraph: ParagraphStyle,
+    prepared: Option<Arc<shodo::PreparedStyle>>,
+}
+
+impl TextStyle {
+    // Screen hits only need the projected style, so defer admission until
+    // the first miss. Limits are fixed throughout this collection pass.
+    pub(super) fn prepare(
+        &mut self,
+        limits: &Limits,
+    ) -> Result<Arc<shodo::PreparedStyle>, IfcError> {
+        if let Some(prepared) = &self.prepared {
+            return Ok(prepared.clone());
+        }
+        #[cfg(test)]
+        crate::layout::test_support::IFC_PREPARED_STYLES.with(|count| count.set(count.get() + 1));
+        let prepared =
+            shodo::PreparedStyle::new(&self.paragraph, limits).map_err(IfcError::Limit)?;
+        let prepared = Arc::new(prepared);
+        self.prepared = Some(prepared.clone());
+        Ok(prepared)
+    }
 }
 
 impl TextStyles {
@@ -1419,7 +1446,7 @@ impl TextStyles {
         cascade: &CascadeResult,
         root: usize,
         fonts: &FontCollection,
-    ) -> Result<&ParagraphStyle, IfcError> {
+    ) -> Result<&mut TextStyle, IfcError> {
         let cv = &cascade.computed[root];
         // The computed values do not include the two document inputs to
         // `styled`. A miss can pass the same language to the new style.
@@ -1428,16 +1455,22 @@ impl TextStyles {
             std::ptr::eq(cv, &cascade.computed[*other])
                 && doc.nodes[root].under_vertical_writing
                     == doc.nodes[*other].under_vertical_writing
-                && language == style.root.lang
+                && language == style.paragraph.root.lang
         }) {
-            return Ok(&self.recent[index].1);
+            return Ok(&mut self.recent[index].1);
         }
         let paragraph = root_paragraph(doc, root, cv, fonts, language)?;
         if self.recent.len() == 4 {
             self.recent.pop_back();
         }
-        self.recent.push_front((root, paragraph));
-        Ok(&self.recent[0].1)
+        self.recent.push_front((
+            root,
+            TextStyle {
+                paragraph,
+                prepared: None,
+            },
+        ));
+        Ok(&mut self.recent[0].1)
     }
 
     // The caller checked that the root contains one text node and no generated
@@ -1450,14 +1483,14 @@ impl TextStyles {
         root: usize,
         child: usize,
         fonts: &FontCollection,
-    ) -> Result<(&ParagraphStyle, ProjectedMeta), IfcError> {
+    ) -> Result<(&mut TextStyle, ProjectedMeta), IfcError> {
         let cv = &cascade.computed[root];
         let (options, indent) = root_options(doc, cascade, root, cv, fonts, false)?;
-        let paragraph = self.paragraph(doc, cascade, root, fonts)?;
+        let style = self.paragraph(doc, cascade, root, fonts)?;
         let nowrap = cv.effective_text_wrap_mode == TextWrapMode::Nowrap;
         let mut meta = ProjectedMeta::text(
             cv,
-            paragraph.writing_mode,
+            style.paragraph.writing_mode,
             options,
             indent,
             HashMap::from([(child as u64, nowrap)]),
@@ -1465,7 +1498,7 @@ impl TextStyles {
         meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
         meta.ellipsis = style::ends_in_ellipsis(cv);
         meta.line_clamp = style::effective_line_clamp(cv);
-        Ok((paragraph, meta))
+        Ok((style, meta))
     }
 }
 
