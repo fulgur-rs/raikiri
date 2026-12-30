@@ -42,6 +42,10 @@ pub struct Profile {
     pub measure: Sample,
     /// Full placements that reached dispatch.
     pub place: Sample,
+    /// Intrinsic cell width requests, including cached answers.
+    pub cell_widths: Sample,
+    /// Debug-only remeasurements to check cached cell widths.
+    pub cell_width_checks: Sample,
 }
 
 struct Session {

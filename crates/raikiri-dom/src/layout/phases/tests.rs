@@ -142,7 +142,9 @@ fn auto_table_layout_charges_intrinsic_work_and_size_requests_separately() {
     });
     result.unwrap();
     assert!(report.intrinsic.calls > 0);
-    assert!(report.measure_requests.calls > 0);
+    assert!(report.cell_width_checks.calls > 0);
+    assert!(report.cell_widths.calls > report.cell_width_checks.calls);
+    assert!(report.measure_requests.calls >= report.cell_width_checks.calls);
     assert!(report.measure.calls > 0);
     assert!(report.place.calls > 0);
 }

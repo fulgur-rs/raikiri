@@ -108,6 +108,8 @@ mod enabled {
             ("measure", profile.measure),
             ("place_requests", profile.place_requests),
             ("place", profile.place),
+            ("cell_widths", profile.cell_widths),
+            ("cell_width_checks", profile.cell_width_checks),
         ] {
             println!(
                 "{kind},{rows},{step},{width},{phase},{},{},{},{}",
