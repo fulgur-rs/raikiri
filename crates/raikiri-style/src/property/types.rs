@@ -9444,20 +9444,16 @@ pub struct CssPosition {
 /// Scope carving for `<gradient>` (features intentionally omitted from the
 /// Level 4 grammar; see also the [`GradientColorStop`] docs):
 ///
-/// - Linear and radial color stop positions support only
-///   `<color> <length-percentage>?` (the CSS Images 3 §3.4.1 baseline
-///   grammar). The Level 4 addition `<color-stop-length> =
-///   <length-percentage>{1,2}` (two positions for one stop to form a band
-///   of the same color) is unsupported there. Conic stops instead accept
-///   `<color> <color-stop-angle>{1,2}?`: a double angle expands at parse
-///   time into two single-position stops sharing the color (see
-///   [`AngularColorStop`] docs), which preserves the solid-band meaning
-///   without a two-position type.
-/// - A color stop list requires at least two stops (CSS Images 3 §3.4.1
-///   baseline grammar `<linear-color-stop> , [ … ]#`: the first stop plus
-///   a `#` group containing at least one, not three or more). The
-///   single-stop gradient introduced by Level 4's `]#?` relaxation
-///   (`gradient-single-stop-*.html` WPT tests) is unsupported.
+/// - A color stop takes zero, one or two positions (`<length-percentage>
+///   {1,2}?` for linear and radial stops, `<color-stop-angle>{1,2}?` for
+///   conic ones). A double position expands at parse time into two
+///   single-position stops sharing the color (see the
+///   [`GradientColorStop`] and [`AngularColorStop`] docs), which preserves
+///   the solid-band meaning without a two-position type.
+/// - A color stop list requires at least two stops after that expansion,
+///   so `red 0 50%` alone is a valid list. The single-stop gradient
+///   introduced by Level 4's `]#?` relaxation (`red 10%` alone;
+///   `gradient-single-stop-*.html` WPT tests) is unsupported.
 /// - `<color-interpolation-method>` accepts only the six `<color-space>`
 ///   variants of [`MixColorSpace`] (`srgb`/`srgb-linear`/`lab`/`lch`/
 ///   `oklab`/`oklch`). The `hsl`/`hwb`/`xyz` families and `display-p3`

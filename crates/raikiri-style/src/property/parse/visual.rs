@@ -2372,7 +2372,7 @@ struct ParsedStops<Stop> {
 /// A color stop list `<stop> , [ <hint>? , <stop> ]#` (CSS Images 3 §3.4.1):
 /// a hint only between two stops and never two hints in a row. Each hint is
 /// returned with the stop that follows it. How many stops the list needs is
-/// left to the caller, because a conic stop with two positions counts twice.
+/// left to the caller, because a stop with two positions counts twice.
 fn parse_stop_list_with_hints<'i, Stop, Hint>(
     input: &mut Parser<'i, '_>,
     parse_stop: fn(&mut Parser<'i, '_>) -> Result<Stop, ParseError<'i, ()>>,
