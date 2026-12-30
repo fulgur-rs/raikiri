@@ -71,6 +71,8 @@ pub use running::{
     resolve_page_geometry, used_running_element_width,
 };
 mod target;
+mod target_values;
+pub use target_values::{TargetValues, fragment_of, target_counter_references};
 
 mod column_rules;
 pub mod document;
@@ -132,6 +134,7 @@ pub use layout::{StandaloneAlign, StandaloneImage, StandaloneStyle, StandaloneTe
 #[doc(hidden)]
 pub use layout::{establishes_fixed_containing_block, has_applied_transform, is_transformable};
 pub use margin_boxes::MarginBoxContentImage;
+pub use margin_boxes::page_counter;
 pub use margin_boxes::{
     DeferredGlyph, DeferredSlot, DeferredValue, MarginBox, MarginBoxBackgroundImage,
     MarginBoxBorder, MarginBoxNamedValues, MarginBoxPageContext, MarginBoxRunning, MarginBoxText,

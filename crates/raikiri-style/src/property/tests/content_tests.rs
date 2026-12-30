@@ -289,7 +289,7 @@ fn content_parse_target_counter_function() {
     assert_eq!(
         items[0],
         ContentComponent::TargetCounter {
-            url: String::from("#anchor"),
+            url: "#anchor".into(),
             name: SmolStr::new("page"),
             style: CounterStyle::Decimal,
         }
@@ -305,7 +305,7 @@ fn content_parse_target_counters_function() {
     assert_eq!(
         items[0],
         ContentComponent::TargetCounters {
-            url: String::from("#anchor"),
+            url: "#anchor".into(),
             name: SmolStr::new("section"),
             separator: String::from("."),
             style: CounterStyle::Decimal,
@@ -327,7 +327,7 @@ fn content_parse_target_text_first_letter() {
     assert_eq!(
         items[0],
         ContentComponent::TargetText {
-            url: String::from("#anchor"),
+            url: "#anchor".into(),
             part: ContentPart::FirstLetter,
         }
     );
@@ -683,7 +683,7 @@ fn content_target_text_default_part_is_content() {
     assert_eq!(
         items,
         vec![ContentComponent::TargetText {
-            url: String::from("#a"),
+            url: "#a".into(),
             part: ContentPart::Content,
         }]
     );
@@ -1437,5 +1437,48 @@ fn content_image_set_takes_the_chosen_option_or_an_empty_string() {
     assert_eq!(
         content_items("image-set(url(a.png) 0x)"),
         vec![ContentComponent::Literal(SmolStr::default())]
+    );
+}
+
+#[test]
+fn content_parse_target_counters_take_an_attribute_for_the_url() {
+    let items =
+        content_items("target-counter(attr(href), page) target-counters(attr(href), s, '.')");
+    assert_eq!(
+        items,
+        [
+            ContentComponent::TargetCounter {
+                url: TargetUrl::Attr(SmolStr::new("href")),
+                name: SmolStr::new("page"),
+                style: CounterStyle::Decimal,
+            },
+            ContentComponent::TargetCounters {
+                url: TargetUrl::Attr(SmolStr::new("href")),
+                name: SmolStr::new("s"),
+                separator: ".".to_owned(),
+                style: CounterStyle::Decimal,
+            },
+        ]
+    );
+    // Generated content does not resolve `target-text()`, so it keeps
+    // rejecting `attr()`.
+    assert!(parse("target-text(attr(href))", "content").is_none());
+    // `attr()` takes the attribute name alone here.
+    assert!(parse("target-counter(attr(href, 'x'), page)", "content").is_none());
+    let long = format!("attr({})", "a".repeat(40));
+    let element = TargetUrl::Attr(SmolStr::new("a".repeat(40)));
+    assert_eq!(element.heap_bytes(), 40);
+    assert_eq!(TargetUrl::Attr(SmolStr::new("href")).heap_bytes(), 0);
+    assert_eq!(
+        element.resolve(|name| (name.len() == 40).then_some("#x")),
+        Some("#x")
+    );
+    assert_eq!(
+        content_items(&format!("target-counter({long}, page)")),
+        [ContentComponent::TargetCounter {
+            url: element,
+            name: SmolStr::new("page"),
+            style: CounterStyle::Decimal,
+        }]
     );
 }

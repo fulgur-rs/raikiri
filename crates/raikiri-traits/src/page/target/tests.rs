@@ -1424,7 +1424,7 @@ fn target_slot_id_is_stable_across_repeated_construction() {
 #[test]
 fn resolve_content_component_drives_target_counter() {
     let cc = ContentComponent::TargetCounter {
-        url: "#chapter-3".to_owned(),
+        url: "#chapter-3".into(),
         name: SmolStr::new("chapter"),
         style: CounterStyle::Decimal,
     };
@@ -1443,7 +1443,7 @@ fn resolve_content_component_drives_target_counter() {
 #[test]
 fn resolve_content_component_drives_target_counters() {
     let cc = ContentComponent::TargetCounters {
-        url: "#sec-1-2".to_owned(),
+        url: "#sec-1-2".into(),
         name: SmolStr::new("section"),
         separator: ".".to_owned(),
         style: CounterStyle::Decimal,
@@ -1463,7 +1463,7 @@ fn resolve_content_component_drives_target_counters() {
 #[test]
 fn resolve_content_component_drives_target_text() {
     let cc = ContentComponent::TargetText {
-        url: "#h1".to_owned(),
+        url: "#h1".into(),
         part: ContentPart::Content,
     };
 
@@ -1486,7 +1486,7 @@ fn resolve_content_component_non_fragment_url_falls_back_to_empty() {
     let mut reg = TargetRegistry::default();
 
     let counter_cc = ContentComponent::TargetCounter {
-        url: "https://example.com/".to_owned(),
+        url: "https://example.com/".into(),
         name: SmolStr::new("chapter"),
         style: CounterStyle::Decimal,
     };
@@ -1496,7 +1496,7 @@ fn resolve_content_component_non_fragment_url_falls_back_to_empty() {
     );
 
     let counters_cc = ContentComponent::TargetCounters {
-        url: "http://elsewhere/".to_owned(),
+        url: "http://elsewhere/".into(),
         name: SmolStr::new("section"),
         separator: ".".to_owned(),
         style: CounterStyle::Decimal,
@@ -1506,8 +1506,9 @@ fn resolve_content_component_non_fragment_url_falls_back_to_empty() {
         Some(ResolveOutcome::Resolved(String::new()))
     );
 
+    // An `attr()` reference names no target without its element.
     let text_cc = ContentComponent::TargetText {
-        url: "".to_owned(),
+        url: raikiri_style::property::TargetUrl::Attr(SmolStr::new("href")),
         part: ContentPart::Content,
     };
     assert_eq!(
