@@ -3,7 +3,7 @@
 mod screen;
 mod text;
 pub(crate) use screen::ScreenParagraphs;
-use screen::ScreenPass;
+pub(super) use screen::ScreenPass;
 use text::{Pending, SingleText};
 
 use super::boxes::IfcBoxKind;
@@ -671,6 +671,7 @@ fn collect_candidates<'a>(
             &state.fonts,
             &state.limits,
             counters,
+            screen.as_deref_mut(),
         ) {
             Ok(projected) => projected,
             Err(error) => return Err(projection_error(idx, error)),
@@ -698,10 +699,18 @@ fn collect_candidates<'a>(
             stack.extend(doc.nodes[id].children.iter().copied());
         }
         taken[idx] = true;
-        candidates.push(Candidate {
-            idx,
-            projected: projected.into(),
-        });
+        if let Some(pass) = screen.as_mut()
+            && let Some(paragraph) = pass.inline_match.take()
+        {
+            pass.inputs
+                .reused
+                .push((idx, projected.with_paragraph(paragraph)));
+        } else {
+            candidates.push(Candidate {
+                idx,
+                projected: projected.into(),
+            });
+        }
     }
     Ok(candidates)
 }

@@ -1521,6 +1521,7 @@ pub(crate) fn project_ifc_builder(
         fonts,
         limits,
         &GeneratedCounters::default(),
+        None,
     )
 }
 
@@ -1541,8 +1542,9 @@ pub(crate) fn project_ifc_builder_with(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, root, None, fonts, limits, counters)
+    project_children_builder(doc, cascade, root, None, fonts, limits, counters, screen)
 }
 
 /// Project an anonymous cell's source children using its owner's inherited
@@ -1567,6 +1569,7 @@ pub(crate) fn project_anonymous_cell_builder(
         fonts,
         limits,
         counters,
+        None,
     )
 }
 
@@ -1574,6 +1577,7 @@ pub(crate) fn project_anonymous_cell_builder(
 /// horizontal paragraph with block-level `::before` or `::after` boxes is
 /// projected once more with their content apart, for its intrinsic widths
 /// (see [`BlockIntrinsics`]).
+#[allow(clippy::too_many_arguments)]
 fn project_children_builder(
     doc: &Document,
     cascade: &CascadeResult,
@@ -1582,8 +1586,9 @@ fn project_children_builder(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    let project = |blocks_apart| {
+    let project = |blocks_apart, screen| {
         project_children_builder_as(
             doc,
             cascade,
@@ -1593,9 +1598,10 @@ fn project_children_builder(
             limits,
             counters,
             blocks_apart,
+            screen,
         )
     };
-    let (mut projected, _) = project(false)?;
+    let (mut projected, _) = project(false, screen)?;
     if projected.meta.writing_mode == WritingMode::HorizontalTb
         && projected
             .meta
@@ -1603,7 +1609,7 @@ fn project_children_builder(
             .iter()
             .any(|block| block.content_apart)
     {
-        let (apart, contents) = project(true)?;
+        let (apart, contents) = project(true, None)?;
         if !contents.is_empty() {
             projected.block_intrinsics = Some(Box::new(BlockIntrinsics {
                 paragraph: apart.paragraph,
@@ -1692,6 +1698,7 @@ fn project_children_builder_as(
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
+    mut screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
     let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
@@ -1924,6 +1931,9 @@ fn project_children_builder_as(
                 .collect()
         }
     };
+    let mut inlines = screen
+        .as_deref()
+        .and_then(|pass| pass.inline_sources(doc, cascade, root, &paragraph_style));
     while let Some(step) = stack.pop() {
         let id = match step {
             Step::Close => {
@@ -1986,6 +1996,11 @@ fn project_children_builder_as(
             }
             Step::Enter(id) => id,
         };
+        if let Some(sources) = inlines.as_mut()
+            && !sources.enter()
+        {
+            inlines = None;
+        }
         let node = doc.get_node(id).ok_or(IfcError::InvalidNode(id))?;
         if !node.is_in_document() {
             continue;
@@ -2007,6 +2022,11 @@ fn project_children_builder_as(
                     id as u64,
                     parent_style.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 );
+                if let Some(sources) = inlines.as_mut()
+                    && let crate::node::NodeData::Text(data) = &node.data
+                {
+                    sources.text(id, &data.text_content);
+                }
                 // A continuation break splits the text so the line after it
                 // starts at the requested byte, as it did on an earlier page.
                 let split = doc
@@ -2315,6 +2335,21 @@ fn project_children_builder_as(
                         &mut generated_images,
                     )?;
                     take_generated_floats(&mut generated_images, &mut boxes);
+                    if tag != "wbr"
+                        && comparison.is_none()
+                        && let Some(sources) = inlines.as_mut()
+                        && let Some(pass) = screen.as_deref_mut()
+                        && !cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
+                    {
+                        pass.open(
+                            sources,
+                            id,
+                            node.children.len(),
+                            inline_style,
+                            edges,
+                            edge_percents,
+                        );
+                    }
                     if tag == "wbr" {
                         builder.push_text(
                             TextSource::Generated {
@@ -2366,6 +2401,9 @@ fn project_children_builder_as(
         && super::assign::marker_holds_only_line(doc, cascade, root, fonts, counters)?
     {
         builder.push_forced_break(NodeId(generated_node_id(root, PseudoElem::Marker) as u64));
+    }
+    if let Some(pass) = screen {
+        pass.finish_inline(inlines, root, &paragraph_style);
     }
     // The root's own `::before` and `::after` start and end the paragraph.
     for block in &mut generated_images.blocks {
