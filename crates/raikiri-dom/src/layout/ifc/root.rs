@@ -815,6 +815,9 @@ pub(crate) fn with_state<R>(
 /// Document-level engine handles, present once the document has fonts.
 pub(crate) struct IfcState {
     pub(crate) fonts: FontCollection,
+    // The snapshot from before shaping the roots currently on the nodes.
+    // Cloning a document copies those roots, replacing its engine does not.
+    pub(super) assigned_fonts: Option<ParagraphFonts>,
     pub(crate) limits: Limits,
     pub(crate) layout_cx: LayoutContext,
     /// Results produced by `Document::shape_standalone_text` for this
@@ -871,13 +874,18 @@ pub(crate) struct RetainedParagraphs {
     pub(crate) roots: Vec<(usize, IfcRoot)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParagraphFonts {
+    pub(super) layer: u32,
+    pub(super) generations: (u64, Option<u64>),
+}
+
 /// What a set of retained paragraphs was built from. Document mutations drop
 /// the retained paragraphs. The key covers inputs that change independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RetainedKey {
     pub(crate) element_generation: u64,
-    pub(crate) font_layer: u32,
-    pub(crate) font_generations: (u64, Option<u64>),
+    pub(super) fonts: ParagraphFonts,
     pub(crate) node_count: usize,
     pub(crate) continuation_break: Option<(usize, u32)>,
     pub(crate) anonymous_cells: usize,
@@ -905,6 +913,7 @@ impl IfcState {
     pub(crate) fn new(fonts: FontCollection, limits: Limits) -> Self {
         Self {
             fonts,
+            assigned_fonts: None,
             limits,
             layout_cx: LayoutContext::new(),
             standalone_calls: AtomicUsize::new(0),
@@ -975,6 +984,7 @@ impl Clone for IfcState {
         Self {
             parallel_threshold: self.parallel_threshold,
             parallel_build: self.parallel_build,
+            assigned_fonts: self.assigned_fonts,
             ..Self::new(self.fonts.clone(), self.limits.clone())
         }
     }

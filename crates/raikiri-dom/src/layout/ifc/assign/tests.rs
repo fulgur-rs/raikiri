@@ -2878,6 +2878,67 @@ fn inheriting_paragraphs_without_fonts_does_nothing() {
     next.inherit_continuation_paragraphs(&styles, &f.doc, &f.cascade);
     next.inherit_continuation_spans(&styles, &f.doc, &f.cascade);
     assert!(next.ifc.is_none());
+    next.set_font_collection(ahem_fonts());
+    next.inherit_continuation_paragraphs(&styles, &f.doc, &f.cascade);
+    next.inherit_continuation_spans(&styles, &f.doc, &f.cascade);
+    assert!(next.ifc.as_ref().unwrap().window_paragraphs.is_none());
+}
+
+#[test]
+fn continuation_requires_matching_source_fonts_and_limits() {
+    let mut f = many_paragraphs(1);
+    let fonts = ahem_fonts();
+    f.doc.set_font_collection(fonts.clone());
+    assign(&mut f);
+    let ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+    let styles = f.cascade.extract(&ids);
+    for spans in [false, true] {
+        let shares = |source: &Document, target, limits| {
+            let mut next = source.extract_continuation(ids.clone()).unwrap();
+            next.set_font_collection_with_limits(target, limits);
+            if spans {
+                next.inherit_continuation_spans(&styles, source, &f.cascade);
+            } else {
+                next.inherit_continuation_paragraphs(&styles, source, &f.cascade);
+            }
+            next.ifc.as_ref().unwrap().window_paragraphs.is_some()
+        };
+        let source = f.doc.clone();
+        assert!(shares(&source, fonts.clone(), Limits::default()));
+        let other = ahem_fonts();
+        assert_eq!(other.generations(), fonts.generations());
+        assert!(!shares(&source, other, Limits::default()));
+        let limits = Limits {
+            max_text_bytes: Some(1),
+            ..Limits::default()
+        };
+        assert!(!shares(&source, fonts.clone(), limits));
+        let mut replaced = source;
+        replaced.set_font_collection(fonts.clone());
+        assert!(!shares(&replaced, fonts.clone(), Limits::default()));
+    }
+}
+
+#[test]
+fn continuation_rejects_a_pass_that_crossed_a_font_update() {
+    let mut f = many_paragraphs(1);
+    let fonts = ahem_fonts();
+    f.doc.set_font_collection(fonts.clone());
+    assign(&mut f);
+    let mut source = f.doc.clone();
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    assign(&mut f);
+    // Model a paragraph stamped after registration in a pass that began
+    // before it. Its own generation check alone would permit reuse.
+    let root = source.nodes[f.root].ifc.as_mut().unwrap();
+    root.paragraph = f.doc.nodes[f.root].ifc.as_ref().unwrap().paragraph.clone();
+    assert!(!root.paragraph.font_is_stale());
+    let ids = (0..source.node_count()).collect::<Vec<_>>();
+    let styles = f.cascade.extract(&ids);
+    let mut next = source.extract_continuation(ids).unwrap();
+    next.inherit_continuation_paragraphs(&styles, &source, &f.cascade);
+    next.inherit_continuation_spans(&styles, &source, &f.cascade);
+    assert!(next.ifc.as_ref().unwrap().window_paragraphs.is_none());
 }
 
 #[test]
