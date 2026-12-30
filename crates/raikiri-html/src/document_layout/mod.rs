@@ -288,7 +288,7 @@ pub(crate) fn layout_resumed<'r>(
     let finish = |run| match run {
         PipelineRun::Completed(out) => complete_layout(
             out,
-            svg.clone(),
+            svg,
             max_running_layout_entries,
             resume,
             signal.as_ref(),

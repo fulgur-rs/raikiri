@@ -55,6 +55,7 @@ impl TargetValues {
 
 /// The fragment identifier of a same-document URL, `#id`, without the `#`.
 /// Other URLs name no element of this document.
+#[doc(hidden)]
 pub fn fragment_of(url: &str) -> Option<&str> {
     url.strip_prefix('#')
         .filter(|fragment| !fragment.is_empty())
@@ -64,6 +65,7 @@ pub fn fragment_of(url: &str) -> Option<&str> {
 /// and `target-counters()` functions of `components` read, in order, with
 /// `attr()` read from `element` of `document`. URLs that name no element of
 /// this document are left out.
+#[doc(hidden)]
 pub fn target_counter_references<'a>(
     document: &'a Document,
     element: usize,

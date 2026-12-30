@@ -919,7 +919,7 @@ pub(crate) fn run_pipeline(
     run_pipeline_with_targets(doc, defaults, config, inputs, None)
 }
 
-/// [`run_pipeline`], with the counters that `target-counter()` and
+/// The layout pipeline, with the counters that `target-counter()` and
 /// `target-counters()` read at their targets, which an earlier layout of
 /// the document found.
 pub(crate) fn run_pipeline_with_targets(
