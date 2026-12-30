@@ -460,7 +460,7 @@ impl PageLayout<'_, '_> {
         // than the pass before it. When the first, left and right contexts
         // are the only ones of the run, the pages past the end alternate
         // left and right as the run itself does.
-        let sides = self.unnamed_sides().is_some();
+        let sides = self.unnamed_sides();
         let max_pages = run.config.limits.max_document_pages;
         let side_discovery = PageLayoutControl::for_geometry_discovery(max_pages)
             .with_abort_check(run.is_aborted)
@@ -468,7 +468,7 @@ impl PageLayout<'_, '_> {
         let side_strict = PageLayoutControl::new(max_pages)
             .with_abort_check(run.is_aborted)
             .with_page_sides();
-        let (discovery_control, page_control) = if sides {
+        let (discovery_control, page_control) = if sides.is_some() {
             (&side_discovery, &side_strict)
         } else {
             (run.discovery_control, run.page_control)
@@ -494,6 +494,7 @@ impl PageLayout<'_, '_> {
                 }
             });
             let schedule = page_geometry_schedule(&page_geometries, slices);
+            let (page_steps, page_widths) = side_padded(&schedule, sides.as_ref());
             // The first pagination pass establishes page count, names, and source
             // coordinates. If page selectors resolve different used geometry, rerun
             // the existing scheduled paginator with producer-owned page steps/widths.
@@ -510,8 +511,8 @@ impl PageLayout<'_, '_> {
                 self.first_cascade,
                 self.page_box,
                 raikiri_dom::PageLayoutOptions {
-                    page_steps: &schedule.page_steps,
-                    page_widths: &schedule.page_widths,
+                    page_steps: &page_steps,
+                    page_widths: &page_widths,
                     images: Some(raikiri_dom::PageImageOptions {
                         resolver: run.resolver,
                         base_url: run.base_url,
@@ -537,8 +538,8 @@ impl PageLayout<'_, '_> {
                     self.first_cascade,
                     self.page_box,
                     raikiri_dom::PageLayoutOptions {
-                        page_steps: &schedule.page_steps,
-                        page_widths: &schedule.page_widths,
+                        page_steps: &page_steps,
+                        page_widths: &page_widths,
                         images: Some(raikiri_dom::PageImageOptions {
                             resolver: run.resolver,
                             base_url: run.base_url,
@@ -562,6 +563,26 @@ impl PageLayout<'_, '_> {
         }
         Ok(geometry_converged)
     }
+}
+
+/// The page heights and widths of `schedule`, completed with the first,
+/// left and right `sides` up to the three entries a schedule needs to
+/// alternate left and right past its end.
+fn side_padded(
+    schedule: &super::PageGeometrySchedule,
+    sides: Option<&[ResolvedPageGeometry; 3]>,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut steps = schedule.page_steps.clone();
+    let mut widths = schedule.page_widths.clone();
+    if let Some(sides) = sides {
+        for side in sides.iter().skip(steps.len()) {
+            steps.push(side.content_box.height);
+        }
+        for side in sides.iter().skip(widths.len()) {
+            widths.push(side.content_box.width);
+        }
+    }
+    (steps, widths)
 }
 
 /// How many times the page geometry is settled before the layout gives up.

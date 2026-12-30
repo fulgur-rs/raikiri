@@ -1126,7 +1126,7 @@ fn alternating_page_heights_can_extend_a_five_article_checkpoint() {
 
 /// Each page's size and text.
 #[derive(Clone, Default)]
-struct Sized(Rc<RefCell<Vec<(f32, f32, Vec<String>)>>>);
+struct PageSizes(Rc<RefCell<Vec<(f32, f32, Vec<String>)>>>);
 
 fn sized(page: &Page<'_>) -> (f32, f32, Vec<String>) {
     let page_box = page.geometry().page_box;
@@ -1138,7 +1138,7 @@ fn sized(page: &Page<'_>) -> (f32, f32, Vec<String>) {
     (page_box.width, page_box.height, texts)
 }
 
-impl PageSink for Sized {
+impl PageSink for PageSizes {
     type Output = StreamSummary;
 
     fn page(&mut self, page: StreamPage<'_>, _: Vec<ConsumerPropertyEvent>) -> std::io::Result<()> {
@@ -1188,7 +1188,7 @@ fn alternating_page_sizes_settle_at_a_checkpoint_with_an_image() {
             panic!("aborted");
         };
         let expected: Vec<_> = laid_out.pages().map(|page| sized(&page)).collect();
-        let pages = Sized::default();
+        let pages = PageSizes::default();
         let mut stream = StreamingLayout::new(
             &resources,
             PageDefaults::default(),
@@ -1217,6 +1217,21 @@ fn alternating_page_sizes_settle_at_a_checkpoint_with_an_image() {
             assert_eq!(texts.clone(), Vec::from_iter(card), "{image} page {index}");
         }
     }
+}
+
+#[test]
+fn two_first_pass_pages_still_alternate_their_later_sides() {
+    // The first pass at the first page's size finds two pages, a schedule
+    // too short to repeat its left and right sizes on its own.
+    let html = "<!doctype html><style>@page { size:400px 240px; margin:0 }\
+        @page :left { size:320px 200px } body { margin:0 }\
+        section { height:460px; overflow:clip }\
+        </style><body><section>Card0<img style='display:none'></section>";
+    let (_, laid_out) = batch_document(html);
+    let pages: Vec<_> = laid_out.pages().map(|page| sized(&page)).collect();
+    let sizes: Vec<_> = pages.iter().map(|(w, h, _)| (*w, *h)).collect();
+    assert_eq!(sizes, [(400.0, 240.0), (320.0, 200.0), (400.0, 240.0)]);
+    assert_eq!(pages[0].2, ["Card0"]);
 }
 
 #[test]
