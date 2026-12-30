@@ -1859,7 +1859,11 @@ fn a_counter_snapshot_error_during_build_preserves_its_limit() {
 }
 
 fn repeated_text_styles(styles: &[&str], repeats: usize) -> Fixture {
-    let mut f = block_fixture("text-box-trim:trim-both", |doc, root| {
+    repeated_text_styles_in("text-box-trim:trim-both", styles, repeats)
+}
+
+fn repeated_text_styles_in(container: &str, styles: &[&str], repeats: usize) -> Fixture {
+    let mut f = block_fixture(container, |doc, root| {
         for _ in 0..repeats {
             for css in styles {
                 let p = doc.append_element(Some(root), "p", Some(&format!("display:block;{css}")));
@@ -1876,6 +1880,184 @@ fn repeated_text_styles(styles: &[&str], repeats: usize) -> Fixture {
     }
     f.cascade = f.cascade.extract(&ids);
     f
+}
+
+#[test]
+fn single_text_shares_a_prepared_style_and_keeps_each_owner() {
+    use crate::layout::test_support::{IFC_PREPARED_STYLES, IFC_ROOT_BUILDERS, IFC_ROOT_STYLES};
+
+    for parallel in [false, true] {
+        // The two outer paragraphs can take the container's trim without
+        // requiring a separate shaping style.
+        for container in ["", "text-box-trim:trim-both"] {
+            let mut f =
+                repeated_text_styles_in(container, &["font-size:12px", "font-size:14px"], 16);
+            f.doc.set_ifc_parallel_build(parallel);
+            f.doc.set_ifc_parallel_threshold(2);
+            IFC_ROOT_STYLES.set(0);
+            IFC_PREPARED_STYLES.set(0);
+            IFC_ROOT_BUILDERS.set(0);
+            assign(&mut f);
+            assert_eq!(IFC_ROOT_BUILDERS.get(), 0);
+            assert_eq!(IFC_ROOT_STYLES.get(), 2);
+            assert_eq!(IFC_PREPARED_STYLES.get(), 2);
+            let roots = &f.doc.nodes[f.root].children;
+            assert_eq!(roots.len(), 32);
+            for &root in roots.iter() {
+                let child = f.doc.nodes[root].children[0];
+                let paragraph = &f.doc.nodes[root].ifc.as_ref().unwrap().paragraph;
+                assert_eq!(paragraph.text(), "i");
+                let mut seen = false;
+                let rebound = paragraph.try_rebind_nodes(|id| {
+                    assert_eq!(id, shodo::node::NodeId(child as u64));
+                    seen = true;
+                    Some(id)
+                });
+                assert!(seen && rebound.is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn single_text_reports_input_limits_before_shaping_an_earlier_root() {
+    for parallel in [false, true] {
+        let mut f = many_paragraphs(4);
+        let body = f.doc.parent_of(f.root).unwrap();
+        let later = f.doc.nodes[body].children[3];
+        let child = f.doc.nodes[later].children[0];
+        f.doc.set_character_data(child, &"é".repeat(16)).unwrap();
+        f.doc.set_font_collection_with_limits(
+            ahem_fonts(),
+            Limits {
+                max_shaped_glyphs: Some(1),
+                max_text_bytes: Some(31),
+                ..Limits::default()
+            },
+        );
+        f.doc.set_ifc_parallel_build(parallel);
+        f.doc.set_ifc_parallel_threshold(2);
+        let error = assign_ifc_roots(&mut f.doc, &f.cascade).unwrap_err();
+        assert!(
+            matches!(error, LayoutError::IfcLimitExceeded { node, ref limit }
+                if node == later && limit.contains("TextBytes") && limit.contains("actual 32")),
+            "{error:?}"
+        );
+        assert!(!is_root(&f, f.root));
+        assert!(!is_root(&f, later));
+    }
+}
+
+#[test]
+fn single_text_preserves_the_public_style_of_forced_breaks() {
+    for (space, text) in [
+        ("pre", "aa\nbb"),
+        ("pre-line", "aa\nbb"),
+        ("pre-wrap", "aa\nbb"),
+        ("break-spaces", "aa\nbb"),
+        ("normal", "aa\u{85}bb"),
+        ("normal", "aa\u{2028}bb"),
+        ("normal", "aa\u{2029}bb"),
+    ] {
+        let mut f = block_fixture("", |doc, root| {
+            doc.append_text(root, text);
+        });
+        enable(&mut f);
+        let mut first = None;
+        for line in ["", "text-align:center", "text-indent:10px", ""] {
+            let css = format!("display:block;font:10px Ahem;white-space:{space};{line}");
+            f.doc.set_element_inline_style(f.root, Some(css.into()));
+            screen_layout(&mut f.doc, 600.0).unwrap();
+            let id = shape_id(&f.doc, f.root);
+            assert_eq!(*first.get_or_insert(id), id);
+            let lines = f.doc.nodes[f.root].ifc_lines().unwrap();
+            let br = lines[0].forced_break().expect("preserved newline");
+            assert_eq!(
+                br.style.hanging_punctuation,
+                Some(Default::default()),
+                "{space} {text:?} {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn single_text_shares_the_style_with_unicode_breaks() {
+    use crate::layout::test_support::IFC_PREPARED_STYLES;
+
+    let mut f = repeated_text_styles_in("", &[""], 4);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (i, value) in ["a\u{85}b", "a\u{2028}b", "a\u{2029}b"]
+        .into_iter()
+        .enumerate()
+    {
+        let text = f.doc.nodes[roots[i]].children[0];
+        f.doc.set_character_data(text, value).unwrap();
+    }
+    IFC_PREPARED_STYLES.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_PREPARED_STYLES.get(), 1);
+}
+
+#[test]
+fn single_text_reuses_shaping_but_recomputes_alignment_and_overflow() {
+    let mut f = block_fixture("", |doc, root| {
+        doc.append_text(root, "aa");
+    });
+    enable(&mut f);
+    let mut first = None;
+    for (align, width, expected) in [
+        ("start", 200, 0.0),
+        ("center", 200, 90.0),
+        ("right", 200, 180.0),
+        ("left", 200, 0.0),
+        ("end", 160, 140.0),
+        ("center", 10, 0.0),
+        ("right", 10, 0.0),
+        ("center", 100, 40.0),
+    ] {
+        let css = format!("display:block;font:10px Ahem;width:{width}px;text-align:{align}");
+        f.doc.set_element_inline_style(f.root, Some(css.into()));
+        screen_layout(&mut f.doc, 600.0).unwrap();
+        let id = shape_id(&f.doc, f.root);
+        assert_eq!(*first.get_or_insert(id), id);
+        let lines = f.doc.nodes[f.root].ifc_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        let start = lines[0].fragments().find_map(|f| match f {
+            shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+            _ => None,
+        });
+        assert_eq!(start, Some(expected), "{align} {width}");
+    }
+}
+
+#[test]
+fn single_text_reports_the_root_style_and_item_limits() {
+    for (limits, expected) in [
+        (
+            Limits {
+                max_styles: Some(0),
+                ..Limits::default()
+            },
+            "Styles",
+        ),
+        (
+            Limits {
+                max_items: Some(0),
+                ..Limits::default()
+            },
+            "Items",
+        ),
+    ] {
+        let mut f = many_paragraphs(1);
+        f.doc.set_font_collection_with_limits(ahem_fonts(), limits);
+        let error = assign_ifc_roots(&mut f.doc, &f.cascade).unwrap_err();
+        assert!(
+            matches!(error, LayoutError::IfcLimitExceeded { node, ref limit }
+                if node == f.root && limit.contains(expected)),
+            "{error:?}"
+        );
+    }
 }
 
 #[test]
@@ -2181,8 +2363,10 @@ fn editing_one_block_only_shapes_its_changed_text_again() {
 }
 
 #[test]
-fn screen_reuse_only_constructs_builders_for_new_inputs() {
-    use crate::layout::test_support::IFC_ROOT_BUILDERS;
+fn screen_reuse_only_queues_new_text_inputs() {
+    use crate::layout::test_support::{
+        IFC_PREPARED_INPUTS, IFC_PREPARED_STYLES, IFC_ROOT_BUILDERS,
+    };
 
     let mut fixture = many_paragraphs(64);
     enable(&mut fixture);
@@ -2192,9 +2376,16 @@ fn screen_reuse_only_constructs_builders_for_new_inputs() {
     let changed = doc.nodes[body].children[31];
     let text = doc.nodes[changed].children[0];
     let count = |doc: &mut Document| {
+        IFC_PREPARED_INPUTS.set(0);
+        IFC_PREPARED_STYLES.set(0);
         IFC_ROOT_BUILDERS.set(0);
         screen_layout(doc, 600.0).unwrap();
-        IFC_ROOT_BUILDERS.get()
+        assert_eq!(IFC_ROOT_BUILDERS.get(), 0);
+        assert_eq!(
+            IFC_PREPARED_STYLES.get() == 0,
+            IFC_PREPARED_INPUTS.get() == 0
+        );
+        IFC_PREPARED_INPUTS.get()
     };
     assert_eq!(count(doc), 64);
     let old = shape_id(doc, changed);
@@ -2446,7 +2637,7 @@ fn screen_reuse_applies_the_current_indent() {
     let doc = &mut fixture.doc;
     let root = fixture.root;
     let mut initial = None;
-    for indent in [0, 30] {
+    for indent in [0, 30, 0] {
         doc.set_element_inline_style(
             root,
             Some(format!("display:block;font:10px Ahem;text-indent:{indent}px").into()),

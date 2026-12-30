@@ -5,7 +5,89 @@ use super::{CascadeResult, DisplayValue, Document, IfcError, ProjectedBuilder, P
 use super::{PseudoElem, ScreenPass, StyleNodeId, marker_is_enabled, text_makes_a_line};
 use crate::node::{NodeData, TextContent};
 use shodo::font::FontCollection;
-use shodo::limits::Limits;
+use shodo::limits::{LimitExceeded, LimitKind, Limits};
+use shodo::node::TextSource;
+use shodo::{LayoutContext, ParagraphBuilder, PreparedStyle};
+use std::sync::Arc;
+
+// Keep the large general builder out of the per-root slot. Plain text
+// borrows just its UTF-8 slice until the shaping workers have joined.
+pub(super) enum Input<'a> {
+    Text {
+        style: Arc<PreparedStyle>,
+        source: TextSource,
+        text: &'a str,
+    },
+    Builder(Box<ParagraphBuilder>),
+}
+
+pub(super) type Pending<'a> = projection::Projected<Input<'a>, ParagraphBuilder>;
+
+impl From<ProjectedBuilder> for Pending<'_> {
+    fn from(builder: ProjectedBuilder) -> Self {
+        Self {
+            paragraph: Input::Builder(Box::new(builder.paragraph)),
+            meta: builder.meta,
+            block_intrinsics: builder.block_intrinsics,
+            floated_letter: builder.floated_letter,
+        }
+    }
+}
+
+impl Pending<'_> {
+    pub(super) fn build(
+        self,
+        cx: &mut LayoutContext,
+        fonts: &FontCollection,
+    ) -> Result<ProjectedIfc, IfcError> {
+        match self.paragraph {
+            Input::Text {
+                style,
+                source,
+                text,
+            } => {
+                let paragraph = style
+                    .build(source, text, cx, fonts)
+                    .map_err(IfcError::Limit)?;
+                Ok(ProjectedIfc {
+                    paragraph,
+                    meta: self.meta,
+                    block_intrinsics: None,
+                    floated_letter: None,
+                })
+            }
+            Input::Builder(builder) => ProjectedBuilder {
+                paragraph: *builder,
+                meta: self.meta,
+                block_intrinsics: self.block_intrinsics,
+                floated_letter: self.floated_letter,
+            }
+            .build(cx, fonts),
+        }
+    }
+}
+
+// PreparedStyle checks these limits at build time. Report them during
+// collection, as push_text does, before any paragraph can fail to shape.
+fn check_text(limits: &Limits, bytes: usize) -> Result<(), IfcError> {
+    let capacity = u64::from(u32::MAX);
+    let limit = limits.max_text_bytes.unwrap_or(capacity).min(capacity);
+    if bytes as u64 > limit {
+        return Err(IfcError::Limit(LimitExceeded {
+            kind: LimitKind::TextBytes,
+            limit,
+            actual: bytes as u64,
+        }));
+    }
+    if limits.max_items == Some(0) {
+        return Err(IfcError::Limit(LimitExceeded {
+            kind: LimitKind::Items,
+            limit: 0,
+            actual: 1,
+        }));
+    }
+    Ok(())
+}
 
 // First lines and first letters can cross block boundaries. The public
 // pseudo map can also carry first-line opacity without a cascade context.
@@ -61,7 +143,7 @@ impl<'a> SingleText<'a> {
         limits: &Limits,
         styles: &mut projection::TextStyles,
         screen: Option<&mut ScreenPass>,
-    ) -> Result<Option<ProjectedBuilder>, IfcError> {
+    ) -> Result<Option<Pending<'a>>, IfcError> {
         let Self { root, child, text } = self;
         // There are no boxes or generated content to make a line.
         if !text_makes_a_line(doc, cascade, child) {
@@ -70,7 +152,7 @@ impl<'a> SingleText<'a> {
         let (style, meta) = styles.text_block(doc, cascade, root, child, fonts)?;
         if let Some(pass) = screen
             && doc.nodes[root].display() == DisplayValue::Block
-            && let Some(paragraph) = pass.reuse(root, child, text, style)
+            && let Some(paragraph) = pass.reuse(root, child, text, &style.paragraph)
         {
             pass.inputs.reused.push((
                 root,
@@ -83,19 +165,19 @@ impl<'a> SingleText<'a> {
             ));
             return Ok(None);
         }
-        let mut builder = projection::root_builder(style, limits);
-        builder.push_text(
-            shodo::node::TextSource::Dom {
-                node: shodo::node::NodeId(child as u64),
-                offset: 0,
+        #[cfg(test)]
+        crate::layout::test_support::IFC_PREPARED_INPUTS.with(|count| count.set(count.get() + 1));
+        let style = style.prepare(limits)?;
+        check_text(limits, text.len())?;
+        Ok(Some(Pending {
+            paragraph: Input::Text {
+                style,
+                source: TextSource::Dom {
+                    node: shodo::node::NodeId(child as u64),
+                    offset: 0,
+                },
+                text: text.as_str(),
             },
-            text.as_str(),
-        );
-        if let Some(error) = builder.error() {
-            return Err(IfcError::Limit(error));
-        }
-        Ok(Some(ProjectedBuilder {
-            paragraph: builder,
             meta,
             block_intrinsics: None,
             floated_letter: None,
