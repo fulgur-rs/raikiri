@@ -863,9 +863,8 @@ pub(crate) struct WindowParagraphs {
 
 /// Paragraphs built by one layout pass, with what they were built from.
 ///
-/// A paragraph depends on the document's content and the element cascade,
-/// never on the page geometry, so passes that only change the page sizes can
-/// reuse it and break its lines again.
+/// Paragraphs depend on the content, the element cascade and the fonts.
+/// Passes that only change page sizes can reuse them and break lines again.
 pub(crate) struct RetainedParagraphs {
     pub(crate) key: RetainedKey,
     /// Each root with its paragraph, in ascending index order.
@@ -873,11 +872,12 @@ pub(crate) struct RetainedParagraphs {
 }
 
 /// What a set of retained paragraphs was built from. Document mutations drop
-/// the retained paragraphs; the key catches the inputs that change without
-/// one.
+/// the retained paragraphs. The key covers inputs that change independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RetainedKey {
     pub(crate) element_generation: u64,
+    pub(crate) font_layer: u32,
+    pub(crate) font_generations: (u64, Option<u64>),
     pub(crate) node_count: usize,
     pub(crate) continuation_break: Option<(usize, u32)>,
     pub(crate) anonymous_cells: usize,

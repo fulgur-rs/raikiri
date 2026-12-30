@@ -201,6 +201,8 @@ impl Document {
         if !plain(cascade) || !plain(old) {
             return;
         }
+        let Some(state) = &self.ifc else { return };
+        let key = RetainedKey::new(self, cascade, state);
         let mut shared = Vec::new();
         for id in 0..self.node_count().min(previous.node_count()) {
             let before = &previous.nodes[id];
@@ -234,7 +236,6 @@ impl Document {
             }
             shared[id] = Some(root.paragraph.clone());
         }
-        let key = RetainedKey::new(self, cascade);
         if let Some(state) = &mut self.ifc {
             state.window_paragraphs = (!shared.is_empty()).then_some(WindowParagraphs {
                 key,
@@ -256,9 +257,9 @@ impl Document {
     ) {
         use crate::layout::ifc::root::{RetainedKey, WindowParagraphs};
 
+        let Some(state) = &self.ifc else { return };
         if !self.is_continuation_window()
             || first.has_window_ids()
-            || self.ifc.is_none()
             || [cascade, original].iter().any(|styles| {
                 !styles.pseudo.is_empty()
                     || styles.has_first_line_styles()
@@ -267,7 +268,7 @@ impl Document {
         {
             return;
         }
-        let key = RetainedKey::new(self, cascade);
+        let key = RetainedKey::new(self, cascade, state);
         let mut shared = self
             .ifc
             .as_mut()

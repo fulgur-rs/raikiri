@@ -426,7 +426,7 @@ pub(crate) fn assign_ifc_roots(
     // The roots are rebuilt on every pass, so a cached layout would skip the
     // measure callback that fills their lines.
     doc.layout_dirty = true;
-    let key = RetainedKey::new(doc, cascade);
+    let key = RetainedKey::new(doc, cascade, &state);
     let shared = state
         .window_paragraphs
         .take()
@@ -438,10 +438,9 @@ pub(crate) fn assign_ifc_roots(
         .as_ref()
         .is_some_and(|retained| retained.key == key)
     {
-        // A pass over the same content and element cascade, such as another
-        // pass at other page sizes, builds the same paragraphs: only their
-        // lines are broken again. Paragraphs given to a document that does
-        // not keep them serve this pass only.
+        // With the same content, cascade and fonts, another pass at other
+        // page sizes can break lines from the same paragraphs.
+        // A document that does not retain paragraphs consumes them once.
         let roots = if state.retain_paragraphs {
             state
                 .retained
@@ -897,9 +896,13 @@ fn collect_text_candidates(
 }
 
 impl RetainedKey {
-    pub(crate) fn new(doc: &Document, cascade: &CascadeResult) -> Self {
+    pub(crate) fn new(doc: &Document, cascade: &CascadeResult, state: &IfcState) -> Self {
+        // Fonts can change without a DOM mutation or a new cascade.
+        // Snapshot both layers before collecting or inheriting paragraphs.
         RetainedKey {
             element_generation: cascade.element_generation(),
+            font_layer: state.fonts.layer_handle().id(),
+            font_generations: state.fonts.generations(),
             node_count: doc.nodes.len(),
             continuation_break: doc.continuation_break,
             anonymous_cells: doc.table_objects.cells.len(),
