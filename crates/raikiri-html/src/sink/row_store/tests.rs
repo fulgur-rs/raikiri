@@ -670,7 +670,7 @@ fn check_page_windows(body_style: &str, first_rows: usize) {
                     let (layout, _) = pages(&doc);
                     Ok((doc, layout))
                 },
-                |_, _| Ok(()),
+                |_, _| Ok(std::ops::ControlFlow::Continue(())),
             )
             .unwrap()
             .unwrap();

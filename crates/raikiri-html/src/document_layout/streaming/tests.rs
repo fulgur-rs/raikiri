@@ -51,6 +51,7 @@ struct Record {
     stage_before: Option<u32>,
     register_on_discard: Option<shodo::font::FontCollection>,
     register_on_decline: Option<shodo::font::FontCollection>,
+    register_on_request: Option<shodo::font::FontCollection>,
     abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
     discarded: usize,
@@ -103,6 +104,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample(&self) -> bool {
+        if let Some(fonts) = &self.register_on_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_before_sample {
             controller.abort();
         }
@@ -2170,6 +2175,7 @@ fn table_window_delivery_includes_pages_added_after_staging() {
             ..Default::default()
         };
         match staged {
+            Some(0) if sample => record.register_on_request = Some(shared),
             Some(0) => record.register_on_decline = Some(shared),
             Some(_) => record.register_on_discard = Some(shared),
             None => {
@@ -2178,12 +2184,10 @@ fn table_window_delivery_includes_pages_added_after_staging() {
                 shared.register(face.to_vec()).unwrap();
             }
         }
-        let mut stream = StreamingLayout::new(
-            &resources,
-            PageDefaults::default(),
-            LayoutConfig::default(),
-            &mut record,
-        );
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(90);
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
         for piece in html.as_bytes().chunks(8192) {
             stream.feed(piece).unwrap();
         }
@@ -2191,7 +2195,10 @@ fn table_window_delivery_includes_pages_added_after_staging() {
         let summary = completed(stream.finish().unwrap());
         assert_eq!(summary.page_count as usize, record.pages.len());
         assert!(record.staged.is_empty() && record.finished);
-        if sample {
+        if sample && staged == Some(0) {
+            assert_eq!(record.offered_table_pages, 0);
+            assert_eq!(record.sample_rows, 0);
+        } else if sample {
             assert_eq!(record.sample_rows, 612);
         } else {
             assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
@@ -2209,9 +2216,18 @@ fn table_window_delivery_includes_pages_added_after_staging() {
         (changing_table_font_html(200), false),
         (changing_table_font_html(TABLE_WINDOW_ROWS + 100), false),
         (mixed, true),
+        // Stale narrow columns would make the second window alone
+        // exceed the page budget, although the revised table fits.
+        (
+            changing_table_font_html(995)
+                .replacen(&" ".repeat(3000), "", 1)
+                .replace("width:64px", "width:auto")
+                .replace("iiii iiii", "iiii iiii iiii iiii"),
+            false,
+        ),
     ] {
         let expected = render(&html, None, false);
-        for &count in if sample { &[2][..] } else { &[0, 2][..] } {
+        for count in [0, 2] {
             let actual = render(&html, Some(count), sample);
             assert_eq!(actual.pages.len(), expected.pages.len());
             assert_eq!(actual.pages, expected.pages);
@@ -2265,7 +2281,7 @@ fn table_window_font_refresh_checks_for_cancellation_before_replay() {
     // Each window fits the cascade budget. Replaying the whole document
     // after a cancellation would instead fail with a cascade limit.
     let html = changing_table_font_html(1200);
-    for sample in [false, true] {
+    for (sample, early) in [(false, false), (true, false), (false, true)] {
         let resources = changing_table_font_resources();
         let controller = AbortController::new();
         let mut config = LayoutConfig::default();
@@ -2276,7 +2292,8 @@ fn table_window_font_refresh_checks_for_cancellation_before_replay() {
         let mut record = Record {
             inspect_sample: sample,
             stage_before: Some(2),
-            register_on_discard: Some(resources.inline_engine_fonts()),
+            register_on_discard: (!early).then(|| resources.inline_engine_fonts()),
+            register_on_decline: early.then(|| resources.inline_engine_fonts()),
             abort_on_discard: Some(controller),
             ..Default::default()
         };

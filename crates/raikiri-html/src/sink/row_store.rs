@@ -808,7 +808,9 @@ impl TableWindows {
             raikiri_traits::RenderError,
         >,
     ) -> Result<Option<Vec<PlannedTableWindow>>, raikiri_traits::RenderError> {
-        self.plan_pages_with(lookahead, None, layout, |_, _| Ok(()))
+        self.plan_pages_with(lookahead, None, layout, |_, _| {
+            Ok(std::ops::ControlFlow::Continue(()))
+        })
     }
 
     pub(crate) fn plan_pages_with(
@@ -824,7 +826,7 @@ impl TableWindows {
         mut visit: impl FnMut(
             &crate::DocumentLayout,
             Range<usize>,
-        ) -> Result<(), raikiri_traits::RenderError>,
+        ) -> Result<std::ops::ControlFlow<()>, raikiri_traits::RenderError>,
     ) -> Result<Option<Vec<PlannedTableWindow>>, raikiri_traits::RenderError> {
         let mut plan = Vec::new();
         let mut overlap = Vec::new();
@@ -871,7 +873,9 @@ impl TableWindows {
             if last_page_rows > 0 && last_page_rows < lookahead.get() {
                 read_ahead = ((lookahead.get() - 1) / last_page_rows) * last_page_rows + 1;
             }
-            visit(&result, skip..complete_pages)?;
+            if visit(&result, skip..complete_pages)?.is_break() {
+                return Ok(None);
+            }
             plan.push(PlannedTableWindow {
                 rows,
                 pages: skip..complete_pages,

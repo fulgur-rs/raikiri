@@ -2108,8 +2108,9 @@ fn stream_table_windows<S: PageSink>(
     } else {
         0
     };
-    let plan_fonts = resources.inline_engine_fonts().generations();
-    let fonts_changed = || plan_fonts != resources.inline_engine_fonts().generations();
+    let fonts = resources.inline_engine_fonts();
+    let plan_fonts = fonts.generations();
+    let fonts_changed = || plan_fonts != fonts.generations();
     let replay = || {
         if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
             StreamStatus::Aborted
@@ -2174,9 +2175,12 @@ fn stream_table_windows<S: PageSink>(
     let mut initial = None;
     let fixed_ranges =
         columns == WindowColumns::Fixed && sink.validates_fixed_table_sample_ranges();
-    if ((template_styles && measured.is_ok() && sink.wants_table_sample()) || fixed_ranges)
-        && large_table
-    {
+    let sample_requested =
+        (template_styles && measured.is_ok() && sink.wants_table_sample()) || fixed_ranges;
+    if sample_requested && large_table {
+        if fonts_changed() {
+            return Ok(replay());
+        }
         // Start with enough rows for several common page sizes. A denser page
         // can need a full window to establish its repeated-header geometry.
         let mut sample_rows = if fixed_ranges {
@@ -2379,7 +2383,13 @@ fn stream_table_windows<S: PageSink>(
                     }
                 }
             }
-            Ok(())
+            // A stale column width can make the next window exceed the
+            // page limit even when the table fits with the current fonts.
+            Ok(if fonts_changed() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            })
         })
     });
     if stage_failed
@@ -2394,7 +2404,7 @@ fn stream_table_windows<S: PageSink>(
     });
     let plan = match plan {
         Ok(Some(plan)) => plan,
-        Ok(None) => return Ok(StreamStatus::Completed(None)),
+        Ok(None) => return Ok(replay()),
         Err(RenderError::Layout(raikiri_traits::LayoutError::Aborted)) => {
             return Ok(StreamStatus::Aborted);
         }
