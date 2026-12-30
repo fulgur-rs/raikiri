@@ -1,8 +1,7 @@
 //! Select plain single-source blocks before allocating a paragraph builder.
 //! The pass resolves the root style anew and only the shaped text is shared.
 
-use super::super::projection;
-use super::{CascadeResult, DisplayValue, Document, IfcError, ProjectedBuilder, ProjectedIfc};
+use super::ProjectedIfc;
 use crate::node::TextContent;
 use shodo::Paragraph;
 use shodo::font::FontCollection;
@@ -31,22 +30,9 @@ pub(super) struct ScreenInputs {
 }
 
 impl ScreenParagraphs {
-    pub(super) fn begin(
-        &mut self,
-        doc: &Document,
-        cascade: &CascadeResult,
-        fonts: &FontCollection,
-        has_window: bool,
-    ) -> Option<ScreenPass> {
+    pub(super) fn begin(&mut self, fonts: &FontCollection, eligible: bool) -> Option<ScreenPass> {
         let rows = std::mem::take(&mut self.0);
-        if has_window
-            || cascade.has_first_letter_styles()
-            || cascade.has_first_line_styles()
-            || doc.continuation_break.is_some()
-            // The public map can carry first-line opacity even without
-            // the contexts built by the cascade. Check it once per pass.
-            || cascade.pseudo.keys().any(|&(_, pseudo)| pseudo == super::PseudoElem::FirstLine)
-        {
+        if !eligible {
             return None;
         }
         Some(ScreenPass {
@@ -80,77 +66,7 @@ fn has_negative_zero(style: &InlineStyle) -> bool {
 }
 
 impl ScreenPass {
-    // Only plain blocks with one visible text child can take this path.
-    // The pass already excludes first letters, first lines and split text.
-    pub(super) fn single_text<'a>(
-        doc: &'a Document,
-        cascade: &CascadeResult,
-        root: usize,
-    ) -> Option<(usize, &'a TextContent)> {
-        let [child] = *doc.nodes[root].children.as_slice() else {
-            return None;
-        };
-        let node = doc.get_node(child)?;
-        let crate::node::NodeData::Text(data) = &node.data else {
-            return None;
-        };
-        if doc.nodes[root].display() != DisplayValue::Block
-            || !node.children.is_empty()
-            || !node.is_in_document()
-            || node.display() == DisplayValue::None
-            || doc.is_white_space_beside_table_parts(child)
-            || cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(root as u64))
-            || crate::generated_content::marker_is_enabled(cascade, root)
-        {
-            return None;
-        }
-        Some((child, &data.text_content))
-    }
-
-    // A hit supplies the whole paragraph, including its source. This
-    // pass's line and wrapping metadata still come from the current style.
-    pub(super) fn project(
-        &mut self,
-        doc: &Document,
-        cascade: &CascadeResult,
-        root: usize,
-        (child, text): (usize, &TextContent),
-        fonts: &FontCollection,
-        limits: &shodo::limits::Limits,
-    ) -> Result<Option<ProjectedBuilder>, IfcError> {
-        let (style, meta) = projection::text_block(doc, cascade, root, child, fonts)?;
-        if let Some(paragraph) = self.reuse(root, child, text, &style) {
-            self.inputs.reused.push((
-                root,
-                ProjectedIfc {
-                    paragraph,
-                    meta,
-                    block_intrinsics: None,
-                    floated_letter: None,
-                },
-            ));
-            return Ok(None);
-        }
-        let mut builder = projection::root_builder(&style, limits);
-        builder.push_text(
-            shodo::node::TextSource::Dom {
-                node: shodo::node::NodeId(child as u64),
-                offset: 0,
-            },
-            text.as_str(),
-        );
-        if let Some(error) = builder.error() {
-            return Err(IfcError::Limit(error));
-        }
-        Ok(Some(ProjectedBuilder {
-            paragraph: builder,
-            meta,
-            block_intrinsics: None,
-            floated_letter: None,
-        }))
-    }
-
-    fn reuse(
+    pub(super) fn reuse(
         &mut self,
         root: usize,
         child: usize,

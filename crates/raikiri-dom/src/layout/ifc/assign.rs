@@ -1,8 +1,10 @@
 //! Choose the blocks laid out by the shodo inline engine.
 
 mod screen;
+mod text;
 pub(crate) use screen::ScreenParagraphs;
 use screen::ScreenPass;
+use text::SingleText;
 
 use super::boxes::IfcBoxKind;
 use super::error::IfcError;
@@ -458,11 +460,21 @@ pub(crate) fn assign_ifc_roots(
     // One set of counters serves the whole pass: the document does not
     // change while its paragraphs are collected.
     let counters = GeneratedCounters::default();
-    let mut screen = state
-        .screen
-        .as_mut()
-        .and_then(|previous| previous.begin(doc, cascade, &state.fonts, !shared.is_empty()));
-    let collected = collect_candidates(doc, cascade, &state, &counters, screen.as_mut());
+    let single_text = text::can_project(cascade);
+    let mut screen = state.screen.as_mut().and_then(|previous| {
+        previous.begin(
+            &state.fonts,
+            single_text && shared.is_empty() && doc.continuation_break.is_none(),
+        )
+    });
+    let collected = collect_candidates(
+        doc,
+        cascade,
+        &state,
+        &counters,
+        single_text,
+        screen.as_mut(),
+    );
     // Unmatched paragraphs can be freed before shaping the changed text.
     let inputs = screen.map(|pass| pass.inputs);
     let built = collected.and_then(|mut candidates| {
@@ -600,6 +612,7 @@ fn collect_candidates(
     cascade: &CascadeResult,
     state: &IfcState,
     counters: &GeneratedCounters,
+    single_text: bool,
     mut screen: Option<&mut ScreenPass>,
 ) -> Result<Vec<Candidate>, LayoutError> {
     let mut candidates = Vec::new();
@@ -620,6 +633,22 @@ fn collect_candidates(
         {
             continue;
         }
+        if single_text && let Some(source) = SingleText::find(doc, cascade, idx) {
+            if let Some(projected) = source
+                .project(
+                    doc,
+                    cascade,
+                    &state.fonts,
+                    &state.limits,
+                    screen.as_deref_mut(),
+                )
+                .map_err(|error| projection_error(idx, error))?
+            {
+                candidates.push(Candidate { idx, projected });
+            }
+            // The only descendant is a text leaf, never another root.
+            continue;
+        }
         if !needs_ifc_layout(doc, cascade, idx, &state.fonts, counters)
             .map_err(|error| projection_error(idx, error))?
         {
@@ -628,18 +657,6 @@ fn collect_candidates(
         // From here on the box is a paragraph: anything that keeps it from
         // the engine is a refusal. A fixed box is a paragraph like any other:
         // taffy sizes it against its parent on either path.
-        if let Some(pass) = screen.as_deref_mut()
-            && let Some(source) = ScreenPass::single_text(doc, cascade, idx)
-        {
-            if let Some(projected) = pass
-                .project(doc, cascade, idx, source, &state.fonts, &state.limits)
-                .map_err(|error| projection_error(idx, error))?
-            {
-                candidates.push(Candidate { idx, projected });
-            }
-            // The only descendant is text, never an element root.
-            continue;
-        }
         let projected = match project_ifc_builder_with(
             doc,
             cascade,

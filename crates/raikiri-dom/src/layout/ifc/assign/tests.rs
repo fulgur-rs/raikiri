@@ -1855,6 +1855,73 @@ fn a_counter_snapshot_error_during_build_preserves_its_limit() {
 }
 
 #[test]
+fn plain_blocks_and_cells_skip_the_descendant_walk() {
+    use crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS;
+
+    let mut roots = Vec::new();
+    let mut f = block_fixture("", |doc, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "block");
+        roots.push(block);
+        let table = doc.append_element(Some(root), "table", Some("display:table"));
+        let row = doc.append_element(Some(table), "tr", Some("display:table-row"));
+        for (space, text) in [("pre", "  "), ("nowrap", "one two"), ("normal", "one two")] {
+            let style = format!("display:table-cell;white-space:{space}");
+            let cell = doc.append_element(Some(row), "td", Some(&style));
+            doc.append_text(cell, text);
+            roots.push(cell);
+        }
+    });
+    enable(&mut f);
+    IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 0);
+    for (&root, text) in roots.iter().zip(["block", "  ", "one two", "one two"]) {
+        let expected = super::super::projection::project_ifc_builder(
+            &f.doc,
+            &f.cascade,
+            root,
+            f.doc.font_collection().unwrap(),
+            &Limits::default(),
+        )
+        .unwrap()
+        .meta;
+        let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+        assert_eq!(actual.paragraph.text(), text);
+        assert_eq!(actual.text_nowrap, expected.text_nowrap);
+        assert_eq!(actual.nowrap, expected.nowrap);
+    }
+}
+
+#[test]
+fn split_text_keeps_its_projection_without_affecting_other_blocks() {
+    use crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS;
+
+    let mut f = block_fixture("", |doc, root| {
+        for _ in 0..3 {
+            let block = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(block, "abc def");
+        }
+    });
+    enable(&mut f);
+    let middle = f.doc.nodes[f.root].children[1];
+    let split = f.doc.nodes[middle].children[0];
+    f.doc.set_continuation_break(Some((split, 4)));
+    IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.set(0);
+    assign(&mut f);
+    let mut cx = LayoutContext::new();
+    for &root in &f.doc.nodes[f.root].children {
+        let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+        let lines =
+            actual
+                .paragraph
+                .break_all(&mut cx, &actual.options, 600.0, &shodo::AtomicSizes::EMPTY);
+        assert_eq!(lines.len(), if root == middle { 2 } else { 1 });
+    }
+    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 1);
+}
+
+#[test]
 fn only_white_space_that_white_space_keeps_makes_a_root() {
     // CSS Text 3, 4.1 and CSS 2.1, 9.4.2: preserved white space forms a line
     // box, collapsible white space alone does not.
@@ -2320,22 +2387,19 @@ fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
     let mut saved = ScreenParagraphs::default();
     let mut cx = LayoutContext::new();
     for pass_number in 0..3 {
-        let mut pass = saved
-            .begin(&fixture.doc, &fixture.cascade, &fonts, false)
-            .unwrap();
+        let mut pass = saved.begin(&fonts, true).unwrap();
         if pass_number == 0 {
             // The paragraph itself will be tagged with the new generation.
             fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
         }
-        let source = ScreenPass::single_text(&fixture.doc, &fixture.cascade, fixture.root).unwrap();
-        let projected = pass
+        let source = SingleText::find(&fixture.doc, &fixture.cascade, fixture.root).unwrap();
+        let projected = source
             .project(
                 &fixture.doc,
                 &fixture.cascade,
-                fixture.root,
-                source,
                 &fonts,
                 &Limits::default(),
+                Some(&mut pass),
             )
             .unwrap();
         assert_eq!(projected.is_none(), pass_number == 2);
