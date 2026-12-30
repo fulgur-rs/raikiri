@@ -3611,6 +3611,44 @@ fn boundary_rows_and_declined_sample_ranges_preserve_delivery() {
 }
 
 #[test]
+fn cancelling_the_last_exception_page_skips_the_suffix_offer() {
+    let render = |abort_at: Option<u32>| {
+        let (html, resources) = mixed_range_fixture(1200, |i| i == 0);
+        let controller = AbortController::new();
+        let config = LayoutConfig::builder()
+            .signal(Some(controller.signal.clone()))
+            .build();
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            abort_on_page: abort_at.map(|page| (page, controller)),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
+        stream.feed(html.as_bytes()).unwrap();
+        let aborted = matches!(stream.finish().unwrap(), StreamStatus::Aborted);
+        assert_eq!(aborted, abort_at.is_some());
+        sink
+    };
+    // The exceptional rows come first, so the individual pages start at zero.
+    let reference = render(None);
+    assert!(matches!(
+        reference.mixed_ranges.as_slice(),
+        [(false, true, _)]
+    ));
+    assert!(reference.offered_table_pages > 0);
+    let last = reference.offered_table_pages as u32 - 1;
+    let cancelled = render(Some(last));
+    assert_eq!(cancelled.offered_table_pages, reference.offered_table_pages);
+    assert!(cancelled.mixed_ranges.is_empty());
+    assert_eq!(cancelled.discard_calls, 1);
+    assert!(cancelled.staged.is_empty());
+    assert!(!cancelled.finished);
+}
+
+#[test]
 fn mixed_ranges_cancel_before_scan_and_after_staging_a_prefix_or_suffix() {
     for (wrapped, at_request) in [(650, true), (650, false), (0, false)] {
         let (html, resources) = mixed_range_fixture(1200, |i| i == wrapped);

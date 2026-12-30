@@ -278,6 +278,9 @@ pub(super) fn stage(
                 continue;
             }
             let suffix = if let Some(ending) = ending {
+                if signal.is_some_and(|s| s.is_aborted()) {
+                    return Ok(None);
+                }
                 // The scan verified the column count for every row after the final
                 // exception. Their cell ordinals form a suffix of the scanned cells.
                 let suffix_ordinal = ordinal - (total - next) * columns.len();
