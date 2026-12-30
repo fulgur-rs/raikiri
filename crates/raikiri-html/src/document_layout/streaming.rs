@@ -2216,9 +2216,13 @@ fn stream_table_windows<S: PageSink>(
             let middle = body_rows(sample.page_at(1));
             (2..sample.pages().len() - 1).any(|p| body_rows(sample.page_at(p)) != middle)
         };
+        // A sink may register fonts while asking for a sample, accepting
+        // staged pages or discarding them. Never use a stale sample to
+        // lay out another window or to commit a completed table.
+        let invalid = || needs_replay.get() || fonts_changed();
         let mut whole_sample = false;
         if (fixed_ranges || measured_ranges)
-            && !needs_replay.get()
+            && !invalid()
             && sample.pages().len() >= 3
             && sample.pages().all(|p| p.margin_boxes().is_empty())
         {
@@ -2227,6 +2231,7 @@ fn stream_table_windows<S: PageSink>(
                 && sink.wants_direct_table()
                 && sink.validates_wrapped_cells()
                 && !variable_sample()
+                && !invalid()
                 && sample.pages().map(body_rows).sum::<usize>() == sample_rows
                 && let Some(status) = stage_whole_table(
                     windows,
@@ -2234,17 +2239,21 @@ fn stream_table_windows<S: PageSink>(
                     &sample,
                     page_limit,
                     config.signal.as_ref(),
+                    invalid,
                     S::stage_direct_table,
                 )?
             {
                 return Ok(status);
+            }
+            if invalid() {
+                return Ok(replay());
             }
             let options = mixed_table::MixedTableOptions {
                 fixed_ranges,
                 window_size: window_size.get(),
                 page_limit,
                 signal: config.signal.as_ref(),
-                needs_replay: &|| needs_replay.get() || fonts_changed(),
+                needs_replay: &invalid,
             };
             let result = mixed_table::stage(windows, sink, &sample, options, render);
             if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
@@ -2265,6 +2274,7 @@ fn stream_table_windows<S: PageSink>(
             && fixed_ranges
             && !needs_replay.get()
             && sink.validates_wrapped_cells()
+            && !invalid()
             && variable_sample()
             && sample.pages().map(body_rows).sum::<usize>() == sample_rows
             && let Some(status) = stage_whole_table(
@@ -2273,12 +2283,13 @@ fn stream_table_windows<S: PageSink>(
                 &sample,
                 page_limit,
                 config.signal.as_ref(),
+                invalid,
                 S::stage_variable_table,
             )?
         {
             return Ok(status);
         }
-        if !needs_replay.get()
+        if !invalid()
             && (whole_sample
                 || (windows
                     .preferred_width()
@@ -2294,7 +2305,7 @@ fn stream_table_windows<S: PageSink>(
                 .document(start..windows.len())
                 .map_err(ParseError::Io)?;
             let (_, ending) = render(ending_shell)?;
-            if !needs_replay.get()
+            if !invalid()
                 && ending.pages().len() == 2
                 && ending.pages().all(|page| page.margin_boxes().is_empty())
                 && body_rows(ending.page_at(0)) == first
@@ -2317,6 +2328,7 @@ fn stream_table_windows<S: PageSink>(
                     && let Ok(Some(count)) = result
                     && count == expected_pages
                     && rows.next == rows.row_count()
+                    && !invalid()
                 {
                     return Ok(StreamStatus::Completed(Some(count)));
                 }
@@ -2372,7 +2384,12 @@ fn stream_table_windows<S: PageSink>(
                     stats
                 });
                 match result {
-                    Ok(true) => staged = next,
+                    Ok(true) => {
+                        staged = next;
+                        if fonts_changed() {
+                            return Ok(std::ops::ControlFlow::Break(()));
+                        }
+                    }
                     Ok(false) => {
                         staging = false;
                         break;
@@ -2466,6 +2483,7 @@ fn stage_whole_table<S: PageSink>(
     sample: &DocumentLayout,
     page_limit: u32,
     signal: Option<&raikiri_traits::AbortSignal>,
+    invalid: impl Fn() -> bool,
     stage: impl FnOnce(
         &mut S,
         &DocumentLayout,
@@ -2489,6 +2507,7 @@ fn stage_whole_table<S: PageSink>(
         && count <= page_limit
         && count as usize <= rows.row_count()
         && rows.next == rows.row_count()
+        && !invalid()
     {
         return Ok(Some(StreamStatus::Completed(Some(count))));
     }

@@ -52,6 +52,8 @@ struct Record {
     register_on_discard: Option<shodo::font::FontCollection>,
     register_on_decline: Option<shodo::font::FontCollection>,
     register_on_request: Option<shodo::font::FontCollection>,
+    register_on_ranges_request: Option<shodo::font::FontCollection>,
+    discard_calls: u32,
     register_on_part: Option<(TablePart, shodo::font::FontCollection)>,
     abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
@@ -141,6 +143,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample_ranges(&self) -> bool {
+        if let Some(fonts) = &self.register_on_ranges_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_on_range_request {
             controller.abort();
         }
@@ -259,6 +265,7 @@ impl PageSink for &mut Record {
     }
 
     fn discard_staged_table_pages(&mut self) {
+        self.discard_calls += 1;
         if let Some(controller) = &self.abort_on_discard {
             controller.abort();
         }
@@ -2309,6 +2316,33 @@ fn table_window_font_refresh_respects_aborts_and_the_page_limit() {
 }
 
 #[test]
+fn table_sample_ranges_refresh_before_laying_out_the_ending() {
+    let html = changing_table_font_html(610)
+        .replacen(&" ".repeat(3000), "", 1)
+        .replace("160px", "2520px")
+        .replace("width:64px", "width:auto")
+        .replace("iiii iiii", "iiii iiii iiii iiii");
+    let resources = changing_table_font_resources();
+    let mut config = LayoutConfig::default();
+    config.limits.max_document_pages = Some(4);
+    let mut record = Record {
+        inspect_sample: true,
+        glyph_budget: 32 << 20,
+        register_on_ranges_request: Some(resources.inline_engine_fonts()),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut record);
+    for piece in html.as_bytes().chunks(8192) {
+        stream.feed(piece).unwrap();
+    }
+    assert!(stream.table_input.is_some());
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count as usize, record.pages.len());
+    assert_eq!(record.offered_table_pages, 0);
+    assert_eq!(record.discard_calls, 0);
+}
+
+#[test]
 fn table_window_font_refresh_checks_for_cancellation_before_replay() {
     // Each window fits the cascade budget. Replaying the whole document
     // after a cancellation would instead fail with a cascade limit.
@@ -3367,6 +3401,45 @@ fn mixed_range_fixture(
 }
 
 #[test]
+fn table_delivery_refreshes_after_accepting_the_whole_sample_or_one_page() {
+    for sample in [true, false] {
+        let (html, resources) = mixed_range_fixture(1100, |_| false);
+        let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
+        let part = if sample {
+            TablePart::Suffix
+        } else {
+            TablePart::Page
+        };
+        let mut sink = Record {
+            inspect_sample: sample,
+            accept_ranges: sample,
+            glyph_budget: 32 << 20,
+            register_on_part: Some((part, resources.inline_engine_fonts())),
+            stage_before: Some(u32::MAX),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let summary = completed(stream.finish().unwrap());
+        assert!(sink.register_on_part.is_none(), "{part:?}");
+        if sample {
+            assert_eq!(sink.mixed_ranges, [(true, true, 1100)]);
+        }
+        assert_eq!(sink.offered_table_pages, usize::from(!sample));
+        assert_eq!(sink.discard_calls, 1);
+        assert!(sink.staged.is_empty());
+        assert_eq!(summary.page_count as usize, sink.pages.len());
+    }
+}
+
+#[test]
 fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
     let render = |tail: bool, part: Option<TablePart>| {
         let (html, resources) =
@@ -3413,6 +3486,7 @@ fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
                 sink.mixed_ranges
             );
             assert_eq!(actual, expected, "{part:?}");
+            assert_eq!(sink.discard_calls, 1);
             assert!(sink.staged.is_empty());
             assert!(sink.discarded > 0);
             assert_eq!(sink.pages, reference.pages);

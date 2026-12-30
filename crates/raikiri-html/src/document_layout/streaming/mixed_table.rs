@@ -74,6 +74,9 @@ pub(super) fn stage(
             .unwrap_or_default();
         if !columns.is_empty() && !sample_nodes.is_empty() {
             let wrapped = sink.validates_wrapped_cells();
+            if needs_replay() {
+                return Ok(None);
+            }
             for run in page.text_runs() {
                 let Some(&index) = sample_nodes.get(&run.source) else {
                     continue;
