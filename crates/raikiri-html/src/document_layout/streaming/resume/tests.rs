@@ -284,15 +284,20 @@ fn boxes_turned_about_their_height_stream_like_batch() {
 
 #[test]
 fn target_counters_lay_out_the_whole_document() {
-    let html = format!(
-        "<!doctype html><style>a::after {{ content: target-counter('#p50', page) }}</style>\
-         <body><a href='#p50'>to</a>{}</body>",
-        paragraphs(60, 60)
-    );
-    let (expected, _) = batch(&html);
-    let (pages, _, resumed) = stream(&html, 2048);
-    assert_eq!(pages, expected);
-    assert_eq!(resumed, 0);
+    // A custom property can supply the function through `var()` too.
+    for style in [
+        "a::after { content: target-counter('#p50', page) }",
+        "a { --to: target-counter('#p50', page) } a::after { content: var(--to) }",
+    ] {
+        let html = format!(
+            "<!doctype html><style>{style}</style><body><a href='#p50'>to</a>{}</body>",
+            paragraphs(60, 60)
+        );
+        let (expected, _) = batch(&html);
+        let (pages, _, resumed) = stream(&html, 2048);
+        assert_eq!(pages, expected, "{style}");
+        assert_eq!(resumed, 0, "{style}");
+    }
 }
 
 #[test]

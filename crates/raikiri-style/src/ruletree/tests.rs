@@ -3598,6 +3598,16 @@ fn target_counter_content_is_found_in_rules() {
         ),
         ("a::after { content: counter(page) ' ' attr(href) }", false),
         ("a { color: red }", false),
+        (
+            "a { --xref: Target-Counter(attr(href), page) } a::after { content: var(--xref) }",
+            true,
+        ),
+        (
+            "a::after { content: var(--pre) target-counters(attr(href), s, '.') }",
+            true,
+        ),
+        ("a { --gap: 1px } a::after { content: var(--label) }", false),
+        ("a::after { content: var(--label) }", false),
     ] {
         let mut tree = RuleTree::empty();
         tree.add_stylesheet(css, Origin::Author);

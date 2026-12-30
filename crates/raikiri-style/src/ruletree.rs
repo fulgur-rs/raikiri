@@ -394,23 +394,28 @@ impl RuleTree {
             .any(|rule| rule.selectors.slice().iter().any(is_forward_dependent))
     }
 
-    /// Whether a `content` declaration reads counters at other elements with
-    /// `target-counter()` or `target-counters()`: content laid out later can
-    /// change what it shows.
+    /// Whether a `content` declaration may read counters at other elements
+    /// with `target-counter()` or `target-counters()`: content laid out later
+    /// can change what it shows. A value that waits for `var()` substitution,
+    /// and a custom property that can supply one, count when their text names
+    /// either function.
     pub fn looks_up_target_counters(&self) -> bool {
         use crate::property::{ContentComponent, PropertyValue};
         self.style_rules
             .iter()
             .chain(self.media_rules.iter().map(|media| &media.rule))
             .flat_map(|rule| &rule.declarations)
-            .any(|decl| {
-                matches!(decl.value(), PropertyValue::Content(content) if content.iter().any(
-                    |component| matches!(
+            .any(|decl| match decl.value() {
+                PropertyValue::Content(content) => content.iter().any(|component| {
+                    matches!(
                         component,
                         ContentComponent::TargetCounter { .. }
                             | ContentComponent::TargetCounters { .. }
                     )
-                ))
+                }),
+                PropertyValue::CustomProperty(custom) => names_target_counter(&custom.value),
+                PropertyValue::Deferred(deferred) => names_target_counter(&deferred.value),
+                _ => false,
             })
     }
 
@@ -3539,6 +3544,12 @@ pub(crate) fn is_supported_selector_list(list: &SelectorList<RaikiriSelectorImpl
     list.slice()
         .iter()
         .all(|selector| is_supported_selector(selector, true))
+}
+
+/// Whether unparsed value text names `target-counter()` or
+/// `target-counters()`, in any ASCII case.
+fn names_target_counter(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("target-counter")
 }
 
 /// Whether `selector` can stop or start matching an element once more of the
