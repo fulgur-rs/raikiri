@@ -98,7 +98,7 @@ fn screen_inline_records_leave_single_text_sharing_intact() {
 }
 
 #[test]
-fn screen_inline_keeps_only_the_storage_for_the_recorded_items() {
+fn screen_inline_reserves_the_recorded_length_without_growing() {
     for spans in [1, 3, 17, 32] {
         let pass = collect(4, spans, 2, 8, false);
         assert_eq!(pass.inputs.keys.len(), 4);
@@ -107,7 +107,8 @@ fn screen_inline_keeps_only_the_storage_for_the_recorded_items() {
                 panic!()
             };
             assert_eq!(items.len(), 2 * spans);
-            assert_eq!(items.capacity(), items.len());
+            let reserved = Vec::<Item>::with_capacity(items.len());
+            assert_eq!(items.capacity(), reserved.capacity());
         }
     }
 }
