@@ -3840,6 +3840,7 @@ fn measure_cell_inline(
     axis: AvailableSpace,
     sizing_mode: SizingMode,
 ) -> f32 {
+    layout_phase!(cell_widths);
     // Only the width is read. A cell whose content is one horizontal
     // paragraph without boxes of its own gets it from the paragraph's
     // intrinsic widths, without breaking it into lines; the size cached for
@@ -3849,6 +3850,7 @@ fn measure_cell_inline(
     let content_size = sizing_mode == SizingMode::ContentSize;
     let key = (cell_id, max_content, content_size);
     if width_only && let Some(width) = doc.cell_paragraph_width(key) {
+        layout_phase!(cell_width_checks);
         debug_assert!(
             (probe_cell_inline(doc, cell_id, axis, sizing_mode, true).0 - width).abs() < 0.01,
             "the width kept for cell {cell_id} is not the one a probe measures"

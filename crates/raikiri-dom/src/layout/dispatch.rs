@@ -1225,6 +1225,7 @@ impl LayoutSession<'_> {
         mut inputs: LayoutInput,
         mut block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        layout_phase!(inputs.run_mode, measure_requests, place_requests);
         self.assert_style_queries_allowed();
         let idx = usize::from(node_id);
         #[cfg(feature = "rendering-diagnostics")]
@@ -1458,6 +1459,7 @@ impl LayoutSession<'_> {
             .and_then(|basis| basis.width)
             .filter(|_| has_percent_padding_or_border(&self.physical_style(idx)));
         let dispatch = |tree: &mut LayoutSession<'_>, node_id: NodeId, inputs: LayoutInput| {
+            layout_phase!(inputs.run_mode, measure, place);
             let idx = usize::from(node_id);
             let inputs = with_fit_content_room(tree, idx, inputs);
             let inputs = with_column_flex_keyword_room(tree, idx, inputs);
