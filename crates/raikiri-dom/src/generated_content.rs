@@ -12,6 +12,7 @@ pub(crate) use auto_quotes::{QuoteMarks, auto_quote_marks, page_quote_marks};
 
 use crate::Document;
 use crate::target::{CompactCounterSnapshots, CounterSnapshot, CounterSnapshots};
+use crate::target_values::{target_counter_text, target_url};
 use raikiri_style::property::{
     ContentComponent, CounterStyle, DisplayValue, FloatValue, PositionValue, QuoteKeyword,
     WhiteSpaceCollapse,
@@ -380,6 +381,8 @@ fn generates_content_box(cv: &raikiri_style::ComputedValues) -> bool {
                     | ContentComponent::AttrFallback { .. }
                     | ContentComponent::Counter { .. }
                     | ContentComponent::Counters { .. }
+                    | ContentComponent::TargetCounter { .. }
+                    | ContentComponent::TargetCounters { .. }
                     | ContentComponent::Quote(_)
                     | ContentComponent::Image { .. }
             )
@@ -1310,6 +1313,28 @@ fn content_components_visit<T: AsRef<str>, C: CounterSnapshotLookup + ?Sized>(
             ContentComponent::Quote(keyword) => {
                 let auto = quotes_auto.then(|| auto_quote_marks(document, node_id));
                 text.push_str(depth.apply(*keyword, quotes, auto));
+            }
+            ContentComponent::TargetCounter { url, name, style } => {
+                let url = target_url(document, node_id, url);
+                text.push_str(&target_counter_text(
+                    document, url, name, None, style, registry,
+                ));
+            }
+            ContentComponent::TargetCounters {
+                url,
+                name,
+                separator,
+                style,
+            } => {
+                let url = target_url(document, node_id, url);
+                text.push_str(&target_counter_text(
+                    document,
+                    url,
+                    name,
+                    Some(separator),
+                    style,
+                    registry,
+                ));
             }
             _ => {}
         }

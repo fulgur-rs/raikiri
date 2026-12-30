@@ -3026,6 +3026,52 @@ css_keywords!(StringFetchMode {
     FirstExcept => "first-except",
 });
 
+/// The first argument of `target-counter()`, `target-counters()` and
+/// `target-text()`, `[ <string> | <url> ]` (CSS Content 3 §2.6).
+///
+/// `target-counter()` and `target-counters()` accept `attr()` in its place,
+/// as in `target-counter(attr(href), page)`: CSS Values 5 §7.7.1 substitutes
+/// it with the value of the attribute of the element the declaration applies
+/// to, a string, before the function is parsed. That element is not known when a style sheet is
+/// parsed, so the reference is kept and resolved against the originating
+/// element of the pseudo-element when the content is generated.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetUrl {
+    /// A `<string>` or `<url>`, as written.
+    Url(String),
+    /// `attr(<attribute-name>)`: the value of that attribute of the element.
+    Attr(SmolStr),
+}
+
+impl TargetUrl {
+    /// The URL, reading the value of an `attr()` reference from `attribute`.
+    /// `None` when the attribute is absent.
+    pub fn resolve<'a>(
+        &'a self,
+        attribute: impl FnOnce(&str) -> Option<&'a str>,
+    ) -> Option<&'a str> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Attr(name) => attribute(name),
+        }
+    }
+
+    /// The heap bytes the value holds.
+    pub fn heap_bytes(&self) -> u64 {
+        match self {
+            Self::Url(url) => url.capacity() as u64,
+            Self::Attr(name) => u64::from(name.is_heap_allocated()) * name.len() as u64,
+        }
+    }
+}
+
+impl From<&str> for TargetUrl {
+    fn from(url: &str) -> Self {
+        Self::Url(url.to_owned())
+    }
+}
+
 /// The second argument of `target-text()`:
 /// `[ content | before | after | first-letter ]?`.
 ///
@@ -3321,7 +3367,7 @@ pub enum ContentComponent {
     /// <https://www.w3.org/TR/css-lists-3/#typedef-counter-name>), this does
     /// not additionally exclude `none`.
     TargetCounter {
-        url: String,
+        url: TargetUrl,
         name: SmolStr,
         style: CounterStyle,
     },
@@ -3339,13 +3385,13 @@ pub enum ContentComponent {
     /// <https://www.w3.org/TR/css-lists-3/#typedef-counter-name>), this does
     /// not additionally exclude `none`.
     TargetCounters {
-        url: String,
+        url: TargetUrl,
         name: SmolStr,
         separator: String,
         style: CounterStyle,
     },
     /// `target-text([<string>|<url>], [ content | before | after | first-letter ]?)`.
-    TargetText { url: String, part: ContentPart },
+    TargetText { url: TargetUrl, part: ContentPart },
     /// `content([ text | before | after | first-letter ]?)` — GCPM 3 §1.1.1.1
     /// <https://www.w3.org/TR/css-gcpm-3/#funcdef-content> (`?` is part of the
     /// syntax accepted by raikiri, not the specification's grammar).

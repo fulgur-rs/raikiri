@@ -918,6 +918,18 @@ fn computed_counter_reset_value(cascade: &CascadeResult, name: &str) -> i32 {
         .map_or(0, |(_, value)| page_reset_value(*value))
 }
 
+/// The value of the `page` counter in the page context of the page that
+/// `context` describes, styled by `page`: what `counter(page)` shows there
+/// outside a margin box that sets the counter itself.
+#[doc(hidden)]
+pub fn page_counter(
+    cascade: &CascadeResult,
+    page: &PageCascadeResult,
+    context: MarginBoxPageContext,
+) -> i32 {
+    page_counter_value(cascade, page, "page", context)
+}
+
 fn page_counter_value(
     cascade: &CascadeResult,
     page: &PageCascadeResult,

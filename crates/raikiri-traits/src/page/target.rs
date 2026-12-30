@@ -43,7 +43,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use raikiri_style::property::{ContentComponent, ContentPart, CounterStyle};
+use raikiri_style::property::{ContentComponent, ContentPart, CounterStyle, TargetUrl};
 use raikiri_style::{CounterRepresentation, CounterStyleRegistry, resolve_counter_representation};
 
 use crate::dom::Symbol;
@@ -548,7 +548,11 @@ pub fn resolve_content_component(
 ) -> Option<ResolveOutcome> {
     match cc {
         ContentComponent::TargetCounter { url, name, style } => {
-            Some(registry.resolve_target_counter(url, Symbol::new(name.clone()), style.clone()))
+            Some(registry.resolve_target_counter(
+                literal_url(url),
+                Symbol::new(name.clone()),
+                style.clone(),
+            ))
         }
         ContentComponent::TargetCounters {
             url,
@@ -556,16 +560,23 @@ pub fn resolve_content_component(
             separator,
             style,
         } => Some(registry.resolve_target_counters(
-            url,
+            literal_url(url),
             Symbol::new(name.clone()),
             separator,
             style.clone(),
         )),
         ContentComponent::TargetText { url, part } => {
-            Some(registry.resolve_target_text(url, *part))
+            Some(registry.resolve_target_text(literal_url(url), *part))
         }
         _ => None,
     }
+}
+
+/// The URL a `target-*` function names as written. An `attr()` reference
+/// reads an attribute of an element this registry does not see, so it names
+/// no target here: it gives the empty URL, which resolves to nothing.
+fn literal_url(url: &TargetUrl) -> &str {
+    url.resolve(|_| None).unwrap_or_default()
 }
 
 /// Parse a `target-*` URL as a fragment reference.
