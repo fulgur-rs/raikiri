@@ -3067,6 +3067,55 @@ fn a_mutation_of_the_document_drops_the_kept_paragraphs() {
 }
 
 #[test]
+fn retained_paragraphs_follow_the_values_of_target_counters() {
+    use crate::layout::ifc::test_support::sheet_fixture;
+
+    let make = || {
+        let mut fixture = sheet_fixture(
+            "div::after {content:target-counter('#ref', page)} \
+             p::after {content:target-counters('#ref', part, '.')}",
+            "",
+            |doc, root| {
+                doc.append_text(root, "page");
+                let body = doc.parent_of(root).unwrap();
+                let p = doc.append_element(Some(body), "p", Some("display:block"));
+                doc.append_text(p, "part");
+            },
+        );
+        enable(&mut fixture);
+        fixture
+    };
+    let mut fixture = make();
+    fixture.doc.set_ifc_retain_paragraphs(true);
+    for (page, expected, retained) in [
+        (None, "page", false),
+        (Some(2), "page2", false),
+        (Some(2), "page2", true),
+        (Some(13), "page13", false),
+        (None, "page", false),
+    ] {
+        let values = page.map(|n| {
+            let mut values = crate::TargetValues::new();
+            values.insert("ref", "page", vec![n]);
+            values.insert("ref", "part", vec![1, n]);
+            std::sync::Arc::new(values)
+        });
+        fixture.doc.set_target_values(values.clone());
+        assign(&mut fixture);
+        let root = fixture.doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        assert_eq!(root.paragraph.text(), expected);
+        assert_eq!(
+            fixture.doc.ifc_last_build() == Some(IfcBuildMode::Retained),
+            retained
+        );
+        let mut fresh = make();
+        fresh.doc.set_target_values(values);
+        assign(&mut fresh);
+        assert_eq!(assigned_signature(&fixture), assigned_signature(&fresh));
+    }
+}
+
+#[test]
 fn another_element_cascade_builds_the_paragraphs_again() {
     let mut fixture = many_paragraphs(8);
     enable(&mut fixture);

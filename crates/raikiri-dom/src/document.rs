@@ -3342,6 +3342,8 @@ impl Document {
     pub fn set_target_values(&mut self, values: Option<std::sync::Arc<crate::TargetValues>>) {
         if self.target_values != values {
             self.target_values = values;
+            // Generated text can change without a new element cascade.
+            self.drop_retained_paragraphs();
             self.layout_dirty = true;
         }
     }
