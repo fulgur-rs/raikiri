@@ -3400,96 +3400,91 @@ fn mixed_range_fixture(
     (html, RenderResources::new().fonts(fonts))
 }
 
+fn table_font_refresh_fixture(
+    wrapped: impl Fn(usize) -> bool,
+    sample: bool,
+    register: Option<TablePart>,
+) -> Record {
+    let (html, resources) = mixed_range_fixture(1100, wrapped);
+    let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
+    let shared = resources.inline_engine_fonts();
+    if register.is_none() {
+        register_latin(&shared);
+    }
+    let mut sink = Record {
+        expected_document: Some(
+            crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+        ),
+        inspect_sample: sample,
+        accept_ranges: sample,
+        glyph_budget: 32 << 20,
+        register_on_part: register.map(|part| (part, shared)),
+        stage_before: register.map(|_| u32::MAX),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut sink,
+    );
+    for chunk in html.as_bytes().chunks(8192) {
+        stream.feed(chunk).unwrap();
+    }
+    let summary = completed(stream.finish().unwrap());
+    assert!(sink.finished);
+    assert_eq!(summary.page_count as usize, sink.pages.len());
+    assert_eq!(sink.discard_calls, u32::from(register.is_some()));
+    assert!(sink.staged.is_empty());
+    if let Some(part) = register {
+        assert!(
+            sink.register_on_part.is_none(),
+            "{part:?} {:?}",
+            sink.mixed_ranges
+        );
+        assert!(sink.discarded > 0);
+    }
+    sink
+}
+
+fn assert_replayed_delivery(sink: &Record, reference: &Record) {
+    assert_eq!(sink.pages, reference.pages);
+    assert_eq!(sink.paint_lines, reference.paint_lines);
+    assert_eq!(sink.fragment_rects, reference.fragment_rects);
+    assert_eq!(sink.events, reference.events);
+}
+
 #[test]
 fn table_delivery_refreshes_after_accepting_the_whole_sample_or_one_page() {
+    let reference = table_font_refresh_fixture(|_| false, false, None);
     for sample in [true, false] {
-        let (html, resources) = mixed_range_fixture(1100, |_| false);
-        let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
         let part = if sample {
             TablePart::Suffix
         } else {
             TablePart::Page
         };
-        let mut sink = Record {
-            inspect_sample: sample,
-            accept_ranges: sample,
-            glyph_budget: 32 << 20,
-            register_on_part: Some((part, resources.inline_engine_fonts())),
-            stage_before: Some(u32::MAX),
-            ..Default::default()
-        };
-        let mut stream = StreamingLayout::new(
-            &resources,
-            Default::default(),
-            Default::default(),
-            &mut sink,
-        );
-        for chunk in html.as_bytes().chunks(8192) {
-            stream.feed(chunk).unwrap();
-        }
-        let summary = completed(stream.finish().unwrap());
-        assert!(sink.register_on_part.is_none(), "{part:?}");
+        let sink = table_font_refresh_fixture(|_| false, sample, Some(part));
         if sample {
             assert_eq!(sink.mixed_ranges, [(true, true, 1100)]);
         }
         assert_eq!(sink.offered_table_pages, usize::from(!sample));
-        assert_eq!(sink.discard_calls, 1);
-        assert!(sink.staged.is_empty());
-        assert_eq!(summary.page_count as usize, sink.pages.len());
+        assert_replayed_delivery(&sink, &reference);
     }
 }
 
 #[test]
 fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
-    let render = |tail: bool, part: Option<TablePart>| {
-        let (html, resources) =
-            mixed_range_fixture(1100, |i| if tail { i >= 1040 } else { i == 650 });
-        let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
-        let shared = resources.inline_engine_fonts();
-        let mut sink = Record {
-            inspect_sample: part.is_some(),
-            accept_ranges: part.is_some(),
-            glyph_budget: 32 << 20,
-            ..Default::default()
-        };
-        if let Some(part) = part {
-            sink.register_on_part = Some((part, shared));
-            sink.stage_before = Some(u32::MAX);
-        } else {
-            register_latin(&shared);
-        }
-        let mut stream = StreamingLayout::new(
-            &resources,
-            Default::default(),
-            Default::default(),
-            &mut sink,
-        );
-        for chunk in html.as_bytes().chunks(8192) {
-            stream.feed(chunk).unwrap();
-        }
-        let summary = completed(stream.finish().unwrap());
-        assert!(sink.finished);
-        (summary.page_count, sink)
-    };
     for tail in [true, false] {
-        let (expected, reference) = render(tail, None);
+        let wrapped = |i| if tail { i >= 1040 } else { i == 650 };
+        let reference = table_font_refresh_fixture(wrapped, false, None);
         let parts: &[TablePart] = if tail {
             &[TablePart::Prefix, TablePart::Page]
         } else {
             &[TablePart::Suffix]
         };
         for &part in parts {
-            let (actual, sink) = render(tail, Some(part));
-            assert!(
-                sink.register_on_part.is_none(),
-                "{part:?} {:?}",
-                sink.mixed_ranges
-            );
-            assert_eq!(actual, expected, "{part:?}");
-            assert_eq!(sink.discard_calls, 1);
-            assert!(sink.staged.is_empty());
-            assert!(sink.discarded > 0);
-            assert_eq!(sink.pages, reference.pages);
+            let sink = table_font_refresh_fixture(wrapped, true, Some(part));
+            assert_replayed_delivery(&sink, &reference);
             match part {
                 TablePart::Prefix => assert_eq!(sink.offered_table_pages, 0),
                 TablePart::Page => assert_eq!(sink.offered_table_pages, 1),
