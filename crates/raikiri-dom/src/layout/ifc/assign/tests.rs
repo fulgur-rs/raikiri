@@ -2363,6 +2363,97 @@ fn editing_one_block_only_shapes_its_changed_text_again() {
 }
 
 #[test]
+fn screen_table_edits_preserve_other_paragraphs_and_reflow_their_lines() {
+    use crate::layout::test_support::IFC_PREPARED_INPUTS;
+
+    for layout in ["auto", "fixed"] {
+        let table = format!("display:table;width:100%;table-layout:{layout};border-spacing:0");
+        let mut cells = Vec::new();
+        let mut f = block_fixture(&table, |doc, root| {
+            for _ in 0..3 {
+                let row = doc.append_element(Some(root), "tr", Some("display:table-row"));
+                for text in ["aa bb cc dd", "xx"] {
+                    let cell = doc.append_element(Some(row), "td", Some("display:table-cell"));
+                    doc.append_text(cell, text);
+                    cells.push(cell);
+                }
+            }
+        });
+        enable(&mut f);
+        let doc = &mut f.doc;
+        doc.set_ifc_parallel_threshold(2);
+        let render = |doc: &mut Document, width, count| {
+            IFC_PREPARED_INPUTS.set(0);
+            screen_layout(doc, width).unwrap();
+            assert_eq!(IFC_PREPARED_INPUTS.get(), count, "{layout}");
+            cells
+                .iter()
+                .map(|&id| shape_id(doc, id))
+                .collect::<Vec<_>>()
+        };
+        let initial = render(doc, 400.0, 6);
+        let first = cells[0];
+        let wide = doc.nodes[first].ifc_lines().unwrap().to_vec();
+        assert_eq!(wide.len(), 1);
+        assert_eq!(render(doc, 80.0, 0), initial);
+        assert!(doc.nodes[first].ifc_lines().unwrap().len() > wide.len());
+        assert_eq!(render(doc, 400.0, 0), initial);
+        assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), wide.len());
+        let last = cells[5];
+        let text = doc.nodes[last].children[0];
+        doc.set_character_data(text, &"x".repeat(32)).unwrap();
+        let edited = render(doc, 400.0, 1);
+        assert_eq!(&edited[..5], &initial[..5]);
+        assert_ne!(edited[5], initial[5]);
+        let lines = doc.nodes[first].ifc_lines().unwrap();
+        assert_eq!(lines.len() > 1, layout == "auto");
+        assert_eq!(wide[0].text(), "aa bb cc dd");
+        doc.set_element_text_content(last, "x".repeat(32)).unwrap();
+        assert_ne!(text, doc.nodes[last].children[0]);
+        let replaced = render(doc, 400.0, 1);
+        assert_eq!(&replaced[..5], &edited[..5]);
+        assert_ne!(replaced[5], edited[5]);
+    }
+}
+
+#[test]
+fn collapsed_cell_borders_reflow_retained_text_across_an_anonymous_cell() {
+    let (mut first, mut between, mut last) = (0, 0, 0);
+    let mut f = block_fixture(
+        "display:table;table-layout:fixed;width:100%;border-collapse:collapse",
+        |doc, root| {
+            let row = doc.append_element(Some(root), "tr", Some("display:table-row"));
+            first = doc.append_element(Some(row), "td", Some("display:table-cell"));
+            doc.append_text(first, "aa bb cc dd");
+            between = doc.append_text(row, "xx");
+            last = doc.append_element(Some(row), "td", Some("display:table-cell"));
+            doc.append_text(last, "yy");
+        },
+    );
+    enable(&mut f);
+    let doc = &mut f.doc;
+    let render = |doc: &mut Document| {
+        screen_layout(doc, 360.0).unwrap();
+        assert!(doc.anonymous_cell_of(between).is_some());
+        (shape_id(doc, first), shape_id(doc, last))
+    };
+    let original = render(doc);
+    assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), 1);
+    doc.set_element_inline_style(
+        first,
+        Some("display:table-cell;border-right:36px solid".into()),
+    );
+    doc.set_element_inline_style(last, Some("display:table-cell;font-size:16px".into()));
+    let edited = render(doc);
+    assert_eq!(edited.0, original.0);
+    assert_ne!(edited.1, original.1);
+    assert!(doc.nodes[first].ifc_lines().unwrap().len() > 1);
+    doc.set_element_inline_style(first, Some("display:table-cell".into()));
+    assert_eq!(render(doc), edited);
+    assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), 1);
+}
+
+#[test]
 fn screen_reuse_only_queues_new_text_inputs() {
     use crate::layout::test_support::{
         IFC_PREPARED_INPUTS, IFC_PREPARED_STYLES, IFC_ROOT_BUILDERS,
