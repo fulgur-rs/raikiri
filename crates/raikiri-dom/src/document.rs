@@ -3353,6 +3353,10 @@ impl Document {
         self.target_values.as_deref()
     }
 
+    pub(crate) fn shared_target_values(&self) -> Option<&std::sync::Arc<crate::TargetValues>> {
+        self.target_values.as_ref()
+    }
+
     // ─── base URL ───────────────────
 
     /// Set the document base URL. The raikiri-html parse sets the effective

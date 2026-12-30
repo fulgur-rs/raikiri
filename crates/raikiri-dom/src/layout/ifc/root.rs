@@ -866,10 +866,12 @@ pub(crate) struct WindowParagraphs {
 
 /// Paragraphs built by one layout pass, with what they were built from.
 ///
-/// Paragraphs depend on the content, the element cascade and the fonts.
+/// Paragraphs depend on the content, target counters, element cascade and fonts.
 /// Passes that only change page sizes can reuse them and break lines again.
 pub(crate) struct RetainedParagraphs {
     pub(crate) key: RetainedKey,
+    // A placement probe can return these paragraphs after a target changes.
+    pub(super) target_values: Option<Arc<crate::TargetValues>>,
     /// Each root with its paragraph, in ascending index order.
     pub(crate) roots: Vec<(usize, IfcRoot)>,
 }

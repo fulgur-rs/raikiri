@@ -439,13 +439,10 @@ pub(crate) fn assign_ifc_roots(
         .filter(|window| window.key == key)
         .map(|window| window.paragraphs)
         .unwrap_or_default();
-    if state
-        .retained
-        .as_ref()
-        .is_some_and(|retained| retained.key == key)
-    {
-        // With the same content, cascade and fonts, another pass at other
-        // page sizes can break lines from the same paragraphs.
+    if state.retained.as_ref().is_some_and(|retained| {
+        retained.key == key && retained.target_values.as_ref() == doc.shared_target_values()
+    }) {
+        // Changing only the page size lets us break lines from the same paragraphs.
         // A document that does not retain paragraphs consumes them once.
         let roots = if state.retain_paragraphs {
             state
@@ -547,6 +544,7 @@ pub(crate) fn assign_ifc_roots(
     {
         state.retained = Some(RetainedParagraphs {
             key,
+            target_values: doc.shared_target_values().cloned(),
             roots: roots.clone(),
         });
     }
