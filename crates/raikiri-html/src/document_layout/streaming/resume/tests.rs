@@ -1131,6 +1131,119 @@ fn alternating_page_heights_can_extend_a_five_article_checkpoint() {
     assert_eq!(*pages.0.borrow(), expected);
 }
 
+/// A page's width, height and text runs.
+type SizedPage = (f32, f32, Vec<String>);
+
+/// Each page's size and text.
+#[derive(Clone, Default)]
+struct PageSizes(Rc<RefCell<Vec<SizedPage>>>);
+
+fn sized(page: &Page<'_>) -> SizedPage {
+    let page_box = page.geometry().page_box;
+    let texts = page
+        .text_runs()
+        .iter()
+        .map(|run| run.text.to_string())
+        .collect();
+    (page_box.width, page_box.height, texts)
+}
+
+impl PageSink for PageSizes {
+    type Output = StreamSummary;
+
+    fn page(&mut self, page: StreamPage<'_>, _: Vec<ConsumerPropertyEvent>) -> std::io::Result<()> {
+        self.0.borrow_mut().push(sized(&page.page()));
+        Ok(())
+    }
+
+    fn finish(self, summary: StreamSummary) -> std::io::Result<StreamSummary> {
+        Ok(summary)
+    }
+}
+
+#[test]
+fn alternating_page_sizes_settle_at_a_checkpoint_with_an_image() {
+    // The first checkpoint ends inside the long comment, after five
+    // cards. Each card but the first is cut at the foot of a short left
+    // page, so every pass at a too short schedule found one more page.
+    let resolver = FlakyResolver {
+        flaky: std::sync::atomic::AtomicBool::new(false),
+    };
+    let resources = RenderResources::new().replaced_resolver(&resolver);
+    for image in [
+        "<img style='display:none'>",
+        "<img width=8 height=8 src='https://example.invalid/a.png'>",
+    ] {
+        let mut cards: Vec<String> = (0..6)
+            .map(|n| format!("<section>Card{n}</section>"))
+            .collect();
+        cards[0] = format!("<section>Card0{image}</section>");
+        cards.insert(5, format!("<!--{}-->", "x".repeat(70 * 1024)));
+        let html = format!(
+            "<!doctype html><style>@page {{ size:400px 240px; margin:0 }}\
+             @page :left {{ size:320px 200px }} body {{ margin:0 }}\
+             section {{ height:220px; overflow:clip }}\
+             section + section {{ break-before:page }}</style><body>{}",
+            cards.concat()
+        );
+        let document =
+            crate::parse_html_with_resources(html.as_bytes(), &resources).expect("parse");
+        let LayoutStatus::Completed(laid_out) = layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new().resources(&resources),
+        )
+        .expect("layout") else {
+            panic!("aborted");
+        };
+        let expected: Vec<_> = laid_out.pages().map(|page| sized(&page)).collect();
+        let pages = PageSizes::default();
+        let mut stream = StreamingLayout::new(
+            &resources,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            pages.clone(),
+        );
+        for piece in html.as_bytes().chunks(1024) {
+            stream.feed(piece).expect("feed");
+        }
+        let StreamStatus::Completed(summary) = stream.finish().expect("finish") else {
+            panic!("aborted");
+        };
+        assert_eq!(summary.page_count, 11, "{image}");
+        assert_eq!(*pages.0.borrow(), expected, "{image}");
+        for (index, (width, height, texts)) in expected.iter().enumerate() {
+            let size = if index % 2 == 0 {
+                (400.0, 240.0)
+            } else {
+                (320.0, 200.0)
+            };
+            assert_eq!((*width, *height), size, "{image} page {index}");
+            let card = [0, 1, 3, 5, 7, 9]
+                .iter()
+                .position(|&page| page == index)
+                .map(|n| format!("Card{n}"));
+            assert_eq!(texts.clone(), Vec::from_iter(card), "{image} page {index}");
+        }
+    }
+}
+
+#[test]
+fn two_first_pass_pages_still_alternate_their_later_sides() {
+    // The first pass at the first page's size finds two pages, a schedule
+    // too short to repeat its left and right sizes on its own.
+    let html = "<!doctype html><style>@page { size:400px 240px; margin:0 }\
+        @page :left { size:320px 200px } body { margin:0 }\
+        section { height:460px; overflow:clip }\
+        </style><body><section>Card0<img style='display:none'></section>";
+    let (_, laid_out) = batch_document(html);
+    let pages: Vec<_> = laid_out.pages().map(|page| sized(&page)).collect();
+    let sizes: Vec<_> = pages.iter().map(|(w, h, _)| (*w, *h)).collect();
+    assert_eq!(sizes, [(400.0, 240.0), (320.0, 200.0), (400.0, 240.0)]);
+    assert_eq!(pages[0].2, ["Card0"]);
+}
+
 #[test]
 fn alternating_heights_keep_the_open_box_extent_at_each_checkpoint() {
     #[derive(Default)]
