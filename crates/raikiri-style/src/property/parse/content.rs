@@ -689,10 +689,20 @@ fn parse_attr_fn(input: &mut Parser<'_, '_>) -> Option<ContentComponent> {
 /// `expect_url_or_string`. The two `<url>` forms are shared with
 /// [`parse_url_value`](super::visual::parse_url_value), but this grammar also
 /// accepts bare `<string>` values, unlike the general `<url>` value type;
-/// hence this separate helper. `attr(<attribute-name>)`, which CSS Values 5
-/// §7.7.1 substitutes with a string, is kept as a reference to the attribute
-/// (see [`TargetUrl`]).
+/// hence this separate helper.
 pub(super) fn parse_target_url(input: &mut Parser<'_, '_>) -> Option<TargetUrl> {
+    input
+        .expect_url_or_string()
+        .ok()
+        .map(|url| TargetUrl::Url(url.as_ref().to_owned()))
+}
+
+/// The first argument of `target-counter()` and `target-counters()`: as
+/// [`parse_target_url`], or `attr(<attribute-name>)`, which CSS Values 5
+/// §7.7.1 substitutes with a string (see [`TargetUrl::Attr`]). Generated
+/// content resolves these two functions only, so `target-text()` keeps
+/// rejecting `attr()`, which leaves an earlier `content` declaration in force.
+fn parse_target_counter_url(input: &mut Parser<'_, '_>) -> Option<TargetUrl> {
     if let Ok(name) = input.try_parse(|input| {
         input.expect_function_matching("attr")?;
         input.parse_nested_block(|input| {
@@ -703,16 +713,13 @@ pub(super) fn parse_target_url(input: &mut Parser<'_, '_>) -> Option<TargetUrl> 
     }) {
         return Some(TargetUrl::Attr(name));
     }
-    input
-        .expect_url_or_string()
-        .ok()
-        .map(|url| TargetUrl::Url(url.as_ref().to_owned()))
+    parse_target_url(input)
 }
 
 /// `target-counter([<string>|<url>], <custom-ident>, <counter-style>?)`.
 /// CSS Content 3 §2.6.1 <https://www.w3.org/TR/css-content-3/#target-counter>.
 pub(super) fn parse_target_counter_fn(input: &mut Parser<'_, '_>) -> Option<ContentComponent> {
-    let url = parse_target_url(input)?;
+    let url = parse_target_counter_url(input)?;
     input.expect_comma().ok()?;
     let name = parse_custom_ident(input)?;
     let style = parse_optional_counter_style(input)?;
@@ -722,7 +729,7 @@ pub(super) fn parse_target_counter_fn(input: &mut Parser<'_, '_>) -> Option<Cont
 /// `target-counters([<string>|<url>], <custom-ident>, <string>, <counter-style>?)`.
 /// CSS Content 3 §2.6.2 <https://www.w3.org/TR/css-content-3/#target-counters>.
 pub(super) fn parse_target_counters_fn(input: &mut Parser<'_, '_>) -> Option<ContentComponent> {
-    let url = parse_target_url(input)?;
+    let url = parse_target_counter_url(input)?;
     input.expect_comma().ok()?;
     let name = parse_custom_ident(input)?;
     input.expect_comma().ok()?;

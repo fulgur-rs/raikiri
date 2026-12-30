@@ -120,3 +120,28 @@ fn page_counter_of_a_target_follows_counter_reset() {
     );
     assert_eq!(texts, [("a".to_owned(), "11".to_owned())]);
 }
+
+#[test]
+fn targets_are_named_by_anchor_names_and_encoded_ids() {
+    let texts = after_texts(
+        "<style>@page{size:300px 200px;margin:20px}body{margin:0;font:10px/10px serif}\
+         section{counter-increment:chapter}\
+         a[href]::after{content:target-counter(attr(href), page) '/'\
+           target-counter(attr(href), chapter)}\
+         section{break-before:page}</style>\
+         <a id=named href='#ch2'>x</a><a id=encoded href='#%C3%A9t%C3%A9'>y</a>\
+         <a id=hidden href='#gone'>z</a>\
+         <section><a name=ch2></a>A</section><section id=été>B</section>\
+         <section id=gone style=display:none>C</section>",
+    );
+    assert_eq!(
+        texts,
+        [
+            ("named".to_owned(), "2/1".to_owned()),
+            ("encoded".to_owned(), "3/2".to_owned()),
+            // A target without a box is on no page, and the counter walk
+            // skips it (CSS Lists 3 §4.5), so it has no chapter either.
+            ("hidden".to_owned(), "/0".to_owned()),
+        ]
+    );
+}

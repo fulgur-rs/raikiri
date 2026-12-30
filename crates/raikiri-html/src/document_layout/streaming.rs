@@ -884,8 +884,12 @@ impl Settings<'_, '_> {
             .parse_options(&extra_stylesheets, network_ref);
         let limits = self.resources.parse_limits();
         let uncascaded = finish_document(parsed, &options).map_err(RenderError::Parse)?;
-        let dependent_selectors =
-            forward_dependent && build_rule_tree(&uncascaded).has_forward_dependent_selectors();
+        // `target-counter()` shows where later content lands, and the
+        // counters it reaches.
+        let forward_dependent = forward_dependent && {
+            let rules = build_rule_tree(&uncascaded);
+            rules.has_forward_dependent_selectors() || rules.looks_up_target_counters()
+        };
         let mut document = assemble_resolved(
             &self.resources,
             &self.config.media_context,
@@ -894,10 +898,6 @@ impl Settings<'_, '_> {
             &limits,
             None,
         )?;
-        // `target-counter()` shows where later content lands, and the
-        // values it shows from later counters.
-        let forward_dependent = dependent_selectors
-            || forward_dependent && super::targets::looks_up_target_counters(&document.cascade);
 
         let late =
             late_nodes_from.map_or_else(Vec::new, |from| late_fixed_elements(&document, from));

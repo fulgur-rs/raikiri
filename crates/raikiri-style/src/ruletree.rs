@@ -394,6 +394,26 @@ impl RuleTree {
             .any(|rule| rule.selectors.slice().iter().any(is_forward_dependent))
     }
 
+    /// Whether a `content` declaration reads counters at other elements with
+    /// `target-counter()` or `target-counters()`: content laid out later can
+    /// change what it shows.
+    pub fn looks_up_target_counters(&self) -> bool {
+        use crate::property::{ContentComponent, PropertyValue};
+        self.style_rules
+            .iter()
+            .chain(self.media_rules.iter().map(|media| &media.rule))
+            .flat_map(|rule| &rule.declarations)
+            .any(|decl| {
+                matches!(decl.value(), PropertyValue::Content(content) if content.iter().any(
+                    |component| matches!(
+                        component,
+                        ContentComponent::TargetCounter { .. }
+                            | ContentComponent::TargetCounters { .. }
+                    )
+                ))
+            })
+    }
+
     /// Screen author and user rules for dependencies on sibling rows or
     /// document-wide page state before laying out separate table windows.
     pub fn permits_table_window_styles(&self) -> bool {

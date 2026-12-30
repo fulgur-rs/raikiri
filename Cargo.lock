@@ -2701,6 +2701,7 @@ dependencies = [
  "image",
  "markup5ever 0.40.0",
  "moxcms",
+ "percent-encoding",
  "raikiri-dom",
  "raikiri-style",
  "raikiri-svg",

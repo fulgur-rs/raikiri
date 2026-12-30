@@ -32,6 +32,7 @@ markup5ever    = { workspace = true }
 xml5ever       = { workspace = true }
 rustc-hash     = { workspace = true }
 smol_str       = { workspace = true }
+percent-encoding = { workspace = true }
 url            = { workspace = true }
 data-url       = { workspace = true }
 unicode-script = { workspace = true }

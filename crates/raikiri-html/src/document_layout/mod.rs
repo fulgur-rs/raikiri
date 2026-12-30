@@ -258,6 +258,16 @@ pub(crate) fn layout_resumed<'r>(
         resources => resources,
     };
     let signal = config.signal.clone();
+    // A document can be laid out more than once below; its fonts are
+    // fetched, and spend the response budget, once.
+    let own_fetches;
+    let shared_fetches = match shared_fetches {
+        Some(fetches) => Some(fetches),
+        None => {
+            own_fetches = crate::resources::SharedFetches::default();
+            Some(&own_fetches)
+        }
+    };
     let lay_out = |targets| {
         run_pipeline_with_targets(
             doc,
@@ -291,12 +301,13 @@ pub(crate) fn layout_resumed<'r>(
     // elements they name, the page among them, which only a layout finds.
     // A layout that resumes on later pages leaves the earlier targets out,
     // so it keeps what its first layout shows.
-    let mut targets = None;
-    for _ in 0..if resume.is_some() {
-        0
+    let relayouts = if resume.is_none() {
+        MAX_TARGET_RELAYOUTS
     } else {
-        MAX_TARGET_LAYOUTS
-    } {
+        0
+    };
+    let mut targets = None;
+    for _ in 0..relayouts {
         let Some(LayoutStatus::Completed(laid_out)) = &status else {
             break;
         };
@@ -311,7 +322,9 @@ pub(crate) fn layout_resumed<'r>(
         targets = Some(std::sync::Arc::clone(&found));
         status = finish(lay_out(Some(found))?)?;
     }
+    let aborted = || signal.as_ref().is_some_and(|signal| signal.is_aborted());
     if let (Some(LayoutStatus::Completed(laid_out)), Some(observer)) = (&status, property_observer)
+        && !aborted()
     {
         for event in crate::render::resolved_consumer_property_events(
             &laid_out.out.document,
@@ -322,19 +335,20 @@ pub(crate) fn layout_resumed<'r>(
                 .observe_event(event)
                 .map_err(RenderError::Observer)?;
         }
-        // An abort that fires during delivery lets the batch finish, but the
-        // layout is not handed out.
-        if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
-            return Ok(Some(LayoutStatus::Aborted));
-        }
+    }
+    // An abort that fires during delivery lets the batch finish, but the
+    // layout is not handed out; one that fired before stops delivery.
+    if aborted() {
+        return Ok(Some(LayoutStatus::Aborted));
     }
     Ok(status)
 }
 
-/// The most layouts of a document whose `target-counter()` values move its
-/// targets to other pages: the values of the last layout are kept even
-/// when they still change.
-const MAX_TARGET_LAYOUTS: usize = 3;
+/// The most times a document is laid out again with the values that
+/// `target-counter()` found in its previous layout. A document whose values
+/// move its targets to other pages keeps the values of its last layout,
+/// even though they may still change.
+const MAX_TARGET_RELAYOUTS: usize = 3;
 
 /// The [`DocumentLayout`] of `out`, the result of a pipeline run. `None`
 /// when the run cannot resume at `resume`.

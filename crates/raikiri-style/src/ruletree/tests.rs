@@ -3586,6 +3586,26 @@ fn forward_dependent_selectors_are_detected() {
 }
 
 #[test]
+fn target_counter_content_is_found_in_rules() {
+    for (css, expected) in [
+        (
+            "a::after { content: target-counter(attr(href), page) }",
+            true,
+        ),
+        (
+            "@media print { a::after { content: target-counters('#x', s, '.') } }",
+            true,
+        ),
+        ("a::after { content: counter(page) ' ' attr(href) }", false),
+        ("a { color: red }", false),
+    ] {
+        let mut tree = RuleTree::empty();
+        tree.add_stylesheet(css, Origin::Author);
+        assert_eq!(tree.looks_up_target_counters(), expected, "{css}");
+    }
+}
+
+#[test]
 fn eof_closes_blocks_in_at_rule_preludes() {
     for (source, prelude) in [
         ("@foo (a", " (a)"),

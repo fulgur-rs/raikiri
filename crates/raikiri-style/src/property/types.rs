@@ -3029,10 +3029,10 @@ css_keywords!(StringFetchMode {
 /// The first argument of `target-counter()`, `target-counters()` and
 /// `target-text()`, `[ <string> | <url> ]` (CSS Content 3 §2.6).
 ///
-/// `attr()` is accepted in its place, as in `target-counter(attr(href),
-/// page)`: CSS Values 5 §7.7.1 substitutes it with the value of the
-/// attribute of the element the declaration applies to, a string, before
-/// the function is parsed. That element is not known when a style sheet is
+/// `target-counter()` and `target-counters()` accept `attr()` in its place,
+/// as in `target-counter(attr(href), page)`: CSS Values 5 §7.7.1 substitutes
+/// it with the value of the attribute of the element the declaration applies
+/// to, a string, before the function is parsed. That element is not known when a style sheet is
 /// parsed, so the reference is kept and resolved against the originating
 /// element of the pseudo-element when the content is generated.
 #[non_exhaustive]

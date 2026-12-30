@@ -38,11 +38,13 @@ impl TargetValues {
     }
 
     /// The stack of the counter `name` at the element `url` names, when `url`
-    /// is a fragment URL (`#id`) of a recorded target. An empty stack means
-    /// the target has no such counter.
+    /// is a fragment URL (`#id`) and that counter of its target is recorded.
+    /// An empty stack means the target has no such counter.
     pub fn counter(&self, url: &str, name: &str) -> Option<&[i32]> {
-        let counters = self.by_fragment.get(fragment_of(url)?)?;
-        Some(counters.get(name).map_or(&[], Vec::as_slice))
+        self.by_fragment
+            .get(fragment_of(url)?)?
+            .get(name)
+            .map(Vec::as_slice)
     }
 
     /// Whether no target is recorded.
@@ -191,6 +193,7 @@ mod tests {
         assert!(values.is_empty());
         values.insert("a", "page", vec![3]);
         values.insert("a", "section", vec![2, 4]);
+        values.insert("a", "chapter", Vec::new());
         assert!(!values.is_empty());
         document.set_target_values(Some(std::sync::Arc::new(values)));
         assert_eq!(text(&document, "#a", "page", None), "3");
@@ -199,6 +202,7 @@ mod tests {
         assert_eq!(text(&document, "#b", "page", None), "");
         assert_eq!(text(&document, "#a", "section", Some(".")), "ii.iv");
         assert_eq!(text(&document, "#a", "chapter", Some(".")), "0");
+        assert_eq!(text(&document, "#a", "part", None), "");
         let none = target_counter_text(
             &document,
             None,
