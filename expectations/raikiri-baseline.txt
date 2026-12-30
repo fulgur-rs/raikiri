@@ -3086,6 +3086,10 @@ css/css-images/infinite-radial-gradient-refcrash.html
 css/css-images/linear-gradient-non-square.html
 css/css-images/multiple-position-color-stop-conic-2.html
 css/css-images/multiple-position-color-stop-conic.html
+css/css-images/multiple-position-color-stop-linear-2.html
+css/css-images/multiple-position-color-stop-linear.html
+css/css-images/multiple-position-color-stop-radial-2.html
+css/css-images/multiple-position-color-stop-radial.html
 css/css-images/normalization-conic-2.html
 css/css-images/normalization-linear-2.html
 css/css-images/normalization-radial-2.html
