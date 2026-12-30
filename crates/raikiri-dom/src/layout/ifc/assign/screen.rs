@@ -1,4 +1,4 @@
-//! Select plain single-source blocks before allocating a paragraph builder.
+//! Select single-text blocks and table cells before allocating a paragraph builder.
 //! The pass resolves the root style anew and only the shaped text is shared.
 
 use super::ProjectedIfc;
