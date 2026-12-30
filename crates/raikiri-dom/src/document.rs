@@ -3342,6 +3342,8 @@ impl Document {
     pub fn set_target_values(&mut self, values: Option<std::sync::Arc<crate::TargetValues>>) {
         if self.target_values != values {
             self.target_values = values;
+            // Generated text can change without a new element cascade.
+            self.drop_retained_paragraphs();
             self.layout_dirty = true;
         }
     }
@@ -3349,6 +3351,10 @@ impl Document {
     /// The values set with [`Document::set_target_values`].
     pub fn target_values(&self) -> Option<&crate::TargetValues> {
         self.target_values.as_deref()
+    }
+
+    pub(crate) fn shared_target_values(&self) -> Option<&std::sync::Arc<crate::TargetValues>> {
+        self.target_values.as_ref()
     }
 
     // ─── base URL ───────────────────
