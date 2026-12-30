@@ -151,7 +151,6 @@ impl<'a> SingleText<'a> {
         }
         let (style, meta) = styles.text_block(doc, cascade, root, child, fonts)?;
         if let Some(pass) = screen
-            && doc.nodes[root].display() == DisplayValue::Block
             && let Some(paragraph) = pass.reuse(root, child, text, &style.paragraph)
         {
             pass.inputs.reused.push((

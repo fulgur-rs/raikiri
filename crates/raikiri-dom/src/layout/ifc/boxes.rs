@@ -866,6 +866,7 @@ fn run_boxes_segment(
     mut open_block: Option<generated_blocks::OpenBlock>,
     start: LineStart,
 ) -> RunBoxesOutcome {
+    layout_phase!(lines);
     // The rendered legend of a fieldset is laid out in the content box of the
     // fieldset; the part of it below the border takes room off the height
     // the percentages of the other boxes resolve against.
