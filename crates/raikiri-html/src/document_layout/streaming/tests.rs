@@ -49,11 +49,43 @@ struct Record {
     paint_lines: Vec<Vec<NodeId>>,
     fragment_rects: Vec<Vec<raikiri_traits::PaintRect>>,
     stage_before: Option<u32>,
+    register_on_discard: Option<shodo::font::FontCollection>,
+    register_on_decline: Option<shodo::font::FontCollection>,
+    register_on_request: Option<shodo::font::FontCollection>,
+    register_on_ranges_request: Option<shodo::font::FontCollection>,
+    discard_calls: u32,
+    register_on_part: Option<(TablePart, shodo::font::FontCollection)>,
+    abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
     discarded: usize,
     fail_finish: bool,
     fail_on_page: Option<u32>,
     abort_on_page: Option<(u32, AbortController)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TablePart {
+    Prefix,
+    Page,
+    Suffix,
+}
+
+fn register_latin(fonts: &shodo::font::FontCollection) {
+    let face = include_bytes!(
+        "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+    );
+    fonts.register(face.to_vec()).unwrap();
+}
+
+impl Record {
+    fn accept_part(&mut self, part: TablePart) {
+        if let Some((target, fonts)) = &self.register_on_part
+            && part == *target
+        {
+            register_latin(fonts);
+            self.register_on_part = None;
+        }
+    }
 }
 
 impl PageSink for &mut Record {
@@ -100,6 +132,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample(&self) -> bool {
+        if let Some(fonts) = &self.register_on_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_before_sample {
             controller.abort();
         }
@@ -107,6 +143,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample_ranges(&self) -> bool {
+        if let Some(fonts) = &self.register_on_ranges_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_on_range_request {
             controller.abort();
         }
@@ -123,6 +163,10 @@ impl PageSink for &mut Record {
         ending: &DocumentLayout,
         rows: &mut TableTextRows<'_>,
     ) -> std::io::Result<Option<u32>> {
+        if self.register_on_discard.is_some() {
+            self.sample_rows = rows.row_count();
+            return Ok(None);
+        }
         if self.accept_ranges {
             let count = rows.row_count();
             self.mixed_ranges
@@ -145,6 +189,11 @@ impl PageSink for &mut Record {
                 count.div_ceil(middle)
             };
             self.staged.extend((0..pages).map(|i| i as u32));
+            self.accept_part(if rows.ends_table() {
+                TablePart::Suffix
+            } else {
+                TablePart::Prefix
+            });
             if let Some(controller) = &self.abort_after_range {
                 controller.abort();
             }
@@ -195,6 +244,7 @@ impl PageSink for &mut Record {
         self.offered_table_pages += 1;
         if self.stage_before.is_some_and(|limit| page.index() < limit) {
             self.staged.push(page.index());
+            self.accept_part(TablePart::Page);
             if let Some((index, controller)) = &self.abort_on_page
                 && *index == page.index()
             {
@@ -205,11 +255,24 @@ impl PageSink for &mut Record {
             }
             Ok(true)
         } else {
+            if let Some(fonts) = self.register_on_decline.take() {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                fonts.register(face.to_vec()).unwrap();
+            }
             Ok(false)
         }
     }
 
     fn discard_staged_table_pages(&mut self) {
+        self.discard_calls += 1;
+        if let Some(controller) = &self.abort_on_discard {
+            controller.abort();
+        }
+        if let Some(fonts) = self.register_on_discard.take() {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         self.discarded += self.staged.len();
         self.staged.clear();
     }
@@ -2114,6 +2177,205 @@ fn hidden_subtree_does_not_place_a_bookmark_or_force_a_page() {
     }
 }
 
+fn changing_table_font_html(rows: usize) -> String {
+    format!(
+        "<!doctype html><style>@page{{size:240px 160px;margin:0}}table{{width:64px;border-spacing:0}}tr{{break-inside:avoid}}td{{font-family:Ahem,'Noto Sans';font-size:10px;line-height:10px}}</style><!--{}--><table>{}</table>",
+        " ".repeat(61000),
+        "<tr><td>iiii iiii</td></tr>".repeat(rows),
+    )
+}
+
+fn changing_table_font_resources() -> RenderResources<'static> {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Noto Sans",
+            include_bytes!(
+                "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+            )
+            .as_slice(),
+        )
+        .build()
+        .unwrap();
+    RenderResources::new().fonts(fonts)
+}
+
+#[test]
+fn table_window_delivery_includes_pages_added_after_staging() {
+    let render = |html: &str, staged: Option<u32>, sample: bool| {
+        let resources = changing_table_font_resources();
+        let shared = resources.inline_engine_fonts();
+        let mut record = Record {
+            expected_document: Some(
+                crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+            ),
+            stage_before: staged,
+            inspect_sample: sample,
+            ..Default::default()
+        };
+        match staged {
+            Some(0) if sample => record.register_on_request = Some(shared),
+            Some(0) => record.register_on_decline = Some(shared),
+            Some(_) => record.register_on_discard = Some(shared),
+            None => {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                shared.register(face.to_vec()).unwrap();
+            }
+        }
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(90);
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        for piece in html.as_bytes().chunks(8192) {
+            stream.feed(piece).unwrap();
+        }
+        assert!(stream.table_input.is_some());
+        let summary = completed(stream.finish().unwrap());
+        assert_eq!(summary.page_count as usize, record.pages.len());
+        assert!(record.staged.is_empty() && record.finished);
+        if sample && staged == Some(0) {
+            assert_eq!(record.offered_table_pages, 0);
+            assert_eq!(record.sample_rows, 0);
+        } else if sample {
+            assert_eq!(record.sample_rows, 612);
+        } else {
+            assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
+            assert_eq!(record.offered_table_pages, 1 + staged.unwrap_or(0) as usize);
+        }
+        record
+    };
+    // In the third table only the first 400 rows wrap in the new font.
+    // The overlap rows can match even when earlier pages have changed.
+    let mixed = changing_table_font_html(400).replace(
+        "</table>",
+        &format!("{}</table>", "<tr><td>iiii</td></tr>".repeat(212)),
+    );
+    for (html, sample) in [
+        (changing_table_font_html(200), false),
+        (changing_table_font_html(TABLE_WINDOW_ROWS + 100), false),
+        (mixed, true),
+        // Stale narrow columns would make the second window alone
+        // exceed the page budget, although the revised table fits.
+        (
+            changing_table_font_html(995)
+                .replacen(&" ".repeat(3000), "", 1)
+                .replace("width:64px", "width:auto")
+                .replace("iiii iiii", "iiii iiii iiii iiii"),
+            false,
+        ),
+    ] {
+        let expected = render(&html, None, false);
+        for count in [0, 2] {
+            let actual = render(&html, Some(count), sample);
+            assert_eq!(actual.pages.len(), expected.pages.len());
+            assert_eq!(actual.pages, expected.pages);
+            assert_eq!(actual.paint_lines, expected.paint_lines);
+            assert_eq!(actual.fragment_rects, expected.fragment_rects);
+        }
+    }
+}
+
+#[test]
+fn table_window_font_refresh_respects_aborts_and_the_page_limit() {
+    let html = changing_table_font_html(200);
+    for abort in [false, true] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(20);
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            stage_before: Some(2),
+            register_on_discard: Some(resources.inline_engine_fonts()),
+            abort_on_discard: abort.then_some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        stream.feed(html.as_bytes()).unwrap();
+        let result = stream.finish();
+        if abort {
+            assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(RenderError::LimitExceeded {
+                        kind: LimitKind::Pages,
+                        limit: 20,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        assert_eq!(record.discarded, 2);
+        assert!(record.pages.is_empty() && !record.finished);
+    }
+}
+
+#[test]
+fn table_sample_ranges_refresh_before_laying_out_the_ending() {
+    let html = changing_table_font_html(610)
+        .replacen(&" ".repeat(3000), "", 1)
+        .replace("160px", "2520px")
+        .replace("width:64px", "width:auto")
+        .replace("iiii iiii", "iiii iiii iiii iiii");
+    let resources = changing_table_font_resources();
+    let mut config = LayoutConfig::default();
+    config.limits.max_document_pages = Some(4);
+    let mut record = Record {
+        inspect_sample: true,
+        glyph_budget: 32 << 20,
+        register_on_ranges_request: Some(resources.inline_engine_fonts()),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut record);
+    for piece in html.as_bytes().chunks(8192) {
+        stream.feed(piece).unwrap();
+    }
+    assert!(stream.table_input.is_some());
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count as usize, record.pages.len());
+    assert_eq!(record.offered_table_pages, 0);
+    assert_eq!(record.discard_calls, 0);
+}
+
+#[test]
+fn table_window_font_refresh_checks_for_cancellation_before_replay() {
+    // Each window fits the cascade budget. Replaying the whole document
+    // after a cancellation would instead fail with a cascade limit.
+    let html = changing_table_font_html(1200);
+    for (sample, early) in [(false, false), (true, false), (false, true)] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_cascade_output_bytes =
+            Some(2400 * std::mem::size_of::<raikiri_style::ComputedValues>() as u64);
+        let resources = resources.render_limits(config.limits.clone());
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            inspect_sample: sample,
+            stage_before: Some(2),
+            register_on_discard: (!early).then(|| resources.inline_engine_fonts()),
+            register_on_decline: early.then(|| resources.inline_engine_fonts()),
+            abort_on_discard: Some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let result = stream.finish();
+        assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        assert_eq!(record.sample_rows, if sample { 1200 } else { 0 });
+        assert_eq!(record.discarded, if sample { 0 } else { 2 });
+        assert!(record.pages.is_empty() && !record.finished);
+    }
+}
+
 fn check_table_windows(rows: usize, selected_during_feed: bool) {
     let mut html = String::from(
         "<!doctype html><style>@page{size:320px 420px;margin:0}body{margin:0}table{border-spacing:0}td{height:20px}tr{break-inside:avoid}</style><table>",
@@ -3137,6 +3399,101 @@ fn mixed_range_fixture(
         .unwrap();
     (html, RenderResources::new().fonts(fonts))
 }
+
+fn table_font_refresh_fixture(
+    wrapped: impl Fn(usize) -> bool,
+    sample: bool,
+    register: Option<TablePart>,
+) -> Record {
+    let (html, resources) = mixed_range_fixture(1100, wrapped);
+    let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
+    let shared = resources.inline_engine_fonts();
+    if register.is_none() {
+        register_latin(&shared);
+    }
+    let mut sink = Record {
+        expected_document: Some(
+            crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+        ),
+        inspect_sample: sample,
+        accept_ranges: sample,
+        glyph_budget: 32 << 20,
+        register_on_part: register.map(|part| (part, shared)),
+        stage_before: register.map(|_| u32::MAX),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut sink,
+    );
+    for chunk in html.as_bytes().chunks(8192) {
+        stream.feed(chunk).unwrap();
+    }
+    let summary = completed(stream.finish().unwrap());
+    assert!(sink.finished);
+    assert_eq!(summary.page_count as usize, sink.pages.len());
+    assert_eq!(sink.discard_calls, u32::from(register.is_some()));
+    assert!(sink.staged.is_empty());
+    if let Some(part) = register {
+        assert!(
+            sink.register_on_part.is_none(),
+            "{part:?} {:?}",
+            sink.mixed_ranges
+        );
+        assert!(sink.discarded > 0);
+    }
+    sink
+}
+
+fn assert_replayed_delivery(sink: &Record, reference: &Record) {
+    assert_eq!(sink.pages, reference.pages);
+    assert_eq!(sink.paint_lines, reference.paint_lines);
+    assert_eq!(sink.fragment_rects, reference.fragment_rects);
+    assert_eq!(sink.events, reference.events);
+}
+
+#[test]
+fn table_delivery_refreshes_after_accepting_the_whole_sample_or_one_page() {
+    let reference = table_font_refresh_fixture(|_| false, false, None);
+    for sample in [true, false] {
+        let part = if sample {
+            TablePart::Suffix
+        } else {
+            TablePart::Page
+        };
+        let sink = table_font_refresh_fixture(|_| false, sample, Some(part));
+        if sample {
+            assert_eq!(sink.mixed_ranges, [(true, true, 1100)]);
+        }
+        assert_eq!(sink.offered_table_pages, usize::from(!sample));
+        assert_replayed_delivery(&sink, &reference);
+    }
+}
+
+#[test]
+fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
+    for tail in [true, false] {
+        let wrapped = |i| if tail { i >= 1040 } else { i == 650 };
+        let reference = table_font_refresh_fixture(wrapped, false, None);
+        let parts: &[TablePart] = if tail {
+            &[TablePart::Prefix, TablePart::Page]
+        } else {
+            &[TablePart::Suffix]
+        };
+        for &part in parts {
+            let sink = table_font_refresh_fixture(wrapped, true, Some(part));
+            assert_replayed_delivery(&sink, &reference);
+            match part {
+                TablePart::Prefix => assert_eq!(sink.offered_table_pages, 0),
+                TablePart::Page => assert_eq!(sink.offered_table_pages, 1),
+                TablePart::Suffix => assert!(sink.offered_table_pages > 0),
+            }
+        }
+    }
+}
+
 #[test]
 fn mixed_ranges_roll_back_when_the_final_range_fails() {
     let (html, resources) = mixed_range_fixture(3000, |i| matches!(i, 450 | 1600 | 2400));
@@ -3246,6 +3603,44 @@ fn boundary_rows_and_declined_sample_ranges_preserve_delivery() {
             sink.pages.len() + sink.staged.len()
         );
     }
+}
+
+#[test]
+fn cancelling_the_last_exception_page_skips_the_suffix_offer() {
+    let render = |abort_at: Option<u32>| {
+        let (html, resources) = mixed_range_fixture(1200, |i| i == 0);
+        let controller = AbortController::new();
+        let config = LayoutConfig::builder()
+            .signal(Some(controller.signal.clone()))
+            .build();
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            abort_on_page: abort_at.map(|page| (page, controller)),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
+        stream.feed(html.as_bytes()).unwrap();
+        let aborted = matches!(stream.finish().unwrap(), StreamStatus::Aborted);
+        assert_eq!(aborted, abort_at.is_some());
+        sink
+    };
+    // The exceptional rows come first, so the individual pages start at zero.
+    let reference = render(None);
+    assert!(matches!(
+        reference.mixed_ranges.as_slice(),
+        [(false, true, _)]
+    ));
+    assert!(reference.offered_table_pages > 0);
+    let last = reference.offered_table_pages as u32 - 1;
+    let cancelled = render(Some(last));
+    assert_eq!(cancelled.offered_table_pages, reference.offered_table_pages);
+    assert!(cancelled.mixed_ranges.is_empty());
+    assert_eq!(cancelled.discard_calls, 1);
+    assert!(cancelled.staged.is_empty());
+    assert!(!cancelled.finished);
 }
 
 #[test]

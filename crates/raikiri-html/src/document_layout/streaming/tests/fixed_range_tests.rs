@@ -4,6 +4,7 @@ use super::*;
 struct CheckedRanges<'a> {
     batch: &'a DocumentLayout,
     variable: Exceptions,
+    shared_fonts: Option<shodo::font::FontCollection>,
     controller: AbortController,
     validate: bool,
     wrapped: bool,
@@ -51,6 +52,9 @@ impl PageSink for &mut CheckedRanges<'_> {
         self.validate
     }
     fn validates_wrapped_cells(&self) -> bool {
+        if self.variable == Exceptions::QueryRefresh {
+            register_latin(self.shared_fonts.as_ref().unwrap());
+        }
         self.wrapped
     }
     fn stage_table_page(&mut self, page: StreamPage<'_>) -> std::io::Result<bool> {
@@ -121,6 +125,7 @@ impl PageSink for &mut CheckedRanges<'_> {
         matches!(
             self.variable,
             Exceptions::Direct
+                | Exceptions::DirectRefresh
                 | Exceptions::Decline
                 | Exceptions::DirectPartial
                 | Exceptions::DirectCancel
@@ -190,6 +195,9 @@ impl PageSink for &mut CheckedRanges<'_> {
         if self.variable == Exceptions::InvalidCount {
             return Ok(Some(0));
         }
+        if let Some(fonts) = self.shared_fonts.take() {
+            register_latin(&fonts);
+        }
         self.staged = self.batch.page_count();
         assert!(self.staged <= limit);
         self.accepted_ranges += 1;
@@ -248,6 +256,9 @@ enum Exceptions {
     Variable,
     Partial,
     Direct,
+    DirectRefresh,
+    VariableRefresh,
+    QueryRefresh,
     Decline,
     DirectPartial,
     DirectCancel,
@@ -290,6 +301,7 @@ fn exercise_width(
             let text = if matches!(
                 exceptions,
                 Exceptions::Variable
+                    | Exceptions::VariableRefresh
                     | Exceptions::Partial
                     | Exceptions::InvalidCount
                     | Exceptions::VariableError
@@ -365,6 +377,11 @@ fn exercise_width(
         controller,
         batch: &batch,
         variable: exceptions,
+        shared_fonts: matches!(
+            exceptions,
+            Exceptions::DirectRefresh | Exceptions::VariableRefresh | Exceptions::QueryRefresh
+        )
+        .then(|| resources.inline_engine_fonts()),
         validate,
         wrapped,
         staged: 0,
@@ -395,6 +412,17 @@ fn exercise_width(
         return (sink.sample_rows, sink.accepted_ranges, sink.discarded);
     }
     let result = completed(result);
+    if matches!(
+        exceptions,
+        Exceptions::DirectRefresh | Exceptions::VariableRefresh
+    ) {
+        assert!(sink.shared_fonts.is_none());
+        assert_eq!(sink.delivered, batch.page_count());
+        assert_eq!(sink.discarded, batch.page_count());
+    }
+    if exceptions == Exceptions::QueryRefresh {
+        assert_eq!(sink.delivered, batch.page_count());
+    }
     assert_eq!(result.page_count, batch.page_count());
     assert_eq!(sink.staged + sink.delivered, batch.page_count());
     (sink.sample_rows, sink.accepted_ranges, sink.discarded)
@@ -526,6 +554,21 @@ fn abort_after_variable_staging_discards_output() {
         exercise_with_wrapping(300, Exceptions::Cancel, None, true, "aaa bbb", true),
         (vec![144], 0, 1)
     );
+}
+
+#[test]
+fn fixed_samples_refresh_after_querying_the_sink() {
+    let result = exercise_with_wrapping(300, Exceptions::QueryRefresh, None, true, "aaa bbb", true);
+    assert_eq!(result, (vec![], 0, 0));
+}
+
+#[test]
+fn fixed_samples_refresh_after_accepting_all_rows() {
+    for mode in [Exceptions::DirectRefresh, Exceptions::VariableRefresh] {
+        let (samples, accepted, _) = exercise_with_wrapping(300, mode, None, true, "aaa bbb", true);
+        assert_eq!(samples, [144]);
+        assert_eq!(accepted, 1);
+    }
 }
 
 #[test]
