@@ -14,7 +14,9 @@ use super::projection::{
     has_line_making_generated_text, project_anonymous_cell_builder, project_ifc_builder_with,
     project_ifc_text_run_builder,
 };
-use super::root::{IfcBuildMode, IfcRoot, IfcState, RetainedKey, RetainedParagraphs};
+use super::root::{
+    IfcBuildMode, IfcRoot, IfcState, ParagraphFonts, RetainedKey, RetainedParagraphs,
+};
 use super::style;
 use crate::Document;
 use crate::generated_content::{
@@ -427,7 +429,10 @@ pub(crate) fn assign_ifc_roots(
     // The roots are rebuilt on every pass, so a cached layout would skip the
     // measure callback that fills their lines.
     doc.layout_dirty = true;
-    let key = RetainedKey::new(doc, cascade);
+    let key = RetainedKey::new(doc, cascade, &state);
+    // The previous roots have been cleared. A new face could arrive between
+    // font selection and the generation stamp on any individual paragraph.
+    state.assigned_fonts = Some(key.fonts);
     let shared = state
         .window_paragraphs
         .take()
@@ -439,10 +444,9 @@ pub(crate) fn assign_ifc_roots(
         .as_ref()
         .is_some_and(|retained| retained.key == key)
     {
-        // A pass over the same content and element cascade, such as another
-        // pass at other page sizes, builds the same paragraphs: only their
-        // lines are broken again. Paragraphs given to a document that does
-        // not keep them serve this pass only.
+        // With the same content, cascade and fonts, another pass at other
+        // page sizes can break lines from the same paragraphs.
+        // A document that does not retain paragraphs consumes them once.
         let roots = if state.retain_paragraphs {
             state
                 .retained
@@ -900,9 +904,26 @@ fn collect_text_candidates(
 }
 
 impl RetainedKey {
-    pub(crate) fn new(doc: &Document, cascade: &CascadeResult) -> Self {
+    pub(crate) fn for_window(
+        doc: &Document,
+        cascade: &CascadeResult,
+        source: &Document,
+    ) -> Option<Self> {
+        let state = doc.ifc.as_ref()?;
+        let origin = source.ifc.as_ref()?;
+        let key = Self::new(doc, cascade, state);
+        (origin.assigned_fonts == Some(key.fonts) && origin.limits == state.limits).then_some(key)
+    }
+
+    fn new(doc: &Document, cascade: &CascadeResult, state: &IfcState) -> Self {
+        // Fonts can change without a DOM mutation or a new cascade.
+        // Snapshot both layers before collecting or inheriting paragraphs.
         RetainedKey {
             element_generation: cascade.element_generation(),
+            fonts: ParagraphFonts {
+                layer: state.fonts.layer_handle().id(),
+                generations: state.fonts.generations(),
+            },
             node_count: doc.nodes.len(),
             continuation_break: doc.continuation_break,
             anonymous_cells: doc.table_objects.cells.len(),
