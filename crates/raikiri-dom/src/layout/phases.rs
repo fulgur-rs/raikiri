@@ -62,8 +62,9 @@ impl Drop for Restore {
 }
 
 /// Profile one synchronous operation on this thread. The sampler must return
-/// monotonic allocation and requested byte counts without allocating or
-/// invoking layout. Pass a function returning two zeros for timing only.
+/// monotonic allocation and requested byte counts without allocating,
+/// invoking layout or panicking. It also runs when an interval unwinds.
+/// Pass a function returning two zeros for timing only.
 /// A nested measurement owns its phase counts. Its overall cost remains
 /// inside any surrounding intervals, including when the operation unwinds.
 pub fn measure<T>(counters: fn() -> (u64, u64), operation: impl FnOnce() -> T) -> (T, Profile) {
