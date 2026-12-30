@@ -1698,7 +1698,7 @@ fn project_children_builder_as(
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
-    mut screen: Option<&mut super::assign::ScreenPass>,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
     let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
@@ -1931,9 +1931,8 @@ fn project_children_builder_as(
                 .collect()
         }
     };
-    let mut inlines = screen
-        .as_deref()
-        .and_then(|pass| pass.inline_sources(doc, cascade, root, &paragraph_style));
+    let mut inlines =
+        screen.and_then(|pass| pass.inline_sources(doc, cascade, root, &paragraph_style));
     while let Some(step) = stack.pop() {
         let id = match step {
             Step::Close => {
@@ -2338,17 +2337,9 @@ fn project_children_builder_as(
                     if tag != "wbr"
                         && comparison.is_none()
                         && let Some(sources) = inlines.as_mut()
-                        && let Some(pass) = screen.as_deref_mut()
                         && !cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
                     {
-                        pass.open(
-                            sources,
-                            id,
-                            node.children.len(),
-                            inline_style,
-                            edges,
-                            edge_percents,
-                        );
+                        sources.open(id, node.children.len(), inline_style, edges, edge_percents);
                     }
                     if tag == "wbr" {
                         builder.push_text(
@@ -2402,8 +2393,8 @@ fn project_children_builder_as(
     {
         builder.push_forced_break(NodeId(generated_node_id(root, PseudoElem::Marker) as u64));
     }
-    if let Some(pass) = screen {
-        pass.finish_inline(inlines, root, &paragraph_style);
+    if let Some(sources) = inlines {
+        sources.finish(root, &paragraph_style);
     }
     // The root's own `::before` and `::after` start and end the paragraph.
     for block in &mut generated_images.blocks {

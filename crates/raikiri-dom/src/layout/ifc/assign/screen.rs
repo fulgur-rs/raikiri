@@ -41,17 +41,26 @@ struct Input {
     style: Arc<ParagraphStyle>,
 }
 
-#[derive(Default)]
-pub(in crate::layout::ifc) struct InlineSources {
+pub(in crate::layout::ifc) struct InlineSources<'a> {
+    pass: &'a mut ScreenPass,
     entered: usize,
-    items: Vec<Item>,
+    keep_styles: usize,
 }
 
-impl InlineSources {
+impl Drop for InlineSources<'_> {
+    fn drop(&mut self) {
+        // Skipping even the last node can invalidate the whole paragraph.
+        // Return the scratch space and any uncommitted style slots.
+        self.pass.scratch.clear();
+        self.pass.inline_styles.truncate(self.keep_styles);
+    }
+}
+
+impl InlineSources<'_> {
     pub(in crate::layout::ifc) fn enter(&mut self) -> bool {
         // Stop collecting at the first skipped node. Bound the extra
         // preorder walk kept for a paragraph even on long inline chains.
-        if self.entered != self.items.len() || self.entered == 64 {
+        if self.entered != self.pass.scratch.len() || self.entered == 64 {
             return false;
         }
         self.entered += 1;
@@ -59,7 +68,7 @@ impl InlineSources {
     }
 
     pub(in crate::layout::ifc) fn text(&mut self, node: usize, text: &TextContent) {
-        self.items.push(Item::Text(Text(node, text.clone())));
+        self.pass.scratch.push(Item::Text(Text(node, text.clone())));
     }
 }
 
@@ -69,7 +78,7 @@ pub(crate) struct ScreenParagraphs(Vec<(Input, Paragraph)>);
 pub(crate) struct ScreenPass {
     last_single: Option<usize>,
     inline_styles: Vec<Arc<InlineStyle>>,
-    committed_styles: usize,
+    scratch: Vec<Item>,
     inline_roots: Vec<Arc<ParagraphStyle>>,
     previous: std::iter::Peekable<std::vec::IntoIter<(Input, Paragraph)>>,
     pub(super) inputs: ScreenInputs,
@@ -90,7 +99,7 @@ impl ScreenParagraphs {
         }
         Some(ScreenPass {
             inline_styles: Vec::new(),
-            committed_styles: 0,
+            scratch: Vec::new(),
             inline_roots: Vec::new(),
             inline_match: None,
             last_single: None,
@@ -160,12 +169,12 @@ fn small_style(style: &InlineStyle) -> bool {
 
 impl ScreenPass {
     pub(in crate::layout::ifc) fn inline_sources(
-        &self,
+        &mut self,
         doc: &Document,
         cascade: &CascadeResult,
         root: usize,
         style: &ParagraphStyle,
-    ) -> Option<InlineSources> {
+    ) -> Option<InlineSources<'_>> {
         let node = &doc.nodes[root];
         if node.display() != DisplayValue::Block
             || matches!(node.children.as_slice(), [only] if matches!(doc.nodes[*only].data, crate::node::NodeData::Text(_)))
@@ -177,12 +186,17 @@ impl ScreenPass {
         {
             return None;
         }
-        Some(InlineSources::default())
+        Some(InlineSources {
+            entered: 0,
+            keep_styles: self.inline_styles.len(),
+            pass: self,
+        })
     }
+}
 
+impl InlineSources<'_> {
     pub(in crate::layout::ifc) fn open(
         &mut self,
-        items: &mut InlineSources,
         node: usize,
         children: usize,
         style: InlineStyle,
@@ -205,11 +219,12 @@ impl ScreenPass {
         if !zero || has_negative_zero(&style) || !small_style(&style) {
             return;
         }
-        let Some(style) = shared_style(&mut self.inline_styles, std::borrow::Cow::Owned(style))
+        let Some(style) =
+            shared_style(&mut self.pass.inline_styles, std::borrow::Cow::Owned(style))
         else {
             return;
         };
-        items.items.push(Item::Open {
+        self.pass.scratch.push(Item::Open {
             node,
             children,
             style,
@@ -219,39 +234,41 @@ impl ScreenPass {
     // Each accepted entry is either one text push or one inline box.
     // The child counts in preorder also specify every close position.
     // Any other kind of entry leaves an outstanding visit.
-    pub(in crate::layout::ifc) fn finish_inline(
-        &mut self,
-        sources: Option<InlineSources>,
-        root: usize,
-        style: &ParagraphStyle,
-    ) {
-        if let Some(sources) = sources
-            && !sources.items.is_empty()
-            && sources.entered == sources.items.len()
-            && let Some(style) =
-                shared_style(&mut self.inline_roots, std::borrow::Cow::Borrowed(style))
-        {
-            self.committed_styles = self.inline_styles.len();
-            let source = Source::Inline(sources.items);
-            if let Some((key, paragraph)) = self.take_previous(root)
-                && key.source == source
-                && *key.style == *style
-                && !paragraph.font_is_stale()
-            {
-                self.inline_match = Some(paragraph);
-            }
-            self.inputs.keys.push(Input {
-                root,
-                source,
-                style,
-            });
-        } else {
-            // A skipped node can invalidate a paragraph after several
-            // inline boxes. Leave those style slots for later roots.
-            self.inline_styles.truncate(self.committed_styles);
+    pub(in crate::layout::ifc) fn finish(mut self, root: usize, style: &ParagraphStyle) {
+        let pass = &mut *self.pass;
+        let len = pass.scratch.len();
+        if len == 0 || self.entered != len {
+            return;
         }
+        let Some(style) = shared_style(&mut pass.inline_roots, std::borrow::Cow::Borrowed(style))
+        else {
+            return;
+        };
+        self.keep_styles = pass.inline_styles.len();
+        // Even on a hit, keep this pass's shared styles. Reusing the old
+        // references could pin a separate set for each earlier edit.
+        let mut items = if let Some((key, paragraph)) = pass.take_previous(root)
+            && let Source::Inline(mut items) = key.source
+            && items.len() == len
+        {
+            if items == pass.scratch && *key.style == *style && !paragraph.font_is_stale() {
+                pass.inline_match = Some(paragraph);
+            }
+            items.clear();
+            items
+        } else {
+            Vec::with_capacity(len)
+        };
+        items.append(&mut pass.scratch);
+        pass.inputs.keys.push(Input {
+            root,
+            source: Source::Inline(items),
+            style,
+        });
     }
+}
 
+impl ScreenPass {
     // Both walks visit elements in increasing node order, even after
     // insertions, moves and removals. A root has at most one previous key.
     fn take_previous(&mut self, root: usize) -> Option<(Input, Paragraph)> {

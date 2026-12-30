@@ -98,6 +98,71 @@ fn screen_inline_records_leave_single_text_sharing_intact() {
 }
 
 #[test]
+fn screen_inline_keeps_only_the_storage_for_the_recorded_items() {
+    for spans in [1, 3, 17, 32] {
+        let pass = collect(4, spans, 2, 8, false);
+        assert_eq!(pass.inputs.keys.len(), 4);
+        for input in pass.inputs.keys {
+            let Source::Inline(items) = input.source else {
+                panic!()
+            };
+            assert_eq!(items.len(), 2 * spans);
+            assert_eq!(items.capacity(), items.len());
+        }
+    }
+}
+
+#[test]
+fn screen_inline_reuses_storage_and_releases_the_previous_pass_styles() {
+    let mut entries = Vec::new();
+    let mut f = block_fixture_with_ahem("", |doc, root| {
+        for _ in 0..3 {
+            let p = doc.append_element(Some(root), "p", Some("display:block"));
+            let span = doc.append_element(Some(p), "span", None::<&str>);
+            entries.push((p, doc.append_text(span, "text")));
+        }
+    });
+    let run = |doc: &mut Document| {
+        doc.mark_in_document_flags();
+        let cascade = raikiri_style::cascade(doc, &raikiri_style::build_rule_tree(doc)).unwrap();
+        crate::layout_single_page(doc, &cascade, raikiri_traits::PageBox::new()).unwrap();
+        let saved = doc.ifc.as_ref().unwrap().screen.as_ref().unwrap();
+        entries
+            .iter()
+            .map(|(p, _)| {
+                let (key, paragraph) = saved.0.iter().find(|(key, _)| key.root == *p).unwrap();
+                let Source::Inline(items) = &key.source else {
+                    panic!()
+                };
+                let Item::Open { style, .. } = &items[0] else {
+                    panic!()
+                };
+                (
+                    items.as_ptr(),
+                    items.len(),
+                    paragraph.id(),
+                    Arc::downgrade(style),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = run(&mut f.doc);
+    f.doc
+        .set_character_data(entries[1].1, "longer text")
+        .unwrap();
+    f.doc.append_text(entries[2].0, "tail");
+    let next = run(&mut f.doc);
+    assert_eq!(first[0].0, next[0].0);
+    assert_eq!(first[0].2, next[0].2);
+    assert_eq!(first[1].0, next[1].0);
+    assert_ne!(first[1].2, next[1].2);
+    assert_eq!(next[2].1, 3);
+    assert_ne!(first[2].2, next[2].2);
+    assert!(first.iter().all(|item| item.3.upgrade().is_none()));
+    assert!(next.iter().all(|item| item.3.ptr_eq(&next[0].3)));
+}
+
+#[test]
 fn screen_inline_shares_alternating_styles_across_paragraphs() {
     let pass = collect(16, 8, 2, 1024, false);
     let mut roots = HashSet::new();
