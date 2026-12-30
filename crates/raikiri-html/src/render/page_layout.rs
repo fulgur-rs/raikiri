@@ -96,9 +96,27 @@ impl PageLayout<'_, '_> {
         self.page_geometries_of_the_run().is_none_or(differ) || (self.run.is_aborted)()
     }
 
+    /// The first, left and right page geometries, when the first pass can
+    /// paginate with them alone. That pass resolves the images of the
+    /// document, so a document with images takes the normal passes, which
+    /// [`Self::unnamed_sides`] still extends.
+    fn page_sides(&self, document: &Document) -> Option<[ResolvedPageGeometry; 3]> {
+        let sides = self.unnamed_sides()?;
+        // A resolver may change intrinsic sizes or cancel a scheduled pass.
+        // Keep the normal sequence of calls for replaced images.
+        if (0..document.node_count()).any(|id| {
+            document
+                .get_node(id)
+                .is_some_and(|node| node.tag_name() == Some("img"))
+        }) {
+            return None;
+        }
+        Some(sides)
+    }
+
     // Use a periodic schedule only when the three unnamed contexts cover
     // the entire run. A selected name can change the size of any later page.
-    fn page_sides(&self, document: &Document) -> Option<[ResolvedPageGeometry; 3]> {
+    fn unnamed_sides(&self) -> Option<[ResolvedPageGeometry; 3]> {
         let mut contexts = self.page_geometries_of_the_run()?;
         let sides = [contexts.next()?, contexts.next()?, contexts.next()?];
         if contexts.next().is_some()
@@ -110,15 +128,6 @@ impl PageLayout<'_, '_> {
                     || area.height <= 0.0
             })
         {
-            return None;
-        }
-        // A resolver may change intrinsic sizes or cancel a scheduled pass.
-        // Keep the normal sequence of calls for replaced images.
-        if (0..document.node_count()).any(|id| {
-            document
-                .get_node(id)
-                .is_some_and(|node| node.tag_name() == Some("img"))
-        }) {
             return None;
         }
         Some(sides)
@@ -446,6 +455,24 @@ impl PageLayout<'_, '_> {
         mut pagination_truncated: bool,
     ) -> Result<bool, Stop> {
         let run = self.run;
+        // Pages past the end of a schedule take its last size by default, so
+        // a pass that adds pages at alternating sizes finds one more page
+        // than the pass before it. When the first, left and right contexts
+        // are the only ones of the run, the pages past the end alternate
+        // left and right as the run itself does.
+        let sides = self.unnamed_sides().is_some();
+        let max_pages = run.config.limits.max_document_pages;
+        let side_discovery = PageLayoutControl::for_geometry_discovery(max_pages)
+            .with_abort_check(run.is_aborted)
+            .with_page_sides();
+        let side_strict = PageLayoutControl::new(max_pages)
+            .with_abort_check(run.is_aborted)
+            .with_page_sides();
+        let (discovery_control, page_control) = if sides {
+            (&side_discovery, &side_strict)
+        } else {
+            (run.discovery_control, run.page_control)
+        };
         let mut page_geometries = self.page_geometries(slices);
         let mut geometry_converged = true;
         let mut schedule_changed = false;
@@ -474,9 +501,9 @@ impl PageLayout<'_, '_> {
             // the prefix needed to discover page geometry. Once the schedule is
             // stable, a strict pass confirms the final count.
             let scheduled_control = if geometry_varies {
-                run.discovery_control
+                discovery_control
             } else {
-                run.page_control
+                page_control
             };
             *slices = layout_pages_with_options(
                 document,
@@ -493,7 +520,7 @@ impl PageLayout<'_, '_> {
                 },
             )?;
             run.check_aborted()?;
-            pagination_truncated = geometry_varies && run.discovery_control.page_limit_reached();
+            pagination_truncated = geometry_varies && discovery_control.page_limit_reached();
             // A scheduled pass can change both page count and page selectors. Re-
             // resolve before the next iteration so the following schedule is
             // derived from the slices it will actually replace.
@@ -516,7 +543,7 @@ impl PageLayout<'_, '_> {
                             resolver: run.resolver,
                             base_url: run.base_url,
                         }),
-                        control: Some(run.page_control),
+                        control: Some(page_control),
                     },
                 )?;
                 run.check_aborted()?;
