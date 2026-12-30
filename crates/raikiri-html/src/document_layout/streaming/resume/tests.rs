@@ -1124,11 +1124,14 @@ fn alternating_page_heights_can_extend_a_five_article_checkpoint() {
     assert_eq!(*pages.0.borrow(), expected);
 }
 
+/// A page's width, height and text runs.
+type SizedPage = (f32, f32, Vec<String>);
+
 /// Each page's size and text.
 #[derive(Clone, Default)]
-struct PageSizes(Rc<RefCell<Vec<(f32, f32, Vec<String>)>>>);
+struct PageSizes(Rc<RefCell<Vec<SizedPage>>>);
 
-fn sized(page: &Page<'_>) -> (f32, f32, Vec<String>) {
+fn sized(page: &Page<'_>) -> SizedPage {
     let page_box = page.geometry().page_box;
     let texts = page
         .text_runs()
