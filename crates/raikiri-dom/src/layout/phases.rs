@@ -30,7 +30,8 @@ pub struct Profile {
     pub shape: Sample,
     /// Store the resulting paragraphs and mark their subtrees.
     pub install: Sample,
-    /// Resolve the intrinsic widths of a paragraph and its inline boxes.
+    /// Resolve a paragraph's intrinsic widths using the previously measured
+    /// sizes of its inline boxes.
     pub intrinsic: Sample,
     /// Lay out a segment of inline content, including retries.
     pub lines: Sample,

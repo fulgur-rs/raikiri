@@ -89,6 +89,8 @@ Clearing hidden boxes counts towards neither size nor placement.
 On a hit, a debug assertion measures the cell again to check its answer.
 `cell_width_checks` isolates those checks. They also contribute to the
 size request and dispatch counts. Release builds skip the checks.
+`intrinsic` covers paragraph sizing. It uses the sizes of inline boxes
+measured before that phase starts.
 `collect` covers element roots, including explicit table cells. It excludes
 anonymous table cells and standalone text items.
 `shape` counts newly built inline layout candidates. A single candidate can
