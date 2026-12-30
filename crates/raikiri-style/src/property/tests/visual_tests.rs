@@ -2529,26 +2529,46 @@ fn background_image_rejects_radial_gradient_negative_length() {
 }
 
 #[test]
-fn background_image_rejects_linear_gradient_double_position_stop() {
-    // Level 4's `<color-stop-length> = <length-percentage>{1,2}` (one
-    // stop, two positions) is deferred scope (`GradientColorStop` doc)
-    // — this pins that the second position is *rejected*, not silently
-    // discarded: after `parse_gradient_color_stop` consumes one
-    // `<length-percentage>`, the leftover `20%` token makes
-    // `parse_comma_separated`'s per-segment parse fail, dropping the
-    // whole declaration rather than producing a stop at `10%` alone.
+fn background_image_parses_linear_gradient_double_position_stop_as_solid_band() {
+    // `<length-percentage>{1,2}` (CSS Images 4 §3.5.1): one authored stop
+    // with two positions expands into two stops sharing the color, and the
+    // hint in front of it stays with the first of the two.
+    let gradient = expect_linear_gradient(parse(
+        "repeating-linear-gradient(45deg, #eee 0 8px, 10px, #fff 8px 16px)",
+        "background-image",
+    ));
+    let positions: Vec<_> = gradient.stops.iter().map(|stop| stop.position).collect();
+    let px = |value| Some(LengthPercentageOrCalc::Length(Length::Px(value)));
+    assert_eq!(positions, vec![px(0.0), px(8.0), px(8.0), px(16.0)]);
+    let hints: Vec<_> = gradient.stops.iter().map(|stop| stop.hint).collect();
+    assert_eq!(hints, vec![None, None, px(10.0), None]);
+    assert_eq!(gradient.stops[0].color, gradient.stops[1].color);
+    assert_eq!(gradient.stops[2].color, gradient.stops[3].color);
+}
+
+#[test]
+fn background_image_accepts_one_double_position_stop_as_the_whole_list() {
+    // After the expansion the list has its two stops.
+    let gradient =
+        expect_radial_gradient(parse("radial-gradient(red 10% 20%)", "background-image"));
+    assert_eq!(gradient.stops.len(), 2);
+    assert_eq!(gradient.stops[0].color, gradient.stops[1].color);
+}
+
+#[test]
+fn background_image_rejects_three_positions_or_a_lone_single_stop() {
     assert_eq!(
-        parse("linear-gradient(red 10% 20%, blue)", "background-image"),
+        parse("linear-gradient(red 10% 20% 30%, blue)", "background-image"),
         None
     );
+    assert_eq!(parse("linear-gradient(red 10%)", "background-image"), None);
 }
 
 #[test]
 fn background_image_parses_conic_gradient_double_angle_stop_as_solid_band() {
     // Double angles form a solid band: one authored stop expands into two
-    // single-position stops sharing the color. Unlike linear double
-    // positions, which stay rejected, conic doubles are required by the
-    // pinned quadrant cases such as red 0 25 percent.
+    // single-position stops sharing the color, as linear and radial
+    // double positions do.
     let gradient = expect_conic_gradient(parse(
         "conic-gradient(red 0deg 90deg, blue)",
         "background-image",

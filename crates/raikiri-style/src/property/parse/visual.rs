@@ -2287,19 +2287,65 @@ fn parse_gradient_stop_position<'i>(
     }
 }
 
-/// `<linear-color-stop> = <color> <length-percentage>?`
-/// (see [`GradientColorStop`]). The hint in front of the stop is filled in by
-/// [`parse_gradient_color_stop_list`].
+/// A color stop as written: its color and zero, one or two positions
+/// (`<linear-color-stop> = <color> <length-percentage>{1,2}?` and
+/// `<angular-color-stop> = <color> <angle-percentage>{1,2}?`, CSS Images 4
+/// §3.5.1). Two positions form a solid band of the stop color between them
+/// (for example `#eee 0 8px` covers 0..8px in `#eee`). The style values
+/// carry one optional position per stop, so a double position expands into
+/// two stops sharing the color in [`expand_authored_stops`].
+struct AuthoredStop<P> {
+    color: GradientStopColor,
+    positions: Vec<P>,
+}
+
+/// Parse one authored stop: the color, then up to two positions. The second
+/// position is only attempted after the first, so `red` yields no position
+/// and `red 0` does not consume the next stop.
+fn parse_authored_stop<'i, P>(
+    input: &mut Parser<'i, '_>,
+    parse_position: fn(&mut Parser<'i, '_>) -> Result<P, ParseError<'i, ()>>,
+) -> Result<AuthoredStop<P>, ParseError<'i, ()>> {
+    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
+    let mut positions = Vec::with_capacity(2);
+    while positions.len() < 2 {
+        match input.try_parse(parse_position) {
+            Ok(position) => positions.push(position),
+            Err(_) => break,
+        }
+    }
+    Ok(AuthoredStop { color, positions })
+}
+
+/// Expand authored stops into single-position stops (see [`AuthoredStop`]).
+/// The hint in front of a double-position stop stays with the first of the
+/// two entries. The list needs at least two stops after expansion, so one
+/// double-position stop alone is a valid list.
+fn expand_authored_stops<'i, P, S>(
+    input: &Parser<'i, '_>,
+    list: StopList<AuthoredStop<P>, P>,
+    make_stop: fn(GradientStopColor, Option<P>, Option<P>) -> S,
+) -> Result<ParsedStops<S>, ParseError<'i, ()>> {
+    let mut stops = Vec::with_capacity(list.stops.len() * 2);
+    for (hint, stop) in list.stops {
+        let mut positions = stop.positions.into_iter();
+        stops.push(make_stop(stop.color, positions.next(), hint));
+        stops.extend(positions.map(|position| make_stop(stop.color, Some(position), None)));
+    }
+    if stops.len() < 2 {
+        return Err(input.new_custom_error(()));
+    }
+    Ok(ParsedStops {
+        stops,
+        syntax: list.syntax,
+    })
+}
+
+/// `<linear-color-stop>` in authored form (see [`AuthoredStop`]).
 fn parse_gradient_color_stop<'i>(
     input: &mut Parser<'i, '_>,
-) -> Result<GradientColorStop, ParseError<'i, ()>> {
-    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
-    let position = input.try_parse(parse_gradient_stop_position).ok();
-    Ok(GradientColorStop {
-        color,
-        position,
-        hint: None,
-    })
+) -> Result<AuthoredStop<LengthPercentageOrCalc>, ParseError<'i, ()>> {
+    parse_authored_stop(input, parse_gradient_stop_position)
 }
 
 /// One comma-separated entry of a color stop list: a stop, or the transition
@@ -2363,9 +2409,9 @@ fn parse_stop_list_with_hints<'i, Stop, Hint>(
     Ok(StopList { stops, syntax })
 }
 
-/// `<color-stop-list>` (see the scope carving in [`GradientColorStop`]: at
-/// least two stops, with a transition hint allowed between two of them).
-/// Shared by `linear-gradient()` and `radial-gradient()`.
+/// `<color-stop-list>`: at least two stops after a double position
+/// expands (see [`AuthoredStop`]), with a transition hint allowed between two
+/// of them. Shared by `linear-gradient()` and `radial-gradient()`.
 fn parse_gradient_color_stop_list<'i>(
     input: &mut Parser<'i, '_>,
 ) -> Result<ParsedStops<GradientColorStop>, ParseError<'i, ()>> {
@@ -2374,103 +2420,35 @@ fn parse_gradient_color_stop_list<'i>(
         parse_gradient_color_stop,
         parse_gradient_stop_position,
     )?;
-    if list.stops.len() < 2 {
-        return Err(input.new_custom_error(()));
-    }
-    Ok(ParsedStops {
-        stops: list
-            .stops
-            .into_iter()
-            .map(|(hint, stop)| GradientColorStop { hint, ..stop })
-            .collect(),
-        syntax: list.syntax,
+    expand_authored_stops(input, list, |color, position, hint| GradientColorStop {
+        color,
+        position,
+        hint,
     })
 }
 
-/// Authored `<angular-color-stop> = <color> <color-stop-angle>{1,2}?`
-/// (see [`AngularColorStop`]).
-///
-/// CSS Images 4 §3.5.1 allows one or two `<angle-percentage>` positions per
-/// stop. Two positions form a solid band of the stop color between them
-/// (for example `red 0 25%` covers 0%..25% in red). The paint layer only
-/// consumes single-position [`AngularColorStop`] entries, so a double
-/// position expands here into two entries sharing the same color.
-struct AngularStopAuthored {
-    color: GradientStopColor,
-    first: Option<AnglePercentage>,
-    second: Option<AnglePercentage>,
-}
-
-/// One comma-separated `<angular-color-stop>` in authored form (see
-/// [`AngularStopAuthored`]). Parse the color, then up to two
-/// `<angle-percentage>` positions. The second is only attempted when the
-/// first matched, so `red` yields `(None, None)` and `red 0` yields
-/// `(Some(0), None)` rather than consuming the next stop.
+/// `<angular-color-stop>` in authored form (see [`AuthoredStop`]).
 fn parse_angular_color_stop_authored<'i>(
     input: &mut Parser<'i, '_>,
-) -> Result<AngularStopAuthored, ParseError<'i, ()>> {
-    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
-    let first = input.try_parse(parse_angle_percentage).ok();
-    let second = if first.is_some() {
-        input.try_parse(parse_angle_percentage).ok()
-    } else {
-        None
-    };
-    Ok(AngularStopAuthored {
-        color,
-        first,
-        second,
-    })
+) -> Result<AuthoredStop<AnglePercentage>, ParseError<'i, ()>> {
+    parse_authored_stop(input, parse_angle_percentage)
 }
 
 /// `<angular-color-stop-list>`: conic version of [`parse_gradient_color_stop_list`]
-/// (with the same two-stop minimum and the same rules for hints). Double
-/// positions expand into two single-position [`AngularColorStop`] entries (see
-/// [`AngularStopAuthored`]); the hint in front of such a stop stays with the
-/// first of the two.
+/// (with the same two-stop minimum, the same rules for hints and the same
+/// expansion of double positions).
 fn parse_angular_color_stop_list<'i>(
     input: &mut Parser<'i, '_>,
 ) -> Result<ParsedStops<AngularColorStop>, ParseError<'i, ()>> {
-    let authored = parse_stop_list_with_hints(
+    let list = parse_stop_list_with_hints(
         input,
         parse_angular_color_stop_authored,
         parse_angle_percentage,
     )?;
-    let mut stops = Vec::with_capacity(authored.stops.len() * 2);
-    for (hint, stop) in authored.stops {
-        match (stop.first, stop.second) {
-            (None, None) => stops.push(AngularColorStop {
-                color: stop.color,
-                position: None,
-                hint,
-            }),
-            (Some(first), None) => stops.push(AngularColorStop {
-                color: stop.color,
-                position: Some(first),
-                hint,
-            }),
-            (Some(first), Some(second)) => {
-                stops.push(AngularColorStop {
-                    color: stop.color,
-                    position: Some(first),
-                    hint,
-                });
-                stops.push(AngularColorStop {
-                    color: stop.color,
-                    position: Some(second),
-                    hint: None,
-                });
-            }
-            // cov:ignore: unreachable by construction, second is only parsed when first matched
-            (None, Some(_)) => return Err(input.new_custom_error(())),
-        }
-    }
-    if stops.len() < 2 {
-        return Err(input.new_custom_error(()));
-    }
-    Ok(ParsedStops {
-        stops,
-        syntax: authored.syntax,
+    expand_authored_stops(input, list, |color, position, hint| AngularColorStop {
+        color,
+        position,
+        hint,
     })
 }
 

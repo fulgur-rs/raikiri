@@ -9888,13 +9888,14 @@ pub struct UnboundedColor {
 /// `<radial-gradient-syntax>` (CSS Images 3 §3.4.1 "Color Stop Lists";
 /// Level 4 §3.5.1 retains the same production).
 ///
-/// This crate implements the CSS Images 3 baseline grammar
-/// `<color-stop-list> = <linear-color-stop> , [ <linear-color-hint>? ,
-/// <linear-color-stop> ]#` with `<linear-color-stop> = <color>
-/// <length-percentage>?`. A transition hint is stored on the stop that
-/// follows it ([`Self::hint`]). It does not support the Level 4 addition
-/// `<color-stop-length> = <length-percentage>{1,2}` (two positions for one
-/// stop, producing a band of the same color).
+/// The grammar is `<color-stop-list> = <linear-color-stop> , [
+/// <linear-color-hint>? , <linear-color-stop> ]#` with `<linear-color-stop>
+/// = <color> <length-percentage>{1,2}?`. One stop carries a single optional
+/// position; an authored double position such as `#eee 0 8px` (a band of
+/// one color) expands at parse time into two stops (`#eee 0`, `#eee 8px`)
+/// with the same color, as for [`AngularColorStop`]. A transition hint is
+/// stored on the stop that follows it ([`Self::hint`]); for a double
+/// position it belongs to the first of the two entries.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientColorStop {
