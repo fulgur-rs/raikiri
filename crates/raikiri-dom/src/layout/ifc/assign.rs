@@ -10,8 +10,9 @@ use super::boxes::IfcBoxKind;
 use super::error::IfcError;
 use super::first_letter::FloatedLetter;
 use super::projection::{
-    GeneratedCounters, ProjectedBuilder, ProjectedIfc, box_kind, has_line_making_generated_text,
-    project_anonymous_cell_builder, project_ifc_builder_with, project_ifc_text_run_builder,
+    GeneratedCounters, ProjectedBuilder, ProjectedIfc, TextStyles, box_kind,
+    has_line_making_generated_text, project_anonymous_cell_builder, project_ifc_builder_with,
+    project_ifc_text_run_builder,
 };
 use super::root::{IfcBuildMode, IfcRoot, IfcState, RetainedKey, RetainedParagraphs};
 use super::style;
@@ -616,6 +617,7 @@ fn collect_candidates(
     mut screen: Option<&mut ScreenPass>,
 ) -> Result<Vec<Candidate>, LayoutError> {
     let mut candidates = Vec::new();
+    let mut styles = TextStyles::default();
     // Elements inside a `display: none` subtree generate no boxes, so their
     // paragraphs would be shaped for nothing.
     let mut stack = Vec::new();
@@ -640,6 +642,7 @@ fn collect_candidates(
                     cascade,
                     &state.fonts,
                     &state.limits,
+                    &mut styles,
                     screen.as_deref_mut(),
                 )
                 .map_err(|error| projection_error(idx, error))?

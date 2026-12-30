@@ -1854,6 +1854,124 @@ fn a_counter_snapshot_error_during_build_preserves_its_limit() {
     ));
 }
 
+fn repeated_text_styles(styles: &[&str], repeats: usize) -> Fixture {
+    let mut f = block_fixture("text-box-trim:trim-both", |doc, root| {
+        for _ in 0..repeats {
+            for css in styles {
+                let p = doc.append_element(Some(root), "p", Some(&format!("display:block;{css}")));
+                doc.append_text(p, "i");
+            }
+        }
+    });
+    enable(&mut f);
+    // Make sharing explicit, independently of cascade optimizations.
+    let roots = &f.doc.nodes[f.root].children;
+    let mut ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+    for (i, &root) in roots.iter().enumerate() {
+        ids[root] = roots[i % styles.len()];
+    }
+    f.cascade = f.cascade.extract(&ids);
+    f
+}
+
+#[test]
+fn plain_text_styles_are_projected_once_per_shared_style_in_a_pass() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(
+        &[
+            "text-transform:uppercase",
+            "text-indent:2px",
+            "font-size:14px",
+        ],
+        4,
+    );
+    for _ in 0..2 {
+        IFC_ROOT_STYLES.set(0);
+        assign(&mut f);
+        assert_eq!(IFC_ROOT_STYLES.get(), 3);
+        let texts = line_texts(&f.doc);
+        assert_eq!(texts.len(), 12);
+        let trim = |i: usize| {
+            f.doc.nodes[texts[i].0]
+                .ifc
+                .as_ref()
+                .unwrap()
+                .options
+                .text_box_trim
+        };
+        use shodo::style::TextBoxTrim;
+        assert_eq!(trim(0), TextBoxTrim::TrimStart);
+        assert_eq!(trim(3), TextBoxTrim::None);
+        assert_eq!(trim(11), TextBoxTrim::TrimEnd);
+        for (i, (_, lines)) in texts.iter().enumerate() {
+            assert_eq!(lines, &[if i % 3 == 0 { "I" } else { "i" }]);
+        }
+    }
+}
+
+#[test]
+fn plain_text_styles_require_matching_language_and_vertical_context() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(&["text-transform:uppercase"], 6);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (&root, lang) in roots.iter().zip(["en", "tr", "TR", "en", "tr", "en"]) {
+        f.doc.set_element_attribute(root, "lang", lang).unwrap();
+    }
+    f.doc.nodes[roots[3]].under_vertical_writing = true;
+    f.doc.nodes[roots[5]].under_vertical_writing = true;
+    IFC_ROOT_STYLES.set(0);
+    assign(&mut f);
+    let texts = line_texts(&f.doc);
+    assert_eq!(texts.len(), 6);
+    for ((_, lines), expected) in texts.iter().zip(["I", "İ", "İ", "I", "İ", "I"]) {
+        assert_eq!(lines, &[expected]);
+    }
+    assert_eq!(IFC_ROOT_STYLES.get(), 3);
+}
+
+#[test]
+fn plain_text_styles_resolve_language_once_on_a_miss() {
+    use crate::layout::test_support::IFC_LANGUAGE_LOOKUPS;
+
+    let mut f = repeated_text_styles(&["text-transform:uppercase"], 10);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (i, &root) in roots.iter().enumerate() {
+        let lang = ["tr", "de", "en", "ja", "fr"][i % 5];
+        f.doc.set_element_attribute(root, "lang", lang).unwrap();
+    }
+    IFC_LANGUAGE_LOOKUPS.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_LANGUAGE_LOOKUPS.get(), roots.len());
+    let texts = line_texts(&f.doc);
+    for (i, (_, lines)) in texts.iter().enumerate() {
+        assert_eq!(lines, &[if i % 5 == 0 { "İ" } else { "I" }]);
+    }
+}
+
+#[test]
+fn plain_text_styles_can_be_evicted_and_rebuilt() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(
+        &[
+            "text-transform:uppercase",
+            "font-size:11px",
+            "font-size:12px",
+            "font-size:13px",
+            "font-size:14px",
+        ],
+        2,
+    );
+    IFC_ROOT_STYLES.set(0);
+    assign(&mut f);
+    let texts = line_texts(&f.doc);
+    assert_eq!(texts.len(), 10);
+    assert_eq!(texts[5].1, ["I"]);
+    assert!(IFC_ROOT_STYLES.get() > 5);
+}
+
 #[test]
 fn plain_blocks_and_cells_skip_the_descendant_walk() {
     use crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS;
@@ -2399,6 +2517,7 @@ fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
                 &fixture.cascade,
                 &fonts,
                 &Limits::default(),
+                &mut TextStyles::default(),
                 Some(&mut pass),
             )
             .unwrap();
