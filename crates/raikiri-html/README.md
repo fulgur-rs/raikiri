@@ -60,6 +60,45 @@ and debug formatting make this example unsuitable for timing.
   These counts describe engine calls, not internal font or line-break searches.
   Cache reuse and thread count can change physical work.
 
+### Layout phases
+
+Use `layout_phases` to find which part of single-page layout repeats work
+after a width change or a local edit. Choose `paragraphs`, `spans`, `auto`
+or `fixed`. The second argument sets the paragraph or table row count.
+
+```bash
+cargo run --locked -p raikiri-html --example layout_phases \
+  --features rendering-diagnostics -- paragraphs 1000
+cargo run --locked -p raikiri-html --example layout_phases \
+  --features rendering-diagnostics -- auto 1000
+```
+
+The example uses bundled Ahem and serial paragraph layout. It runs the same
+document at 600, 600, 220 and 600 CSS pixels, replaces the middle text node's
+data, then lays it out once more at 600. Every step has a fresh cascade.
+The measured interval covers layout only. Stdout is CSV with calls, elapsed
+nanoseconds, successful allocation requests and cumulative requested bytes
+per phase. Reallocations count their full new size. Stderr gives the existing
+paragraph, character and line counters for each step.
+
+Compare `measure_requests` and `place_requests` with `measure` and `place`
+to see how often box requests reach dispatch. Some requests return early or
+start further probes, so the difference alone cannot give a cache hit count.
+Clearing hidden boxes counts towards neither size nor placement.
+`collect` covers element roots, including explicit table cells. It excludes
+anonymous table cells and standalone text items.
+`shape` counts newly built inline layout candidates. A single candidate can
+shape multiple paragraphs for block-level generated content.
+`lines` counts inline layout segments, each of which can contain multiple
+lines. Recursive calls count individually. Their time and allocations are
+charged once to the outermost call.
+Different phases overlap. Use `total` for the whole pass.
+
+The phase probes require both debug assertions and `rendering-diagnostics`.
+The counting allocator belongs to this example only and samples the driving
+thread. Use a separate uninstrumented release build for speed comparisons
+and the memory benchmarks in `raikiri-bench` for peak live heap.
+
 ### Reference observation
 
 On the paragraph fixture above (base revision `b842bcb39` plus instrumentation,
