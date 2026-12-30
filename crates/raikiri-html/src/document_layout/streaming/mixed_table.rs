@@ -10,7 +10,7 @@ pub(super) struct MixedTableOptions<'a> {
     pub(super) fixed_ranges: bool,
     pub(super) page_limit: u32,
     pub(super) signal: Option<&'a raikiri_traits::AbortSignal>,
-    pub(super) needs_replay: &'a std::cell::Cell<bool>,
+    pub(super) needs_replay: &'a dyn Fn() -> bool,
 }
 
 pub(super) enum RangeResult {
@@ -219,7 +219,7 @@ pub(super) fn stage(
             } else {
                 None
             };
-            if needs_replay.get() || (final_group && next < total && ending.is_none()) {
+            if needs_replay() || (final_group && next < total && ending.is_none()) {
                 return Ok(None);
             }
 
@@ -241,7 +241,9 @@ pub(super) fn stage(
             let Some(count) = prefix else {
                 return Ok(None);
             };
-            if count as usize != prefix_pages || rows.next != cut {
+            // A sink can change shared fonts even when it accepts a range.
+            // Do not mix a stale template with newly laid out exception rows.
+            if count as usize != prefix_pages || rows.next != cut || needs_replay() {
                 return Ok(None);
             }
 
@@ -253,6 +255,7 @@ pub(super) fn stage(
                 if !sink
                     .stage_table_page(StreamPage::from_window(&central, j, count, count + 1))
                     .map_err(RenderError::Io)?
+                    || needs_replay()
                 {
                     return Ok(None);
                 }
@@ -291,6 +294,7 @@ pub(super) fn stage(
             };
             if let Some(n) = suffix
                 && n as usize == suffix_pages
+                && !needs_replay()
             {
                 return Ok(Some(count + n));
             }

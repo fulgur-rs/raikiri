@@ -2244,7 +2244,7 @@ fn stream_table_windows<S: PageSink>(
                 window_size: window_size.get(),
                 page_limit,
                 signal: config.signal.as_ref(),
-                needs_replay: &needs_replay,
+                needs_replay: &|| needs_replay.get() || fonts_changed(),
             };
             let result = mixed_table::stage(windows, sink, &sample, options, render);
             if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {

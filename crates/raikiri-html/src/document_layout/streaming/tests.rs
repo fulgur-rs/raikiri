@@ -52,12 +52,38 @@ struct Record {
     register_on_discard: Option<shodo::font::FontCollection>,
     register_on_decline: Option<shodo::font::FontCollection>,
     register_on_request: Option<shodo::font::FontCollection>,
+    register_on_part: Option<(TablePart, shodo::font::FontCollection)>,
     abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
     discarded: usize,
     fail_finish: bool,
     fail_on_page: Option<u32>,
     abort_on_page: Option<(u32, AbortController)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TablePart {
+    Prefix,
+    Page,
+    Suffix,
+}
+
+fn register_latin(fonts: &shodo::font::FontCollection) {
+    let face = include_bytes!(
+        "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+    );
+    fonts.register(face.to_vec()).unwrap();
+}
+
+impl Record {
+    fn accept_part(&mut self, part: TablePart) {
+        if let Some((target, fonts)) = &self.register_on_part
+            && part == *target
+        {
+            register_latin(fonts);
+            self.register_on_part = None;
+        }
+    }
 }
 
 impl PageSink for &mut Record {
@@ -157,6 +183,11 @@ impl PageSink for &mut Record {
                 count.div_ceil(middle)
             };
             self.staged.extend((0..pages).map(|i| i as u32));
+            self.accept_part(if rows.ends_table() {
+                TablePart::Suffix
+            } else {
+                TablePart::Prefix
+            });
             if let Some(controller) = &self.abort_after_range {
                 controller.abort();
             }
@@ -207,6 +238,7 @@ impl PageSink for &mut Record {
         self.offered_table_pages += 1;
         if self.stage_before.is_some_and(|limit| page.index() < limit) {
             self.staged.push(page.index());
+            self.accept_part(TablePart::Page);
             if let Some((index, controller)) = &self.abort_on_page
                 && *index == page.index()
             {
@@ -3333,6 +3365,66 @@ fn mixed_range_fixture(
         .unwrap();
     (html, RenderResources::new().fonts(fonts))
 }
+
+#[test]
+fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
+    let render = |tail: bool, part: Option<TablePart>| {
+        let (html, resources) =
+            mixed_range_fixture(1100, |i| if tail { i >= 1040 } else { i == 650 });
+        let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
+        let shared = resources.inline_engine_fonts();
+        let mut sink = Record {
+            inspect_sample: part.is_some(),
+            accept_ranges: part.is_some(),
+            glyph_budget: 32 << 20,
+            ..Default::default()
+        };
+        if let Some(part) = part {
+            sink.register_on_part = Some((part, shared));
+            sink.stage_before = Some(u32::MAX);
+        } else {
+            register_latin(&shared);
+        }
+        let mut stream = StreamingLayout::new(
+            &resources,
+            Default::default(),
+            Default::default(),
+            &mut sink,
+        );
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let summary = completed(stream.finish().unwrap());
+        assert!(sink.finished);
+        (summary.page_count, sink)
+    };
+    for tail in [true, false] {
+        let (expected, reference) = render(tail, None);
+        let parts: &[TablePart] = if tail {
+            &[TablePart::Prefix, TablePart::Page]
+        } else {
+            &[TablePart::Suffix]
+        };
+        for &part in parts {
+            let (actual, sink) = render(tail, Some(part));
+            assert!(
+                sink.register_on_part.is_none(),
+                "{part:?} {:?}",
+                sink.mixed_ranges
+            );
+            assert_eq!(actual, expected, "{part:?}");
+            assert!(sink.staged.is_empty());
+            assert!(sink.discarded > 0);
+            assert_eq!(sink.pages, reference.pages);
+            match part {
+                TablePart::Prefix => assert_eq!(sink.offered_table_pages, 0),
+                TablePart::Page => assert_eq!(sink.offered_table_pages, 1),
+                TablePart::Suffix => assert!(sink.offered_table_pages > 0),
+            }
+        }
+    }
+}
+
 #[test]
 fn mixed_ranges_roll_back_when_the_final_range_fails() {
     let (html, resources) = mixed_range_fixture(3000, |i| matches!(i, 450 | 1600 | 2400));
