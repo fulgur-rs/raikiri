@@ -288,9 +288,11 @@ fn target_counters_lay_out_the_whole_document() {
     for style in [
         "a::after { content: target-counter('#p50', page) }",
         "a { --to: target-counter('#p50', page) } a::after { content: var(--to) }",
+        "a::after { content: var(--to) }",
     ] {
         let html = format!(
-            "<!doctype html><style>{style}</style><body><a href='#p50'>to</a>{}</body>",
+            "<!doctype html><style>{style}</style><body>\
+             <a href='#p50' style=\"--to: target-counter('#p50', page)\">to</a>{}</body>",
             paragraphs(60, 60)
         );
         let (expected, _) = batch(&html);

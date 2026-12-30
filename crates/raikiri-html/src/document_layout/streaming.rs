@@ -886,7 +886,8 @@ impl Settings<'_, '_> {
         let uncascaded = finish_document(parsed, &options).map_err(RenderError::Parse)?;
         // `target-counter()` shows where later content lands, and the
         // counters it reaches.
-        let forward_dependent = forward_dependent && {
+        let asked = forward_dependent;
+        let forward_dependent = asked && {
             let rules = build_rule_tree(&uncascaded);
             rules.has_forward_dependent_selectors() || rules.looks_up_target_counters()
         };
@@ -908,6 +909,10 @@ impl Settings<'_, '_> {
             let all: Vec<usize> = late.iter().chain(hidden).copied().collect();
             document = self.hide_elements(document, &all)?;
         }
+        // Generated content can also reach `target-counter()` through custom
+        // properties that style attributes set, which no rule shows.
+        let forward_dependent = forward_dependent
+            || (asked && !super::targets::references(document.dom(), &document.cascade).is_empty());
         // Both passes see this exact snapshot, media context and device scale.
         // Registered properties, font loading and tighter limits can change
         // either the result or the error reported by the layout pass.
