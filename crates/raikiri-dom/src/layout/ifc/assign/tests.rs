@@ -2378,6 +2378,58 @@ fn screen_inline_edits_keep_unrelated_runs_and_follow_style_changes() {
 }
 
 #[test]
+fn screen_inline_hits_follow_font_changes_and_do_not_survive_a_sibling_failure() {
+    let mut f = many_paragraphs(2);
+    let doc = &mut f.doc;
+    let root = f.root;
+    let span = doc.append_element(Some(root), "span", None::<&str>);
+    doc.append_text(span, "tail");
+    let sibling = doc.nodes[doc.parent_of(root).unwrap()].children[1];
+    let text = doc.nodes[sibling].children[0];
+    let fonts = ahem_fonts();
+    doc.set_font_collection_with_limits(
+        fonts.clone(),
+        Limits {
+            max_shaped_glyphs: Some(32),
+            ..Limits::default()
+        },
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    screen_layout(doc, 200.0).unwrap();
+    assert_eq!(shape_id(doc, root), original);
+
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let updated = shape_id(doc, root);
+    assert_ne!(updated, original);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), updated);
+
+    doc.set_character_data(text, &"x".repeat(64)).unwrap();
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == sibling
+    ));
+    assert!(doc.nodes[root].ifc.is_none());
+    doc.set_character_data(text, "fixed").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), updated);
+
+    doc.set_font_collection_with_limits(
+        fonts,
+        Limits {
+            max_text_bytes: Some(18),
+            ..Limits::default()
+        },
+    );
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == root
+    ));
+}
+
+#[test]
 fn screen_inline_skips_only_paragraphs_that_have_generated_content() {
     let mut blocks = Vec::new();
     let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
