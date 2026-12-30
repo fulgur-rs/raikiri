@@ -210,6 +210,33 @@ fn screen_inline_skipped_roots_release_their_style_slots() {
 }
 
 #[test]
+fn screen_inline_full_root_styles_release_the_skipped_child_style() {
+    let mut ids = Vec::new();
+    let fixture = block_fixture_with_ahem("", |doc, root| {
+        for spacing in (0..9).chain([0]) {
+            let css = format!("display:block;word-spacing:{spacing}px");
+            let paragraph = doc.append_element(Some(root), "p", Some(css.as_str()));
+            ids.push(paragraph);
+            let style = if spacing == 8 {
+                "word-spacing:0;letter-spacing:1px"
+            } else {
+                "word-spacing:0"
+            };
+            let span = doc.append_element(Some(paragraph), "span", Some(style));
+            doc.append_text(span, "a b");
+        }
+    });
+    let pass = project(&fixture, ids.clone());
+    // The ninth root cannot be saved. The last one reuses the first style.
+    ids.remove(8);
+    let saved: Vec<_> = pass.inputs.keys.iter().map(|input| input.root).collect();
+    assert_eq!(saved, ids);
+    assert_eq!(pass.inline_roots.len(), 8);
+    assert_eq!(pass.inline_styles.len(), 1);
+    assert!(pass.scratch.is_empty());
+}
+
+#[test]
 fn screen_inline_limits_only_apply_to_reuse() {
     assert_eq!(collect(1, 32, 8, 256, false).inputs.keys.len(), 1);
     assert!(collect(1, 33, 2, 256, false).inputs.keys.is_empty());
