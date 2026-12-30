@@ -461,6 +461,9 @@ pub struct Document {
     /// between printing and showing on screen (see
     /// [`Document::set_fragmentation_media`]).
     fragmentation_media: raikiri_style::MediaType,
+    /// The counters at the targets of `target-counter()` and
+    /// `target-counters()` (see [`Document::set_target_values`]).
+    target_values: Option<std::sync::Arc<crate::TargetValues>>,
     /// The document base URL (HTML §2.4.1), against which paint resolves
     /// the relative `url()` values left in computed values, such as those
     /// of a `style` attribute.
@@ -711,6 +714,7 @@ impl Document {
             column_rules: std::collections::BTreeMap::new(),
             quirks_mode: QuirksMode::default(),
             fragmentation_media: raikiri_style::MediaType::Print,
+            target_values: None,
             base_url: None,
         }
     }
@@ -2212,6 +2216,7 @@ impl Document {
             column_rules: _,
             quirks_mode,
             fragmentation_media,
+            target_values,
             base_url,
         } = self;
 
@@ -2267,6 +2272,7 @@ impl Document {
         document.stylesheets = stylesheets.clone();
         document.quirks_mode = *quirks_mode;
         document.fragmentation_media = *fragmentation_media;
+        document.target_values = target_values.clone();
         document.base_url = base_url.clone();
         document.layout_dirty = true;
         document.flags_dirty = true;
@@ -3328,6 +3334,21 @@ impl Document {
     /// [`Document::set_fragmentation_media`]).
     pub fn fragmentation_media(&self) -> raikiri_style::MediaType {
         self.fragmentation_media
+    }
+
+    /// Set the counters that `target-counter()` and `target-counters()` read
+    /// at the elements their URLs name, as an earlier layout of this document
+    /// found them. Without values these functions generate nothing.
+    pub fn set_target_values(&mut self, values: Option<std::sync::Arc<crate::TargetValues>>) {
+        if self.target_values != values {
+            self.target_values = values;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// The values set with [`Document::set_target_values`].
+    pub fn target_values(&self) -> Option<&crate::TargetValues> {
+        self.target_values.as_deref()
     }
 
     // ─── base URL ───────────────────

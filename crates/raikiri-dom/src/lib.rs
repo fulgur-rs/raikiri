@@ -71,6 +71,8 @@ pub use running::{
     resolve_page_geometry, used_running_element_width,
 };
 mod target;
+mod target_values;
+pub use target_values::{TargetValues, fragment_of, target_counter_references};
 
 mod column_rules;
 pub mod document;
@@ -135,7 +137,7 @@ pub use margin_boxes::MarginBoxContentImage;
 pub use margin_boxes::{
     DeferredGlyph, DeferredSlot, DeferredValue, MarginBox, MarginBoxBackgroundImage,
     MarginBoxBorder, MarginBoxNamedValues, MarginBoxPageContext, MarginBoxRunning, MarginBoxText,
-    page_margin_boxes, page_margin_boxes_with_values,
+    page_counter, page_margin_boxes, page_margin_boxes_with_values,
 };
 pub use margin_boxes::{margin_box_content_image_urls, page_margin_box_content_image_urls};
 pub use node::{CanvasBitmap, CanvasBitmapError, ElementData, Node, NodeData, NodeFlags, TextData};

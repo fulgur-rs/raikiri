@@ -405,22 +405,16 @@ fn content_component(component: &ContentComponent) -> u64 {
             str_heap(name) + fallback.as_ref().map_or(0, str_heap)
         }
         ContentComponent::TargetCounter { url, name, style } => {
-            url.capacity() as u64 + str_heap(name) + counter_style(style)
+            url.heap_bytes() + str_heap(name) + counter_style(style)
         }
         ContentComponent::TargetCounters {
             url,
             name,
             separator,
             style,
-        } => {
-            url.capacity() as u64
-                + str_heap(name)
-                + separator.capacity() as u64
-                + counter_style(style)
-        }
-        ContentComponent::TargetText { url, .. } | ContentComponent::Image { url, .. } => {
-            url.capacity() as u64
-        }
+        } => url.heap_bytes() + str_heap(name) + separator.capacity() as u64 + counter_style(style),
+        ContentComponent::TargetText { url, .. } => url.heap_bytes(),
+        ContentComponent::Image { url, .. } => url.capacity() as u64,
         _ => 0,
     }
 }

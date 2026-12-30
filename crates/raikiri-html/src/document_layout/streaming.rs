@@ -461,7 +461,9 @@ pub enum StreamStatus<T> {
 /// In long streams the interval is always at
 /// least an eighth of the input last cascaded, keeping total cascade work
 /// proportional to input size. Style sheets with selectors that depend on later
-/// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
+/// content (such as `:last-child`), and documents whose generated content
+/// uses `target-counter()` or `target-counters()`, hold every page until the
+/// end. Once pages are delivered, later layouts
 /// usually resume after them, so the content of delivered pages takes no
 /// more layout time or layout memory; the parsed document itself is kept
 /// whole. Documents with `target-counter()`-style
@@ -541,8 +543,10 @@ pub struct StreamingLayout<'r, 'a, S> {
     parsed_bytes: u64,
     /// Value of `parsed_bytes` when the last checkpoint copied the document.
     cascaded_bytes: u64,
-    /// The style sheets hold selectors that depend on later content, so no
-    /// page is final before the input ends: later checkpoints are skipped.
+    /// The style sheets hold selectors that depend on later content, or
+    /// generated content reads counters at other elements with
+    /// `target-counter()`, so no page is final before the input ends: later
+    /// checkpoints are skipped.
     no_final_pages: bool,
     /// Checkpoints that cascaded the document.
     #[cfg(test)]
@@ -880,7 +884,7 @@ impl Settings<'_, '_> {
             .parse_options(&extra_stylesheets, network_ref);
         let limits = self.resources.parse_limits();
         let uncascaded = finish_document(parsed, &options).map_err(RenderError::Parse)?;
-        let forward_dependent =
+        let dependent_selectors =
             forward_dependent && build_rule_tree(&uncascaded).has_forward_dependent_selectors();
         let mut document = assemble_resolved(
             &self.resources,
@@ -890,6 +894,10 @@ impl Settings<'_, '_> {
             &limits,
             None,
         )?;
+        // `target-counter()` shows where later content lands, and the
+        // values it shows from later counters.
+        let forward_dependent = dependent_selectors
+            || forward_dependent && super::targets::looks_up_target_counters(&document.cascade);
 
         let late =
             late_nodes_from.map_or_else(Vec::new, |from| late_fixed_elements(&document, from));

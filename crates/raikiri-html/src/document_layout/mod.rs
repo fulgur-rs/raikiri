@@ -6,6 +6,7 @@ mod navigation;
 mod page;
 mod running;
 mod streaming;
+mod targets;
 
 pub use dom_view::DomView;
 pub use navigation::{Anchor, AnchorIndex, Link};
@@ -28,7 +29,7 @@ pub use raikiri_dom::{
     TextShadow,
 };
 
-use crate::render::{PipelineInputs, PipelineOutput, PipelineRun, run_pipeline};
+use crate::render::{PipelineInputs, PipelineOutput, PipelineRun, run_pipeline_with_targets};
 use crate::svg_rendering::SvgSettings;
 use crate::{ConsumerPropertyRegistration, HtmlDocument, RenderResources, SvgRendering};
 use raikiri_traits::{
@@ -257,26 +258,93 @@ pub(crate) fn layout_resumed<'r>(
         resources => resources,
     };
     let signal = config.signal.clone();
-    let run = run_pipeline(
-        doc,
-        defaults,
-        &config,
-        PipelineInputs {
-            resources,
-            consumer_properties,
-            // Coerced to the shorter borrow of `operation`.
-            property_observer: property_observer
-                .map(|observer| -> &mut dyn crate::ConsumerPropertyObserver { observer }),
-            preload_background_images,
-            resume,
-            shared_fetches,
-        },
-    )?;
-    let mut out = match run {
-        PipelineRun::Completed(out) => out,
-        PipelineRun::Aborted => return Ok(Some(LayoutStatus::Aborted)),
-        PipelineRun::NotResumed => return Ok(None),
+    let lay_out = |targets| {
+        run_pipeline_with_targets(
+            doc,
+            defaults.clone(),
+            &config,
+            PipelineInputs {
+                resources,
+                consumer_properties,
+                // The events are delivered once the layout is final, below.
+                property_observer: None,
+                preload_background_images,
+                resume,
+                shared_fetches,
+            },
+            targets,
+        )
     };
+    let finish = |run| match run {
+        PipelineRun::Completed(out) => complete_layout(
+            out,
+            svg.clone(),
+            max_running_layout_entries,
+            resume,
+            signal.as_ref(),
+        ),
+        PipelineRun::Aborted => Ok(Some(LayoutStatus::Aborted)),
+        PipelineRun::NotResumed => Ok(None),
+    };
+    let mut status = finish(lay_out(None)?)?;
+    // `target-counter()` and `target-counters()` read the counters of the
+    // elements they name, the page among them, which only a layout finds.
+    // A layout that resumes on later pages leaves the earlier targets out,
+    // so it keeps what its first layout shows.
+    let mut targets = None;
+    for _ in 0..if resume.is_some() {
+        0
+    } else {
+        MAX_TARGET_LAYOUTS
+    } {
+        let Some(LayoutStatus::Completed(laid_out)) = &status else {
+            break;
+        };
+        let references = targets::references(&laid_out.out.document, &laid_out.out.cascade);
+        if references.is_empty() {
+            break;
+        }
+        let found = std::sync::Arc::new(targets::values(laid_out, &references));
+        if targets.as_ref() == Some(&found) {
+            break;
+        }
+        targets = Some(std::sync::Arc::clone(&found));
+        status = finish(lay_out(Some(found))?)?;
+    }
+    if let (Some(LayoutStatus::Completed(laid_out)), Some(observer)) = (&status, property_observer)
+    {
+        for event in crate::render::resolved_consumer_property_events(
+            &laid_out.out.document,
+            &laid_out.out.cascade,
+            consumer_properties,
+        ) {
+            observer
+                .observe_event(event)
+                .map_err(RenderError::Observer)?;
+        }
+        // An abort that fires during delivery lets the batch finish, but the
+        // layout is not handed out.
+        if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
+            return Ok(Some(LayoutStatus::Aborted));
+        }
+    }
+    Ok(status)
+}
+
+/// The most layouts of a document whose `target-counter()` values move its
+/// targets to other pages: the values of the last layout are kept even
+/// when they still change.
+const MAX_TARGET_LAYOUTS: usize = 3;
+
+/// The [`DocumentLayout`] of `out`, the result of a pipeline run. `None`
+/// when the run cannot resume at `resume`.
+fn complete_layout(
+    mut out: Box<PipelineOutput>,
+    svg: SvgSettings,
+    max_running_layout_entries: usize,
+    resume: Option<&crate::render::ResumePoint>,
+    signal: Option<&raikiri_traits::AbortSignal>,
+) -> Result<Option<LayoutStatus>, RenderError> {
     out.svg = svg;
     // A paragraph or subtree is reported once, however many of the page
     // layouts it appears in.
@@ -318,7 +386,7 @@ pub(crate) fn layout_resumed<'r>(
             )
             .node_id(Some(node))
         }));
-    if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
+    if signal.is_some_and(|signal| signal.is_aborted()) {
         return Ok(Some(LayoutStatus::Aborted));
     }
     let rendered = navigation::build_rendered(&out);
@@ -342,7 +410,7 @@ pub(crate) fn layout_resumed<'r>(
     let caches = (0..=out.continuations.len())
         .map(|_| DocumentCaches::new(svg_shared.clone(), running.clone()))
         .collect();
-    if signal.as_ref().is_some_and(|signal| signal.is_aborted()) {
+    if signal.is_some_and(|signal| signal.is_aborted()) {
         return Ok(Some(LayoutStatus::Aborted)); // cov:ignore: needs the abort signal to fire while the running elements are indexed
     }
     Ok(Some(LayoutStatus::Completed(DocumentLayout {

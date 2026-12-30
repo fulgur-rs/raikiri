@@ -60,6 +60,9 @@ struct Run<'r, 'a> {
     /// The CSS image requests of the document, which the run's preloads
     /// count with.
     image_requests: Arc<ImageRequests>,
+    /// The counters at the targets of `target-counter()` and
+    /// `target-counters()`, from an earlier layout of the document.
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
 }
 
 struct FallbackRecordingResolver<'a> {
@@ -579,7 +582,7 @@ fn consumer_property_value(
     }
 }
 
-fn resolved_consumer_property_events(
+pub(crate) fn resolved_consumer_property_events(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
     registrations: &[ConsumerPropertyRegistration],
@@ -906,17 +909,32 @@ pub(crate) struct ResumePoint {
     pub(crate) earlier_fragments: Vec<raikiri_dom::CrossingBox>,
 }
 
+#[cfg(test)]
 pub(crate) fn run_pipeline(
     doc: &HtmlDocument,
     defaults: PageDefaults,
     config: &LayoutConfig,
     inputs: PipelineInputs<'_, '_>,
 ) -> Result<PipelineRun, RenderError> {
+    run_pipeline_with_targets(doc, defaults, config, inputs, None)
+}
+
+/// [`run_pipeline`], with the counters that `target-counter()` and
+/// `target-counters()` read at their targets, which an earlier layout of
+/// the document found.
+pub(crate) fn run_pipeline_with_targets(
+    doc: &HtmlDocument,
+    defaults: PageDefaults,
+    config: &LayoutConfig,
+    inputs: PipelineInputs<'_, '_>,
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
+) -> Result<PipelineRun, RenderError> {
     Ok(with_prepared_run(
         doc,
         defaults,
         config,
         (inputs.resources, inputs.shared_fetches),
+        targets,
         || {
             build_rule_tree_with_limits(
                 &doc.uncascaded,
@@ -946,6 +964,7 @@ pub(crate) fn measure_table_columns(
         defaults,
         config,
         (Some(resources), shared_fetches),
+        None,
         || Ok(rules),
         |run| {
             let first = run.first_page(None)?;
@@ -966,6 +985,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     defaults: PageDefaults,
     config: &LayoutConfig,
     (resource_input, shared_fetches): (Option<&RenderResources<'_>>, Option<&SharedFetches>),
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
     rules: impl FnOnce() -> Result<R, raikiri_style::CascadeError>,
     execute: impl FnOnce(&Run<'_, '_>) -> Result<T, RenderError>,
 ) -> Result<Option<T>, RenderError> {
@@ -1058,6 +1078,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         discovery_control: &discovery_control,
         image_requests: shared_fetches
             .map_or_else(Arc::default, |fetches| Arc::clone(&fetches.images)),
+        targets,
     };
     execute(&run).map(Some)
 }

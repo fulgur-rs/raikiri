@@ -45,7 +45,7 @@ pub use target::{
 use crate::dom::{NodeId, Symbol};
 use raikiri_style::property::{
     ContentComponent, ContentPart, ContentTextKeyword, CounterStyle, ImageDensity, LeaderType,
-    QuoteKeyword, StringFetchMode,
+    QuoteKeyword, StringFetchMode, TargetUrl,
 };
 use raikiri_style::{Length, PageOrientation, PageSize, PageSizeKeyword};
 #[cfg(test)]
@@ -714,6 +714,16 @@ fn content_text_keyword_to_content_part(
     })
 }
 
+/// The URL a `target-*` function names. An `attr()` reference reads an
+/// attribute of the element the value applies to, which this conversion
+/// does not have, so it is reported as [`ContentValueConvertError::UnsupportedVariant`].
+fn target_url(url: &TargetUrl) -> Result<Url, ContentValueConvertError> {
+    match url {
+        TargetUrl::Url(url) => Ok(Url::parse(url)?),
+        _ => Err(ContentValueConvertError::UnsupportedVariant),
+    }
+}
+
 impl TryFrom<ContentComponent> for ContentValueItem {
     type Error = ContentValueConvertError;
 
@@ -771,7 +781,7 @@ impl TryFrom<ContentComponent> for ContentValueItem {
                 name: Symbol::new(name),
             },
             ContentComponent::TargetCounter { url, name, style } => Self::TargetCounter {
-                url: Url::parse(&url)?,
+                url: target_url(&url)?,
                 name: Symbol::new(name),
                 style,
             },
@@ -781,13 +791,13 @@ impl TryFrom<ContentComponent> for ContentValueItem {
                 separator,
                 style,
             } => Self::TargetCounters {
-                url: Url::parse(&url)?,
+                url: target_url(&url)?,
                 name: Symbol::new(name),
                 sep: separator,
                 style,
             },
             ContentComponent::TargetText { url, part } => Self::TargetText {
-                url: Url::parse(&url)?,
+                url: target_url(&url)?,
                 part,
             },
             ContentComponent::Content { keyword } => Self::Content {

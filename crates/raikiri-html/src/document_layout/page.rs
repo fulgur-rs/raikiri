@@ -1167,6 +1167,31 @@ impl<'a> Page<'a> {
     /// `counter(pages)` shows a placeholder and each box lists it in
     /// [`MarginBox::deferred`]; see [`crate::StreamPage::page`].
     pub fn margin_boxes(&self) -> Vec<MarginBox> {
+        let context = self.margin_box_context();
+        let (document, cascade) = self.source_context();
+        raikiri_dom::page_margin_boxes_with_values(
+            document,
+            cascade,
+            self.style,
+            self.geometry.page_box,
+            context,
+            self.margin_values,
+        )
+    }
+
+    /// The value of the `page` counter on this page, as `counter(page)`
+    /// shows it in the page context (CSS Paged Media 3 §6.1).
+    pub(crate) fn page_number(&self) -> i32 {
+        raikiri_dom::page_counter(
+            self.source_context().1,
+            self.style,
+            self.margin_box_context(),
+        )
+    }
+
+    /// The page context in which the margin boxes of this page resolve
+    /// their counters.
+    fn margin_box_context(&self) -> raikiri_dom::MarginBoxPageContext {
         // The first page is a right page, as in the page context queries.
         let page_is_left = self.index() % 2 == 1;
         let paired_page_increment = self.paired_style.and_then(|paired| {
@@ -1187,15 +1212,7 @@ impl<'a> Page<'a> {
         if self.page_count_deferred {
             context = context.with_deferred_page_count();
         }
-        let (document, cascade) = self.source_context();
-        raikiri_dom::page_margin_boxes_with_values(
-            document,
-            cascade,
-            self.style,
-            self.geometry.page_box,
-            context,
-            self.margin_values,
-        )
+        context
     }
 
     /// The laid-out document, its cascade, the page box and the page's

@@ -684,17 +684,29 @@ fn parse_attr_fn(input: &mut Parser<'_, '_>) -> Option<ContentComponent> {
     Some(ContentComponent::AttrFallback { name, fallback })
 }
 
-/// Extract the first target-* argument `[ <string> | <url> ]` as a raw String.
-/// Accept `url("...")`, `url(...)`, and bare `"..."` through cssparser's
+/// Extract the first target-* argument `[ <string> | <url> ]`. Accept
+/// `url("...")`, `url(...)`, and bare `"..."` through cssparser's
 /// `expect_url_or_string`. The two `<url>` forms are shared with
 /// [`parse_url_value`](super::visual::parse_url_value), but this grammar also
 /// accepts bare `<string>` values, unlike the general `<url>` value type;
-/// hence this separate helper.
-pub(super) fn parse_target_url(input: &mut Parser<'_, '_>) -> Option<String> {
+/// hence this separate helper. `attr(<attribute-name>)`, which CSS Values 5
+/// §7.7.1 substitutes with a string, is kept as a reference to the attribute
+/// (see [`TargetUrl`]).
+pub(super) fn parse_target_url(input: &mut Parser<'_, '_>) -> Option<TargetUrl> {
+    if let Ok(name) = input.try_parse(|input| {
+        input.expect_function_matching("attr")?;
+        input.parse_nested_block(|input| {
+            let name = SmolStr::new(input.expect_ident()?.as_ref());
+            input.expect_exhausted()?;
+            Ok::<_, ParseError<'_, ()>>(name)
+        })
+    }) {
+        return Some(TargetUrl::Attr(name));
+    }
     input
         .expect_url_or_string()
         .ok()
-        .map(|s| s.as_ref().to_string())
+        .map(|url| TargetUrl::Url(url.as_ref().to_owned()))
 }
 
 /// `target-counter([<string>|<url>], <custom-ident>, <counter-style>?)`.

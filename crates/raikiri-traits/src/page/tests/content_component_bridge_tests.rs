@@ -84,7 +84,7 @@ fn attr_bridge_wraps_name_in_symbol() {
 #[test]
 fn target_counter_bridge_parses_url() {
     let cc = ContentComponent::TargetCounter {
-        url: String::from("https://example.com/#foo"),
+        url: "https://example.com/#foo".into(),
         name: SmolStr::new("chapter"),
         style: CounterStyle::default(),
     };
@@ -101,12 +101,26 @@ fn target_counter_bridge_parses_url() {
 }
 
 #[test]
+fn target_bridge_refuses_an_attribute_url() {
+    // The attribute belongs to an element the conversion does not see.
+    let cc = ContentComponent::TargetCounter {
+        url: raikiri_style::property::TargetUrl::Attr(SmolStr::new("href")),
+        name: SmolStr::new("page"),
+        style: CounterStyle::default(),
+    };
+    assert_eq!(
+        ContentValueItem::try_from(cc),
+        Err(ContentValueConvertError::UnsupportedVariant)
+    );
+}
+
+#[test]
 fn target_counters_bridge_maps_separator_to_sep() {
     // ContentComponent::TargetCounters uses `separator`; design doc §7.1
     // line 1935 names ContentValueItem::TargetCounters' field `sep`, so the
     // bridge converts the field name.
     let cc = ContentComponent::TargetCounters {
-        url: String::from("https://example.com/#foo"),
+        url: "https://example.com/#foo".into(),
         name: SmolStr::new("section"),
         separator: String::from("."),
         style: CounterStyle::default(),
@@ -127,7 +141,7 @@ fn target_counters_bridge_maps_separator_to_sep() {
 #[test]
 fn target_text_bridge_parses_url() {
     let cc = ContentComponent::TargetText {
-        url: String::from("https://example.com/#foo"),
+        url: "https://example.com/#foo".into(),
         part: ContentPart::Before,
     };
     let cvi = ContentValueItem::try_from(cc).expect("valid URL");
@@ -255,7 +269,7 @@ fn image_bridge_returns_invalid_url_error() {
 fn target_counter_bridge_returns_invalid_url_error() {
     // Invalid URL (relative URL without a base) yields InvalidUrl.
     let cc = ContentComponent::TargetCounter {
-        url: String::from("not a url"),
+        url: "not a url".into(),
         name: SmolStr::new("chapter"),
         style: CounterStyle::default(),
     };
@@ -266,7 +280,7 @@ fn target_counter_bridge_returns_invalid_url_error() {
 #[test]
 fn target_counters_bridge_propagates_url_parse_error() {
     let cc = ContentComponent::TargetCounters {
-        url: String::from("not a url"),
+        url: "not a url".into(),
         name: SmolStr::new("section"),
         separator: String::from("."),
         style: CounterStyle::default(),
@@ -278,7 +292,7 @@ fn target_counters_bridge_propagates_url_parse_error() {
 #[test]
 fn target_text_bridge_propagates_url_parse_error() {
     let cc = ContentComponent::TargetText {
-        url: String::from("not a url"),
+        url: "not a url".into(),
         part: ContentPart::default(),
     };
     let err = ContentValueItem::try_from(cc).expect_err("relative URL fails without base");
