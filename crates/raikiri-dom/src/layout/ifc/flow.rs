@@ -167,6 +167,7 @@ pub(crate) fn intrinsic_widths_with(
     boxes: &AtomicIntrinsics,
     item_basis: Option<f32>,
 ) -> (f32, f32) {
+    layout_phase!(intrinsic);
     // The indent needs the width it is resolved against, which intrinsic
     // sizing does not have; its percentage counts as zero.
     let mut options = root.options;

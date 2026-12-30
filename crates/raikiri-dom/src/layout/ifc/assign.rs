@@ -621,6 +621,7 @@ fn collect_candidates<'a>(
     mut screen: Option<&mut ScreenPass>,
 ) -> Result<Vec<Candidate<'a>>, LayoutError> {
     let mut candidates = Vec::new();
+    layout_phase!(collect);
     let mut styles = TextStyles::default();
     // Elements inside a `display: none` subtree generate no boxes, so their
     // paragraphs would be shaped for nothing.
@@ -955,6 +956,7 @@ fn build_all(
         if let Some(Some(paragraph)) = shared.get(candidate.idx) {
             return Ok(projected.with_paragraph(paragraph.clone()));
         }
+        layout_phase!(shape);
         projected.build(cx, fonts)
     };
     let built = |idx: usize, result: Result<ProjectedIfc, IfcError>| {
@@ -987,6 +989,7 @@ fn build_all(
 
 /// Store each shaped paragraph on its root and mark the root's subtree.
 fn write_roots(doc: &mut Document, cascade: &CascadeResult, built: Vec<(usize, IfcRoot)>) {
+    layout_phase!(install);
     if let Some(crate::layout::table::WindowColumns::Measure(measurements)) = &doc.window_columns
         && let Some(store) = measurements.glyph_store.as_deref()
     {
