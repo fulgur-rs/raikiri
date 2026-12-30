@@ -59,6 +59,7 @@ impl<'a> SingleText<'a> {
         cascade: &CascadeResult,
         fonts: &FontCollection,
         limits: &Limits,
+        styles: &mut projection::TextStyles,
         screen: Option<&mut ScreenPass>,
     ) -> Result<Option<ProjectedBuilder>, IfcError> {
         let Self { root, child, text } = self;
@@ -66,10 +67,10 @@ impl<'a> SingleText<'a> {
         if !text_makes_a_line(doc, cascade, child) {
             return Ok(None);
         }
-        let (style, meta) = projection::text_block(doc, cascade, root, child, fonts)?;
+        let (style, meta) = styles.text_block(doc, cascade, root, child, fonts)?;
         if let Some(pass) = screen
             && doc.nodes[root].display() == DisplayValue::Block
-            && let Some(paragraph) = pass.reuse(root, child, text, &style)
+            && let Some(paragraph) = pass.reuse(root, child, text, style)
         {
             pass.inputs.reused.push((
                 root,
@@ -82,7 +83,7 @@ impl<'a> SingleText<'a> {
             ));
             return Ok(None);
         }
-        let mut builder = projection::root_builder(&style, limits);
+        let mut builder = projection::root_builder(style, limits);
         builder.push_text(
             shodo::node::TextSource::Dom {
                 node: shodo::node::NodeId(child as u64),

@@ -39,7 +39,7 @@ use shodo::limits::Limits;
 use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
 use shodo::style::{LineOptions, ParagraphStyle};
 use shodo::{LayoutContext, Paragraph, ParagraphBuilder};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Tags of replaced elements the inline engine sizes as atomic inlines.
@@ -183,8 +183,18 @@ pub(super) fn styled(
     node: usize,
     fonts: &FontCollection,
 ) -> Result<shodo::style::InlineStyle, IfcError> {
+    styled_with_language(doc, cv, node, fonts, language_of(doc, node))
+}
+
+fn styled_with_language(
+    doc: &Document,
+    cv: &ComputedValues,
+    node: usize,
+    fonts: &FontCollection,
+    language: Option<String>,
+) -> Result<shodo::style::InlineStyle, IfcError> {
     let mut inline = style::inline_style(cv, node, fonts)?;
-    inline.lang = language_of(doc, node);
+    inline.lang = language;
     style::resolve_auto_emphasis_position(cv, &mut inline);
     if doc.nodes[node].under_vertical_writing {
         inline.text_autospace = shodo::style::TextAutospace::NoAutospace;
@@ -225,6 +235,8 @@ pub(super) fn anonymous_table_style(
 /// tag with surrounding spaces is ill-formed and matches nothing. `None`
 /// when the language is unknown.
 pub(crate) fn language_of(doc: &Document, node: usize) -> Option<String> {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_LANGUAGE_LOOKUPS.with(|count| count.set(count.get() + 1));
     let lang =
         raikiri_style::cascade::content_language(doc, raikiri_style::StyleNodeId::new(node as u64));
     let value = lang.trim();
@@ -1357,14 +1369,14 @@ pub(super) fn root_builder(style: &ParagraphStyle, limits: &Limits) -> Paragraph
     ParagraphBuilder::new(style, limits)
 }
 
-fn root_style(
+fn root_options(
     doc: &Document,
     cascade: &CascadeResult,
     root: usize,
     root_cv: &ComputedValues,
     fonts: &FontCollection,
     anonymous: bool,
-) -> Result<(ParagraphStyle, LineOptions, ComputedTextIndent), IfcError> {
+) -> Result<(LineOptions, ComputedTextIndent), IfcError> {
     // The cascade has already resolved `inherit`, `match-parent`, and
     // `-internal-center` in the computed `text-align` values.
     let (mut options, indent) = style::line_options(root_cv, root, fonts)?;
@@ -1374,37 +1386,87 @@ fn root_style(
         options.text_box_trim =
             super::text_box_trim::effective_trim(doc, cascade, root, root_cv.text_box_trim);
     }
-    let inline = styled(doc, cascade, root_cv, root, fonts)?;
+    Ok((options, indent))
+}
+
+fn root_paragraph(
+    doc: &Document,
+    root: usize,
+    root_cv: &ComputedValues,
+    fonts: &FontCollection,
+    language: Option<String>,
+) -> Result<ParagraphStyle, IfcError> {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_ROOT_STYLES.with(|count| count.set(count.get() + 1));
+    let inline = styled_with_language(doc, root_cv, root, fonts, language)?;
     let mut paragraph = style::paragraph_style(root_cv, root, inline)?;
     // Apply the root quirk on every line, including those with inline boxes.
     paragraph.line_height_quirk = line_height_quirk(doc);
-    Ok((paragraph, options, indent))
+    Ok(paragraph)
 }
 
-// The caller checked that the root contains one text node and no generated
-// content, first-line style or first letter. Only its line metadata is new
-// when the previous paragraph can be used again.
-pub(super) fn text_block(
-    doc: &Document,
-    cascade: &CascadeResult,
-    root: usize,
-    child: usize,
-    fonts: &FontCollection,
-) -> Result<(ParagraphStyle, ProjectedMeta), IfcError> {
-    let cv = &cascade.computed[root];
-    let (paragraph, options, indent) = root_style(doc, cascade, root, cv, fonts, false)?;
-    let nowrap = cv.effective_text_wrap_mode == TextWrapMode::Nowrap;
-    let mut meta = ProjectedMeta::text(
-        cv,
-        paragraph.writing_mode,
-        options,
-        indent,
-        HashMap::from([(child as u64, nowrap)]),
-    );
-    meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
-    meta.ellipsis = style::ends_in_ellipsis(cv);
-    meta.line_clamp = style::effective_line_clamp(cv);
-    Ok((paragraph, meta))
+// Local to one walk of an immutable document, cascade and font collection.
+// Retain only a few styles, even when every cell has different formatting.
+#[derive(Default)]
+pub(super) struct TextStyles {
+    recent: VecDeque<(usize, ParagraphStyle)>,
+}
+
+impl TextStyles {
+    fn paragraph(
+        &mut self,
+        doc: &Document,
+        cascade: &CascadeResult,
+        root: usize,
+        fonts: &FontCollection,
+    ) -> Result<&ParagraphStyle, IfcError> {
+        let cv = &cascade.computed[root];
+        // The computed values do not include the two document inputs to
+        // `styled`. A miss can pass the same language to the new style.
+        let language = language_of(doc, root);
+        if let Some(index) = self.recent.iter().position(|(other, style)| {
+            std::ptr::eq(cv, &cascade.computed[*other])
+                && doc.nodes[root].under_vertical_writing
+                    == doc.nodes[*other].under_vertical_writing
+                && language == style.root.lang
+        }) {
+            return Ok(&self.recent[index].1);
+        }
+        let paragraph = root_paragraph(doc, root, cv, fonts, language)?;
+        if self.recent.len() == 4 {
+            self.recent.pop_back();
+        }
+        self.recent.push_front((root, paragraph));
+        Ok(&self.recent[0].1)
+    }
+
+    // The caller checked that the root contains one text node and no generated
+    // content, first-line style or first letter. Only its line metadata is new
+    // when the previous paragraph can be used again.
+    pub(super) fn text_block(
+        &mut self,
+        doc: &Document,
+        cascade: &CascadeResult,
+        root: usize,
+        child: usize,
+        fonts: &FontCollection,
+    ) -> Result<(&ParagraphStyle, ProjectedMeta), IfcError> {
+        let cv = &cascade.computed[root];
+        let (options, indent) = root_options(doc, cascade, root, cv, fonts, false)?;
+        let paragraph = self.paragraph(doc, cascade, root, fonts)?;
+        let nowrap = cv.effective_text_wrap_mode == TextWrapMode::Nowrap;
+        let mut meta = ProjectedMeta::text(
+            cv,
+            paragraph.writing_mode,
+            options,
+            indent,
+            HashMap::from([(child as u64, nowrap)]),
+        );
+        meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
+        meta.ellipsis = style::ends_in_ellipsis(cv);
+        meta.line_clamp = style::effective_line_clamp(cv);
+        Ok((paragraph, meta))
+    }
 }
 
 /// [`project_ifc_builder_with`] with counters of its own.
@@ -1621,8 +1683,8 @@ fn project_children_builder_as(
             reason: "root must be a box that lays out its own inline content",
         });
     }
-    let (mut paragraph_style, options, indent) =
-        root_style(doc, cascade, root, root_cv, fonts, anonymous.is_some())?;
+    let (options, indent) = root_options(doc, cascade, root, root_cv, fonts, anonymous.is_some())?;
+    let mut paragraph_style = root_paragraph(doc, root, root_cv, fonts, language_of(doc, root))?;
     let writing_mode = paragraph_style.writing_mode;
     let mut first_letter =
         FirstLetter::new_with_predecessors(doc, cascade, root, limits, &counters.predecessors);
