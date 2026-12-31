@@ -9274,7 +9274,8 @@ impl AvoidedBreaks {
         // A row that breaks leaves room for the footer's copy on the page it
         // leaves, the last body row too: the footer's source follows only its
         // last fragment.
-        let footer_copy = table_headers.footer_copy_height(node_id);
+        // A nested row must also clear the footer of the enclosing table.
+        let footer_copy = table_headers.footer_copy_height(node_id) + cell_footer;
         let table_row_lead = self.row_leads.get(&node_id).copied().unwrap_or(0.0);
         // The last row of a table moves to the next page with the edges that
         // close the table when they do not fit after it.
@@ -9316,7 +9317,7 @@ impl AvoidedBreaks {
                         flow_y,
                         page_end - footer_copy,
                     ) && (repeated_header_height + repeated_footer_height <= 0.001
-                        || table_cell_fragments::lines_carry_row_break(
+                        || table_cell_fragments::content_carries_row_break(
                             document,
                             cascade,
                             body_id,
@@ -9447,7 +9448,11 @@ fn cell_footer_room(
     }
     pagination_state::cell_row(document, node_id)
         .map(|row| table_headers.footer_copy_height(row))
-        .filter(|&footer| footer > 0.001 && moves_reach_cell_row(document, node_id))
+        .filter(|&footer| {
+            footer > 0.001
+                && (moves_reach_cell_row(document, node_id)
+                    || nested_row_table(document, node_id).is_some())
+        })
         .map_or(0.0, |footer| footer - 0.001)
 }
 
@@ -22572,7 +22577,10 @@ fn move_box_for_transition(
         owner.direct_body
     });
     let nested_block = !direct_body && moves_in_flow_down;
-    if page_overflow && nested_block && moves_reach_cell_row(document, holder) {
+    let nested_row = !forced_transition
+        && candidate.context.is_table_row()
+        && nested_row_table(document, holder).is_some();
+    if nested_block && (nested_row || page_overflow && moves_reach_cell_row(document, holder)) {
         // A box moved out of a page in a table cell takes the content after
         // it along, and its row grows to hold it, as for a forced break
         // there; the cells beside it stay.
@@ -25873,7 +25881,13 @@ fn shift_flow_after(
     // How far `child` has grown in all, when a table grew on earlier breaks
     // too: its stored height leaves all of that growth out.
     let mut child_total = None;
-    let mut walk = AncestorCursor::new(document.parent_of(node_id), ParentRelation::Source);
+    if let Some(table) = nested_row_table(document, node_id) {
+        // Later inner rows follow the page flow. Pass the gap before the
+        // moved row up from the table so the outer cell grows with it.
+        child = table;
+        child_total = Some(shifts.grow_box(table, flow_delta));
+    }
+    let mut walk = AncestorCursor::new(document.parent_of(child), ParentRelation::Source);
     while let Some(parent) = walk.current().filter(|&parent| parent != body_id) {
         // An absolutely positioned box is out of the flow: a break inside it
         // moves what follows inside it, and the flow past it gives the shift
@@ -26308,6 +26322,18 @@ fn table_in_float_block_flow(
                 document.nodes[id].display() == DisplayValue::Contents
                     || breaks_through_block_flow(document, cascade, id)
             })
+}
+
+// Only a block table in the flow of a cell can pass a row move to that cell.
+fn nested_row_table(document: &super::context::LayoutSession<'_>, row: usize) -> Option<usize> {
+    if document.nodes[row].display() != DisplayValue::TableRow {
+        return None;
+    }
+    let table = document.table_of_row(row)?;
+    let boundary = document.table_parts_boundary(table);
+    (document.nodes[table].display() == DisplayValue::Table
+        && moves_reach_cell_row(document, boundary))
+    .then_some(boundary)
 }
 
 /// Whether a box or text moved down from `node_id` reaches the row of a
