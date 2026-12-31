@@ -571,10 +571,9 @@ pub trait FontFaceLoader {
 
 /// What [`build_inline_document_fonts`] did with one [`FontFaceRegistry`].
 ///
-/// Family names are the `@font-face` `font-family` values as authored. A
-/// family lands in exactly one of the three lists — application is
-/// first-resolvable-source-wins per rule, so a family is never both applied
-/// and skipped.
+/// Family names are the `@font-face` `font-family` values as authored. Each
+/// rule uses its first resolvable source. A family may have both URL and
+/// local faces and is skipped only if none of its faces registered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct FontFaceApplyReport {

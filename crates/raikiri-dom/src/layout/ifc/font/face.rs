@@ -186,7 +186,9 @@ pub(crate) fn register_font_faces(
         }
     }
     report.applied.sort();
+    report.applied.dedup();
     report.aliased.sort();
+    report.aliased.dedup();
     let mut skipped: Vec<String> = faces
         .iter()
         .map(|(family, _)| family.to_string())
@@ -196,6 +198,7 @@ pub(crate) fn register_font_faces(
         })
         .collect();
     skipped.sort();
+    skipped.dedup();
     report.skipped = skipped;
     report
 }

@@ -291,3 +291,85 @@ fn stretch_percentage_keeps_authored_value() {
     // Negative percentages are invalid and drop the declaration.
     assert_eq!(stretch("-10%"), FontFaceStretch(SmolStr::new("normal")));
 }
+
+#[test]
+fn same_family_rules_replace_only_matching_faces() {
+    let registry = FontFaceRegistry::from_source(
+        "@font-face { font-family: F; src: local(old); font-weight: bold; }
+         @font-face { font-family: F; src: local(regular); }
+         @font-face { font-family: F; src: local(wide); font-stretch: expanded; }
+         @font-face { font-family: F; src: local(subset); unicode-range: U+41; }
+         @font-face { font-family: F; src: local(new); font-weight: 700; font-display: swap; }",
+    );
+    assert_eq!(registry.len(), 4);
+    let sources: Vec<_> = registry
+        .iter()
+        .map(|(_, rule)| rule.src[0].clone())
+        .collect();
+    assert_eq!(
+        sources,
+        ["regular", "wide", "subset", "new"].map(|name| FontFaceSource::Local(SmolStr::new(name)))
+    );
+    assert_eq!(registry.get("F").unwrap().display, FontFaceDisplay::Swap);
+}
+
+#[test]
+fn same_family_origin_precedence_is_per_face() {
+    let mut registry =
+        FontFaceRegistry::from_source("@font-face { font-family: F; src: local(author); }");
+    for rule in parse_font_face_rules(
+        "@font-face { font-family: F; src: local(user); font-weight: 400; }
+         @font-face { font-family: F; src: local(heavy); font-weight: 600 900; }",
+    ) {
+        registry.insert_with_origin(rule, Origin::User);
+    }
+    assert_eq!(registry.len(), 2);
+    assert_eq!(
+        registry.get("F").unwrap().src,
+        [FontFaceSource::Local("author".into())]
+    );
+    assert!(
+        registry
+            .iter()
+            .any(|(_, rule)| rule.weight == FontFaceWeight::Range(600.0, 900.0))
+    );
+}
+
+#[test]
+fn equivalent_stretches_compete_by_origin_and_source_order() {
+    for (keyword, percentage) in [
+        ("normal", "100%"),
+        ("ultra-condensed", "50%"),
+        ("extra-condensed", "62.5%"),
+        ("condensed", "75%"),
+        ("semi-condensed", "87.5%"),
+        ("semi-expanded", "112.5%"),
+        ("expanded", "125%"),
+        ("extra-expanded", "150%"),
+        ("ultra-expanded", "200%"),
+    ] {
+        let mut registry = FontFaceRegistry::from_source(&format!(
+            "@font-face {{ font-family: F; src: local(first); font-stretch: {keyword}; }}"
+        ));
+        let later = parse_one(&format!(
+            "@font-face {{ font-family: F; src: local(later); font-width: {percentage}; }}"
+        ))
+        .unwrap();
+        registry.insert_with_origin(later.clone(), Origin::User);
+        assert_eq!(registry.len(), 1, "{keyword}");
+        assert_eq!(registry.get("F").unwrap().stretch.0, keyword);
+        registry.insert_with_origin(later.clone(), Origin::Author);
+        assert_eq!(registry.len(), 1, "{keyword}");
+        assert_eq!(registry.get("F"), Some(&later));
+    }
+}
+
+#[test]
+fn distinct_percentage_stretches_remain_separate() {
+    let registry = FontFaceRegistry::from_source(
+        "@font-face { font-family: F; src: local(regular); }
+         @font-face { font-family: F; src: local(a); font-stretch: 101%; }
+         @font-face { font-family: F; src: local(b); font-stretch: 102%; }",
+    );
+    assert_eq!(registry.len(), 3);
+}
