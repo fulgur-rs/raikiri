@@ -267,3 +267,34 @@ fn nested_table_rows_need_room_for_the_first_inner_row() {
         assert_eq!(matching(&output.lines, "B")[0].0, 1);
     }
 }
+
+#[test]
+fn nested_table_rows_respect_the_inner_group_and_skip_empty_rows() {
+    for (style, first_page) in [("", 0), ("break-inside:avoid", 1)] {
+        let output = render(&format!(
+            "<style>table{{border-spacing:0}}td{{padding:0;vertical-align:top;font:10px/20px Ahem}}</style>
+             <div style='height:75px'></div><table><tr><td><table>
+             <tbody style='{style}'><tr></tr><tr><td>A</td></tr><tr><td>B</td></tr></tbody>
+             </table></td></tr></table>"
+        ));
+        assert_eq!(matching(&output.lines, "A")[0].0, first_page);
+        assert_eq!(matching(&output.lines, "B")[0].0, 1);
+    }
+}
+
+#[test]
+fn nested_table_rows_do_not_split_at_unsupported_boundaries() {
+    for inner in [
+        "<table><caption>A</caption><tr><td>B</td></tr></table>",
+        "<table><tr><td rowspan=2>A</td><td>X</td></tr><tr><td>B</td></tr></table>",
+        "<div style='display:table'><div style='display:table-cell'>A</div>
+         <div style='display:table-row'><div style='display:table-cell'>B</div></div></div>",
+        "<table style='padding-bottom:10px'><tr><td>A</td></tr></table>",
+    ] {
+        let output = render(&format!(
+            "<style>table{{border-spacing:0}}td,div,caption{{padding:0;vertical-align:top;font:10px/20px Ahem}}</style>
+             <div style='height:75px'></div><table><tr><td>{inner}</td></tr></table>"
+        ));
+        assert_eq!(matching(&output.lines, "A")[0].0, 1, "{inner}");
+    }
+}

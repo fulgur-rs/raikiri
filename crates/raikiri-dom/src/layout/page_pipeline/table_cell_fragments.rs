@@ -953,7 +953,7 @@ fn content_fits(
             && child_top < page_end - 0.001
             && if whole {
                 child_top + layout.size.height + closing <= page_end + 0.001
-            } else if document.nodes[first].display() == DisplayValue::Table {
+            } else if nested_table(document, first).is_some() {
                 child_top + layout.size.height + closing <= page_end + 0.001
                     || nested_table_break(document, cascade, first, child_top, page_end)
             } else {
@@ -1070,21 +1070,45 @@ fn lines_break_cleanly(
             .is_none_or(|&(_, bottom)| edges_fit(closing, content_top + bottom, page_end))
 }
 
+// Rows outside a table form an anonymous table. When they are the only
+// contents of a block, the block plays the same role in the cell as an
+// explicit table, and the row coordinates are relative to that block.
+fn nested_table(document: &Document, block: usize) -> Option<usize> {
+    if document.nodes[block].display() == DisplayValue::Table {
+        return Some(block);
+    }
+    if !plain_block(document, block) {
+        return None;
+    }
+    let mut children = document.nodes[block]
+        .children
+        .iter()
+        .copied()
+        .filter(|&id| sibling_renders(document, id));
+    let table = document.anonymous_table_of(children.next()?)?;
+    children
+        .all(|id| document.anonymous_table_of(id) == Some(table))
+        .then_some(table)
+}
+
 // A nested body can continue at the first row that does not fit. Leave
 // tables with their own repeated groups, captions or spans to their normal
 // whole-box handling.
 fn nested_table_break(
     document: &super::super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
-    table: usize,
+    block: usize,
     top: f32,
     page_end: f32,
 ) -> bool {
+    let Some(table) = nested_table(document, block) else {
+        return false;
+    };
     let node = &document.nodes[table];
     if node.display() != DisplayValue::Table
         || node.used_writing_mode.is_vertical()
-        || !moves_reach_cell_row(document, table)
-        || box_avoids_page_break_inside(document, table, cascade.computed[table].break_inside)
+        || !moves_reach_cell_row(document, block)
+        || box_avoids_page_break_inside(document, block, cascade.computed[block].break_inside)
         || document.children_through_contents(table).iter().any(|&id| {
             matches!(
                 document.nodes[id].display(),
@@ -1097,10 +1121,13 @@ fn nested_table_break(
     {
         return false;
     }
-    let Some(rows) = document.table_objects.rows.get(&table) else {
-        return false;
-    };
-    let offset = top - current_abs_y(document, table);
+    let rows = document
+        .table_objects
+        .rows
+        .get(&table)
+        .into_iter()
+        .flatten();
+    let offset = top - current_abs_y(document, block);
     let mut previous = None;
     for part in rows {
         let row = part.marker;

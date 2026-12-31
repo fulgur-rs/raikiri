@@ -26325,9 +26325,10 @@ fn nested_row_table(document: &super::context::LayoutSession<'_>, row: usize) ->
         return None;
     }
     let table = document.table_of_row(row)?;
+    let boundary = document.table_parts_boundary(table);
     (document.nodes[table].display() == DisplayValue::Table
-        && moves_reach_cell_row(document, table))
-    .then_some(table)
+        && moves_reach_cell_row(document, boundary))
+    .then_some(boundary)
 }
 
 /// Whether a box or text moved down from `node_id` reaches the row of a
