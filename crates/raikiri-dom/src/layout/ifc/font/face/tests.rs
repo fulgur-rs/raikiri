@@ -466,3 +466,38 @@ fn rejections_are_classified_by_what_they_refuse() {
         Rejection::Bytes
     ));
 }
+
+#[test]
+fn same_family_faces_match_weight_and_style_independently() {
+    // Both fixtures cover the capital A used in the matching query.
+    const CANVAS_TEST: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/text-autospace/CanvasTest-nospace.ttf"
+    ));
+    let doc = document_layer(&shared_with_ahem(), &Limits::default());
+    let loader = MapLoader(HashMap::from([
+        ("regular.ttf", AHEM.to_vec()),
+        ("bold.ttf", CANVAS_TEST.to_vec()),
+        ("italic.ttf", AHEM.to_vec()),
+    ]));
+    let faces = registry(
+        "@font-face { font-family: Custom; src: url(regular.ttf); }
+         @font-face { font-family: Custom; font-weight: bold; src: url(bold.ttf); }
+         @font-face { font-family: Custom; font-style: italic; src: url(italic.ttf); }",
+    );
+    let report = register_font_faces(&doc, &faces, &loader);
+    let mut query = named("Custom");
+    for (weight, style) in [
+        (400.0, FontStyle::Normal),
+        (700.0, FontStyle::Normal),
+        (400.0, FontStyle::Italic),
+    ] {
+        query.weight = weight;
+        query.style = style;
+        let id = doc.match_cluster(&query, "A").unwrap().id;
+        let face = doc.face_descriptor(id).unwrap();
+        assert_eq!(face.weight, (weight, weight));
+        assert_eq!(face.style, style);
+    }
+    assert_eq!(report.applied, vec!["Custom"]);
+}

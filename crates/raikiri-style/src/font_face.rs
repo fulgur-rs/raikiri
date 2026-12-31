@@ -67,12 +67,8 @@
 //! [`crate::ruletree::RuleTree::font_faces`] or include matching media rules
 //! through [`crate::ruletree::RuleTree::font_faces_for`].
 //!
-//! Same-name resolution follows CSS Fonts 4 §4's "the last @font-face rule
-//! ... wins" ordering through the standard cascade (origin first, then
-//! source order within an origin), implemented with the same
-//! [`crate::cascade::cascade_rank`]-based precedence
-//! [`crate::counter_style::CounterStyleRegistry`] uses — see
-//! [`FontFaceRegistry`]'s doc for the exact resolution table.
+//! Precedence applies separately to each face in a family. See
+//! [`FontFaceRegistry`] for the descriptors that distinguish faces.
 
 use std::collections::HashMap;
 
@@ -773,15 +769,33 @@ pub fn parse_font_face_rules(source: &str) -> Vec<FontFaceRule> {
 // FontFaceRegistry
 // ---------------------------------------------------------------------------
 
-/// Family-name → [`FontFaceRule`] registry.
-///
-/// Same-name rules follow the standard cascade (origin first, then source
-/// order within an origin) using [`crate::cascade::cascade_rank`]. The
-/// registry stores complete rules and does not fetch sources or select faces.
+impl FontFaceWeight {
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            Self::Normal => (400.0, 400.0),
+            Self::Bold => (700.0, 700.0),
+            Self::Number(value) => (value, value),
+            Self::Range(low, high) => (low, high),
+        }
+    }
+}
+
+impl FontFaceRule {
+    fn same_face(&self, other: &Self) -> bool {
+        self.weight.bounds() == other.weight.bounds()
+            && self.style == other.style
+            && self.stretch == other.stretch
+            && self.unicode_range == other.unicode_range
+    }
+}
+
+/// A family can contain multiple faces. Only rules with matching weight,
+/// style, stretch and Unicode ranges compete by origin and source order.
+/// The registry stores complete rules without fetching or selecting fonts.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default)]
 pub struct FontFaceRegistry {
-    rules: HashMap<SmolStr, (Origin, FontFaceRule)>,
+    rules: HashMap<SmolStr, Vec<(Origin, FontFaceRule)>>,
 }
 
 impl FontFaceRegistry {
@@ -789,9 +803,7 @@ impl FontFaceRegistry {
         Self::default()
     }
 
-    /// Parse `source` and insert every valid `@font-face` rule it contains
-    /// (later same-name rules replace earlier ones — see [`Self::insert`]'s
-    /// doc).
+    /// Parse and insert every valid `@font-face` rule in source order.
     pub fn from_source(source: &str) -> Self {
         let mut registry = Self::new();
         for rule in parse_font_face_rules(source) {
@@ -800,53 +812,56 @@ impl FontFaceRegistry {
         registry
     }
 
-    /// Insert `rule`, replacing any existing rule of the same family
-    /// entirely, **regardless of that existing entry's origin** — this
-    /// method does not participate in the [`Origin`]-aware precedence
-    /// [`Self::insert_with_origin`] implements (type doc). A rule that fails
-    /// [`FontFaceRule::is_valid`] is silently dropped (does not replace an
-    /// existing valid rule of the same family) — this is the one enforcement
-    /// point for "only valid rules live in a registry", covering both the
-    /// `parse_font_face_rules` entry path and direct construction of a
-    /// [`FontFaceRule`] via its `pub` fields.
+    /// Replace only the matching face, regardless of its origin.
+    /// Invalid rules leave the registry unchanged.
     pub fn insert(&mut self, rule: FontFaceRule) {
-        if rule.is_valid() {
-            self.rules
-                .insert(rule.family.clone(), (Origin::Author, rule));
-        }
+        self.store(rule, Origin::Author, false);
     }
 
-    /// Insert `rule` with an origin-aware same-name precedence. Invalid rules
-    /// are silently dropped, as in [`Self::insert`].
     pub(crate) fn insert_with_origin(&mut self, rule: FontFaceRule, origin: Origin) {
+        self.store(rule, origin, true);
+    }
+
+    fn store(&mut self, rule: FontFaceRule, origin: Origin, respect_origin: bool) {
         if !rule.is_valid() {
             return;
         }
-        if let Some((existing_origin, _)) = self.rules.get(&rule.family)
-            && cascade_rank(origin, false) < cascade_rank(*existing_origin, false)
-        {
-            return; // Lower-ranked origin never overwrites a higher-ranked one.
+        let faces = self.rules.entry(rule.family.clone()).or_default();
+        if let Some(index) = faces.iter().position(|(_, old)| old.same_face(&rule)) {
+            if respect_origin && cascade_rank(origin, false) < cascade_rank(faces[index].0, false) {
+                return;
+            }
+            faces.remove(index);
         }
-        self.rules.insert(rule.family.clone(), (origin, rule));
+        faces.push((origin, rule));
     }
 
+    /// Return the highest-priority rule for a family, breaking ties by
+    /// source order. Use [`Self::iter`] to register all faces.
     pub fn get(&self, family: &str) -> Option<&FontFaceRule> {
-        self.rules.get(family).map(|(_, rule)| rule)
+        self.rules
+            .get(family)?
+            .iter()
+            .max_by_key(|(origin, _)| cascade_rank(*origin, false))
+            .map(|(_, rule)| rule)
     }
 
+    /// Number of stored faces across all families.
     pub fn len(&self) -> usize {
-        self.rules.len()
+        self.rules.values().map(Vec::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
 
-    /// Iterate over every stored rule (family-name order is unspecified —
-    /// `HashMap` iteration). Used by consumers that need the whole
-    /// registry (e.g. a future font-context seeding pass).
+    /// Visit each family's surviving faces in insertion order.
+    /// Family order is unspecified.
     pub fn iter(&self) -> impl Iterator<Item = (&SmolStr, &FontFaceRule)> {
-        self.rules.values().map(|(_, rule)| (&rule.family, rule))
+        self.rules
+            .values()
+            .flatten()
+            .map(|(_, rule)| (&rule.family, rule))
     }
 }
 

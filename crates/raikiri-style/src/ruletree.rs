@@ -312,7 +312,7 @@ pub struct RuleTree {
     ///
     /// Stylesheet and conditional group parsing passes each valid
     /// [`crate::font_face::FontFaceRule`] with its origin to
-    /// [`FontFaceRegistry::insert_with_origin`]. The registry resolves same-name
+    /// [`FontFaceRegistry::insert_with_origin`]. The registry resolves per-face
     /// precedence by origin, then layer and source order, using
     /// [`crate::cascade::cascade_rank`].
     /// Only rules without a media condition populate this view. Use
@@ -732,7 +732,7 @@ impl RuleTree {
     /// Read-only accessor for the `@font-face` registry.
     ///
     /// Each call to [`RuleTree::add_stylesheet`] populates this regardless of origin.
-    /// The `FontFaceRegistry` itself resolves same-name rules by origin
+    /// The registry resolves competing rules for each face by origin
     /// (see the field docs). An empty `RuleTree` ([`RuleTree::empty`]) has
     /// [`FontFaceRegistry::is_empty`] equal to `true`. Fetching `src: url(...)` and
     /// matching faces are the responsibility of consumers reading this registry.
