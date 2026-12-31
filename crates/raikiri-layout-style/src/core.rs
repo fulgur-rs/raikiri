@@ -429,7 +429,6 @@ impl LayoutStyleView<'_> {
 
     /// The margin edges; `auto` is preserved except on a table-owned stretch
     /// height in the measurement-only view, where vertical auto margins are zero.
-    #[inline]
     pub fn margin(&self) -> Edges<LengthPercentageAuto> {
         use LengthProperty::*;
         let mut margin = self.edges(
@@ -449,7 +448,6 @@ impl LayoutStyleView<'_> {
         margin
     }
     /// The inset edges.
-    #[inline]
     pub fn inset(&self) -> Edges<LengthPercentageAuto> {
         use LengthProperty::*;
         self.edges(
@@ -460,7 +458,6 @@ impl LayoutStyleView<'_> {
         )
     }
     /// The padding edges.
-    #[inline]
     pub fn padding(&self) -> Edges<LengthPercentage> {
         use LengthProperty::*;
         if self.flags().contains(StyleFlags::COLLAPSING_TABLE) {
@@ -492,7 +489,6 @@ impl LayoutStyleView<'_> {
         self.percentage_edges(properties)
     }
     /// The border edges.
-    #[inline]
     pub fn border(&self) -> Edges<LengthPercentage> {
         use LengthProperty::*;
         self.percentage_edges([BorderTop, BorderRight, BorderBottom, BorderLeft])

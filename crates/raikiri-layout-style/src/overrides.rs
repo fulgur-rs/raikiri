@@ -207,6 +207,19 @@ impl OwnedOverrideUndo {
 }
 
 impl OwnedPropertyOverride {
+    /// Whether this entry replaces just one border width.
+    #[inline]
+    pub fn is_physical_border(&self) -> bool {
+        use LengthProperty::*;
+        matches!(
+            &self.0,
+            OwnedOverrideKind::Length {
+                property: BorderTop | BorderRight | BorderBottom | BorderLeft,
+                ..
+            }
+        )
+    }
+
     /// Whether this entry replaces the physical length `property`.
     pub fn overrides_length(&self, property: LengthProperty) -> bool {
         matches!(&self.0, OwnedOverrideKind::Length { property: own, .. } if *own == property)

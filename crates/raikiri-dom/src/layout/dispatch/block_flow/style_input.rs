@@ -5,7 +5,11 @@ use raikiri_layout_style::values::{BoxGenerationMode, Clear, Display, Float};
 use raikiri_layout_style::{BoxStyle, LayoutStyleView};
 
 pub(crate) fn container(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
-    materialize(tree.query_style(idx, ReadRole::BlockContainer))
+    tree.reduced_block_style(
+        idx,
+        tree.query_style(idx, ReadRole::BlockContainer),
+        materialize,
+    )
 }
 
 pub(crate) fn child(tree: &LayoutSession<'_>, idx: usize) -> BoxStyle {
@@ -20,7 +24,7 @@ pub(super) fn visible_child(tree: &LayoutSession<'_>, idx: usize) -> Option<BoxS
 }
 
 fn child_from_view(tree: &LayoutSession<'_>, idx: usize, view: LayoutStyleView<'_>) -> BoxStyle {
-    let mut style = materialize(view);
+    let mut style = tree.reduced_block_style(idx, view, materialize);
     if tree.line_left_is_at_bottom(idx) {
         style.float = match style.float {
             Float::Left => Float::Right,

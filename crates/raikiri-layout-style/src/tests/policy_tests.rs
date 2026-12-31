@@ -138,7 +138,7 @@ fn logical_sources_keyword_policy_and_flex_basis_keep_their_meaning() {
 }
 
 #[test]
-fn properties_read_as_is_ignore_every_keyword_and_logical_size_policy() {
+fn direct_scalar_reads_preserve_values_under_the_active_policies() {
     let mut cv = ComputedValues::initial();
     cv.width = L::MinContent;
     cv.height = L::MaxContent;
@@ -170,7 +170,7 @@ fn properties_read_as_is_ignore_every_keyword_and_logical_size_policy() {
         .unwrap();
         let v = LayoutStyleView::new(&p, ViewContext::default(), &[], &[]);
         for &property in LengthProperty::ALL {
-            if property.reads_scalar_directly() {
+            if property.reads_scalar_directly(flags) {
                 assert!(
                     v.base_length(property).value == p.scalar(property),
                     "{property:?} keeps its own scalar under {flags:?}"

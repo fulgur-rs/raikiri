@@ -72,20 +72,27 @@ pub enum LengthProperty {
     MinBlock,
 }
 impl LengthProperty {
-    /// Whether the property is read from its scalar as is: no logical alias,
-    /// no keyword policy and no source substitution applies to it.
+    /// Whether no logical alias or keyword policy can affect the scalar.
+    /// The inline box policy takes precedence over this shortcut.
     #[inline]
-    pub(crate) fn reads_scalar_directly(self) -> bool {
-        !matches!(
-            self,
-            Self::Width
-                | Self::Height
-                | Self::MinWidth
-                | Self::MinHeight
-                | Self::MaxWidth
-                | Self::MaxHeight
-                | Self::MinBlock
-        )
+    pub(crate) fn reads_scalar_directly(self, flags: StyleFlags) -> bool {
+        match self {
+            Self::Width => {
+                !flags.contains(StyleFlags::VERTICAL_LOGICAL_SIZE)
+                    && !flags.contains(StyleFlags::IGNORE_WIDTH_KEYWORD)
+                    && !flags.contains(StyleFlags::MIN_CONTENT_WIDTH_AUTO)
+            }
+            Self::Height => {
+                !flags.contains(StyleFlags::VERTICAL_LOGICAL_SIZE)
+                    && !flags.contains(StyleFlags::IGNORE_HEIGHT_KEYWORD)
+            }
+            Self::MinWidth | Self::MaxWidth | Self::MaxHeight => {
+                !flags.contains(StyleFlags::IGNORE_LIMIT_KEYWORDS)
+            }
+            // Even without flags, min-height can come from min-block-size.
+            Self::MinHeight | Self::MinBlock => false,
+            _ => true,
+        }
     }
     /// The value a non-atomic inline box takes for a property that does not
     /// apply to it, or `None` for one that does.
@@ -230,7 +237,7 @@ impl Default for StyleFlags {
 }
 
 /// Box facts independent of a particular layout invocation.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct StyleMetadata {
     /// Prepared identity and sizing policy.
