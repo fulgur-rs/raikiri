@@ -9274,7 +9274,8 @@ impl AvoidedBreaks {
         // A row that breaks leaves room for the footer's copy on the page it
         // leaves, the last body row too: the footer's source follows only its
         // last fragment.
-        let footer_copy = table_headers.footer_copy_height(node_id);
+        // A nested row must also clear the footer of the enclosing table.
+        let footer_copy = table_headers.footer_copy_height(node_id) + cell_footer;
         let table_row_lead = self.row_leads.get(&node_id).copied().unwrap_or(0.0);
         // The last row of a table moves to the next page with the edges that
         // close the table when they do not fit after it.
@@ -9447,7 +9448,11 @@ fn cell_footer_room(
     }
     pagination_state::cell_row(document, node_id)
         .map(|row| table_headers.footer_copy_height(row))
-        .filter(|&footer| footer > 0.001 && moves_reach_cell_row(document, node_id))
+        .filter(|&footer| {
+            footer > 0.001
+                && (moves_reach_cell_row(document, node_id)
+                    || nested_row_table(document, node_id).is_some())
+        })
         .map_or(0.0, |footer| footer - 0.001)
 }
 

@@ -298,3 +298,18 @@ fn nested_table_rows_do_not_split_at_unsupported_boundaries() {
         assert_eq!(matching(&output.lines, "A")[0].0, 1, "{inner}");
     }
 }
+
+#[test]
+fn nested_table_rows_leave_room_for_the_repeated_outer_footer() {
+    let output = render(
+        "<style>table{border-spacing:0}td{padding:0;vertical-align:top;font:10px/20px Ahem}</style>
+        <table><tbody><tr><td><table>
+        <tr><td>A</td></tr><tr><td>B</td></tr><tr><td>C</td></tr>
+        <tr><td>D</td></tr><tr><td>E</td></tr><tr><td>F</td></tr>
+        </table></td></tr></tbody><tfoot><tr><td>Z</td></tr></tfoot></table>",
+    );
+    assert_eq!(matching(&output.lines, "E")[0].0, 1);
+    let footers = matching(&output.lines, "Z");
+    assert_eq!(footers.len(), 2);
+    assert_eq!(footers[0].1, matching(&output.lines, "D")[0].1 + 20.0);
+}
