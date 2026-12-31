@@ -31,6 +31,65 @@ fn after_texts(html: &str) -> Vec<(String, String)> {
 }
 
 #[test]
+fn target_counter_releases_the_old_layout_before_resolving_images_again() {
+    use std::sync::{Arc, Mutex};
+
+    // Each layout copy shares the canvas pixels with the source document.
+    // Resolving the image lets us count these owners inside each pass.
+    struct Images {
+        bitmap: Arc<raikiri_dom::CanvasBitmap>,
+        owners: Mutex<Vec<usize>>,
+    }
+
+    impl raikiri_traits::ReplacedResolver for Images {
+        fn resolve(
+            &self,
+            _request: raikiri_traits::ResolverRequest<'_>,
+        ) -> Result<raikiri_traits::ResolvedIntrinsic, raikiri_traits::ResolverError> {
+            self.owners
+                .lock()
+                .unwrap()
+                .push(Arc::strong_count(&self.bitmap));
+            Ok(raikiri_traits::ResolvedIntrinsic::new(
+                raikiri_traits::IntrinsicBox::new(10.0, 10.0),
+                raikiri_traits::ResolveDisposition::Ok,
+            ))
+        }
+    }
+
+    let mut document = dom("<style>@page{size:300px 200px;margin:20px}\
+         a::after{content:target-counter('#end', page)}\
+         h2{break-before:page}</style>\
+         <a>See page </a><canvas width=1 height=1></canvas>\
+         <img src='https://example.invalid/icon.png'><h2 id=end>End</h2>");
+    let source = &mut document.uncascaded.dom;
+    let canvas = (0..source.node_count())
+        .find(|&id| source.get_node(id).unwrap().tag_name() == Some("canvas"))
+        .unwrap();
+    source.try_ensure_canvas_bitmap(canvas).unwrap();
+    let images = Images {
+        bitmap: source.canvas_bitmap_snapshot(canvas).unwrap(),
+        owners: Mutex::default(),
+    };
+    let resources = crate::RenderResources::new().replaced_resolver(&images);
+    let result = completed(
+        layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new().resources(&resources),
+        )
+        .unwrap(),
+    );
+    assert!(result.page(0).unwrap().text_runs().iter().any(|run| {
+        matches!(run.source, RunSource::Generated(_, GeneratedKind::After)) && run.text == "2"
+    }));
+    let owners = images.owners.lock().unwrap();
+    assert!(owners.len() >= 2);
+    assert_eq!(owners[0], *owners.last().unwrap());
+}
+
+#[test]
 fn target_counter_shows_the_page_of_its_target() {
     let texts = after_texts(
         "<style>@page{size:300px 200px;margin:20px}body{margin:0;font:10px/10px serif}\

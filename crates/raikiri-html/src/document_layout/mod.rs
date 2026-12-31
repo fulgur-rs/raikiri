@@ -320,6 +320,9 @@ pub(crate) fn layout_resumed<'r>(
             break;
         }
         targets = Some(std::sync::Arc::clone(&found));
+        // Only the counter values are needed by the next pass. Assignment
+        // alone would keep every old continuation alive until it finishes.
+        drop((status, references));
         status = finish(lay_out(Some(found))?)?;
     }
     let aborted = || signal.as_ref().is_some_and(|signal| signal.is_aborted());
