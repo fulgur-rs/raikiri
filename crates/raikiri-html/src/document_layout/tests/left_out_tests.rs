@@ -420,6 +420,26 @@ fn alternating_windows_retain_bounded_source_nodes_and_link_owners() {
 }
 
 #[test]
+fn continuation_root_box_identifies_the_original_document_element() {
+    let html = format!(
+        "<!doctype html><!--before-html--><html id='source'>{ALTERNATING}\
+         <style>p{{margin:0;break-before:page}}</style>{}",
+        "<p>text</p>".repeat(8)
+    );
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 8);
+    let dom = layout.page(0).unwrap().dom();
+    let root = find(&dom, dom.root(), "html").unwrap();
+    let copy = layout.out.continuations.first().unwrap();
+    assert!(copy.document.is_continuation_window());
+    for page in layout.pages() {
+        let node = page.root_box().unwrap().node;
+        assert_eq!(node, root, "page {}", page.index());
+        assert_eq!(page.dom().attr(node, "id"), Some("source"));
+    }
+}
+
+#[test]
 fn compact_headers_use_the_original_counter_and_heading() {
     let chapters: String = (0..16)
         .map(|i| format!("<h2>T{i}</h2><p>text</p>"))
