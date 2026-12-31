@@ -21401,7 +21401,7 @@ fn make_room_for_caption_header(
         .headers
         .get_mut(&header_id)
         .expect("prepared header");
-    let copy = header.height + header.gap + closing;
+    let copy = header.copy_height(0.0) + closing;
     if header.placements.contains_key(&current_page)
         || copy + height > page_origins.step_at(current_page) + 0.001
     {
@@ -21411,7 +21411,9 @@ fn make_room_for_caption_header(
     let top = origin + header.relative_offset;
     let delta = (top + copy - caption_y).max(0.0);
     materialize_y(document, caption, caption_y + delta);
-    header.placements.insert(current_page, (origin, top));
+    header
+        .placements
+        .insert(current_page, (origin, top + header.top_outset));
     delta
 }
 
@@ -21428,6 +21430,7 @@ fn make_room_for_header_copy(
     let Some(&header_id) = table_headers.rows.get(&row) else {
         return 0.0;
     };
+    let copy = table_headers.repeated_height_before(row);
     let header = table_headers
         .headers
         .get_mut(&header_id)
@@ -21441,7 +21444,8 @@ fn make_room_for_header_copy(
         {
             // The first header belongs with the first body row, even
             // when the remaining space cannot fit both intact.
-            let top = page_origins.origin(current_page) + header.relative_offset;
+            let top =
+                page_origins.origin(current_page) + header.relative_offset + header.top_outset;
             let table_y = current_abs_y(document, header.table);
             materialize_y(document, header.table, table_y + top - header.source_y);
             materialize_y(document, header_id, top);
@@ -21454,14 +21458,15 @@ fn make_room_for_header_copy(
     // Chromium does, so the copy goes on the page whenever it fits there.
     let step = page_origins.step_at(current_page);
     if !header.placements.contains_key(&current_page)
-        && (header.height + header.gap + height <= step + 0.001
-            || header.height + header.gap < step)
+        && (copy + height <= step + 0.001 || copy < step)
     {
         let origin = page_origins.origin(current_page);
         let top = origin + header.relative_offset;
-        let delta = (top + header.height + header.gap - row_y).max(0.0);
+        let delta = (top + copy - row_y).max(0.0);
         materialize_table_row_y(document, row, row_y + delta);
-        header.placements.insert(current_page, (origin, top));
+        header
+            .placements
+            .insert(current_page, (origin, top + header.top_outset));
         return delta;
     }
     0.0
@@ -21537,13 +21542,13 @@ fn place_table_footer(
                 .find(|header| !header.footer && header.table == table)
                 .filter(|header| {
                     !header.placements.contains_key(&page)
-                        && header.height + header.gap + fits <= page_origins.step_at(page) + 0.001
+                        && header.copy_height(0.0) + fits <= page_origins.step_at(page) + 0.001
                 })
             {
                 header
                     .placements
-                    .insert(page, (y, y + header.relative_offset));
-                y += header.height + header.gap;
+                    .insert(page, (y, y + header.relative_offset + header.top_outset));
+                y += header.copy_height(0.0);
             }
         }
     }
@@ -21614,7 +21619,7 @@ fn place_repeated_table_footers(
                 let y = if group.footer {
                     origin + page_origins.step_at(page) - group.gap - group.height
                 } else {
-                    origin
+                    origin + group.top_outset
                 };
                 group
                     .placements

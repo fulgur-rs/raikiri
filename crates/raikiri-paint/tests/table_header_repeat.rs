@@ -122,3 +122,20 @@ fn fixed_descendants_still_paint_after_the_table_has_ended() {
     let expected = raster(fixed);
     assert_same(&actual[2], &expected[0], 2);
 }
+
+#[test]
+fn collapsed_header_borders_and_first_body_text_repeat_intact() {
+    for (top, bottom, body) in [(12, 12, 1), (8, 6, 6)] {
+        let rows = "<tr><td>X</td></tr>".repeat(5);
+        let pages = raster(&format!(
+            "<style>table{{border-collapse:collapse}}thead{{background:white}}
+             th{{border:{top}px solid red;border-bottom-width:{bottom}px}}
+             td{{border: {body}px solid black}}</style>
+             <table><thead><tr><th>H</th></tr></thead><tbody>{rows}</tbody></table>"
+        ));
+        assert_eq!(pages.len(), 2);
+        // Compare both borders, the header line and the first body line.
+        let end = (top + 10 + bottom + 10) * 100 * 4;
+        assert_same(&pages[1][..end], &pages[0][..end], 1);
+    }
+}
