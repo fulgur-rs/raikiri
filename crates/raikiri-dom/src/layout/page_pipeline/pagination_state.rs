@@ -4102,13 +4102,16 @@ impl PaginationState {
         // closes with a copy of the repeated footer (Chromium).
         // A box that moves down inside a cell because no break goes through
         // it, or it avoids one, continues the row on the page it lands on
-        // just the same.
+        // just the same. A row moving inside a nested table also continues
+        // the enclosing cell below its header.
+        let nested_row = overflow.table_row && super::nested_row_table(document, node_id).is_some();
         let moves_in_cell = !forced_transition
-            && (overflow.unbreakable
-                || overflow.moved_for_avoided_break
-                || overflow.leading_piece_with_holder
-                || overflow.leading_edges)
-            && super::moves_reach_cell_row(document, node_id);
+            && (nested_row
+                || (overflow.unbreakable
+                    || overflow.moved_for_avoided_break
+                    || overflow.leading_piece_with_holder
+                    || overflow.leading_edges)
+                    && super::moves_reach_cell_row(document, node_id));
         let copy_row = ((forced_transition && forced_holder.is_none() || moves_in_cell)
             && !candidate.context.is_float_descendant()
             && !candidate.context.is_out_of_flow_descendant())
@@ -7271,10 +7274,17 @@ impl PaginationState {
         position: &mut BoxPosition,
     ) {
         let node_id = candidate.node_id;
-        if candidate.context.is_float_descendant()
-            || candidate.context.is_out_of_flow_descendant()
-            || candidate.context.is_table_row()
-            || !is_block_flow_box(document, env.cascade, candidate)
+        if candidate.context.is_float_descendant() || candidate.context.is_out_of_flow_descendant()
+        {
+            return;
+        }
+        // A nested row starting exactly at a page boundary did not need a
+        // page transition, but it still needs room for the outer header.
+        if candidate.context.is_table_row() {
+            if super::nested_row_table(document, node_id).is_none() {
+                return;
+            }
+        } else if !is_block_flow_box(document, env.cascade, candidate)
             || !(page_break.overflow.unbreakable
                 || super::box_is_unbreakable(
                     document,

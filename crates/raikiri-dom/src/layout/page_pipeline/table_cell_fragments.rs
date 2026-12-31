@@ -453,15 +453,10 @@ pub(super) fn row_splits(
         })
 }
 
-/// Whether the break at `page_end` that splits `row`, placed with its top at
-/// `top` in the flow, leaves lines of its cells to go on below a copy of a
-/// repeated header on the next page: every cell either ends its content
-/// before the break or lays it out in lines that move down inside it (see
-/// [`super::cell_flow_inline`]), and some cell has lines past the break.
-/// Those moves carry the copies of the table's repeated groups (see
-/// `HeaderRepeats::place_copies_around_row_break`); a row that breaks
-/// without moving lines still moves whole in such a table.
-pub(super) fn lines_carry_row_break(
+/// A repeated group needs content that moves below its copy on the next
+/// page. After [`row_splits`] has checked the break, a paragraph can move
+/// its lines and a nested table can move its remaining rows.
+pub(super) fn content_carries_row_break(
     document: &super::super::context::LayoutSession<'_>,
     cascade: &CascadeResult,
     body_id: usize,
@@ -508,10 +503,8 @@ pub(super) fn lines_carry_row_break(
                 .last()
                 .is_some_and(|&(_, bottom)| content_top + bottom > page_end + 0.001)
         } else {
-            // A cell that stacks blocks carries the break when each block
-            // that ends past it has lines past it that move down inside the
-            // cell. A block whose lines all end before the break, with only
-            // its edges past it, leaves the row to move whole.
+            // Each crossing block must have content that can move. Edges
+            // alone cannot carry the break.
             let border_top = top + document.pagination_local_y(cell) - row_top;
             let mut children = Vec::new();
             flow_children(document, cascade, cell, &mut children);
@@ -520,6 +513,10 @@ pub(super) fn lines_carry_row_break(
                 let child_top = border_top + document.pagination_local_y(child);
                 let layout = &document.nodes[child].layout;
                 if child_top + layout.size.height <= page_end + 0.001 {
+                    continue;
+                }
+                if nested_table_break(document, cascade, child, child_top, page_end) {
+                    past = true;
                     continue;
                 }
                 let content_top = child_top + layout.border.top + layout.padding.top;
@@ -956,6 +953,9 @@ fn content_fits(
             && child_top < page_end - 0.001
             && if whole {
                 child_top + layout.size.height + closing <= page_end + 0.001
+            } else if document.nodes[first].display() == DisplayValue::Table {
+                child_top + layout.size.height + closing <= page_end + 0.001
+                    || nested_table_break(document, cascade, first, child_top, page_end)
             } else {
                 plain_block(document, first)
                     && content_fits(
@@ -1070,6 +1070,66 @@ fn lines_break_cleanly(
             .is_none_or(|&(_, bottom)| edges_fit(closing, content_top + bottom, page_end))
 }
 
+// A nested body can continue at the first row that does not fit. Leave
+// tables with their own repeated groups, captions or spans to their normal
+// whole-box handling.
+fn nested_table_break(
+    document: &super::super::context::LayoutSession<'_>,
+    cascade: &CascadeResult,
+    table: usize,
+    top: f32,
+    page_end: f32,
+) -> bool {
+    let node = &document.nodes[table];
+    if node.display() != DisplayValue::Table
+        || node.used_writing_mode.is_vertical()
+        || !moves_reach_cell_row(document, table)
+        || box_avoids_page_break_inside(document, table, cascade.computed[table].break_inside)
+        || document.children_through_contents(table).iter().any(|&id| {
+            matches!(
+                document.nodes[id].display(),
+                DisplayValue::TableHeaderGroup
+                    | DisplayValue::TableFooterGroup
+                    | DisplayValue::TableCaption
+            )
+        })
+        || super::super::table::row_moves::has_row_spanning_cell(document, table)
+    {
+        return false;
+    }
+    let Some(rows) = document.table_objects.rows.get(&table) else {
+        return false;
+    };
+    let offset = top - current_abs_y(document, table);
+    let mut previous = None;
+    for part in rows {
+        let row = part.marker;
+        if document.nodes[row].display() != DisplayValue::TableRow {
+            return false;
+        }
+        let height = document.nodes[row].layout.size.height;
+        if height <= 0.0 {
+            continue;
+        }
+        if current_abs_y(document, row) + offset + height > page_end + 0.001 {
+            return previous.is_some_and(|before| {
+                !break_between_is_avoided(document, cascade, &[before], &[row])
+                    && !document.layout_parent_of(row).is_some_and(|id| {
+                        document.nodes[id].display() == DisplayValue::TableRowGroup
+                            && document.layout_parent_of(before) == Some(id)
+                            && box_avoids_page_break_inside(
+                                document,
+                                id,
+                                cascade.computed[id].break_inside,
+                            )
+                    })
+            });
+        }
+        previous = Some(row);
+    }
+    false
+}
+
 /// Whether the block-level `child`, with its border box at `child_top` in the
 /// flow, breaks cleanly at `page_end`, as in [`breaks_cleanly`].
 fn child_breaks_cleanly(
@@ -1092,6 +1152,7 @@ fn child_breaks_cleanly(
             || box_avoids_page_break_inside(document, child, cascade.computed[child].break_inside)
             || box_is_unbreakable(document, cascade, child, false)
                 && super::moves_reach_cell_row(document, child)
+            || nested_table_break(document, cascade, child, child_top, page_end)
             || plain_block(document, child)
                 && child_content_top <= page_end + 0.001
                 && breaks_cleanly(
