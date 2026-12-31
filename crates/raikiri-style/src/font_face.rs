@@ -153,11 +153,9 @@ pub enum FontFaceWeight {
 
 /// `font-stretch` descriptor (CSS Fonts 4 §4.6
 /// <https://www.w3.org/TR/css-fonts-4/#font-face-font-stretch>), stored as
-/// the raw keyword or percentage text. The descriptor grammar
-/// (`normal | <percentage> | ultra-condensed … ultra-expanded`) is keyword-
-/// heavy with no arithmetic the parser needs to do — the deferred matcher
-/// interprets it. `font-width` is accepted as an alias into this same field
-/// (§4.6's rename note).
+/// the keyword or percentage text. The registry compares numeric widths
+/// while retaining the parsed spelling. `font-width` is an alias for this
+/// descriptor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontFaceStretch(pub SmolStr);
 
@@ -585,28 +583,42 @@ fn parse_weight(input: &mut Parser<'_, '_>) -> Option<FontFaceWeight> {
     Some(FontFaceWeight::Number(first))
 }
 
-/// `font-stretch: normal | <percentage> | ultra-condensed … ultra-expanded`
-/// (and the `font-width` alias spelling — same value space). Stored verbatim
-/// (keyword lowercased, percentage as authored); interpretation is the
-/// deferred matcher's job.
+impl FontFaceStretch {
+    // CSS Fonts 4 §2.3, absolute font width keywords.
+    fn keyword_percentage(keyword: &str) -> Option<f32> {
+        Some(match keyword {
+            "ultra-condensed" => 50.0,
+            "extra-condensed" => 62.5,
+            "condensed" => 75.0,
+            "semi-condensed" => 87.5,
+            "normal" => 100.0,
+            "semi-expanded" => 112.5,
+            "expanded" => 125.0,
+            "extra-expanded" => 150.0,
+            "ultra-expanded" => 200.0,
+            _ => return None,
+        })
+    }
+
+    fn percentage(&self) -> Option<f32> {
+        match self.0.strip_suffix('%') {
+            Some(value) => value.parse().ok(),
+            None => Self::keyword_percentage(&self.0),
+        }
+    }
+
+    fn same_width(&self, other: &Self) -> bool {
+        self == other
+            || self
+                .percentage()
+                .is_some_and(|width| other.percentage() == Some(width))
+    }
+}
+
 fn parse_stretch(input: &mut Parser<'_, '_>) -> Option<FontFaceStretch> {
     if let Ok(ident) = input.try_parse(|input| input.expect_ident_cloned()) {
         let lower = ident.as_ref().to_ascii_lowercase();
-        let known = matches!(
-            lower.as_str(),
-            "normal"
-                | "ultra-condensed"
-                | "extra-condensed"
-                | "condensed"
-                | "semi-condensed"
-                | "semi-expanded"
-                | "expanded"
-                | "extra-expanded"
-                | "ultra-expanded"
-        );
-        if !known {
-            return None;
-        }
+        FontFaceStretch::keyword_percentage(&lower)?;
         return Some(FontFaceStretch(SmolStr::new(lower)));
     }
     // `<percentage [0,∞]>`: serialize the token itself so `75%` stays
@@ -784,7 +796,7 @@ impl FontFaceRule {
     fn same_face(&self, other: &Self) -> bool {
         self.weight.bounds() == other.weight.bounds()
             && self.style == other.style
-            && self.stretch == other.stretch
+            && self.stretch.same_width(&other.stretch)
             && self.unicode_range == other.unicode_range
     }
 }

@@ -334,3 +334,42 @@ fn same_family_origin_precedence_is_per_face() {
             .any(|(_, rule)| rule.weight == FontFaceWeight::Range(600.0, 900.0))
     );
 }
+
+#[test]
+fn equivalent_stretches_compete_by_origin_and_source_order() {
+    for (keyword, percentage) in [
+        ("normal", "100%"),
+        ("ultra-condensed", "50%"),
+        ("extra-condensed", "62.5%"),
+        ("condensed", "75%"),
+        ("semi-condensed", "87.5%"),
+        ("semi-expanded", "112.5%"),
+        ("expanded", "125%"),
+        ("extra-expanded", "150%"),
+        ("ultra-expanded", "200%"),
+    ] {
+        let mut registry = FontFaceRegistry::from_source(&format!(
+            "@font-face {{ font-family: F; src: local(first); font-stretch: {keyword}; }}"
+        ));
+        let later = parse_one(&format!(
+            "@font-face {{ font-family: F; src: local(later); font-width: {percentage}; }}"
+        ))
+        .unwrap();
+        registry.insert_with_origin(later.clone(), Origin::User);
+        assert_eq!(registry.len(), 1, "{keyword}");
+        assert_eq!(registry.get("F").unwrap().stretch.0, keyword);
+        registry.insert_with_origin(later.clone(), Origin::Author);
+        assert_eq!(registry.len(), 1, "{keyword}");
+        assert_eq!(registry.get("F"), Some(&later));
+    }
+}
+
+#[test]
+fn distinct_percentage_stretches_remain_separate() {
+    let registry = FontFaceRegistry::from_source(
+        "@font-face { font-family: F; src: local(regular); }
+         @font-face { font-family: F; src: local(a); font-stretch: 101%; }
+         @font-face { font-family: F; src: local(b); font-stretch: 102%; }",
+    );
+    assert_eq!(registry.len(), 3);
+}
