@@ -744,16 +744,36 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         } = self.geometry;
         // Paint element background (CSS Backgrounds 3 §2.2).
         // Shift applies to the box itself per CSS 2.1 §10.8.1.
-        let clip_background = page_content_clip
-            .filter(|_| {
-                !inside_fixed
-                    && !fixed_in_viewport
-                    && matches!(
-                        cv.position,
-                        PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-                    )
-            })
-            .or_else(|| self.absolute_page_cut(element));
+        let clip_background = if !inside_fixed
+            && !fixed_in_viewport
+            && matches!(
+                cv.position,
+                PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
+            ) {
+            let area = self.geometry.page_area;
+            let inset = if self.geometry.page_top > 0.0
+                && self.geometry.flow_band.is_none()
+                && f64::from(element.paint_y) < area.y0 - 0.001
+            {
+                self.document.table_header_background_inset(
+                    element.node_id,
+                    self.geometry.page_top,
+                    self.geometry.content_height,
+                )
+            } else {
+                0.0
+            };
+            if inset > 0.0 {
+                Some(Rect {
+                    y0: area.y0 + f64::from(inset),
+                    ..area
+                })
+            } else {
+                page_content_clip
+            }
+        } else {
+            self.absolute_page_cut(element)
+        };
         if let Some(clip) = clip_background {
             self.scene.scene.push_clip_layer(page_clip_transform, &clip);
         }

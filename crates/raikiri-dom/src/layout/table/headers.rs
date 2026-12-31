@@ -625,14 +625,20 @@ impl HeaderRepeats {
             header
                 .by_origin
                 .sort_by(|left, right| left.0.total_cmp(&right.0));
-            // A header copy keeps the spacing below it.
+            // The header starts at the center of its collapsed top border.
+            // Exclude the outer half too, so a continuing body fragment
+            // that starts at the page edge stays below a transparent header.
             let gap = if header.footer { 0.0 } else { header.gap };
-            self.bands.entry(header.table).or_default().extend(
-                header
-                    .placements
-                    .values()
-                    .map(|&(_, y)| (y, y + header.height + gap, header.footer)),
-            );
+            self.bands
+                .entry(header.table)
+                .or_default()
+                .extend(header.placements.values().map(|&(_, y)| {
+                    (
+                        y - header.top_outset,
+                        y + header.height + gap,
+                        header.footer,
+                    )
+                }));
         }
         for bands in self.bands.values_mut() {
             bands.sort_by(|left, right| left.0.total_cmp(&right.0));
