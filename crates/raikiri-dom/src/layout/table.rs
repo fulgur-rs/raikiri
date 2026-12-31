@@ -7735,33 +7735,38 @@ fn resolve_collapsed_cell_borders(
         CellBorderSide::Bottom,
         CellBorderSide::Left,
     ];
-    let before: std::collections::HashMap<usize, [Option<CollapsedBorderCandidate>; 4]> = grid
+    // Keep the original candidates in the order used by the cell index.
+    let before: Vec<_> = grid
         .cells
         .iter()
-        .map(|cell| {
-            (
-                cell.node_id,
-                SIDES.map(|side| state.candidate(doc, cell.node_id, side)),
-            )
-        })
+        .map(|cell| SIDES.map(|side| state.candidate(doc, cell.node_id, side)))
         .collect();
     let resolve = |state: &mut BorderState,
-                   leading_id: usize,
+                   leading: usize,
                    leading_side: CellBorderSide,
-                   trailing_id: usize,
+                   trailing: usize,
                    trailing_side: CellBorderSide| {
-        let side_of = |node_id: usize, side: CellBorderSide| {
-            before.get(&node_id).and_then(|sides| sides[side as usize])
-        };
-        let (Some(leading), Some(trailing)) = (
-            side_of(leading_id, leading_side),
-            side_of(trailing_id, trailing_side),
+        let (Some(first), Some(second)) = (
+            before[leading][leading_side as usize],
+            before[trailing][trailing_side as usize],
         ) else {
             return;
         };
-        let winner = collapsed_border_winner(leading, trailing);
-        keep_stronger_side(doc, state, leading_id, leading_side, winner);
-        keep_stronger_side(doc, state, trailing_id, trailing_side, winner);
+        let winner = collapsed_border_winner(first, second);
+        keep_stronger_side(
+            doc,
+            state,
+            grid.cells[leading].node_id,
+            leading_side,
+            winner,
+        );
+        keep_stronger_side(
+            doc,
+            state,
+            grid.cells[trailing].node_id,
+            trailing_side,
+            winner,
+        );
     };
 
     if let Some(segments) = index.boundary_segments(grid) {
@@ -7776,9 +7781,9 @@ fn resolve_collapsed_cell_borders(
             {
                 resolve(
                     state,
-                    left.node_id,
+                    segment.leading,
                     CellBorderSide::Right,
-                    right.node_id,
+                    segment.trailing,
                     CellBorderSide::Left,
                 );
             }
@@ -7791,9 +7796,9 @@ fn resolve_collapsed_cell_borders(
             {
                 resolve(
                     state,
-                    above.node_id,
+                    segment.leading,
                     CellBorderSide::Bottom,
-                    below.node_id,
+                    segment.trailing,
                     CellBorderSide::Top,
                 );
             }
@@ -7809,12 +7814,12 @@ fn resolve_collapsed_cell_borders(
                 .filter(|(_, cell)| cell.col_start + cell.col_span == boundary as u16);
             let right = cell_at(grid, index, row, boundary as u16)
                 .filter(|(_, cell)| cell.col_start == boundary as u16);
-            if let (Some((_, left)), Some((_, right))) = (left, right) {
+            if let (Some((left, _)), Some((right, _))) = (left, right) {
                 resolve(
                     state,
-                    left.node_id,
+                    left,
                     CellBorderSide::Right,
-                    right.node_id,
+                    right,
                     CellBorderSide::Left,
                 );
             }
@@ -7829,12 +7834,12 @@ fn resolve_collapsed_cell_borders(
                 .filter(|(_, cell)| cell.row.saturating_add(cell.row_span) == boundary);
             let below =
                 cell_at(grid, index, boundary, column).filter(|(_, cell)| cell.row == boundary);
-            if let (Some((_, above)), Some((_, below))) = (above, below) {
+            if let (Some((above, _)), Some((below, _))) = (above, below) {
                 resolve(
                     state,
-                    above.node_id,
+                    above,
                     CellBorderSide::Bottom,
-                    below.node_id,
+                    below,
                     CellBorderSide::Top,
                 );
             }
@@ -8073,11 +8078,11 @@ fn resolve_collapsed_part_borders(
     }
     for (node_id, sides) in resolved {
         for (side, border) in sides {
-            let (Some(own), Some(border)) = (state.candidate(doc, node_id, side), border) else {
-                continue;
-            };
-            let winner = collapsed_border_winner(own, border);
-            state.take_side(node_id, side, winner);
+            if let Some(border) = border
+                && let Some(own) = state.candidate(doc, node_id, side)
+            {
+                state.take_side(node_id, side, collapsed_border_winner(own, border));
+            }
         }
     }
     for group in groups.into_iter().flatten() {
@@ -8185,14 +8190,13 @@ fn resolve_collapsed_corners(state: &mut BorderState, grid: &TableGrid) {
             .filter(|&(at, _, end, _)| at == line && track < end)
             .map(|(_, _, _, slot)| slot)
     };
+    let painted = |index: usize, side| state.painted_side(index, &grid.cells[index], side);
     // The line painted on `first`'s `first_side` or else on `second`'s
     // `second_side`.
     let line = |(first, second): (Option<usize>, Option<usize>), first_side, second_side| {
         first
-            .and_then(|cell| state.painted_side(grid.cells[cell].node_id, first_side))
-            .or_else(|| {
-                second.and_then(|cell| state.painted_side(grid.cells[cell].node_id, second_side))
-            })
+            .and_then(|cell| painted(cell, first_side))
+            .or_else(|| second.and_then(|cell| painted(cell, second_side)))
             .filter(|(border, _)| border.width().px() > 0.0)
     };
     // The cells above and below the horizontal line on grid row line `row`
