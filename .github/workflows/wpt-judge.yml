@@ -194,7 +194,7 @@ jobs:
       - name: Restore verdict cache
         # Verdicts are keyed by model, prompt, and PNG hash, so only changed
         # renderings cost anything on the next run.
-        uses: actions/cache/restore@v4.3.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: target/meta-assert-review/judge-cache
           key: wpt-judge-${{ inputs.model }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -253,7 +253,7 @@ jobs:
       - name: Save verdict cache
         # Save even when some requests failed, so paid verdicts are kept.
         if: always()
-        uses: actions/cache/save@v4.3.0
+        uses: actions/cache/save@v6.1.0
         with:
           path: target/meta-assert-review/judge-cache
           key: wpt-judge-${{ inputs.model }}-${{ github.run_id }}-${{ github.run_attempt }}
