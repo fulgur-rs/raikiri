@@ -137,7 +137,7 @@ jobs:
       - name: Setup mise
         # Installs the uv pinned in mise.toml; uv then installs the judge's
         # dependencies from the script's inline metadata.
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           install_args: uv
 
