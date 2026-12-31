@@ -25,6 +25,10 @@ path dependencies follow the main workspace version.
    tags each workspace member with `<package>-v<version>`, for example
    `raikiri-v0.0.6`. Rejecting the approval publishes and tags nothing.
 
+6. The **release-notes** job creates one GitHub Release, `vX.Y.Z` on the tag
+   `raikiri-vX.Y.Z`, with the changelog section of the version and links to the
+   published crates. Up to `0.0.23` each published crate had its own release.
+
 All 14 main workspace members share the version, including private test and
 benchmark crates. New members must also use `version.workspace = true`.
 The workflow only runs its release jobs on `main`. Tag creation and publishing
@@ -36,8 +40,8 @@ version; an ordinary push skips it and never waits for an approval.
 `release-plz.toml` keeps git-only mode and disables Cargo publishing for the
 workspace, and turns both around for the eight published crates: release-plz
 reads their latest version from crates.io and publishes them, and reads the
-others from their git tags and only tags them. Each published crate also
-gets a GitHub Release for its tag; the other members get none.
+others from their git tags and only tags them. release-plz creates no GitHub
+Release; the release-notes job does.
 The Release PR uses the existing `RELEASE_PLZ_APP_CLIENT_ID` repository variable
 and `RELEASE_PLZ_APP_PRIVATE_KEY` secret so PR CI can run. Tag creation uses
 `GITHUB_TOKEN`. Publishing uses crates.io Trusted Publishing: the release job
@@ -51,6 +55,27 @@ to the locally verified **0.4.0**.
 The initial-release configuration temporarily sets `release_always = true`.
 After the baseline exists, the regular `release_always = false` setting requires
 a merged Release PR for tagging. Automatic PR merging is not enabled.
+
+## Changelog
+
+The root `CHANGELOG.md` has one section per version, shared by all crates. Each
+push to `main` appends the pull requests merged since the last run to the section
+of the next release, and the Release PR carries the result. Review it there.
+
+An entry is the pull request title. The type in the title decides the category:
+`feat`, `fix`, `perf` and `revert` are listed, a `!` marks a breaking change, and
+`bench`, `build`, `chore`, `ci`, `docs`, `refactor`, `style` and `test` are left
+out. The **PR title** workflow fails for a title without one of these types.
+Pull requests merged before that check use the first part of the branch name
+(`perf/...`) instead, or go under **Other**.
+
+- To correct the text, edit `CHANGELOG.md` on the Release PR branch. Later runs
+  copy existing text as it is and only append, so edits and deletions stay. Keep
+  the `<!-- changelog: ... -->` comment: it records the last commit covered, and
+  without it the section is written again from the previous tag.
+- release-plz closes a Release PR that contains a commit by a person and opens a
+  new one on the next push to `main`. The edited section moves to the new PR.
+- A release whose section is missing lists only the crate links.
 
 ## Local verification
 

@@ -1,6 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: cargo
+    # The PR title workflow requires a type prefix.
+    commit-message:
+      prefix: chore
+      include: scope
     directory: /
     schedule:
       interval: weekly
@@ -14,6 +18,10 @@ updates:
       semver-patch-days: 3 # zizmor: ignore[dependabot-cooldown]
 
   - package-ecosystem: github-actions
+    # The PR title workflow requires a type prefix.
+    commit-message:
+      prefix: chore
+      include: scope
     # "/" makes Dependabot scan .github/workflows.
     directory: /
     schedule:
