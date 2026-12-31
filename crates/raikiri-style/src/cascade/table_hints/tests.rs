@@ -372,3 +372,27 @@ fn rules_attribute_draws_cell_borders_and_keeps_a_drawn_table_border() {
         assert_eq!(borders(&r.computed[td]), cell, "{attrs:?}");
     }
 }
+
+#[test]
+fn cell_width_attributes_ignore_zero_and_yield_to_author_css() {
+    use crate::resolve::ComputedLengthPercentageOrAuto as Width;
+    for tag in ["td", "TH"] {
+        for (attribute, authored, expected) in [
+            ("70%", None, Width::Percent(70.0)),
+            (" 10.5px", None, Width::Px(10.5)),
+            ("0", None, Width::Auto),
+            ("0%", None, Width::Auto),
+            ("-1", None, Width::Auto),
+            ("70%", Some("width:12px"), Width::Px(12.0)),
+            ("70%", Some("width:auto"), Width::Auto),
+        ] {
+            let mut doc = TestDoc::new();
+            let cell = doc.push_element_with_attrs(0, tag, authored, &[("width", attribute)]);
+            let result = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+            assert_eq!(
+                result.computed[cell].width, expected,
+                "{tag} {attribute:?} / {authored:?}"
+            );
+        }
+    }
+}

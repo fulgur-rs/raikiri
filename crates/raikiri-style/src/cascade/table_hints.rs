@@ -1,4 +1,4 @@
-//! HTML presentational hints of legacy table and column attributes.
+//! HTML presentational hints of legacy table, column and cell attributes.
 //!
 //! HTML Living Standard §15.3.8 "Tables"
 //! (<https://html.spec.whatwg.org/multipage/rendering.html#tables-2>) maps
@@ -13,8 +13,8 @@
 //! - `table[rules=none i], table[rules=groups i], table[rules=rows i],
 //!   table[rules=cols i], table[rules=all i] { border-style: hidden;
 //!   border-collapse: collapse; }`
-//! - The `col` element's `width` attribute maps to the width dimension property,
-//!   using the same HTML dimension-value algorithm as image attributes.
+//! - `col`, `td` and `th` map `width` to the CSS width property using the
+//!   HTML dimension parser. Only the cells ignore zero dimensions.
 //! - `cellpadding` maps to all four padding lengths of the table's HTML cells.
 //! - The `table` element's `border` attribute maps to the pixel length
 //!   'border-*-width' properties, with a default of 1px when the value does
@@ -142,7 +142,17 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
         return Ok(());
     }
     let mut push = |value: PropertyValue| sink.push_hint(value);
-    if elem.tag_name().eq_ignore_ascii_case("td") || elem.tag_name().eq_ignore_ascii_case("th") {
+    let tag = elem.tag_name();
+    let cell = tag.eq_ignore_ascii_case("td") || tag.eq_ignore_ascii_case("th");
+    if (cell || tag.eq_ignore_ascii_case("col"))
+        && let Some(width) = elem
+            .attr("width")
+            .and_then(super::html_quirks::parse_html_dimension_value)
+        && (!cell || !matches!(width, Length::Px(0.0) | Length::Percent(0.0)))
+    {
+        push(PropertyValue::Width(LengthOrAuto::Length(width)))?;
+    }
+    if cell {
         for ancestor in ancestors.iter().rev() {
             if let Some(node) = dom.node(*ancestor)
                 && let Some(table) = node.as_element()
@@ -177,16 +187,7 @@ pub(crate) fn push_table_attribute_hints<D: StyleDom>(
         }
         return Ok(());
     }
-    if elem.tag_name().eq_ignore_ascii_case("col") {
-        if let Some(width) = elem
-            .attr("width")
-            .and_then(super::html_quirks::parse_html_dimension_value)
-        {
-            push(PropertyValue::Width(LengthOrAuto::Length(width)))?;
-        }
-        return Ok(());
-    }
-    if !elem.tag_name().eq_ignore_ascii_case("table") {
+    if !tag.eq_ignore_ascii_case("table") {
         return Ok(());
     }
     if let Some(spacing) = elem
