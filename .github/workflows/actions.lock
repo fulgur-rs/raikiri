@@ -6,12 +6,12 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v4.4.0'
         - 'codecov/codecov-action@v7.2.0'
-        - 'dorny/paths-filter@v3.0.4'
+        - 'dorny/paths-filter@v4.0.3'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.91.3'
     '.github/workflows/deny.yml':
         - 'actions/checkout@v4.4.0'
-        - 'dorny/paths-filter@v3.0.4'
+        - 'dorny/paths-filter@v4.0.3'
         - 'taiki-e/install-action@v2.91.3'
     '.github/workflows/fuzz.yml':
         - 'actions/cache@v6.1.0'
@@ -84,9 +84,9 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'dorny/paths-filter@v3.0.4':
-        ref: 'v3.0.4'
-        commit: 'sha1-0e4a8c6effa4802afeda77dc8d303f8176d7dfad'
+    'dorny/paths-filter@v4.0.3':
+        ref: 'v4.0.3'
+        commit: 'sha1-ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
         owner_id: 1588572
         repo_id: 265601040
     'github/codeql-action@33d7b85da1a04171e211befe2c739303b9a4c066':
