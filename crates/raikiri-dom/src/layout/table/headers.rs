@@ -789,6 +789,13 @@ pub(crate) fn finish_table_boxes(document: &mut Document, table: usize, gap: f32
             }
         }
     }
+    let gap = gap
+        - document
+            .table_objects
+            .cut_bottom_spacing
+            .get(&table)
+            .copied()
+            .unwrap_or(0.0);
     let layout = &mut document.nodes[table].layout;
     let rows_height =
         table_bottom - table_origin.1 + gap + layout.padding.bottom + layout.border.bottom;

@@ -2857,7 +2857,15 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                         ItemTail {
                             item,
                             fallback,
-                            container_bottom: raw_y + node.layout.size.height,
+                            // The border spacing below the last row of a
+                            // table gives way at a page end to the table's
+                            // own edges: only they go with the row. The edges
+                            // of the blocks the table ends take the spacing
+                            // with them, as in Chromium.
+                            container_bottom: raw_y + node.layout.size.height
+                                - super::row_spacing::closing_spacing(document, cascade, node_id)
+                                    .filter(|_| inherited_edges <= 0.0)
+                                    .map_or(0.0, |closing| closing.gap),
                             inherited: inherited_edges,
                         }
                     });
