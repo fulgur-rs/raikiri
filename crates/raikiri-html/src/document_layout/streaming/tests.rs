@@ -2860,6 +2860,11 @@ fn projected_generated_box_uses_source_ids_for_its_clip_and_text_line() {
     let local = owners(layout.page(0).unwrap());
     let source = owners(StreamPage::from_window(&layout, 0, 0, 1).page());
     assert_eq!(source, local.map(|id| id + 1000));
+    let mut root = layout.page(0).unwrap().root_box().unwrap();
+    root.node.0 += 1000;
+    let page = StreamPage::from_window(&layout, 0, 0, 1).page();
+    assert_eq!(page.root_box(), Some(root));
+    assert_eq!(page.dom().local_name(root.node), Some("html"));
     let inline_owners = |page: crate::Page<'_>| {
         let mut pieces = Vec::new();
         let mut groups = Vec::new();

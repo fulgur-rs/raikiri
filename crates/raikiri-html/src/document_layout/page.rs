@@ -1263,13 +1263,17 @@ impl<'a> Page<'a> {
         } else {
             self.page_count
         };
-        raikiri_dom::root_box(
+        let mut root = raikiri_dom::root_box(
             self.document,
             self.cascade,
             self.geometry.page_box,
             self.slice.content_origin_y,
             page_count,
-        )
+        )?;
+        if self.window_node_ids {
+            root.node = self.source_id(root.node);
+        }
+        Some(root)
     }
 
     /// The running element (`position: running(<name>)`) that a page margin
