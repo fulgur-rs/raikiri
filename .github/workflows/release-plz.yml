@@ -100,6 +100,26 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      # This runs before release-plz, which force-pushes the Release PR branch
+      # (or opens a new PR when a person has committed to it): the section
+      # reviewed so far has to be read first.
+      - name: Write the changelog section
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch=$(gh pr list --state open --base main --limit 200 \
+            --json headRefName,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not) | .headRefName | select(startswith("release-plz-"))][0] // empty')
+          if [ -n "$branch" ]; then
+            git fetch --quiet origin "refs/heads/$branch"
+            if git cat-file -e FETCH_HEAD:CHANGELOG.md 2>/dev/null; then
+              git show FETCH_HEAD:CHANGELOG.md > "$RUNNER_TEMP/previous.md"
+            fi
+          fi
+          python3 scripts/changelog.py generate \
+            --previous "$RUNNER_TEMP/previous.md" --output "$RUNNER_TEMP/section.md"
+
       - uses: release-plz/action@v0.5.149
         id: release-pr
         env:
@@ -108,9 +128,9 @@ jobs:
           command: release-pr
           version: "0.4.0"
 
-      - name: Check out Release PR to synchronize the tools workspace
+      - name: Check out Release PR to add the lockfile and the changelog
         if: steps.release-pr.outputs.prs_created == 'true'
-        # The next step pushes a commit to the Release PR branch with these
+        # A later step pushes commits to the Release PR branch with these
         # credentials (the GitHub App token, not the default token).
         uses: actions/checkout@v4.4.0 # zizmor: ignore[artipacked]
         with:
@@ -119,15 +139,26 @@ jobs:
 
       - name: Synchronize Wasmtime tools lockfile
         if: steps.release-pr.outputs.prs_created == 'true'
-        env:
-          RELEASE_BRANCH: ${{ fromJSON(steps.release-pr.outputs.pr).head_branch }}
         run: |
           cargo update --workspace --manifest-path tools/raikiri-js-wasmtime/Cargo.toml
           if ! git diff --quiet -- tools/raikiri-js-wasmtime/Cargo.lock; then
             git add tools/raikiri-js-wasmtime/Cargo.lock
             git commit -m "chore: synchronize Wasmtime lockfile with release version"
-            git push origin "HEAD:$RELEASE_BRANCH"
           fi
+
+      - name: Add the changelog section
+        if: steps.release-pr.outputs.prs_created == 'true'
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          python3 scripts/changelog.py insert --section "$RUNNER_TEMP/section.md" --version "$version"
+          git add CHANGELOG.md
+          git diff --cached --quiet || git commit -m "docs: update the changelog for v$version"
+
+      - name: Push to the Release PR
+        if: steps.release-pr.outputs.prs_created == 'true'
+        env:
+          RELEASE_BRANCH: ${{ fromJSON(steps.release-pr.outputs.pr).head_branch }}
+        run: git push origin "HEAD:$RELEASE_BRANCH"
 
   release:
     name: Publish and tag a merged Release PR
@@ -202,3 +233,32 @@ jobs:
           command: release
           version: "0.4.0"
           config: ${{ steps.release-config.outputs.path }}
+
+  # Creates one GitHub Release per version from the reviewed changelog section.
+  # It is not a step of the release job, so a failure here can be rerun without
+  # another crates-io approval and does not hold back the next Release PR.
+  release-notes:
+    name: Create the GitHub Release
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          tag="raikiri-v$version"
+          notes="$RUNNER_TEMP/notes.md"
+          python3 scripts/changelog.py release-body --version "$version" --output "$notes"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --title "v$version" --notes-file "$notes"
+          else
+            gh release create "$tag" --verify-tag --latest --title "v$version" --notes-file "$notes"
+          fi
