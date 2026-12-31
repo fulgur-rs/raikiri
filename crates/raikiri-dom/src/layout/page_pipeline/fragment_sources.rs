@@ -410,6 +410,17 @@ fn below_copies(
     (bottom > top + 0.001 || height <= 0.001).then_some((top - page_start, (bottom - top).max(0.0)))
 }
 
+impl Document {
+    /// Space a continuing table part must leave above its background for
+    /// a repeated header. The painter walks the original box, so apply the
+    /// same cut as the page fragment even on pages without margins.
+    #[doc(hidden)]
+    pub fn table_header_background_inset(&self, node: usize, origin: f32, height: f32) -> f32 {
+        let bands = self.table_objects.headers.copy_bands(self, node);
+        below_copies(bands, (true, false), origin, 0.0, height).map_or(height, |(top, _)| top)
+    }
+}
+
 /// The item of `page` for the fragment of `source` at `placement`, which is
 /// fragment `numbering.0` of the `numbering.1` fragments of the source.
 fn fragment_item(
