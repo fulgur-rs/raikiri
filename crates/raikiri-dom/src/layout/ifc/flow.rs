@@ -6,7 +6,7 @@ use super::root::{IfcLines, IfcRoot};
 use crate::Document;
 use crate::layout::context::LayoutSession;
 use crate::layout::dispatch::block_flow::context::{BlockContext, FloatView};
-use crate::layout::protocol::{CollapsibleMarginSet, OofCandidates};
+use crate::layout::protocol::CollapsibleMarginSet;
 use raikiri_layout_geometry::{Edges, Line};
 use raikiri_layout_style::values::Clear;
 use raikiri_style::{CascadeResult, ComputedTextIndent};
@@ -511,11 +511,11 @@ pub(crate) fn place_lines(
     // Most paragraphs keep fewer lines than a vector grows room for.
     lines.shrink_to_fit();
     IfcLines {
+        extras: None,
         width: first_width.unwrap_or(0.0),
         height: y,
         lines: std::sync::Arc::new(lines),
         object_text_prefixes: Default::default(),
-        oof_candidates: OofCandidates::new(),
         beside_floats: false,
         below_floats: false,
         external_float_gap: 0.0,
@@ -523,22 +523,11 @@ pub(crate) fn place_lines(
         escaping_margin: CollapsibleMarginSet::ZERO,
         leading_block_margin: None,
         leading_block_baseline: None,
-        block_line_starts: Vec::new(),
-        generated_block_starts: Vec::new(),
-        generated_block_lines: Vec::new(),
         first_block_start: None,
-        block_starts: Vec::new(),
         flow_end: 0.0,
         clamp_height_cap: None,
-        block_ends: Vec::new(),
-        block_boxes: Vec::new(),
         shifts: super::root::LineShifts::default(),
-        fragment_box_placements: Vec::new(),
-        fragmentainer_line_ranges: None,
         unfragmented_tail_column: None,
-        placed_blocks: Vec::new(),
-        forced_breaks: Vec::new(),
-        line_floats: None,
     }
 }
 

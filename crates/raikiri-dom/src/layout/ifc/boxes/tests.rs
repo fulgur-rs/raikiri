@@ -201,6 +201,8 @@ fn unprojected_root_has_no_fragmentainer_tail() {
     let geometry = FlowGeometry::horizontal(100.0, (0.0, 0.0), 0.0);
     let ordinary = layout_with_boxes_in(&mut doc, 0, geometry, None, false, false, false);
     assert!(ordinary.lines.is_empty());
+    assert!(ordinary.extras.is_none());
+    assert!(ordinary.fragmentainer_line_ranges.is_none());
     assert_eq!(ordinary.unfragmented_tail_column, None);
     let fragmented = layout_with_boxes_in_fragmentainers(
         &mut doc,
@@ -223,6 +225,12 @@ fn unprojected_root_has_no_fragmentainer_tail() {
         false,
     );
     assert!(fragmented.lines.is_empty());
+    assert!(
+        fragmented
+            .fragmentainer_line_ranges
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+    );
     assert_eq!(fragmented.unfragmented_tail_column, None);
 }
 

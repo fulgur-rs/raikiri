@@ -10,7 +10,7 @@ use super::generated_blocks;
 use super::geometry::IfcAxes;
 use super::inline_boxes::{for_each_atomic, placed};
 use super::positioned_runs::Placement;
-use super::root::{IfcBoxFragment, IfcLines, IfcRoot, with_state};
+use super::root::{IfcBoxFragment, IfcLines, IfcLinesExtras, IfcRoot, with_state};
 use crate::Document;
 use crate::fragment::FragmentationContext;
 use crate::layout::context::{LayoutSession, TextGroupScope};
@@ -190,11 +190,10 @@ pub(crate) fn layout_with_boxes_in(
         .map(|root| root.without_lines())
     else {
         return IfcLines {
+            extras: None,
             width: geometry.width,
             lines: std::sync::Arc::new(Vec::new()),
             object_text_prefixes: Default::default(),
-
-            oof_candidates: OofCandidates::new(),
             height: 0.0,
             beside_floats: false,
             below_floats: false,
@@ -203,22 +202,11 @@ pub(crate) fn layout_with_boxes_in(
             escaping_margin: CollapsibleMarginSet::ZERO,
             leading_block_margin: None,
             leading_block_baseline: None,
-            block_line_starts: Vec::new(),
-            generated_block_starts: Vec::new(),
-            generated_block_lines: Vec::new(),
             first_block_start: None,
-            block_starts: Vec::new(),
             flow_end: 0.0,
             clamp_height_cap: None,
-            block_ends: Vec::new(),
-            block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(), // cov:ignore: empty IFC fallback has no runtime placement to measure.
-            fragment_box_placements: Vec::new(), // cov:ignore: empty IFC fallback has no runtime placement to measure.
-            fragmentainer_line_ranges: None, // cov:ignore: empty IFC fallback has no runtime placement to measure.
             unfragmented_tail_column: None,
-            placed_blocks: Vec::new(),
-            forced_breaks: Vec::new(),
-            line_floats: None,
         };
     };
     // One inner function takes the context from both arms: the caller's
@@ -420,11 +408,13 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         .map(|root| root.without_lines())
     else {
         return IfcLines {
+            extras: Some(Box::new(IfcLinesExtras {
+                fragmentainer_line_ranges: Some(Vec::new()),
+                ..Default::default()
+            })),
             width: geometry.width,
             lines: std::sync::Arc::new(Vec::new()),
             object_text_prefixes: Default::default(),
-
-            oof_candidates: OofCandidates::new(),
             height: 0.0,
             beside_floats: false,
             below_floats: false,
@@ -433,22 +423,11 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
             escaping_margin: CollapsibleMarginSet::ZERO,
             leading_block_margin: None,
             leading_block_baseline: None,
-            block_line_starts: Vec::new(),
-            generated_block_starts: Vec::new(),
-            generated_block_lines: Vec::new(),
             first_block_start: None,
-            block_starts: Vec::new(),
             flow_end: 0.0,
             clamp_height_cap: None,
-            block_ends: Vec::new(),
-            block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(),
-            fragment_box_placements: Vec::new(),
-            fragmentainer_line_ranges: Some(Vec::new()),
             unfragmented_tail_column: None,
-            placed_blocks: Vec::new(),
-            forced_breaks: Vec::new(),
-            line_floats: None,
         };
     };
 
@@ -541,7 +520,7 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
                 height,
             );
         }
-        let mut outcome = run_boxes_segment(
+        let outcome = run_boxes_segment(
             tree,
             Some(idx),
             &root,
@@ -578,16 +557,6 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         {
             unfragmented_tail_column = Some(column);
         }
-        for (node, first) in outcome.lines.block_line_starts {
-            block_line_starts.push((node, line_start + first));
-        }
-        generated_block_lines.extend(
-            outcome
-                .lines
-                .generated_block_lines
-                .iter()
-                .map(|&(first, end)| (line_start + first, line_start + end)),
-        );
         for (first, shift) in outcome.lines.shifts {
             shifts.push(line_start + first, shift);
         }
@@ -605,14 +574,25 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         beside_floats |= outcome.lines.beside_floats;
         below_floats |= outcome.lines.below_floats;
         escaping_margin = outcome.lines.escaping_margin;
-        remember_source_placements(
-            &mut source_float_placements,
-            &mut source_float_ids,
-            &outcome.lines.fragment_box_placements,
-        );
         fragment_box_placements.extend(carried_placements);
-        fragment_box_placements.extend(outcome.lines.fragment_box_placements);
-        oof_candidates.append(&mut outcome.lines.oof_candidates);
+        if let Some(mut extras) = outcome.lines.extras {
+            for (node, first) in extras.block_line_starts {
+                block_line_starts.push((node, line_start + first));
+            }
+            generated_block_lines.extend(
+                extras
+                    .generated_block_lines
+                    .into_iter()
+                    .map(|(first, end)| (line_start + first, line_start + end)),
+            );
+            remember_source_placements(
+                &mut source_float_placements,
+                &mut source_float_ids,
+                &extras.fragment_box_placements,
+            );
+            fragment_box_placements.extend(extras.fragment_box_placements);
+            oof_candidates.append(&mut extras.oof_candidates);
+        }
         atomic_outputs.extend(outcome.atomic_outputs);
         let column_lines = std::sync::Arc::try_unwrap(outcome.lines.lines)
             .unwrap_or_else(|_| unreachable!("column lines have a single owner"));
@@ -632,10 +612,17 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         truncate_for_text_overflow(tree, &root, &mut lines, geometry.width);
     }
     let mut result = IfcLines {
+        extras: Some(Box::new(IfcLinesExtras {
+            oof_candidates,
+            block_line_starts,
+            generated_block_lines,
+            fragment_box_placements,
+            fragmentainer_line_ranges: Some(fragmentainer_line_ranges),
+            ..Default::default()
+        })),
         width: geometry.width,
         lines: lines.clone(),
         object_text_prefixes: Default::default(),
-        oof_candidates,
         height: max_height,
         beside_floats,
         below_floats,
@@ -644,27 +631,16 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         escaping_margin,
         leading_block_margin: None,
         leading_block_baseline,
-        block_line_starts,
-        generated_block_starts: Vec::new(),
-        generated_block_lines,
         first_block_start: None,
-        block_starts: Vec::new(),
         flow_end: 0.0,
         clamp_height_cap: None,
-        block_ends: Vec::new(),
-        block_boxes: Vec::new(),
         shifts,
-        fragment_box_placements,
-        fragmentainer_line_ranges: Some(fragmentainer_line_ranges),
         unfragmented_tail_column,
-        placed_blocks: Vec::new(),
-        forced_breaks: Vec::new(),
-        line_floats: None,
     };
     if perform {
         let mut atomic_candidates =
             place_atomics(tree, &lines, &atomic_outputs, geometry, root.rtl);
-        result.oof_candidates.append(&mut atomic_candidates);
+        result.append_candidates(&mut atomic_candidates);
         hide_truncated_atomics(tree, &lines, &atomic_outputs);
         offset_boxes_inside_relative_inlines(tree, idx, &root);
         super::records::record_inline_boxes(tree, idx, &root, &lines, &geometry, session_edges);
@@ -833,7 +809,7 @@ fn run_boxes(
             geometry,
             root.rtl,
         );
-        outcome.lines.oof_candidates.append(&mut atomic_candidates);
+        outcome.lines.append_candidates(&mut atomic_candidates);
         hide_truncated_atomics(tree, &outcome.lines.lines, &outcome.atomic_outputs);
         offset_boxes_inside_relative_inlines(tree, idx, root);
         super::records::record_inline_boxes(
@@ -2038,11 +2014,32 @@ fn run_boxes_segment(
     lines.shrink_to_fit();
     RunBoxesOutcome {
         lines: IfcLines {
+            extras: IfcLinesExtras {
+                oof_candidates,
+                block_line_starts,
+                generated_block_starts,
+                generated_block_lines,
+                block_starts,
+                block_ends,
+                block_boxes,
+                fragment_box_placements,
+                placed_blocks,
+                forced_breaks,
+                line_floats: float_views.map(|views| {
+                    std::sync::Arc::new(super::flow::LineFloats::new(
+                        ctx,
+                        views,
+                        (inline_insets.0, top_edge),
+                        width,
+                    ))
+                }),
+                fragmentainer_line_ranges: None,
+            }
+            .into_storage(),
             width,
             height,
             lines: std::sync::Arc::new(lines),
             object_text_prefixes: Default::default(),
-            oof_candidates,
             beside_floats: beside,
             below_floats: below,
             external_float_gap,
@@ -2050,29 +2047,11 @@ fn run_boxes_segment(
             escaping_margin,
             leading_block_margin,
             leading_block_baseline,
-            block_line_starts,
-            generated_block_starts,
-            generated_block_lines,
             first_block_start: first_block_start.filter(|_| !leading_unordered),
-            block_starts,
             flow_end,
             clamp_height_cap: None,
-            block_ends,
-            block_boxes,
             shifts: super::root::LineShifts::default(),
-            fragment_box_placements,
-            fragmentainer_line_ranges: None,
             unfragmented_tail_column: None,
-            placed_blocks,
-            forced_breaks,
-            line_floats: float_views.map(|views| {
-                std::sync::Arc::new(super::flow::LineFloats::new(
-                    ctx,
-                    views,
-                    (inline_insets.0, top_edge),
-                    width,
-                ))
-            }),
         },
         continuation,
         atomic_outputs: atomics.outputs,
@@ -7104,7 +7083,7 @@ pub(crate) fn place_out_of_flow(
         return;
     };
     // The columns that the lines of a horizontal root were split into after
-    // they were laid out in one tall column (see [`move_atomics_to_columns`]).
+    // they were laid out in one tall column (see `move_atomics_to_columns`).
     let column_fragments = root
         .multicol_fragments
         .clone()
