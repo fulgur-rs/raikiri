@@ -22,9 +22,113 @@ use std::sync::{Arc, OnceLock};
 /// How many paragraphs resolved for earlier percentage bases a root keeps.
 const MAX_EDGE_PARAGRAPHS: usize = 3;
 
+/// Optional paragraph content and column placements. Plain text paragraphs
+/// read the shared empty state until a column layout places their lines.
+#[derive(Clone, Default)]
+pub(crate) struct IfcExtras {
+    /// Children laid out as boxes of their own (floats and atomic inlines),
+    /// in document order.
+    pub(crate) boxes: Vec<IfcBox>,
+    /// Fixed-size images of `::before` and `::after` content, independent of
+    /// the DOM box arena.
+    pub(crate) generated_atomics: Vec<(shodo::node::NodeId, shodo::AtomicSize)>,
+    /// Block-level `::before` and `::after` boxes of the paragraph, which the
+    /// line loop places between the lines at their tokens.
+    pub(crate) generated_blocks: Arc<[super::generated_blocks::GeneratedBlock]>,
+    /// The paragraphs the intrinsic widths are measured from when the content
+    /// of [`Self::generated_blocks`] is measured apart.
+    pub(crate) block_intrinsics: Option<Arc<BlockIntrinsics<Paragraph>>>,
+    /// Atomic `::before` and `::after` boxes without content, sized against
+    /// the paragraph's width when it is laid out.
+    pub(crate) generated_boxes: Arc<[super::generated_atomics::GeneratedAtomic]>,
+    /// Paint offsets of the relatively positioned inline elements of the
+    /// paragraph, by DOM node id.
+    pub(crate) offsets: Vec<(usize, (f32, f32))>,
+    /// The insets of the elements in `offsets` whose offset depends on the
+    /// root's size or writing mode, by index in `offsets`, which
+    /// [`IfcRoot::resolve_percent_offsets`] applies.
+    pub(crate) percent_insets: Vec<(usize, super::style::InlineRelativeInsets)>,
+    /// The text nodes after the root in the anonymous flex or grid item it
+    /// starts, which the paragraph holds too.
+    pub(crate) run_tail: Vec<usize>,
+    /// Line ranges of the last performed lines and where each range is drawn
+    /// in the columns of a multicol container, when the lines are split
+    /// across columns. `y` is the block offset the range's first line is
+    /// drawn at.
+    pub(crate) multicol_fragments: Option<Vec<crate::node::MulticolTextFragment>>,
+    /// For each piece of the root's box broken between its lines at the
+    /// column ends, in order, how far it runs down its column and how far its
+    /// box begins above that: the pieces stitched together make the whole box
+    /// a sliced box paints (CSS Fragmentation 3, 5.4). An entry left `None`
+    /// was not placed with its lines.
+    pub(crate) multicol_piece_extents: Vec<Option<(f32, f32)>>,
+    pub(crate) letter_styles: Vec<super::first_letter::LetterStyle>,
+}
+
+// Converting even an empty vector to an Arc allocates its reference counts.
+// Use the shared empty slice when a paragraph has no generated boxes.
+fn shared_slice<T>(items: Vec<T>) -> Arc<[T]> {
+    if items.is_empty() {
+        Arc::default()
+    } else {
+        items.into()
+    }
+}
+
+impl IfcExtras {
+    fn has_content(&self) -> bool {
+        !self.boxes.is_empty()
+            || !self.generated_atomics.is_empty()
+            || !self.generated_blocks.is_empty()
+            || self.block_intrinsics.is_some()
+            || !self.generated_boxes.is_empty()
+            || !self.offsets.is_empty()
+            || !self.percent_insets.is_empty()
+            || !self.run_tail.is_empty()
+            || !self.letter_styles.is_empty()
+    }
+
+    fn without_columns(&self) -> Option<Box<Self>> {
+        self.has_content().then(|| {
+            Box::new(Self {
+                boxes: self.boxes.clone(),
+                generated_atomics: self.generated_atomics.clone(),
+                generated_blocks: self.generated_blocks.clone(),
+                block_intrinsics: self.block_intrinsics.clone(),
+                generated_boxes: self.generated_boxes.clone(),
+                offsets: self.offsets.clone(),
+                percent_insets: self.percent_insets.clone(),
+                run_tail: self.run_tail.clone(),
+                multicol_fragments: None,
+                multicol_piece_extents: Vec::new(),
+                letter_styles: self.letter_styles.clone(),
+            })
+        })
+    }
+}
+
+impl std::ops::Deref for IfcRoot {
+    type Target = IfcExtras;
+
+    fn deref(&self) -> &IfcExtras {
+        static EMPTY: std::sync::LazyLock<IfcExtras> = std::sync::LazyLock::new(IfcExtras::default);
+        match &self.extras {
+            Some(extras) => extras,
+            None => &EMPTY,
+        }
+    }
+}
+
+impl std::ops::DerefMut for IfcRoot {
+    fn deref_mut(&mut self) -> &mut IfcExtras {
+        self.extras.get_or_insert_default()
+    }
+}
+
 /// A block laid out as one shodo paragraph.
 #[derive(Clone)]
 pub(crate) struct IfcRoot {
+    extras: Option<Box<IfcExtras>>,
     pub(crate) ruby_containers: Arc<super::ruby::RubyContainers>,
     /// `Paragraph` is a cheap clone over shared data, so it is held directly.
     ///
@@ -52,41 +156,19 @@ pub(crate) struct IfcRoot {
     pub(crate) text_intrinsics: OnceLock<Option<(f32, f32)>>,
     /// Lines of the last performed layout, if any.
     pub(crate) lines: Option<IfcLines>,
-    /// Children laid out as boxes of their own (floats and atomic inlines),
-    /// in document order.
-    pub(crate) boxes: Vec<IfcBox>,
     /// Fixed-size image marker independent of the DOM box arena.
     pub(crate) marker_atomic: Option<(shodo::node::NodeId, shodo::AtomicSize)>,
     /// The outside image marker contributes leading before the first baseline.
     pub(crate) outside_marker_height: Option<f32>,
-    /// Fixed-size images of `::before` and `::after` content, independent of
-    /// the DOM box arena.
-    pub(crate) generated_atomics: Vec<(shodo::node::NodeId, shodo::AtomicSize)>,
-    /// Block-level `::before` and `::after` boxes of the paragraph, which the
-    /// line loop places between the lines at their tokens.
-    pub(crate) generated_blocks: Arc<[super::generated_blocks::GeneratedBlock]>,
-    /// The paragraphs the intrinsic widths are measured from when the content
-    /// of [`Self::generated_blocks`] is measured apart.
-    pub(crate) block_intrinsics: Option<Arc<BlockIntrinsics<Paragraph>>>,
-    /// Atomic `::before` and `::after` boxes without content, sized against
-    /// the paragraph's width when it is laid out.
-    pub(crate) generated_boxes: Arc<[super::generated_atomics::GeneratedAtomic]>,
     /// The root's `direction` is `rtl`: its lines start at the right edge.
     pub(crate) rtl: bool,
     /// The rendered legend of a fieldset root, the first of its boxes, which
     /// the line loop lays out over the block-start border of the root (see
     /// [`super::projection::paragraph_legend`]).
     pub(crate) legend: Option<usize>,
-    /// Paint offsets of the relatively positioned inline elements of the
-    /// paragraph, by DOM node id.
-    pub(crate) offsets: Vec<(usize, (f32, f32))>,
     /// First entry of each owner in `offsets`. Keys and order remain fixed
     /// for this paragraph; percentage resolution only updates the values.
     offset_index: Option<Arc<HashMap<usize, usize>>>,
-    /// The insets of the elements in `offsets` whose offset depends on the
-    /// root's size or writing mode, by index in `offsets`, which
-    /// [`Self::resolve_percent_offsets`] applies.
-    pub(crate) percent_insets: Vec<(usize, super::style::InlineRelativeInsets)>,
     /// The root's content height when it is definite, which a percentage
     /// `top` or `bottom` of its inline elements refers to.
     pub(crate) definite_height: Option<f32>,
@@ -101,16 +183,8 @@ pub(crate) struct IfcRoot {
     /// `<br>` elements with a physical `clear`: the line after each starts
     /// below the floats it clears.
     pub(crate) cleared_breaks: ClearBreakIndex,
-    /// The text nodes after the root in the anonymous flex or grid item it
-    /// starts, which the paragraph holds too.
-    pub(crate) run_tail: Vec<usize>,
     /// The root is a fixed box: its containing block is the page area.
     pub(crate) fixed: bool,
-    /// Line ranges of the last performed lines and where each range is drawn
-    /// in the columns of a multicol container, when the lines are split
-    /// across columns. `y` is the block offset the range's first line is
-    /// drawn at.
-    pub(crate) multicol_fragments: Option<Vec<crate::node::MulticolTextFragment>>,
     /// The last baseline of the last performed layout, from the content-box
     /// top, when the root laid out its lines in columns of its own: that of
     /// its last group of columns or spanner with one, which
@@ -123,12 +197,6 @@ pub(crate) struct IfcRoot {
     /// its lines are drawn at from where the box lays them out, as a vertical
     /// multicol container records them.
     pub(crate) multicol_fragment_physical_offsets: bool,
-    /// For each piece of the root's box broken between its lines at the
-    /// column ends, in order, how far it runs down its column and how far its
-    /// box begins above that: the pieces stitched together make the whole box
-    /// a sliced box paints (CSS Fragmentation 3, 5.4). An entry left `None`
-    /// was not placed with its lines.
-    pub(crate) multicol_piece_extents: Vec<Option<(f32, f32)>>,
     /// The lines end in an ellipsis where they overflow the root
     /// (`text-overflow: ellipsis`).
     pub(crate) ellipsis: bool,
@@ -142,7 +210,6 @@ pub(crate) struct IfcRoot {
     /// pseudo-element), atomic inline or inline box of the paragraph sits in
     /// content that does not wrap, by node id.
     pub(crate) text_nowrap: TextWrapMap,
-    pub(crate) letter_styles: Vec<super::first_letter::LetterStyle>,
     /// The opacity of the translucent `::first-line` boxes around the first
     /// line, multiplied.
     pub(crate) first_line_opacity: Option<f32>,
@@ -542,7 +609,21 @@ impl IfcRoot {
             }
             Arc::new(index)
         });
+        let extras = IfcExtras {
+            boxes: meta.boxes,
+            generated_atomics: meta.generated_atomics,
+            generated_blocks: shared_slice(meta.generated_blocks),
+            block_intrinsics: block_intrinsics.map(Arc::from),
+            generated_boxes: shared_slice(meta.generated_boxes),
+            offsets: meta.offsets,
+            percent_insets: meta.percent_insets,
+            run_tail: meta.run_tail,
+            multicol_fragments: None,
+            multicol_piece_extents: Vec::new(),
+            letter_styles: meta.letter_styles,
+        };
         Self {
+            extras: extras.has_content().then(|| Box::new(extras)),
             ruby_containers: meta.ruby_containers,
             line_paragraph: paragraph.clone(),
             paragraph,
@@ -553,38 +634,47 @@ impl IfcRoot {
             indent: meta.indent,
             text_intrinsics: OnceLock::new(),
             lines: None,
-            boxes: meta.boxes,
             marker_atomic: meta.marker_atomic,
             outside_marker_height: meta.outside_marker_height,
-            generated_atomics: meta.generated_atomics,
-            generated_blocks: meta.generated_blocks.into(),
-            generated_boxes: meta.generated_boxes.into(),
             rtl: meta.rtl,
             legend: None,
-            offsets: meta.offsets,
             offset_index,
-            percent_insets: meta.percent_insets,
             definite_height: None,
             containing_width: None,
             vertical_width: None,
             cleared_breaks: meta.cleared_breaks.into_iter().collect(),
-            run_tail: meta.run_tail,
             fixed: meta.fixed,
-            multicol_fragments: None,
             columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
             multicol_fragment_physical_offsets: false,
-            multicol_piece_extents: Vec::new(),
             ellipsis: meta.ellipsis,
             line_clamp: meta.line_clamp,
             nowrap: meta.nowrap,
             text_nowrap: meta.text_nowrap,
-            letter_styles: meta.letter_styles,
             first_line_opacity: meta.first_line_opacity,
             first_line_styles: meta.first_line_styles,
             letter_style_index,
-            block_intrinsics: block_intrinsics.map(Arc::from),
         }
+    }
+
+    /// Clearing a trial placement must not allocate state for a plain paragraph.
+    pub(crate) fn set_column_placement(
+        &mut self,
+        fragments: Option<Vec<crate::node::MulticolTextFragment>>,
+        extents: Vec<Option<(f32, f32)>>,
+    ) {
+        if fragments.is_none()
+            && extents.is_empty()
+            && self
+                .extras
+                .as_ref()
+                .is_none_or(|extras| !extras.has_content())
+        {
+            self.extras = None;
+            return;
+        }
+        self.multicol_fragments = fragments;
+        self.multicol_piece_extents = extents;
     }
 
     /// Read the current relative offset without scanning the paragraph's owners.
@@ -601,8 +691,11 @@ impl IfcRoot {
     /// elements.
     pub(crate) fn resolve_percent_offsets(&mut self, width: f32) {
         let width = self.containing_width.unwrap_or(width);
-        for (index, insets) in &self.percent_insets {
-            self.offsets[*index].1 =
+        let Some(extras) = &mut self.extras else {
+            return;
+        };
+        for (index, insets) in &extras.percent_insets {
+            extras.offsets[*index].1 =
                 insets.offset_in(width, self.definite_height, self.writing_mode, self.rtl);
         }
     }
@@ -658,6 +751,7 @@ impl IfcRoot {
     /// A copy without the stored lines, for measuring with lines of its own.
     pub(crate) fn without_lines(&self) -> Self {
         Self {
+            extras: self.extras.as_deref().and_then(IfcExtras::without_columns),
             ruby_containers: self.ruby_containers.clone(),
             paragraph: self.paragraph.clone(),
             line_paragraph: self.line_paragraph.clone(),
@@ -670,37 +764,26 @@ impl IfcRoot {
             indent: self.indent,
             text_intrinsics: OnceLock::new(),
             lines: None,
-            boxes: self.boxes.clone(),
             marker_atomic: self.marker_atomic,
             outside_marker_height: self.outside_marker_height,
-            generated_atomics: self.generated_atomics.clone(),
-            generated_blocks: self.generated_blocks.clone(),
-            generated_boxes: self.generated_boxes.clone(),
             rtl: self.rtl,
             legend: self.legend,
-            offsets: self.offsets.clone(),
             offset_index: self.offset_index.clone(),
-            percent_insets: self.percent_insets.clone(),
             definite_height: self.definite_height,
             containing_width: self.containing_width,
             vertical_width: self.vertical_width,
             cleared_breaks: self.cleared_breaks.clone(),
-            run_tail: self.run_tail.clone(),
             fixed: self.fixed,
-            multicol_fragments: None,
             columns_last_baseline: None,
             multicol_fragment_origins_recorded: false,
             multicol_fragment_physical_offsets: false,
-            multicol_piece_extents: Vec::new(),
             ellipsis: self.ellipsis,
             line_clamp: self.line_clamp,
             nowrap: self.nowrap,
             text_nowrap: self.text_nowrap.clone(),
-            letter_styles: self.letter_styles.clone(),
             first_line_opacity: self.first_line_opacity,
             first_line_styles: self.first_line_styles.clone(),
             letter_style_index: self.letter_style_index.clone(),
-            block_intrinsics: self.block_intrinsics.clone(),
         }
     }
 

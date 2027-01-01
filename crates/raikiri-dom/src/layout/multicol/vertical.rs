@@ -454,10 +454,9 @@ pub(super) fn layout(
     if !perform {
         for (child, fragments, recorded, physical, extents, baseline) in placements {
             if let Some(root) = tree.nodes[child].ifc.as_mut() {
-                root.multicol_fragments = fragments;
+                root.set_column_placement(fragments, extents);
                 root.multicol_fragment_origins_recorded = recorded;
                 root.multicol_fragment_physical_offsets = physical;
-                root.multicol_piece_extents = extents;
                 root.columns_last_baseline = baseline;
             }
         }

@@ -3601,9 +3601,8 @@ fn measure_ifc_root(
         root.columns_last_baseline = (group_baselines.is_some()
             || fragments.is_some() && nested_fragmentation.is_none())
         .then_some(last_baseline);
-        root.multicol_fragments = fragments.map(|(fragments, _)| fragments);
+        root.set_column_placement(fragments.map(|(fragments, _)| fragments), Vec::new());
         root.multicol_fragment_physical_offsets = false;
-        root.multicol_piece_extents.clear();
         tree.nodes[idx].ifc = Some(root);
     }
     Some(IfcMeasurement {

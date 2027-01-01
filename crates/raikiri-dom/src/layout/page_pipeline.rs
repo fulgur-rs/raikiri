@@ -10374,10 +10374,10 @@ fn follow_moved_ifc_text(
         return; // cov:ignore: the paragraph root of an indexed text carries its line records.
     };
     lines.shifts.push(first.line, delta);
-    let boxes: Vec<(usize, IfcBoxKind)> = ifc.boxes.iter().map(|b| (b.node, b.kind)).collect();
     let last_line_end = lines.lines.last().map(|line| {
         line.block_offset() + line.block_size() + lines.shifts.of(lines.lines.len() - 1)
     });
+    let boxes: Vec<(usize, IfcBoxKind)> = ifc.boxes.iter().map(|b| (b.node, b.kind)).collect();
     for &(b, kind) in &boxes {
         // A float before the text in the source is a page candidate of its
         // own and was placed in the paginated flow before the text was.

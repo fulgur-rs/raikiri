@@ -7671,7 +7671,6 @@ fn refresh_nested_text_fragments_in(
     // its fragments go there, and only its boxes hold text of their own.
     if let Some(root) = tree.nodes[node_id].ifc.as_mut() {
         root.multicol_fragment_origins_recorded = false;
-        root.multicol_piece_extents.clear();
         let committed_ranges = root
             .lines
             .as_ref()
@@ -7687,7 +7686,7 @@ fn refresh_nested_text_fragments_in(
                     .collect()
             })
             .unwrap_or_default();
-        root.multicol_fragments = if nested_row_flex_scope {
+        let fragments = if nested_row_flex_scope {
             float_fragmentainer
                 .filter(|_| floated)
                 .map(|fragmentainer| {
@@ -7733,6 +7732,7 @@ fn refresh_nested_text_fragments_in(
                 })
             })
         };
+        root.set_column_placement(fragments, Vec::new());
         refresh_paragraph_boxes(tree, node_id, context, chain);
         return;
     }

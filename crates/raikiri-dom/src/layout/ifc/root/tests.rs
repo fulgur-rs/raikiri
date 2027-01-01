@@ -351,6 +351,9 @@ fn relative_offset_index_reads_current_percent_values_and_is_shared_by_copies() 
     .unwrap();
     let root = doc.nodes[root_id].ifc.as_mut().unwrap();
     let before = root.relative_offset(owner).unwrap();
+    root.set_column_placement(Some(Vec::new()), Vec::new());
+    root.set_column_placement(None, Vec::new());
+    assert_eq!(root.relative_offset(owner), Some(before));
     let copy = root.without_lines();
     assert!(Arc::ptr_eq(
         root.offset_index.as_ref().unwrap(),
@@ -452,4 +455,33 @@ fn a_paragraph_with_a_first_letter_has_an_index_of_its_own() {
         &one.letter_style_index,
         &other.letter_style_index
     ));
+}
+
+#[test]
+fn plain_paragraphs_only_keep_extras_while_placed_in_columns() {
+    let fixture = block_fixture("", |doc, root| {
+        doc.append_text(root, "plain");
+    });
+    let mut root = IfcRoot::new(
+        crate::layout::ifc::projection::project_ifc(
+            &fixture.doc,
+            &fixture.cascade,
+            fixture.root,
+            &mut LayoutContext::new(),
+            &ahem_fonts(),
+            &Limits::default(),
+        )
+        .unwrap(),
+    );
+    root.resolve_percent_offsets(100.0);
+    root.set_column_placement(None, Vec::new());
+    assert!(root.boxes.is_empty());
+    assert!(root.extras.is_none());
+    root.set_column_placement(Some(Vec::new()), vec![Some((0.0, 12.0))]);
+    assert!(root.multicol_fragments.is_some());
+    assert!(root.without_lines().extras.is_none());
+    let copy = root.clone();
+    root.set_column_placement(None, Vec::new());
+    assert!(root.extras.is_none());
+    assert_eq!(copy.multicol_piece_extents, [Some((0.0, 12.0))]);
 }

@@ -261,9 +261,8 @@ pub(super) fn clear_column_state(tree: &mut LayoutSession<'_>, root: usize) {
             continue;
         }
         if let Some(root) = node.ifc.as_mut() {
-            root.multicol_fragments = None;
+            root.set_column_placement(None, Vec::new());
             root.multicol_fragment_origins_recorded = false;
-            root.multicol_piece_extents.clear();
         }
         pending.extend(node.children.iter().copied());
     }
