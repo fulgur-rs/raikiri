@@ -2,6 +2,22 @@
 
 All published crates share one version and one changelog.
 
+## 0.0.25
+
+<!-- changelog: since=raikiri-v0.0.24 through=f98d889d8305baca41f1cc5978b9a914dc59e2f9 -->
+
+### Fixed
+
+- **pagination**: drop row border spacing at page breaks (#2908)
+- **layout**: keep table cell text offsets stable across relayout (#2922)
+
+### Performance
+
+- **layout**: reuse prepared box styles across cells and blocks (#2909)
+- **layout**: reuse cell indices for collapsed border resolution (#2912)
+- **layout**: reduce memory use for ordinary inline text (#2920)
+- **layout**: skip unnecessary table, column and writing mode work (#2921)
+
 ## 0.0.24
 
 <!-- changelog: since=raikiri-v0.0.23 through=a032e9b2154802ba194b7cbefdc1813838848537 -->
