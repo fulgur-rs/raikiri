@@ -1236,7 +1236,7 @@ fn relayout_from<'a>(
     Relayout::new(inputs, axis, slices, geometries, resume).run()
 }
 
-pub(crate) fn is_text_or_span(dom: &Document, cascade: &CascadeResult, id: usize) -> bool {
+pub(crate) fn is_text_or_simple_inline(dom: &Document, cascade: &CascadeResult, id: usize) -> bool {
     use raikiri_style::property::{DisplayValue, PositionValue, WritingMode};
 
     dom.get_node(id).is_some_and(|node| {
@@ -1244,7 +1244,7 @@ pub(crate) fn is_text_or_span(dom: &Document, cascade: &CascadeResult, id: usize
             return true;
         }
         let style = &cascade.computed[id];
-        node.tag_name() == Some("span")
+        matches!(node.tag_name(), Some("span" | "em"))
             && style.display == DisplayValue::Inline
             && style.position == PositionValue::Static
             && style.float == FloatValue::None
@@ -1371,7 +1371,7 @@ impl<'a> Relayout<'a> {
         let root = dom.document_element_index()?;
         let styles = &self.cascade.computed;
         // Leading text establishes the first line. Later text and simple
-        // inline spans can change wrapping without introducing a block
+        // inline elements can change wrapping without introducing a block
         // before it.
         let (&first, rest) = dom.get_node(id)?.children.split_first()?;
         if dom
@@ -1380,7 +1380,7 @@ impl<'a> Relayout<'a> {
             .is_none_or(|s| s.trim().is_empty())
             || !rest
                 .iter()
-                .all(|&child| is_text_or_span(dom, &self.cascade, child))
+                .all(|&child| is_text_or_simple_inline(dom, &self.cascade, child))
         {
             return None;
         }

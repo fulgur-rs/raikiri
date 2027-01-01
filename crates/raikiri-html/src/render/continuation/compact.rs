@@ -247,7 +247,7 @@ impl Groups {
                     && node
                         .children
                         .iter()
-                        .all(|&id| is_text_or_span(dom, cascade, id))
+                        .all(|&id| is_text_or_simple_inline(dom, cascade, id))
                     && groups.units.first().is_none_or(|first| {
                         dom.parent_of(groups.nodes[first.nodes.start]) == dom.parent_of(child)
                     });
