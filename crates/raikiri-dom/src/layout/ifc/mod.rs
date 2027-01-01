@@ -27,6 +27,7 @@ pub(crate) mod standalone;
 pub(crate) mod style;
 pub(crate) mod text_box_trim;
 pub(crate) mod text_lines;
+mod text_wrap;
 
 // Reuse each layout context across short paragraphs. Aim for at least
 // four jobs per worker and cap the minimum so uneven work can still split.

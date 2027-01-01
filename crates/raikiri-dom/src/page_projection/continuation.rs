@@ -226,7 +226,7 @@ impl Document {
                 || previous
                     .continuation_break
                     .is_some_and(|(node, _)| node == text)
-                || !root.text_nowrap.contains_key(&(text as u64))
+                || root.text_nowrap.get(text as u64).is_none()
                 || language_of(self, id) != language_of(previous, id)
                 || root.paragraph.font_is_stale()
             {

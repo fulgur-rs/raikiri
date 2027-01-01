@@ -41,6 +41,7 @@ use super::projection::{
     push_relative_offset, styled,
 };
 use super::style;
+use super::text_wrap::TextWrapMap;
 use crate::Document;
 use crate::generated_content::{
     computed_for_id, generated_node_id, generated_origin, is_in_flow_generated_text,
@@ -56,7 +57,6 @@ use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
 use shodo::style::InlineStyle;
 use shodo::{ParagraphBuilder, RubyContent};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 /// A ruby base or annotation: an element of its own, or an anonymous box
 /// around a run of its parent's children.
@@ -148,7 +148,7 @@ pub(super) struct Plan {
 pub(super) struct Sink<'a> {
     pub(super) containers: &'a mut RubyContainers,
     pub(super) boxes: &'a mut Vec<IfcBox>,
-    pub(super) text_nowrap: &'a mut HashMap<u64, bool>,
+    pub(super) text_nowrap: &'a mut TextWrapMap,
     pub(super) offsets: &'a mut Vec<(usize, (f32, f32))>,
     pub(super) percent_insets: &'a mut Vec<(usize, style::InlineRelativeInsets)>,
     pub(super) first_letter: &'a mut FirstLetter,
