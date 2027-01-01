@@ -347,3 +347,33 @@ fn becoming_an_inline_discards_old_paragraph_and_table_inputs() {
         },
     );
 }
+
+#[test]
+fn an_inline_document_element_still_owns_its_paragraph() {
+    exercise(
+        [
+            "display:inline;position:relative;width:240px;text-align:right",
+            "display:inline;position:relative;width:240px",
+        ],
+        |style| {
+            let mut doc = Document::new();
+            let root = doc.append_element(Some(0), "html", Some(style));
+            let child = doc.append_element(
+                Some(root),
+                "span",
+                Some("display:inline;position:absolute;width:20px;height:10px"),
+            );
+            doc.append_element(Some(root), "body", Some("display:block;margin:0"));
+            (doc, root, [root, child])
+        },
+        |doc, cascade, [root, child], start| {
+            let x = crate::layout::test_support::absolute_rect(doc, child).0;
+            assert_eq!(x, if start { 0.0 } else { 240.0 });
+            assert_eq!(
+                doc.nodes[root].static_position_text_align,
+                cascade.computed[root].text_align
+            );
+            String::new()
+        },
+    );
+}

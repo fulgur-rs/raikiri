@@ -258,8 +258,9 @@ fn bridge_paragraph(
     // An in-flow non-atomic inline joins its container's paragraph.
     // Floats, positioned boxes and flex/grid items can own their lines.
     // A column container can also read the width of an ordinary child.
+    // The document element is blockified even when authored inline.
     let joins_paragraph = has_input
-        && cv.display == DisplayValue::Inline
+        && doc.nodes[idx].display() == DisplayValue::Inline
         && cv.float == FloatValue::None
         && matches!(cv.position, PositionValue::Static | PositionValue::Relative)
         && !cv.multicol_flow
@@ -370,6 +371,7 @@ fn apply_computed_to_style_in_session_inner(
         // Taffy does not carry CSS `order` in Style. Retain the computed value
         // on Node so flex/grid child traversal can build order-modified order.
         set_unless_same!(doc.nodes[idx], order, cv.order);
+        doc.set_box_properties(idx, cv.display, cv.position.clone());
         bridge_paragraph(doc, cascade, idx, cv, &initial);
         // Carry multicol settings into the Taffy dispatch seam. Taffy has no
         // native multicol style fields, so the custom strategy reads this
@@ -387,7 +389,6 @@ fn apply_computed_to_style_in_session_inner(
             column_span_all,
             cv.column_span == raikiri_style::property::ColumnSpanValue::All
         );
-        doc.set_box_properties(idx, cv.display, cv.position.clone());
         // Size query containers establish an independent formatting context,
         // without the containing-block and overflow effects of layout containment.
         if cv.container_type != raikiri_style::property::ContainerType::Normal
