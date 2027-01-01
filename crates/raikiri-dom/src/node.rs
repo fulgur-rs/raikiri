@@ -973,7 +973,7 @@ impl std::ops::DerefMut for Node {
 }
 
 impl Node {
-    // The bridge checks the incoming display before the node has been updated.
+    // The caller checks the actual display after the root has been blockified.
     pub(crate) fn is_non_atomic_inline_element(&self) -> bool {
         use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
         let tag = self.tag_name().unwrap_or("");
