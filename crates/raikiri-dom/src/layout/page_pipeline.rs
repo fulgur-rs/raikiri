@@ -1786,17 +1786,29 @@ fn prepare_page_root(
     document.fragment_tree.clear();
     document.column_rules.clear();
     document.sticky_offsets.clear();
-    for state in document
-        .nodes
-        .iter_mut()
-        .filter_map(crate::node::Node::written_state)
-    {
-        state.multicol_groups.clear();
-        state.multicol_rows.clear();
-        state.vertical_column_gaps.clear();
-        state.row_column_gaps = None;
-        state.column_row_gaps.clear();
+    // Test the previous bridge, not the new cascade: the last container
+    // may have lost its columns, leaving groups and gaps to discard.
+    if std::mem::take(&mut document.may_have_column_results) {
+        for state in document
+            .nodes
+            .iter_mut()
+            .filter_map(crate::node::Node::written_state)
+        {
+            state.multicol_groups.clear();
+            state.multicol_rows.clear();
+            state.vertical_column_gaps.clear();
+            state.row_column_gaps = None;
+            state.column_row_gaps.clear();
+        }
     }
+    #[cfg(test)]
+    assert!(document.nodes.iter().all(|node| {
+        node.multicol_groups.is_empty()
+            && node.multicol_rows.is_empty()
+            && node.vertical_column_gaps.is_empty()
+            && node.row_column_gaps.is_none()
+            && node.column_row_gaps.is_empty()
+    }));
 
     let (icb, available_space, content_width, content_height, body_id) = document
         .with_style_preparation_batch(|document| {

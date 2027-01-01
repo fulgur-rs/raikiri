@@ -442,6 +442,10 @@ pub struct Document {
     stylesheets: Vec<(Cow<'static, str>, StylesheetKind)>,
     /// Fragments emitted by the active multicol strategy for this layout pass.
     pub(crate) fragment_tree: FragmentTree,
+    /// A bridge has installed columns since the last clearing of the
+    /// per-node results. A later bridge may remove the style before that
+    /// clearing, so only the page pipeline consumes this flag.
+    pub(crate) may_have_column_results: bool,
     /// Column rules retained from final placements, relative to each owner.
     pub(crate) column_rules:
         std::collections::BTreeMap<usize, Vec<crate::gap_decorations::GapRuleRect>>,
@@ -711,6 +715,7 @@ impl Document {
             flags_dirty: false,
             stylesheets: Vec::new(),
             fragment_tree: FragmentTree::default(),
+            may_have_column_results: false,
             column_rules: std::collections::BTreeMap::new(),
             quirks_mode: QuirksMode::default(),
             fragmentation_media: raikiri_style::MediaType::Print,
@@ -2213,6 +2218,7 @@ impl Document {
             box_style_data: _,
             layout_cache_context: _,
             fragment_tree: _,
+            may_have_column_results: _,
             column_rules: _,
             quirks_mode,
             fragmentation_media,

@@ -31,17 +31,21 @@ use raikiri_style::property::{UnicodeBidi, WhiteSpaceCollapse};
 /// Lets the spanners of multicol containers reach the columns through the
 /// wrappers around them, and the blocks of plain inline boxes reach them
 /// through those boxes, by laying the wrappers out as `display: contents`.
-pub(super) fn lift_spanner_wrappers(doc: &mut LayoutSession<'_>, cascade: &CascadeResult) {
+pub(super) fn lift_spanner_wrappers(
+    doc: &mut LayoutSession<'_>,
+    cascade: &CascadeResult,
+    horizontal_columns: bool,
+) {
     let mut wrappers = Vec::new();
-    for idx in 0..doc.nodes.len() {
-        if doc.nodes[idx].kind() != NodeKind::Element {
-            continue;
-        }
-        if doc.nodes[idx].column_span_all && is_spanner_in(doc, cascade, idx) {
-            collect_wrappers(doc, cascade, doc.nodes[idx].parent, false, &mut wrappers);
-        } else if holds_blocks_inline(doc, cascade, idx) {
-            collect_wrappers(doc, cascade, Some(idx), true, &mut wrappers);
-        }
+    // A block inside an inline can need lifting even without a spanner.
+    // Only a horizontal column container can accept either kind of wrapper.
+    if horizontal_columns {
+        find_wrappers(doc, cascade, &mut wrappers);
+    }
+    #[cfg(test)]
+    if !horizontal_columns {
+        find_wrappers(doc, cascade, &mut wrappers);
+        assert!(wrappers.is_empty());
     }
     // A wrapper that holds several spanners is found once for each.
     wrappers.sort_unstable();
@@ -57,6 +61,19 @@ pub(super) fn lift_spanner_wrappers(doc: &mut LayoutSession<'_>, cascade: &Casca
         doc.document
             .box_style_data
             .publish_recipe(crate::node::arena::BoxKey::Source(idx), recipe);
+    }
+}
+
+fn find_wrappers(doc: &Document, cascade: &CascadeResult, wrappers: &mut Vec<usize>) {
+    for idx in 0..doc.nodes.len() {
+        if doc.nodes[idx].kind() != NodeKind::Element {
+            continue;
+        }
+        if doc.nodes[idx].column_span_all && is_spanner_in(doc, cascade, idx) {
+            collect_wrappers(doc, cascade, doc.nodes[idx].parent, false, wrappers);
+        } else if holds_blocks_inline(doc, cascade, idx) {
+            collect_wrappers(doc, cascade, Some(idx), true, wrappers);
+        }
     }
 }
 

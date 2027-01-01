@@ -245,10 +245,10 @@ fn apply_computed_to_style_in_session_inner(
     doc: &mut LayoutSession<'_>,
     cascade: &CascadeResult,
 ) -> Result<(), LayoutError> {
-    super::initial_containing_block::prepare_root_element(doc);
     bridge_writing_modes(doc, cascade);
     let initial = ComputedValues::initial();
-    let unshown = unshown_boxes(doc, cascade);
+    let unshown = bridge_flow_and_visibility(doc, cascade);
+    let mut horizontal_columns = false;
     let mut settled_styles = vec![Settled::default(); doc.nodes.len()];
     for (idx, slot) in settled_styles.iter_mut().enumerate() {
         if doc.nodes[idx].kind() == NodeKind::Text {
@@ -567,6 +567,11 @@ fn apply_computed_to_style_in_session_inner(
             doc.set_box_properties(idx, cv.display, cv.position.clone());
         }
         *slot = settled;
+        if let Some(style) = doc.nodes[idx].multicol {
+            horizontal_columns |=
+                style.horizontal && !doc.nodes[idx].used_writing_mode.is_vertical();
+            doc.may_have_column_results = true;
+        }
         // The owners of the limits' payloads stay with the document before
         // any handle to them is published.
         doc.document.box_style_data.calc_values.extend(calc_values);
@@ -600,7 +605,7 @@ fn apply_computed_to_style_in_session_inner(
                 .publish_recipe(crate::node::arena::BoxKey::Source(idx), recipe);
         }
     }
-    super::spanner_wrappers::lift_spanner_wrappers(doc, cascade);
+    super::spanner_wrappers::lift_spanner_wrappers(doc, cascade, horizontal_columns);
     // Whether a box is a non-atomic inline box depends on its parent's
     // display, which the loop above has now bridged for every node.
     for idx in 0..doc.nodes.len() {
@@ -830,24 +835,26 @@ fn stays_unbridged(doc: &mut Document, unshown: &[bool], idx: usize) -> bool {
     unshown.get(idx).copied().unwrap_or(false) && doc.nodes[idx].written_state().is_none()
 }
 
-/// Which nodes are not shown: those with `display: none` and everything
-/// inside them.
-fn unshown_boxes(doc: &Document, cascade: &CascadeResult) -> Vec<bool> {
-    let hidden = |id: usize| {
-        cascade
-            .computed
-            .get(id)
-            .is_some_and(|computed| computed.display == DisplayValue::None)
-    };
+/// Resolve visibility and column flow together, from parents to children.
+/// A node without computed values of its own, such as text, follows the
+/// column flow of its parent even in an entirely horizontal document.
+fn bridge_flow_and_visibility(doc: &mut Document, cascade: &CascadeResult) -> Vec<bool> {
     let mut unshown = vec![false; doc.nodes.len()];
-    let mut stack: Vec<(usize, bool)> = (0..doc.nodes.len())
+    let mut stack: Vec<_> = (0..doc.nodes.len())
         .filter(|&id| doc.nodes[id].parent.is_none())
-        .map(|id| (id, false))
+        .map(|id| (id, false, false))
         .collect();
-    while let Some((id, inside)) = stack.pop() {
-        let own = inside || hidden(id);
+    while let Some((id, inside, parent_flow)) = stack.pop() {
+        let node = &mut doc.nodes[id];
+        let values = cascade.computed.get(id);
+        let own = inside || values.is_some_and(|cv| cv.display == DisplayValue::None);
         unshown[id] = own;
-        stack.extend(doc.nodes[id].children.iter().map(|&child| (child, own)));
+        let flow = match values {
+            Some(cv) if node.kind() == NodeKind::Element => cv.multicol_flow,
+            _ => parent_flow,
+        };
+        set_unless_same!(node, multicol_flow, flow);
+        stack.extend(node.children.iter().map(|&child| (child, own, flow)));
     }
     unshown
 }
@@ -879,13 +886,43 @@ fn classify_formatting_context(node: &Node) -> FormattingContext {
 /// Arena order need not put parents before children. Starting at every
 /// root also covers detached subtrees and inert template fragments.
 fn bridge_writing_modes(doc: &mut Document, cascade: &CascadeResult) {
+    let root = super::initial_containing_block::root_element(doc);
+    let root_own = cascade.root_element_own_writing_mode();
+    let mut propagate = root_own.is_some_and(WritingMode::is_vertical)
+        || root
+            .and_then(|id| cascade.computed.get(id))
+            .is_some_and(|cv| cv.cssom_writing_mode.is_vertical());
+    // Capture the document-element role before box lowering. Use that
+    // mandatory pass to retain explicit horizontal declarations too. A
+    // previously vertical subtree needs one final walk to reset descendants.
     for (id, node) in doc.nodes.iter_mut().enumerate() {
-        set_unless_same!(
-            node,
-            authored_writing_mode,
-            cascade.authored_writing_modes.get(id).copied().flatten()
-        );
+        node.flags.set(NodeFlags::IS_ROOT_ELEMENT, Some(id) == root);
+        let authored = cascade.authored_writing_modes.get(id).copied().flatten();
+        propagate |= node.under_vertical_writing || authored.is_some_and(WritingMode::is_vertical);
+        set_unless_same!(node, authored_writing_mode, authored);
     }
+    if propagate {
+        propagate_writing_modes(doc, cascade, root, root_own);
+    }
+    #[cfg(test)]
+    if !propagate {
+        assert!(doc.nodes.iter().all(|node| {
+            node.used_writing_mode == WritingMode::HorizontalTb
+                && !node
+                    .authored_writing_mode
+                    .is_some_and(WritingMode::is_vertical)
+                && !node.under_vertical_writing
+                && !node.central_baseline
+        }));
+    }
+}
+
+fn propagate_writing_modes(
+    doc: &mut Document,
+    cascade: &CascadeResult,
+    root: Option<usize>,
+    root_own: Option<WritingMode>,
+) {
     let mut pending: Vec<usize> = doc
         .nodes
         .iter()
@@ -897,8 +934,6 @@ fn bridge_writing_modes(doc: &mut Document, cascade: &CascadeResult) {
     // is not the principal element inherits the mode the root computed to
     // instead. An inline box that is not atomic lays out in the inline
     // formatting context of its container and follows its mode.
-    let root = doc.document_element_index();
-    let root_own = cascade.root_element_own_writing_mode();
     let orthogonal_to_root = |doc: &Document, id: usize| {
         doc.nodes[id].kind() == NodeKind::Element
             && cascade.computed.get(id).is_none_or(|cv| {
@@ -917,15 +952,7 @@ fn bridge_writing_modes(doc: &mut Document, cascade: &CascadeResult) {
             ),
             (None, _) => (WritingMode::HorizontalTb, false),
         };
-        // A node without computed values of its own, such as text, is in the
-        // flow its parent is in.
-        let parent_multicol_flow = parent.is_some_and(|parent| doc.nodes[parent].multicol_flow);
-        let multicol_flow = match cascade.computed.get(id) {
-            Some(cv) if doc.nodes[id].kind() == NodeKind::Element => cv.multicol_flow,
-            _ => parent_multicol_flow,
-        };
         let node = &mut doc.nodes[id];
-        set_unless_same!(node, multicol_flow, multicol_flow);
         set_unless_same!(
             node,
             used_writing_mode,

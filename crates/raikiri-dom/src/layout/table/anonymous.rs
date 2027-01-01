@@ -1120,7 +1120,11 @@ fn anonymous_table_node(
     node
 }
 
-pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(), LayoutError> {
+pub(crate) fn prepare(
+    doc: &mut Document,
+    cascade: &CascadeResult,
+    has_table_boxes: bool,
+) -> Result<(), LayoutError> {
     // Source parts may no longer contain anonymous cells on this pass. Their
     // previous parent-relative boxes must not shift ordinary table cells.
     for &id in &doc.table_objects.materialized_parts {
@@ -1132,7 +1136,15 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     // An unsuccessful rebuild must not expose cells from the previous pass.
     doc.table_objects = TableObjects::default();
     doc.set_anonymous_cells(Vec::new());
-    let tables = anonymous_table_runs(doc, cascade);
+    // Even without table boxes the previous tables must be removed, and
+    // the generated items, details contents and paragraph owners rebuilt.
+    let tables = if has_table_boxes {
+        anonymous_table_runs(doc, cascade)
+    } else {
+        #[cfg(test)]
+        assert!(anonymous_table_runs(doc, cascade).is_empty());
+        Vec::new()
+    };
     let table_nodes = tables
         .iter()
         .map(|table| anonymous_table_node(doc, cascade, table.parent, &table.parts))
@@ -1160,7 +1172,14 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
                 DisplayValue::Table | DisplayValue::InlineTable
             )
     });
-    for id in source_tables.chain(table_keys).collect::<Vec<_>>() {
+    let owners = if has_table_boxes {
+        source_tables.chain(table_keys).collect::<Vec<_>>()
+    } else {
+        #[cfg(test)]
+        assert_eq!(source_tables.count(), 0);
+        Vec::new()
+    };
+    for id in owners {
         match rows(doc, cascade, &mut objects, id, true, &mut 0) {
             Ok(table_rows) => {
                 objects.rows.insert(id, table_rows);
