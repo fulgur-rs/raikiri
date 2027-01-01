@@ -1574,9 +1574,8 @@ fn block_of_lines_unit(unit: Unit, node: usize) -> bool {
 /// `node` in.
 fn forget_columns(tree: &mut LayoutSession<'_>, node: usize) {
     if let Some(root) = tree.nodes[node].ifc.as_mut() {
-        root.multicol_fragments = None;
+        root.set_column_placement(None, Vec::new());
         root.multicol_fragment_origins_recorded = false;
-        root.multicol_piece_extents.clear();
     }
 }
 
