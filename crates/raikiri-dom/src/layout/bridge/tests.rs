@@ -2979,3 +2979,4 @@ fn a_block_in_columns_records_its_content_limits() {
     let (limits, ..) = &bridged_content_limits(&cases)[0];
     assert_ne!(*limits, ContentLimits::NONE);
 }
+mod sparse_component_tests;

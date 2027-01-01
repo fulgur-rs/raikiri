@@ -312,7 +312,7 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
                 continue;
             }
             // The item is no element of its owner's type, such as a button.
-            let mut item = anonymous_prototype(doc, owner);
+            let mut item = anonymous_prototype(doc, cascade, owner);
             item.data = Node::new_element("div".into(), None).data;
             item.set_display(DisplayValue::Block);
             item.children = Vec::new();
@@ -464,7 +464,7 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
             {
                 continue;
             }
-            let mut item = anonymous_prototype(doc, owner);
+            let mut item = anonymous_prototype(doc, cascade, owner);
             item.data = Node::new_element("div".into(), None).data;
             item.set_display(DisplayValue::InlineBlock);
             item.children = Vec::new();
@@ -535,7 +535,7 @@ fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut Ta
         {
             continue;
         }
-        let mut item = anonymous_prototype(doc, owner);
+        let mut item = anonymous_prototype(doc, cascade, owner);
         item.data = Node::new_element("div".into(), None).data;
         item.set_display(DisplayValue::Block);
         item.children = Vec::new();
@@ -605,7 +605,7 @@ fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool
 
 /// The layout node that the anonymous cells in the source box `owner` are
 /// copied from.
-fn anonymous_prototype(doc: &Document, owner: usize) -> Node {
+fn anonymous_prototype(doc: &Document, cascade: &CascadeResult, owner: usize) -> Node {
     let source = doc.ifc_layout_node(owner).unwrap();
     // Anonymous boxes have no source attributes, children or retained layout
     // payloads. Text/style projection reads the original owner instead.
@@ -623,9 +623,10 @@ fn anonymous_prototype(doc: &Document, owner: usize) -> Node {
         .remove(NodeFlags::IS_IFC_ROOT | NodeFlags::IN_IFC_SUBTREE);
     node.computed_border = Some(raikiri_style::ComputedValues::initial().border);
     node.set_display(DisplayValue::TableCell);
-    node.border_collapse = source.border_collapse;
-    node.border_spacing = source.border_spacing;
-    node.caption_side = source.caption_side;
+    let inherited = &cascade.computed[owner];
+    node.border_collapse = inherited.border_collapse;
+    node.border_spacing = inherited.border_spacing;
+    node.caption_side = inherited.caption_side;
     node.authored_writing_mode = source.authored_writing_mode;
     node.used_writing_mode = source.used_writing_mode;
     node.under_vertical_writing = source.under_vertical_writing;
@@ -642,7 +643,7 @@ fn anonymous_cell(
     let prototype = objects
         .prototypes_by_owner
         .entry(owner)
-        .or_insert_with(|| anonymous_prototype(doc, owner));
+        .or_insert_with(|| anonymous_prototype(doc, cascade, owner));
     #[cfg(test)]
     tests::record_owner_clone(prototype);
     let mut node = prototype.clone();
@@ -1111,9 +1112,10 @@ fn anonymous_table_node(
     } else {
         DisplayValue::Table
     });
-    node.border_collapse = source.border_collapse;
-    node.border_spacing = source.border_spacing;
-    node.caption_side = source.caption_side;
+    let inherited = &cascade.computed[parent];
+    node.border_collapse = inherited.border_collapse;
+    node.border_spacing = inherited.border_spacing;
+    node.caption_side = inherited.caption_side;
     node.authored_writing_mode = None;
     node.used_writing_mode = source.used_writing_mode;
     node.under_vertical_writing = source.under_vertical_writing;

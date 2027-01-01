@@ -241,6 +241,98 @@ pub(crate) fn apply_computed_to_style_in_session(
     result
 }
 
+fn bridge_paragraph(
+    doc: &mut Document,
+    cascade: &CascadeResult,
+    idx: usize,
+    cv: &ComputedValues,
+    initial: &ComputedValues,
+) {
+    let has_input = cv.text_align != initial.text_align
+        || cv.text_align_last != initial.text_align_last
+        || cv.text_indent != initial.text_indent
+        || cv.text_indent_hanging != initial.text_indent_hanging
+        || cv.orphans != initial.orphans
+        || cv.widows != initial.widows
+        || !matches!(cv.width, ComputedLengthPercentageOrAuto::Auto);
+    // An in-flow non-atomic inline joins its container's paragraph.
+    // Floats, positioned boxes and flex/grid items can own their lines.
+    // A column container can also read the width of an ordinary child.
+    let joins_paragraph = has_input
+        && cv.display == DisplayValue::Inline
+        && cv.float == FloatValue::None
+        && matches!(cv.position, PositionValue::Static | PositionValue::Relative)
+        && !cv.multicol_flow
+        && doc.nodes[idx].is_non_atomic_inline_element()
+        && !is_flex_or_grid_item(doc, cascade, idx);
+    let node = &mut doc.nodes[idx];
+    let (state, values) = if has_input && !joins_paragraph {
+        (&mut **node, cv)
+    } else if let Some(state) = node.written_state() {
+        (state, initial)
+    } else {
+        return;
+    };
+    state.static_position_text_align = values.text_align;
+    state.static_position_text_align_last = values.text_align_last;
+    state.static_position_text_indent = values.text_indent;
+    state.static_position_text_indent_hanging = values.text_indent_hanging;
+    state.paragraph_orphans = values.orphans.max(1) as usize;
+    state.paragraph_widows = values.widows.max(1) as usize;
+    state.multicol_auto_width = matches!(values.width, ComputedLengthPercentageOrAuto::Auto);
+}
+
+fn bridge_table(
+    doc: &mut Document,
+    cascade: &CascadeResult,
+    idx: usize,
+    cv: &ComputedValues,
+    initial: &ComputedValues,
+) {
+    let table_part = super::dispatch::is_table_box(cv.display);
+    let hide = table_part && crate::paint_rules::hides_empty_table_cell(doc, cascade, idx);
+    let node = &mut doc.nodes[idx];
+    node.flags
+        .remove(NodeFlags::CENTERED_COLLAPSED_BORDERS | NodeFlags::CENTERED_COLLAPSED_TABLE);
+    // A table can collapse even when a cell, row or column specifies
+    // separate. Resolve currentColor at the declaration before edges move.
+    let (state, values) = if table_part {
+        (&mut **node, cv)
+    } else if let Some(state) = node.written_state() {
+        (state, initial)
+    } else {
+        return;
+    };
+    state.computed_border = table_part.then(|| current_colors_resolved(cv.border, cv.color));
+    state.table_layout = values.table_layout;
+    state.table_vertical_align = values.vertical_align;
+    state.caption_side = values.caption_side;
+    state.border_collapse = values.border_collapse;
+    state.border_spacing = values.border_spacing;
+    state.hides_empty_table_cell = hide;
+    let collapse = cv.visibility == raikiri_style::property::Visibility::Collapse;
+    state.collapses_table_rows = collapse
+        && matches!(
+            cv.display,
+            DisplayValue::TableRow
+                | DisplayValue::TableRowGroup
+                | DisplayValue::TableHeaderGroup
+                | DisplayValue::TableFooterGroup
+        );
+    state.collapses_table_columns = collapse
+        && matches!(
+            cv.display,
+            DisplayValue::TableColumn | DisplayValue::TableColumnGroup
+        );
+    state.clips_collapsed_table_span = false;
+    state.collapsed_border = None;
+    state.collapsed_corners = None;
+    if !matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable) {
+        state.table_grid_box = None;
+        state.table_first_baseline = None;
+    }
+}
+
 fn apply_computed_to_style_in_session_inner(
     doc: &mut LayoutSession<'_>,
     cascade: &CascadeResult,
@@ -277,24 +369,24 @@ fn apply_computed_to_style_in_session_inner(
         let cv = &*values;
         // Taffy does not carry CSS `order` in Style. Retain the computed value
         // on Node so flex/grid child traversal can build order-modified order.
-        doc.nodes[idx].order = cv.order;
-        // Block-flow static positions use CSS text alignment, which is more
-        // expressive than Taffy's legacy `text_align` field, and the indent
-        // of the hypothetical line.
-        doc.nodes[idx].static_position_text_align = cv.text_align;
-        doc.nodes[idx].static_position_text_align_last = cv.text_align_last;
-        doc.nodes[idx].static_position_text_indent = cv.text_indent;
-        doc.nodes[idx].static_position_text_indent_hanging = cv.text_indent_hanging;
+        set_unless_same!(doc.nodes[idx], order, cv.order);
+        bridge_paragraph(doc, cascade, idx, cv, &initial);
         // Carry multicol settings into the Taffy dispatch seam. Taffy has no
         // native multicol style fields, so the custom strategy reads this
         // side-channel while the ordinary Style remains Taffy-compatible.
         // CSS Multi-column Layout 1, 2: the column properties apply to block
         // containers other than table wrapper boxes; a flex, grid or table
         // box lays its content out by its own algorithm, in no columns.
-        doc.nodes[idx].multicol =
-            multicol_style_from_computed(cv).filter(|_| !lays_out_without_columns(cv.display));
-        doc.nodes[idx].column_span_all =
-            cv.column_span == raikiri_style::property::ColumnSpanValue::All;
+        set_unless_same!(
+            doc.nodes[idx],
+            multicol,
+            multicol_style_from_computed(cv).filter(|_| !lays_out_without_columns(cv.display))
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            column_span_all,
+            cv.column_span == raikiri_style::property::ColumnSpanValue::All
+        );
         doc.set_box_properties(idx, cv.display, cv.position.clone());
         // Size query containers establish an independent formatting context,
         // without the containing-block and overflow effects of layout containment.
@@ -318,105 +410,102 @@ fn apply_computed_to_style_in_session_inner(
         {
             doc.nodes[idx].flags.insert(NodeFlags::ROOTS_BLOCK_CONTEXT);
         }
-        // Table engine inputs — no taffy::Style counterpart (taffy 0.15
-        // has no table layout), carried Node-side like `display` above.
-        doc.nodes[idx].table_layout = cv.table_layout;
-        doc.nodes[idx].table_vertical_align = cv.vertical_align;
-        doc.nodes[idx].hides_empty_table_cell =
-            crate::paint_rules::hides_empty_table_cell(doc, cascade, idx);
-        doc.nodes[idx].collapses_table_rows = cv.visibility
-            == raikiri_style::property::Visibility::Collapse
-            && matches!(
-                cv.display,
-                DisplayValue::TableRow
-                    | DisplayValue::TableRowGroup
-                    | DisplayValue::TableHeaderGroup
-                    | DisplayValue::TableFooterGroup
-            );
-        doc.nodes[idx].collapses_table_columns = cv.visibility
-            == raikiri_style::property::Visibility::Collapse
-            && matches!(
-                cv.display,
-                DisplayValue::TableColumn | DisplayValue::TableColumnGroup
-            );
-        doc.nodes[idx].clips_collapsed_table_span = false;
-        doc.nodes[idx].legend_cutout = None;
-        doc.nodes[idx].caption_side = cv.caption_side;
-        if !matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable) {
-            doc.nodes[idx].table_grid_box = None;
-            doc.nodes[idx].table_first_baseline = None;
+        bridge_table(doc, cascade, idx, cv, &initial);
+        if let Some(state) = doc.nodes[idx].written_state() {
+            state.legend_cutout = None;
+            state.flex_first_baseline = None;
+            state.vertical_first_baseline = None;
+            state.own_first_baseline = None;
+            state.exported_first_baseline = None;
+            state.opposed_baseline_group = false;
+            state.svg_width_follows_available = false;
+            state.needs_relative_block_paint_offset = false;
         }
-        doc.nodes[idx].flex_first_baseline = None;
-        doc.nodes[idx].vertical_first_baseline = None;
-        doc.nodes[idx].own_first_baseline = None;
-        doc.nodes[idx].exported_first_baseline = None;
-        doc.nodes[idx].opposed_baseline_group = false;
-        doc.nodes[idx].border_collapse = cv.border_collapse;
-        // Collapsed table borders move between boxes, so `currentcolor` is
-        // resolved against the box that declares it before they do.
-        doc.nodes[idx].computed_border = Some(current_colors_resolved(cv.border, cv.color));
-        doc.nodes[idx].collapsed_border = None;
-        doc.nodes[idx].collapsed_corners = None;
-        doc.nodes[idx]
-            .flags
-            .remove(NodeFlags::CENTERED_COLLAPSED_BORDERS | NodeFlags::CENTERED_COLLAPSED_TABLE);
-        doc.nodes[idx].border_spacing = cv.border_spacing;
-        doc.nodes[idx].break_before = cv.break_before;
-        doc.nodes[idx].break_after = cv.break_after;
-        doc.nodes[idx].break_inside = cv.break_inside;
-        doc.nodes[idx].paragraph_orphans = cv.orphans.max(1) as usize;
-        doc.nodes[idx].paragraph_widows = cv.widows.max(1) as usize;
-        doc.nodes[idx].multicol_auto_width =
-            matches!(cv.width, ComputedLengthPercentageOrAuto::Auto);
+        set_unless_same!(doc.nodes[idx], break_before, cv.break_before);
+        set_unless_same!(doc.nodes[idx], break_after, cv.break_after);
+        set_unless_same!(doc.nodes[idx], break_inside, cv.break_inside);
         // Generated content is not an arena child. Keep its provenance so
         // column continuations cannot replay an unfragmented pseudo subtree.
-        doc.nodes[idx].has_before_or_after_content = [PseudoElem::Before, PseudoElem::After]
-            .iter()
-            .any(|&pseudo| {
-                cascade
-                    .pseudo
-                    .get(&(StyleNodeId::new(idx as u64), pseudo))
-                    .is_some_and(|pseudo| {
-                        pseudo.display != DisplayValue::None
-                            && !pseudo.content.is_empty()
-                            && !pseudo
-                                .content
-                                .iter()
-                                .any(|part| matches!(part, ContentComponent::None))
-                    })
-            });
+        set_unless_same!(
+            doc.nodes[idx],
+            has_before_or_after_content,
+            [PseudoElem::Before, PseudoElem::After]
+                .iter()
+                .any(|&pseudo| {
+                    cascade
+                        .pseudo
+                        .get(&(StyleNodeId::new(idx as u64), pseudo))
+                        .is_some_and(|pseudo| {
+                            pseudo.display != DisplayValue::None
+                                && !pseudo.content.is_empty()
+                                && !pseudo
+                                    .content
+                                    .iter()
+                                    .any(|part| matches!(part, ContentComponent::None))
+                        })
+                })
+        );
         let group = paints_whole_box_group(cv, &initial);
         let transformed = super::fixed::has_applied_transform(doc, idx, cv);
-        doc.nodes[idx].paints_whole_box_effects =
-            paints_whole_box_effects(cv, &initial) || group || transformed;
-        doc.nodes[idx].paints_whole_box_group = group || transformed;
-        doc.nodes[idx].paints_background_color = cv.background_color.a > 0;
-        doc.nodes[idx].clones_box_decorations =
-            cv.box_decoration_break == BoxDecorationBreak::Clone;
-        doc.nodes[idx].claims_absolute_oof =
-            super::fixed::establishes_absolute_containing_block(doc, idx, cv);
-        doc.nodes[idx].claims_fixed_oof =
-            super::fixed::establishes_fixed_containing_block(doc, idx, cv);
-        doc.nodes[idx].contains_absolute_boxes =
-            doc.nodes[idx].claims_absolute_oof && !doc.nodes[idx].claims_fixed_oof;
-        doc.nodes[idx].fixed_position = cv.position == PositionValue::Fixed;
+        set_unless_same!(
+            doc.nodes[idx],
+            paints_whole_box_effects,
+            paints_whole_box_effects(cv, &initial) || group || transformed
+        );
+        set_unless_same!(doc.nodes[idx], paints_whole_box_group, group || transformed);
+        set_unless_same!(
+            doc.nodes[idx],
+            paints_background_color,
+            cv.background_color.a > 0
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            clones_box_decorations,
+            cv.box_decoration_break == BoxDecorationBreak::Clone
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            claims_absolute_oof,
+            super::fixed::establishes_absolute_containing_block(doc, idx, cv)
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            claims_fixed_oof,
+            super::fixed::establishes_fixed_containing_block(doc, idx, cv)
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            contains_absolute_boxes,
+            doc.nodes[idx].claims_absolute_oof && !doc.nodes[idx].claims_fixed_oof
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            fixed_position,
+            cv.position == PositionValue::Fixed
+        );
         // A resolver may give the natural size and leave its ratio unset; the
         // ratio of that size is then the natural one.
         let natural_ratio = crate::layout::dispatch::leaf_intrinsic_ratio(&doc.nodes[idx]);
         let preferred_ratio = preferred_aspect_ratio(cv, natural_ratio, false);
         let mut settled = Settled::of(cv);
         settled.has_aspect_ratio = preferred_ratio.is_some();
-        doc.nodes[idx].preferred_aspect_ratio = preferred_ratio;
-        doc.nodes[idx].keyword_aspect_ratio =
-            natural_ratio.and_then(|natural| cv.aspect_ratio.preferred(Some(natural)));
-        doc.nodes[idx].ratio_in_content_box = cv.aspect_ratio.relates_content_box(natural_ratio);
+        set_unless_same!(doc.nodes[idx], preferred_aspect_ratio, preferred_ratio);
+        set_unless_same!(
+            doc.nodes[idx],
+            keyword_aspect_ratio,
+            natural_ratio.and_then(|natural| cv.aspect_ratio.preferred(Some(natural)))
+        );
+        set_unless_same!(
+            doc.nodes[idx],
+            ratio_in_content_box,
+            cv.aspect_ratio.relates_content_box(natural_ratio)
+        );
         if natural_ratio.is_some() {
             doc.record_pass_override(
                 idx,
                 raikiri_layout_style::OwnedPropertyOverride::aspect_ratio(preferred_ratio),
             );
         }
-        doc.nodes[idx].svg_width_follows_available = false;
         // SVG 2 geometry: auto dimensions on svg are treated as 100%.
         // With only a viewBox ratio and no definite height, width establishes
         // the viewport and the ratio determines its auto height.
@@ -468,9 +557,12 @@ fn apply_computed_to_style_in_session_inner(
                 }
             }
         }
-        doc.document.nodes[idx].has_logical_min_block_size = cv.min_block_size.is_some()
-            && matches!(cv.break_inside, raikiri_style::property::BreakInside::Avoid);
-        doc.document.nodes[idx].needs_relative_block_paint_offset = false;
+        set_unless_same!(
+            doc.nodes[idx],
+            has_logical_min_block_size,
+            cv.min_block_size.is_some()
+                && matches!(cv.break_inside, raikiri_style::property::BreakInside::Avoid)
+        );
         let vertical_axes = uses_vertical_axes(cascade, idx);
         let is_contents = doc.document.nodes[idx].display() == DisplayValue::Contents;
         // Report the lengths that are clamped on their way to layout.
@@ -560,10 +652,12 @@ fn apply_computed_to_style_in_session_inner(
             // lifts into their container; zero its layout so it adds
             // nothing to its descendants' positions.
             doc.nodes[idx].layout = BoxLayout::default();
-            doc.nodes[idx].multicol = None;
-            doc.nodes[idx].column_span_all = false;
-            doc.nodes[idx].multicol_auto_width = true;
-            doc.nodes[idx].has_logical_min_block_size = false;
+            if let Some(state) = doc.nodes[idx].written_state() {
+                state.multicol = None;
+                state.column_span_all = false;
+                state.multicol_auto_width = true;
+                state.has_logical_min_block_size = false;
+            }
             doc.set_box_properties(idx, cv.display, cv.position.clone());
         }
         *slot = settled;
@@ -642,9 +736,13 @@ fn apply_computed_to_style_in_session_inner(
             ),
             None => (authored, authored_intrinsic),
         };
-        doc.nodes[idx].size_containment = containment;
-        doc.nodes[idx].contain_intrinsic = contain_intrinsic;
-        doc.nodes[idx].text_group_align = shodo_group_align(cv.text_group_align);
+        set_unless_same!(doc.nodes[idx], size_containment, containment);
+        set_unless_same!(doc.nodes[idx], contain_intrinsic, contain_intrinsic);
+        set_unless_same!(
+            doc.nodes[idx],
+            text_group_align,
+            shodo_group_align(cv.text_group_align)
+        );
         // Size containment removes the natural size and aspect ratio of
         // replaced content, so only an `aspect-ratio` of the box itself can
         // stand in for an `auto` size. Only a contained width keeps a content
@@ -694,10 +792,14 @@ fn apply_computed_to_style_in_session_inner(
             settled::is_sized_through_block_stretch(doc, cascade, idx, cv, &settled_styles);
         // An `auto` margin in the row axis keeps the item at the width of
         // its content before its area is known, as `start` alignment does.
-        doc.nodes[idx].ratio_width_follows_stretched_height = block_stretch
-            && ![&cv.margin.left, &cv.margin.right]
-                .iter()
-                .any(|margin| matches!(margin, ComputedLengthPercentageOrAuto::Auto));
+        set_unless_same!(
+            doc.nodes[idx],
+            ratio_width_follows_stretched_height,
+            block_stretch
+                && ![&cv.margin.left, &cv.margin.right]
+                    .iter()
+                    .any(|margin| matches!(margin, ComputedLengthPercentageOrAuto::Auto))
+        );
         if block_stretch {
             settled_styles[idx].justify_self = Some(AlignItems::START);
             doc.record_pass_override(
