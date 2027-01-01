@@ -122,23 +122,24 @@ fn shared_reductions_leave_nested_borders_and_other_overrides_in_their_scopes() 
     apply_computed_to_style_in_session(&mut tree, &cascade).unwrap();
     let ka = tree.nodes.box_key(a).unwrap();
     let kb = tree.nodes.box_key(b).unwrap();
-    let reads = Cell::new(0);
-    let reduce = |view: LayoutStyleView<'_>| {
-        reads.set(reads.get() + 1);
-        BoxStyle {
-            size: view.size(),
-            border: view.border(),
-            ..BoxStyle::default()
-        }
-    };
+    let original = style_input::physical(&tree, a);
+    assert_eq!(original.size.width, Dimension::length(31.0));
+    assert_eq!(original.border.top, LengthPercentage::length(3.0));
+    tree.prepare_style_views();
     tree.with_overrides(
         vec![(ka, border_override(4.0)), (kb, border_override(7.0))],
         |tree| {
-            for idx in [a, b, a] {
-                let style = tree.reduced_physical_style(idx, reduce);
-                assert_eq!(style.border, tree.physical_style(idx).border());
+            let mut first = original.clone();
+            first.border.top = LengthPercentage::length(4.0);
+            assert_eq!(style_input::physical(tree, a), first);
+            for idx in [b, a] {
+                let style = tree.reduced_physical_style(idx, |_| {
+                    panic!("the first box already supplied the shared style")
+                });
+                let mut expected = original.clone();
+                expected.border = tree.physical_style(idx).border();
+                assert_eq!(style, expected);
             }
-            assert_eq!(reads.get(), 1);
             assert!(
                 tree.style_views
                     .boxes
@@ -149,30 +150,21 @@ fn shared_reductions_leave_nested_borders_and_other_overrides_in_their_scopes() 
                     .is_none()
             );
             tree.with_overrides(vec![(ka, border_override(9.0))], |tree| {
-                assert_eq!(
-                    style_input::child(tree, a).border.top,
-                    LengthPercentage::length(9.0)
-                );
+                let mut nested = original.clone();
+                nested.border.top = LengthPercentage::length(9.0);
+                assert_eq!(style_input::child(tree, a), nested);
                 tree.with_overrides(vec![(ka, width_override(16.0))], |tree| {
-                    let style = style_input::physical(tree, a);
-                    assert_eq!(style.size.width, Dimension::length(16.0));
-                    assert_eq!(style.border.top, LengthPercentage::length(9.0));
+                    nested.size.width = Dimension::length(16.0);
+                    assert_eq!(style_input::physical(tree, a), nested);
                 });
             });
-            assert_eq!(
-                style_input::physical(tree, a).border.top,
-                LengthPercentage::length(4.0)
-            );
-            assert_eq!(
-                style_input::physical(tree, b).size.width,
-                Dimension::length(31.0)
-            );
+            assert_eq!(style_input::physical(tree, a), first);
+            let mut second = original.clone();
+            second.border.top = LengthPercentage::length(7.0);
+            assert_eq!(style_input::physical(tree, b), second);
         },
     );
-    assert_eq!(
-        style_input::physical(&tree, b).border.top,
-        LengthPercentage::length(3.0)
-    );
+    assert_eq!(style_input::physical(&tree, b), original);
 }
 
 #[test]
