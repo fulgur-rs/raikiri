@@ -6,6 +6,7 @@ use super::clear_breaks::ClearBreakIndex;
 use super::first_letter::LetterStyle;
 use super::positioned_runs::objects::ObjectTextPrefixes;
 use super::projection::{BlockIntrinsics, Projected, ProjectedIfc};
+use super::text_wrap::TextWrapMap;
 use crate::layout::protocol::{CollapsibleMarginSet, OofCandidates};
 use raikiri_style::ComputedTextIndent;
 use shodo::font::FontCollection;
@@ -140,7 +141,7 @@ pub(crate) struct IfcRoot {
     /// Whether each text source (a DOM text node or a generated
     /// pseudo-element), atomic inline or inline box of the paragraph sits in
     /// content that does not wrap, by node id.
-    pub(crate) text_nowrap: Arc<HashMap<u64, bool>>,
+    pub(crate) text_nowrap: TextWrapMap,
     pub(crate) letter_styles: Vec<super::first_letter::LetterStyle>,
     /// The opacity of the translucent `::first-line` boxes around the first
     /// line, multiplied.
@@ -513,8 +514,7 @@ impl IfcRoot {
     ) -> Option<bool> {
         let mut any = false;
         for fragment in line.fragments() {
-            let Some(nowrap) = pick(fragment).and_then(|node| self.text_nowrap.get(&node).copied())
-            else {
+            let Some(nowrap) = pick(fragment).and_then(|node| self.text_nowrap.get(node)) else {
                 continue;
             };
             if !nowrap {

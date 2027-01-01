@@ -16,6 +16,7 @@ use super::first_line::FirstLineStyles;
 use super::generated_atomics::GeneratedAtomic;
 use super::generated_blocks::GeneratedBlock;
 use super::style::{self, ComparisonEdges};
+use super::text_wrap::TextWrapMap;
 use crate::Document;
 use crate::generated_content::{
     GeneratedPiece, generated_image_node_id, generated_node_id,
@@ -39,7 +40,7 @@ use shodo::limits::Limits;
 use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
 use shodo::style::{LineOptions, ParagraphStyle};
 use shodo::{LayoutContext, Paragraph, ParagraphBuilder};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Tags of replaced elements the inline engine sizes as atomic inlines.
@@ -163,7 +164,7 @@ pub(crate) struct ProjectedMeta {
     /// id, sits in content that does not wrap (`text-wrap-mode: nowrap`). A
     /// line made only of such content stays beside floats even when it
     /// overflows the space there.
-    pub(crate) text_nowrap: Arc<HashMap<u64, bool>>,
+    pub(crate) text_nowrap: TextWrapMap,
     pub(crate) letter_styles: Vec<LetterStyle>,
     /// The opacity of the translucent `::first-line` boxes around the
     /// paragraph's first line, multiplied (see
@@ -465,7 +466,7 @@ pub(super) fn push_generated(
     fonts: &FontCollection,
     counters: &GeneratedCounters,
     first_letter: &mut FirstLetter,
-    text_nowrap: &mut HashMap<u64, bool>,
+    text_nowrap: &mut TextWrapMap,
     images: &mut GeneratedImages,
 ) -> Result<(), IfcError> {
     // The `::before` or `::after` of a flex or grid container is an item,
@@ -1277,7 +1278,7 @@ pub(crate) fn project_ifc_text_run_builder(
     paragraph_style.line_height_quirk = line_height_quirk(doc);
     let writing_mode = paragraph_style.writing_mode;
     let mut builder = ParagraphBuilder::new(&paragraph_style, limits);
-    let mut text_nowrap = HashMap::new();
+    let mut text_nowrap = TextWrapMap::default();
     let mut reached_root = false;
     for (member, content, member_cv) in members {
         reached_root |= member == text;
@@ -1335,7 +1336,7 @@ impl ProjectedMeta {
         writing_mode: WritingMode,
         options: LineOptions,
         indent: ComputedTextIndent,
-        text_nowrap: HashMap<u64, bool>,
+        text_nowrap: TextWrapMap,
     ) -> Self {
         Self {
             ruby_containers: super::ruby::RubyContainers::none(),
@@ -1357,7 +1358,7 @@ impl ProjectedMeta {
             ellipsis: false,
             line_clamp: raikiri_style::property::LineClamp::None,
             nowrap: cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
-            text_nowrap: Arc::new(text_nowrap),
+            text_nowrap,
             letter_styles: Vec::new(),
             first_line_opacity: None,
             first_line_styles: FirstLineStyles::none(),
@@ -1493,7 +1494,7 @@ impl TextStyles {
             style.paragraph.writing_mode,
             options,
             indent,
-            HashMap::from([(child as u64, nowrap)]),
+            TextWrapMap::Single(child as u64, nowrap),
         );
         meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
         meta.ellipsis = style::ends_in_ellipsis(cv);
@@ -1756,7 +1757,7 @@ fn project_children_builder_as(
     let mut offsets = Vec::new();
     let mut percent_insets = Vec::new();
     let mut cleared_breaks = Vec::new();
-    let mut text_nowrap = HashMap::new();
+    let mut text_nowrap = TextWrapMap::default();
     let mut generated_images = GeneratedImages {
         atomics: Vec::new(),
         writing_mode,
@@ -2463,7 +2464,7 @@ fn project_children_builder_as(
                     raikiri_style::property::LineClamp::None
                 },
                 nowrap: root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
-                text_nowrap: Arc::new(text_nowrap),
+                text_nowrap,
                 letter_styles: first_letter.styles,
                 first_line_opacity: first_line_opacity(doc, cascade, root, &counters.predecessors),
                 first_line_styles: first_letter
