@@ -1041,7 +1041,29 @@ fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
         ),
         ("", "<p><span>Hello</span> world</p>", true),
         ("", "<p>Hello <span><span>world</span></span></p>", true),
-        ("", "<p>Hello <em>world</em></p>", true),
+        ("", "<p>Hello <em>world</em></p>", false),
+        (
+            "em { color:red; letter-spacing:1px }",
+            "<p>Hello <span>one</span> and <em>two</em>.</p>",
+            false,
+        ),
+        (
+            "em::after { content:'!' }",
+            "<p>Hello <em>world</em></p>",
+            true,
+        ),
+        (
+            "em { position:relative }",
+            "<p>Hello <em>world</em></p>",
+            true,
+        ),
+        (
+            "em { display:inline-block }",
+            "<p>Hello <em>world</em></p>",
+            true,
+        ),
+        ("", "<p>Hello <em><span>world</span></em></p>", true),
+        ("", "<p>Hello <strong>world</strong></p>", true),
         ("", "<section><p>Hello</p></section>", true),
     ] {
         let html = format!(
@@ -1056,7 +1078,7 @@ fn plain_block_resume_avoids_measuring_the_remaining_paragraphs() {
         else {
             panic!("expected a resumed layout for {css}");
         };
-        assert_eq!(passes.get(), usize::from(measured), "{css}");
+        assert_eq!(passes.get(), usize::from(measured), "{css} {paragraph}");
         assert_eq!(layout.page_count() as usize, expected.len());
         for page in layout.pages().skip(point.first_page as usize) {
             assert!(
@@ -1766,6 +1788,17 @@ fn alternating_windows_resume_at_blocks_with_inline_spans() {
         .collect();
     let html = format!(
         "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}</style><body><main>{rows}</main>"
+    );
+    assert_resumes_like_batch(&html);
+}
+
+#[test]
+fn alternating_windows_resume_with_emphasis_and_wrapping() {
+    let rows: String = (0..130)
+        .map(|i| format!("<p id=p{i}>Item {i} <span>alpha </span><em>beta gamma</em> tail</p>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:200px 100px;margin:0}} @page :left{{margin-right:50px}}body,p{{margin:0;font:12px/20px serif}}em{{letter-spacing:1px}}</style><body><main>{rows}</main>"
     );
     assert_resumes_like_batch(&html);
 }

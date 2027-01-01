@@ -43,7 +43,7 @@ use raikiri_traits::NodeKind;
 
 use crate::HtmlDocument;
 use crate::document_layout::DocumentLayout;
-use crate::render::continuation::is_text_or_span;
+use crate::render::continuation::is_text_or_simple_inline;
 use crate::render::left_out::may_extract_content;
 pub(super) use crate::render::left_out::{inside_subtrees, skipped_before};
 use crate::render::{ResumeLine, ResumePoint};
@@ -153,7 +153,7 @@ pub(super) fn resume_point(
             || dom.get_node(first)?.kind() != NodeKind::Text
             || !rest
                 .iter()
-                .all(|&id| is_text_or_span(dom, &document.cascade, id))
+                .all(|&id| is_text_or_simple_inline(dom, &document.cascade, id))
         {
             return None;
         }
