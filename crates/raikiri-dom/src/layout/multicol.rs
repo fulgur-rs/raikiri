@@ -8397,13 +8397,11 @@ pub(crate) fn prepare_authored_block_widths(
             if ancestors.multicol_ancestor[idx] {
                 continue;
             }
-            if !ancestors.projected_auto_width[idx]
-                || ancestors.context_root[idx]
-                || ancestors.laid_out_container[idx]
+            if ancestors.projected_auto_width[idx]
+                && !ancestors.context_root[idx]
+                && !ancestors.laid_out_container[idx]
+                && let Some(width) = ancestors.authored_containing_width(idx)
             {
-                continue;
-            }
-            if let Some(width) = ancestors.authored_containing_width(idx) {
                 let used_width = if AuthoredBox::new(doc, cascade, idx).is_border_box() {
                     width
                 } else {
