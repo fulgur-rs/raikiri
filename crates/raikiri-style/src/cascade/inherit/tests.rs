@@ -14537,3 +14537,27 @@ fn apply_value_text_box_shorthand_sets_both_longhands() {
     assert_eq!(cv.text_box_trim, crate::property::TextBoxTrim::TrimEnd);
     assert_eq!(cv.text_box_edge, crate::property::TextBoxEdge::Auto);
 }
+
+#[test]
+fn alternating_inline_parents_reuse_their_own_text_styles() {
+    let mut doc = TestDoc::new();
+    let style = doc.push_element(0, "style", None);
+    doc.push_text(style, "em { color: red } span { color: blue }");
+    let body = doc.push_element(0, "body", None);
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let p = doc.push_element(body, "p", None);
+        for tag in ["span", "em", "span", "em"] {
+            let inline = doc.push_element(p, tag, None);
+            texts.push(doc.push_text(inline, "word"));
+        }
+    }
+    let tree = build_rule_tree(&doc);
+    assert_sharing_is_transparent(&doc, &tree);
+    let (out, _) = walk_outputs(&doc, &tree, true);
+    let style = |i: usize| &out.computed[texts[i]];
+    assert_ne!(style(0).color, style(1).color);
+    for i in 2..texts.len() {
+        assert!(std::ptr::eq(style(i), style(i % 2)));
+    }
+}
