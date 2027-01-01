@@ -6441,8 +6441,15 @@ fn place_cells(
             .clone()
         {
             if doc.nodes[child].layout_position() != Position::Absolute {
-                let mut child_layout = doc.nodes[child].layout;
-                child_layout.location.y += shift;
+                let node = &doc.nodes[child];
+                let mut child_layout = node.layout;
+                // The paragraph writes new bounds for inline elements, but
+                // leaves its text nodes at the previous pass's alignment.
+                if node.kind() == raikiri_traits::NodeKind::Text && node.in_ifc_subtree() {
+                    child_layout.location.y = shift;
+                } else {
+                    child_layout.location.y += shift;
+                }
                 doc.store_layout(child, &child_layout);
             }
         }

@@ -45,3 +45,50 @@ fn fragmented_ifc_extent_is_not_a_cell_alignment_height() {
         );
     });
 }
+
+#[test]
+fn cell_alignment_starts_from_the_current_paragraph_on_each_layout() {
+    use super::anonymous_table_tests::div;
+    use crate::layout::test_support::{cascaded, html_body};
+
+    let table_style = |model: &str| {
+        format!("display:table;width:220px;font:10px/12px Ahem;border-collapse:{model}")
+    };
+    let make = |model: &str| {
+        let (mut doc, body) = html_body();
+        let table = div(&mut doc, body, &table_style(model));
+        let row = div(&mut doc, table, "display:table-row");
+        let first = div(&mut doc, row, "display:table-cell;border:4px solid");
+        doc.append_text(first, "a");
+        let next = div(&mut doc, row, "display:table-cell;border:1px solid");
+        let text = doc.append_text(next, "b");
+        let span = doc.append_element(Some(next), "span", Some("display:inline"));
+        doc.append_text(span, "c");
+        doc.mark_in_document_flags();
+        (doc, table, [text, span])
+    };
+    let layout = |doc: &mut crate::Document, children: [usize; 2]| {
+        let style = cascaded(doc);
+        crate::layout_single_page(with_ahem(doc), &style, page_box_800x600()).unwrap();
+        children.map(|id| {
+            assert!(doc.nodes[id].in_ifc_subtree());
+            doc.nodes[id].layout
+        })
+    };
+    let (mut doc, table, children) = make("collapse");
+    for (index, model) in ["collapse", "collapse", "separate", "collapse"]
+        .iter()
+        .enumerate()
+    {
+        if index >= 2 {
+            doc.set_element_inline_style(table, Some(table_style(model).into()));
+        }
+        let (mut fresh, _, others) = make(model);
+        let expected = layout(&mut fresh, others);
+        assert_eq!(
+            expected[0].location.y,
+            if *model == "collapse" { 1.5 } else { 3.0 }
+        );
+        assert_eq!(layout(&mut doc, children), expected, "layout {index}");
+    }
+}
