@@ -1693,6 +1693,32 @@ impl PaginationState {
                     local: local + f64::from(height),
                 });
             } // cov:ignore: Only descendants are collected as table rows; their document root contributes a layout offset even when inline ancestors are skipped.
+            // A page end in the border spacing below the last row of a table
+            // that nothing else closes cuts that spacing: the flow after the
+            // table follows the row's end.
+            let row_end = effective_y - page_break.relative_offset + height;
+            let row_page_end = page_origins.origin(page_origins.page_index_for_end(row_end) + 1);
+            if let Some((table, cut)) = super::row_spacing::truncated_spacing_below(
+                document,
+                cascade,
+                node_id,
+                row_end,
+                row_page_end,
+            ) {
+                let held = super::row_spacing::cut_spacing_below(
+                    document,
+                    cascade,
+                    table,
+                    cut,
+                    env.body_id,
+                );
+                self.flow_shift -= cut;
+                let page = self.current_page;
+                self.subtree_shifts.bounded.extend(
+                    held.into_iter()
+                        .map(|(ancestor, held)| (ancestor, held, page)),
+                );
+            }
             let page_end = page_origins.origin(self.current_page + 1);
             // Whether a break goes through a cell is decided where the row
             // sits in the flow; a relative offset only moves its paint.
@@ -2239,6 +2265,22 @@ impl PaginationState {
         // A truncated margin inside the box reaches no page of its own: the
         // content and the edges around it reach the pages the box runs on to.
         let reach_height = height - self.margin_rooms.get(&node_id).copied().unwrap_or(0.0);
+        // Nor does the border spacing that alone closes a table: a page edge
+        // in it cuts it (see `row_spacing::truncated_spacing_below`). A
+        // height read back from the table after the cut already lacks the
+        // part cut.
+        let reach_height = super::row_spacing::closing_spacing(document, cascade, node_id).map_or(
+            reach_height,
+            |closing| {
+                let cut = document
+                    .table_objects
+                    .cut_bottom_spacing
+                    .get(&node_id)
+                    .copied()
+                    .unwrap_or(0.0);
+                reach_height - (closing.gap - cut)
+            },
+        );
         // A clip around the box that keeps its place hides what the box
         // paints past it, also when pagination moved the box down inside it:
         // that part reaches no page.
@@ -4647,9 +4689,47 @@ impl PaginationState {
                     })
                     .flatten()
             });
+        // A page edge in the border spacing above a table row cuts that
+        // spacing, as it cuts a margin. The first row of a row group moves
+        // with its group.
+        let mut moved_box = node_id;
+        let truncation = truncation.or_else(|| {
+            if at.forced_before || !candidate.context.is_table_row() {
+                return None;
+            }
+            // The first row of a table takes the edges and spacing above it
+            // along instead, when the page edge falls in them.
+            if let Some(&lead) = avoided_breaks.row_leads.get(&node_id) {
+                let delta = super::row_spacing::kept_lead_below(
+                    document,
+                    cascade,
+                    page_origins,
+                    (node_id, lead),
+                    flow_y,
+                    natural_page,
+                )?;
+                return Some(MarginTruncation {
+                    delta,
+                    underflows: false,
+                });
+            }
+            let delta = super::row_spacing::truncated_spacing_above(
+                document,
+                cascade,
+                page_origins,
+                node_id,
+                flow_y,
+                natural_page,
+            )?;
+            moved_box = super::row_spacing::spacing_box(document, node_id);
+            Some(MarginTruncation {
+                delta,
+                underflows: false,
+            })
+        });
         if let Some(MarginTruncation { delta, underflows }) = truncation {
             self.sibling_margins.moved_boxes |= delta != 0.0;
-            let held = move_box_by_truncated_margin(document, cascade, node_id, delta, body_id);
+            let held = move_box_by_truncated_margin(document, cascade, moved_box, delta, body_id);
             self.flow_shift += delta;
             position.effective_y += delta;
             // A negative margin pulls the box back over a forced break, which

@@ -127,6 +127,13 @@ pub(crate) struct TableObjects {
     /// (`.1`) a fragmentation break splits, found when pagination moved
     /// the rows (see [`super::row_moves::mark_split_lines`]).
     pub(crate) split_lines: HashMap<usize, (bool, bool)>,
+    /// The first and the last row of each table with separated borders
+    /// that pagination asked about, kept for one pagination pass.
+    pub(crate) row_ends: std::cell::RefCell<HashMap<usize, Option<(usize, usize)>>>,
+    /// How much of the border spacing below the last row of each table a
+    /// page end cut off, which the table keeps out when its boxes grow over
+    /// moved rows (see [`super::headers::finish_table_boxes`]).
+    pub(crate) cut_bottom_spacing: HashMap<usize, f32>,
 }
 
 impl TableObjects {
