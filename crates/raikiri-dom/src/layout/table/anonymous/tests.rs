@@ -434,7 +434,7 @@ fn prototypes_exclude_real_canvas_payloads_and_rebuild_with_source_changes() {
         );
         doc.mark_in_document_flags();
         let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
-        assert!(anonymous_prototype(&doc, table).ifc.is_none());
+        assert!(anonymous_prototype(&doc, &computed, table).ifc.is_none());
         crate::layout::layout_single_page(&mut doc, &computed, raikiri_traits::PageBox::A4)
             .unwrap();
         assert_eq!(doc.anonymous_table_cells(table).count(), 2);

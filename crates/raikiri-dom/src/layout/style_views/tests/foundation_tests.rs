@@ -119,7 +119,10 @@ fn new_session_refreshes_anonymous_recipes_from_their_explicit_owners() {
     for (i, &owner) in owners.iter().enumerate() {
         cascade.computed[owner].direction = Direction::Rtl;
         doc.nodes[owner].used_writing_mode = WritingMode::VerticalRl;
-        doc.nodes[owner].border_spacing.horizontal = raikiri_style::ComputedLength(23.0 + i as f32);
+        // A stale layout value must not override the source style.
+        doc.nodes[owner].border_spacing.horizontal = raikiri_style::ComputedLength(99.0);
+        cascade.computed[owner].border_spacing.horizontal =
+            raikiri_style::ComputedLength(23.0 + i as f32);
     }
     let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
     session.prepare_style_views();

@@ -298,14 +298,8 @@ fn supports_inline_static_position(tree: &LayoutSession<'_>, parent: NodeId) -> 
 }
 
 pub(super) fn is_non_atomic_inline(tree: &LayoutSession<'_>, child: NodeId) -> bool {
-    use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
-
     let node = &tree.nodes[usize::from(child)];
-    let tag = node.tag_name().unwrap_or("");
-    node.display() == DisplayValue::Inline
-        && !node.is_inline_svg_root()
-        && !ATOMIC_TAGS.contains(&tag)
-        && !REPLACED_BOX_TAGS.contains(&tag)
+    node.display() == DisplayValue::Inline && node.is_non_atomic_inline_element()
 }
 
 /// Where the static position of an inline-level absolutely positioned box

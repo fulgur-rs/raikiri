@@ -75,13 +75,13 @@ impl TableFacts {
         key: usize,
         owner: usize,
     ) -> Self {
-        let source = &document.nodes[owner];
+        let source = &cascade.computed[owner];
         let direction = crate::layout::bridge::direction_for_axes(
             &cascade.computed[owner],
             crate::layout::bridge::uses_vertical_axes(cascade, owner),
         );
         let mut box_facts = BoxFacts::for_node(&document.nodes[key], direction);
-        box_facts.metadata.used_writing_mode = source.used_writing_mode;
+        box_facts.metadata.used_writing_mode = document.nodes[owner].used_writing_mode;
         Self {
             owner,
             box_facts,

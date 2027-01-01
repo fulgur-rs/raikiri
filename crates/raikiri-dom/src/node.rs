@@ -973,6 +973,15 @@ impl std::ops::DerefMut for Node {
 }
 
 impl Node {
+    // The caller checks the actual display after the root has been blockified.
+    pub(crate) fn is_non_atomic_inline_element(&self) -> bool {
+        use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
+        let tag = self.tag_name().unwrap_or("");
+        !self.is_inline_svg_root()
+            && !ATOMIC_TAGS.contains(&tag)
+            && !REPLACED_BOX_TAGS.contains(&tag)
+    }
+
     /// The box state of this node if layout has written one: for a reset,
     /// which has nothing to do on a node still at the initial values.
     pub(crate) fn written_state(&mut self) -> Option<&mut BoxState> {
