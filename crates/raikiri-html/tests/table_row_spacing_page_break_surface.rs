@@ -256,3 +256,24 @@ fn rows_of_a_css_table_cut_the_spacing_too() {
     assert_eq!(rect(&document, "c", 1).y, 0.0);
     assert_eq!(rect(&document, "p", 1).y, 50.0);
 }
+
+#[test]
+fn a_floated_table_keeps_the_flow_beside_it_in_place() {
+    // Nothing follows a float in the flow, so the spacing it keeps or cuts
+    // moves none of the blocks after it.
+    let document = lay_out(&format!(
+        "<table style='float:left;border-spacing:0 10px'>{}{}</table><p id='p'></p><p id='q'></p>",
+        row("a", 40),
+        row("b", 40)
+    ));
+    assert_eq!(rect(&document, "p", 0).y, 0.0);
+    assert_eq!(rect(&document, "q", 0).y, 10.0);
+    // Nor does a table inside a float.
+    let document = lay_out(&format!(
+        "<div style='float:left'><table style='border-spacing:0 10px'>{}{}</table></div><p id='p'></p><p id='q'></p>",
+        row("a", 40),
+        row("b", 40)
+    ));
+    assert_eq!(rect(&document, "p", 0).y, 0.0);
+    assert_eq!(rect(&document, "q", 0).y, 10.0);
+}

@@ -6,9 +6,11 @@
 //! of a table that has no block-end padding or border ends with the page,
 //! rather than spilling onto a page of its own.
 
-use super::{CascadeResult, Document, IfcBoxShifts, PageOrigins, current_abs_y};
+use super::{
+    CascadeResult, Document, IfcBoxShifts, PageOrigins, current_abs_y, is_out_of_flow_positioned,
+};
 use crate::layout::context::LayoutSession;
-use raikiri_style::property::{BorderCollapseValue, CaptionSideValue, DisplayValue};
+use raikiri_style::property::{BorderCollapseValue, CaptionSideValue, DisplayValue, FloatValue};
 
 /// The vertical spacing between the rows of the block-level table `table`,
 /// when the table separates its borders and the spacing is positive. An
@@ -25,10 +27,42 @@ fn separated_spacing(document: &Document, table: usize) -> Option<f32> {
     (gap.is_finite() && gap > 0.001).then_some(gap)
 }
 
+/// Whether `table` and every box around it stay in the normal flow: a
+/// floated or absolutely positioned box does not carry the flow after it,
+/// so cutting spacing inside it must not move that flow.
+fn in_normal_flow(document: &Document, cascade: &CascadeResult, table: usize) -> bool {
+    std::iter::once(table)
+        .chain(document.ancestors(table))
+        .all(|id| {
+            !is_out_of_flow_positioned(document, id)
+                && cascade
+                    .computed
+                    .get(id)
+                    .is_none_or(|values| values.float == FloatValue::None)
+        })
+}
+
 /// The topmost and the bottommost row of `table`, or `None` when it has no
 /// row or holds content outside its rows (anonymous or generated cells),
 /// whose rows are not all boxes of their own.
+///
+/// Pagination asks for every row near a page end, so the answer for each
+/// table is kept for the pass: pagination moves rows but never reorders
+/// them.
 fn first_and_last_rows(document: &Document, table: usize) -> Option<(usize, usize)> {
+    if let Some(&ends) = document.table_objects.row_ends.borrow().get(&table) {
+        return ends;
+    }
+    let ends = scan_first_and_last_rows(document, table);
+    document
+        .table_objects
+        .row_ends
+        .borrow_mut()
+        .insert(table, ends);
+    ends
+}
+
+fn scan_first_and_last_rows(document: &Document, table: usize) -> Option<(usize, usize)> {
     if document.anonymous_table_cells(table).next().is_some() {
         return None;
     }
@@ -78,6 +112,7 @@ fn first_and_last_rows(document: &Document, table: usize) -> Option<(usize, usiz
 /// since every move below the row above it moved this row too.
 pub(super) fn truncated_spacing_above(
     document: &Document,
+    cascade: &CascadeResult,
     page_origins: &PageOrigins,
     row: usize,
     effective_y: f32,
@@ -93,7 +128,9 @@ pub(super) fn truncated_spacing_above(
         return None;
     }
     // A cell of an earlier row that spans this row stays where it is.
-    if crate::layout::table::row_moves::row_beside_spanning_cell(document, table, row) {
+    if crate::layout::table::row_moves::row_beside_spanning_cell(document, table, row)
+        || !in_normal_flow(document, cascade, table)
+    {
         return None;
     }
     let (first, _) = first_and_last_rows(document, table)?;
@@ -146,6 +183,9 @@ pub(super) fn closing_spacing(
     table: usize,
 ) -> Option<ClosingSpacing> {
     let gap = separated_spacing(document, table)?;
+    if !in_normal_flow(document, cascade, table) {
+        return None;
+    }
     let caption_below = document
         .children_through_contents(table)
         .into_iter()
@@ -225,6 +265,7 @@ pub(super) fn cut_spacing_below(
 /// above the row, is left alone.
 pub(super) fn kept_lead_below(
     document: &Document,
+    cascade: &CascadeResult,
     page_origins: &PageOrigins,
     (row, lead): (usize, f32),
     effective_y: f32,
@@ -240,6 +281,8 @@ pub(super) fn kept_lead_below(
         return None;
     }
     let page_top = page_origins.origin(natural_page);
-    (effective_y > page_top + 0.001 && effective_y - lead < page_top - 0.001)
-        .then_some(page_top + lead - effective_y)
+    (effective_y > page_top + 0.001
+        && effective_y - lead < page_top - 0.001
+        && in_normal_flow(document, cascade, table))
+    .then_some(page_top + lead - effective_y)
 }

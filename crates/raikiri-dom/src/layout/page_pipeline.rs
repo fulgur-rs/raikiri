@@ -6234,6 +6234,7 @@ fn paginate_flow(
     let mut fragment_edits = FragmentEdits::new(&document.fragment_tree);
     document.context.spanner_column_slack.clear();
     document.table_objects.cut_bottom_spacing.clear();
+    document.table_objects.row_ends.get_mut().clear();
     document.context.planned_spanners.clear();
     // So are the moves of the boxes after each owner, which are applied to a
     // parent's children before they are read.

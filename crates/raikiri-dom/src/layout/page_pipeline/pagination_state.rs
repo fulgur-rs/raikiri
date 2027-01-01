@@ -4699,6 +4699,7 @@ impl PaginationState {
             if let Some(&lead) = avoided_breaks.row_leads.get(&node_id) {
                 let delta = super::row_spacing::kept_lead_below(
                     document,
+                    cascade,
                     page_origins,
                     (node_id, lead),
                     flow_y,
@@ -4711,6 +4712,7 @@ impl PaginationState {
             }
             let delta = super::row_spacing::truncated_spacing_above(
                 document,
+                cascade,
                 page_origins,
                 node_id,
                 flow_y,
