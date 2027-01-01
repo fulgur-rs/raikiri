@@ -1,5 +1,5 @@
 use rustc_hash::FxHashMap as HashMap;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
 use super::box_style_data::{BoxStyleData, LayoutBase, PreparedStamp, recipes};
@@ -12,7 +12,7 @@ use raikiri_layout_style::values::{
     Dimension, Direction as LayoutDirection, LengthPercentageAuto, Position,
 };
 use raikiri_layout_style::{
-    LayoutStyleView, OwnedPropertyOverride, PercentBasis, PreparedData, PreparedStyle,
+    BoxStyle, LayoutStyleView, OwnedPropertyOverride, PercentBasis, PreparedData, PreparedStyle,
     StyleMetadata, ViewContext,
 };
 use raikiri_style::{CascadeResult, ComputedValues};
@@ -97,7 +97,7 @@ pub(crate) struct PreparedBox<'a> {
     context: ViewContext,
     /// The reduced physical style of the box, filled by the first read that no
     /// override and no percentage basis touches. It dies with the preparation.
-    physical: OnceCell<Box<raikiri_layout_style::BoxStyle>>,
+    physical: OnceCell<Box<BoxStyle>>,
 }
 
 // Every preparation visits all source nodes in arena order. Only generated
@@ -106,12 +106,16 @@ pub(crate) struct PreparedBox<'a> {
 struct PreparedBoxes<'a> {
     source: Vec<PreparedBox<'a>>,
     generated: HashMap<BoxKey, PreparedBox<'a>>,
+    // Adjacent cells and paragraphs often share their immutable inputs. Keep
+    // one unmodified reduction across boxes, even when their borders differ.
+    recent: RefCell<Option<(BoxKey, BoxStyle)>>,
 }
 
 impl<'a> PreparedBoxes<'a> {
     fn clear(&mut self) {
         self.source.clear();
         self.generated.clear();
+        *self.recent.get_mut() = None;
     }
 
     fn get(&self, key: &BoxKey) -> Option<&PreparedBox<'a>> {
@@ -598,36 +602,80 @@ impl LayoutSession<'_> {
         self.style_views.cascade().computed[source].height_keyword
     }
 
-    /// `reduce` applied to the box's physical style.
-    ///
-    /// Layout asks for the same reduction of a box on every pass over it. While
-    /// nothing overrides the box and its percentage basis is Taffy's, the
-    /// reduction depends only on the prepared style, so the first one is kept
-    /// until the next preparation.
+    /// Reduce a physical view, retaining the result for later sizing passes.
     pub(crate) fn reduced_physical_style(
         &self,
         idx: usize,
-        reduce: impl FnOnce(LayoutStyleView<'_>) -> raikiri_layout_style::BoxStyle,
-    ) -> raikiri_layout_style::BoxStyle {
-        let Some(prepared) = self.unmodified_box(idx) else {
-            return reduce(self.physical_style(idx));
-        };
-        self.assert_style_queries_allowed();
-        (**prepared
-            .physical
-            .get_or_init(|| Box::new(reduce(self.physical_style(idx)))))
-        .clone()
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        self.reduce_box(idx, None, reduce)
     }
 
-    /// The prepared box when its physical style is the prepared style alone:
-    /// no pass or scoped override and no replaced percentage basis.
-    fn unmodified_box(&self, idx: usize) -> Option<&PreparedBox<'_>> {
-        let key = self.nodes.box_key(idx)?;
-        let prepared = self.style_views.boxes.get(&key)?;
-        (prepared.context.percent_basis == PercentBasis::Taffy
-            && self.document.box_style_data.get(key)?.pass.is_empty()
-            && self.scoped_overrides.entries(key).is_empty())
-        .then_some(prepared)
+    /// A block role can change the axes, the minimum width from a ratio, or
+    /// the percentage basis for the top and bottom padding and border.
+    pub(crate) fn reduced_block_style(
+        &self,
+        idx: usize,
+        view: LayoutStyleView<'_>,
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        if !self.context.transposed_blocks.is_empty()
+            || view.context().ratio_edge_min_width.is_some()
+        {
+            return reduce(view);
+        }
+        self.reduce_box(idx, Some(view), reduce)
+    }
+
+    fn reduce_box(
+        &self,
+        idx: usize,
+        block: Option<LayoutStyleView<'_>>,
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        self.assert_style_queries_allowed();
+        let (key, prepared, record) = self.prepared_box(idx);
+        let scoped = self.scoped_overrides.entries(key);
+        if prepared.context.percent_basis != PercentBasis::Taffy
+            || !record.pass.is_empty()
+            || !scoped.iter().all(OwnedPropertyOverride::is_physical_border)
+        {
+            return reduce(block.unwrap_or_else(|| self.physical_style(idx)));
+        }
+
+        let recent = &self.style_views.boxes.recent;
+        let mut style = if let Some(own) = prepared.physical.get() {
+            (**own).clone()
+        } else if let Some((previous, style)) = &*recent.borrow()
+            && let Some(previous) = self.document.box_style_data.get(*previous)
+            && previous.metadata == record.metadata
+            && self.style_views.same_inputs(previous, record)
+        {
+            style.clone()
+        } else {
+            // Only the prepared values and their calc owners may survive a
+            // scope. A block read or a border scope needs no per-box allocation.
+            let mut context = prepared.context;
+            context.claims_policy = raikiri_layout_style::ClaimsPolicy::Positioning;
+            let view = LayoutStyleView::with_owned_overrides(&prepared.prepared, context, &[], &[]);
+            let style = reduce(view);
+            if block.is_none() && scoped.is_empty() {
+                prepared.physical.get_or_init(|| Box::new(style.clone()));
+            }
+            *recent.borrow_mut() = Some((key, style.clone()));
+            style
+        };
+        // Apply temporary values only to the caller's copy. The view handles
+        // projection, nested overrides and the lifetime of scoped calc values.
+        if let Some(view) = block
+            && view.context().block_item_basis.is_some()
+        {
+            style.padding = view.padding();
+            style.border = view.border();
+        } else if !scoped.is_empty() {
+            style.border = block.unwrap_or_else(|| self.physical_style(idx)).border();
+        }
+        style
     }
 
     /// The paginator's view of the laid-out box `idx`.
@@ -1633,7 +1681,7 @@ impl LayoutSession<'_> {
     }
 
     #[inline]
-    fn prepared_style_view(&self, idx: usize) -> LayoutStyleView<'_> {
+    fn prepared_box(&self, idx: usize) -> (BoxKey, &PreparedBox<'_>, &BoxStyleData) {
         let key = self.nodes.box_key(idx).expect("style query has a box key");
         let views = &self.style_views;
         assert!(
@@ -1644,15 +1692,20 @@ impl LayoutSession<'_> {
             .boxes
             .get(&key)
             .unwrap_or_else(|| panic!("missing prepared style for {key:?}"));
+        let record = self
+            .document
+            .box_style_data
+            .get(key)
+            .expect("prepared foundation exists");
+        (key, prepared, record)
+    }
+
+    fn prepared_style_view(&self, idx: usize) -> LayoutStyleView<'_> {
+        let (key, prepared, record) = self.prepared_box(idx);
         LayoutStyleView::with_owned_overrides(
             &prepared.prepared,
             prepared.context,
-            &self
-                .document
-                .box_style_data
-                .get(key)
-                .expect("prepared foundation exists")
-                .pass,
+            &record.pass,
             self.scoped_overrides.entries(key),
         )
     }

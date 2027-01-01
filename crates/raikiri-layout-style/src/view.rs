@@ -411,18 +411,31 @@ impl<'a> LayoutStyleView<'a> {
     }
     #[inline]
     pub(crate) fn length(&self, property: LengthProperty) -> LengthValue<'a> {
-        if self.has_overrides
-            && let Some(value) = self
-                .scoped
-                .length(property)
-                .or_else(|| self.pass.length(property))
-        {
-            return value;
+        if self.has_overrides {
+            return self.overridden_length(property);
         }
         self.base_length(property)
     }
+
+    fn overridden_length(&self, property: LengthProperty) -> LengthValue<'a> {
+        self.scoped
+            .length(property)
+            .or_else(|| self.pass.length(property))
+            .unwrap_or_else(|| self.base_length(property))
+    }
+
     #[inline]
     pub(crate) fn base_length(&self, property: LengthProperty) -> LengthValue<'a> {
+        // Constant properties become field loads before the caller converts
+        // the value to a dimension or edge. Keep calc ownership on both paths.
+        let flags = self.flags();
+        if !flags.contains(StyleFlags::INLINE_BOX) && property.reads_scalar_directly(flags) {
+            return self.with_payload(self.prepared.scalar(property), property);
+        }
+        self.adjusted_base_length(property)
+    }
+
+    fn adjusted_base_length(&self, property: LengthProperty) -> LengthValue<'a> {
         use LengthProperty::*;
         if self.flags().contains(StyleFlags::INLINE_BOX)
             && let Some(value) =
@@ -433,10 +446,6 @@ impl<'a> LayoutStyleView<'a> {
                 payload: None,
                 resolved: false,
             };
-        }
-        if property.reads_scalar_directly() {
-            let value = self.prepared.scalar(property);
-            return self.with_payload(value, property);
         }
         let flags = self.flags();
         let mut source = property;
@@ -553,17 +562,26 @@ impl<'a> LayoutStyleView<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn percentage_edges(
         &self,
         properties: [LengthProperty; 4],
     ) -> Edges<LengthPercentage> {
-        // Place the input positions first so each length is read straight into
-        // the side it ends up on.
-        let from = self.edges(0usize, 1, 2, 3);
         let vertical_basis = match (self.context.percent_basis, self.context.block_item_basis) {
             (PercentBasis::Taffy, Some(basis)) => PercentBasis::Definite(basis),
             (basis, _) => basis,
         };
+        if !self.vertical() && matches!(self.context.bridge_projection, BridgeProjection::Identity)
+        {
+            let [top, right, bottom, left] = properties;
+            return Edges {
+                top: self.length(top).lp(vertical_basis),
+                bottom: self.length(bottom).lp(vertical_basis),
+                left: self.length(left).lp(self.context.percent_basis),
+                right: self.length(right).lp(self.context.percent_basis),
+            };
+        }
+        let from = self.edges(0usize, 1, 2, 3);
         Edges {
             top: self.length(properties[from.top]).lp(vertical_basis),
             bottom: self.length(properties[from.bottom]).lp(vertical_basis),
@@ -576,3 +594,6 @@ impl<'a> LayoutStyleView<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

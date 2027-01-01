@@ -717,6 +717,11 @@ fn shared_empty_bindings_preserve_per_box_visibility() {
     doc.nodes[b].formatting_context = crate::node::FormattingContext::None;
     let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
     session.prepare_style_views();
+    use crate::layout::dispatch::block_flow::style_input;
+    assert_ne!(
+        style_input::physical(&session, a).display,
+        style_input::physical(&session, b).display
+    );
     assert_eq!(
         session.style_view(a).box_generation_mode(),
         BoxGenerationMode::Normal

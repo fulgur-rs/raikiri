@@ -344,6 +344,15 @@ fn shared_computed_values_keep_box_local_bindings_and_overrides() {
         apply_computed_to_style_in_session(&mut session, &cascade).unwrap();
         let first = session.style_view(a).size().width;
         let second = session.style_view(b).size().width;
+        use crate::layout::dispatch::block_flow::style_input;
+        assert_eq!(
+            style_input::physical(&session, a).size.width.identity(),
+            first.identity()
+        );
+        assert_eq!(
+            style_input::physical(&session, b).size.width.identity(),
+            second.identity()
+        );
         assert_ne!(first.identity(), second.identity());
         assert_eq!(first.resolve(Some(100.0)), Some(55.0));
         session.record_pass_override(t, width(44.0).pop().unwrap());

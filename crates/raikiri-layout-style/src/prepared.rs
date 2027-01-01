@@ -22,6 +22,7 @@ macro_rules! scalar_properties {
             pub(crate) const ALL: &'static [Self] = &[$(Self::$property),+];
         }
         impl PreparedStyle<'_> {
+            #[inline(always)]
             fn scalar_value<'s>($c: &'s ComputedValues, property: LengthProperty) -> Cow<'s, L> {
                 match property { $(LengthProperty::$property => $value),+ }
             }
@@ -426,6 +427,7 @@ impl<'a> PreparedStyle<'a> {
             CalcBindings::Shared(data) => data.owners().map(|payload| &**payload).find(|p| at(p)),
         }
     }
+    #[inline(always)]
     pub(crate) fn scalar(&self, property: LengthProperty) -> Cow<'_, L> {
         Self::scalar_value(&self.values, property)
     }
