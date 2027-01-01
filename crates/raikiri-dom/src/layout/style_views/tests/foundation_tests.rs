@@ -536,7 +536,7 @@ fn source_wrapper_rebinds_when_the_same_key_becomes_a_spanner_recipe() {
         OwnedPropertyOverride::clear(raikiri_style::property::ClearValue::None),
     );
     session.nodes[spanner].column_span_all = true;
-    crate::layout::spanner_wrappers::lift_spanner_wrappers(&mut session, &cascade);
+    crate::layout::spanner_wrappers::lift_spanner_wrappers(&mut session, &cascade, true);
     super::prepare_for_inspection(&mut session);
     let record = session.box_style_data.get(BoxKey::Source(wrapper)).unwrap();
     assert!(matches!(record.base, LayoutBase::Synthetic(_)));

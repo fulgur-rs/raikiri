@@ -2934,6 +2934,7 @@ mod aspect_ratio_tests;
 mod clamp_warning_tests;
 mod content_limit_bridge_tests;
 mod keyword_height_inset_tests;
+mod pass_guard_tests;
 mod replaced_sizing_tests;
 
 #[test]

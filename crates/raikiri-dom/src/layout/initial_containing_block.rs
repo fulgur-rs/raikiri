@@ -1,7 +1,7 @@
 //! The page-area initial containing block, outside the source DOM.
 
 use crate::Document;
-use crate::node::{Node, NodeFlags};
+use crate::node::Node;
 use raikiri_layout_style::values::Direction;
 use raikiri_style::CascadeResult;
 
@@ -9,14 +9,6 @@ use raikiri_style::CascadeResult;
 /// Source parents and children remain the DOM tree throughout layout.
 pub(crate) fn root_element(document: &Document) -> Option<usize> {
     document.document_element_index()
-}
-
-/// Capture the document-element role before box lowering and IFC selection.
-pub(crate) fn prepare_root_element(document: &mut Document) {
-    let root = root_element(document);
-    for (id, node) in document.nodes.iter_mut().enumerate() {
-        node.flags.set(NodeFlags::IS_ROOT_ELEMENT, Some(id) == root);
-    }
 }
 
 /// Re-evaluate principal facts from the current source inputs.

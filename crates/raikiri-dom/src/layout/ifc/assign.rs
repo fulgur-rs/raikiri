@@ -414,14 +414,16 @@ pub(crate) fn assign_ifc_roots(
     doc: &mut Document,
     cascade: &CascadeResult,
 ) -> Result<(), LayoutError> {
+    let mut has_table_boxes = false;
     for node in &mut doc.nodes {
+        has_table_boxes |= crate::layout::dispatch::is_table_box(node.display());
         node.flags
             .remove(NodeFlags::IS_IFC_ROOT | NodeFlags::IN_IFC_SUBTREE);
         if let Some(state) = node.written_state() {
             state.ifc = None;
         }
     }
-    crate::layout::table::anonymous::prepare(doc, cascade)?;
+    crate::layout::table::anonymous::prepare(doc, cascade, has_table_boxes)?;
     // Take the engine state out so the walk can borrow the document.
     let Some(mut state) = doc.ifc.take() else {
         return Ok(());
